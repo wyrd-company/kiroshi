@@ -14,7 +14,7 @@ You need Git, the exact Node.js version in the input's `toolchain.node` first on
    node scripts/stock-reference.mjs check --input release-inputs/v0.1.16.json
    ```
 
-   Every line starts with `PASS` and the last line says `passed`. The check fetches the tag and rejects it, with exit code 3, when the tag resolves to another commit, the tree differs, Desktop at that commit lacks custom frontend support, the commit ships a `.env` or `.env.local`, the toolchain or lockfile differs from the input, or the web build reads a variable the input does not classify. Each rejection names what is missing or different.
+   Every line starts with `PASS` and the last line says `passed`. The check fetches the tag and rejects it, with exit code 3, when the tag resolves to another commit, the tree differs, Desktop at that commit lacks custom frontend support, the commit ships a dotenv file the build loads (`.env` or `.env.local` at the root, any `.env` file in `apps/web`), the toolchain or lockfile differs from the input, or the web build reads a variable the input does not classify or uses the environment in a way the check cannot list. Each rejection names what is missing or different. Git runs without the caller's `GIT_*` variables, so they cannot redirect the checkout.
 
 2. Build into a new or empty directory:
 
@@ -55,18 +55,21 @@ Before installing Desktop or the server for a check, download them and verify th
 node scripts/stock-reference.mjs desktop --input release-inputs/v0.1.16.json --out <downloads>
 ```
 
-The command downloads the Desktop installer and the server archive for `--platform` (default `linux-x64`). It checks the installer's SHA-256 and size against GitHub's digest for that release asset, and its SHA-512 and size against its entry in the platform update manifest, such as `latest-linux.yml`, whose version must be the release version. It checks the server archive against GitHub's digest and `SHA256SUMS`. Each must also match the input. Any difference stops the command with exit code 3. Do not install the files in that case. `<downloads>/desktop.json` records each file, its byte count, the local and published digests, the manifest version and links to the release records. These digests show that the files are the ones the release published; they are not a publisher signature.
+The command downloads the Desktop installer and the server archive for `--platform` (default `linux-x64`). Both must come from the release page of the input's tag in its upstream repository. Before downloading, it checks that GitHub's record of that release names the tag and serves every file from it. It checks the installer's SHA-256 and size against GitHub's digest for that release asset, and its SHA-512 and size against its entry in the platform update manifest, such as `latest-linux.yml`, whose version must be the release version. It checks the server archive against GitHub's digest and `SHA256SUMS`. Each must also match the input. Any difference stops the command with exit code 3. Do not install the files in that case. `<downloads>/desktop.json` records each file, its byte count, the local and published digests, the manifest version and links to the release records. These digests show that the files are the ones the release published; they are not a publisher signature.
 
 ## Check the reference live in an isolated Desktop
 
-`scripts/desktop-check` runs unmodified Desktop and a second server of the same release in a container with a virtual display and a fresh profile. You need Docker and a stock reference build.
+`scripts/desktop-check` runs unmodified Desktop and a second server of the same release in a container with a virtual display and a fresh profile. You need Docker, a passing stock reference build at the current commit and the verified downloads, both from a checkout with no uncommitted changes.
 
-1. Verify the downloads as in the previous section, then build the image from them:
+1. Verify the downloads as in the previous section, then build the image from them with the digests `<downloads>/desktop.json` records. The build stops if either file differs and labels the image with what it installed:
 
    ```sh
    docker build -f scripts/desktop-check/Dockerfile \
+     --build-arg RELEASE_VERSION=0.1.16 \
      --build-arg DESKTOP_ASSET=T3-Code-x86_64.AppImage \
+     --build-arg DESKTOP_SHA256=a2ac3008b3335247ec097d3e09d08caf43ce7187fd40f46f930f0d4e4313c8de \
      --build-arg SERVER_ASSET=t3-0.1.16-linux-x64.tar.gz \
+     --build-arg SERVER_SHA256=f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca \
      -t kiroshi-desktop-check:0.1.16 <downloads>
    ```
 
@@ -83,13 +86,22 @@ The command downloads the Desktop installer and the server archive for `--platfo
 3. Wait about 20 seconds for Desktop and the second server to start, then run the check:
 
    ```sh
-   node scripts/desktop-check/live-check.mjs \
-     --playwright <dir>/source/apps/web/node_modules/playwright \
-     --container kiroshi-desktop-check --cdp http://127.0.0.1:19223 \
-     --evidence <evidence> --reference-index <dir>/source/apps/web/dist/index.html
+   node scripts/desktop-check/live-check.mjs --input release-inputs/v0.1.16.json \
+     --build <dir> --desktop-record <downloads>/desktop.json \
+     --image kiroshi-desktop-check:0.1.16 --container kiroshi-desktop-check \
+     --cdp http://127.0.0.1:19223 --evidence <evidence>
    ```
 
-   In the bundled frontend, the check adds a synthetic project, saves an appearance and two general settings, pairs the second server and runs a command in a terminal. It then switches to the reference through **View → Use Custom Frontend…** and confirms that Desktop reports a custom frontend, that the reference's entry script is loaded, that the settings, both environments and their projects, and the same terminal session carry over, and that **Ctrl+R** keeps a settings route and a thread route. Finally it restores the bundled frontend from the View menu. It prints `passed: 12/12 steps` and exits 0 when every step passes. `<evidence>/results.json` records each step's observations next to its screenshots.
+   The check first ties the run to its inputs. The checkout, the build report and the download record must name the same commit. The build output must match the input's reference and `dist.sha256`. The image labels must carry the verified digests. The container must run that image with the build folder mounted read-only, every mounted file must match `dist.sha256`, and Desktop, its bundled server and the second server must all report the input's version.
+
+   In the bundled frontend it adds a synthetic project, saves an appearance and two general settings, pairs the second server and sets a variable in a terminal shell. It then switches to the reference through **View → Use Custom Frontend…** and checks, against `dist.sha256`, that every file the window loaded comes from the reference. In the reference it confirms:
+
+   - the settings carry over;
+   - the same shell still holds its variable and process;
+   - **Ctrl+R** keeps a settings route and a thread route, and both render again from the reference;
+   - a terminal in the second server's project runs as a child of that server.
+
+   Finally it restores the bundled frontend from the View menu. It prints `passed: 12/12 steps` and exits 0 when every step passes. `<evidence>/results.json` records the provenance and each step's observations next to its screenshots.
 
 4. Remove the container when you are done:
 
