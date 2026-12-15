@@ -88,4 +88,5 @@ conclusion: >-
 next-steps:
   - Repeat every case in matching stock Desktop with a derived build, a signing service and synthetic accounts, including a service stopped at startup, a service stopped mid-session and a service restart. Record versions, platform and outcomes.
   - Test the [retained asset assumption](../assumptions/retained-assets-survive-service-loss.yml) in a browser and in matching Desktop.
+  - Run each case of the [frontend transitions](../technical-designs/frontend-transitions.yml) design through the release routine's transition check.
   - Settle the open compatibility questions in the [release routine](../technical-designs/release-routine.yml).
