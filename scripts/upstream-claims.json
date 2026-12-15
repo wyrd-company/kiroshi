@@ -1,7 +1,8 @@
 {
   "tags": [
     { "name": "v0.1.15", "commit": "4a68c84103da3859d8b363a009216590b1b795ed" },
-    { "name": "v0.1.16", "commit": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff" }
+    { "name": "v0.1.16", "commit": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff" },
+    { "name": "v0.1.17-nightly.20261215.6275", "commit": "490be6eb81b299d542e21915daee94aee28e7280" }
   ],
   "absent": [
     { "ref": "v0.1.15", "path": "apps/desktop/src/app/DesktopCustomFrontend.ts" },

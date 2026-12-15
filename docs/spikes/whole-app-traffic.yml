@@ -70,7 +70,7 @@ findings:
   release-support:
     verdict: Checked tags
     notes: >-
-      `v0.1.15` resolves to `4a68c84103da3859d8b363a009216590b1b795ed` and `v0.1.16` to `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`. The custom frontend code and guide arrive in upstream commit `7198bdf27e` on 2026-12-08, between the two tags. `v0.1.15` contains no `apps/desktop/src/app/DesktopCustomFrontend.ts`, `apps/desktop/src/electron/FrontendServer.ts` or `docs/user/custom-frontends.md`. On 2026-12-15 the latest stable release is `v0.1.16`.
+      `v0.1.15` resolves to `4a68c84103da3859d8b363a009216590b1b795ed` and `v0.1.16` to `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`. The custom frontend code and guide arrive in upstream commit `7198bdf27e` on 2026-12-08, between the two tags. `v0.1.15` contains no `apps/desktop/src/app/DesktopCustomFrontend.ts`, `apps/desktop/src/electron/FrontendServer.ts` or `docs/user/custom-frontends.md`. On 2026-12-15 the latest stable release is `v0.1.16`, and `v0.1.17-nightly.20261215.6275` resolves to `490be6eb81b299d542e21915daee94aee28e7280` and publishes Desktop installers with a `SHA256SUMS` file.
   build-version:
     verdict: Source inspection only
     notes: >-
