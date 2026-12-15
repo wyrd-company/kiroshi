@@ -15,6 +15,9 @@ export const valid = {
   contributions: [
     { point: "sidebar-page", id: "page", title: "Page", mount: ({ host }) => host.navigate({ path: "x" }, { replace: true }) },
     { point: "right-panel-tab", id: "tab", title: "Tab", mount: ({ host }) => host.close() },
+    { point: "sidebar-widget", id: "async", title: "Async", async mount() {
+      return { async update() {}, async dispose() {} };
+    } },
     { point: "thread-field", id: "flag", title: "Flag", valueType: "boolean", capabilities: ["filter"], observe: ({ sink }) => sink.set([]) },
   ],
 } satisfies FrontendPluginDefinition;

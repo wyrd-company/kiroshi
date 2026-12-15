@@ -10,6 +10,7 @@ import type {
   ViewInstance,
   ViewPointId,
 } from "./contract.ts";
+import { promiseOf } from "./internal.ts";
 import type { RegisteredContribution } from "./registry.ts";
 
 export interface ContributionErrorEvent {
@@ -20,7 +21,10 @@ export interface ContributionErrorEvent {
 }
 
 export interface HostViewOptions<P extends ViewPointId> {
-  /** An empty element owned by the host. */
+  /**
+   * The host's container for this contribution. Each mount attempt receives its own empty child
+   * element, which the host detaches when the attempt ends.
+   */
   readonly element: HTMLElement;
   readonly scope: ScopeByPoint[P];
   /** The integration's implementation of the host calls. Calls after disposal or failure are dropped. */
@@ -28,8 +32,8 @@ export interface HostViewOptions<P extends ViewPointId> {
   readonly mountTimeoutMs?: number;
   readonly onStateChange?: (state: ContributionState) => void;
   /**
-   * Called after the new state is reported when focus was inside the element as it was emptied,
-   * by failure, suspension, disposal or a remount, so the integration can move focus.
+   * Called after the new state is reported when focus was inside the container as an attempt
+   * ended, by failure, suspension, disposal or a remount, so the integration can move focus.
    */
   readonly onFocusLeave?: () => void;
   /** Receives contribution errors. Defaults to console.error. */
@@ -52,6 +56,8 @@ export interface HostedView<P extends ViewPointId> {
 
 interface Attempt<P extends ViewPointId> {
   readonly controller: AbortController;
+  /** The element this attempt mounts into, detached when the attempt ends. */
+  readonly element: HTMLElement;
   live: boolean;
   instance: ViewInstance<P> | null;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,10 +65,6 @@ interface Attempt<P extends ViewPointId> {
 
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
 const HOST_CALLS = ["openThread", "openPage", "navigate", "close"] as const;
-
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (typeof value === "object" || typeof value === "function") && value !== null && typeof (value as { then?: unknown }).then === "function";
-}
 
 export function reportedMessage(message: unknown): string {
   const text = typeof message === "string" ? message.trim() : "";
@@ -78,11 +80,20 @@ export function defaultErrorHandler(event: ContributionErrorEvent): void {
   console.error(`Kiroshi contribution ${event.qualifiedId} failed during ${event.phase}`, event.error);
 }
 
+/** The element an attempt mounts into: a layout-neutral child of the host's container. */
+function attemptElement(container: HTMLElement, qualifiedId: string): HTMLElement {
+  const element = container.ownerDocument.createElement("div");
+  element.setAttribute("data-kiroshi-contribution", qualifiedId);
+  element.setAttribute("style", "display: contents");
+  container.append(element);
+  return element;
+}
+
 export function hostView<P extends ViewPointId>(
   registered: RegisteredContribution<P>,
   options: HostViewOptions<P>,
 ): HostedView<P> {
-  const { element } = options;
+  const container = options.element;
   const onError = options.onError ?? defaultErrorHandler;
   const timeoutMs = options.mountTimeoutMs ?? MOUNT_TIMEOUT_MS;
   const contribution = registered.contribution as unknown as {
@@ -93,11 +104,6 @@ export function hostView<P extends ViewPointId>(
   let attempt: Attempt<P> | null = null;
   let pendingUpdate = false;
 
-  const setState = (next: ContributionState): void => {
-    state = Object.freeze(next);
-    options.onStateChange?.(state);
-  };
-
   const raise = (phase: ContributionErrorEvent["phase"], error: unknown): void => {
     try {
       onError({ qualifiedId: registered.qualifiedId, phase, error });
@@ -106,37 +112,71 @@ export function hostView<P extends ViewPointId>(
     }
   };
 
-  const disposeInstance = (instance: ViewInstance<P> | null | undefined): void => {
-    if (!instance || typeof instance.dispose !== "function") return;
+  const setState = (next: ContributionState): void => {
+    state = Object.freeze(next);
     try {
-      instance.dispose();
+      options.onStateChange?.(state);
     } catch (error) {
-      raise("dispose", error);
+      raise("host", error);
     }
   };
 
-  // Ends the current attempt: aborts its signal, disposes its instance and empties the element.
-  // Returns whether focus was inside the element, so the caller reports it after the new state.
+  const isCurrent = (current: Attempt<P>): boolean => current === attempt && current.live;
+
+  /**
+   * Calls a contribution callback. A throw, or a rejection of a returned promise, goes to the error
+   * handler, and `onFailure` runs only if the attempt is still current.
+   */
+  const invoke = (current: Attempt<P>, phase: ContributionErrorEvent["phase"], call: () => unknown, onFailure?: () => void): void => {
+    let result: unknown;
+    try {
+      result = call();
+    } catch (error) {
+      raise(phase, error);
+      if (onFailure && isCurrent(current)) onFailure();
+      return;
+    }
+    promiseOf(result)?.then(undefined, (error: unknown) => {
+      raise(phase, error);
+      if (onFailure && isCurrent(current)) onFailure();
+    });
+  };
+
+  const disposeInstance = (current: Attempt<P>, instance: ViewInstance<P> | null | undefined): void => {
+    if (!instance) return;
+    invoke(current, "dispose", () => {
+      const dispose = instance.dispose;
+      return typeof dispose === "function" ? dispose.call(instance) : undefined;
+    });
+  };
+
+  // Ends the current attempt: aborts its signal, disposes its instance and detaches its element.
+  // Returns whether focus was inside the container, so the caller reports it after the new state.
   const teardown = (): boolean => {
     const current = attempt;
     if (current === null || !current.live) return false;
-    const hadFocus = focusIsWithin(element);
+    const hadFocus = focusIsWithin(container);
     current.live = false;
     clearTimeout(current.timer);
     current.controller.abort();
-    disposeInstance(current.instance);
+    disposeInstance(current, current.instance);
     current.instance = null;
-    element.replaceChildren();
+    current.element.remove();
     pendingUpdate = false;
     return hadFocus;
   };
 
   const leave = (hadFocus: boolean): void => {
-    if (hadFocus) options.onFocusLeave?.();
+    if (!hadFocus) return;
+    try {
+      options.onFocusLeave?.();
+    } catch (error) {
+      raise("host", error);
+    }
   };
 
   const fail = (current: Attempt<P>, code: FailureCode, message?: string): void => {
-    if (current !== attempt || !current.live) return;
+    if (!isCurrent(current)) return;
     const hadFocus = teardown();
     setState(message === undefined ? { status: "failed", code } : { status: "failed", code, message });
     leave(hadFocus);
@@ -146,14 +186,14 @@ export function hostView<P extends ViewPointId>(
     const host = options.host as unknown as Record<string, unknown>;
     const guarded: Record<string, (...args: unknown[]) => void> = {
       reportError: (message: unknown) => {
-        if (current === attempt && current.live) fail(current, "reported", reportedMessage(message));
+        if (isCurrent(current)) fail(current, "reported", reportedMessage(message));
       },
     };
     for (const name of HOST_CALLS) {
       const call = host[name];
       if (typeof call !== "function") continue;
       guarded[name] = (...args: unknown[]) => {
-        if (current !== attempt || !current.live) return;
+        if (!isCurrent(current)) return;
         try {
           call.apply(host, args);
         } catch (error) {
@@ -166,13 +206,17 @@ export function hostView<P extends ViewPointId>(
 
   const deliverUpdate = (current: Attempt<P>): void => {
     const instance = current.instance;
-    if (instance && typeof instance.update === "function") {
-      try {
-        instance.update(scope);
-      } catch (error) {
-        raise("update", error);
-        fail(current, "update-failed");
-      }
+    let update: unknown;
+    try {
+      update = instance?.update;
+    } catch (error) {
+      raise("update", error);
+      fail(current, "update-failed");
+      return;
+    }
+    if (typeof update === "function") {
+      const next = scope;
+      invoke(current, "update", () => update.call(instance, next), () => fail(current, "update-failed"));
       return;
     }
     const hadFocus = teardown();
@@ -182,42 +226,48 @@ export function hostView<P extends ViewPointId>(
 
   const settle = (current: Attempt<P>, result: unknown): void => {
     const instance = (typeof result === "object" && result !== null ? result : {}) as ViewInstance<P>;
-    if (current !== attempt || !current.live) {
-      disposeInstance(instance);
+    if (!isCurrent(current)) {
+      disposeInstance(current, instance);
       return;
     }
     clearTimeout(current.timer);
     current.instance = instance;
     setState({ status: "mounted" });
-    if (pendingUpdate) {
+    if (pendingUpdate && isCurrent(current)) {
       pendingUpdate = false;
       deliverUpdate(current);
     }
   };
 
   const mount = (): void => {
-    const current: Attempt<P> = { controller: new AbortController(), live: true, instance: null, timer: undefined };
+    const current: Attempt<P> = {
+      controller: new AbortController(),
+      element: attemptElement(container, registered.qualifiedId),
+      live: true,
+      instance: null,
+      timer: undefined,
+    };
     attempt = current;
     setState({ status: "mounting" });
     let result: unknown;
     try {
-      result = contribution.mount({ element, scope, signal: current.controller.signal, host: guardedHost(current) });
+      result = contribution.mount({ element: current.element, scope, signal: current.controller.signal, host: guardedHost(current) });
     } catch (error) {
       raise("mount", error);
       fail(current, "mount-failed");
       return;
     }
-    if (!isPromiseLike(result)) {
+    const pending = promiseOf(result);
+    if (pending === null) {
       settle(current, result);
       return;
     }
     current.timer = setTimeout(() => {
-      if (current === attempt && current.live && state.status === "mounting") fail(current, "mount-timeout");
+      if (isCurrent(current) && state.status === "mounting") fail(current, "mount-timeout");
     }, timeoutMs);
-    result.then(
+    pending.then(
       (instance) => settle(current, instance),
       (error: unknown) => {
-        if (current !== attempt || !current.live) return;
         raise("mount", error);
         fail(current, "mount-failed");
       },
@@ -248,16 +298,18 @@ export function hostView<P extends ViewPointId>(
       const current = attempt;
       if (state.status !== "mounted" || current === null || !current.live) return;
       const instance = current.instance;
-      if (instance && typeof instance.focus === "function") {
-        try {
-          instance.focus();
-          return;
-        } catch (error) {
-          raise("focus", error);
-        }
+      let focus: unknown;
+      try {
+        focus = instance?.focus;
+      } catch (error) {
+        raise("focus", error);
       }
-      if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
-      element.focus();
+      if (typeof focus === "function") {
+        invoke(current, "focus", () => focus.call(instance));
+        return;
+      }
+      if (!container.hasAttribute("tabindex")) container.setAttribute("tabindex", "-1");
+      container.focus();
     },
     suspend(reason) {
       if (state.status === "disposed") return;

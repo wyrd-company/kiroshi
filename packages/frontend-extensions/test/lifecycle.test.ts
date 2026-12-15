@@ -365,3 +365,136 @@ describe("focus", () => {
     assert.deepEqual(order, ["mounting", "mounted", "disposed", "focus leaves"]);
   });
 });
+
+/** Collects unhandled rejections while `run` executes and for a few turns after it. */
+async function unhandledDuring(run: () => Promise<void> | void): Promise<unknown[]> {
+  const seen: unknown[] = [];
+  const listener = (reason: unknown) => seen.push(reason);
+  process.on("unhandledRejection", listener);
+  try {
+    await run();
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", listener);
+  }
+  return seen;
+}
+
+describe("obsolete asynchronous work", () => {
+  it("keeps a late write from a suspended mount out of its replacement", async () => {
+    const log: string[] = [];
+    let release: () => void = () => {};
+    let attempts = 0;
+    const { view, states, container } = start(({ element, signal }) => {
+      attempts += 1;
+      if (attempts === 1) {
+        signal.addEventListener("abort", () => log.push("first aborted"));
+        return new Promise<ViewInstance<"sidebar-widget">>((resolve) => {
+          release = () => {
+            element.textContent = "first";
+            resolve({ dispose: () => log.push("first disposed") });
+          };
+        });
+      }
+      element.textContent = "second";
+      return { dispose: () => log.push("second disposed") };
+    });
+    view.suspend("signed-out");
+    view.resume();
+    assert.equal(container.fake.textContent, "second");
+    release();
+    await tick();
+    assert.equal(container.fake.textContent, "second", "the host element shows only the current mount");
+    assert.deepEqual(log, ["first aborted", "first disposed"]);
+    assert.deepEqual(states, ["mounting", "unavailable:signed-out", "mounting", "mounted"]);
+    view.dispose();
+    assert.deepEqual(log, ["first aborted", "first disposed", "second disposed"]);
+    assert.equal(container.fake.textContent, "");
+  });
+
+  it("logs, and does not fail the replacement, when a replaced instance's update rejects late", async () => {
+    let rejectFirst: (error: Error) => void = () => {};
+    let attempts = 0;
+    const unhandled = await unhandledDuring(async () => {
+      const { view, states, errors } = start(() => {
+        attempts += 1;
+        return attempts === 1
+          ? { update: () => new Promise<void>((_, reject) => (rejectFirst = reject)) }
+          : { update() {} };
+      });
+      view.update(scopeB);
+      view.suspend("plugin-disabled");
+      view.resume();
+      rejectFirst(new Error("late update"));
+      await tick();
+      assert.deepEqual(states, ["mounting", "mounted", "unavailable:plugin-disabled", "mounting", "mounted"]);
+      assert.deepEqual(errors.map((event) => event.phase), ["update"]);
+    });
+    assert.deepEqual(unhandled, []);
+  });
+});
+
+describe("thenables and asynchronous callbacks", () => {
+  it("fails a mount whose then getter throws, without throwing to the caller", async () => {
+    let started: ReturnType<typeof start> | undefined;
+    assert.doesNotThrow(() => {
+      started = start(() =>
+        Object.defineProperty({}, "then", {
+          get() {
+            throw new Error("synthetic then getter");
+          },
+        }),
+      );
+    });
+    await tick();
+    assert.deepEqual(started?.states, ["mounting", "failed:mount-failed"]);
+    assert.deepEqual(started?.errors.map((event) => event.phase), ["mount"]);
+  });
+
+  it("fails a mount whose then method throws", async () => {
+    const { states } = start(() => ({
+      then() {
+        throw new Error("synthetic then call");
+      },
+    }));
+    await tick();
+    assert.deepEqual(states, ["mounting", "failed:mount-failed"]);
+  });
+
+  it("fails on an asynchronous update that rejects, with no unhandled rejection", async () => {
+    let states: string[] = [];
+    let errors: ContributionErrorEvent[] = [];
+    const unhandled = await unhandledDuring(async () => {
+      const started = start(() => ({
+        async update() {
+          throw new Error("synthetic async update");
+        },
+      }));
+      states = started.states;
+      errors = started.errors;
+      started.view.update(scopeB);
+    });
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(states, ["mounting", "mounted", "failed:update-failed"]);
+    assert.deepEqual(errors.map((event) => event.phase), ["update"]);
+  });
+
+  it("logs asynchronous focus and dispose rejections, with no unhandled rejection", async () => {
+    let errors: ContributionErrorEvent[] = [];
+    const unhandled = await unhandledDuring(async () => {
+      const started = start(() => ({
+        async focus() {
+          throw new Error("synthetic async focus");
+        },
+        async dispose() {
+          throw new Error("synthetic async dispose");
+        },
+      }));
+      errors = started.errors;
+      started.view.focus();
+      started.view.dispose();
+    });
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(errors.map((event) => event.phase).sort(), ["dispose", "focus"]);
+  });
+});

@@ -2,7 +2,7 @@
 import { PAGE_ROUTE_PREFIX } from "./contract.ts";
 import type { PageLocation } from "./contract.ts";
 import { isValidContributionId, isValidPluginId } from "./registry.ts";
-import { setOwn } from "./records.ts";
+import { setOwn } from "./internal.ts";
 import { createPageLocation } from "./scope.ts";
 
 export interface PageRoute {

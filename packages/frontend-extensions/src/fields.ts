@@ -1,5 +1,5 @@
 // Thread fields: value validation, display text, grouping, filtering and the field host.
-import { FIELD_TEXT_MAX_LENGTH } from "./contract.ts";
+import { FIELD_TEXT_MAX_LENGTH, MOUNT_TIMEOUT_MS } from "./contract.ts";
 import type {
   ContributionState,
   FailureCode,
@@ -11,6 +11,7 @@ import type {
   ThreadRef,
   UnavailableReason,
 } from "./contract.ts";
+import { promiseOf } from "./internal.ts";
 import { defaultErrorHandler, reportedMessage } from "./lifecycle.ts";
 import type { ContributionErrorEvent } from "./lifecycle.ts";
 import type { RegisteredField } from "./registry.ts";
@@ -209,6 +210,8 @@ export interface HostFieldOptions {
   readonly onValues?: (values: ReadonlyMap<string, FieldValue>) => void;
   readonly onStateChange?: (state: ContributionState) => void;
   readonly onError?: (event: ContributionErrorEvent) => void;
+  /** How long an asynchronous `observe` may take to settle. Defaults to MOUNT_TIMEOUT_MS. */
+  readonly mountTimeoutMs?: number;
 }
 
 export interface HostedField {
@@ -228,24 +231,20 @@ interface Observation {
   readonly controller: AbortController;
   live: boolean;
   observer: FieldObserver | null;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 export function hostThreadField(registered: RegisteredField, options: HostFieldOptions): HostedField {
   const onError = options.onError ?? defaultErrorHandler;
+  const timeoutMs = options.mountTimeoutMs ?? MOUNT_TIMEOUT_MS;
   const contribution = registered.contribution as ThreadFieldContribution;
   let threads = Object.freeze(options.threads.map(createThreadRef));
   let listed = new Set(threads.map(threadKey));
   let values = new Map<string, FieldValue>();
   let state: ContributionState = { status: "mounting" };
   let observation: Observation | null = null;
+  let pendingUpdate = false;
 
-  const setState = (next: ContributionState): void => {
-    state = Object.freeze(next);
-    options.onStateChange?.(state);
-  };
-  const publish = (): void => {
-    options.onValues?.(values);
-  };
   const raise = (phase: ContributionErrorEvent["phase"], error: unknown): void => {
     try {
       onError({ qualifiedId: registered.qualifiedId, phase, error });
@@ -253,20 +252,56 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
       // A failing error handler must not reach stock code either.
     }
   };
+  const setState = (next: ContributionState): void => {
+    state = Object.freeze(next);
+    try {
+      options.onStateChange?.(state);
+    } catch (error) {
+      raise("host", error);
+    }
+  };
+  const publish = (): void => {
+    try {
+      options.onValues?.(values);
+    } catch (error) {
+      raise("host", error);
+    }
+  };
+  const isCurrent = (current: Observation): boolean => current === observation && current.live;
+
+  /** Calls a field callback, treating a throw and a rejected returned promise alike. */
+  const invoke = (current: Observation, phase: ContributionErrorEvent["phase"], call: () => unknown, onFailure?: () => void): void => {
+    let result: unknown;
+    try {
+      result = call();
+    } catch (error) {
+      raise(phase, error);
+      if (onFailure && isCurrent(current)) onFailure();
+      return;
+    }
+    promiseOf(result)?.then(undefined, (error: unknown) => {
+      raise(phase, error);
+      if (onFailure && isCurrent(current)) onFailure();
+    });
+  };
+
+  const disposeObserver = (current: Observation, observer: FieldObserver | null | undefined): void => {
+    if (!observer) return;
+    invoke(current, "dispose", () => {
+      const dispose = observer.dispose;
+      return typeof dispose === "function" ? dispose.call(observer) : undefined;
+    });
+  };
 
   const teardown = (): void => {
     const current = observation;
     if (current === null || !current.live) return;
     current.live = false;
+    clearTimeout(current.timer);
     current.controller.abort();
-    if (current.observer && typeof current.observer.dispose === "function") {
-      try {
-        current.observer.dispose();
-      } catch (error) {
-        raise("dispose", error);
-      }
-    }
+    disposeObserver(current, current.observer);
     current.observer = null;
+    pendingUpdate = false;
     if (values.size > 0) {
       values = new Map();
       publish();
@@ -274,7 +309,7 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
   };
 
   const fail = (current: Observation, code: FailureCode, message?: string): void => {
-    if (current !== observation || !current.live) return;
+    if (!isCurrent(current)) return;
     teardown();
     setState(message === undefined ? { status: "failed", code } : { status: "failed", code, message });
   };
@@ -282,28 +317,30 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
   const sinkFor = (current: Observation) =>
     Object.freeze({
       set(entries: readonly FieldEntry[]): void {
-        if (current !== observation || !current.live) return;
-        if (!Array.isArray(entries)) {
+        if (!isCurrent(current)) return;
+        const next = new Map(values);
+        try {
+          if (!Array.isArray(entries)) {
+            fail(current, "invalid-field-value");
+            return;
+          }
+          const length = entries.length;
+          for (let index = 0; index < length; index += 1) {
+            const entry: unknown = entries[index];
+            const candidate = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+            const key = threadKey(createThreadRef(candidate.thread));
+            // An entry for a thread that is no longer listed is stale, whatever its value.
+            if (!listed.has(key)) continue;
+            const value = candidate.value;
+            if (!isValidFieldValue(registered, value)) {
+              fail(current, "invalid-field-value");
+              return;
+            }
+            next.set(key, value);
+          }
+        } catch {
           fail(current, "invalid-field-value");
           return;
-        }
-        const next = new Map(values);
-        for (const entry of entries as readonly unknown[]) {
-          const candidate = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
-          let key: string;
-          try {
-            key = threadKey(createThreadRef(candidate.thread));
-          } catch {
-            fail(current, "invalid-field-value");
-            return;
-          }
-          // An entry for a thread that is no longer listed is stale, whatever its value.
-          if (!listed.has(key)) continue;
-          if (!isValidFieldValue(registered, candidate.value)) {
-            fail(current, "invalid-field-value");
-            return;
-          }
-          next.set(key, candidate.value);
         }
         values = next;
         publish();
@@ -313,8 +350,42 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
       },
     });
 
+  const deliverUpdate = (current: Observation): void => {
+    const observer = current.observer;
+    let update: unknown;
+    try {
+      update = observer?.update;
+    } catch (error) {
+      raise("update", error);
+      fail(current, "update-failed");
+      return;
+    }
+    if (typeof update === "function") {
+      const next = threads;
+      invoke(current, "update", () => update.call(observer, next), () => fail(current, "update-failed"));
+      return;
+    }
+    teardown();
+    observe();
+  };
+
+  const settle = (current: Observation, result: unknown): void => {
+    const observer = (typeof result === "object" && result !== null ? result : {}) as FieldObserver;
+    if (!isCurrent(current)) {
+      disposeObserver(current, observer);
+      return;
+    }
+    clearTimeout(current.timer);
+    current.observer = observer;
+    setState({ status: "mounted" });
+    if (pendingUpdate && isCurrent(current)) {
+      pendingUpdate = false;
+      deliverUpdate(current);
+    }
+  };
+
   const observe = (): void => {
-    const current: Observation = { controller: new AbortController(), live: true, observer: null };
+    const current: Observation = { controller: new AbortController(), live: true, observer: null, timer: undefined };
     observation = current;
     setState({ status: "mounting" });
     let result: unknown;
@@ -325,19 +396,21 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
       fail(current, "mount-failed");
       return;
     }
-    if (current !== observation || !current.live) {
-      const late = result as FieldObserver | undefined;
-      if (late && typeof late.dispose === "function") {
-        try {
-          late.dispose();
-        } catch (error) {
-          raise("dispose", error);
-        }
-      }
+    const pending = promiseOf(result);
+    if (pending === null) {
+      settle(current, result);
       return;
     }
-    current.observer = typeof result === "object" && result !== null ? (result as FieldObserver) : {};
-    setState({ status: "mounted" });
+    current.timer = setTimeout(() => {
+      if (isCurrent(current) && state.status === "mounting") fail(current, "mount-timeout");
+    }, timeoutMs);
+    pending.then(
+      (observer) => settle(current, observer),
+      (error: unknown) => {
+        raise("observe", error);
+        fail(current, "mount-failed");
+      },
+    );
   };
 
   observe();
@@ -364,18 +437,11 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
         values = kept;
         publish();
       }
-      const observer = current.observer;
-      if (observer && typeof observer.update === "function") {
-        try {
-          observer.update(threads);
-        } catch (error) {
-          raise("update", error);
-          fail(current, "update-failed");
-        }
+      if (state.status === "mounting") {
+        pendingUpdate = true;
         return;
       }
-      teardown();
-      observe();
+      deliverUpdate(current);
     },
     suspend(reason) {
       if (state.status === "disposed") return;

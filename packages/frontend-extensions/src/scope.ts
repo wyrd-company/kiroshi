@@ -13,7 +13,7 @@ import type {
   ThreadScope,
   ViewPointId,
 } from "./contract.ts";
-import { setOwn } from "./records.ts";
+import { setOwn } from "./internal.ts";
 
 function record(value: unknown, what: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null) throw new TypeError(`${what} must be an object`);

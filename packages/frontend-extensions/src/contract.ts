@@ -127,7 +127,7 @@ export interface HostByPoint {
 // View contributions
 
 export interface MountContext<P extends ViewPointId> {
-  /** An empty element the host owns and empties after disposal. */
+  /** An empty element the host creates for this mount and detaches when the instance ends. */
   readonly element: HTMLElement;
   readonly scope: ScopeByPoint[P];
   /** Aborted when the instance is disposed, fails or is suspended. */
@@ -135,6 +135,10 @@ export interface MountContext<P extends ViewPointId> {
   readonly host: HostByPoint[P];
 }
 
+/**
+ * A callback can be `async`: the host treats a rejection of the promise it returns as it treats a
+ * throw, and only reports the error of a callback whose instance has already ended.
+ */
 export interface ViewInstance<P extends ViewPointId> {
   /** Without `update`, the host disposes the instance and mounts a new one with the new scope. */
   update?(scope: ScopeByPoint[P]): void;
@@ -200,6 +204,7 @@ export interface FieldContext {
   readonly signal: AbortSignal;
 }
 
+/** A callback can be `async`, with the same handling as for `ViewInstance`. */
 export interface FieldObserver {
   /** Without `update`, the host disposes the observer and observes the new list. */
   update?(threads: readonly ThreadRef[]): void;
@@ -210,7 +215,7 @@ interface FieldContributionBase<T extends FieldValueType> extends ContributionBa
   readonly valueType: T;
   /** One or more distinct capabilities. */
   readonly capabilities: readonly FieldCapability[];
-  observe(context: FieldContext): FieldObserver | void;
+  observe(context: FieldContext): FieldObserver | void | PromiseLike<FieldObserver | void>;
 }
 
 export interface TextFieldContribution extends FieldContributionBase<"text"> {}

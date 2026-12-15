@@ -82,7 +82,7 @@ description: |
 
   A view contribution's `mount` receives a context with four members:
 
-  - `element`, an empty element the host owns;
+  - `element`, an empty element the host creates for this mount inside its own container and detaches when the instance ends, so a late write from an ended instance never reaches the page;
   - `scope`;
   - `signal`, an `AbortSignal` the host aborts when the instance is disposed, fails or is suspended;
   - `host`, the calls the contribution can make.
@@ -90,16 +90,17 @@ description: |
   `mount` returns an instance with optional `update`, `focus` and `dispose` members, nothing, or a promise of either. The host applies these rules through `hostView`:
 
   - It calls `mount` once per instance.
-  - A mount that throws or rejects fails with `mount-failed`. A mount whose promise does not settle within 10 seconds fails with `mount-timeout`.
+  - A mount that throws or rejects fails with `mount-failed`, including a returned value whose `then` throws when it is read or called. A mount whose promise does not settle within 10 seconds fails with `mount-timeout`.
   - While a mount is pending, scope changes wait. When the mount settles after one or more changes, the instance receives one `update` with the latest scope.
   - Each new scope reaches `update`. A contribution without `update` is disposed and mounted again with the new scope. An `update` that throws fails with `update-failed`.
-  - Disposal aborts `signal`, calls the instance's `dispose` once and empties the element. An instance that settles after disposal, failure or suspension is disposed as soon as it settles.
+  - `update`, `focus` and `dispose` can be `async`. A rejected `update` fails with `update-failed` as a throwing one does, and a rejected `focus` or `dispose` is reported.
+  - Disposal aborts `signal`, calls the instance's `dispose` once and detaches the element. An instance that settles after disposal, failure or suspension is disposed as soon as it settles. A rejection from an instance that has ended is reported and changes nothing, so it never fails the instance that replaced it.
   - Errors from a contribution go to the host's error handler, which writes them to the console by default, and never reach the stock code that called the host.
   - After disposal, failure or suspension, the contribution's host calls have no effect.
 
   The host calls are `reportError(message)`, which fails the contribution with `reported` and shows its message without surrounding whitespace, shortened to 200 characters; `openThread(thread)`; and `openPage(pageId, location)`, which opens one of the same plugin's pages. A page's host adds `navigate(location, { replace })`, which moves within the page's own route. A right panel tab's host adds `close()`.
 
-  A thread field's `observe` receives the listed threads, a `sink` and a `signal`, and returns an observer with optional `update` and `dispose` members, or nothing. `hostThreadField` applies the view rules for failure, suspension, disposal and late calls to fields. It calls `update` with each new list of threads and drops the values of threads that are no longer listed. A field without `update` is observed again with the new list.
+  A thread field's `observe` receives the listed threads, a `sink` and a `signal`, and returns an observer with optional `update` and `dispose` members, nothing, or a promise of either, which settles under the mount rules. `hostThreadField` applies the view rules for failure, suspension, disposal and late calls to fields. It calls `update` with each new list of threads and drops the values of threads that are no longer listed. A field without `update` is observed again with the new list.
 
   ## Failure and availability
 

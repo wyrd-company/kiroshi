@@ -351,3 +351,84 @@ describe("hosted field grouping and filtering", () => {
     assert.deepEqual(filterHostedField(filtering, rows, { op: "lt", value: 3 }), rows);
   });
 });
+
+describe("asynchronous field callbacks", () => {
+  async function settled(run: () => void): Promise<unknown[]> {
+    const seen: unknown[] = [];
+    const listener = (reason: unknown) => seen.push(reason);
+    process.on("unhandledRejection", listener);
+    try {
+      run();
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
+    return seen;
+  }
+
+  const hosted = (observe: (context: FieldContext) => unknown) => {
+    const states: string[] = [];
+    const errors: string[] = [];
+    const target = hostThreadField(field({ valueType: "text", observe }), {
+      threads: [a1, b1],
+      onStateChange: (state) => states.push(state.status === "failed" ? `failed:${state.code}` : state.status),
+      onError: (event) => errors.push(event.phase),
+    });
+    return { target, states, errors };
+  };
+
+  it("fails on an observer update that rejects, with no unhandled rejection", async () => {
+    let started: ReturnType<typeof hosted> | undefined;
+    const unhandled = await settled(() => {
+      started = hosted(() => ({
+        async update() {
+          throw new Error("synthetic async field update");
+        },
+      }));
+      started.target.update([a1]);
+    });
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(started?.states, ["mounting", "mounted", "failed:update-failed"]);
+    assert.deepEqual(started?.errors, ["update"]);
+  });
+
+  it("fails on an observe that rejects, with no unhandled rejection", async () => {
+    let started: ReturnType<typeof hosted> | undefined;
+    const unhandled = await settled(() => {
+      started = hosted(() => Promise.reject(new Error("synthetic async observe")));
+    });
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(started?.states.at(-1), "failed:mount-failed");
+    assert.deepEqual(started?.errors, ["observe"]);
+  });
+
+  it("disposes an observer that settles after the field was suspended, and keeps the replacement", async () => {
+    const log: string[] = [];
+    let release: () => void = () => {};
+    let attempts = 0;
+    let started: ReturnType<typeof hosted> | undefined;
+    const unhandled = await settled(() => {
+      started = hosted(({ sink }) => {
+        attempts += 1;
+        if (attempts === 1) {
+          return new Promise((resolve) => {
+            release = () => {
+              sink.set([{ thread: a1, value: "stale" }]);
+              resolve({ dispose: () => log.push("first disposed") });
+            };
+          });
+        }
+        sink.set([{ thread: a1, value: "current" }]);
+        return { dispose: () => log.push("second disposed") };
+      });
+      started.target.suspend("signed-out");
+      started.target.resume();
+      release();
+    });
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(log, ["first disposed"]);
+    assert.equal(started?.target.value(a1), "current");
+    assert.equal(started?.target.state.status, "mounted");
+  });
+});
+

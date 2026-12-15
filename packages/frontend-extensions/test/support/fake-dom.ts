@@ -47,6 +47,13 @@ export class FakeElement {
     this.append(...nodes);
   }
 
+  remove(): void {
+    if (this.parent === null) return;
+    const siblings = this.parent.children;
+    siblings.splice(siblings.indexOf(this), 1);
+    this.parent = null;
+  }
+
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
   }
