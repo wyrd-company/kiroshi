@@ -2,6 +2,7 @@
 // registers nothing; every other definition registers normally.
 import {
   CONTRACT_VERSION,
+  CONTRIBUTIONS_MAX,
   CONTRIBUTION_ID_MAX_LENGTH,
   CONTRIBUTION_ID_PATTERN,
   EXTENSION_POINTS,
@@ -103,7 +104,7 @@ export function checkContractVersion(declared: unknown): VersionCheck {
     return {
       ok: false,
       code: "invalid-contract-version",
-      message: `contract version ${JSON.stringify(declared)} is not MAJOR.MINOR`,
+      message: `contract version ${describeValue(declared)} is not MAJOR.MINOR`,
     };
   }
   const [major, minor] = parsed;
@@ -111,7 +112,7 @@ export function checkContractVersion(declared: unknown): VersionCheck {
     return {
       ok: false,
       code: "incompatible-contract-version",
-      message: `contract version ${String(declared)} is not supported by runtime ${CONTRACT_VERSION}`,
+      message: `contract version ${declared as string} is not supported by runtime ${CONTRACT_VERSION}`,
     };
   }
   return { ok: true };
@@ -127,16 +128,24 @@ export type IntegrationCheck =
 
 /** Checks an integration edit's declared extension point and contract version. */
 export function checkIntegration(declaration: unknown): IntegrationCheck {
-  const source = typeof declaration === "object" && declaration !== null ? (declaration as Record<string, unknown>) : {};
-  if (!isPoint(source.point)) {
+  let point: unknown;
+  let contractVersion: unknown;
+  try {
+    const source = typeof declaration === "object" && declaration !== null ? (declaration as Record<string, unknown>) : {};
+    point = source.point;
+    contractVersion = source.contractVersion;
+  } catch (error) {
+    return { ok: false, code: "unknown-extension-point", message: `reading the declaration threw ${describeError(error)}` };
+  }
+  if (!isPoint(point)) {
     return {
       ok: false,
       code: "unknown-extension-point",
-      message: `extension point ${JSON.stringify(source.point)} is not one of ${EXTENSION_POINTS.join(", ")}`,
+      message: `extension point ${describeValue(point)} is not one of ${EXTENSION_POINTS.join(", ")}`,
     };
   }
-  const version = checkContractVersion(source.contractVersion);
-  return version.ok ? version : { ok: false, code: version.code, message: `${source.point}: ${version.message}` };
+  const version = checkContractVersion(contractVersion);
+  return version.ok ? version : { ok: false, code: version.code, message: `${point}: ${version.message}` };
 }
 
 function isPoint(value: unknown): value is ExtensionPointId {
@@ -183,7 +192,111 @@ export function compareContributions(
 
 type Problem = { readonly code: DiagnosticCode; readonly message: string; readonly contributionId?: string; readonly point?: string };
 
-function fieldProblems(value: Record<string, unknown>): string[] {
+/** A safe description of any value for a diagnostic message. It never throws. */
+export function describeValue(value: unknown): string {
+  switch (typeof value) {
+    case "bigint":
+      return `${value}n`;
+    case "symbol":
+      return "a symbol";
+    case "function":
+      return "a function";
+    case "undefined":
+      return "undefined";
+    default:
+      try {
+        return JSON.stringify(value) ?? "an unserializable value";
+      } catch {
+        return "an unserializable value";
+      }
+  }
+}
+
+function describeError(error: unknown): string {
+  try {
+    if (error instanceof Error) return `${error.name}: ${error.message}`;
+  } catch {
+    // A hostile error object falls through to the generic description.
+  }
+  return describeValue(error);
+}
+
+/** A plain copy of what a definition declared. Each property is read once, inside the registry's error handling. */
+interface ContributionSnapshot {
+  readonly isObject: boolean;
+  readonly object: object | undefined;
+  readonly point: unknown;
+  readonly id: unknown;
+  readonly title: unknown;
+  readonly order: unknown;
+  readonly valueType: unknown;
+  readonly capabilities: unknown;
+  readonly choices: unknown;
+  readonly mount: unknown;
+  readonly observe: unknown;
+}
+
+interface DefinitionSnapshot {
+  readonly pluginId: unknown;
+  readonly contractVersion: unknown;
+  /** Null when `contributions` is not an array, or lists more than CONTRIBUTIONS_MAX. */
+  readonly contributions: readonly ContributionSnapshot[] | null;
+  readonly contributionCount: number;
+}
+
+/** Copies an array element by element with a bounded length. Holes become undefined. */
+function copyArray(value: unknown, max: number): unknown[] | "not-array" | "too-long" {
+  if (!Array.isArray(value)) return "not-array";
+  const length = value.length;
+  if (length > max) return "too-long";
+  const copy: unknown[] = [];
+  for (let index = 0; index < length; index += 1) copy.push(value[index]);
+  return copy;
+}
+
+function snapshotContribution(value: unknown): ContributionSnapshot {
+  if (!isRecord(value)) {
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, mount: undefined, observe: undefined };
+  }
+  const capabilities = copyArray(value.capabilities, FIELD_CAPABILITIES.length);
+  const choices = value.choices;
+  const choiceCopy = choices === undefined ? undefined : copyArray(choices, FIELD_CHOICES_MAX);
+  return {
+    isObject: true,
+    object: value,
+    point: value.point,
+    id: value.id,
+    title: value.title,
+    order: value.order,
+    valueType: value.valueType,
+    capabilities: capabilities === "not-array" ? value.capabilities : capabilities,
+    choices:
+      choiceCopy === undefined || typeof choiceCopy === "string"
+        ? choiceCopy === "too-long"
+          ? "too-long"
+          : choices
+        : choiceCopy.map((choice) => (isRecord(choice) ? { isObject: true, value: choice.value, label: choice.label } : { isObject: false })),
+    mount: value.mount,
+    observe: value.observe,
+  };
+}
+
+function snapshotDefinition(definition: Record<string, unknown>): DefinitionSnapshot {
+  const pluginId = definition.pluginId;
+  const contractVersion = definition.contractVersion;
+  const raw = definition.contributions;
+  const contributions = copyArray(raw, CONTRIBUTIONS_MAX);
+  return {
+    pluginId,
+    contractVersion,
+    contributions: typeof contributions === "string" ? null : contributions.map(snapshotContribution),
+    contributionCount: contributions === "too-long" ? Number.POSITIVE_INFINITY : typeof contributions === "string" ? -1 : contributions.length,
+  };
+}
+
+type ChoiceSnapshot = { readonly isObject: boolean; readonly value?: unknown; readonly label?: unknown };
+
+function fieldProblems(value: ContributionSnapshot): string[] {
   const problems: string[] = [];
   const valueType = value.valueType;
   if (!(FIELD_VALUE_TYPES as readonly unknown[]).includes(valueType)) {
@@ -200,22 +313,22 @@ function fieldProblems(value: Record<string, unknown>): string[] {
   }
   if (valueType === "choice") {
     const choices = value.choices;
-    if (!Array.isArray(choices) || choices.length === 0 || choices.length > FIELD_CHOICES_MAX) {
+    if (!Array.isArray(choices) || choices.length === 0) {
       problems.push(`choices must list 1 to ${FIELD_CHOICES_MAX} choices`);
     } else {
       const seen = new Set<string>();
-      for (const choice of choices) {
-        if (!isRecord(choice) || typeof choice.value !== "string" || choice.value.length === 0 || choice.value.length > FIELD_TEXT_MAX_LENGTH) {
+      for (const choice of choices as readonly ChoiceSnapshot[]) {
+        if (!choice.isObject || typeof choice.value !== "string" || choice.value.length === 0 || choice.value.length > FIELD_TEXT_MAX_LENGTH) {
           problems.push(`each choice value must be a string of 1 to ${FIELD_TEXT_MAX_LENGTH} characters`);
           break;
         }
         const label = titleProblem(choice.label);
         if (label !== null) {
-          problems.push(`choice ${JSON.stringify(choice.value)} label ${label}`);
+          problems.push(`choice ${describeValue(choice.value)} label ${label}`);
           break;
         }
         if (seen.has(choice.value)) {
-          problems.push(`choice value ${JSON.stringify(choice.value)} repeats`);
+          problems.push(`choice value ${describeValue(choice.value)} repeats`);
           break;
         }
         seen.add(choice.value);
@@ -228,15 +341,15 @@ function fieldProblems(value: Record<string, unknown>): string[] {
   return problems;
 }
 
-function contributionProblems(value: unknown, index: number): Problem[] {
-  if (!isRecord(value)) {
+function contributionProblems(value: ContributionSnapshot, index: number): Problem[] {
+  if (!value.isObject) {
     return [{ code: "invalid-contribution", message: `contribution ${index} must be an object` }];
   }
   const id = typeof value.id === "string" ? value.id : undefined;
   const where = { ...(id === undefined ? {} : { contributionId: id }), ...(typeof value.point === "string" ? { point: value.point } : {}) };
-  const label = id === undefined ? `contribution ${index}` : `contribution ${JSON.stringify(id)}`;
+  const label = id === undefined ? `contribution ${index}` : `contribution ${describeValue(id)}`;
   if (!isPoint(value.point)) {
-    return [{ code: "unknown-extension-point", message: `${label} names unknown extension point ${JSON.stringify(value.point)}`, ...where }];
+    return [{ code: "unknown-extension-point", message: `${label} names unknown extension point ${describeValue(value.point)}`, ...where }];
   }
   const problems: Problem[] = [];
   if (!isValidContributionId(value.id)) {
@@ -258,10 +371,8 @@ function contributionProblems(value: unknown, index: number): Problem[] {
   return problems;
 }
 
-function register(entry: DefinitionEntry, definition: Record<string, unknown>): RegisteredContribution<ExtensionPointId>[] {
-  const pluginId = definition.pluginId as string;
-  const source = entry.source;
-  return (definition.contributions as readonly Record<string, unknown>[]).map((value) => {
+function register(source: string, pluginId: string, contributions: readonly ContributionSnapshot[]): RegisteredContribution<ExtensionPointId>[] {
+  return contributions.map((value) => {
     const point = value.point as ExtensionPointId;
     const id = value.id as string;
     const base = {
@@ -272,11 +383,11 @@ function register(entry: DefinitionEntry, definition: Record<string, unknown>): 
       title: value.title as string,
       order: (value.order as number | undefined) ?? 0,
       source,
-      contribution: value,
+      contribution: value.object,
     };
     if (point !== "thread-field") return Object.freeze(base) as unknown as RegisteredContribution<ExtensionPointId>;
     const choices = Array.isArray(value.choices)
-      ? Object.freeze((value.choices as readonly FieldChoice[]).map((choice) => Object.freeze({ value: choice.value, label: choice.label })))
+      ? Object.freeze((value.choices as readonly ChoiceSnapshot[]).map((choice) => Object.freeze({ value: choice.value as string, label: choice.label as string })))
       : null;
     return Object.freeze({
       ...base,
@@ -305,62 +416,78 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
     );
   };
 
-  const sourcesById = new Map<string, string[]>();
-  for (const entry of entries) {
-    if (isRecord(entry.definition) && isValidPluginId(entry.definition.pluginId)) {
-      const sources = sourcesById.get(entry.definition.pluginId) ?? [];
-      sources.push(entry.source);
-      sourcesById.set(entry.definition.pluginId, sources);
+  // Read every definition once, inside error handling, before validating any of them.
+  const snapshots = entries.map((entry): DefinitionSnapshot | Problem => {
+    try {
+      const definition = entry.definition;
+      if (!isRecord(definition)) {
+        return { code: "invalid-definition", message: "the bundle's default export must be a plugin definition object" };
+      }
+      return snapshotDefinition(definition);
+    } catch (error) {
+      return { code: "invalid-definition", message: `reading the definition threw ${describeError(error)}` };
     }
-  }
+  });
 
-  for (const entry of entries) {
-    const definition = entry.definition;
-    if (!isRecord(definition)) {
-      report(entry, undefined, { code: "invalid-definition", message: "the bundle's default export must be a plugin definition object" });
-      continue;
+  const sourcesById = new Map<string, string[]>();
+  entries.forEach((entry, index) => {
+    const snapshot = snapshots[index];
+    if (snapshot !== undefined && "pluginId" in snapshot && isValidPluginId(snapshot.pluginId)) {
+      sourcesById.set(snapshot.pluginId, [...(sourcesById.get(snapshot.pluginId) ?? []), entry.source]);
     }
-    if (!isValidPluginId(definition.pluginId)) {
+  });
+
+  entries.forEach((entry, index) => {
+    const snapshot = snapshots[index];
+    if (snapshot === undefined) return;
+    if (!("pluginId" in snapshot)) {
+      report(entry, undefined, snapshot);
+      return;
+    }
+    if (!isValidPluginId(snapshot.pluginId)) {
       report(entry, undefined, {
         code: "invalid-plugin-id",
-        message: `pluginId ${JSON.stringify(definition.pluginId)} must match ${PLUGIN_ID_PATTERN.source} with at most ${PLUGIN_ID_MAX_LENGTH} characters`,
+        message: `pluginId ${describeValue(snapshot.pluginId)} must match ${PLUGIN_ID_PATTERN.source} with at most ${PLUGIN_ID_MAX_LENGTH} characters`,
       });
-      continue;
+      return;
     }
-    const pluginId = definition.pluginId;
+    const pluginId = snapshot.pluginId;
     const sources = sourcesById.get(pluginId) ?? [];
     if (sources.length > 1) {
       report(entry, pluginId, { code: "duplicate-plugin", message: `plugin ${pluginId} is defined by ${sources.length} bundles: ${sources.join(", ")}` });
-      continue;
+      return;
     }
-    const version = checkContractVersion(definition.contractVersion);
+    const version = checkContractVersion(snapshot.contractVersion);
     if (!version.ok) {
       report(entry, pluginId, { code: version.code, message: version.message });
-      continue;
+      return;
     }
-    if (!Array.isArray(definition.contributions)) {
-      report(entry, pluginId, { code: "invalid-definition", message: "contributions must be an array" });
-      continue;
+    if (snapshot.contributions === null) {
+      report(entry, pluginId, {
+        code: "invalid-definition",
+        message: snapshot.contributionCount === -1 ? "contributions must be an array" : `contributions must list at most ${CONTRIBUTIONS_MAX} contributions`,
+      });
+      return;
     }
-    const problems = definition.contributions.flatMap((value: unknown, index: number) => contributionProblems(value, index));
+    const problems = snapshot.contributions.flatMap((value, position) => contributionProblems(value, position));
     const points = new Map<string, string[]>();
-    for (const value of definition.contributions as unknown[]) {
-      if (isRecord(value) && isValidContributionId(value.id)) {
+    for (const value of snapshot.contributions) {
+      if (value.isObject && isValidContributionId(value.id)) {
         points.set(value.id, [...(points.get(value.id) ?? []), String(value.point)]);
       }
     }
     for (const [id, declared] of points) {
       if (declared.length > 1) {
-        problems.push({ code: "duplicate-contribution", message: `contribution id ${JSON.stringify(id)} is declared ${declared.length} times, at ${declared.join(", ")}`, contributionId: id });
+        problems.push({ code: "duplicate-contribution", message: `contribution id ${describeValue(id)} is declared ${declared.length} times, at ${declared.join(", ")}`, contributionId: id });
       }
     }
     if (problems.length > 0) {
       for (const problem of problems) report(entry, pluginId, problem);
-      continue;
+      return;
     }
-    plugins.push(Object.freeze({ pluginId, source: entry.source, contractVersion: definition.contractVersion as ContractVersion }));
-    for (const registered of register(entry, definition)) byPoint.get(registered.point)?.push(registered);
-  }
+    plugins.push(Object.freeze({ pluginId, source: entry.source, contractVersion: snapshot.contractVersion as ContractVersion }));
+    for (const registered of register(entry.source, pluginId, snapshot.contributions)) byPoint.get(registered.point)?.push(registered);
+  });
 
   for (const list of byPoint.values()) {
     list.sort(compareContributions);

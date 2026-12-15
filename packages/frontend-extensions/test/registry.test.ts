@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   CONTRACT_VERSION,
+  CONTRIBUTIONS_MAX,
   EXTENSION_POINTS,
   SUPPORTED_CONTRACT_VERSIONS,
   checkContractVersion,
@@ -178,6 +179,78 @@ describe("contract versions", () => {
       assert.equal(registry.isEmpty(), true);
     });
   }
+});
+
+describe("malformed bundles", () => {
+  const neighbor = { source: "neighbor", definition: plugin("valid.neighbor", [widget("kept")]) };
+  const load = (definition: unknown) => {
+    const registry = createRegistry([{ source: "malformed", definition }, neighbor]);
+    assert.deepEqual(registry.plugins.map((entry) => entry.pluginId), ["valid.neighbor"], "the valid neighbor still registers");
+    assert.equal(registry.find("sidebar-widget", "valid.neighbor", "kept")?.title, "Widget kept");
+    assert.ok(registry.diagnostics.length > 0);
+    assert.ok(registry.diagnostics.every((diagnostic) => diagnostic.source === "malformed"), JSON.stringify(registry.diagnostics));
+    return registry.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message]);
+  };
+
+  it("rejects a sparse contributions array", () => {
+    assert.deepEqual(load(plugin("sparse", [, widget("one")])), [["invalid-contribution", "contribution 0 must be an object"]]);
+  });
+
+  it("rejects a bigint contract version without throwing", () => {
+    assert.deepEqual(load(plugin("big", [widget("one")], 1n)), [["invalid-contract-version", "contract version 1n is not MAJOR.MINOR"]]);
+    assert.deepEqual(checkIntegration({ point: "sidebar-widget", contractVersion: 1n }), {
+      ok: false,
+      code: "invalid-contract-version",
+      message: "sidebar-widget: contract version 1n is not MAJOR.MINOR",
+    });
+  });
+
+  it("rejects a sparse capabilities array", () => {
+    const field = { point: "thread-field", id: "f", title: "F", valueType: "text", observe() {} };
+    assert.deepEqual(load(plugin("sparse-capabilities", [{ ...field, capabilities: [, "display"] }])), [
+      ["invalid-contribution", 'contribution "f" capabilities must list one or more distinct values of display, group, filter'],
+    ]);
+  });
+
+  it("rejects a definition whose properties throw when read", () => {
+    const throwing = Object.defineProperty({ contractVersion: "1.0", contributions: [] }, "pluginId", {
+      get() {
+        throw new Error("synthetic getter");
+      },
+    });
+    assert.deepEqual(load(throwing), [["invalid-definition", "reading the definition threw Error: synthetic getter"]]);
+    const contribution = Object.defineProperty({ point: "sidebar-widget", id: "x", mount() {} }, "title", {
+      get() {
+        throw new TypeError("synthetic title");
+      },
+    });
+    assert.deepEqual(load(plugin("throwing-contribution", [contribution])), [
+      ["invalid-definition", "reading the definition threw TypeError: synthetic title"],
+    ]);
+    assert.deepEqual(load(new Proxy({}, { get() { throw new RangeError("synthetic proxy"); } })), [
+      ["invalid-definition", "reading the definition threw RangeError: synthetic proxy"],
+    ]);
+  });
+
+  it("rejects more contributions than the limit without reading them all", () => {
+    const huge = new Array(2 ** 31);
+    assert.deepEqual(load(plugin("huge", huge)), [["invalid-definition", `contributions must list at most ${CONTRIBUTIONS_MAX} contributions`]]);
+  });
+
+  it("registers the values it validated when a getter changes its answer", () => {
+    let reads = 0;
+    const shifting = Object.defineProperty({ id: "shifty", title: "Shifty", mount() {} }, "point", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return reads === 1 ? "sidebar-widget" : "not-a-point";
+      },
+    });
+    const registry = createRegistry([{ source: "shifting", definition: plugin("shifting", [shifting]) }]);
+    assert.deepEqual(registry.diagnostics, []);
+    assert.equal(registry.find("sidebar-widget", "shifting", "shifty")?.point, "sidebar-widget");
+    assert.equal(reads, 1, "each property is read once");
+  });
 });
 
 describe("integration declarations", () => {

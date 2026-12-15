@@ -33,6 +33,8 @@ export const PLUGIN_ID_MAX_LENGTH = 64;
 export const CONTRIBUTION_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const CONTRIBUTION_ID_MAX_LENGTH = 48;
 export const TITLE_MAX_LENGTH = 60;
+/** The most contributions one plugin definition can declare. */
+export const CONTRIBUTIONS_MAX = 64;
 export const ORDER_MIN = -1000;
 export const ORDER_MAX = 1000;
 export const MOUNT_TIMEOUT_MS = 10_000;

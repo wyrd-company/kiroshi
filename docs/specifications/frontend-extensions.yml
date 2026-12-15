@@ -48,7 +48,7 @@ description: |
 
   | Code | Problem |
   | --- | --- |
-  | `invalid-definition` | The default export is not an object, or `contributions` is not an array. |
+  | `invalid-definition` | The default export is not an object, `contributions` is not an array or lists more than 64 contributions, or reading the definition throws. |
   | `invalid-plugin-id` | `pluginId` does not have the plugin ID form. |
   | `invalid-contract-version` | `contractVersion` is not `MAJOR.MINOR`. |
   | `incompatible-contract-version` | The runtime does not accept `contractVersion`. The definition's contributions are not examined. |
@@ -58,7 +58,7 @@ description: |
   | `duplicate-contribution` | One plugin declares the same contribution ID more than once, at any points. |
   | `invalid-contribution` | A title, order, function or thread field member is invalid. Every invalid member is reported. |
 
-  The registry copies each accepted contribution's metadata into a frozen record, so a plugin that changes its definition object afterwards changes nothing the host reads. With no definitions, or none accepted, every extension point is empty.
+  The registry reads each property of a definition once, element by element and inside its error handling, so a sparse array, a throwing getter or a value that cannot be serialized becomes a diagnostic for that bundle alone, and a getter that answers differently later changes nothing. It registers the values it validated, in frozen records, so a plugin that changes its definition object afterwards changes nothing the host reads. With no definitions, or none accepted, every extension point is empty.
 
   ## Extension points
 
