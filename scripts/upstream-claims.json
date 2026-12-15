@@ -10,6 +10,7 @@
     { "ref": "v0.1.15", "path": "docs/user/custom-frontends.md" }
   ],
   "citations": [
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/app/DesktopCustomFrontend.ts#L37-L45", "contains": ["const reload = window.runMainContentsCommand(\"forceReload\");"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L173-L183", "contains": ["response.headers.get(DESKTOP_FRONTEND_HEADER) !== instance", "return new Response(null, { status: 503 });"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopApplicationMenu.ts#L345-L356", "contains": ["label: m(msg(\"Reload\"))", "click: mainContentsClick(\"reload\")", "click: mainContentsClick(\"forceReload\")"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopWindow.ts#L1447-L1454", "contains": ["if (command === \"reload\") webContents.reload();", "webContents.reloadIgnoringCache();"]},
