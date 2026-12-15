@@ -91,12 +91,15 @@ export function validateReleaseInput(input) {
     need(typeof input.lockfile.sha256 === "string" && SHA256.test(input.lockfile.sha256), "lockfile.sha256 must be a sha256 hex digest");
   }
 
+  const page = typeof input.upstream === "string" && typeof input.tag === "string" ? releasePage(input) : null;
   for (const kind of ["desktop", "server"]) {
     const release = input[kind];
     need(isObject(release), `${kind} must name its version and downloads`);
     if (!isObject(release)) continue;
     need(release.version === input.version, `${kind}.version must equal version ${input.version}`);
     need(typeof release.release === "string" && /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/tag\/[^/]+$/.test(release.release), `${kind}.release must be the GitHub release page`);
+    if (page) need(release.release === page, `${kind}.release must be ${page}, the release page of ${input.tag} in ${input.upstream}`);
+    else need(typeof release.release === "string" && release.release.endsWith(`/releases/tag/${input.tag}`), `${kind}.release must be the release page of ${input.tag}`);
     need(isObject(release.assets) && Object.keys(release.assets).length > 0, `${kind}.assets must list at least one platform`);
     for (const [platform, asset] of Object.entries(isObject(release.assets) ? release.assets : {})) {
       const where = `${kind}.assets.${platform}`;
@@ -111,6 +114,10 @@ export function validateReleaseInput(input) {
         need(asset.checksums === "SHA256SUMS", `${where}.checksums must be SHA256SUMS`);
       }
     }
+  }
+
+  if (isObject(input.desktop) && isObject(input.server)) {
+    need(input.desktop.release === input.server.release, "desktop.release and server.release must be the same release page");
   }
 
   if (input.reference !== undefined) {
@@ -137,6 +144,29 @@ export function validateReleaseInput(input) {
   return problems;
 }
 
+// The GitHub release page of the input's tag in its upstream repository, or null when the
+// upstream is not a GitHub repository.
+export function releasePage(input) {
+  const match = input.upstream.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
+  return match ? `https://github.com/${match[1]}/${match[2]}/releases/tag/${input.tag}` : null;
+}
+
+// Checks that GitHub's record of a release is the input's tag and that each named asset is
+// served from that tag, before anything is downloaded.
+export function checkReleaseMetadata(input, releaseUrl, metadata, names) {
+  const base = releaseUrl.replace("/releases/tag/", "/releases/download/");
+  const problems = [];
+  if (metadata?.tag_name !== input.tag) problems.push(`GitHub returned release ${metadata?.tag_name ?? "(none)"} for ${releaseUrl}, not ${input.tag}`);
+  for (const name of names) {
+    const record = metadata?.assets?.find((asset) => asset.name === name);
+    if (!record) problems.push(`release ${input.tag} has no asset ${name}`);
+    else if (record.browser_download_url !== `${base}/${name}`) problems.push(`asset ${name} is served from ${record.browser_download_url}, not ${base}/${name}`);
+  }
+  if (problems.length > 0) {
+    throw new PrerequisiteError("release-record", `The release record does not match ${input.tag}; nothing was downloaded:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+  }
+}
+
 export function loadReleaseInput(path) {
   let input;
   try {
@@ -151,8 +181,15 @@ export function loadReleaseInput(path) {
   return input;
 }
 
+// The caller's environment without Git's repository and configuration variables, such as
+// GIT_DIR and GIT_WORK_TREE, which would redirect every command to another repository. Each
+// command names its repository explicitly instead.
+export function gitEnvironment(base = process.env) {
+  return { ...Object.fromEntries(Object.entries(base).filter(([name]) => !name.startsWith("GIT_"))), GIT_TERMINAL_PROMPT: "0" };
+}
+
 export const git = (args, options = {}) =>
-  execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024, ...options });
+  execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024, ...options, env: gitEnvironment(options.env) });
 
 // Resolves a tag in a remote or local repository to the commit it names, peeling annotated
 // tags. Returns null when the repository has no such tag.
@@ -221,61 +258,132 @@ export function checkCapabilities(input, results) {
   );
 }
 
-// Finds every environment variable a source file reads: process.env and import.meta.env
-// members, the repository environment object the web config builds, and the quoted names
-// scripts/lib/public-config.ts looks up.
-export function scanBuildVariables(path, text) {
+// Finds every environment variable a source file reads from process.env or import.meta.env:
+// member and string-indexed reads, destructured names, reads through an alias assigned from
+// either object, reads of the repository environment object the web config builds, and the
+// quoted names scripts/lib/public-config.ts looks up. Any other use of the environment, such as
+// a computed index, a rest element or passing the object on, is returned as unrecognized,
+// because its variables cannot be listed.
+export function scanEnvUses(path, text) {
   const names = new Set();
-  const member = /\b(?:process\.env|import\.meta\.env|repoEnv|baseEnv)(?:\?\.|\.)([A-Za-z_][A-Za-z0-9_]*)/g;
-  const indexed = /\b(?:process\.env|import\.meta\.env|repoEnv|baseEnv)\??\.?\[\s*["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\s*\]/g;
-  for (const pattern of [member, indexed]) for (const match of text.matchAll(pattern)) names.add(match[1]);
+  const unrecognized = [];
+  const lines = text.split("\n");
+  const flag = (index) => {
+    const line = text.slice(0, index).split("\n").length;
+    unrecognized.push({ line, text: lines[line - 1].trim() });
+  };
+  const readAfter = (after) => {
+    const member = after.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
+    if (member) return member[1];
+    const indexed = after.match(/^\s*(?:\?\.)?\[\s*(["'`])([A-Za-z_][A-Za-z0-9_]*)\1\s*\]/);
+    return indexed ? indexed[2] : null;
+  };
+  const aliases = new Map();
+  for (const match of text.matchAll(/\b(?:process\.env|import\.meta\.env)\b/g)) {
+    const read = readAfter(text.slice(match.index + match[0].length));
+    if (read) {
+      names.add(read);
+      continue;
+    }
+    const before = text.slice(0, match.index).replace(/\s+$/, "");
+    if (/\bObject\.assign\(\s*$/.test(before)) continue; // the target of a write
+    if (!before.endsWith("=") || "=!<>+-*/%&|^?".includes(before.at(-2))) {
+      flag(match.index);
+      continue;
+    }
+    const target = before.slice(0, -1).replace(/\s+$/, "");
+    if (target.endsWith("}")) {
+      let depth = 0;
+      let open = target.length - 1;
+      for (; open >= 0; open -= 1) {
+        if (target[open] === "}") depth += 1;
+        else if (target[open] === "{" && --depth === 0) break;
+      }
+      const entries = [];
+      let current = "";
+      let nested = 0;
+      for (const character of target.slice(open + 1, -1)) {
+        if ("{[(".includes(character)) nested += 1;
+        if ("}])".includes(character)) nested -= 1;
+        if (character === "," && nested === 0) {
+          entries.push(current);
+          current = "";
+        } else current += character;
+      }
+      entries.push(current);
+      for (const entry of entries.map((item) => item.trim()).filter(Boolean)) {
+        const key = entry.match(/^(?:(["'])([A-Za-z_][A-Za-z0-9_]*)\1|([A-Za-z_$][\w$]*))\s*(?:[:=,]|$)/);
+        if (entry.startsWith("...") || !key) flag(match.index);
+        else names.add(key[2] ?? key[3]);
+      }
+      continue;
+    }
+    const alias = target.match(/(?:^|[\s(,{;])([A-Za-z_$][\w$]*)$/);
+    if (alias) aliases.set(alias[1], match.index);
+    else flag(match.index);
+  }
+  // Reads through an alias, such as `baseEnv = process.env`, and the repository environment
+  // the web config merges from its env files and the process environment.
+  for (const alias of new Set([...aliases.keys(), "repoEnv", "baseEnv"])) {
+    for (const use of text.matchAll(new RegExp(`(?<![\\w$.])${alias.replaceAll("$", "\\$")}(?![\\w$])`, "g"))) {
+      const read = readAfter(text.slice(use.index + use[0].length));
+      if (read) names.add(read);
+      else if (aliases.has(alias) && use.index < aliases.get(alias) && /^\s*=/.test(text.slice(use.index + use[0].length))) continue; // its declaration
+      else if (aliases.has(alias) && path !== "scripts/lib/public-config.ts") flag(use.index);
+    }
+  }
   if (path === "scripts/lib/public-config.ts") {
     for (const match of text.matchAll(/["']([A-Z][A-Z0-9_]*_[A-Z0-9_]+)["']/g)) names.add(match[1]);
   }
   for (const name of VITE_BUILT_INS) names.delete(name);
-  return names;
+  return { names, unrecognized };
 }
+
+export const scanBuildVariables = (path, text) => scanEnvUses(path, text).names;
 
 export function isBuildSource(path) {
   return /\.(?:[cm]?[jt]sx?)$/.test(path) && !/\.(?:test|browser\.test)\.[cm]?[jt]sx?$/.test(path) && !path.includes("/__tests__/");
 }
 
-// Scans the build sources at a commit, returning each variable with the files that read it.
+// Scans the build sources at a commit, returning each variable with the files that read it and
+// every use of the environment the scan cannot list.
 export function scanBuildInputsAtCommit(gitDir, commit) {
-  const found = new Map();
+  const variables = new Map();
+  const unrecognized = [];
   for (const path of listAtCommit(gitDir, commit, BUILD_INPUT_SOURCES).filter(isBuildSource)) {
-    for (const name of scanBuildVariables(path, readAtCommit(gitDir, commit, path) ?? "")) {
-      if (!found.has(name)) found.set(name, new Set());
-      found.get(name).add(path);
+    const scan = scanEnvUses(path, readAtCommit(gitDir, commit, path) ?? "");
+    for (const name of scan.names) {
+      if (!variables.has(name)) variables.set(name, new Set());
+      variables.get(name).add(path);
     }
+    for (const use of scan.unrecognized) unrecognized.push({ path, ...use });
   }
-  return found;
+  return { variables, unrecognized };
 }
 
 // Splits the scanned variables into those the release input sets, leaves unset and omits.
-export function classifyBuildInputs(scanned, environment) {
+export function classifyBuildInputs({ variables, unrecognized = [] }, environment) {
   const set = {};
   const unset = [];
   const unclassified = [];
-  for (const name of [...scanned.keys()].sort()) {
-    if (!Object.hasOwn(environment, name)) unclassified.push({ name, files: [...scanned.get(name)].sort() });
+  for (const name of [...variables.keys()].sort()) {
+    if (!Object.hasOwn(environment, name)) unclassified.push({ name, files: [...variables.get(name)].sort() });
     else if (environment[name] === null) unset.push(name);
     else set[name] = environment[name];
   }
   const notRead = Object.keys(environment)
-    .filter((name) => !scanned.has(name))
+    .filter((name) => !variables.has(name))
     .sort();
-  return { set, unset, unclassified, notRead };
+  return { set, unset, unclassified, unrecognized, notRead };
 }
 
 export function checkBuildInputs(input, classification) {
-  if (classification.unclassified.length === 0) return;
-  throw new PrerequisiteError(
-    "build-inputs",
-    `${input.tag} reads build variables the release input does not classify:\n` +
-      classification.unclassified.map(({ name, files }) => `  - ${name} (read in ${files.join(", ")})`).join("\n") +
-      "\nAdd each to build.environment with its value, or null to keep it unset, after checking how the build uses it.",
-  );
+  const problems = [
+    ...classification.unclassified.map(({ name, files }) => `${name} (read in ${files.join(", ")}) has no classification; add it to build.environment with its value, or null to keep it unset`),
+    ...classification.unrecognized.map(({ path, line, text }) => `${path}:${line} uses the environment in a way the scan cannot list (${text}); check which variables it reads`),
+  ];
+  if (problems.length === 0) return;
+  throw new PrerequisiteError("build-inputs", `${input.tag} reads build variables the release input does not account for:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
 }
 
 // Compares the toolchain and lockfile the release commit declares with the release input.
@@ -305,13 +413,21 @@ export function checkDeclaredToolchain(input, { packageJson, lockfile }) {
   }
 }
 
-export function checkNoEnvFiles(input, read) {
-  const present = FORBIDDEN_ENV_FILES.filter((path) => read(path) !== null);
-  if (present.length > 0) {
-    throw new PrerequisiteError(
-      "env-files",
-      `${input.tag} commits ${present.join(" and ")}, which the web build merges into its environment. Classify every value they set before building.`,
-    );
+// Lists the dotenv files the build would load at a commit: the repository root's .env and
+// .env.local, which scripts/lib/public-config.ts merges, and every .env file in the build
+// workspace, which Vite loads for the build's mode. .env.example is documentation only.
+export function findEnvFiles(gitDir, commit, workspace) {
+  const list = (directory) =>
+    git(["--git-dir", gitDir, "ls-tree", "--name-only", commit, ...(directory ? [`${directory}/`] : [])]).split("\n").filter(Boolean);
+  const isWorkspaceEnv = (path) => /^\.env(?:\..+)?$/.test(path.split("/").pop()) && path.split("/").pop() !== ".env.example";
+  return [...list("").filter((path) => FORBIDDEN_ENV_FILES.includes(path)), ...list(workspace).filter(isWorkspaceEnv)];
+}
+
+export function checkNoEnvFiles(input, { present, viteConfig }) {
+  const problems = present.map((path) => `${path} is committed, and the web build loads its values regardless of the process environment`);
+  if (viteConfig !== null && /\benvDir\b/.test(viteConfig)) problems.push(`${input.build.workspace}/vite.config.ts sets envDir, so the build may load dotenv files from elsewhere`);
+  if (problems.length > 0) {
+    throw new PrerequisiteError("env-files", `${input.tag} gives the build values outside the release input:\n${problems.map((p) => `  - ${p}`).join("\n")}\nClassify every value they set before building.`);
   }
 }
 

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -17,10 +17,13 @@ import {
   checkDeclaredToolchain,
   checkLocalToolchain,
   checkNoEnvFiles,
+  checkReleaseMetadata,
   checkOriginRelative,
   checkTagRevision,
   classifyBuildInputs,
   digestTree,
+  findEnvFiles,
+  gitEnvironment,
   parseSha256Sums,
   parseUpdateManifest,
   PrerequisiteError,
@@ -29,6 +32,7 @@ import {
   resolveTag,
   scanBuildInputsAtCommit,
   scanBuildVariables,
+  scanEnvUses,
   validateReleaseInput,
   verifyAsset,
 } from "./release-input.mjs";
@@ -121,6 +125,16 @@ before(() => {
   git(upstream, "tag", "v1.2.4");
   commits["v1.2.5"] = commitFiles({ ".env": "VITE_WS_URL=ws://example.invalid\n" }, "commit an env file");
   git(upstream, "tag", "v1.2.5");
+  // Each of these releases starts again from v1.2.3 and adds one thing.
+  const fromCleanRelease = (tag, files, message) => {
+    git(upstream, "checkout", "-q", "--detach", "v1.2.3");
+    commits[tag] = commitFiles(files, message);
+    git(upstream, "tag", tag);
+  };
+  fromCleanRelease("v1.2.6", { "apps/web/.env.production": "VITE_WS_URL=ws://synthetic.example.invalid\n", "apps/web/.env.example": "VITE_WS_URL=\n" }, "commit a workspace env file");
+  fromCleanRelease("v1.2.7", { "apps/web/src/alias.ts": "const { VITE_UNCLASSIFIED } = import.meta.env;\nexport { VITE_UNCLASSIFIED };\n" }, "destructure an env read");
+  fromCleanRelease("v1.2.8", { "apps/web/src/spread.ts": "export const all = { ...import.meta.env };\n" }, "copy the whole environment");
+  fromCleanRelease("v1.2.9", { "apps/web/vite.config.ts": `${buildFiles["apps/web/vite.config.ts"]}export default { envDir: "../.." };\n` }, "move envDir");
 });
 
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -143,7 +157,19 @@ describe("release input validation", () => {
     nightly.tag = "v0.1.17-nightly.20261215.6275";
     nightly.version = nightly.desktop.version = nightly.server.version = nightly.build.environment.APP_VERSION = "0.1.17-nightly.20261215.6275";
     nightly.desktop.assets["linux-x64"].updateManifest = "nightly-linux.yml";
+    nightly.desktop.release = nightly.server.release = "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17-nightly.20261215.6275";
     assert.deepEqual(validateReleaseInput(nightly), []);
+  });
+
+  test("rejects Desktop and server records from another release", () => {
+    const mixed = structuredClone(committedInput);
+    mixed.server.release = "https://github.com/pingdotgg/t3code/releases/tag/v0.1.15";
+    const problems = validateReleaseInput(mixed).join("\n");
+    assert.match(problems, /server\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.16/);
+    assert.match(problems, /desktop\.release and server\.release must be the same release page/);
+    const fork = structuredClone(committedInput);
+    fork.desktop.release = fork.server.release = "https://github.com/example/t3code/releases/tag/v0.1.16";
+    assert.match(validateReleaseInput(fork).join("\n"), /desktop\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.16/);
   });
 
   test("names each invalid field", () => {
@@ -224,7 +250,8 @@ describe("build inputs", () => {
 
   test("ignores test files and classifies every variable", () => {
     const scanned = scanBuildInputsAtCommit(join(upstream, ".git"), commits["v1.2.3"]);
-    assert.deepEqual([...scanned.keys()].sort(), ["APP_VERSION", "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL", "VITE_WS_URL"]);
+    assert.deepEqual([...scanned.variables.keys()].sort(), ["APP_VERSION", "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL", "VITE_WS_URL"]);
+    assert.deepEqual(scanned.unrecognized, []);
     const classification = classifyBuildInputs(scanned, { ...fixtureEnvironment, NODE_ENV: null });
     assert.deepEqual(classification.set, { APP_VERSION: "1.2.3" });
     assert.deepEqual(classification.unset, ["T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL", "VITE_WS_URL"]);
@@ -239,8 +266,44 @@ describe("build inputs", () => {
   });
 
   test("stop when the release commits an env file", () => {
-    assert.throws(() => checkNoEnvFiles(fixtureInput({ tag: "v1.2.5" }), readAt(commits["v1.2.5"])), /commits \.env/);
-    checkNoEnvFiles(fixtureInput(), readAt(commits["v1.2.3"]));
+    const gitDir = join(upstream, ".git");
+    const envCheck = (tag) => checkNoEnvFiles(fixtureInput({ tag }), { present: findEnvFiles(gitDir, commits[tag], "apps/web"), viteConfig: readAt(commits[tag])("apps/web/vite.config.ts") });
+    assert.throws(() => envCheck("v1.2.5"), /\.env is committed/);
+    envCheck("v1.2.3");
+  });
+
+  test("find the dotenv files Vite loads from the build workspace", () => {
+    const gitDir = join(upstream, ".git");
+    assert.deepEqual(findEnvFiles(gitDir, commits["v1.2.6"], "apps/web"), ["apps/web/.env.production"]);
+    assert.deepEqual(findEnvFiles(gitDir, commits["v1.2.3"], "apps/web"), []);
+    assert.throws(
+      () => checkNoEnvFiles(fixtureInput({ tag: "v1.2.6" }), { present: findEnvFiles(gitDir, commits["v1.2.6"], "apps/web"), viteConfig: "" }),
+      (error) => error.check === "env-files" && /apps\/web\/\.env\.production is committed/.test(error.message),
+    );
+    assert.throws(() => checkNoEnvFiles(fixtureInput({ tag: "v1.2.9" }), { present: [], viteConfig: 'export default { envDir: "../.." };' }), /sets envDir/);
+  });
+
+  test("read destructured names and flag uses the scan cannot list", () => {
+    const scan = scanEnvUses(
+      "apps/web/src/a.ts",
+      [
+        'const { VITE_A, VITE_B: renamed, "VITE_C": quoted, VITE_D = "x" } = import.meta.env;',
+        "let env = process.env;",
+        "env.VITE_E;",
+        "Object.assign(process.env, overrides);",
+        "const { ...rest } = import.meta.env;",
+        "const key = 'VITE_F'; import.meta.env[key];",
+        "send(process.env);",
+        "forward(env);",
+      ].join("\n"),
+    );
+    assert.deepEqual([...scan.names].sort(), ["VITE_A", "VITE_B", "VITE_C", "VITE_D", "VITE_E"]);
+    assert.deepEqual(scan.unrecognized.map((use) => use.line), [5, 6, 7, 8]);
+  });
+
+  test("stop on a destructured variable the input does not classify", () => {
+    const scanned = scanBuildInputsAtCommit(join(upstream, ".git"), commits["v1.2.7"]);
+    assert.throws(() => checkBuildInputs(fixtureInput({ tag: "v1.2.7" }), classifyBuildInputs(scanned, fixtureEnvironment)), /VITE_UNCLASSIFIED \(read in apps\/web\/src\/alias\.ts\)/);
   });
 });
 
@@ -299,6 +362,16 @@ describe("outputs and downloads", () => {
     const manifest = "version: 1.2.3\nfiles:\n  - url: A.AppImage\n    sha512: abc==\n    size: 12\n  - url: a.deb\n    sha512: def==\npath: A.AppImage\nsha512: abc==\nreleaseDate: '2026-12-12T11:56:38.096Z'\n";
     assert.deepEqual(parseUpdateManifest(manifest), { version: "1.2.3", files: [{ name: "A.AppImage", sha512: "abc==", size: 12 }, { name: "a.deb", sha512: "def==" }] });
     assert.equal(parseSha256Sums(`${"1".repeat(64)}  t3.tar.gz\n`).get("t3.tar.gz"), "1".repeat(64));
+  });
+
+  test("reject a GitHub release record for another tag", () => {
+    const input = { tag: "v1.2.3" };
+    const page = "https://github.com/example/t3code/releases/tag/v1.2.3";
+    const asset = (name, tag = "v1.2.3") => ({ name, browser_download_url: `https://github.com/example/t3code/releases/download/${tag}/${name}` });
+    checkReleaseMetadata(input, page, { tag_name: "v1.2.3", assets: [asset("a.tar.gz"), asset("SHA256SUMS")] }, ["a.tar.gz", "SHA256SUMS"]);
+    assert.throws(() => checkReleaseMetadata(input, page, { tag_name: "v1.2.2", assets: [asset("a.tar.gz")] }, ["a.tar.gz"]), (error) => error.check === "release-record" && /returned release v1\.2\.2/.test(error.message));
+    assert.throws(() => checkReleaseMetadata(input, page, { tag_name: "v1.2.3", assets: [asset("a.tar.gz", "v1.2.2")] }, ["a.tar.gz"]), /served from .*\/v1\.2\.2\/a\.tar\.gz/);
+    assert.throws(() => checkReleaseMetadata(input, page, { tag_name: "v1.2.3", assets: [] }, ["SHA256SUMS"]), /has no asset SHA256SUMS/);
   });
 
   describe("verify a download before it is installed", () => {
@@ -379,6 +452,44 @@ describe("stock-reference check command", () => {
     assert.equal(report.prerequisites.at(-1).check, "build-inputs");
   });
 
+  test("rejects a release that commits a dotenv file the web build loads", () => {
+    const result = run(fixtureInput({ tag: "v1.2.6" }));
+    assert.equal(result.status, 3);
+    assert.match(result.stdout, /FAIL env-files: v1\.2\.6 gives the build values outside the release input/);
+    assert.match(result.stderr, /apps\/web\/\.env\.production is committed/);
+  });
+
+  test("rejects a destructured variable the input does not classify", () => {
+    const result = run(fixtureInput({ tag: "v1.2.7" }));
+    assert.equal(result.status, 3);
+    assert.match(result.stderr, /VITE_UNCLASSIFIED \(read in apps\/web\/src\/alias\.ts\) has no classification/);
+  });
+
+  test("rejects a use of the environment the scan cannot list", () => {
+    const result = run(fixtureInput({ tag: "v1.2.8" }));
+    assert.equal(result.status, 3);
+    assert.match(result.stderr, /apps\/web\/src\/spread\.ts:1 uses the environment in a way the scan cannot list/);
+  });
+
+  test("ignores the caller's Git repository variables", () => {
+    const decoy = join(work, "decoy");
+    mkdirSync(decoy, { recursive: true });
+    git(decoy, "init", "-q");
+    writeFileSync(join(decoy, "kept.txt"), "kept\n");
+    git(decoy, "add", "kept.txt");
+    git(decoy, "commit", "-q", "-m", "decoy");
+    const before = git(decoy, "for-each-ref");
+    const file = join(work, "input-git-env.json");
+    writeFileSync(file, JSON.stringify(fixtureInput()));
+    const result = spawnSync("node", [cli, "check", "--input", file], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_DIR: join(decoy, ".git"), GIT_WORK_TREE: decoy, GIT_INDEX_FILE: join(decoy, ".git", "index") },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(git(decoy, "for-each-ref"), before);
+    assert.equal(gitEnvironment({ GIT_DIR: "x", GIT_WORK_TREE: "y", HOME: "h" }).GIT_DIR, undefined);
+  });
+
   test("refuses an invalid input and unknown options with usage errors", () => {
     assert.equal(run({ ...fixtureInput(), commit: "abc" }).status, 2);
     assert.equal(run(fixtureInput(), "--bogus").status, 2);
@@ -395,5 +506,100 @@ describe("stock-reference check command", () => {
     const result = spawnSync("node", [cli, "build", "--input", file, "--out", out], { encoding: "utf8" });
     assert.equal(result.status, 2);
     assert.match(result.stderr, /is not empty/);
+  });
+});
+
+describe("stock-reference desktop command", () => {
+  // Serves a synthetic release from a fake fetch, so the command runs offline. RELEASE_MODE
+  // makes GitHub's record name another tag or serve the server files from another tag.
+  const contents = { desktop: "synthetic desktop 1.2.3", server: "synthetic server 1.2.3" };
+  const digest = (text, algorithm = "sha256", encoding = "hex") => createHash(algorithm).update(text).digest(encoding);
+  const desktopAsset = { name: "Desktop.AppImage", size: contents.desktop.length, sha256: digest(contents.desktop), sha512: digest(contents.desktop, "sha512", "base64"), updateManifest: "latest-linux.yml" };
+  const serverAsset = { name: "server.tar.gz", size: contents.server.length, sha256: digest(contents.server), checksums: "SHA256SUMS" };
+  const page = (tag) => `https://github.com/example/t3code/releases/tag/${tag}`;
+  const input = (overrides = {}) => ({
+    ...fixtureInput(),
+    upstream: "https://github.com/example/t3code.git",
+    desktop: { version: "1.2.3", release: page("v1.2.3"), assets: { "linux-x64": desktopAsset } },
+    server: { version: "1.2.3", release: page("v1.2.3"), assets: { "linux-x64": serverAsset } },
+    ...overrides,
+  });
+  let fake;
+  before(() => {
+    fake = join(work, "fake-release.mjs");
+    writeFileSync(
+      fake,
+      `const files = ${JSON.stringify({
+        "Desktop.AppImage": contents.desktop,
+        "latest-linux.yml": `version: 1.2.3\nfiles:\n  - url: Desktop.AppImage\n    sha512: ${desktopAsset.sha512}\n    size: ${desktopAsset.size}\n`,
+        "server.tar.gz": contents.server,
+        SHA256SUMS: `${serverAsset.sha256}  server.tar.gz\n`,
+      })};
+import { createHash } from "node:crypto";
+const mode = process.env.RELEASE_MODE ?? "good";
+globalThis.fetch = async (url) => {
+  const address = new URL(url);
+  const parts = address.pathname.split("/");
+  if (address.hostname === "api.github.com") {
+    const tag = parts.at(-1);
+    const servedFrom = (name) => (mode === "foreign-url" && !name.startsWith("Desktop") && !name.startsWith("latest") ? "v1.2.2" : tag);
+    return Response.json({
+      tag_name: mode === "wrong-tag" ? "v1.2.2" : tag,
+      assets: Object.entries(files).map(([name, text]) => ({
+        name,
+        size: Buffer.byteLength(text),
+        digest: "sha256:" + createHash("sha256").update(text).digest("hex"),
+        browser_download_url: "https://github.com/example/t3code/releases/download/" + servedFrom(name) + "/" + name,
+      })),
+    });
+  }
+  globalThis.downloads = (globalThis.downloads ?? 0) + 1;
+  return new Response(files[parts.at(-1)] ?? null, { status: files[parts.at(-1)] ? 200 : 404 });
+};
+`,
+    );
+  });
+
+  const runDesktop = (releaseInput, mode) => {
+    const file = join(work, `desktop-input-${Math.random().toString(36).slice(2)}.json`);
+    const out = join(work, `desktop-out-${Math.random().toString(36).slice(2)}`);
+    writeFileSync(file, JSON.stringify(releaseInput));
+    // PATH holds only Node.js, so the command reads GitHub through the fake fetch, not gh.
+    const result = spawnSync(process.execPath, ["--import", fake, cli, "desktop", "--input", file, "--out", out, "--json"], {
+      encoding: "utf8",
+      env: { PATH: dirname(process.execPath), HOME: work, RELEASE_MODE: mode },
+    });
+    return { ...result, out, downloaded: existsSync(out) ? readdirSync(out).filter((name) => name !== "desktop.json") : [] };
+  };
+
+  test("verifies a release whose records agree", () => {
+    const result = runDesktop(input(), "good");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).assets.map((asset) => asset.result), ["verified", "verified"]);
+  });
+
+  test("refuses an input that pairs Desktop and server from different releases", () => {
+    const mixed = input();
+    mixed.server = { ...mixed.server, release: page("v1.2.2") };
+    const result = runDesktop(mixed, "good");
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /server\.release must be https:\/\/github\.com\/example\/t3code\/releases\/tag\/v1\.2\.3, the release page of v1\.2\.3/);
+    assert.match(result.stderr, /desktop\.release and server\.release must be the same release page/);
+    assert.deepEqual(result.downloaded, []);
+  });
+
+  test("stops before downloading when GitHub's record names another tag", () => {
+    const result = runDesktop(input(), "wrong-tag");
+    assert.equal(result.status, 3);
+    assert.match(result.stderr, /GitHub returned release v1\.2\.2/);
+    assert.deepEqual(result.downloaded, []);
+  });
+
+  test("stops before downloading server files served from another tag", () => {
+    const result = runDesktop(input(), "foreign-url");
+    assert.equal(result.status, 3);
+    assert.match(result.stderr, /asset server\.tar\.gz is served from https:\/\/github\.com\/example\/t3code\/releases\/download\/v1\.2\.2\/server\.tar\.gz/);
+    assert.deepEqual(JSON.parse(result.stdout).assets.map((asset) => asset.kind), ["desktop"]);
+    assert.ok(!result.downloaded.includes("server.tar.gz"));
   });
 });

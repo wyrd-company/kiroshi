@@ -16,10 +16,12 @@ import {
   checkLocalToolchain,
   checkNoEnvFiles,
   checkOriginRelative,
+  checkReleaseMetadata,
   checkTagRevision,
   classifyBuildInputs,
   digestFile,
   digestTree,
+  findEnvFiles,
   git,
   InputError,
   loadReleaseInput,
@@ -167,7 +169,11 @@ function checkRelease(input, gitDir, results) {
     },
     (probes) => probes.map((probe) => `${probe.id} present`).join(", "),
   );
-  record("env-files", () => checkNoEnvFiles(input, read), () => "no .env or .env.local at the release commit");
+  record(
+    "env-files",
+    () => checkNoEnvFiles(input, { present: findEnvFiles(gitDir, input.commit, input.build.workspace), viteConfig: read(`${input.build.workspace}/vite.config.ts`) }),
+    () => `no dotenv file the build loads at the release commit (.env and .env.local at the root, .env* in ${input.build.workspace}) and no envDir`,
+  );
   record(
     "declared-toolchain",
     () => checkDeclaredToolchain(input, { packageJson: read("package.json"), lockfile: read(input.lockfile.path) }),
@@ -552,6 +558,7 @@ async function desktop(options, input, inputFile) {
       if (!asset) throw new InputError(`The release input lists no ${kind} download for ${options.platform}. Choose one of: ${Object.keys(release.assets).join(", ")}.`);
       progress(`==> read ${release.release} and its asset digests`);
       const metadata = await releaseMetadata(release.release);
+      checkReleaseMetadata(input, release.release, metadata, [asset.name, kind === "desktop" ? asset.updateManifest : asset.checksums]);
       const base = release.release.replace("/releases/tag/", "/releases/download/");
       const published = { github: metadata.assets.find((record) => record.name === asset.name) ?? null };
       const links = { release: release.release };
