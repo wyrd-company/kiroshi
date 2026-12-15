@@ -38,6 +38,14 @@ const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
   UnavailableReason: "UNAVAILABLE_REASONS",
 };
 
+/** Declarations whose member names the registry checks, so a member the schema does not define is rejected. */
+const MEMBER_CONSTANTS: Readonly<Record<string, string>> = {
+  PluginDeclaration: "PLUGIN_DECLARATION_MEMBERS",
+  ViewContributionDeclaration: "VIEW_CONTRIBUTION_MEMBERS",
+  ChoiceFieldDeclaration: "CHOICE_FIELD_MEMBERS",
+  FieldChoice: "FIELD_CHOICE_MEMBERS",
+};
+
 /** Limits and patterns the runtime enforces, by JSON pointer into the schema. */
 const LIMIT_CONSTANTS: readonly (readonly [name: string, pointer: string, description: string])[] = [
   ["CONTRACT_VERSION_PATTERN", "/$defs/ContractVersion/pattern", "`MAJOR.MINOR`."],
@@ -147,6 +155,11 @@ export function generate(schema: Schema): string {
     const isPattern = path.endsWith("/pattern");
     if (isPattern ? typeof value !== "string" : typeof value !== "number") throw new Error(`${path} must be a ${isPattern ? "string" : "number"}`);
     out.push(`/** ${description} */`, `export const ${name} = ${isPattern ? `new RegExp(${literal(value)}, "u")` : String(value)};`);
+  }
+  for (const [definition, name] of Object.entries(MEMBER_CONSTANTS)) {
+    const target = definitions[definition];
+    if (target?.properties === undefined || target.additionalProperties !== false) throw new Error(`${definition} must be a closed object`);
+    out.push(`/** The members a ${definition} has. The schema allows no others. */`, `export const ${name} = [${Object.keys(target.properties).map(literal).join(", ")}] as const;`);
   }
   return `${out.join("\n")}\n`;
 }

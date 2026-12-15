@@ -110,6 +110,11 @@ describe("registry and schema agreement", () => {
     ["an empty choice value", plugin([{ ...choice, choices: [{ value: "", label: "Empty" }] }])],
     ["a blank choice label", plugin([{ ...choice, choices: [{ value: "a", label: " " }] }])],
     ["choices on a text field", plugin([{ ...field, choices: [{ value: "a", label: "A" }] }])],
+    ["a misspelled order member", plugin([{ ...widget, ordr: -5 }])],
+    ["an unknown definition member", plugin([widget], { contributionz: [] })],
+    ["field members on a view contribution", plugin([{ ...widget, capabilities: ["display"] }])],
+    ["an unknown choice member", plugin([{ ...choice, choices: [{ value: "a", label: "A", lable: "typo" }] }])],
+    ["helper functions on a contribution", plugin([{ ...widget, render() {}, describe: () => "x" }])],
   ];
 
   for (const [label, definition] of cases) {

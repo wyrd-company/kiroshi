@@ -1,6 +1,7 @@
 // Validates plugin definitions and orders their contributions. A definition with any problem
 // registers nothing; every other definition registers normally.
 import {
+  CHOICE_FIELD_MEMBERS,
   CONTRACT_VERSION,
   CONTRACT_VERSION_PATTERN,
   CONTRIBUTIONS_MAX,
@@ -10,12 +11,15 @@ import {
   FIELD_CAPABILITIES,
   FIELD_CHOICES_MAX,
   FIELD_TEXT_MAX_LENGTH,
+  FIELD_CHOICE_MEMBERS,
   FIELD_VALUE_TYPES,
   ORDER_MAX,
   ORDER_MIN,
   PLUGIN_ID_MAX_LENGTH,
+  PLUGIN_DECLARATION_MEMBERS,
   PLUGIN_ID_PATTERN,
   TITLE_MAX_LENGTH,
+  VIEW_CONTRIBUTION_MEMBERS,
   VIEW_POINTS,
 } from "./contract.ts";
 import { codePointLength } from "./internal.ts";
@@ -249,6 +253,8 @@ interface ContributionSnapshot {
   readonly choices: unknown;
   readonly mount: unknown;
   readonly observe: unknown;
+  /** Own enumerable members whose values are not functions: the members of its declaration. */
+  readonly dataMembers: readonly string[];
 }
 
 /** A definition's identity and version, read before anything else in it. */
@@ -259,6 +265,8 @@ interface IdentitySnapshot {
 }
 
 interface ContributionsSnapshot {
+  /** Own enumerable members of the definition that are neither functions nor declaration members. */
+  readonly unknownMembers: readonly string[];
   /** Null when `contributions` is not an array, or lists more than CONTRIBUTIONS_MAX. */
   readonly contributions: readonly ContributionSnapshot[] | null;
   readonly contributionCount: number;
@@ -276,7 +284,7 @@ function copyArray(value: unknown, max: number): unknown[] | "not-array" | "too-
 
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, mount: undefined, observe: undefined };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -290,6 +298,11 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     mount: value.mount,
     observe: value.observe,
   };
+  const dataMembers: string[] = [];
+  for (const key of Object.keys(value)) {
+    const member = Object.hasOwn(read, key) ? read[key] : value[key];
+    if (typeof member !== "function") dataMembers.push(key);
+  }
   const capabilities = copyArray(read.capabilities, FIELD_CAPABILITIES.length);
   const choices = read.choices;
   const choiceCopy = choices === undefined ? undefined : copyArray(choices, FIELD_CHOICES_MAX);
@@ -307,9 +320,14 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
         ? choiceCopy === "too-long"
           ? "too-long"
           : choices
-        : choiceCopy.map((choice) => (isRecord(choice) ? { isObject: true, value: choice.value, label: choice.label } : { isObject: false })),
+        : choiceCopy.map((choice) =>
+            isRecord(choice)
+              ? { isObject: true, value: choice.value, label: choice.label, members: Object.keys(choice) }
+              : { isObject: false },
+          ),
     mount: read.mount,
     observe: read.observe,
+    dataMembers,
   };
 }
 
@@ -320,13 +338,17 @@ function snapshotIdentity(definition: Record<string, unknown>): IdentitySnapshot
 /** Read only for a definition whose identity and version were accepted. */
 function snapshotContributions(definition: Record<string, unknown>): ContributionsSnapshot {
   const contributions = copyArray(definition.contributions, CONTRIBUTIONS_MAX);
+  const unknownMembers = Object.keys(definition).filter(
+    (key) => !(PLUGIN_DECLARATION_MEMBERS as readonly string[]).includes(key) && typeof definition[key] !== "function",
+  );
   return {
+    unknownMembers,
     contributions: typeof contributions === "string" ? null : contributions.map(snapshotContribution),
     contributionCount: contributions === "too-long" ? Number.POSITIVE_INFINITY : typeof contributions === "string" ? -1 : contributions.length,
   };
 }
 
-type ChoiceSnapshot = { readonly isObject: boolean; readonly value?: unknown; readonly label?: unknown };
+type ChoiceSnapshot = { readonly isObject: boolean; readonly value?: unknown; readonly label?: unknown; readonly members?: readonly string[] };
 
 function fieldProblems(value: ContributionSnapshot): string[] {
   const problems: string[] = [];
@@ -361,6 +383,11 @@ function fieldProblems(value: ContributionSnapshot): string[] {
         }
         if (seen.has(choice.value)) {
           problems.push(`choice value ${describeValue(choice.value)} repeats`);
+          break;
+        }
+        const unknown = (choice.members ?? []).find((member) => !(FIELD_CHOICE_MEMBERS as readonly string[]).includes(member));
+        if (unknown !== undefined) {
+          problems.push(`choice ${describeValue(choice.value)} has unknown member ${describeValue(unknown)}`);
           break;
         }
         seen.add(choice.value);
@@ -399,6 +426,15 @@ function contributionProblems(value: ContributionSnapshot, index: number): Probl
     if (typeof value.mount !== "function") invalid("mount must be a function");
   } else {
     for (const problem of fieldProblems(value)) invalid(problem);
+  }
+  // A definition is its declaration plus functions: any other data member is one the schema does
+  // not define. A non-function `mount` or `observe` and a misplaced `choices` have their own diagnostics.
+  const members: readonly string[] = isViewPoint(value.point)
+    ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
+    : [...CHOICE_FIELD_MEMBERS, "observe"];
+  for (const member of value.dataMembers) {
+    if (members.includes(member)) continue;
+    invalid(`has unknown member ${describeValue(member)}`);
   }
   return problems;
 }
@@ -514,6 +550,9 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       return;
     }
     const problems = contributions.flatMap((value, position) => contributionProblems(value, position));
+    for (const member of read.unknownMembers) {
+      problems.unshift({ code: "invalid-definition", message: `the definition has unknown member ${describeValue(member)}` });
+    }
     const points = new Map<string, string[]>();
     for (const value of contributions) {
       if (value.isObject && isValidContributionId(value.id)) {

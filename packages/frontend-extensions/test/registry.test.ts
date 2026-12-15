@@ -274,13 +274,30 @@ describe("malformed bundles", () => {
   });
 });
 
-describe("contribution members", () => {
+describe("declaration members", () => {
   const neighbor = { source: "neighbor", definition: plugin("valid.neighbor", [widget("kept")]) };
   const load = (definition: unknown) => {
     const registry = createRegistry([{ source: "members", definition }, neighbor]);
     assert.deepEqual(registry.plugins.map((entry) => entry.pluginId), ["valid.neighbor"], "the valid neighbor still registers");
     return registry.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message]);
   };
+
+  it("rejects a misspelled declaration member that the schema does not define", () => {
+    assert.deepEqual(load(plugin("typo", [widget("one", { ordr: -5 })])), [["invalid-contribution", 'contribution "one" has unknown member "ordr"']]);
+  });
+
+  it("rejects unknown data members of a definition, a view contribution and a choice", () => {
+    assert.deepEqual(load({ ...plugin("extra", [widget("one")]), contributionz: [] }), [["invalid-definition", 'the definition has unknown member "contributionz"']]);
+    assert.deepEqual(load(plugin("view-field", [widget("one", { capabilities: ["display"] })])), [["invalid-contribution", 'contribution "one" has unknown member "capabilities"']]);
+    const choice = { point: "thread-field", id: "c", title: "C", valueType: "choice", capabilities: ["display"], choices: [{ value: "a", label: "A", lable: "typo" }], observe() {} };
+    assert.deepEqual(load(plugin("choice-typo", [choice])), [["invalid-contribution", 'contribution "c" choice "a" has unknown member "lable"']]);
+  });
+
+  it("allows functions besides mount and observe on a contribution", () => {
+    const registry = createRegistry([{ source: "helpers", definition: plugin("helpers", [widget("one", { render() {}, describe: () => "x" })]) }]);
+    assert.deepEqual(registry.diagnostics, []);
+    assert.equal(registry.plugins.length, 1);
+  });
 
   it("reads capabilities once, keeping a first value that is not an array", () => {
     let reads = 0;

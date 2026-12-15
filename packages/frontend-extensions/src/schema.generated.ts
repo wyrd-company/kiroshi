@@ -233,3 +233,11 @@ export const FIELD_TEXT_MAX_LENGTH = 200;
 export const FIELD_CHOICES_MAX = 50;
 /** The longest message a plugin can report. */
 export const REPORTED_MESSAGE_MAX_LENGTH = 200;
+/** The members a PluginDeclaration has. The schema allows no others. */
+export const PLUGIN_DECLARATION_MEMBERS = ["pluginId", "contractVersion", "contributions"] as const;
+/** The members a ViewContributionDeclaration has. The schema allows no others. */
+export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "title", "order"] as const;
+/** The members a ChoiceFieldDeclaration has. The schema allows no others. */
+export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "valueType", "capabilities", "choices"] as const;
+/** The members a FieldChoice has. The schema allows no others. */
+export const FIELD_CHOICE_MEMBERS = ["value", "label"] as const;
