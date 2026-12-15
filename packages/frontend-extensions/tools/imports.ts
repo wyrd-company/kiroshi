@@ -1,12 +1,14 @@
 // Finds module references in TypeScript or JavaScript source by its syntax: static and
-// type-only imports, re-exports, `import("…")` calls and type expressions, and `require("…")`.
+// type-only imports, re-exports, `import(…)` calls and type expressions, and `require(…)`,
+// including calls whose specifier is computed.
 // A small tokenizer skips comments, strings, template text and regular expressions, so text
 // that only looks like an import is not one.
 
 export type ImportKind = "import" | "type-import" | "side-effect" | "re-export" | "type-re-export" | "import-call" | "require";
 
 export interface ModuleReference {
-  readonly specifier: string;
+  /** Null when the specifier is computed: a template with substitutions or any other expression. */
+  readonly specifier: string | null;
   readonly kind: ImportKind;
   /** 1-based line of the `import`, `export` or `require` token. */
   readonly line: number;
@@ -145,6 +147,21 @@ export function tokenize(source: string): Token[] {
 const isPunctuator = (token: Token | undefined, value: string): boolean => token?.type === "punctuator" && token.value === value;
 const isIdentifier = (token: Token | undefined, value: string): boolean => token?.type === "identifier" && token.value === value;
 
+/**
+ * The specifier of an `import(…)` or `require(…)` call whose `(` is at `open`. It is static only
+ * when the argument is one string, or one template without substitutions, followed by `)` or by
+ * the `,` before import options. Anything else is computed, and the result is null.
+ */
+function callSpecifier(tokens: readonly Token[], open: number): string | null {
+  const argument = tokens[open + 1];
+  const after = tokens[open + 2];
+  const closes = isPunctuator(after, ")") || isPunctuator(after, ",");
+  if (argument?.type === "string" && closes) return argument.value;
+  // A template with substitutions splits into several template tokens around its expressions.
+  if (argument?.type === "template" && closes) return argument.value;
+  return null;
+}
+
 /** Every module reference in the source, in order. */
 export function moduleReferences(source: string): ModuleReference[] {
   const tokens = tokenize(source);
@@ -156,16 +173,15 @@ export function moduleReferences(source: string): ModuleReference[] {
     if (isPunctuator(previous, ".")) continue;
     const next = tokens[index + 1];
 
-    if (token.value === "require" && isPunctuator(next, "(") && tokens[index + 2]?.type === "string") {
-      found.push({ specifier: tokens[index + 2]?.value ?? "", kind: "require", line: token.line });
+    if (token.value === "require" && isPunctuator(next, "(")) {
+      found.push({ specifier: callSpecifier(tokens, index + 1), kind: "require", line: token.line });
       continue;
     }
 
     if (token.value === "import") {
       if (isPunctuator(next, ".")) continue; // import.meta
       if (isPunctuator(next, "(")) {
-        const argument = tokens[index + 2];
-        if (argument?.type === "string") found.push({ specifier: argument.value, kind: "import-call", line: token.line });
+        found.push({ specifier: callSpecifier(tokens, index + 1), kind: "import-call", line: token.line });
         continue;
       }
       if (next?.type === "string") {

@@ -70,6 +70,10 @@ if (sourceFiles.length === 0) fail("src/ has no TypeScript modules");
 for (const path of sourceFiles) {
   const source = readFileSync(path, "utf8");
   for (const { specifier } of moduleReferences(source)) {
+    if (specifier === null) {
+      fail(`${name(path)} imports a computed module specifier, which the check cannot keep inside src/`);
+      continue;
+    }
     const target = resolve(dirname(path), specifier);
     const inside = specifier.startsWith("./") && target.startsWith(join(root, "src") + sep) && existsSync(target);
     if (inside) pass(`${name(path)} imports ${specifier}`);
@@ -96,9 +100,13 @@ for (const path of fixtureFiles) {
   }
   const runtime = moduleReferences(javascript);
   if (runtime.length === 0) pass(`${name(path)} has no runtime import`);
-  for (const { specifier } of runtime) fail(`${name(path)} imports ${specifier} at runtime${upstreamHint(specifier)}`);
+  for (const { specifier } of runtime) {
+    fail(specifier === null ? `${name(path)} imports a computed module specifier at runtime` : `${name(path)} imports ${specifier} at runtime${upstreamHint(specifier)}`);
+  }
   const runtimeSpecifiers = new Set(runtime.map((reference) => reference.specifier));
   for (const { specifier, kind } of moduleReferences(source)) {
+    // A computed specifier only works at runtime, so the runtime scan above reports it.
+    if (specifier === null) continue;
     if (specifier === CONTRACT_ENTRY) {
       if (kind === "type-import" || kind === "import-call") pass(`${name(path)} imports types from the contract`);
       continue;

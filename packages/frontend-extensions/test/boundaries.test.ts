@@ -113,6 +113,30 @@ describe("boundary check", () => {
     }
   });
 
+  it("rejects dynamic imports whose specifier is a template or an expression", async () => {
+    const root = await tree({
+      ...cleanPackage,
+      "src/contract.ts":
+        'export interface ThreadRef {\n  readonly environmentId: string;\n  readonly threadId: string;\n}\nexport const load = () => import(`node:path`);\nexport const named = (name: string) => import(name);\nexport const joined = () => import("node:" + "os");\nexport const local = () => import(`./index.ts`);\n',
+      "fixtures/dynamic.ts": 'export const load = () => import(`node:path`);\nexport const named = (name: string) => require(`${name}`);\n',
+    });
+    try {
+      const { status, output } = run(root);
+      assert.equal(status, 1, output);
+      const failures = output.split("\n").filter((line) => line.startsWith("FAIL "));
+      assert.deepEqual(failures, [
+        "FAIL src/contract.ts imports node:path, outside src/",
+        "FAIL src/contract.ts imports a computed module specifier, which the check cannot keep inside src/",
+        "FAIL src/contract.ts imports a computed module specifier, which the check cannot keep inside src/",
+        "FAIL fixtures/dynamic.ts imports node:path at runtime",
+        "FAIL fixtures/dynamic.ts imports a computed module specifier at runtime",
+      ]);
+      assert.match(output, /PASS src\/contract.ts imports \.\/index.ts/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("ignores import text in comments, strings, templates and regular expressions", async () => {
     const root = await tree({
       ...cleanPackage,

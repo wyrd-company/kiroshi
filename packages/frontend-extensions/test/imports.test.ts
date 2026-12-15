@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { moduleReferences, namesAndText } from "../tools/imports.ts";
 
-const found = (source: string) => moduleReferences(source).map(({ specifier, kind, line }) => `${line}:${kind}:${specifier}`);
+const found = (source: string) => moduleReferences(source).map(({ specifier, kind, line }) => `${line}:${kind}:${specifier ?? "(computed)"}`);
 
 describe("module references", () => {
   it("finds every import and re-export form by syntax", () => {
@@ -31,6 +31,26 @@ describe("module references", () => {
       "6:import-call:k",
       "7:require:l",
       "7:require:m",
+    ]);
+  });
+
+  it("reads a template without substitutions as a specifier and anything else as computed", () => {
+    const source = [
+      "const a = import(`a`);",
+      "const b = import(`b${suffix}`);",
+      "const c = import(name);",
+      'const d = import("d" + suffix);',
+      'const e = import("e", { with: { type: "json" } });',
+      "const f = require(`f`); const g = require(name);",
+    ].join("\n");
+    assert.deepEqual(found(source), [
+      "1:import-call:a",
+      "2:import-call:(computed)",
+      "3:import-call:(computed)",
+      "4:import-call:(computed)",
+      "5:import-call:e",
+      "6:require:f",
+      "6:require:(computed)",
     ]);
   });
 
