@@ -452,4 +452,3 @@ describe("asynchronous field callbacks", () => {
     assert.equal(started?.target.state.status, "mounted");
   });
 });
-
