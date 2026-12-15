@@ -232,6 +232,15 @@ describe("malformed bundles", () => {
     ]);
   });
 
+  it("rejects a point that cannot be converted to a string, with a valid ID", () => {
+    assert.deepEqual(load(plugin("odd-point", [{ ...widget("one"), point: Object.create(null) }])), [
+      ["unknown-extension-point", 'contribution "one" names unknown extension point {}'],
+    ]);
+    assert.deepEqual(load(plugin("symbol-point", [{ ...widget("one"), point: Symbol("point") }])), [
+      ["unknown-extension-point", 'contribution "one" names unknown extension point a symbol'],
+    ]);
+  });
+
   it("rejects more contributions than the limit without reading them all", () => {
     const huge = new Array(2 ** 31);
     assert.deepEqual(load(plugin("huge", huge)), [["invalid-definition", `contributions must list at most ${CONTRIBUTIONS_MAX} contributions`]]);

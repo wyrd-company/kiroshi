@@ -472,7 +472,8 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
     const points = new Map<string, string[]>();
     for (const value of snapshot.contributions) {
       if (value.isObject && isValidContributionId(value.id)) {
-        points.set(value.id, [...(points.get(value.id) ?? []), String(value.point)]);
+        // Only a validated point is formatted as is; any other value is described safely.
+        points.set(value.id, [...(points.get(value.id) ?? []), isPoint(value.point) ? value.point : describeValue(value.point)]);
       }
     }
     for (const [id, declared] of points) {
