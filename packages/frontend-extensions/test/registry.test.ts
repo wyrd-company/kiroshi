@@ -241,6 +241,18 @@ describe("malformed bundles", () => {
     ]);
   });
 
+  it("does not read the contributions of an incompatible definition", () => {
+    let reads = 0;
+    const future = Object.defineProperty({ pluginId: "future.plugin", contractVersion: "2.0" }, "contributions", {
+      get() {
+        reads += 1;
+        throw new Error("a future definition shape");
+      },
+    });
+    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.0"]]);
+    assert.equal(reads, 0, "the contributions getter never runs");
+  });
+
   it("rejects more contributions than the limit without reading them all", () => {
     const huge = new Array(2 ** 31);
     assert.deepEqual(load(plugin("huge", huge)), [["invalid-definition", `contributions must list at most ${CONTRIBUTIONS_MAX} contributions`]]);

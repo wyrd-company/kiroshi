@@ -235,9 +235,14 @@ interface ContributionSnapshot {
   readonly observe: unknown;
 }
 
-interface DefinitionSnapshot {
+/** A definition's identity and version, read before anything else in it. */
+interface IdentitySnapshot {
+  readonly definition: Record<string, unknown>;
   readonly pluginId: unknown;
   readonly contractVersion: unknown;
+}
+
+interface ContributionsSnapshot {
   /** Null when `contributions` is not an array, or lists more than CONTRIBUTIONS_MAX. */
   readonly contributions: readonly ContributionSnapshot[] | null;
   readonly contributionCount: number;
@@ -280,14 +285,14 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
   };
 }
 
-function snapshotDefinition(definition: Record<string, unknown>): DefinitionSnapshot {
-  const pluginId = definition.pluginId;
-  const contractVersion = definition.contractVersion;
-  const raw = definition.contributions;
-  const contributions = copyArray(raw, CONTRIBUTIONS_MAX);
+function snapshotIdentity(definition: Record<string, unknown>): IdentitySnapshot {
+  return { definition, pluginId: definition.pluginId, contractVersion: definition.contractVersion };
+}
+
+/** Read only for a definition whose identity and version were accepted. */
+function snapshotContributions(definition: Record<string, unknown>): ContributionsSnapshot {
+  const contributions = copyArray(definition.contributions, CONTRIBUTIONS_MAX);
   return {
-    pluginId,
-    contractVersion,
     contributions: typeof contributions === "string" ? null : contributions.map(snapshotContribution),
     contributionCount: contributions === "too-long" ? Number.POSITIVE_INFINITY : typeof contributions === "string" ? -1 : contributions.length,
   };
@@ -415,16 +420,19 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
     );
   };
 
-  // Read every definition once, inside error handling, before validating any of them.
-  const snapshots = entries.map((entry): DefinitionSnapshot | Problem => {
+  const readFailure = (error: unknown): Problem => ({ code: "invalid-definition", message: `reading the definition threw ${describeError(error)}` });
+
+  // Read every definition's identity and version once, inside error handling, before validating
+  // any of them. Contributions are read later, and only for an accepted identity and version.
+  const snapshots = entries.map((entry): IdentitySnapshot | Problem => {
     try {
       const definition = entry.definition;
       if (!isRecord(definition)) {
         return { code: "invalid-definition", message: "the bundle's default export must be a plugin definition object" };
       }
-      return snapshotDefinition(definition);
+      return snapshotIdentity(definition);
     } catch (error) {
-      return { code: "invalid-definition", message: `reading the definition threw ${describeError(error)}` };
+      return readFailure(error);
     }
   });
 
@@ -461,16 +469,24 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       report(entry, pluginId, { code: version.code, message: version.message });
       return;
     }
-    if (snapshot.contributions === null) {
+    let read: ContributionsSnapshot;
+    try {
+      read = snapshotContributions(snapshot.definition);
+    } catch (error) {
+      report(entry, pluginId, readFailure(error));
+      return;
+    }
+    const contributions = read.contributions;
+    if (contributions === null) {
       report(entry, pluginId, {
         code: "invalid-definition",
-        message: snapshot.contributionCount === -1 ? "contributions must be an array" : `contributions must list at most ${CONTRIBUTIONS_MAX} contributions`,
+        message: read.contributionCount === -1 ? "contributions must be an array" : `contributions must list at most ${CONTRIBUTIONS_MAX} contributions`,
       });
       return;
     }
-    const problems = snapshot.contributions.flatMap((value, position) => contributionProblems(value, position));
+    const problems = contributions.flatMap((value, position) => contributionProblems(value, position));
     const points = new Map<string, string[]>();
-    for (const value of snapshot.contributions) {
+    for (const value of contributions) {
       if (value.isObject && isValidContributionId(value.id)) {
         // Only a validated point is formatted as is; any other value is described safely.
         points.set(value.id, [...(points.get(value.id) ?? []), isPoint(value.point) ? value.point : describeValue(value.point)]);
@@ -486,7 +502,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       return;
     }
     plugins.push(Object.freeze({ pluginId, source: entry.source, contractVersion: snapshot.contractVersion as ContractVersion }));
-    for (const registered of register(entry.source, pluginId, snapshot.contributions)) byPoint.get(registered.point)?.push(registered);
+    for (const registered of register(entry.source, pluginId, contributions)) byPoint.get(registered.point)?.push(registered);
   });
 
   for (const list of byPoint.values()) {
