@@ -36,6 +36,9 @@ open_thread() {
     /harness/ui.sh clicktext "Working" >/dev/null 2>&1 || true
     sleep 0.8
   fi
+  # A long sidebar can hold the row below the fold; scroll it into view as a user would.
+  cdp_eval "document.querySelector('$selector')?.scrollIntoView({block: 'center'}) ?? null" >/dev/null || true
+  sleep 0.4
   /harness/ui.sh click "$selector" >/dev/null
   act open-thread "title=$title"
   sleep 2

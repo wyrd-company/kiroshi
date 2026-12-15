@@ -11,6 +11,7 @@
 #   trials.sh return-bundled <label> <use-bundled|restore>
 #                                              outage, Reload, a return to the bundled frontend, reselect
 #   trials.sh quit-signed <label>              outage, Reload, File → Quit, relaunch while down, reselect
+#   trials.sh reselect <label>                 only the reselect step, when a trial stopped before it
 #   trials.sh hang <label>                     after app-not-ready: record the hang, then the code-cache
 #                                              intervention (set aside, restore, remove), each relaunch checked
 # Each trial writes trial-start and trial-end to actions.jsonl; check results go to state-checks.jsonl.
@@ -39,7 +40,14 @@ outage_then_reload() { # <label>
   shot "$1-unavailable"
 }
 pick_signed() { # <label>; the picker shows the saved address or nothing
-  /harness/menu.sh 3 "$1-use-custom-menu" >/dev/null; sleep 1.5
+  local opened=false
+  for attempt in 1 2 3; do
+    /harness/menu.sh 3 "$1-use-custom-menu-$attempt" >/dev/null
+    for _ in $(seq 20); do cdp_eval 'location.href' "data:text/html" >/dev/null 2>&1 && { opened=true; break; }; sleep 0.25; done
+    [ "$opened" = true ] && break
+    act picker-not-open "attempt=$attempt"; xdotool key Escape Escape Escape; sleep 1
+  done
+  [ "$opened" = true ] || { echo "the custom frontend picker did not open" >&2; return 1; }
   local value; value=$(cdp_eval 'document.querySelector("#source")?.value ?? null' "data:text/html" | jq -r .)
   act picker-opened "prefilled=$value"
   shot "$1-picker"
@@ -163,6 +171,15 @@ case "$1" in
     /harness/wait-app.sh "$l-reselected" 120; dev_frontend
     /harness/check-state.sh "$l-reselected" "$l" --navigate; shot "$l-reselected"
     trial_end quit-signed "$l" ;;
+
+  reselect)
+    # Finish a trial whose reselect step did not run: <label>; the service must already be up.
+    l=$2
+    trial_start reselect "$l"
+    pick_signed "$l-reselect"
+    /harness/wait-app.sh "$l-reselected" 120; dev_frontend
+    /harness/check-state.sh "$l-reselected" "$l" --navigate; shot "$l-reselected"
+    trial_end reselect "$l" ;;
 
   hang)
     l=$2
