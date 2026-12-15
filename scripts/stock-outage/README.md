@@ -70,7 +70,7 @@ Quits cancel pending approvals, so every trial that quits has its own approval.
 - `logs/state-checks.jsonl` has each four-item check with its page and backend evidence.
 - `logs/cdp-events.jsonl` has the page's navigations, document requests and responses, observed through DevTools. DevTools is otherwise used only to read page state and element positions and to scroll a sidebar row into view; every click and key press goes through `xdotool`.
 - `shots/` has the screenshots named in the actions log.
-- `timeline.mjs` computes each interval from a named start event to a named end event in those records, and reports a missing end event instead of estimating one.
+- `timeline.mjs` computes each interval from a named start event to the end event that actually followed it in those records. A readiness wait that timed out appears as `app-not-ready`, and a missing end event is reported as missing instead of estimated. `node --test scripts/` covers both.
 
 `wait-app.sh` reports `app-ready` only after a positive DevTools check: not the unavailable page, synthetic threads in the sidebar, and a composer or Settings view. Each read has an 8-second limit, so an unresponsive page ends in `app-not-ready`. `wait-visual.sh` is a screen-only aid for runs without DevTools. It reports only a candidate frame, requires a successful capture with text in the sidebar header, and keeps every frame for checking by eye.
 
