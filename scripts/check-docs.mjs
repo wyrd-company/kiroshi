@@ -62,10 +62,17 @@ async function readSource(repo, ref, path) {
             return null;
           }
         }
-        const response = await fetch(`https://raw.githubusercontent.com/${repo}/${ref}/${path}`);
-        if (response.status === 404) return null;
-        if (!response.ok) throw new Error(`${response.status} fetching ${repo}@${ref}:${path}`);
-        return response.text();
+        const url = `https://raw.githubusercontent.com/${repo}/${ref}/${path}`;
+        // GitHub rate-limits bursts of raw requests; wait as asked, then give up after six tries.
+        for (let attempt = 1; ; attempt += 1) {
+          const response = await fetch(url);
+          if (response.status === 404) return null;
+          if (response.ok) return response.text();
+          const retryable = response.status === 429 || response.status >= 500;
+          if (!retryable || attempt === 6) throw new Error(`${response.status} fetching ${repo}@${ref}:${path}`);
+          const seconds = Number(response.headers.get("retry-after")) || 2 ** attempt;
+          await new Promise((done) => setTimeout(done, seconds * 1000));
+        }
       })(),
     );
   }
