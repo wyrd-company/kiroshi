@@ -402,6 +402,27 @@ describe("asynchronous field callbacks", () => {
     assert.deepEqual(started?.errors, ["observe"]);
   });
 
+  it("keeps the replacement when a suspended observe rejects late", async () => {
+    let rejectFirst: (error: Error) => void = () => {};
+    let attempts = 0;
+    let started: ReturnType<typeof hosted> | undefined;
+    const unhandled = await settled(() => {
+      started = hosted(({ sink }) => {
+        attempts += 1;
+        if (attempts === 1) return new Promise((_, reject) => (rejectFirst = reject));
+        sink.set([{ thread: a1, value: "current" }]);
+        return {};
+      });
+      started.target.suspend("signed-out");
+      started.target.resume();
+      rejectFirst(new Error("late observe"));
+    });
+    assert.deepEqual(unhandled, []);
+    assert.equal(started?.target.state.status, "mounted");
+    assert.equal(started?.target.value(a1), "current");
+    assert.deepEqual(started?.errors, ["observe"]);
+  });
+
   it("disposes an observer that settles after the field was suspended, and keeps the replacement", async () => {
     const log: string[] = [];
     let release: () => void = () => {};

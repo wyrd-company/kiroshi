@@ -412,6 +412,27 @@ describe("obsolete asynchronous work", () => {
     assert.equal(container.fake.textContent, "");
   });
 
+  it("logs, and does not fail the replacement, when a suspended mount rejects late", async () => {
+    let rejectFirst: (error: Error) => void = () => {};
+    let attempts = 0;
+    const unhandled = await unhandledDuring(async () => {
+      const { view, states, errors, container } = start(({ element }) => {
+        attempts += 1;
+        if (attempts === 1) return new Promise<ViewInstance<"sidebar-widget">>((_, reject) => (rejectFirst = reject));
+        element.textContent = "second";
+        return {};
+      });
+      view.suspend("signed-out");
+      view.resume();
+      rejectFirst(new Error("late mount"));
+      await tick();
+      assert.deepEqual(states, ["mounting", "unavailable:signed-out", "mounting", "mounted"]);
+      assert.equal(container.fake.textContent, "second");
+      assert.deepEqual(errors.map((event) => event.phase), ["mount"]);
+    });
+    assert.deepEqual(unhandled, []);
+  });
+
   it("logs, and does not fail the replacement, when a replaced instance's update rejects late", async () => {
     let rejectFirst: (error: Error) => void = () => {};
     let attempts = 0;

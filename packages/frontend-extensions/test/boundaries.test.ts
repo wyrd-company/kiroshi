@@ -117,7 +117,7 @@ describe("boundary check", () => {
     const root = await tree({
       ...cleanPackage,
       "src/contract.ts":
-        'export interface ThreadRef {\n  readonly environmentId: string;\n  readonly threadId: string;\n}\n// import { x } from "node:fs";\n/* import("node:path") */\nexport const text = \'import { y } from "node:os"\';\nexport const pattern = /import\\("[^"]*"\\)/;\nexport const template = `import("${"node:net"}")`;\n',
+        'export interface ThreadRef {\n  readonly environmentId: string;\n  readonly threadId: string;\n}\n// import { x } from "node:fs";\n/* import("node:path") */\nexport const text = \'import { y } from "node:os"\';\nexport const pattern = /import\\("[^"]*"\\)/;\nexport const template = `import("${"node:net"}")`;\nexport const after = 1; // require("node:child_process")\n',
     });
     try {
       const { status, output } = run(root);
