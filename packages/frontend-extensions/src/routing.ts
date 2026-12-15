@@ -2,6 +2,7 @@
 import { PAGE_ROUTE_PREFIX } from "./contract.ts";
 import type { PageLocation } from "./contract.ts";
 import { isValidContributionId, isValidPluginId } from "./registry.ts";
+import { setOwn } from "./records.ts";
 import { createPageLocation } from "./scope.ts";
 
 export interface PageRoute {
@@ -40,7 +41,7 @@ export function parsePageHref(href: string): PageRoute | null {
   if (segments.some((segment) => segment.includes("/"))) return null;
   const search: Record<string, string> = {};
   for (const [key, value] of new URLSearchParams(query)) {
-    if (key.length > 0) search[key] = value;
+    if (key.length > 0) setOwn(search, key, value);
   }
   return Object.freeze({ pluginId, pageId, location: createPageLocation({ path: segments.join("/"), search }) });
 }

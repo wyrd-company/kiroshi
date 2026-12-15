@@ -13,6 +13,7 @@ import type {
   ThreadScope,
   ViewPointId,
 } from "./contract.ts";
+import { setOwn } from "./records.ts";
 
 function record(value: unknown, what: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null) throw new TypeError(`${what} must be an object`);
@@ -70,7 +71,7 @@ export function createPageLocation(input: unknown): PageLocation {
     for (const [key, value] of entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (key.length === 0) throw new TypeError("location.search keys must be non-empty");
       if (typeof value !== "string") throw new TypeError(`location.search.${key} must be a string`);
-      search[key] = value;
+      setOwn(search, key, value);
     }
   }
   return Object.freeze({ path: segments.join("/"), search: Object.freeze(search) });

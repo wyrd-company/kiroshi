@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { pageHref, parsePageHref } from "../src/index.ts";
+import { createPageLocation, pageHref, parsePageHref } from "../src/index.ts";
 
 describe("page routes", () => {
   it("build the route for a page", () => {
@@ -52,5 +52,21 @@ describe("page routes", () => {
   it("reject invalid IDs when building", () => {
     assert.throws(() => pageHref("Acme", "board"), /invalid plugin ID/);
     assert.throws(() => pageHref("acme", "Board"), /invalid page ID/);
+  });
+
+  it("keep own search keys that name Object.prototype members", () => {
+    const own = (search: Readonly<Record<string, string>>, key: string) => Object.getOwnPropertyDescriptor(search, key)?.value;
+    const search = JSON.parse('{"__proto__":"x","constructor":"y","toString":"z"}') as Record<string, string>;
+    assert.equal(own(search, "__proto__"), "x", "the input has an own __proto__ key");
+    const location = createPageLocation({ path: "", search });
+    assert.deepEqual(Object.keys(location.search), ["__proto__", "constructor", "toString"]);
+    assert.equal(own(location.search, "__proto__"), "x");
+    assert.equal(Object.getPrototypeOf(location.search), Object.prototype);
+    const href = pageHref("acme.tools", "board", location);
+    assert.equal(href, "/kiroshi/acme.tools/board?__proto__=x&constructor=y&toString=z");
+    const parsed = parsePageHref(href);
+    assert.deepEqual(parsed && Object.keys(parsed.location.search), ["__proto__", "constructor", "toString"]);
+    assert.equal(parsed && own(parsed.location.search, "__proto__"), "x");
+    assert.equal(parsed && own(parsed.location.search, "constructor"), "y");
   });
 });
