@@ -24,6 +24,8 @@ sid=$(echo "$s1" | jq -r '.threadId // ""')
 route=$(echo "$p" | jq -r --arg sid "$sid" 'if . == null then "page did not answer" elif ($sid != "" and (.href | endswith("/" + $sid))) then "pass" else "fail: " + .href end')
 p_draft=$p
 if [ "$navigate" = true ] && [ "$route" != pass ] && [ "$p" != null ]; then
+  # Settings opens over the sidebar; close it the way a user does before opening the thread.
+  if echo "$p" | jq -e '.href | test("#/settings")' >/dev/null; then act settings-close-key >/dev/null; xdotool key Escape; sleep 1.5; fi
   open_thread "$stream" >/dev/null; p_draft=$(page)
 fi
 draftcheck=$(echo "$p_draft" | jq -r --arg d "$draft" --arg sid "$sid" 'if . == null then "page did not answer" elif ($sid == "" or (.href | endswith("/" + $sid) | not)) then "not on the stream thread" elif .composer == $d then "pass" else "fail: " + (.composer // "no composer") end')
