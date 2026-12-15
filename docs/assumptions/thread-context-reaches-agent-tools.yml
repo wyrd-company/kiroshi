@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  For a supported provider, a local stdio adapter can propose the correct environment and thread for the user to approve, without asking the model to supply an identifier.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The [thread context experiment](../spikes/mcp-thread-context.yml) found a thread ID in generated Codex stdio configuration. The generator injects no environment ID. The proposed adapter registration supplies the environment separately. The HTTP configuration contained no automatic thread header. Provider and transport coverage remains unproven.
+  - >-
+    For each proposed integration, compare actual calls from two concurrent threads before and after resume. Compare the proposed context with the actual launch. Reject a call that substitutes another thread after approval. A matching identifier alone cannot establish who launched the adapter.

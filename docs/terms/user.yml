@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: User
+description: >-
+  A person with a Kiroshi account and personal settings. A service owner is a user who also manages the service's packages, trust decisions and shared configuration.

@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: tool-acts-on-the-wrong-thread
+title: A tool call affects another conversation
+description: >-
+  An agent can continue running while a user switches threads. If Kiroshi substitutes the visible thread for missing caller context, a tool could disclose or change another person's work.
+categories: [security, operational]
+likelihood: 3
+impact: 5
+response-strategy: mitigate
+response: >-
+  Bind the adapter registration to a user and environment. Bind each session credential to that user, environment, approved thread and tool set. Check that renewal preserves the scope and approved end time. Verify that a substituted thread ID fails even when the same user owns both threads. Reject ambiguous calls and [test concurrent conversations](../spikes/mcp-thread-context.yml) during navigation, reconnect and resume.
+status: open

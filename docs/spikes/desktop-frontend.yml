@@ -1,0 +1,27 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  Can an unmodified T3 Code Desktop load the Kiroshi frontend from a service URL and reach the Kiroshi API without another address prompt?
+background:
+  current-design: >-
+    The [Kiroshi service](../technical-designs/plugin-host.yml) serves the frontend and API. [Desktop](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md) presents the frontend at its own origin, `t3code://app`. Resolving a relative API URL there would target the desktop proxy.
+environment:
+  tools:
+    - Node.js 26.14.0
+    - T3 Code v0.1.16
+findings:
+  signed-configuration:
+    verdict: Verified in memory
+    notes: >-
+      A Node harness loaded the stock [Vite signing middleware](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite/desktopFrontend.ts) with its shared helper import redirected to the same release's [devProxy.ts](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts). With an ephemeral key directory and mock requests, the watch response and a JSON response at `/kiroshi-config.json` both passed signature verification with the same public key. A request to `/api/config` returned 404.
+  desktop-origin:
+    verdict: Source inspection only
+    notes: >-
+      The [desktop loader](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L81-L88) restricts server addresses to local or private hosts. Its [signed proxy](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L223-L235) accepts GET for frontend assets and excludes paths including `/api` and `/ws`. Desktop and the sign-in flow were outside the harness.
+ideas:
+  - Supply non-secret HTTP and WebSocket addresses in a signed frontend asset. Keep credentials out of the asset. Authenticate the user directly with the service.
+  - Follow T3 Code's HTTP and WebSocket pattern. Its [server](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/ws.ts#L4833) uses JSON-encoded Effect RPC. Kiroshi can choose its own message format.
+  - Test a configurable OpenID Connect provider with authorization code and PKCE. Link the [issuer and subject](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability) to a Kiroshi account. Keep that sign-in separate from T3 Code server pairing.
+conclusion: >-
+  The harness verified that the configuration asset can share the frontend's signing identity. Loading it in Desktop and reaching the authenticated API without a second prompt remain untested.
+next-steps:
+  - Load the service URL in stock Desktop, sign in, request a protected resource and receive a live event. Test an HTTP loopback callback for a personal service and an HTTPS callback for a shared service on a private network. Repeat after a reload. Verify a signed plugin bundle loads under Desktop's script policy and that browser sign-in returns to the same login attempt. Check origin handling and a revoked session.

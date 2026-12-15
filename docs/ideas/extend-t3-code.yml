@@ -1,0 +1,8 @@
+$schema: https://refinery.systems/ontology/idea
+statements:
+  A: >-
+    I want to bring my team's tools into T3 Code Desktop so I can work with them while I talk to an agent.
+  B: >-
+    I want my agent to be able to consult the same information I see and take actions I allow.
+  C: >-
+    I want us to share a starting configuration that each person can adapt independently.

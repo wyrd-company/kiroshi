@@ -1,0 +1,65 @@
+$schema: https://refinery.systems/ontology/technical-design
+relationships:
+  assumes:
+    - desktop-can-reach-the-service
+    - client-supports-conversation-ui
+    - thread-context-reaches-agent-tools
+    - one-package-can-serve-both-runtimes
+  mitigates:
+    - desktop-update-breaks-the-frontend
+    - plugin-exceeds-its-grant
+    - tool-acts-on-the-wrong-thread
+    - personal-settings-affect-other-users
+objective: >-
+  Let [Kiroshi](../concepts/kiroshi.yml) users add views, actions and agent tools while running unmodified T3 Code Desktop and server releases. A plugin should be able to add a widget without taking over the conversation.
+background:
+  current-design: >-
+    Desktop's [custom frontend option](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md) switches the whole window to a new web app. The installed Desktop still supplies the native bridge and the server still runs the agents. The [UI reuse study](../spikes/frontend-reuse.yml) found that the bundled conversation views depend on private upstream packages.
+proposed-design:
+  high-level-overview: >-
+    The Kiroshi plugin host has two parts. A TypeScript frontend renders conversations and loads frontend plugins. A Node.js service serves that frontend, loads backend plugins and exposes an authenticated API and a Model Context Protocol (MCP) server.
+  conversation-interface: >-
+    Kiroshi implements navigation, conversation history, message composition and panels with its own TypeScript client. These views must work with all plugins disabled. Plugins add to them through defined extension points. Kiroshi avoids a fork of the T3 Code web app by implementing [core conversation interactions](../assumptions/client-supports-conversation-ui.yml) itself. New upstream features appear in Kiroshi only when its frontend supports them.
+  desktop-connection: >-
+    A [user](../terms/user.yml) chooses the service URL in Desktop and approves its signing identity. [Desktop v0.1.16](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L81-L88) requires a bare HTTP or HTTPS origin on loopback, a [supported private network host](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/hostClassification.ts#L95-L118) or a `.lan` host. Use loopback for a personal service or an HTTPS origin reachable by the team on a supported private network for a shared service.
+  service-discovery: >-
+    Desktop serves signed assets at `t3code://app`. The service signs a [configuration asset](../spikes/desktop-frontend.yml) containing absolute HTTP and WebSocket endpoints without credentials. The frontend uses HTTP for requests and WebSockets for commands and events. For authenticated frontend calls, the service checks the session and allowed origin on both paths.
+  frontend-assets: >-
+    Desktop [omits credentials](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L75-L88) on asset requests and [applies its content security policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L249-L253) to the response. Its [script and form rules](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L77-L101) allow same-origin plugin scripts and restrict form submissions to the app origin. Serve approved browser bundles as signed assets alongside the app. Keep secrets and personal settings out of those assets. Fetch the user's configuration separately after sign-in.
+  client-libraries: >-
+    The frontend and independent programs share a TypeScript client developed alongside the Kiroshi API. The service uses `@wyrd-company/t3code-lib` to pair with a T3 Code server, observe threads and issue commands. Each user pairs their own environments. A shared service needs network access to each paired server. Use a local service when the T3 Code server is reachable only on loopback. The service checks access before selecting that user's pairing for a request.
+  distribution: >-
+    A [plugin package](../terms/plugin-package.yml) comes from npm, a private registry or a local development directory. Its `package.json` includes a `kiroshi` manifest with a plugin ID, host API version range, required plugin IDs and version ranges, requested access and at least one JavaScript entry point named `frontend` or `backend`. A [plugin](../terms/plugin.yml) can also call an independently operated service.
+  desktop-contributions: >-
+    A frontend plugin registers a [contribution](../terms/contribution.yml) at an [extension point](../terms/extension-point.yml). Sidebar widgets stack alongside navigation. Sidebar entries open pages in the main thread area while keeping navigation available. Thread details widgets follow the active thread. Right panel tabs open beside the conversation. A thread field supplies a value for each row that Kiroshi can display, group and filter.
+  service-contributions: >-
+    Backend plugins register operations with input and result schemas. The service authenticates the caller, checks access, validates inputs and routes each request. The author's frontend, alternative frontends, other plugins and MCP tools invoke the same operation under the caller's authority.
+  identity-and-access: >-
+    The service owner manages packages, trust and shared settings and configures OpenID Connect. Sign-in uses the system browser and the authorization code flow with PKCE. A shared service uses a registered HTTPS callback. A personal service registers as a native client with a provider that supports [HTTP loopback redirects](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3). It listens for the callback only on a loopback IP address on the same machine as the browser. The frontend polls for completion with a single-use secret bound to the login attempt. This keeps provider scripts and forms outside Desktop. Kiroshi associates an issuer and subject with a user account.
+  grants: >-
+    A [permission grant](../terms/permission-grant.yml) limits what the API and MCP server provide for that account. Users approve required access before activation and optional access on demand, within the owner's limits. Enabling a plugin does not issue an API grant.
+  plugin-trust: >-
+    The owner must fully trust every installed package and each upgrade. The frontend runs with Desktop privileges and the backend with service privileges. Either can bypass checks on Kiroshi calls. Only load code trusted by everyone sharing those runtimes. A personal override cannot sandbox that code. Neither runtime provides [plugin isolation](../spikes/plugin-loading.yml).
+  agent-tools: >-
+    Authors explicitly register tools with one Kiroshi MCP server. Codex connects through a local stdio adapter. It reads `T3CODE_THREAD_ID` and forwards the claimed identifier over an authenticated connection to the service. The [HTTP gateway](../spikes/mcp-thread-context.yml) does not forward a thread identifier automatically. On transports without verified context, offer only tools that require no thread. These calls still require an authenticated user and current grants.
+  thread-authorization: >-
+    Register a local adapter for each paired T3 Code environment. Bind its credential to the user and environment at registration. The Codex stdio configuration generator supplies no environment ID, so the service derives it from that binding and rejects conflicting input. Store its credential in the OS keychain. That credential permits the adapter to request a session only. Kiroshi shows the pending request with the adapter name and proposed thread.
+  tool-dispatch: >-
+    The signed-in user approves the session for a specific [thread context](../terms/thread-context.yml) and tool set. The service verifies access through the user's pairing and issues the adapter a short-lived credential bound to the account, environment, thread and tools. Keep the credential out of model arguments. On every call check the credential, current grants, enabled tools and exact context match. Reject missing, expired, revoked or conflicting authority. Never mint a credential from an identifier alone.
+  session-lifetime: >-
+    Approval includes a session expiry. During a long run the adapter can exchange a still-valid session credential for another with the same scope after the service rechecks access. Renewal cannot extend the approved end time. Expiry, revocation or a change of scope requires fresh user approval. The registration credential alone cannot renew a session.
+  configuration: >-
+    The owner publishes a versioned base [layer](../terms/configuration-layer.yml) through the service web UI. To produce the user's [configuration](../terms/configuration.yml), apply the base first, then personal layers in the user's listed order. Every declared plugin entry requires an `enabled` boolean. The last declaration wins. Omission inherits the previous value. For settings, replace each named value as a whole, including lists. Show which layer supplied each value. Apply published revisions at the next sign-in and personal changes immediately. Keep the last valid revision if validation fails.
+design-challenges:
+  desktop-compatibility: >-
+    A [Desktop or server update](../risks/desktop-update-breaks-the-frontend.yml) can break loading or conversation actions. Test loading, thread selection, history, sending, streaming, approvals, reload and recovery for each supported combination of Desktop, server and client library versions. Keep Desktop's native restore option available.
+  package-lifecycle: >-
+    Services can run different versions. Each owner pins package versions per service and checks host compatibility, required dependencies and cycles before activation. Reject an incompatible change or removal with the affected plugin names and retain the working set. Installation by name works without a public catalog.
+  configuration-publishing: >-
+    A shared update can conflict with personal settings. Validate the combined result per user and show the conflicting layer and setting. Recheck access on each request so revocation takes effect even in an existing session.
+  independent-contributions: >-
+    Hiding a widget leaves its operations available to other authorized frontends. Setting `enabled: false` removes that user's access to the plugin, stops their jobs and suspends dependent contributions with a reason. Other users keep their jobs. Service jobs can continue after Desktop closes while the user remains authorized and the required connections stay available. Pause work that needs an offline environment.
+  delegated-access: >-
+    An agent can supply a different thread ID. A credential bound to one approved thread prevents switching targets with that credential. It cannot prove which process launched the adapter. Until a provider can attest the origin, require explicit approval for each new binding and deny unattended binding.
+  api-compatibility: >-
+    Namespace operations by plugin ID, API major version and operation name. Declare required grants and return stable error codes for invalid input, denied access and unavailable operations. Keep changes within a major version backward compatible. Reject unsupported versions before dispatch so independent clients can detect an incompatible upgrade.

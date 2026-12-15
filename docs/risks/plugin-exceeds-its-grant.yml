@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: plugin-exceeds-its-grant
+title: Plugin code can exceed the access a user approved
+description: >-
+  Code loaded into the desktop renderer can use the desktop bridge. Code loaded into the Node service can use the service process privileges. A plugin presented as read-only could modify files or expose conversations.
+categories: [security, technical]
+likelihood: 4
+impact: 5
+response-strategy: mitigate
+response: >-
+  Treat code running with the host's privileges as fully trusted. Before offering narrower grants, [test isolation](../spikes/plugin-loading.yml) for both runtimes, including direct access outside the plugin API and access after revocation.
+status: open

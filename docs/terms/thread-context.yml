@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Thread context
+description: >-
+  The T3 Code environment and thread identifier that together locate the conversation an operation concerns. The caller's credentials establish who is making the request.

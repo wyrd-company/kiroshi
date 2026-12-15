@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: personal-settings-affect-other-users
+title: A personal change interrupts another user's plugin
+description: >-
+  Disabling a plugin in one personal configuration could stop a shared backend that another user still needs. The second user could miss events while believing their plugin is active.
+categories: [operational, technical]
+likelihood: 3
+impact: 3
+response-strategy: mitigate
+response: >-
+  Apply personal changes to the affected user's contributions. Verify with two active users that disabling a plugin for one leaves the other user's views, tools and background processing available.
+status: open

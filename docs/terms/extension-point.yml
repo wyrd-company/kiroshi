@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Extension point
+description: >-
+  A place where Kiroshi accepts a particular kind of addition from a plugin. The thread details card, for example, accepts widgets.
