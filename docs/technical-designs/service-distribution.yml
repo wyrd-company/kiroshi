@@ -1,0 +1,31 @@
+$schema: https://refinery.systems/ontology/technical-design
+relationships:
+  related-to:
+    - plugin-host
+  assumes:
+    - desktop-can-reach-the-service
+    - service-delivery-parity
+objective: >-
+  Let users run the same Kiroshi service through npm, a container image or a Dev Container Feature. Each option serves the signed frontend and provides the [plugin host](plugin-host.yml), authenticated API and MCP server.
+proposed-design:
+  high-level-overview: >-
+    Each release publishes three artifacts under the same semantic version. The npm package contains the service and frontend assets. The image and Feature install that exact package version with a compatible Node.js runtime. A user can pin the release in any of the three formats. The service reports the same version in each.
+  npm: >-
+    Users with a compatible Node.js runtime install `@wyrd-company/kiroshi` from npm and run the service on their machine. This places Kiroshi alongside a T3 Code server that listens only on that machine's loopback interface.
+  container-image: >-
+    The GitHub Container Registry (GHCR) image `ghcr.io/wyrd-company/kiroshi` runs Kiroshi as its foreground process under a non-root account. The service listens on the container network interface. For personal use, publish the port on the host's loopback address. For shared use, expose it through HTTPS on a private network reachable by Desktop.
+  dev-container-feature: >-
+    The [Dev Container Feature](https://containers.dev/implementors/features/) `ghcr.io/wyrd-company/kiroshi-features/kiroshi` installs Kiroshi into a project's existing development container. The Feature's install script provisions the runtime and package at build time. The project forwards the service port to a loopback address on Desktop's machine.
+  feature-startup: >-
+    The Feature's `postStartCommand` starts the supervisor bundled with Kiroshi under the development user. The supervisor holds a per-installation process lock and runs one service child. Repeated starts reuse the running supervisor. The hook waits for service readiness and reports a startup failure if the readiness deadline expires. After an unexpected exit the supervisor restarts the child with capped exponential backoff. Stopping the supervisor stops the child and cancels retries.
+  state: >-
+    The service loads configuration and credentials at runtime. Each installation persists its signing identity, pairings, user settings, the owner's pinned plugin versions, installed plugin packages and their dependencies, and per-user plugin data outside the release artifacts. At startup the service checks the installed packages against their pins and the host's compatibility rules before activating enabled plugins. Container deployments mount persistent storage with access limited to the service account. The Feature declares a named volume scoped to the development container ID so rebuilding the container preserves its state.
+design-challenges:
+  registry-names: >-
+    The [Feature distribution specification](https://github.com/devcontainers/spec/blob/main/docs/specs/devcontainer-features-distribution.md#L120-L130) publishes collection metadata at the collection namespace's `latest` tag. Set the [Dev Container action](https://github.com/devcontainers/action/blob/v1/action.yml) input `features-namespace` to `wyrd-company/kiroshi-features`. This puts the collection at `ghcr.io/wyrd-company/kiroshi-features:latest` and reserves `ghcr.io/wyrd-company/kiroshi:latest` for the runnable image.
+  connectivity: >-
+    Desktop needs a route to Kiroshi, and Kiroshi needs a separate route to its paired T3 Code server. The service owner configures the external origin, including any forwarded port. The signed configuration uses that origin for the HTTP and WebSocket endpoints. A server bound to loopback is reachable only within its own network namespace. Run Kiroshi there or provide a private route to the server. A forwarded frontend port alone covers only the Desktop connection.
+  browser-sign-in: >-
+    A container's loopback address belongs to the container. A personal deployment publishes or forwards the callback to a loopback IP on the browser's machine and registers that exact redirect with the identity provider. A shared deployment uses its registered HTTPS callback.
+  release-consistency: >-
+    The release process verifies the [same service behavior](../assumptions/service-delivery-parity.yml) in all three formats before advertising a release as complete. Plugins keep their own [package versions](../terms/plugin-package.yml) and compatibility checks across delivery formats.

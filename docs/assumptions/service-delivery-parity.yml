@@ -1,0 +1,15 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  The npm package, GHCR image and Dev Container Feature provide equivalent service behavior when pinned to the same Kiroshi release.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The [desktop experiment](../spikes/desktop-frontend.yml) tested signing in memory. It did not exercise installation, container networking or persistence through a rebuild.
+  - >-
+    Publish to a test registry. After publishing both artifacts, verify that the image's `latest` tag still runs the service and the collection's `latest` tag lists the installable Feature. Repeat in reverse publication order.
+  - >-
+    Install one release in three clean environments. Install and enable a pinned plugin in each. Compare the reported service version, load the signed frontend in stock Desktop, sign in, pair with a reachable T3 Code server and confirm a live event arrives. Invoke the same authorized plugin operation through the API and an MCP tool in each installation.
+  - >-
+    Restart the npm service, replace the image container and rebuild the development container with their respective state retained. Verify that each installation keeps its own signing identity, pairing and settings, and that the Feature starts exactly one service. Confirm the same pinned plugin version remains active and repeat the API and MCP calls without reinstalling it. A version mismatch, lost state or a failed call in one format disproves the assumption.
+  - >-
+    Terminate the Feature's service child while the development container stays up. Verify that the supervisor restores exactly one healthy service and that the plugin responds again. Repeat the startup hook and check for duplicate processes. Confirm that intentional shutdown leaves the service stopped.
