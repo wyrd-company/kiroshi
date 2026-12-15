@@ -114,6 +114,9 @@ before(() => {
   git(upstream, "tag", "v1.2.2");
   commits["v1.2.3"] = commitFiles(capabilityFiles, "add custom frontends");
   git(upstream, "tag", "-a", "-m", "annotated release", "v1.2.3");
+  // A commit with the same tree as v1.2.3, so only the commit tells them apart.
+  git(upstream, "commit", "-q", "--allow-empty", "-m", "same tree as v1.2.3");
+  commits.sameTree = git(upstream, "rev-parse", "HEAD");
   commits["v1.2.4"] = commitFiles({ "apps/web/src/extra.ts": "export const x = process.env.NEW_BUILD_INPUT;\n" }, "read a new variable");
   git(upstream, "tag", "v1.2.4");
   commits["v1.2.5"] = commitFiles({ ".env": "VITE_WS_URL=ws://example.invalid\n" }, "commit an env file");
@@ -357,9 +360,9 @@ describe("stock-reference check command", () => {
   });
 
   test("rejects a tag that names another commit", () => {
-    const result = run(fixtureInput({ commit: commits["v1.2.2"] }));
+    const result = run(fixtureInput({ commit: commits.sameTree }));
     assert.equal(result.status, 3);
-    assert.match(result.stdout, /FAIL tag-revision/);
+    assert.match(result.stdout, new RegExp(`FAIL tag-revision: Tag v1\\.2\\.3 resolves to ${commits["v1.2.3"]} .* expects ${commits.sameTree}`));
   });
 
   test("rejects a tree that differs from the input", () => {
