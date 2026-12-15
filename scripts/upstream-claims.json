@@ -9,6 +9,9 @@
     { "ref": "v0.1.15", "path": "docs/user/custom-frontends.md" }
   ],
   "citations": [
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L26-L68", "contains": ["const repoEnv = loadRepoEnv();", "Object.assign(process.env, repoEnv);", "process.env.VERCEL_URL"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L53-L56", "contains": ["process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||", "process.env.GITHUB_REPOSITORY?.trim() ||"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/scripts/lib/public-config.ts#L24-L38", "contains": ["readEnvFile(NodePath.join(repoRoot, \".env\"))", "readEnvFile(NodePath.join(repoRoot, \".env.local\"))", "...baseEnv,"]},
     { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L18-L31", "contains": ["export const DESKTOP_HOST = \"app\";", "const DESKTOP_PRODUCTION_SCHEME = \"t3code\";"] },
     { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L218-L254", "contains": ["const custom = input.custom();", "const source = custom ?? input;", "proxyRequest(request, source, DESKTOP_HOST)"] },
     { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L75-L79", "contains": ["credentials: \"omit\"", "redirect: \"error\"", "cache: \"no-store\""] },
