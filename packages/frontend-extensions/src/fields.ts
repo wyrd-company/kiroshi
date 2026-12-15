@@ -7,7 +7,6 @@ import type {
   FieldFilter,
   FieldObserver,
   FieldValue,
-  ThreadFieldContribution,
   ThreadRef,
   UnavailableReason,
 } from "./contract.ts";
@@ -237,7 +236,9 @@ interface Observation {
 export function hostThreadField(registered: RegisteredField, options: HostFieldOptions): HostedField {
   const onError = options.onError ?? defaultErrorHandler;
   const timeoutMs = options.mountTimeoutMs ?? MOUNT_TIMEOUT_MS;
-  const contribution = registered.contribution as ThreadFieldContribution;
+  // The observe the registry validated, called with the plugin's object as `this`.
+  const validatedObserve = registered.observe;
+  const receiver = registered.contribution;
   let threads = Object.freeze(options.threads.map(createThreadRef));
   let listed = new Set(threads.map(threadKey));
   let values = new Map<string, FieldValue>();
@@ -390,7 +391,7 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
     setState({ status: "mounting" });
     let result: unknown;
     try {
-      result = contribution.observe({ threads, sink: sinkFor(current), signal: current.controller.signal });
+      result = validatedObserve.call(receiver, { threads, sink: sinkFor(current), signal: current.controller.signal });
     } catch (error) {
       raise("observe", error);
       fail(current, "mount-failed");

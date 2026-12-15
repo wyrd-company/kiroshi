@@ -98,9 +98,9 @@ export function hostView<P extends ViewPointId>(
   const container = options.element;
   const onError = options.onError ?? defaultErrorHandler;
   const timeoutMs = options.mountTimeoutMs ?? MOUNT_TIMEOUT_MS;
-  const contribution = registered.contribution as unknown as {
-    mount(context: unknown): unknown;
-  };
+  // The mount the registry validated, called with the plugin's object as `this`.
+  const validatedMount = registered.mount as unknown as (this: unknown, context: unknown) => unknown;
+  const receiver = registered.contribution;
   let scope = options.scope;
   let state: ContributionState = { status: "mounting" };
   let attempt: Attempt<P> | null = null;
@@ -253,7 +253,7 @@ export function hostView<P extends ViewPointId>(
     setState({ status: "mounting" });
     let result: unknown;
     try {
-      result = contribution.mount({ element: current.element, scope, signal: current.controller.signal, host: guardedHost(current) });
+      result = validatedMount.call(receiver, { element: current.element, scope, signal: current.controller.signal, host: guardedHost(current) });
     } catch (error) {
       raise("mount", error);
       fail(current, "mount-failed");

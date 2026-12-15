@@ -274,6 +274,30 @@ describe("malformed bundles", () => {
   });
 });
 
+describe("contribution members", () => {
+  const neighbor = { source: "neighbor", definition: plugin("valid.neighbor", [widget("kept")]) };
+  const load = (definition: unknown) => {
+    const registry = createRegistry([{ source: "members", definition }, neighbor]);
+    assert.deepEqual(registry.plugins.map((entry) => entry.pluginId), ["valid.neighbor"], "the valid neighbor still registers");
+    return registry.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message]);
+  };
+
+  it("reads capabilities once, keeping a first value that is not an array", () => {
+    let reads = 0;
+    const field = Object.defineProperty({ point: "thread-field", id: "f", title: "F", valueType: "text", observe() {} }, "capabilities", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return reads === 1 ? "display" : ["display"];
+      },
+    });
+    assert.deepEqual(load(plugin("shifting-capabilities", [field])), [
+      ["invalid-contribution", 'contribution "f" capabilities must list one or more distinct values of display, group, filter'],
+    ]);
+    assert.equal(reads, 1);
+  });
+});
+
 describe("integration declarations", () => {
   it("accepts each extension point at the supported version", () => {
     for (const point of EXTENSION_POINTS) assert.deepEqual(checkIntegration({ point, contractVersion: "1.0" }), { ok: true });

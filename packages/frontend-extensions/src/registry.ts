@@ -28,6 +28,9 @@ import type {
   FieldCapability,
   FieldChoice,
   FieldValueType,
+  ThreadFieldContribution,
+  ViewContribution,
+  ViewPointId,
 } from "./contract.ts";
 
 export interface DefinitionEntry {
@@ -46,11 +49,21 @@ interface RegisteredBase<P extends ExtensionPointId> {
   readonly title: string;
   readonly order: number;
   readonly source: string;
-  /** The plugin's own object, used to call its functions. Read metadata from this record. */
+  /**
+   * The plugin's own object: the receiver (`this`) of its validated callbacks. Read metadata and
+   * callbacks from this record, not from the object, whose members can change after registration.
+   */
   readonly contribution: ContributionOf<P>;
 }
 
+export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P> {
+  /** The `mount` the registry validated. Call it with `contribution` as `this`. */
+  readonly mount: ViewContribution<P>["mount"];
+}
+
 export interface RegisteredField extends RegisteredBase<"thread-field"> {
+  /** The `observe` the registry validated. Call it with `contribution` as `this`. */
+  readonly observe: ThreadFieldContribution["observe"];
   readonly valueType: FieldValueType;
   readonly capabilities: readonly FieldCapability[];
   /** Present when `valueType` is `choice`. */
@@ -59,7 +72,9 @@ export interface RegisteredField extends RegisteredBase<"thread-field"> {
 
 export type RegisteredContribution<P extends ExtensionPointId> = P extends "thread-field"
   ? RegisteredField
-  : RegisteredBase<P>;
+  : P extends ViewPointId
+    ? RegisteredView<P>
+    : never;
 
 export interface RegisteredPlugin {
   readonly pluginId: string;
@@ -263,26 +278,38 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
     return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, mount: undefined, observe: undefined };
   }
-  const capabilities = copyArray(value.capabilities, FIELD_CAPABILITIES.length);
-  const choices = value.choices;
-  const choiceCopy = choices === undefined ? undefined : copyArray(choices, FIELD_CHOICES_MAX);
-  return {
-    isObject: true,
-    object: value,
+  // Each member is read once. Validation and registration use only these values.
+  const read: Record<string, unknown> = {
     point: value.point,
     id: value.id,
     title: value.title,
     order: value.order,
     valueType: value.valueType,
-    capabilities: capabilities === "not-array" ? value.capabilities : capabilities,
+    capabilities: value.capabilities,
+    choices: value.choices,
+    mount: value.mount,
+    observe: value.observe,
+  };
+  const capabilities = copyArray(read.capabilities, FIELD_CAPABILITIES.length);
+  const choices = read.choices;
+  const choiceCopy = choices === undefined ? undefined : copyArray(choices, FIELD_CHOICES_MAX);
+  return {
+    isObject: true,
+    object: value,
+    point: read.point,
+    id: read.id,
+    title: read.title,
+    order: read.order,
+    valueType: read.valueType,
+    capabilities: capabilities === "not-array" ? read.capabilities : capabilities,
     choices:
       choiceCopy === undefined || typeof choiceCopy === "string"
         ? choiceCopy === "too-long"
           ? "too-long"
           : choices
         : choiceCopy.map((choice) => (isRecord(choice) ? { isObject: true, value: choice.value, label: choice.label } : { isObject: false })),
-    mount: value.mount,
-    observe: value.observe,
+    mount: read.mount,
+    observe: read.observe,
   };
 }
 
@@ -390,12 +417,13 @@ function register(source: string, pluginId: string, contributions: readonly Cont
       source,
       contribution: value.object,
     };
-    if (point !== "thread-field") return Object.freeze(base) as unknown as RegisteredContribution<ExtensionPointId>;
+    if (point !== "thread-field") return Object.freeze({ ...base, mount: value.mount }) as unknown as RegisteredContribution<ExtensionPointId>;
     const choices = Array.isArray(value.choices)
       ? Object.freeze((value.choices as readonly ChoiceSnapshot[]).map((choice) => Object.freeze({ value: choice.value as string, label: choice.label as string })))
       : null;
     return Object.freeze({
       ...base,
+      observe: value.observe,
       valueType: value.valueType as FieldValueType,
       capabilities: Object.freeze([...(value.capabilities as readonly FieldCapability[])]),
       choices,

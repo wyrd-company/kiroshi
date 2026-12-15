@@ -326,6 +326,31 @@ describe("field host", () => {
   });
 });
 
+describe("validated observe", () => {
+  it("calls the observe the registry validated, with the contribution as its receiver", () => {
+    const log: string[] = [];
+    const contribution: Record<string, unknown> = {
+      point: "thread-field",
+      id: "probe",
+      title: "Probe",
+      valueType: "text",
+      capabilities: ["display"],
+      observe(this: { sink?: FieldContext["sink"] }, { sink }: FieldContext) {
+        this.sink = sink;
+        log.push("validated observe");
+      },
+    };
+    const registry = createRegistry([{ source: "test", definition: { pluginId: "test.plugin", contractVersion: "1.0", contributions: [contribution] } }]);
+    const entry = registry.contributions("thread-field")[0];
+    assert.ok(entry);
+    contribution.observe = () => log.push("replacement observe");
+    const hosted = hostThreadField(entry, { threads: [a1], onError: () => {} });
+    assert.deepEqual(log, ["validated observe"]);
+    (contribution.sink as FieldContext["sink"]).set([{ thread: a1, value: "kept on this" }]);
+    assert.equal(hosted.value(a1), "kept on this", "state the callback kept on its receiver still works");
+  });
+});
+
 describe("hosted field grouping and filtering", () => {
   const rows = [a1, b1, a2];
   const start = (capabilities: string[], observe: (context: FieldContext) => unknown) =>

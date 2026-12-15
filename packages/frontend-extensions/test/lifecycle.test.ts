@@ -162,6 +162,28 @@ describe("mount, update and dispose", () => {
   });
 });
 
+describe("validated callbacks", () => {
+  it("calls the mount the registry validated, with the contribution as its receiver", () => {
+    const log: string[] = [];
+    const contribution = {
+      point: "sidebar-widget",
+      id: "probe",
+      title: "Probe",
+      mount(this: { mounted?: boolean }) {
+        this.mounted = true;
+        log.push("validated mount");
+      },
+    } as Record<string, unknown>;
+    const registry = createRegistry([{ source: "test", definition: { pluginId: "test.plugin", contractVersion: "1.0", contributions: [contribution] } }]);
+    const entry = registry.contributions("sidebar-widget")[0];
+    assert.ok(entry);
+    contribution.mount = () => log.push("replacement mount");
+    hostView(entry, { element: fakeContainer().element, scope: scopeA, host: { reportError() {}, openThread() {}, openPage() {} } });
+    assert.deepEqual(log, ["validated mount"]);
+    assert.equal(contribution.mounted, true, "the validated mount ran with the contribution as this");
+  });
+});
+
 describe("failures", () => {
   it("fails a mount that throws, without throwing to the caller", () => {
     const { view, states, errors, container } = start(({ element }) => {
