@@ -1,0 +1,74 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  When stock Desktop loads a Kiroshi build of the complete web app from the Kiroshi service, which paths carry ordinary Desktop traffic and which carry extension traffic, and does ordinary work stay usable without Kiroshi sign-in or service pairing in local, remote-only, signed-out and offline cases?
+background:
+  current-design: >-
+    The [release routine](../technical-designs/release-routine.yml) builds base Kiroshi from the upstream web app of one release and the [plugin host](../technical-designs/plugin-host.yml) serves it through Desktop's [custom frontend option](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md). Extensions reach the Kiroshi service with a Kiroshi session, and the service reaches T3 Code servers through its own pairings.
+environment:
+  location: >-
+    Source trace of upstream T3 Code `v0.1.16` at commit `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`, with tag history from `https://github.com/pingdotgg/t3code.git` on 2026-12-15.
+  tools:
+    - Git
+    - ripgrep
+    - Node.js 26.14.0
+  resources:
+    - https://github.com/pingdotgg/t3code/tree/v0.1.16
+    - https://github.com/wyrd-company/t3code-client/blob/1c445f58d759590407993d90258e41e29c75cf33/docs/technical-designs/library-auth.yml
+findings:
+  asset-path:
+    verdict: Source inspection only
+    notes: >-
+      Desktop serves a custom source at [`t3code://app`](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L18-L31), the origin of the bundled frontend, through the [same protocol handler](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L218-L254). For a URL source it [fetches each asset](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L75-L79) with credentials omitted, redirects refused and caching disabled. It [verifies each response](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L160-L211) against a fresh challenge, the instance, path, status, content type and digest, and [answers 404](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L227-L235) to anything but GET and to the [`/api`, `/oauth`, `/.well-known`, `/ws` and `/mcp` prefixes](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L2-L17) and the watch path. Asset requests carry no credentials, so serving assets never depends on a Kiroshi session.
+  ordinary-traffic:
+    verdict: Source inspection only
+    notes: >-
+      The web app takes the local environment's HTTP and WebSocket addresses from [`getLocalEnvironmentBootstraps`](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/environments/primary/target.ts#L241-L303) before any build-time URL, the local bearer token from [`getLocalEnvironmentBearerToken`](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/environments/primary/desktopAuth.ts#L12), saved environments and their credentials from the [bridge's connection catalog](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/connection/storage.ts#L543-L566), and T3 Connect settings from the [bridge](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/cloud/publicConfig.ts#L45-L56) when the build sets none. It calls each server directly. Desktop's [content security policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L85-L87) allows `http:`, `https:`, `ws:` and `wss:` connections, and a packaged server answers browser API requests with [non-credentialed wildcard CORS](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/http.ts#L494-L501). Bridge calls are accepted from the [main frame of the main window](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/ipc/DesktopIpc.ts#L186-L194) whatever frontend it loaded. A build that leaves the [backend URL](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#L48) and [T3 Connect](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#L70-L74) variables unset therefore sends the same requests with the same credentials as the bundled frontend, and none of them reach the Kiroshi service.
+  shared-origin-state:
+    verdict: Source inspection only
+    notes: >-
+      Both frontends run at `t3code://app`, so they share its storage. Composer drafts persist in [local storage](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/composerDraftStore.ts#L134-L135) and thread and server snapshots in the IndexedDB database [`t3code:connection-runtime` at version 5](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/connection/storage.ts#L52-L53). Switching between the bundled frontend and a derived build of the same release keeps drafts, history caches and connections.
+  extension-traffic:
+    verdict: Design trace
+    notes: >-
+      The extension runtime loads the signed configuration asset through the asset path above and calls the service's absolute HTTP and WebSocket endpoints from it, because the asset proxy refuses API and socket paths. Those requests leave the page with origin `t3code://app` and the user's Kiroshi session, so the service accepts that origin on both paths. The service pairs with each T3 Code server by exchanging a pairing token through `@wyrd-company/t3code-lib`, which [creates a client session of its own](https://github.com/wyrd-company/t3code-client/blob/1c445f58d759590407993d90258e41e29c75cf33/docs/technical-designs/library-auth.yml#L38-L58) on that server. Desktop's sessions and the bridge's catalog stay as they are. The Kiroshi service and extension runtime are not built, so this finding traces the design against the release source.
+  local:
+    verdict: Source inspection only
+    notes: >-
+      With Desktop's local environment enabled, the primary target comes from the bridge bootstrap with source `desktop-managed` and its bearer token from the bridge. A derived build connects to the local server exactly as the bundled frontend does, with no Kiroshi involvement.
+  remote-only:
+    verdict: Source inspection only
+    notes: >-
+      With the local environment disabled, [`isLocalEnvironmentDisabled`](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/localEnvironment.ts#L1-L5) makes the [primary target null](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/environments/primary/target.ts#L294-L303). Saved environments come from the bridge's catalog and SSH environments are [provisioned through the bridge](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/connection/platform.ts#L457-L467). A shared Kiroshi service must use an origin that Desktop's [frontend address check](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L81-L88) accepts: loopback, a [private network host](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/hostClassification.ts#L95-L118) including `.ts.net`, or a `.lan` host.
+  signed-out:
+    verdict: Source inspection only
+    notes: >-
+      Ordinary traffic carries only stock credentials and asset requests carry none, so a missing, expired or revoked Kiroshi session changes no stock request. Only extension traffic needs the session.
+  offline-at-startup:
+    verdict: Source inspection only
+    notes: >-
+      When Desktop starts, it [opens the watch path](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L120-L146) with a three-second timeout and requires the saved public key. When the service is unreachable or presents another key, [startup keeps the bundled frontend](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/app/DesktopCustomFrontend.ts#L145-L160), as the [stock guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#L88) describes.
+  offline-during-session:
+    verdict: Source inspection only
+    notes: >-
+      The service sends a heartbeat on the watch stream every [15 seconds](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L8-L9). After [three missed heartbeats](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L151-L155) Desktop [polls every second](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/app/DesktopCustomFrontend.ts#L118-L138) until the same key answers and then reloads the window. Until then, a failed asset request returns an error status and a page load shows the [unavailable page](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L221-L248). The web app [splits route code](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L428) into chunks loaded on demand. Views already loaded keep working because their traffic goes to servers directly. A view whose code is not loaded yet fails to the [stock error page](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/routes/__root.tsx#L273-L297), which reloads on a chunk error and offers **Use bundled frontend**.
+  service-restart:
+    verdict: Source inspection only
+    notes: >-
+      The stock signing plugin creates a [new instance identifier](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite/desktopFrontend.ts#L56) per process and Desktop rejects responses from another instance. A restarted service is followed through the same reconnect and reload path, provided it [presents the saved public key](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L138-L146). The service keeps its signing key in persistent state.
+  native-recovery:
+    verdict: Source inspection only
+    notes: >-
+      **Restore Bundled Frontend** in Desktop's [View menu](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopApplicationMenu.ts#L364-L378) clears the saved source whatever the page shows. The stock error page offers the same action through the bridge.
+  release-support:
+    verdict: Checked tags
+    notes: >-
+      `v0.1.15` resolves to `4a68c84103da3859d8b363a009216590b1b795ed` and `v0.1.16` to `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`. The custom frontend code and guide arrive in upstream commit `7198bdf27e` on 2026-12-08, between the two tags. `v0.1.15` contains no `apps/desktop/src/app/DesktopCustomFrontend.ts`, `apps/desktop/src/electron/FrontendServer.ts` or `docs/user/custom-frontends.md`. On 2026-12-15 the latest stable release is `v0.1.16`.
+  build-version:
+    verdict: Source inspection only
+    notes: >-
+      The web manifest at `v0.1.16` holds [version 0.1.15](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/package.json#L3). A build reports the tag's version only from `APP_VERSION` or from a stable tag at `HEAD` with [unchanged release manifests](https://github.com/pingdotgg/t3code/blob/v0.1.16/scripts/lib/tagged-source-version.ts#L11-L31). The client uses that version to [detect a server behind the client](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/versionSkew.ts#L49-L82), so a derived build sets `APP_VERSION` to the tag's version.
+conclusion: >-
+  In the `v0.1.16` source, ordinary work in a derived build takes the same bridge and direct server paths, with the same credentials, as the bundled frontend. It reaches the Kiroshi service only to load assets, which carry no credentials. Extension traffic is a separate path with its own session and pairings. Ordinary work therefore needs no Kiroshi sign-in or pairing in the local, remote-only and signed-out cases. The service stays in the asset path for the whole session. When it is unreachable at startup Desktop opens the bundled frontend. When it stops mid-session, loaded views keep working, views not yet loaded fail with a recovery page, and the window reloads when the service returns. Desktop and the service were not run.
+next-steps:
+  - Repeat every case in matching stock Desktop with a derived build, a signing service and synthetic accounts, including a service stopped at startup, a service stopped mid-session and a service restart. Record versions, platform and outcomes.
+  - Settle the open compatibility questions in the [release routine](../technical-designs/release-routine.yml).

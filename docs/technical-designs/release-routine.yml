@@ -1,0 +1,50 @@
+$schema: https://refinery.systems/ontology/technical-design
+relationships:
+  related-to:
+    - plugin-host
+    - service-distribution
+  assumes:
+    - client-supports-conversation-ui
+  mitigates:
+    - desktop-update-breaks-the-frontend
+objective: >-
+  Turn each stock T3 Code release into base [Kiroshi](../concepts/kiroshi.yml): the complete upstream web app with Kiroshi identity and the [extension points](../terms/extension-point.yml) of the [plugin host](plugin-host.yml). One command regenerates it from a release tag, shows a reviewer what went in and what changed, blocks a release whose integration fails and leaves the working build in place.
+background:
+  current-design: >-
+    Desktop v0.1.16 [loads a custom frontend](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md) from a build folder or a signed URL. The installed app supplies the desktop bridge and the local server, and the stock guide builds a fork from the tag that matches the installed version and rebuilds it on every Desktop update. The web build takes its version from `APP_VERSION`, or from a single stable tag at `HEAD` when the release manifests are unchanged, and otherwise from the manifest, which at a release tag still carries the previous version ([tagged source version](https://github.com/pingdotgg/t3code/blob/v0.1.16/scripts/lib/tagged-source-version.ts#L11-L31), [web manifest](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/package.json#L3)). The client [compares that version](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/versionSkew.ts#L49-L82) with each server it connects to.
+proposed-design:
+  high-level-overview: >-
+    The routine takes a release input, applies Kiroshi's change set to a clean checkout of that release, checks every integration point, builds the web app with the upstream toolchain and writes a release report. The output is a build folder that the [Kiroshi service](service-distribution.yml) serves as signed assets. Ordinary Desktop work in that build follows the stock paths traced in the [whole-app traffic study](../spikes/whole-app-traffic.yml). A failure at any step produces no candidate and leaves the installed build serving.
+  release-input: >-
+    A release input names an upstream tag, the commit it must resolve to and the Desktop and server version it matches. The routine fetches the tag from `https://github.com/pingdotgg/t3code.git`, stops when the tag resolves to a different commit and checks out that commit into an empty directory. It records the commit's tree hash, the Node.js version from the root `engines` field, the package manager from `packageManager` and the digest of `pnpm-lock.yaml`. The reference input is `v0.1.16` at `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`.
+  change-set: >-
+    The Kiroshi repository holds every change applied to upstream source, separate from that source: identity assets and strings, the notices the upstream license and trademark policy require, the extension runtime and one integration edit per extension point. Each integration edit names its extension point, the upstream file and an anchor that matches exactly once in that file. The routine applies the change set in a fixed order, so the same input and the same Kiroshi revision always produce the same source difference.
+  integration-checks: >-
+    Before building, the routine checks every anchor. An anchor that is missing or matches more than once, or an extension point contract version the extension runtime does not support, stops the routine with the extension point, the upstream file and the reason. The candidate for that release is blocked until the change set is repaired and the routine passes.
+  build: >-
+    The routine installs dependencies from the lockfile with the upstream toolchain, generates upstream resources and builds `apps/web` with `APP_VERSION` set to the tag's version, so the client's version check compares against the matching server version. It leaves `VITE_HTTP_URL`, `VITE_WS_URL`, `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE` and `VITE_T3CODE_RELAY_URL` unset, so the desktop bridge supplies backend addresses and T3 Connect settings exactly as it does for the bundled frontend. It runs the upstream checks that cover the web app against the changed source.
+  generated-output: >-
+    The output is the built `apps/web/dist` folder, with `index.html` at its root and origin-relative asset URLs, and a release report. The report records the release input, the Kiroshi revision, the complete source difference against the clean checkout, a digest of every output file and the result of every integration point and check. A reviewer reads the stock input, the Kiroshi changes and the output from the report without rerunning the routine.
+  upgrade: >-
+    A new Desktop release gets a new release input. The routine runs against it with the current change set and produces a new candidate, while the service keeps serving the installed build. A candidate replaces the installed build only after its integration points, upstream checks and Desktop comparisons pass.
+  upgrade-failure: >-
+    When an integration point, the build, an upstream check or a Desktop comparison fails for a new release input, the routine reports the failed step, the affected extension point where there is one and the evidence, and produces no candidate. The installed build keeps serving, and the release stays blocked until a repaired change set passes every step. The bundled frontend of an already updated Desktop stays available from the View menu while the release is blocked.
+  rollback: >-
+    A Kiroshi release packages the service with its frontend build, so pinning a Kiroshi version pins the frontend it serves. Rollback pins the previous Kiroshi version and restarts the service. The service keeps its signing key in persistent state, so Desktop reconnects without a new trust prompt and reloads the window when the restarted service answers with that key. [Restore Bundled Frontend](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#switch-back-or-recover) in Desktop's View menu returns the window to the stock frontend of the installed Desktop without the service.
+design-challenges:
+  stock-parity: >-
+    The derived build keeps every stock behavior. The change set only adds to upstream files at named anchors, the build keeps the stock environment and the routine runs the upstream web checks. Comparisons of changed surfaces in Desktop against the bundled frontend of the same release confirm the result.
+  repeatability: >-
+    Upstream builds resolve their version and their resources from the checkout. Starting from a clean checkout of a verified commit, a frozen lockfile and an explicit `APP_VERSION` makes two runs from the same input produce the same source difference and the same reported version.
+  first-supported-release: >-
+    Desktop gained custom frontends in upstream commit `7198bdf27e` on 2026-12-08, one day after `v0.1.15` was tagged, so `v0.1.16` is the first stable release whose matching Desktop can load a derived build. Open question: which second tag pairs with `v0.1.16` to prove an upgrade. The candidates are the next stable release when it ships, a published nightly with Desktop assets such as `v0.1.17-nightly.20261215.6275`, or a build-only run on `v0.1.15` that never loads in its own Desktop.
+  desktop-version-skew: >-
+    Desktop updates itself and its bundled server. Until the routine produces and installs the matching build, the window runs an older web app against a newer bridge and server. The stock check warns only when a server is behind the client, so this skew shows no warning. Open question: how Kiroshi detects that the installed Desktop no longer matches its build, and whether it tells the user to wait, to restore the bundled frontend or to hold the Desktop update.
+  shared-service-versions: >-
+    A shared service serves one build. Desktop sends each asset request with a fresh challenge, the page's `accept` header and no credentials ([signed proxy](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L160-L172)). Open question: how a shared service serves teammates whose Desktops update at different times, for example by keeping one build per supported Desktop release and selecting it per user.
+  service-in-the-asset-path: >-
+    The service serves every asset for the life of the window, and the stock web app loads route code on demand. When the service stops, loaded views keep working, views not yet loaded fail to the stock error page, and Desktop reloads the window when the service returns. Open question: whether that behavior meets the requirement that a loaded stock session stays usable, or whether the derived build loads all route code at startup or the service delivers the build to Desktop as a local build folder.
+  signing-protocol: >-
+    The service implements the `t3code-frontend-v1` proof and the watch path from the upstream [devProxy module](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L4-L45), which the stock [Vite plugin](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite/desktopFrontend.ts#L48-L163) uses for development servers. Each release input's integration checks include that module, so a changed proof stops the routine. Open question: whether upstream treats this protocol as a supported interface for production frontends.
+  storage-across-releases: >-
+    The bundled frontend and every derived build share the `t3code://app` origin, so they share local storage and IndexedDB databases such as `t3code:connection-runtime` at schema version 5. Open question: whether rolling back to a build from an older release can open a database the newer build upgraded.
