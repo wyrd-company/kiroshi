@@ -558,6 +558,27 @@ export function parseSha256Sums(text) {
   return sums;
 }
 
+// Checks a record that `stock-reference.mjs desktop` wrote before its files are trusted: it
+// verified both downloads for the input's tag and platform from an unmodified Kiroshi checkout at
+// the given revision, with the digests the input names. Returns the verified assets by kind.
+export function checkDownloadRecord(record, { input, revision, platform }) {
+  const problems = [];
+  if (record.result !== "verified" || record.tag !== input.tag || record.platform !== platform) {
+    problems.push(`the record is ${record.result} for ${record.tag} ${record.platform}, not verified for ${input.tag} ${platform}`);
+  }
+  if (record.kiroshi?.revision !== revision) problems.push(`the downloads were verified at ${record.kiroshi?.revision}, not at ${revision}`);
+  if (record.kiroshi?.dirty !== false) problems.push(`the downloads were verified from a checkout with uncommitted changes (dirty: ${record.kiroshi?.dirty})`);
+  const verified = Object.fromEntries((record.assets ?? []).map((asset) => [asset.kind, asset]));
+  for (const kind of ["desktop", "server"]) {
+    const wanted = input[kind].assets[platform];
+    if (verified[kind]?.result !== "verified" || verified[kind].name !== wanted?.name || verified[kind].local?.sha256 !== wanted?.sha256) {
+      problems.push(`the verified ${kind} download is not ${wanted?.name} with sha256 ${wanted?.sha256}`);
+    }
+  }
+  if (problems.length > 0) throw new PrerequisiteError("download-record", `The download record cannot be used:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+  return verified;
+}
+
 // Checks a downloaded release file against the release input and the release's own records:
 // GitHub's asset digest and size, and for Desktop the entry and version in the platform update
 // manifest, for the server the SHA256SUMS line. Every listed comparison must hold.

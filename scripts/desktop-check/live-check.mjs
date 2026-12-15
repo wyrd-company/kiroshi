@@ -22,6 +22,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { checkDownloadRecord } from "../release-input.mjs";
+
 const { values: options } = parseArgs({
   options: {
     input: { type: "string" },
@@ -272,13 +274,7 @@ function provenance() {
   expect(listing.size === report.output.files, "dist.sha256 does not list every output file");
 
   const record = JSON.parse(readFileSync(options["desktop-record"], "utf8"));
-  expect(record.result === "verified" && record.tag === input.tag && record.platform === options.platform, `The download record is ${record.result} for ${record.tag} ${record.platform}`);
-  expect(record.kiroshi?.revision === revision, `The downloads were verified at ${record.kiroshi?.revision}, not at ${revision}`);
-  const verified = Object.fromEntries(record.assets.map((asset) => [asset.kind, asset]));
-  for (const kind of ["desktop", "server"]) {
-    const wanted = input[kind].assets[options.platform];
-    expect(verified[kind]?.result === "verified" && verified[kind].name === wanted.name && verified[kind].local.sha256 === wanted.sha256, `The verified ${kind} download is not ${wanted.name} with sha256 ${wanted.sha256}`);
-  }
+  const verified = checkDownloadRecord(record, { input, revision, platform: options.platform });
 
   const image = JSON.parse(run("docker", ["image", "inspect", options.image]))[0];
   const labels = image.Config.Labels ?? {};

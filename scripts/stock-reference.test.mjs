@@ -14,6 +14,7 @@ import {
   canonicalJson,
   checkBuildInputs,
   checkCapabilities,
+  checkDownloadRecord,
   checkDeclaredToolchain,
   checkLocalToolchain,
   checkNoEnvFiles,
@@ -388,6 +389,28 @@ describe("outputs and downloads", () => {
     assert.throws(() => checkReleaseMetadata(input, page, { tag_name: "v1.2.2", assets: [asset("a.tar.gz")] }, ["a.tar.gz"]), (error) => error.check === "release-record" && /returned release v1\.2\.2/.test(error.message));
     assert.throws(() => checkReleaseMetadata(input, page, { tag_name: "v1.2.3", assets: [asset("a.tar.gz", "v1.2.2")] }, ["a.tar.gz"]), /served from .*\/v1\.2\.2\/a\.tar\.gz/);
     assert.throws(() => checkReleaseMetadata(input, page, { tag_name: "v1.2.3", assets: [] }, ["SHA256SUMS"]), /has no asset SHA256SUMS/);
+  });
+
+  test("trust a download record only from a clean checkout at the revision", () => {
+    const record = {
+      result: "verified",
+      tag: committedInput.tag,
+      platform: "linux-x64",
+      kiroshi: { revision: "a".repeat(40), dirty: false },
+      assets: ["desktop", "server"].map((kind) => ({ kind, result: "verified", name: committedInput[kind].assets["linux-x64"].name, local: { sha256: committedInput[kind].assets["linux-x64"].sha256 } })),
+    };
+    const context = { input: committedInput, revision: "a".repeat(40), platform: "linux-x64" };
+    assert.deepEqual(Object.keys(checkDownloadRecord(record, context)).sort(), ["desktop", "server"]);
+    const dirty = structuredClone(record);
+    dirty.kiroshi.dirty = true;
+    assert.throws(() => checkDownloadRecord(dirty, context), (error) => error.check === "download-record" && /checkout with uncommitted changes \(dirty: true\)/.test(error.message));
+    const unknown = structuredClone(record);
+    delete unknown.kiroshi.dirty;
+    assert.throws(() => checkDownloadRecord(unknown, context), /dirty: undefined/);
+    assert.throws(() => checkDownloadRecord(record, { ...context, revision: "b".repeat(40) }), /verified at a{40}, not at b{40}/);
+    const swapped = structuredClone(record);
+    swapped.assets[1].local.sha256 = "0".repeat(64);
+    assert.throws(() => checkDownloadRecord(swapped, context), /verified server download is not t3-0\.1\.16-linux-x64\.tar\.gz/);
   });
 
   describe("verify a download before it is installed", () => {
