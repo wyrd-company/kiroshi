@@ -164,6 +164,7 @@ describe("companion fixture", () => {
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(view.state.status, "mounted");
     assert.equal(fake.textContent, `${syntheticTurns(threadA)} turns`);
+    assert.notEqual(syntheticTurns(threadA), syntheticTurns(threadB), "the same thread ID in two environments gets distinct values");
     view.update(createScope("thread-details-widget", scopes["thread-details-widget"][1]));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fake.textContent, `${syntheticTurns(threadB)} turns`);

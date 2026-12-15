@@ -5,9 +5,13 @@ import type { FrontendPluginDefinition, ThreadRef } from "../src/index.ts";
 
 export const COMPANION_PLUGIN_ID = "kiroshi.synthetic-companion";
 
-/** A deterministic synthetic turn count from the thread's environment and ID. */
+/** A deterministic synthetic turn count. Both the environment and the thread ID take part. */
 export function syntheticTurns(thread: ThreadRef): number {
-  return (thread.environmentId.length * 7 + thread.threadId.length * 3) % 20;
+  let hash = 2166136261;
+  for (const character of `${thread.environmentId}\u0000${thread.threadId}`) {
+    hash = Math.imul(hash ^ (character.codePointAt(0) ?? 0), 16777619) >>> 0;
+  }
+  return hash % 20;
 }
 
 export default {
