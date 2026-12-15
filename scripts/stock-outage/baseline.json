@@ -1,0 +1,17 @@
+{
+  "description": "Recorded v0.1.16 release inputs for the stock Desktop outage observation. prepare.sh refuses to install anything that differs from these values, even when the current release records agree with the changed file.",
+  "repository": "pingdotgg/t3code",
+  "tag": "v0.1.16",
+  "commit": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
+  "installer": {
+    "name": "T3-Code-0.1.16-amd64.deb",
+    "bytes": 226535544,
+    "sha256": "fc49ad36be5d7d101bf8ef78ef0bb34ac64593d3222f21379a828e0f43a278ba",
+    "sha512": "6a68d5bdbc4a21eeebb13226eabbad6beeaa5f90d071b218a1817d49ccfebb702f6a90b19d1c3b6ba8a9f811f9e19b30bc90da4595bd4de4cd7868d921cc4e4a"
+  },
+  "manifest": {
+    "name": "latest-linux.yml",
+    "version": "0.1.16"
+  },
+  "recorded": "2026-12-15, from the release asset digest and latest-linux.yml, matching the installer used in the first observation run"
+}
