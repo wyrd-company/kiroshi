@@ -549,7 +549,7 @@ async function desktop(options, input, inputFile) {
   if (!options.out) throw new InputError("desktop needs --out <dir>, an empty or new directory for the downloads.");
   const out = resolve(options.out);
   emptyDirectory(out);
-  const report = { kind: "stock-desktop", inputFile, tag: input.tag, platform: options.platform, verifiedAt: new Date().toISOString(), assets: [], result: "failed" };
+  const report = { kind: "stock-desktop", inputFile, tag: input.tag, platform: options.platform, kiroshi: kiroshiRevision(), verifiedAt: new Date().toISOString(), assets: [], result: "failed" };
   let code = 0;
   try {
     for (const kind of ["desktop", "server"]) {

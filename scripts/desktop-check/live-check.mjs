@@ -1,43 +1,65 @@
 // Live check of a stock reference build in unmodified T3 Code Desktop, run in the container
 // that Dockerfile and start.sh in this folder describe. See release-inputs/README.md.
 //
-//   node scripts/desktop-check/live-check.mjs --playwright <dir> --container <name> \
-//     --cdp <url> --evidence <dir> --reference-index <reference build>/index.html
+//   node scripts/desktop-check/live-check.mjs --input <release input> --build <build output> \
+//     --desktop-record <downloads>/desktop.json --image <image> --container <name> \
+//     --cdp <url> --evidence <dir> [--playwright <dir>]
 //
-// It sets up a synthetic project, saved settings, a second paired server and a terminal session
-// in the bundled frontend, switches to the reference build folder through View → Use Custom
-// Frontend…, checks that the settings, both connections and the terminal session carry over and
-// that a reload keeps the hash route, then restores the bundled frontend from the View menu.
-// It writes results.json and screenshots to the evidence directory, and starts failed.
+// It first ties the run to its inputs: the Kiroshi revision, the build report and its output
+// digests, the verified Desktop and server downloads, the image built from them, the build folder
+// mounted into the container and the versions Desktop and both servers report. In the bundled
+// frontend it then adds a synthetic project, saves settings, pairs a second server and sets
+// state in a terminal shell. It switches to the reference through View → Use Custom Frontend…,
+// confirms the window serves the reference's files, that the settings carry over, that the same
+// shell keeps its state, that a reload keeps and renders the requested routes, and that a
+// terminal in the paired server's project runs on that server. Finally it restores the bundled
+// frontend from the View menu. It writes results.json and screenshots to the evidence
+// directory, starts failed, and exits 0 only when every step passes.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options } = parseArgs({
   options: {
-    playwright: { type: "string" },
+    input: { type: "string" },
+    build: { type: "string" },
+    "desktop-record": { type: "string" },
+    image: { type: "string" },
     container: { type: "string" },
     cdp: { type: "string" },
     evidence: { type: "string" },
-    "reference-index": { type: "string" },
+    playwright: { type: "string" },
+    platform: { type: "string", default: "linux-x64" },
     "reference-path": { type: "string", default: "/reference/dist" },
   },
 });
-for (const name of ["playwright", "container", "cdp", "evidence", "reference-index"]) {
+for (const name of ["input", "build", "desktop-record", "image", "container", "cdp", "evidence"]) {
   if (!options[name]) {
     process.stderr.write(`live-check needs --${name}. See the usage at the top of this file.\n`);
     process.exit(2);
   }
 }
-const { chromium } = await import(join(options.playwright, "index.mjs"));
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const results = { result: "failed", startedAt: new Date().toISOString(), steps: [] };
+const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const buildDir = resolve(options.build);
+const distDir = join(buildDir, "source", "apps", "web", "dist");
+const { chromium } = await import(join(options.playwright ?? join(buildDir, "source", "apps", "web", "node_modules", "playwright"), "index.mjs"));
+const input = JSON.parse(readFileSync(options.input, "utf8"));
+const listingText = readFileSync(join(buildDir, "dist.sha256"), "utf8");
+const listing = new Map(listingText.split("\n").filter(Boolean).map((line) => [`/${line.slice(66)}`, line.slice(0, 64)]));
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+const results = { result: "failed", startedAt: new Date().toISOString(), provenance: null, steps: [] };
 const save = () => writeFileSync(join(options.evidence, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
 save();
 
-const inContainer = (script) =>
-  execFileSync("docker", ["exec", options.container, "bash", "-c", `export DISPLAY=:99; ${script}`], { encoding: "utf8" }).trim();
+const run = (command, args, extra = {}) => execFileSync(command, args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], ...extra }).trim();
+// Git without the caller's GIT_* variables, so the revision is read from this checkout.
+const git = (...args) => run("git", ["-C", kiroshiRoot, ...args], { env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))) });
+const inContainer = (script, extra = {}) => run("docker", ["exec", "-i", options.container, "bash", "-c", `export DISPLAY=:99; ${script}`], extra);
 const screenshot = (name) => {
   inContainer(`import -window root /evidence/${name}.png`);
   return `${name}.png`;
@@ -62,31 +84,39 @@ async function connect() {
 }
 
 let switched = false;
-async function step(name, run, { needsReference = false } = {}) {
+let stop = false;
+async function step(name, body, { needsReference = false } = {}) {
   process.stderr.write(`==> ${name}\n`);
-  if (needsReference && !switched) {
-    results.steps.push({ step: name, result: "skipped", observed: "The window never switched to the reference" });
+  if (stop || (needsReference && !switched)) {
+    results.steps.push({ step: name, result: "skipped", observed: stop ? "An earlier step that later steps depend on failed" : "The window never switched to the reference" });
     save();
-    return;
+    return false;
   }
   try {
-    const observed = await run();
+    const observed = await body();
     results.steps.push({ step: name, result: "passed", observed });
+    save();
+    return true;
   } catch (error) {
-    results.steps.push({ step: name, result: "failed", observed: error.message, screenshot: screenshot(`failed-${results.steps.length}`) });
+    let shot;
+    try {
+      shot = screenshot(`failed-${results.steps.length}`);
+    } catch {}
+    results.steps.push({ step: name, result: "failed", observed: error.message, screenshot: shot });
+    save();
+    return false;
   }
-  save();
 }
 
 const state = () =>
   page.evaluate(() => ({
     href: location.href,
+    hash: location.hash,
     customFrontend: window.desktopBridge?.isCustomFrontend?.() ?? null,
     entryScript: document.querySelector('script[type="module"][src]')?.getAttribute("src") ?? null,
     colorScheme: document.documentElement.classList.contains("dark") ? "dark" : "light",
     themeId: document.documentElement.dataset.themeId ?? null,
   }));
-
 const text = () => page.evaluate(() => document.body.innerText);
 
 async function waitFor(predicate, message, timeout = 30000) {
@@ -98,6 +128,35 @@ async function waitFor(predicate, message, timeout = 30000) {
     await sleep(500);
   }
   throw new Error(message);
+}
+
+// Digests, inside the window, the document and every same-origin file it loaded, and compares
+// each with the reference build's listing. Proves the window is served from the reference.
+async function servedFiles() {
+  const served = await page.evaluate(async () => {
+    const digest = async (path) => {
+      const bytes = await (await fetch(path, { cache: "no-store" })).arrayBuffer();
+      return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    };
+    const paths = new Set(["/index.html"]);
+    const entry = document.querySelector('script[type="module"][src]')?.getAttribute("src");
+    if (entry) paths.add(entry);
+    for (const resource of performance.getEntriesByType("resource")) {
+      const url = new URL(resource.name);
+      if (url.origin === location.origin && url.pathname.startsWith("/assets/")) paths.add(url.pathname);
+    }
+    return Promise.all([...paths].map(async (path) => [path, await digest(path)]));
+  });
+  const mismatched = served.filter(([path, digest]) => listing.get(path) !== digest).map(([path]) => path);
+  return { checked: served.length, mismatched, entryScript: served.find(([path]) => path !== "/index.html")?.[0] ?? null };
+}
+
+async function expectReference() {
+  const current = await state();
+  expect(current.customFrontend === true, "Desktop does not report a custom frontend");
+  const files = await servedFiles();
+  expect(files.checked > 1 && files.mismatched.length === 0, `The window served ${files.mismatched.length} of ${files.checked} files that differ from the reference build: ${files.mismatched.slice(0, 5).join(", ")}`);
+  return { ...current, filesMatchingReference: files.checked };
 }
 
 // Opens View in the Desktop application menu and clicks the item at the given row.
@@ -114,24 +173,23 @@ async function viewMenu(row, shot) {
   return evidence;
 }
 
+async function go(hash, ready, message) {
+  await page.evaluate((target) => {
+    location.hash = target;
+  }, hash);
+  await waitFor(ready, message);
+}
+
 async function switches() {
-  await page.evaluate(() => {
-    location.hash = "#/settings/general";
-  });
-  await waitFor(async () => (await page.locator('[role=switch][aria-label="Confirm thread archiving"]').count()) > 0, "General settings did not render");
+  await go("#/settings/general", async () => (await page.locator('[role=switch][aria-label="Confirm thread archiving"]').count()) > 0, "General settings did not render");
   return page.evaluate(() =>
-    Object.fromEntries(
-      ["In-app notifications", "Confirm thread archiving"].map((label) => [label, document.querySelector(`[role=switch][aria-label="${label}"]`)?.getAttribute("aria-checked")]),
-    ),
+    Object.fromEntries(["In-app notifications", "Confirm thread archiving"].map((label) => [label, document.querySelector(`[role=switch][aria-label="${label}"]`)?.getAttribute("aria-checked")])),
   );
 }
 
 async function environments() {
-  await page.evaluate(() => {
-    location.hash = "#/settings/connections";
-  });
   const summary = /\d+ machines?, [^\n]+/;
-  await waitFor(async () => summary.test(await text()), "Settings → Environments did not render");
+  await go("#/settings/connections", async () => summary.test(await text()), "Settings → Environments did not render");
   await sleep(1500);
   const body = await text();
   const start = body.indexOf("Environments\nMap");
@@ -139,42 +197,46 @@ async function environments() {
   return body.slice(start, end + body.slice(end).match(summary)[0].length).trim();
 }
 
-// Lists the projects of every connected environment from Settings → Projects.
 async function projectList() {
-  await page.evaluate(() => {
-    location.hash = "#/settings/projects";
-  });
-  await waitFor(async () => (await text()).includes("Your projects"), "Settings → Projects did not render");
+  await go("#/settings/projects", async () => (await text()).includes("Your projects"), "Settings → Projects did not render");
   await sleep(1500);
   const body = await text();
   const start = body.indexOf("Your projects");
   return body.slice(start, body.indexOf("Default actions", start)).trim();
 }
 
-async function runInTerminal(marker) {
-  await page.evaluate(() => {
-    location.hash = "#/";
-  });
-  await sleep(2000);
+// Types a command into the open thread's terminal, opening the drawer if needed, and waits for
+// the file the command writes in the container.
+async function runInTerminal(command, file) {
   if ((await page.locator('textarea[aria-label="Terminal input"]').count()) === 0) {
     await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
   }
-  const input = page.locator('textarea[aria-label="Terminal input"]').first();
-  await input.waitFor({ timeout: 15000 });
-  await input.focus();
+  const terminal = page.locator('textarea[aria-label="Terminal input"]').first();
+  await terminal.waitFor({ timeout: 15000 });
+  await terminal.focus();
   await sleep(1500);
-  await page.keyboard.type(`echo "${marker} $((6*7)) $(pwd)" | tee /tmp/${marker}.txt`, { delay: 15 });
+  inContainer(`rm -f ${file}`);
+  await page.keyboard.type(command, { delay: 15 });
   await page.keyboard.press("Enter");
-  await waitFor(() => inContainer(`cat /tmp/${marker}.txt 2>/dev/null || true`).length > 0, `The terminal did not run the ${marker} command`, 20000);
-  return inContainer(`cat /tmp/${marker}.txt`);
+  await waitFor(() => inContainer(`cat ${file} 2>/dev/null || true`).length > 0, `The terminal did not run: ${command}`, 20000);
+  return inContainer(`cat ${file}`);
 }
 
-async function reloadKeepsRoute(hash, shot) {
-  await page.evaluate((target) => {
-    location.hash = target;
-  }, hash);
-  await sleep(2500);
+// Lists a process and its ancestors in the container, from the process up.
+const ancestry = (pid) =>
+  inContainer(`p=${Number(pid)}; while [ "$p" -gt 1 ]; do printf '%s %s\\n' "$p" "$(tr '\\0' ' ' < /proc/$p/cmdline)"; p=$(awk '{print $4}' /proc/$p/stat); done`).split("\n");
+
+const rendered = {
+  "#/settings/appearance": async () => (await page.getByText("Color scheme", { exact: true }).first().isVisible()) && (await page.getByText("Ocean", { exact: true }).first().isVisible()),
+  thread: async () => (await page.getByText("What should we build in", { exact: false }).first().isVisible()) && (await text()).includes("What should we build in\nsynthetic-notes"),
+};
+
+// Opens the exact route, waits until it renders, reloads with Ctrl+R and checks that the same
+// route renders again from the reference.
+async function reloadKeepsRoute(route, isRendered, shot) {
+  await go(route, async () => (await state()).hash === route && (await isRendered()), `${route} did not open and render`);
   const before = await state();
+  expect(before.hash === route, `The window moved from ${route} to ${before.hash} before the reload`);
   const marker = await page.evaluate(() => {
     window.__liveCheckMarker = Math.random().toString(36).slice(2);
     return window.__liveCheckMarker;
@@ -182,26 +244,105 @@ async function reloadKeepsRoute(hash, shot) {
   xdo("xdotool key ctrl+r");
   await waitFor(async () => (await page.evaluate(() => window.__liveCheckMarker ?? null)) !== marker, "Ctrl+R did not reload the document", 20000);
   await page.waitForLoadState("load");
-  await sleep(4000);
+  await waitFor(isRendered, `${route} did not render after the reload`, 30000);
   const after = await state();
-  expect(after.href === before.href, `The route changed on reload: ${before.href} -> ${after.href}`);
-  expect(after.customFrontend === before.customFrontend, "The frontend changed on reload");
-  return { before: before.href, after: after.href, reloaded: true, screenshot: screenshot(shot) };
+  expect(after.hash === route, `The reload moved the window from ${route} to ${after.hash}`);
+  return { route, before: before.href, after: after.href, rendered: true, reference: await expectReference(), screenshot: screenshot(shot) };
+}
+
+// Ties the run to its inputs before Desktop is touched.
+function provenance() {
+  const revision = git("rev-parse", "HEAD");
+  const dirty = git("status", "--porcelain", "--untracked-files=no");
+  expect(dirty === "", `The Kiroshi checkout has uncommitted changes:\n${dirty}`);
+  const inputSha256 = sha256(readFileSync(options.input));
+  const report = JSON.parse(readFileSync(join(buildDir, "report.json"), "utf8"));
+  expect(report.result === "passed", `The build report's result is ${report.result}`);
+  expect(report.kiroshi?.revision === revision && report.kiroshi?.dirty === false, `The build ran at ${report.kiroshi?.revision}${report.kiroshi?.dirty ? " with changes" : ""}, not at ${revision}`);
+  expect(report.inputSha256 === inputSha256, "The build used a different release input");
+  expect(report.output?.sha256 === sha256(listingText), "dist.sha256 differs from the listing the build report records");
+  expect(report.output?.canonicalSha256 === input.reference.canonicalSha256 && report.output?.files === input.reference.files, "The build output differs from the reference the release input records");
+  expect(listing.size === report.output.files, "dist.sha256 does not list every output file");
+
+  const record = JSON.parse(readFileSync(options["desktop-record"], "utf8"));
+  expect(record.result === "verified" && record.tag === input.tag && record.platform === options.platform, `The download record is ${record.result} for ${record.tag} ${record.platform}`);
+  expect(record.kiroshi?.revision === revision, `The downloads were verified at ${record.kiroshi?.revision}, not at ${revision}`);
+  const verified = Object.fromEntries(record.assets.map((asset) => [asset.kind, asset]));
+  for (const kind of ["desktop", "server"]) {
+    const wanted = input[kind].assets[options.platform];
+    expect(verified[kind]?.result === "verified" && verified[kind].name === wanted.name && verified[kind].local.sha256 === wanted.sha256, `The verified ${kind} download is not ${wanted.name} with sha256 ${wanted.sha256}`);
+  }
+
+  const image = JSON.parse(run("docker", ["image", "inspect", options.image]))[0];
+  const labels = image.Config.Labels ?? {};
+  expect(labels["dev.kiroshi.release.version"] === input.version, `The image is labelled for ${labels["dev.kiroshi.release.version"]}`);
+  for (const kind of ["desktop", "server"]) {
+    expect(labels[`dev.kiroshi.${kind}.asset`] === verified[kind].name && labels[`dev.kiroshi.${kind}.sha256`] === verified[kind].local.sha256, `The image did not install the verified ${kind} download`);
+  }
+  const container = JSON.parse(run("docker", ["container", "inspect", options.container]))[0];
+  expect(container.Image === image.Id, `The container runs ${container.Image}, not ${image.Id}`);
+  const mount = container.Mounts.find((entry) => entry.Destination === options["reference-path"]);
+  expect(mount && realpathSync(mount.Source) === realpathSync(distDir) && mount.RW === false, `${options["reference-path"]} is not the build folder mounted read-only`);
+  inContainer(`cd ${options["reference-path"]} && sha256sum --check --strict --quiet`, { input: listingText });
+  const mountedFiles = Number(inContainer(`find ${options["reference-path"]} -type f | wc -l`));
+  expect(mountedFiles === listing.size, `The mounted folder holds ${mountedFiles} files, the build ${listing.size}`);
+
+  const environment = (port) => JSON.parse(inContainer(`curl -s -m 10 http://127.0.0.1:${port}/.well-known/t3/environment`));
+  const versions = {
+    desktopApp: null,
+    desktopStarted: inContainer("cat ~/.t3/userdata/desktop-last-started-version"),
+    bundledServer: environment(3773).serverVersion,
+    pairedServer: environment(3790).serverVersion,
+    pairedServerBinary: inContainer("/opt/t3-server/t3 --version"),
+  };
+  return { revision, inputSha256, report, record, verified, image, container, versions };
 }
 
 await connect();
 // The application menu opens at the window's top-left corner; place the window there.
 xdo("xdotool windowmove $W 0 0 windowsize $W 1440 900");
 await sleep(1000);
-const referenceEntry = readFileSync(options["reference-index"], "utf8").match(/<script type="module"[^>]*src="([^"]+)"/)?.[1];
-results.referenceEntryScript = referenceEntry;
+const shellMark = randomBytes(6).toString("hex");
+let threadRoute;
+
+await step("tie the run to its revision, build, downloads, image and runtime", async () => {
+  const facts = provenance();
+  facts.versions.desktopApp = (await page.evaluate(() => navigator.userAgent)).match(/ T3Code[A-Za-z]*\/(\S+) /)?.[1] ?? null;
+  for (const [name, version] of Object.entries(facts.versions)) {
+    expect(version === input.version || version === `t3 v${input.version}`, `${name} reports ${version}, not ${input.version}`);
+  }
+  results.provenance = {
+    kiroshiRevision: facts.revision,
+    releaseInput: { file: options.input, sha256: facts.inputSha256, tag: input.tag, commit: input.commit },
+    build: {
+      kiroshiRevision: facts.report.kiroshi.revision,
+      startedAt: facts.report.startedAt,
+      upstreamCommit: facts.report.upstream.commit,
+      files: facts.report.output.files,
+      listingSha256: facts.report.output.sha256,
+      canonicalSha256: facts.report.output.canonicalSha256,
+      checks: facts.report.checks.map((check) => `${check.name} ${check.result}`),
+    },
+    downloads: {
+      verifiedAt: facts.record.verifiedAt,
+      kiroshiRevision: facts.record.kiroshi.revision,
+      assets: Object.values(facts.verified).map((asset) => ({ kind: asset.kind, name: asset.name, size: asset.local.size, sha256: asset.local.sha256, published: asset.published, links: asset.links })),
+    },
+    image: { id: facts.image.Id, created: facts.image.Created, labels: facts.image.Config.Labels },
+    container: { name: options.container, image: facts.container.Image, referenceMount: { destination: options["reference-path"], readOnly: true, filesVerified: listing.size } },
+    runtimeVersions: facts.versions,
+  };
+  return results.provenance;
+});
+if (results.steps.at(-1).result !== "passed") stop = true;
 
 await step("bundled frontend starts", async () => {
-  await waitFor(async () => (await state()).href.includes("#/welcome"), "Desktop did not open the welcome route");
+  await waitFor(async () => (await state()).hash === "#/welcome", "Desktop did not open the welcome route");
   const current = await state();
   expect(current.customFrontend === false, "Desktop reports a custom frontend at first start");
-  expect(current.entryScript !== referenceEntry, "The bundled entry script matches the reference; the check could not tell them apart");
-  return { ...current, version: inContainer("cat ~/.t3/userdata/desktop-last-started-version"), screenshot: screenshot("01-bundled-welcome") };
+  const files = await servedFiles();
+  expect(files.mismatched.length > 0, "The bundled frontend serves the reference's files; the check could not tell them apart");
+  return { ...current, screenshot: screenshot("01-bundled-welcome") };
 });
 
 await step("add a synthetic project in the bundled frontend", async () => {
@@ -209,19 +350,16 @@ await step("add a synthetic project in the bundled frontend", async () => {
   await page.getByRole("button", { name: "Start without an agent" }).click();
   await page.getByRole("button", { name: "Add project" }).first().click();
   await page.getByText("Local folder", { exact: true }).click();
-  const input = page.getByPlaceholder("Enter path (e.g. ~/projects/my-app)");
-  await input.fill("~/projects/synthetic-notes/");
+  const field = page.getByPlaceholder("Enter path (e.g. ~/projects/my-app)");
+  await field.fill("~/projects/synthetic-notes/");
   await sleep(800);
-  await input.press("Enter");
+  await field.press("Enter");
   await waitFor(async () => (await text()).includes("synthetic-notes"), "The project did not appear");
   return { href: (await state()).href, screenshot: screenshot("02-bundled-project") };
 });
 
 await step("save settings in the bundled frontend", async () => {
-  await page.evaluate(() => {
-    location.hash = "#/settings/appearance";
-  });
-  await waitFor(async () => (await text()).includes("Color scheme"), "Appearance settings did not render");
+  await go("#/settings/appearance", async () => (await text()).includes("Color scheme"), "Appearance settings did not render");
   await page.getByText("Dark", { exact: true }).first().click();
   await page.getByText("Ocean", { exact: true }).first().click();
   await switches();
@@ -250,16 +388,22 @@ await step("pair a second v0.1.16 server in the bundled frontend", async () => {
   await page.keyboard.press("Escape").catch(() => {});
   await sleep(2000);
   const listed = await environments();
+  const shot = screenshot("04-bundled-environments");
   const projects = await projectList();
+  expect(listed.includes("synthetic-remote"), "The second server is missing from the environments");
   expect(projects.includes("remote-sandbox") && projects.includes("synthetic-notes"), `Projects are ${projects}`);
-  return { environments: listed, projects, screenshot: screenshot("04-bundled-environments") };
+  return { environments: listed, projects, screenshot: shot };
 });
 
-await step("run a command in a bundled terminal session", async () => {
-  const output = await runInTerminal("bundled-terminal");
-  expect(output.startsWith("bundled-terminal 42 /home/t3/projects/synthetic-notes"), `Unexpected terminal output: ${output}`);
-  return { output, screenshot: screenshot("05-bundled-terminal") };
+await step("set state in a bundled terminal shell", async () => {
+  await go("#/", async () => /^#\/draft\/[0-9a-f-]{36}$/.test((await state()).hash) && (await text()).includes("What should we build in"), "The project did not open a thread");
+  threadRoute = (await state()).hash;
+  const output = await runInTerminal(`export KIROSHI_SHELL_MARK=${shellMark}; echo "$KIROSHI_SHELL_MARK $$ $(pwd)" > /tmp/bundled-shell.txt`, "/tmp/bundled-shell.txt");
+  const [mark, pid, cwd] = output.split(" ");
+  expect(mark === shellMark && /^\d+$/.test(pid) && cwd === "/home/t3/projects/synthetic-notes", `Unexpected shell output: ${output}`);
+  return { route: threadRoute, shell: { mark, pid: Number(pid), cwd, ancestry: ancestry(pid) }, screenshot: screenshot("05-bundled-terminal") };
 });
+if (results.steps.at(-1).result !== "passed") stop = true;
 
 await step("switch to the reference through View → Use Custom Frontend…", async () => {
   const menu = await viewMenu(3, "06-view-menu");
@@ -271,50 +415,51 @@ await step("switch to the reference through View → Use Custom Frontend…", as
   await waitFor(async () => (await state()).customFrontend === true, "Desktop did not switch to the custom frontend");
   await page.waitForLoadState("load");
   await sleep(4000);
-  const current = await state();
-  expect(current.entryScript === referenceEntry, `The window loaded ${current.entryScript}, not the reference entry ${referenceEntry}`);
-  const settingsFile = inContainer("cat ~/.t3/userdata/desktop-settings.json");
-  expect(settingsFile.includes(`"directory":"${options["reference-path"]}"`), `Desktop did not save the reference folder: ${settingsFile}`);
+  const reference = await expectReference();
+  const savedSource = inContainer("cat ~/.t3/userdata/desktop-settings.json");
+  expect(JSON.parse(savedSource).customFrontend?.directory === options["reference-path"], `Desktop did not save the reference folder: ${savedSource}`);
   switched = true;
-  return { ...current, savedSource: settingsFile, menu, picker, typed, screenshot: screenshot("09-reference-loaded") };
+  return { ...reference, savedSource, menu, picker, typed, screenshot: screenshot("09-reference-loaded") };
 });
 
 await step("saved settings carry over to the reference", async () => {
-  const current = await state();
   const saved = await switches();
+  const current = await state();
   expect(current.colorScheme === "dark" && current.themeId === "ocean", `Appearance is ${current.colorScheme}/${current.themeId}`);
   expect(saved["In-app notifications"] === "true" && saved["Confirm thread archiving"] === "true", `Switches are ${JSON.stringify(saved)}`);
   return { appearance: `${current.colorScheme}/${current.themeId}`, switches: saved, screenshot: screenshot("10-reference-settings") };
 }, { needsReference: true });
 
-await step("both connections work in the reference", async () => {
+await step("the same terminal shell continues in the reference", async () => {
+  await go(threadRoute, async () => (await state()).hash === threadRoute && (await rendered.thread()), `${threadRoute} did not open and render`);
+  const bundled = inContainer("cat /tmp/bundled-shell.txt");
+  const output = await runInTerminal('echo "${KIROSHI_SHELL_MARK:-unset} $$ $(pwd)" > /tmp/reference-shell.txt', "/tmp/reference-shell.txt");
+  expect(output === bundled, `The reference shell reports "${output}", the bundled shell "${bundled}"; it is not the same shell`);
+  const [mark, pid, cwd] = output.split(" ");
+  return { route: threadRoute, bundledShell: bundled, referenceShell: output, sameShell: { mark, pid: Number(pid), cwd }, screenshot: screenshot("11-reference-shell") };
+}, { needsReference: true });
+
+await step("reload keeps and renders the settings route in the reference", () => reloadKeepsRoute("#/settings/appearance", rendered["#/settings/appearance"], "12-reference-reload-settings"), { needsReference: true });
+
+await step("reload keeps and renders the thread route in the reference", () => reloadKeepsRoute(threadRoute, rendered.thread, "13-reference-reload-thread"), { needsReference: true });
+
+await step("the paired server answers in the reference", async () => {
   const listed = await environments();
-  const shot = screenshot("11-reference-environments");
   expect(listed.includes("synthetic-remote"), "The second server is missing from the environments");
-  const projects = await projectList();
-  expect(projects.includes("synthetic-notes"), "The local project is missing from the reference");
-  expect(projects.includes("remote-sandbox"), "The second server's project is missing from the reference");
-  return { environments: listed, projects, screenshot: shot, projectsScreenshot: screenshot("12-reference-projects") };
-}, { needsReference: true });
-
-await step("run a command in a reference terminal session", async () => {
-  const output = await runInTerminal("reference-terminal");
-  expect(output.startsWith("reference-terminal 42 /home/t3/projects/synthetic-notes"), `Unexpected terminal output: ${output}`);
-  const sidebar = await text();
-  expect(sidebar.includes("Terminal 1") && !sidebar.includes("Terminal 2"), "The reference opened a new terminal instead of the bundled session");
-  return { output, session: "Terminal 1, holding the bundled command's output above this one", screenshot: screenshot("13-reference-terminal") };
-}, { needsReference: true });
-
-await step("hash reload keeps the settings route in the reference", () => reloadKeepsRoute("#/settings/appearance", "14-reference-reload-settings"), { needsReference: true });
-
-await step("hash reload keeps the thread route in the reference", async () => {
-  await page.evaluate(() => {
-    location.hash = "#/";
-  });
-  await sleep(2500);
-  const thread = (await state()).href.split("#")[1];
-  expect(/^\/draft\/[0-9a-f-]{36}$/.test(thread), `The project did not open a thread route: ${thread}`);
-  return reloadKeepsRoute(`#${thread}`, "15-reference-reload-thread");
+  const map = screenshot("14-reference-environments");
+  await go("#/", async () => (await text()).includes("What should we build in"), "No thread opened");
+  await page.locator('[aria-label="Projects"]').first().click();
+  await page.getByText("remote-sandbox", { exact: true }).last().click();
+  await page.locator('[aria-label="New thread"]').first().click();
+  await waitFor(async () => (await text()).includes("What should we build in\nremote-sandbox"), "No thread opened in the second server's project");
+  const context = await page.evaluate(() => [...document.querySelectorAll("button[aria-label^='Run context:']")].map((button) => button.getAttribute("aria-label")));
+  expect(context.some((label) => label.includes("synthetic-remote")), `The thread runs in ${context.join(", ")}`);
+  const output = await runInTerminal('echo "remote-terminal $$ $(pwd)" > /tmp/remote-terminal.txt', "/tmp/remote-terminal.txt");
+  const [, pid, cwd] = output.split(" ");
+  const chain = ancestry(pid);
+  const server = chain.find((line) => line.includes("t3 serve --port 3790") && line.includes("--base-dir /home/t3/remote-env"));
+  expect(cwd === "/home/t3/projects/remote-sandbox" && server, `The terminal did not run on the paired server: ${output}\n${chain.join("\n")}`);
+  return { route: (await state()).hash, runContext: context, output, shellAncestry: chain, mapScreenshot: map, reference: await expectReference(), screenshot: screenshot("15-reference-paired-terminal") };
 }, { needsReference: true });
 
 await step("restore the bundled frontend from the View menu", async () => {
@@ -323,11 +468,14 @@ await step("restore the bundled frontend from the View menu", async () => {
   await page.waitForLoadState("load");
   await sleep(4000);
   const current = await state();
-  expect(current.entryScript !== referenceEntry, "The bundled frontend still loads the reference entry");
+  const files = await servedFiles();
+  expect(files.mismatched.length > 0, "The bundled frontend still serves the reference's files");
   const saved = await switches();
   expect(current.colorScheme === "dark" && current.themeId === "ocean", `Appearance is ${current.colorScheme}/${current.themeId}`);
   expect(saved["In-app notifications"] === "true" && saved["Confirm thread archiving"] === "true", `Switches are ${JSON.stringify(saved)}`);
-  return { ...current, switches: saved, savedSource: inContainer("cat ~/.t3/userdata/desktop-settings.json"), menu, screenshot: screenshot("17-bundled-restored") };
+  const savedSource = inContainer("cat ~/.t3/userdata/desktop-settings.json");
+  expect(JSON.parse(savedSource).customFrontend === undefined, `Desktop still saves a custom frontend: ${savedSource}`);
+  return { ...current, switches: saved, savedSource, menu, screenshot: screenshot("17-bundled-restored") };
 }, { needsReference: true });
 
 results.finishedAt = new Date().toISOString();
