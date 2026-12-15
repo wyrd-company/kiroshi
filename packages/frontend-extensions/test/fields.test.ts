@@ -252,6 +252,25 @@ describe("field host", () => {
     assert.equal(hosted.value(a1), "open");
   });
 
+  it("ignores a stale value of the wrong type for a thread that left the list", () => {
+    let sink: FieldContext["sink"] | undefined;
+    const flagged = field({ valueType: "boolean", observe: ({ sink: given }: FieldContext) => {
+      sink = given;
+      return { update() {} };
+    } });
+    const states: string[] = [];
+    const hosted = hostThreadField(flagged, { threads: [a1, b1], onStateChange: (state) => states.push(state.status), onError: () => {} });
+    sink?.set([{ thread: a1, value: false }, { thread: b1, value: true }]);
+    hosted.update([a1]);
+    sink?.set([
+      { thread: a1, value: true },
+      { thread: b1, value: "stale value of another type" as never },
+    ]);
+    assert.deepEqual(states, ["mounting", "mounted"]);
+    assert.equal(hosted.value(a1), true, "the listed thread keeps its new value");
+    assert.equal(hosted.value(b1), undefined, "the unlisted thread's entry is ignored");
+  });
+
   it("fails on a malformed entry", () => {
     for (const entries of [[{ thread: { environmentId: "env" }, value: "open" }], "not entries", [null]]) {
       let sink: FieldContext["sink"] | undefined;

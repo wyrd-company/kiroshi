@@ -297,11 +297,13 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
             fail(current, "invalid-field-value");
             return;
           }
+          // An entry for a thread that is no longer listed is stale, whatever its value.
+          if (!listed.has(key)) continue;
           if (!isValidFieldValue(registered, candidate.value)) {
             fail(current, "invalid-field-value");
             return;
           }
-          if (listed.has(key)) next.set(key, candidate.value);
+          next.set(key, candidate.value);
         }
         values = next;
         publish();

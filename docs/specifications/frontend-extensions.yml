@@ -134,7 +134,7 @@ description: |
 
   ## Thread fields
 
-  A thread field declares a `valueType`, its `capabilities` (one or more of `display`, `group` and `filter`) and, for `choice`, between 1 and 50 `choices` with distinct values, each with a label that follows the title rules. Its observer supplies values through `sink.set` as entries of a `ThreadRef` and a value. `null` means the thread has no value. Entries for threads that are not listed are ignored. A value of the wrong type, text longer than 200 characters, a number that is not finite, a choice that is not declared or a malformed entry fails the field with `invalid-field-value` and clears its values. `sink.fail(message)` fails it with `reported`.
+  A thread field declares a `valueType`, its `capabilities` (one or more of `display`, `group` and `filter`) and, for `choice`, between 1 and 50 `choices` with distinct values, each with a label that follows the title rules. Its observer supplies values through `sink.set` as entries of a `ThreadRef` and a value. `null` means the thread has no value. Entries for threads that are not listed are ignored, whatever their value. For a listed thread, a value of the wrong type, text longer than 200 characters, a number that is not finite, a choice that is not declared or a malformed entry fails the field with `invalid-field-value` and clears its values. `sink.fail(message)` fails it with `reported`.
 
   | Value type | Row shows | Groups, in order | Filter operators |
   | --- | --- | --- | --- |
