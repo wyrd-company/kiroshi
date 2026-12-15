@@ -20,6 +20,7 @@ import {
 } from "../src/index.ts";
 import type { ContributionHost, RightPanelTabHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
 import companion, { COMPANION_PLUGIN_ID, syntheticTurns } from "../fixtures/synthetic-companion.ts";
+import specExample from "../fixtures/spec-example.ts";
 import synthetic, { SYNTHETIC_PLUGIN_ID, syntheticStatus } from "../fixtures/synthetic-plugin.ts";
 import { fakeContainer } from "./support/fake-dom.ts";
 import type { FakeElement } from "./support/fake-dom.ts";
@@ -169,8 +170,31 @@ describe("companion fixture", () => {
   });
 });
 
+describe("specification example", () => {
+  it("is fixtures/spec-example.ts, which registers and mounts", async () => {
+    const specification = await readFile(new URL("../../../docs/specifications/frontend-extensions.yml", import.meta.url), "utf8");
+    const block = /```ts\n([\s\S]*?)\n  ```/.exec(specification)?.[1];
+    assert.ok(block, "the specification has a TypeScript example");
+    const example = block
+      .split("\n")
+      .map((line) => line.replace(/^ {2}/, ""))
+      .join("\n")
+      .replace('from "@wyrd-company/kiroshi-frontend-extensions"', 'from "../src/index.ts"');
+    assert.equal(`${example}\n`, await readFile(new URL("spec-example.ts", FIXTURES), "utf8"));
+    const loaded = createRegistry([{ source: "spec-example", definition: specExample }]);
+    assert.deepEqual(loaded.diagnostics, []);
+    const widget = loaded.find("thread-details-widget", "acme.tasks", "linked-task");
+    assert.ok(widget);
+    const { fake, element } = fakeContainer();
+    const view = hostView(widget, { element, scope: createScope("thread-details-widget", scopes["thread-details-widget"][0]), host: hostCalls([]) });
+    assert.equal(fake.textContent, "Task for thread-1");
+    view.update(createScope("thread-details-widget", { thread: { environmentId: "env-a", threadId: "thread-2" }, project: null, isServerThread: true }));
+    assert.equal(fake.textContent, "Task for thread-2");
+  });
+});
+
 describe("fixture bundles", () => {
-  for (const name of ["synthetic-plugin.ts", "synthetic-companion.ts"]) {
+  for (const name of ["synthetic-plugin.ts", "synthetic-companion.ts", "spec-example.ts"]) {
     it(`${name} has no runtime imports and loads as a standalone module`, async () => {
       const source = await readFile(new URL(name, FIXTURES), "utf8");
       const javascript = stripTypeScriptTypes(source);

@@ -6,6 +6,7 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 
 - [Release routine](docs/technical-designs/release-routine.yml) describes how each stock T3 Code release becomes base Kiroshi.
 - [Frontend transitions](docs/technical-designs/frontend-transitions.yml) describes what a Kiroshi window does across Desktop starts, service restarts, promotions, rollbacks and version changes.
+- [Frontend extension contract](docs/specifications/frontend-extensions.yml) specifies the extension points plugins contribute to, and [frontend extensions](packages/frontend-extensions/README.md) defines and checks it.
 - [Service distribution](docs/technical-designs/service-distribution.yml) describes three planned delivery options.
 - [Terms](docs/terms/) define the language of the design.
 - [Assumptions](docs/assumptions/) and [experiments](docs/spikes/) distinguish what we expect from what we have verified.

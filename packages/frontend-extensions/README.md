@@ -1,0 +1,36 @@
+# Kiroshi frontend extensions
+
+This package defines the [frontend extension contract](../../docs/specifications/frontend-extensions.yml): the five extension points a plugin's browser bundle contributes to in the Kiroshi frontend, and the rules the extension runtime applies to them.
+
+| Path | Holds |
+| --- | --- |
+| [`src/contract.ts`](src/contract.ts) | The definition: extension points, plugin definitions, scopes, host calls, states, diagnostics and limits. It imports nothing. |
+| [`src/registry.ts`](src/registry.ts) | `createRegistry` validates plugin definitions and orders contributions. `checkIntegration` checks an integration edit's declared point and version. |
+| [`src/scope.ts`](src/scope.ts) | Scope builders that copy only the contract's members, and `threadKey`. |
+| [`src/lifecycle.ts`](src/lifecycle.ts) | `hostView` mounts, updates, focuses, suspends and disposes a view contribution and contains its errors. |
+| [`src/fields.ts`](src/fields.ts) | `hostThreadField` and thread field display, grouping and filtering. |
+| [`src/routing.ts`](src/routing.ts) | `pageHref` and `parsePageHref` for sidebar page routes. |
+| [`fixtures/`](fixtures/) | Synthetic plugins. `synthetic-plugin.ts` is the pinned synthetic contribution for every extension point, and `spec-example.ts` is the specification's example. |
+| [`test/`](test/) | Tests, including the fake DOM they mount into and compile-time checks in `types.check.ts`. |
+| [`tools/check-boundaries.ts`](tools/check-boundaries.ts) | The dependency boundary check. |
+
+## Use
+
+A plugin imports types only:
+
+```ts
+import type { FrontendPluginDefinition } from "@wyrd-company/kiroshi-frontend-extensions";
+```
+
+The extension runtime and the release routine's integration edits import the functions from the package entry, [`src/index.ts`](src/index.ts). The package exports TypeScript source with erasable syntax only, so Node.js runs it directly and a bundler compiles it with the web app.
+
+## Checks
+
+The package installs on its own with its own lockfile and `pnpm-workspace.yaml`. Its only dependencies are TypeScript and the Node.js types, for type checking.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+```
+
+`pnpm check` runs `pnpm typecheck`, `pnpm check:boundaries` and `pnpm test`. The boundary check fails when the package declares a runtime dependency, when a module in `src/` imports anything outside `src/`, when a name or string in `src/` names a credential, or when a fixture keeps an import after its types are stripped or imports types from anything other than the package entry.

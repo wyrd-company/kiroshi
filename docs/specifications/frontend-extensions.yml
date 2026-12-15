@@ -1,0 +1,157 @@
+$schema: https://refinery.systems/ontology/specification
+title: Kiroshi frontend extension contract
+relationships:
+  mitigates:
+    - desktop-update-breaks-the-frontend
+description: |
+  The frontend extension contract is the interface between a plugin's browser bundle and the extension runtime of the Kiroshi frontend, the stock T3 Code web app that the [release routine](../technical-designs/release-routine.yml) generates from a release tag. It defines the five [extension points](../terms/extension-point.yml) of the [plugin host](../technical-designs/plugin-host.yml), how a plugin declares its [contributions](../terms/contribution.yml), the scope each contribution receives, each contribution's lifecycle, ordering, focus, routing, and the states a contribution shows when it cannot run. The TypeScript module [contract.ts](../../packages/frontend-extensions/src/contract.ts) is the definition. The rest of the [frontend extensions package](../../packages/frontend-extensions/README.md) implements the rules below as functions that the extension runtime and the release routine's integration edits call: the registry, the scope builders, the view and field hosts, thread field display, grouping and filtering, and page routes.
+
+  ## Versions
+
+  A contract version is `MAJOR.MINOR`, and this definition is `1.0`. A plugin definition and each integration edit declare the version they were written against. A runtime that implements `1.N` accepts a declared `1.M` when `M` is at most `N`. It rejects any other major version, or a later minor version, as `incompatible-contract-version`, and a value of another form as `invalid-contract-version`. A minor version adds only optional members and new extension points. Any other change is a new major version. `CONTRACT_VERSION` holds the version the runtime implements and `SUPPORTED_CONTRACT_VERSIONS` lists every version it accepts. `checkIntegration` applies the same rule to the extension point and version an integration edit declares, so the release routine stops on an unknown point or an unsupported version and names both.
+
+  ## Plugin definitions
+
+  The default export of a plugin's browser bundle is a plugin definition:
+
+  ```ts
+  import type { FrontendPluginDefinition } from "@wyrd-company/kiroshi-frontend-extensions";
+
+  export default {
+    pluginId: "acme.tasks",
+    contractVersion: "1.0",
+    contributions: [
+      {
+        point: "thread-details-widget",
+        id: "linked-task",
+        title: "Linked task",
+        mount({ element, scope }) {
+          element.textContent = `Task for ${scope.thread.threadId}`;
+          return {
+            update(next) {
+              element.textContent = `Task for ${next.thread.threadId}`;
+            },
+          };
+        },
+      },
+    ],
+  } satisfies FrontendPluginDefinition;
+  ```
+
+  - `pluginId` is the plugin ID from the package's `kiroshi` manifest: at most 64 characters, made of runs of lowercase letters and digits joined by single `.` or `-` characters.
+  - `contractVersion` is the version the bundle was written against.
+  - Each contribution names its `point` and an `id` that is unique within the plugin across every point: at most 48 characters, a lowercase letter followed by runs of lowercase letters and digits joined by single `-` characters. Its qualified ID is `<pluginId>/<id>`.
+  - `title` is the contribution's visible label and accessible name: 1 to 60 characters, not blank, without control characters.
+  - `order` is an optional integer from -1000 to 1000. It defaults to 0.
+
+  The registry validates every definition before any contribution mounts. A definition with any problem registers nothing, and every other definition registers normally. Each problem becomes a diagnostic with a code, a message, the bundle's source label, and the plugin ID, contribution ID and extension point where they apply:
+
+  | Code | Problem |
+  | --- | --- |
+  | `invalid-definition` | The default export is not an object, or `contributions` is not an array. |
+  | `invalid-plugin-id` | `pluginId` does not have the plugin ID form. |
+  | `invalid-contract-version` | `contractVersion` is not `MAJOR.MINOR`. |
+  | `incompatible-contract-version` | The runtime does not accept `contractVersion`. The definition's contributions are not examined. |
+  | `duplicate-plugin` | Two or more bundles declare the same plugin ID. Every one of them is rejected, because none can be preferred. |
+  | `unknown-extension-point` | A contribution names a point this version does not define. |
+  | `invalid-contribution-id` | A contribution ID does not have the contribution ID form. |
+  | `duplicate-contribution` | One plugin declares the same contribution ID more than once, at any points. |
+  | `invalid-contribution` | A title, order, function or thread field member is invalid. Every invalid member is reported. |
+
+  The registry copies each accepted contribution's metadata into a frozen record, so a plugin that changes its definition object afterwards changes nothing the host reads. With no definitions, or none accepted, every extension point is empty.
+
+  ## Extension points
+
+  | Point | Place | Scope | One instance |
+  | --- | --- | --- | --- |
+  | `sidebar-widget` | A panel in the Kiroshi region of the stock sidebar, after the stock navigation. | `activeThread`, `activeProject` | per sidebar, updated when the active thread or project changes |
+  | `sidebar-page` | An entry in the sidebar's Kiroshi region that opens a page in the main thread area, with the sidebar and its navigation still shown. | `location` | per page visit, updated when only the page's path or search changes |
+  | `thread-details-widget` | A block in the stock thread details card, after the stock blocks. | `thread`, `project`, `isServerThread` | per card, updated when the card follows another thread |
+  | `right-panel-tab` | A tab in the stock right panel, beside the conversation and alongside the stock tabs. | `thread`, `project`, `isServerThread`, `visible` | per thread and open tab, updated when its visibility or project changes |
+  | `thread-field` | A value for each thread row the sidebar lists, which the sidebar can display, group and filter. | the listed threads | per field while the sidebar lists threads |
+
+  A right panel tab belongs to one thread. When the panel shows another thread, the tab's instance is disposed, and the other thread's open tabs mount their own instances.
+
+  ## Scope
+
+  A thread is identified by its environment ID and thread ID together, as the stock [`ScopedThreadRef`](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/contracts/src/environment.ts#L327-L331) does, because two environments can hold threads with the same ID. `ThreadRef` holds `environmentId` and `threadId`, and `ProjectRef` holds `environmentId` and `projectId`. `threadKey` turns a `ThreadRef` into a key that cannot collide across environments. A page's `location` holds its decoded `path` and its `search` parameters. A thread scope's `isServerThread` is false for a draft that has no server thread yet, and `project` is null when the stock view shows no project.
+
+  A scope holds only the members this definition names. The host builds every scope with the package's scope builders, which copy those members as strings and booleans and freeze the result, so no stock object, desktop bridge, client or credential reaches a contribution through the contract. Contributions reach Kiroshi operations through the plugin host's TypeScript client with the user's Kiroshi session. The contract carries neither the client nor any credential.
+
+  ## Lifecycle
+
+  A view contribution's `mount` receives a context with four members:
+
+  - `element`, an empty element the host owns;
+  - `scope`;
+  - `signal`, an `AbortSignal` the host aborts when the instance is disposed, fails or is suspended;
+  - `host`, the calls the contribution can make.
+
+  `mount` returns an instance with optional `update`, `focus` and `dispose` members, nothing, or a promise of either. The host applies these rules through `hostView`:
+
+  - It calls `mount` once per instance.
+  - A mount that throws or rejects fails with `mount-failed`. A mount whose promise does not settle within 10 seconds fails with `mount-timeout`.
+  - While a mount is pending, scope changes wait. When the mount settles after one or more changes, the instance receives one `update` with the latest scope.
+  - Each new scope reaches `update`. A contribution without `update` is disposed and mounted again with the new scope. An `update` that throws fails with `update-failed`.
+  - Disposal aborts `signal`, calls the instance's `dispose` once and empties the element. An instance that settles after disposal, failure or suspension is disposed as soon as it settles.
+  - Errors from a contribution go to the host's error handler, which writes them to the console by default, and never reach the stock code that called the host.
+  - After disposal, failure or suspension, the contribution's host calls have no effect.
+
+  The host calls are `reportError(message)`, which fails the contribution with `reported` and shows its message without surrounding whitespace, shortened to 200 characters; `openThread(thread)`; and `openPage(pageId, location)`, which opens one of the same plugin's pages. A page's host adds `navigate(location, { replace })`, which moves within the page's own route. A right panel tab's host adds `close()`.
+
+  A thread field's `observe` receives the listed threads, a `sink` and a `signal`, and returns an observer with optional `update` and `dispose` members, or nothing. `hostThreadField` applies the view rules for failure, suspension, disposal and late calls to fields. It calls `update` with each new list of threads and drops the values of threads that are no longer listed. A field without `update` is observed again with the new list.
+
+  ## Failure and availability
+
+  A contribution's state is `mounting`, `mounted`, `failed` with a code, `unavailable` with a reason, or `disposed`. The failure codes are `mount-failed`, which also covers an `observe` that throws, `mount-timeout`, `update-failed`, `reported` and `invalid-field-value`. A failed contribution shows its title, a message for its code and a **Retry** action in its place. A `reported` failure shows the plugin's message. Retry mounts again with the latest scope.
+
+  The extension runtime suspends a contribution whose plugin cannot run for the user, with one of these reasons:
+
+  - `not-installed`: the plugin or the contribution is not registered, for a page route, a restored tab or a field the user chose before;
+  - `plugin-disabled`: the user's configuration disables the plugin;
+  - `signed-out`: the Kiroshi session is missing or expired;
+  - `grant-revoked`: a grant the plugin requires is no longer approved;
+  - `server-unreachable`: the paired T3 Code server the plugin needs cannot be reached.
+
+  Suspension disposes any instance and shows the contribution's title and reason in its place. Resuming mounts the contribution again with the latest scope. A failed or unavailable contribution changes no stock view. Stock items, neighboring contributions, tabs and rows keep their place and behavior.
+
+  ## Ordering
+
+  Contributions at each extension point are ordered by ascending `order`, then by plugin ID and then by contribution ID, comparing code points. Stock items keep their stock order and come before contributions. Contributions never reorder or hide stock items, and the extension runtime never writes the stock settings that order and show them, such as the thread details card's [block order and visibility](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/components/chat/threadDetailsItems.ts#L85-L86) in client settings. Right panel tabs follow the stock tabs in the order the user opened them, and the panel lists the tabs a user can open in contribution order. Thread fields appear in the sidebar's display, grouping and filtering controls in contribution order.
+
+  ## Focus
+
+  - Mounting and updating never move focus. A contribution calls `focus()` on its own elements only inside its instance's `focus`.
+  - After the user opens a sidebar page or a right panel tab, the host focuses the mounted instance. It calls the instance's `focus`, or focuses the element with `tabindex="-1"` when the instance has none.
+  - When an instance fails, is suspended or is disposed while focus is inside its element, the host moves focus to what takes its place: the notice that shows the failure or reason, or, when the contribution is gone, the control that owns it, such as the page's sidebar entry or the right panel's tab strip. `hostView` reports this case through `onFocusLeave`.
+  - A contribution handles keyboard events inside its element and lets the events it does not handle propagate. It adds no listeners to `window` or `document`, so stock shortcuts keep working.
+
+  ## Routing
+
+  A sidebar page's route is `/kiroshi/<pluginId>/<pageId>`, followed by the page's `path` as `/`-separated percent-encoded segments and its `search` as a query string with sorted keys. Desktop runs the web app with [hash history](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/appInit.tsx#L285), so the window's URL is `t3code://app/#/kiroshi/<pluginId>/<pageId>`. `pageHref` builds the route and `parsePageHref` reads it back. Opening a page from the sidebar pushes a history entry, `navigate` pushes or replaces one, and back and forward restore the location, which reaches the instance as an update. A route whose plugin or page is not registered shows the page as `not-installed` in the main thread area, with the sidebar still available.
+
+  The other extension points are not routed. Widgets follow the thread the route shows. Each thread's open plugin tabs and the selected tab are kept under a Kiroshi storage key, separate from the stock panel state under [`t3code:right-panel-state:v2`](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/rightPanelStore.ts#L147), which the bundled frontend reads from the same origin. A reload restores them, and a restored tab whose contribution is not registered shows `not-installed` until the user closes it.
+
+  ## Thread fields
+
+  A thread field declares a `valueType`, its `capabilities` (one or more of `display`, `group` and `filter`) and, for `choice`, between 1 and 50 `choices` with distinct values, each with a label that follows the title rules. Its observer supplies values through `sink.set` as entries of a `ThreadRef` and a value. `null` means the thread has no value. Entries for threads that are not listed are ignored. A value of the wrong type, text longer than 200 characters, a number that is not finite, a choice that is not declared or a malformed entry fails the field with `invalid-field-value` and clears its values. `sink.fail(message)` fails it with `reported`.
+
+  | Value type | Row shows | Groups, in order | Filter operators |
+  | --- | --- | --- | --- |
+  | `text` | the text | by the locale's collation, then code point | `equals`, `contains` (ignoring case) |
+  | `number` | the number formatted for the locale | ascending | `eq`, `lt`, `lte`, `gt`, `gte` |
+  | `boolean` | the field's title when true, nothing when false | true, then false | `is` |
+  | `choice` | the choice's label | in declared order | `in` |
+
+  Every value type also offers `has-value` and `no-value`. A row without a value shows nothing, and rows without a value form the last group. Rows keep their stock order within each group. A field filter applies together with the stock search and list rules, so a row shows when it passes both. A failed or unavailable field filters no rows, groups no rows and shows its state in the control that selected it, so a broken field never hides a stock row. `fieldDisplayText`, `groupThreadsByField`, `isValidFieldFilter` and `matchesFieldFilter` implement these rules for values, and `groupHostedField` and `filterHostedField` apply them to a hosted field, returning stock grouping and every row while the field is not mounted.
+
+  ## No plugins
+
+  When an extension point has no contributions, the frontend renders no Kiroshi region, entry, tab, block or field control for it, adds no listeners and writes no storage for it. Each stock view therefore renders as the clean reference build does, which the release routine's `<point>/empty` checks compare.
+
+  ## Dependencies
+
+  The contract module imports nothing, and the package declares no runtime, peer, optional or bundled dependencies. Plugin bundles import the contract with `import type` only, so a compiled or type-stripped bundle imports neither this package, any upstream module such as `@t3tools/contracts` or the web app's source, nor Node built-ins. The contract defines its own identifiers in place of upstream types, and no name or string in the contract's source, `src/`, names a token, secret, password, cookie, session or other credential.
+format: typescript
+validation-criteria: >-
+  Run `pnpm install --frozen-lockfile` and `pnpm check` in `packages/frontend-extensions`. `pnpm typecheck` compiles the definition, the reference functions, the synthetic fixtures and the compile-time checks in `test/types.check.ts` with TypeScript. `pnpm check:boundaries` fails when the package declares a runtime dependency, when a module in `src/` imports anything outside `src/`, when a name or string in `src/` names a credential, or when a fixture keeps an import after its types are stripped or imports types from anything other than the contract entry. `pnpm test` validates the synthetic fixtures and runs every view fixture through mount, scope, update and disposal and the field fixture through display, grouping and filtering. It checks the empty registry, duplicate plugin and contribution IDs, incompatible and malformed contract versions, integration declarations, scope allowlists, lifecycle failures and availability, focus, page routes and thread field rules, and loads each fixture's type-stripped JavaScript as a standalone module. The release routine's integration checks call `checkIntegration` for each integration edit, and its `<point>/synthetic` and `<point>/empty` checks mount the fixtures in `fixtures/synthetic-plugin.ts` and the empty registry in the built frontend.
