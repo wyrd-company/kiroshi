@@ -16,6 +16,9 @@ set -euo pipefail
 
 scratch=${1:?usage: prepare.sh <empty scratch directory> [--verify-only]}
 mode=${2:-}
+# The image runs as UID 1000 and writes the bind-mounted checkout and evidence directories, which
+# this script creates as the caller. Other UIDs cannot install dependencies or record evidence.
+[ "$(id -u)" = 1000 ] || { echo "run prepare.sh as UID 1000; the container user is UID 1000 and must write $scratch" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 baseline=$here/baseline.json
 field() { node -e 'const b = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(process.argv[2].split(".").reduce((v, k) => v[k], b))' "$baseline" "$1"; }
