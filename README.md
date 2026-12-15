@@ -7,17 +7,20 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 - [Release routine](docs/technical-designs/release-routine.yml) describes how each stock T3 Code release becomes base Kiroshi.
 - [Frontend transitions](docs/technical-designs/frontend-transitions.yml) describes what a Kiroshi window does across Desktop starts, service restarts, promotions, rollbacks and version changes.
 - [Service distribution](docs/technical-designs/service-distribution.yml) describes three planned delivery options.
+- [Service roles](docs/technical-designs/service-roles.yml) describes the controller, which serves the frontend and decides all extension access, the workspace agents that run operations inside workspaces, and combined mode, which runs both in one installation.
 - [Terms](docs/terms/) define the language of the design.
 - [Assumptions](docs/assumptions/) and [experiments](docs/spikes/) distinguish what we expect from what we have verified.
 - [Risks](docs/risks/) describe what could go wrong and how to respond. Likelihood and impact are initial estimates on a scale from 1 to 5.
 
 ## Planned releases
 
-| Delivery format | Package or registry path |
-| --- | --- |
-| npm package | `@wyrd-company/kiroshi` |
-| GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` |
-| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` |
+| Delivery format | Package or registry path | Roles |
+| --- | --- | --- |
+| npm package | `@wyrd-company/kiroshi` | Combined mode, controller or workspace agent |
+| GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` | Combined mode or controller |
+| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` | Combined mode or workspace agent |
+
+Every format installs a complete standalone Kiroshi in combined mode unless its configuration selects one role.
 
 ## Checks
 
