@@ -9,6 +9,16 @@
     { "ref": "v0.1.15", "path": "docs/user/custom-frontends.md" }
   ],
   "citations": [
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L198-L210", "contains": ["\"Cache-Control\": \"no-store\""]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/bootstrap.ts#L1-L4", "contains": ["handleChunkLoadErrors();"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/lib/chunkReloadGuard.ts#L85-L105", "contains": ["window.addEventListener(\"vite:preloadError\"", "if (scheduleChunkReload()) event.preventDefault();"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/lib/chunkReloadGuard.ts#L5-L22", "contains": ["() => window.sessionStorage", "() => window.location.reload()", "build = import.meta.env.APP_VERSION", "if (alreadyReloaded) return false;"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopFrontendPages.ts#L118-L148", "contains": ["export function unavailableHtml(source: CustomFrontendSource)", "Try again", "window.desktopBridge.restoreBundledFrontend()"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/components/DiffWorkerPoolProvider.tsx#L3", "contains": ["@pierre/diffs/worker/worker.js?worker"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/lib/imageCompression.ts#L239", "contains": ["new Worker(new URL(\"./imageCompression.worker.ts\", import.meta.url)"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L409", "contains": ["assetsInclude: [\"**/*.wasm\"]"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L533-L547", "contains": ["manifest: true", "input: [\"index.html\", \"epub-preview.html\"]", "pdfjs-dist", "worker: { format: \"es\""]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/i18n/initializeI18n.ts#L6-L10", "contains": ["await import(`./translations/${locale}.json`)"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L26-L68", "contains": ["const repoEnv = loadRepoEnv();", "Object.assign(process.env, repoEnv);", "process.env.VERCEL_URL"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite.config.ts#L53-L56", "contains": ["process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||", "process.env.GITHUB_REPOSITORY?.trim() ||"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/scripts/lib/public-config.ts#L24-L38", "contains": ["readEnvFile(NodePath.join(repoRoot, \".env\"))", "readEnvFile(NodePath.join(repoRoot, \".env.local\"))", "...baseEnv,"]},

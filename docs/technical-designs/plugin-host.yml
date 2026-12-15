@@ -6,6 +6,7 @@ relationships:
   assumes:
     - desktop-can-reach-the-service
     - client-supports-conversation-ui
+    - retained-assets-survive-service-loss
     - thread-context-reaches-agent-tools
     - one-package-serves-widget-operation-and-tool
     - backend-runtime-parity
@@ -28,7 +29,7 @@ proposed-design:
   connection-paths: >-
     Two connection paths run in the window, and each carries only its own credentials. Ordinary traffic takes server addresses, the local bearer token, saved environments and T3 Connect settings from the desktop bridge and calls each T3 Code server directly. Extension traffic carries the user's Kiroshi session from the extension runtime to the Kiroshi service, and the service reaches T3 Code servers through its own pairings. The [whole-app traffic study](../spikes/whole-app-traffic.yml) traces both paths in the release source.
   availability: >-
-    Ordinary work depends on the service only for frontend assets, which Desktop requests without credentials. A missing or expired Kiroshi session, a revoked grant, an unreachable paired server or a failed plugin leaves stock features working, and each affected contribution shows its reason in place. When the service is unreachable at Desktop startup, Desktop opens its bundled frontend. When the service stops during a session, loaded views keep working, and Desktop reloads the window once the service answers with the same signing key. The [release routine](release-routine.yml) records the open question about views whose code is not loaded yet.
+    Ordinary work depends on the service only for frontend assets, which Desktop requests without credentials. A missing or expired Kiroshi session, a revoked grant, an unreachable paired server or a failed plugin leaves stock features working, and each affected contribution shows its reason in place. When the service is unreachable at Desktop startup, Desktop opens its bundled frontend. After its first render, the Kiroshi frontend fetches and retains every on-demand JavaScript and CSS asset of its build without executing or applying it early, so the loaded window and stock views the user has not opened yet stay usable when the service stops, as the [retained asset assumption](../assumptions/retained-assets-survive-service-loss.yml) states. Desktop reloads the window once the service answers with the same signing key.
   desktop-connection: >-
     A [user](../terms/user.yml) chooses the service URL in Desktop and approves its signing identity. [Desktop v0.1.16](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L81-L88) requires a bare HTTP or HTTPS origin on loopback, a [supported private network host](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/hostClassification.ts#L95-L118) or a `.lan` host. Use loopback for a personal service or an HTTPS origin reachable by the team on a supported private network for a shared service.
   service-discovery: >-

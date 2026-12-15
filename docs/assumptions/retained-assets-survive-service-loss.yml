@@ -1,0 +1,11 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  After its first render, a Kiroshi window that has fetched and retained every on-demand JavaScript and CSS asset of its build, without executing or applying any of them early, keeps the loaded stock session and every stock view the user has not opened yet usable while the Kiroshi service is unreachable. It does this in matching unmodified Desktop and without Kiroshi credentials, at a startup time and memory cost comparable with the bundled frontend.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The [whole-app traffic study](../spikes/whole-app-traffic.yml) traced the stock sequence without retention. The first failed required chunk reloads the whole window, and during an outage Desktop answers that reload with its unavailable page. A fixture run of the pinned chunk guard observed the reload. Desktop was not run.
+  - >-
+    Whether a retained asset satisfies a later dynamic import or stylesheet request while Desktop's asset proxy fails is not established. Desktop [serves custom frontend assets](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L198-L210) with `Cache-Control: no-store`, so a cache hit is not assumed. Each limitation found is recorded with the asset kind and outcome.
+  - >-
+    Confirm in a browser and in matching stock Desktop with a derived build. Load the window, wait for retention to finish, stop the signing service while the stock backend stays reachable, then open previously unopened stock views without Kiroshi credentials and use them. Exercise each kind of asset fetched at use, check that a failure stays within the feature that needs it and recovers when the service returns, and restart the service with the same key. After the restart, check that the route, drafts, running work and pending decisions are restored. Measure startup time and memory with and without retention against the bundled frontend. Any stock view that fails without an operator-accepted exception disproves the assumption for that release.
