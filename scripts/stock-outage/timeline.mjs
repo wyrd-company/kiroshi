@@ -28,7 +28,7 @@ const events = [...actions, ...page].sort((a, b) => a.t - b.t);
 const after = (start, test, until = Infinity) => events.find((e) => e.t >= start.t && e.t <= until && test(e));
 const ms = (a, b) => (a && b ? b.t - a.t : null);
 const row = (trial, label, from, fromEvent, to, toEvent) => ({
-  to: toEvent?.action ?? to,
+  to,
   trial,
   label,
   from,
@@ -41,7 +41,8 @@ const row = (trial, label, from, fromEvent, to, toEvent) => ({
 const rows = [];
 const trials = actions.filter((a) => a.action === "trial-start");
 for (const start of trials) {
-  const end = actions.find((a) => a.action === "trial-end" && a.trial === start.trial && a.t >= start.t);
+  // A trial ends at its trial-end, or at the next trial-start when it stopped early.
+  const end = actions.find((a) => a.t >= start.t && ((a.action === "trial-end" && a.trial === start.trial) || (a.action === "trial-start" && a !== start)));
   const until = end ? end.t : Infinity;
   const within = (test) => events.filter((e) => e.t >= start.t && e.t <= until && test(e));
   const name = `${start.trial} ${start.label ?? ""}`.trim();
@@ -58,11 +59,14 @@ for (const start of trials) {
     rows.push(row(name, start.label, what, menu, "document-request", req));
     if (req) rows.push(row(name, start.label, "document-request", req, `document response ${response?.status ?? "missing"}`, response));
     if (req) rows.push(row(name, start.label, "document-request", req, "load", load));
+    const ready = after(menu, (e) => e.action === "app-ready" || e.action === "app-not-ready" || e.action === "page-title", until);
+    if (ready) rows.push(row(name, start.label, what, menu, ready.action === "page-title" ? `page-title ${ready.title}` : ready.action, ready));
   }
   for (const viteStart of within((e) => e.action === "vite-start-command")) {
     const req = after(viteStart, (e) => e.event === "document-request", until);
     rows.push(row(name, start.label, "vite-start-command", viteStart, "vite-port-open", after(viteStart, (e) => e.action === "vite-port-open", until)));
-    rows.push(row(name, start.label, "vite-start-command", viteStart, "document-request", req));
+    const confirm = req && events.find((e) => e.action === "picker-confirm" && e.t >= viteStart.t && e.t <= req.t);
+    rows.push(row(name, start.label, "vite-start-command", viteStart, confirm ? "document-request after picker-confirm" : "document-request without user action", req));
     rows.push(row(name, start.label, "vite-start-command", viteStart, "app-ready", after(viteStart, (e) => e.action === "app-ready" || e.action === "app-not-ready", until)));
   }
   for (const quit of within((e) => e.action === "quit-file-menu")) {
@@ -75,6 +79,6 @@ for (const start of trials) {
 
 for (const r of rows) {
   const value = r.ms === null ? "missing end event" : `${(r.ms / 1000).toFixed(3)} s`;
-  console.log(`${r.trial.padEnd(34)} ${r.from} (${r.fromAt}) -> ${r.to} (${r.toAt ?? "-"}): ${value}`);
+  console.log(`${r.trial.padEnd(26)} ${r.from} (${r.fromAt}) -> ${r.to} (${r.toAt ?? "-"}): ${value}`);
 }
 console.error(JSON.stringify({ trials: trials.length, rows: rows.length }));
