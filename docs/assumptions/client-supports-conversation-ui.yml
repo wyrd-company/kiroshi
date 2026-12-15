@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  Kiroshi can provide the core conversation experience through its own frontend and the T3 Code client library without copying the upstream web application.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The [UI reuse study](../spikes/frontend-reuse.yml) found extensive internal imports. The [client library](https://wyrd.foo/docs/t3c/library-reference) exposes thread operations. Neither establishes that a standalone view can reproduce a complete turn.
+  - >-
+    In stock Desktop with plugins disabled, open an existing thread, send a message, follow the streaming reply, handle an approval and reload. Compare the resulting history with the bundled frontend. Record any step that requires upstream UI code or a server change.

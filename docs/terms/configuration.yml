@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Configuration
+description: >-
+  The selection of plugins and settings that applies to a person or group after Kiroshi combines the relevant layers.

@@ -1,0 +1,19 @@
+$schema: https://refinery.systems/ontology/concept
+relationships:
+  shapes: extend-t3-code
+description: >-
+  Kiroshi brings your team's tools into T3 Code Desktop. Open them beside a conversation, choose what your coding agent can use and share your setup with the people you work with.
+properties:
+  plugins: >-
+    Views and actions you can add to T3 Code, including tools built by your team.
+  shared-configurations: >-
+    A common starting point for a team, with room for each person to choose their own tools.
+features:
+  stay-in-the-conversation: >-
+    Check a status or review a change beside the message that prompted it. Keep your place in the conversation as you work.
+  work-from-the-same-information: >-
+    Give your agent access to a tool you use and ask it to investigate what you see, without copying the details into chat.
+  share-a-setup: >-
+    Give teammates a ready-to-use setup. Add or turn off plugins for yourself while everyone else keeps their choices.
+  build-for-your-team: >-
+    Bring a tool your team already uses into T3 Code and share it as a plugin.

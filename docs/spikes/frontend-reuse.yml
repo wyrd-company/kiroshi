@@ -1,0 +1,24 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  How much of the T3 Code interface can [Kiroshi](../concepts/kiroshi.yml) reuse while keeping stock Desktop and server installations unmodified?
+background:
+  current-design: >-
+    A thread row field and a details widget exercise two places where a plugin can display thread data. Both depend on the thread, its environment and the user's settings.
+environment:
+  resources:
+    - https://github.com/pingdotgg/t3code/tree/v0.1.16/apps/web
+findings:
+  package-boundaries:
+    verdict: Source inspection only
+    notes: >-
+      The manifests for the web app, client runtime, contracts and shared utilities all mark their packages private. The [web app](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/package.json) depends on packages from the same repository. A standalone UI component import needs a dependency analysis.
+  component-dependencies:
+    verdict: Counted distinct import sources
+    notes: >-
+      Counting unique double-quoted module sources following `from` in the tagged source gives 221 in ChatView, 35 in [ThreadDetailsPanel](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/components/chat/ThreadDetailsPanel.tsx#L207) and 18 in [RightPanelSurfaceContent](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/components/chat/RightPanelSurfaceContent.tsx#L113). Of those, 167, 29 and 14 respectively are relative imports. These counts include type imports and exclude transitive dependencies. The details card builds a fixed set of blocks and the right panel selects known tab kinds in code.
+ideas:
+  - Compare adapting a component from a pinned upstream release with building the same view against the Kiroshi client. Keep the thread data and expected interaction identical.
+conclusion: >-
+  The views studied depend heavily on the web app's internal modules. No standalone component boundary emerged from the import counts. Building the core interactions against the client remains untested.
+next-steps:
+  - Render a thread row and details widget with both approaches. Switch threads and environments, check keyboard navigation, then repeat against a second upstream release. Record the source changes and dependencies each approach requires.

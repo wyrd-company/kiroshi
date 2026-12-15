@@ -1,0 +1,30 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  Can one npm package contribute a widget, API operation and MCP tool to [Kiroshi](../concepts/kiroshi.yml) while keeping access consistent across all three?
+background:
+  current-design: >-
+    A plugin can expose the same underlying data in a widget and an agent tool. The [plugin host](../technical-designs/plugin-host.yml) supports packages from npm, a private registry or a local directory.
+environment:
+  tools:
+    - Node.js 26.14.0 and npm
+    - Pi coding agent 1.10.0 package and source
+findings:
+  package-loading:
+    verdict: Verified with a test host
+    notes: >-
+      A local test package declared frontend and backend entry points under a `kiroshi` key in its package manifest. Node stripped types from the TypeScript entries before packing. After an offline installation of the tarball with lifecycle scripts disabled, the test host dynamically imported both JavaScript entry points and registered a widget, an operation and a tool. The widget read the operation and the tool read the same fixture state. Both returned the expected identity for each of two successive synthetic users. The test used in-memory registries, with no browser, HTTP server or live MCP client.
+  pi-distribution:
+    verdict: Verified in published package and source
+    notes: >-
+      [Pi packages](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/packages.md) use conventional directories or an explicit `pi` manifest. The npm keyword `pi-package` makes public packages eligible for [gallery](https://pi.dev/packages) discovery. The [loader](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/extensions/loader.ts#L627-L684) imports an extension with jiti and calls its factory with Pi's API. The npm metadata for [pi-subagents](https://www.npmjs.com/package/pi-subagents/v/0.90.0) declares that keyword and a JavaScript entry point.
+  permission-boundary:
+    verdict: Isolation needs a separate test
+    notes: >-
+      [Chrome extensions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions) declare required, optional and host permissions. [Node's permission model](https://nodejs.org/api/permissions.html) assumes trusted code. JavaScript can use ambient process privileges outside Kiroshi's API. Frontend code sharing the desktop renderer also has access to the desktop bridge.
+ideas:
+  - Use an npm keyword for a public index and explicit package names for private installations. Read the manifest and show requested access before running plugin code.
+  - Compare trusted full-access execution with isolated execution for restricted plugins. Test permission changes during an upgrade and the effect of disabling a shared plugin for one user.
+conclusion: >-
+  One JavaScript package registered all three contributions in a Node test host. The [backend experiment](backend-runtimes.yml) separately compares JavaScript and Wasm calls. The test did not establish that a browser and live MCP client receive consistent results from the service or that restricted permissions can be enforced.
+next-steps:
+  - Load the same package in a real desktop renderer and service. Call its operation through the client library and its tool through MCP. Verify both see the same data and respect access changes.

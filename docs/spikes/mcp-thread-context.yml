@@ -1,0 +1,25 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  Can the [Kiroshi MCP server](../technical-designs/plugin-host.yml) associate a tool call with the correct T3 Code thread across providers and transports?
+background:
+  current-design: >-
+    Kiroshi provides one MCP server for plugin tools. Two agents can make concurrent calls for different users. An identifier selects the target thread while a credential establishes who is calling.
+environment:
+  tools:
+    - Node.js 26.14.0
+    - T3 Code v0.1.16
+findings:
+  codex-configuration:
+    verdict: Verified at configuration generation
+    notes: >-
+      A Node harness ran the release's [codexUserMcpServers](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts#L1976-L2008) with the release's variable helper and thread environment constant. For two distinct synthetic thread IDs the stdio configuration contained the corresponding `T3CODE_THREAD_ID` each time. The function injected no environment ID. The HTTP configuration with no supplied headers produced an empty header map both times. No provider process was launched.
+  gateway:
+    verdict: Source inspection only
+    notes: >-
+      The [HTTP gateway](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/mcp/McpGatewayHttp.ts#L148-L158) checks access using the thread ID. It [forwards configured and protocol headers](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/mcp/McpGatewayHttp.ts#L180-L205) with upstream credentials. The inspected path adds no T3 thread identifier to the upstream request.
+ideas:
+  - Bind each stdio adapter credential to one user and paired environment. Derive the environment from that registration and check the proposed thread against it. Require approval of the exact thread and tool set before issuing a session credential.
+conclusion: >-
+  The Codex stdio configuration supplies a candidate thread ID. The HTTP path examined supplies none automatically. Neither result establishes the origin of a live call or covers other providers.
+next-steps:
+  - Run two concurrent conversations with different users under each supported provider. Record what the external MCP server receives over stdio and HTTP, including on resume. Repeat with the same thread ID in two environments and verify that switching the claimed environment fails. Verify that missing or mismatched context cannot select another user's thread.

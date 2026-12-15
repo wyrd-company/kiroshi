@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Configuration layer
+description: >-
+  A set of plugin choices and settings applied together. A shared base and a personal set of changes are two layers.
