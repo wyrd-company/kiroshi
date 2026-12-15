@@ -1,9 +1,9 @@
 $schema: https://refinery.systems/ontology/spike
 objective: >-
-  How much of the T3 Code interface can [Kiroshi](../concepts/kiroshi.yml) reuse while keeping stock Desktop and server installations unmodified?
+  How much of the T3 Code interface can [Kiroshi](../concepts/kiroshi.yml) reuse as individual components in a separate frontend while keeping stock Desktop and server installations unmodified?
 background:
   current-design: >-
-    A thread row field and a details widget exercise two places where a plugin can display thread data. Both depend on the thread, its environment and the user's settings.
+    A thread row field and a details widget exercise two places where a plugin can display thread data. Both depend on the thread, its environment and the user's settings. This study examines extracting views from the web app. Building the whole web app is the [release routine](../technical-designs/release-routine.yml), traced in the [whole-app traffic study](whole-app-traffic.yml).
 environment:
   resources:
     - https://github.com/pingdotgg/t3code/tree/v0.1.16/apps/web
@@ -19,6 +19,6 @@ findings:
 ideas:
   - Compare adapting a component from a pinned upstream release with building the same view against the Kiroshi client. Keep the thread data and expected interaction identical.
 conclusion: >-
-  The views studied depend heavily on the web app's internal modules. No standalone component boundary emerged from the import counts. Building the core interactions against the client remains untested.
+  The views studied depend heavily on the web app's internal modules. No standalone component boundary emerged from the import counts. The study does not build or run the whole web app, so its findings say nothing about a complete derived build.
 next-steps:
-  - Render a thread row and details widget with both approaches. Switch threads and environments, check keyboard navigation, then repeat against a second upstream release. Record the source changes and dependencies each approach requires.
+  - Use the import counts to place extension points inside the stock views, where plugin contributions receive thread data through the extension runtime instead of private modules.

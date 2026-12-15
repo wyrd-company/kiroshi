@@ -2,7 +2,7 @@ $schema: https://refinery.systems/ontology/risk
 slug: plugin-exceeds-its-grant
 title: Plugin code can exceed the access a user approved
 description: >-
-  Code loaded into the desktop renderer can use the desktop bridge. A JavaScript backend can use its worker's operating system privileges. An overly broad host operation can expose another user's data to either backend runtime. A plugin presented as read-only could modify files or expose conversations.
+  Code loaded into the desktop renderer runs in the stock app's origin. It can use the desktop bridge, including stock connection credentials, and read the origin's storage. A JavaScript backend can use its worker's operating system privileges. An overly broad host operation can expose another user's data to either backend runtime. A plugin presented as read-only could modify files or expose conversations.
 categories: [security, technical]
 likelihood: 4
 impact: 5
