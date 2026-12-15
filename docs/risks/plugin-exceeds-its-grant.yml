@@ -2,11 +2,11 @@ $schema: https://refinery.systems/ontology/risk
 slug: plugin-exceeds-its-grant
 title: Plugin code can exceed the access a user approved
 description: >-
-  Code loaded into the desktop renderer runs in the stock app's origin. It can use the desktop bridge, including stock connection credentials, and read the origin's storage. A JavaScript backend can use its worker's operating system privileges. An overly broad host operation can expose another user's data to either backend runtime. A plugin presented as read-only could modify files or expose conversations.
+  Code loaded into the desktop renderer runs in the stock app's origin. It can use the desktop bridge, including stock connection credentials, and read the origin's storage. A JavaScript backend can use its worker's operating system privileges, which for a workspace operation are those of the [workspace agent](../terms/workspace-agent.yml)'s account in that workspace, with its files, processes and credentials. An overly broad host operation can expose another user's data to either backend runtime. A plugin presented as read-only could modify files or expose conversations.
 categories: [security, technical]
 likelihood: 4
 impact: 5
 response-strategy: mitigate
 response: >-
-  Require full trust for [code with ambient privileges](../spikes/plugin-loading.yml). Reject Wasm modules that declare imports and enforce grants on host operations. Test access after revocation, caller substitution and direct access outside the contract. Review the frontend and installation path as well as the backend.
+  Require full trust for [code with ambient privileges](../spikes/plugin-loading.yml). Reject Wasm modules that declare imports and enforce grants on host operations. Test access after revocation, caller substitution and direct access outside the contract. Check that the controller decides a workspace operation's grants and host operations as it does a shared operation's, and that each agent runs under the workspace's development account. Review the frontend and installation path as well as the backend.
 status: open

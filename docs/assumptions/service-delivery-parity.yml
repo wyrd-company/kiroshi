@@ -1,6 +1,6 @@
 $schema: https://refinery.systems/ontology/assumption
 description: >-
-  The npm package, GHCR image and Dev Container Feature provide equivalent service behavior when pinned to the same Kiroshi release.
+  The npm package, GHCR image and Dev Container Feature provide equivalent service behavior when pinned to the same Kiroshi release, in [combined mode](../terms/combined-mode.yml) and in each role a format runs alone, as the [distribution design](../technical-designs/service-distribution.yml) `roles` section assigns.
 end-descendant-type: behavior
 evidence:
   - >-
@@ -13,3 +13,5 @@ evidence:
     Restart the npm service, replace the image container and rebuild the development container with their respective state retained. Verify that each installation keeps its own signing identity, pairing and settings, and that the Feature starts exactly one service. Confirm the same pinned plugin version remains active and repeat the API and MCP calls without reinstalling it. A version mismatch, lost state or a failed call in one format disproves the assumption.
   - >-
     Terminate the Feature's service child while the development container stays up. Verify that the supervisor restores exactly one healthy service and that the plugin responds again. Repeat the startup hook and check for duplicate processes. Confirm that intentional shutdown leaves the service stopped.
+  - >-
+    Run each installation above in combined mode and check that its local workspace agent enrolls, waits for approval and runs a workspace operation. Run the image as a shared controller and the Feature as a workspace agent in two development containers connected to it, and run the npm package as a controller and as a workspace agent. Check that each Feature agent serves no frontend, runs no scheduler and forwards no port, that Desktop keeps the controller's origin selected while one container rebuilds, and that the rebuilt agent reconnects with its key and pairings and runs the same plugin operation without reinstalling it. A role that behaves differently in one format, a second frontend or scheduler, or lost agent state disproves the assumption.
