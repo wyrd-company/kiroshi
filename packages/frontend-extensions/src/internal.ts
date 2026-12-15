@@ -27,3 +27,13 @@ export function promiseOf(value: unknown): Promise<unknown> | null {
     return Promise.reject(error);
   }
 }
+
+/**
+ * The length of a string in Unicode code points, as JSON Schema's `minLength` and `maxLength`
+ * count it. A surrogate pair counts once, and a lone surrogate counts once.
+ */
+export function codePointLength(text: string): number {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+}

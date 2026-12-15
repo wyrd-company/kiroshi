@@ -235,6 +235,18 @@ describe("failures", () => {
     assert.deepEqual(calls, [], "reportError is handled by the host, not passed to the integration");
   });
 
+  it("shortens a reported message to 200 whole code points", () => {
+    let host: ContributionHost | undefined;
+    const { states } = start((context) => {
+      host = context.host;
+    });
+    host?.reportError("🛠".repeat(300));
+    const message = states[2]?.replace(/^failed:reported:/, "") ?? "";
+    assert.equal([...message].length, 200);
+    assert.equal(message.isWellFormed(), true, "no surrogate pair is split");
+    assert.equal(message, `${"🛠".repeat(199)}…`);
+  });
+
   it("mounts again on retry", () => {
     let attempts = 0;
     const { view, states } = start(() => {

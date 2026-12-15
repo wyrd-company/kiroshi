@@ -11,7 +11,7 @@ import type {
   ThreadRef,
   UnavailableReason,
 } from "./contract.ts";
-import { promiseOf } from "./internal.ts";
+import { codePointLength, promiseOf } from "./internal.ts";
 import { defaultErrorHandler, reportedMessage } from "./lifecycle.ts";
 import type { ContributionErrorEvent } from "./lifecycle.ts";
 import type { RegisteredField } from "./registry.ts";
@@ -24,7 +24,7 @@ export function isValidFieldValue(field: Pick<RegisteredField, "valueType" | "ch
   if (value === null) return true;
   switch (field.valueType) {
     case "text":
-      return typeof value === "string" && value.length <= FIELD_TEXT_MAX_LENGTH;
+      return typeof value === "string" && codePointLength(value) <= FIELD_TEXT_MAX_LENGTH;
     case "number":
       return typeof value === "number" && Number.isFinite(value);
     case "boolean":

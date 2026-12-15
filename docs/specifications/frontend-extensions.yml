@@ -43,7 +43,7 @@ description: |
   - `pluginId` is the plugin ID from the package's `kiroshi` manifest: at most 64 characters, made of runs of lowercase letters and digits joined by single `.` or `-` characters.
   - `contractVersion` is the version the bundle was written against.
   - Each contribution names its `point` and an `id` that is unique within the plugin across every point: at most 48 characters, a lowercase letter followed by runs of lowercase letters and digits joined by single `-` characters. Its qualified ID is `<pluginId>/<id>`.
-  - `title` is the contribution's visible label and accessible name: 1 to 60 characters, not blank, without control characters.
+  - `title` is the contribution's visible label and accessible name: 1 to 60 characters, not blank, without control characters. Every character limit in this contract counts Unicode code points, as JSON Schema does, so a character outside the Basic Multilingual Plane, such as an emoji, counts once.
   - `order` is an optional integer from -1000 to 1000. It defaults to 0.
 
   The registry validates every definition before any contribution mounts. A definition with any problem registers nothing, and every other definition registers normally. Each problem becomes a diagnostic with a code, a message, the bundle's source label, and the plugin ID, contribution ID and extension point where they apply:
@@ -100,7 +100,7 @@ description: |
   - Errors from a contribution go to the host's error handler, which writes them to the console by default, and never reach the stock code that called the host.
   - After disposal, failure or suspension, the contribution's host calls have no effect.
 
-  The host calls are `reportError(message)`, which fails the contribution with `reported` and shows its message without surrounding whitespace, shortened to 200 characters; `openThread(thread)`; and `openPage(pageId, location)`, which opens one of the same plugin's pages. A page's host adds `navigate(location, { replace })`, which moves within the page's own route. A right panel tab's host adds `close()`.
+  The host calls are `reportError(message)`, which fails the contribution with `reported` and shows its message without surrounding whitespace, shortened to 200 characters without splitting one; `openThread(thread)`; and `openPage(pageId, location)`, which opens one of the same plugin's pages. A page's host adds `navigate(location, { replace })`, which moves within the page's own route. A right panel tab's host adds `close()`.
 
   A thread field's `observe` receives the listed threads, a `sink` and a `signal`, and returns an observer with optional `update` and `dispose` members, nothing, or a promise of either, which settles under the mount rules. `hostThreadField` applies the view rules for failure, suspension, disposal and late calls to fields. It calls `update` with each new list of threads and drops the values of threads that are no longer listed. A field without `update` is observed again with the new list.
 

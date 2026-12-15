@@ -65,6 +65,21 @@ describe("field values", () => {
     assert.equal(isValidFieldValue(text, undefined), false);
   });
 
+  it("count text in Unicode code points, as the schema does", () => {
+    const twoHundred = `${"A".repeat(199)}🛠`;
+    assert.equal([...twoHundred].length, 200);
+    assert.equal(isValidFieldValue(text, twoHundred), true);
+    assert.equal(isValidFieldValue(text, `A${twoHundred}`), false);
+    let sink: FieldContext["sink"] | undefined;
+    const target = field({ valueType: "text", observe: ({ sink: given }: FieldContext) => {
+      sink = given;
+    } });
+    const hosted = hostThreadField(target, { threads: [a1], onError: () => {} });
+    sink?.set([{ thread: a1, value: twoHundred }]);
+    assert.equal(hosted.state.status, "mounted");
+    assert.equal(hosted.value(a1), twoHundred);
+  });
+
   it("display as rows show them", () => {
     assert.equal(fieldDisplayText(text, "synthetic"), "synthetic");
     assert.equal(fieldDisplayText(number, 1234.5, { locale: "en-US" }), "1,234.5");

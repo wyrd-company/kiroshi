@@ -10,7 +10,7 @@ import type {
   ViewInstance,
   ViewPointId,
 } from "./contract.ts";
-import { promiseOf } from "./internal.ts";
+import { codePointLength, promiseOf } from "./internal.ts";
 import type { RegisteredContribution } from "./registry.ts";
 
 export interface ContributionErrorEvent {
@@ -66,9 +66,11 @@ interface Attempt<P extends ViewPointId> {
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
 const HOST_CALLS = ["openThread", "openPage", "navigate", "close"] as const;
 
+/** The message without surrounding whitespace, shortened to whole code points as the schema counts them. */
 export function reportedMessage(message: unknown): string {
   const text = typeof message === "string" ? message.trim() : "";
-  return text.length > REPORTED_MESSAGE_MAX_LENGTH ? `${text.slice(0, REPORTED_MESSAGE_MAX_LENGTH - 1)}…` : text;
+  if (codePointLength(text) <= REPORTED_MESSAGE_MAX_LENGTH) return text;
+  return `${Array.from(text).slice(0, REPORTED_MESSAGE_MAX_LENGTH - 1).join("")}…`;
 }
 
 export function focusIsWithin(element: HTMLElement): boolean {

@@ -18,6 +18,7 @@ import {
   TITLE_MAX_LENGTH,
   VIEW_POINTS,
 } from "./contract.ts";
+import { codePointLength } from "./internal.ts";
 import type {
   ContractVersion,
   ContributionOf,
@@ -164,7 +165,7 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 function titleProblem(value: unknown): string | null {
   if (typeof value !== "string") return "must be a string";
   if (value.trim().length === 0) return "must not be blank";
-  if (value.length > TITLE_MAX_LENGTH) return `must be at most ${TITLE_MAX_LENGTH} characters`;
+  if (codePointLength(value) > TITLE_MAX_LENGTH) return `must be at most ${TITLE_MAX_LENGTH} characters`;
   if (CONTROL_CHARACTER.test(value)) return "must not contain control characters";
   return null;
 }
@@ -322,7 +323,7 @@ function fieldProblems(value: ContributionSnapshot): string[] {
     } else {
       const seen = new Set<string>();
       for (const choice of choices as readonly ChoiceSnapshot[]) {
-        if (!choice.isObject || typeof choice.value !== "string" || choice.value.length === 0 || choice.value.length > FIELD_TEXT_MAX_LENGTH) {
+        if (!choice.isObject || typeof choice.value !== "string" || choice.value.length === 0 || codePointLength(choice.value) > FIELD_TEXT_MAX_LENGTH) {
           problems.push(`each choice value must be a string of 1 to ${FIELD_TEXT_MAX_LENGTH} characters`);
           break;
         }

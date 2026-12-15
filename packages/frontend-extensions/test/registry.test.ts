@@ -340,6 +340,26 @@ describe("definition validation", () => {
     assert.equal(codes(plugin("p", [widget("one", { order: -1000 })])).length, 0);
   });
 
+  it("counts titles and choice values in Unicode code points, as the schema does", () => {
+    const sixty = `${"A".repeat(58)} 🛠`;
+    assert.equal([...sixty].length, 60);
+    assert.equal(sixty.length, 61, "the emoji takes two UTF-16 code units");
+    assert.deepEqual(codes(plugin("p", [widget("one", { title: sixty })])), []);
+    assert.equal(codes(plugin("p", [widget("one", { title: `A${sixty}` })])).length, 1);
+    const choiceField = (value: string) => ({
+      point: "thread-field",
+      id: "field",
+      title: "Field",
+      valueType: "choice",
+      capabilities: ["display"],
+      choices: [{ value, label: sixty }],
+      observe() {},
+    });
+    const twoHundred = `${"a".repeat(199)}🛠`;
+    assert.deepEqual(codes(plugin("p", [choiceField(twoHundred)])), []);
+    assert.equal(codes(plugin("p", [choiceField(`a${twoHundred}`)])).length, 1);
+  });
+
   it("checks thread field declarations", () => {
     const field = (extra: Record<string, unknown>) => ({
       point: "thread-field",
