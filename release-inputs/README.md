@@ -101,7 +101,7 @@ The command downloads the Desktop installer and the server archive for `--platfo
    - **Ctrl+R** keeps a settings route and a thread route, and both render again from the reference;
    - a terminal in the second server's project runs as a child of that server.
 
-   Finally it restores the bundled frontend from the View menu. It prints `passed: 12/12 steps` and exits 0 when every step passes. `<evidence>/results.json` records the provenance and each step's observations next to its screenshots.
+   Finally it restores the bundled frontend from the View menu. It prints `passed: 13/13 steps` and exits 0 when every step passes. `<evidence>/results.json` records the provenance and each step's observations next to its screenshots.
 
 4. Remove the container when you are done:
 

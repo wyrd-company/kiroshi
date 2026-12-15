@@ -226,9 +226,16 @@ async function runInTerminal(command, file) {
 const ancestry = (pid) =>
   inContainer(`p=${Number(pid)}; while [ "$p" -gt 1 ]; do printf '%s %s\\n' "$p" "$(tr '\\0' ' ' < /proc/$p/cmdline)"; p=$(awk '{print $4}' /proc/$p/stat); done`).split("\n");
 
+// Whether any element with this text is visible; the app keeps hidden copies of some views.
+async function visibleText(value, exact = true) {
+  const matches = page.getByText(value, { exact });
+  for (let index = 0; index < (await matches.count()); index += 1) if (await matches.nth(index).isVisible()) return true;
+  return false;
+}
+
 const rendered = {
-  "#/settings/appearance": async () => (await page.getByText("Color scheme", { exact: true }).first().isVisible()) && (await page.getByText("Ocean", { exact: true }).first().isVisible()),
-  thread: async () => (await page.getByText("What should we build in", { exact: false }).first().isVisible()) && (await text()).includes("What should we build in\nsynthetic-notes"),
+  "#/settings/appearance": async () => (await visibleText("Color scheme")) && (await visibleText("Ocean")),
+  thread: async () => (await visibleText("What should we build in", false)) && (await text()).includes("What should we build in\nsynthetic-notes"),
 };
 
 // Opens the exact route, waits until it renders, reloads with Ctrl+R and checks that the same
