@@ -10,7 +10,8 @@
 // mounted into the container and the versions Desktop and both servers report. In the bundled
 // frontend it then adds a synthetic project, saves settings, pairs a second server and sets
 // state in a terminal shell. It switches to the reference through View → Use Custom Frontend…,
-// confirms the window serves the reference's files, that the settings carry over, that the same
+// re-fetches the document, its entry module and the /assets/ files the window loaded and compares
+// their bytes with the reference listing, then confirms that the settings carry over, that the same
 // shell keeps its state, that a reload keeps and renders the requested routes, and that a
 // terminal in the paired server's project runs on that server. Finally it restores the bundled
 // frontend from the View menu. It writes results.json and screenshots to the evidence
@@ -132,8 +133,10 @@ async function waitFor(predicate, message, timeout = 30000) {
   throw new Error(message);
 }
 
-// Digests, inside the window, the document and every same-origin file it loaded, and compares
-// each with the reference build's listing. Proves the window is served from the reference.
+// Fetches again, inside the window, the document, its entry module and every /assets/ path the
+// window's resource timing lists, and compares the bytes served now with the reference build's
+// listing. Other paths the window loaded, such as icons at the root, are not compared here; the
+// provenance step checks the whole mounted folder against the listing.
 async function servedFiles() {
   const served = await page.evaluate(async () => {
     const digest = async (path) => {

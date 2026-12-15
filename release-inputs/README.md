@@ -92,13 +92,13 @@ The command downloads the Desktop installer and the server archive for `--platfo
      --cdp http://127.0.0.1:19223 --evidence <evidence>
    ```
 
-   The check first ties the run to its inputs. The checkout, the build report and the download record must name the same commit. The build output must match the input's reference and `dist.sha256`. The image labels must carry the verified digests. The container must run that image with the build folder mounted read-only, every mounted file must match `dist.sha256`, and Desktop, its bundled server and the second server must all report the input's version.
+   The check first ties the run to its inputs. The checkout, the build report and the download record must name the same commit. The build output must match the input's reference and `dist.sha256`. The image labels must carry the verified digests. The container must run that image with the build folder mounted read-only, and `sha256sum` inside the container must match every mounted file to `dist.sha256`, with no file missing or extra. Desktop, its bundled server and the second server must all report the input's version.
 
-   In the bundled frontend it adds a synthetic project, saves an appearance and two general settings, pairs the second server and sets a variable in a terminal shell. It then switches to the reference through **View → Use Custom Frontend…** and checks, against `dist.sha256`, that every file the window loaded comes from the reference. In the reference it confirms:
+   In the bundled frontend it adds a synthetic project, saves an appearance and two general settings, pairs the second server and sets a variable in a terminal shell. It then switches to the reference through **View → Use Custom Frontend…**. It fetches the document, its entry module and each `/assets/` path the window has loaded again from inside the window, and compares the bytes served with `dist.sha256`. It does not compare other paths the window loaded, such as icons at the root of the build folder; the mounted folder as a whole was already checked. In the reference it confirms:
 
    - the settings carry over;
    - the same shell still holds its variable and process;
-   - **Ctrl+R** keeps a settings route and a thread route, and both render again from the reference;
+   - **Ctrl+R** keeps a settings route and a thread route, both render again, and the re-fetched document, entry module and `/assets/` files still match `dist.sha256`;
    - a terminal in the second server's project runs as a child of that server.
 
    Finally it restores the bundled frontend from the View menu. It prints `passed: 13/13 steps` and exits 0 when every step passes. `<evidence>/results.json` records the provenance and each step's observations next to its screenshots.
