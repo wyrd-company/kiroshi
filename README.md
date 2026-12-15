@@ -16,3 +16,7 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 | npm package | `@wyrd-company/kiroshi` |
 | GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` |
 | Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` |
+
+## Checks
+
+Run `node scripts/check-docs.mjs` to check the documents' links, relationships and the upstream source facts listed in `scripts/upstream-claims.json`. Add `--ref <tag>` to see which cited facts differ in another upstream release, or `--repo <git dir>` to read upstream from a local clone.
