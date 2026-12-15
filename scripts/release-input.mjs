@@ -35,6 +35,9 @@ export const REQUIRED_CAPABILITIES = [
 export const BUILD_INPUT_SOURCES = ["apps/web/vite.config.ts", "apps/web/vite", "scripts/lib/public-config.ts", "apps/web/src"];
 // Vite sets these itself. They cannot be supplied from the environment.
 export const VITE_BUILT_INS = new Set(["BASE_URL", "DEV", "MODE", "PROD", "SSR"]);
+// Variables the build runner sets itself: PATH, so upstream commands run the checked toolchain,
+// and HOME, a scratch directory. A release input cannot set them.
+export const RUNNER_CONTROLLED = ["PATH", "HOME"];
 // Files the upstream build merges into its environment from the checkout root.
 export const FORBIDDEN_ENV_FILES = [".env", ".env.local"];
 
@@ -135,6 +138,7 @@ export function validateReleaseInput(input) {
     need(isObject(build.environment), "build.environment must classify each build variable as a string value or null for unset");
     for (const [name, value] of Object.entries(isObject(build.environment) ? build.environment : {})) {
       need(VAR_NAME.test(name), `build.environment key ${name} must be an environment variable name`);
+      need(!RUNNER_CONTROLLED.includes(name), `build.environment.${name} is set by the build runner and cannot be set by the release input`);
       need(value === null || typeof value === "string", `build.environment.${name} must be a string value or null for unset`);
     }
     if (isObject(build.environment) && typeof input.version === "string") {
@@ -361,12 +365,20 @@ export function scanBuildInputsAtCommit(gitDir, commit) {
   return { variables, unrecognized };
 }
 
+// The environment for an upstream command: the input's values, then the runner's own PATH
+// and HOME, which no value can replace.
+export function runnerEnvironment({ path, home }, values = {}) {
+  return { ...values, PATH: path, HOME: home };
+}
+
 // Splits the scanned variables into those the release input sets, leaves unset and omits.
+// PATH and HOME belong to the runner.
 export function classifyBuildInputs({ variables, unrecognized = [] }, environment) {
   const set = {};
   const unset = [];
   const unclassified = [];
   for (const name of [...variables.keys()].sort()) {
+    if (RUNNER_CONTROLLED.includes(name)) continue;
     if (!Object.hasOwn(environment, name)) unclassified.push({ name, files: [...variables.get(name)].sort() });
     else if (environment[name] === null) unset.push(name);
     else set[name] = environment[name];

@@ -30,6 +30,7 @@ import {
   probeCapabilities,
   REQUIRED_CAPABILITIES,
   resolveTag,
+  runnerEnvironment,
   scanBuildInputsAtCommit,
   scanBuildVariables,
   scanEnvUses,
@@ -170,6 +171,21 @@ describe("release input validation", () => {
     const fork = structuredClone(committedInput);
     fork.desktop.release = fork.server.release = "https://github.com/example/t3code/releases/tag/v0.1.16";
     assert.match(validateReleaseInput(fork).join("\n"), /desktop\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.16/);
+  });
+
+  test("leaves PATH and HOME to the build runner", () => {
+    for (const name of ["PATH", "HOME"]) {
+      const override = structuredClone(committedInput);
+      override.build.environment[name] = "/opt/other";
+      assert.match(validateReleaseInput(override).join("\n"), new RegExp(`build\\.environment\\.${name} is set by the build runner`));
+      override.build.environment[name] = null;
+      assert.match(validateReleaseInput(override).join("\n"), new RegExp(`build\\.environment\\.${name} is set by the build runner`));
+    }
+    assert.deepEqual(runnerEnvironment({ path: "/runner/bin", home: "/runner/home" }, { PATH: "/other/bin", HOME: "/other", APP_VERSION: "1.2.3" }), {
+      APP_VERSION: "1.2.3",
+      PATH: "/runner/bin",
+      HOME: "/runner/home",
+    });
   });
 
   test("names each invalid field", () => {
@@ -488,6 +504,20 @@ describe("stock-reference check command", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(git(decoy, "for-each-ref"), before);
     assert.equal(gitEnvironment({ GIT_DIR: "x", GIT_WORK_TREE: "y", HOME: "h" }).GIT_DIR, undefined);
+  });
+
+  test("refuses an input that sets PATH or HOME for the build", () => {
+    const withPath = fixtureInput({ environment: { PATH: "/opt/node-24/bin:/usr/bin:/bin" } });
+    const checked = run(withPath);
+    assert.equal(checked.status, 2);
+    assert.match(checked.stderr, /build\.environment\.PATH is set by the build runner and cannot be set by the release input/);
+    const file = join(work, "input-home.json");
+    const out = join(work, "home-override-out");
+    writeFileSync(file, JSON.stringify(fixtureInput({ environment: { HOME: "/tmp/elsewhere" } })));
+    const built = spawnSync("node", [cli, "build", "--input", file, "--out", out], { encoding: "utf8" });
+    assert.equal(built.status, 2);
+    assert.match(built.stderr, /build\.environment\.HOME is set by the build runner/);
+    assert.equal(existsSync(out), false);
   });
 
   test("refuses an invalid input and unknown options with usage errors", () => {

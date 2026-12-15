@@ -26,7 +26,7 @@ You need Git, the exact Node.js version in the input's `toolchain.node` first on
 
 3. Read `<dir>/report.md`. A passing build ends with `passed: stock reference v0.1.16` and exit code 0. The report records the input, the resolved commit and tree, every prerequisite, the toolchain, the build environment with every unset variable, each command with its exit code, the upstream checks, upstream CI and the output digests.
 
-The build installs from the frozen lockfile and builds `apps/web` in an environment that holds only `PATH`, a scratch `HOME`, `APP_VERSION` and `T3CODE_DESKTOP_UPDATE_REPOSITORY`. It fails when install or build changes a tracked file, when `index.html` references an asset by anything but an origin-relative URL, or when the output differs from the `reference` the input records.
+The build installs from the frozen lockfile and builds `apps/web` in an environment that holds only `PATH`, a scratch `HOME`, `APP_VERSION` and `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The runner sets `PATH`, to the checked Node.js and pnpm and the system directories, and `HOME`; a release input that tries to set either is refused. It fails when install or build changes a tracked file, when `index.html` references an asset by anything but an origin-relative URL, or when the output differs from the `reference` the input records.
 
 The output is in `<dir>`:
 
@@ -123,4 +123,4 @@ The check adds only `--remote-debugging-port` to Desktop's command line, to read
 | `desktop`, `server` | The release page and, per platform, the download's name, byte count and digests, with the update manifest or checksum file that lists it |
 | `reference` | The file count and canonical digest of a passing build of this input |
 | `build.workspace` | The upstream workspace that is built, `apps/web` |
-| `build.environment` | Every variable the web build reads, with its value, or `null` to keep it unset |
+| `build.environment` | Every variable the web build reads, with its value, or `null` to keep it unset. `PATH` and `HOME` belong to the build runner and cannot appear here. |

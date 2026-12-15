@@ -31,6 +31,7 @@ import {
   probeCapabilities,
   readAtCommit,
   resolveTag,
+  runnerEnvironment,
   scanBuildInputsAtCommit,
   sha256Text,
   verifyAsset,
@@ -220,7 +221,7 @@ function linkToolchain(directory) {
 }
 
 function cleanEnvironment(home, source, toolchainBin, extra = {}) {
-  return { PATH: [join(source, "node_modules", ".bin"), toolchainBin, SYSTEM_PATH].join(delimiter), HOME: home, ...extra };
+  return runnerEnvironment({ path: [join(source, "node_modules", ".bin"), toolchainBin, SYSTEM_PATH].join(delimiter), home }, extra);
 }
 
 function runStep(report, logs, name, command, { cwd, env }) {
