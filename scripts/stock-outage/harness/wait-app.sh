@@ -12,7 +12,7 @@ while :; do
   [ -n "$r" ] && last=$r
   now_ms=$(date +%s%3N)
   if [ -n "$r" ] && [ "$(echo "$r" | jq -r '(.unavailable | not) and .rows > 0 and (.composer or .settings)')" = true ]; then
-    act app-ready "tag=$tag" "waitedMs=$((now_ms - start))" "page=$r"; exit 0
+    act app-ready "tag=$tag" "waitedMs=$((now_ms - start))" "page=$r"; ensure_max; exit 0
   fi
   if [ $((now_ms - start)) -gt "$limit_ms" ]; then
     act app-not-ready "tag=$tag" "waitedMs=$((now_ms - start))" "unansweredReads=$unanswered" "last=$last"; exit 1

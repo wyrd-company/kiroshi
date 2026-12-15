@@ -41,9 +41,18 @@ open_thread() {
   sleep 2
 }
 
+# Keep the main window at the full 1440x900 display, so menus and pickers fit on screen.
+ensure_max() {
+  local w; w=$(xdotool search --onlyvisible --classname 'com.t3tools.t3code' | head -1)
+  [ -n "$w" ] || return 0
+  eval "$(xdotool getwindowgeometry --shell "$w")"
+  [ "$WIDTH" = 1440 ] && [ "$HEIGHT" -ge 860 ] || { /harness/ui.sh max >/dev/null; act window-maximized "was=${WIDTH}x${HEIGHT}" >/dev/null; }
+}
+
 # Choose a Replay scenario in the composer's model picker, waiting for the provider to be listed.
 pick_model() {
   local model=$1 chip
+  ensure_max
   for attempt in $(seq 20); do
     chip=$(cdp_eval "(() => { const m = $REPLAY_MODELS; const b = [...document.querySelectorAll('button[aria-label]')].find(b => b.offsetParent && m.includes(b.getAttribute('aria-label'))); return b ? b.getAttribute('aria-label') : ''; })()" | jq -r .)
     if [ -n "$chip" ]; then
