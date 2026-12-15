@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: reconnecting-restores-revoked-access
+title: A reconnecting agent restores revoked access
+description: >-
+  An agent can be offline when an owner revokes it, a user removes a pairing it holds, a grant is revoked or a plugin is disabled. If the agent's own state could authorize work, or a reconnection merged the agent's state back into the controller's records, a reconnecting agent could run operations, use pairings or act for users the controller had cut off.
+categories: [security]
+likelihood: 2
+impact: 5
+response-strategy: mitigate
+response: >-
+  Keep every access decision and revocation in the controller's records, reconcile each connecting agent to those records before dispatch and require the controller's current decision for every host operation, resume and result, as the [service roles](../technical-designs/service-roles.yml) design describes. Disconnect an agent, then revoke a user's grant and remove a pairing the agent holds, and separately revoke the agent itself. Reconnect and check that the revoked user's operations fail, the removed pairing's credential is gone from the agent's store and the revoked agent's connection is refused. A revoked operation that succeeds, a removed credential still present or a revoked agent accepted after reconnecting disproves the design.
+status: open

@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  A combined installation and a split installation, with a controller and a separate workspace agent, make the same access decision for every request and return the same results, failures and error codes, because the local agent in combined mode enrolls, connects and is checked exactly as a separate agent is.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The [service roles](../technical-designs/service-roles.yml) design routes the local agent through the same enrollment, approval, connection and messages, over the installation's loopback address. No installation has run either arrangement.
+  - >-
+    Run the shared conformance fixtures against one combined installation and one split installation with equivalent users, pins, grants and pairings. Include shared and workspace operations in both backend runtimes and the rejection cases: a target naming another workspace, a thread from another workspace, an unenrolled, unapproved, revoked or substituted agent, a revoked grant, a disabled plugin, an expired thread session and cancellation of a stuck backend. Check that the local agent stays unavailable until a service owner approves it. Compare each decision, result and error code. Any difference, or any operation that succeeds only in the combined installation, disproves the assumption.
