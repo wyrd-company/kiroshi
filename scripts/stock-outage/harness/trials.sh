@@ -11,6 +11,8 @@
 #   trials.sh return-bundled <label> <use-bundled|restore>
 #                                              outage, Reload, a return to the bundled frontend, reselect
 #   trials.sh quit-signed <label>              outage, Reload, File → Quit, relaunch while down, reselect
+#   trials.sh clear-cache-relaunch <label>     quit, remove the code cache, relaunch on the saved source,
+#                                              check readiness; the recorded setup before V2
 #   trials.sh reselect <label>                 only the reselect step, when a trial stopped before it
 #   trials.sh hang <label>                     after app-not-ready: record the hang, then the code-cache
 #                                              intervention (set aside, restore, remove), each relaunch checked
@@ -171,6 +173,16 @@ case "$1" in
     /harness/wait-app.sh "$l-reselected" 120; dev_frontend
     /harness/check-state.sh "$l-reselected" "$l" --navigate; shot "$l-reselected"
     trial_end quit-signed "$l" ;;
+
+  clear-cache-relaunch)
+    # The setup recorded before return-bundled V2: quit, remove the code cache with Desktop
+    # stopped, relaunch on the saved source and check DOM readiness. <label> names the next trial.
+    l=$2
+    act note "text=Before $l: quit, remove the profile Code Cache, relaunch on the saved source"
+    /harness/quit.sh
+    /harness/code-cache.sh remove
+    T3_EXTRA_ARGS=--remote-debugging-port=9222 /harness/start-desktop.sh; sleep 3
+    /harness/wait-app.sh "$l-pre-relaunch" 120; dev_frontend; saved_source ;;
 
   reselect)
     # Finish a trial whose reselect step did not run: <label>; the service must already be up.
