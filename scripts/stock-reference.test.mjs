@@ -135,6 +135,14 @@ describe("release input validation", () => {
     assert.deepEqual(validateReleaseInput(committedInput), []);
   });
 
+  test("accepts a nightly release", () => {
+    const nightly = structuredClone(committedInput);
+    nightly.tag = "v0.1.17-nightly.20261215.6275";
+    nightly.version = nightly.desktop.version = nightly.server.version = nightly.build.environment.APP_VERSION = "0.1.17-nightly.20261215.6275";
+    nightly.desktop.assets["linux-x64"].updateManifest = "nightly-linux.yml";
+    assert.deepEqual(validateReleaseInput(nightly), []);
+  });
+
   test("names each invalid field", () => {
     const broken = structuredClone(committedInput);
     broken.commit = "64fe9a6";

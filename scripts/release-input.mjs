@@ -11,7 +11,6 @@ import { createReadStream, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 export const SCHEMA_VERSION = 1;
-export const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
 
 // Capabilities a release needs before Kiroshi can build from it. Each probe reads a file at
 // the release commit; a probe with `contains` also needs that text in the file. A release
@@ -43,6 +42,8 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const SHA512_BASE64 = /^[A-Za-z0-9+/]{86}==$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
+// A stable or prerelease version, such as 0.1.16 or 0.1.17-nightly.20261215.6275.
+const RELEASE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/;
 const VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 // An error the caller can fix by changing the release input or the command line.
@@ -66,10 +67,10 @@ export function validateReleaseInput(input) {
 
   need(input.schema === SCHEMA_VERSION, `schema must be ${SCHEMA_VERSION}`);
   need(typeof input.upstream === "string" && input.upstream.length > 0, "upstream must name the upstream Git repository");
-  need(typeof input.tag === "string" && /^v\d+\.\d+\.\d+$/.test(input.tag), "tag must be a stable release tag such as v0.1.16");
+  need(typeof input.tag === "string" && /^v/.test(input.tag) && RELEASE_VERSION.test(input.tag.slice(1)), "tag must be a release tag such as v0.1.16");
   need(typeof input.commit === "string" && HEX40.test(input.commit), "commit must be a full 40-character commit hash");
   need(typeof input.tree === "string" && HEX40.test(input.tree), "tree must be the commit's full 40-character tree hash");
-  need(typeof input.version === "string" && VERSION.test(input.version), "version must be the release version, such as 0.1.16");
+  need(typeof input.version === "string" && RELEASE_VERSION.test(input.version), "version must be the release version, such as 0.1.16");
   if (typeof input.tag === "string" && typeof input.version === "string") {
     need(input.tag === `v${input.version}`, `tag ${input.tag} must be v followed by version ${input.version}`);
   }
