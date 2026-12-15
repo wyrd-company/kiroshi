@@ -1,5 +1,5 @@
 // A small DOM stand-in for Node tests: elements with children, attributes, text, focus and
-// click listeners that honour an AbortSignal. Tests cast it to HTMLElement.
+// click listeners that honor an AbortSignal. Tests cast it to HTMLElement.
 export class FakeDocument {
   activeElement: FakeElement | null = null;
 
