@@ -3,24 +3,29 @@
 // citations and the upstream source facts listed in scripts/upstream-claims.json.
 //
 //   node scripts/check-docs.mjs [--repo <t3code git dir>] [--ref <upstream tag>]
+//                               [--root <dir>] [--claims <file>]
 //
 // --repo reads pingdotgg/t3code from a local clone or bare repository instead of GitHub.
+// Tags, absences and citations are then all checked against that repository.
 // --ref checks every upstream claim against another tag, ignoring line ranges, to show
 // which cited facts moved or changed in that release.
+// --root and --claims point the check at another document tree and claims file.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const option = (name) => {
   const index = args.indexOf(name);
   return index === -1 ? undefined : args[index + 1];
 };
+const root = resolve(option("--root") ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
+const claimsFile = resolve(option("--claims") ?? join(root, "scripts", "upstream-claims.json"));
 const upstreamRepo = option("--repo");
 const refOverride = option("--ref");
 const UPSTREAM = "pingdotgg/t3code";
+const UPSTREAM_SOURCE = upstreamRepo ? `local repository ${upstreamRepo}` : `https://github.com/${UPSTREAM}.git`;
 
 let checks = 0;
 const failures = [];
@@ -44,6 +49,61 @@ function walk(directory) {
 const documents = [join(root, "README.md"), ...walk(join(root, "docs")).filter((p) => p.endsWith(".yml"))];
 const slugs = new Set(documents.filter((p) => p.endsWith(".yml")).map((p) => p.split("/").pop().slice(0, -4)));
 
+const claims = JSON.parse(readFileSync(claimsFile, "utf8"));
+const expectedCommits = new Map(claims.tags.map((tag) => [tag.name, tag.commit]));
+
+const git = (...gitArgs) =>
+  execFileSync("git", gitArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+
+// Resolves an upstream ref to a commit in the source the checks read, or null when that
+// source cannot resolve it. A path is reported absent only after its commit resolves.
+const commitCache = new Map();
+function resolveUpstreamCommit(ref) {
+  if (!commitCache.has(ref)) {
+    let commit = null;
+    if (upstreamRepo) {
+      try {
+        commit = git("--git-dir", upstreamRepo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`).trim() || null;
+      } catch {
+        commit = null;
+      }
+    } else if (/^[0-9a-f]{40}$/.test(ref)) {
+      commit = ref;
+    } else {
+      const lines = git("ls-remote", `https://github.com/${UPSTREAM}.git`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`, `refs/heads/${ref}`)
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.split(/\s+/));
+      commit = (lines.find(([, name]) => name.endsWith("^{}")) ?? lines[0])?.[0] ?? null;
+    }
+    commitCache.set(ref, commit);
+  }
+  return commitCache.get(ref);
+}
+
+function verifiedUpstreamCommit(ref) {
+  const commit = resolveUpstreamCommit(ref);
+  if (commit === null) return { error: `${ref} is unreadable in ${UPSTREAM_SOURCE}` };
+  const expected = expectedCommits.get(ref);
+  if (expected && commit !== expected) return { error: `${ref} resolves to ${commit} in ${UPSTREAM_SOURCE}, expected ${expected}` };
+  return { commit };
+}
+
+async function fetchRaw(repo, ref, path) {
+  const url = `https://raw.githubusercontent.com/${repo}/${ref}/${path}`;
+  // GitHub rate-limits bursts of raw requests; wait as asked, then give up after six tries.
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(url);
+    if (response.status === 404) return { status: "absent" };
+    if (response.ok) return { status: "found", text: await response.text() };
+    const retryable = response.status === 429 || response.status >= 500;
+    if (!retryable || attempt === 6) return { status: "error", message: `${response.status} fetching ${repo}@${ref}:${path}` };
+    const seconds = Number(response.headers.get("retry-after")) || 2 ** attempt;
+    await new Promise((done) => setTimeout(done, seconds * 1000));
+  }
+}
+
+// Returns { status: "found", text }, { status: "absent" } or { status: "error", message }.
 const sourceCache = new Map();
 async function readSource(repo, ref, path) {
   const key = `${repo}@${ref}:${path}`;
@@ -51,27 +111,15 @@ async function readSource(repo, ref, path) {
     sourceCache.set(
       key,
       (async () => {
-        if (repo === UPSTREAM && upstreamRepo) {
-          try {
-            return execFileSync("git", ["--git-dir", upstreamRepo, "show", `${ref}:${path}`], {
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "ignore"],
-              maxBuffer: 64 * 1024 * 1024,
-            });
-          } catch {
-            return null;
-          }
-        }
-        const url = `https://raw.githubusercontent.com/${repo}/${ref}/${path}`;
-        // GitHub rate-limits bursts of raw requests; wait as asked, then give up after six tries.
-        for (let attempt = 1; ; attempt += 1) {
-          const response = await fetch(url);
-          if (response.status === 404) return null;
-          if (response.ok) return response.text();
-          const retryable = response.status === 429 || response.status >= 500;
-          if (!retryable || attempt === 6) throw new Error(`${response.status} fetching ${repo}@${ref}:${path}`);
-          const seconds = Number(response.headers.get("retry-after")) || 2 ** attempt;
-          await new Promise((done) => setTimeout(done, seconds * 1000));
+        if (repo !== UPSTREAM) return fetchRaw(repo, ref, path);
+        const { commit, error } = verifiedUpstreamCommit(ref);
+        if (error) return { status: "error", message: error };
+        if (!upstreamRepo) return fetchRaw(repo, commit, path);
+        try {
+          if (git("--git-dir", upstreamRepo, "ls-tree", "--name-only", commit, "--", path).trim() === "") return { status: "absent" };
+          return { status: "found", text: git("--git-dir", upstreamRepo, "show", `${commit}:${path}`) };
+        } catch {
+          return { status: "error", message: `cannot read ${path} at ${commit} in ${UPSTREAM_SOURCE}` };
         }
       })(),
     );
@@ -93,11 +141,11 @@ for (const document of documents) {
       if (!match) continue;
       const [, repo, ref, path, start, end] = match;
       const source = await readSource(repo, ref, path);
-      if (source === null) {
-        fail(`${name}: ${target} does not exist`);
+      if (source.status !== "found") {
+        fail(`${name}: ${target} ${source.status === "absent" ? "does not exist" : `is unreadable: ${source.message}`}`);
         continue;
       }
-      const lines = source.split("\n").length;
+      const lines = source.text.split("\n").length;
       const last = Number(end ?? start ?? 0);
       if (last > lines) fail(`${name}: ${target} cites line ${last} of ${lines}`);
       else pass(`${name}: ${target}`);
@@ -115,21 +163,17 @@ for (const document of documents) {
   }
 }
 
-const claims = JSON.parse(readFileSync(join(root, "scripts", "upstream-claims.json"), "utf8"));
-
 for (const tag of claims.tags) {
-  const output = execFileSync("git", ["ls-remote", "--tags", `https://github.com/${UPSTREAM}.git`, `refs/tags/${tag.name}`], {
-    encoding: "utf8",
-  });
-  const commit = output.split(/\s/)[0];
-  if (commit === tag.commit) pass(`tag ${tag.name} resolves to ${tag.commit}`);
-  else fail(`tag ${tag.name} resolves to ${commit || "nothing"}, expected ${tag.commit}`);
+  const { commit, error } = verifiedUpstreamCommit(tag.name);
+  if (error) fail(`tag ${error}`);
+  else pass(`tag ${tag.name} resolves to ${commit} in ${UPSTREAM_SOURCE}`);
 }
 
 for (const absence of claims.absent) {
   const source = await readSource(UPSTREAM, absence.ref, absence.path);
-  if (source === null) pass(`${absence.path} is absent at ${absence.ref}`);
-  else fail(`${absence.path} exists at ${absence.ref}`);
+  if (source.status === "absent") pass(`${absence.path} is absent at ${absence.ref}`);
+  else if (source.status === "found") fail(`${absence.path} exists at ${absence.ref}`);
+  else fail(`cannot check ${absence.path} at ${absence.ref}: ${source.message}`);
 }
 
 for (const claim of claims.citations) {
@@ -142,13 +186,13 @@ for (const claim of claims.citations) {
   const [, repo, linkRef, path, start, end] = match;
   const ref = repo === UPSTREAM && refOverride ? refOverride : linkRef;
   const source = await readSource(repo, ref, path);
-  if (source === null) {
-    fail(`${path} does not exist at ${ref}`);
+  if (source.status !== "found") {
+    fail(source.status === "absent" ? `${path} does not exist at ${ref}` : `cannot read ${path} at ${ref}: ${source.message}`);
     continue;
   }
-  const lines = source.split("\n");
+  const lines = source.text.split("\n");
   const ranged = start && ref === linkRef;
-  const excerpt = ranged ? lines.slice(Number(start) - 1, Number(end ?? start)).join("\n") : source;
+  const excerpt = ranged ? lines.slice(Number(start) - 1, Number(end ?? start)).join("\n") : source.text;
   const where = ranged ? `${path}#L${start}${end ? `-L${end}` : ""}@${ref}` : `${path}@${ref}`;
   for (const expected of claim.contains) {
     if (excerpt.includes(expected)) pass(`${where} contains ${JSON.stringify(expected)}`);

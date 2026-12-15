@@ -20,4 +20,4 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 
 ## Checks
 
-Run `node scripts/check-docs.mjs` to check the documents' links, relationships and the upstream source facts listed in `scripts/upstream-claims.json`. Add `--ref <tag>` to see which cited facts differ in another upstream release, or `--repo <git dir>` to read upstream from a local clone.
+Run `node scripts/check-docs.mjs` to check the documents' links, relationships and the upstream source facts listed in `scripts/upstream-claims.json`. Add `--ref <tag>` to see which cited facts differ in another upstream release, or `--repo <git dir>` to read tags, absences and citations from a local clone. Run `node --test scripts/` to test the check against a synthetic upstream.
