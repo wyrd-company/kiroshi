@@ -3,14 +3,17 @@
 //   - the package declares no runtime, peer, optional or bundled dependencies;
 //   - every module in src/ imports only modules in src/, by relative path;
 //   - no src/ name or string literal is named for a credential;
-//   - every fixture plugin has no runtime import once its types are stripped, and imports
-//     types only from the contract entry, so it depends on no upstream module or credential.
+//   - every fixture plugin has no runtime import once its types are stripped, and refers only to
+//     the contract entry, so it depends on no upstream module or credential.
+// Imports are found by syntax, including `import("…")` type expressions, wherever they sit on a line.
 //
 //   node tools/check-boundaries.ts [--root <package dir>]
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { moduleReferences, namesAndText } from "./imports.ts";
 
 const args = process.argv.slice(2);
 const rootOption = args.indexOf("--root");
@@ -41,23 +44,6 @@ function walk(directory: string): string[] {
 const typescriptFiles = (directory: string): string[] => walk(join(root, directory)).filter((path) => path.endsWith(".ts"));
 const name = (path: string): string => relative(root, path).split(sep).join("/");
 
-/** Static and type import and re-export specifiers, plus dynamic imports and require calls. */
-function specifiers(source: string): { readonly specifier: string; readonly typeOnly: boolean }[] {
-  const found: { specifier: string; typeOnly: boolean }[] = [];
-  const statement = /^\s*(import|export)\s+(type\s+)?(?:[^'";]*?\s+from\s+)?["']([^"']+)["']/gm;
-  for (const match of source.matchAll(statement)) {
-    found.push({ specifier: match[3] ?? "", typeOnly: match[2] !== undefined });
-  }
-  for (const match of source.matchAll(/\b(?:import|require)\s*\(\s*["']([^"']+)["']/g)) {
-    found.push({ specifier: match[1] ?? "", typeOnly: false });
-  }
-  return found;
-}
-
-function withoutComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
-}
-
 function upstreamHint(specifier: string): string {
   return specifier.startsWith("@t3tools/") || specifier.startsWith("~/") || specifier.includes("apps/web") ? " (a private upstream module)" : "";
 }
@@ -83,15 +69,13 @@ const sourceFiles = typescriptFiles("src");
 if (sourceFiles.length === 0) fail("src/ has no TypeScript modules");
 for (const path of sourceFiles) {
   const source = readFileSync(path, "utf8");
-  for (const { specifier } of specifiers(source)) {
+  for (const { specifier } of moduleReferences(source)) {
     const target = resolve(dirname(path), specifier);
     const inside = specifier.startsWith("./") && target.startsWith(join(root, "src") + sep) && existsSync(target);
     if (inside) pass(`${name(path)} imports ${specifier}`);
     else fail(`${name(path)} imports ${specifier}, outside src/${upstreamHint(specifier)}`);
   }
-  const code = withoutComments(source);
-  const names = new Set([...code.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]));
-  for (const match of code.matchAll(/"([^"\\]*)"|'([^'\\]*)'|`([^`\\]*)`/g)) names.add(match[1] ?? match[2] ?? match[3] ?? "");
+  const names = new Set(namesAndText(source));
   const credentialNames = [...names].filter((candidate) => CREDENTIAL.test(candidate));
   if (credentialNames.length === 0) pass(`${name(path)} names no credential`);
   else fail(`${name(path)} names a credential: ${credentialNames.join(", ")}`);
@@ -110,13 +94,18 @@ for (const path of fixtureFiles) {
     fail(`${name(path)} is not erasable TypeScript: ${(error as Error).message}`);
     continue;
   }
-  const runtime = specifiers(javascript);
+  const runtime = moduleReferences(javascript);
   if (runtime.length === 0) pass(`${name(path)} has no runtime import`);
   for (const { specifier } of runtime) fail(`${name(path)} imports ${specifier} at runtime${upstreamHint(specifier)}`);
-  for (const { specifier, typeOnly } of specifiers(source)) {
-    if (!typeOnly) continue;
-    if (specifier === CONTRACT_ENTRY) pass(`${name(path)} imports types from the contract`);
-    else fail(`${name(path)} imports types from ${specifier}, not ${CONTRACT_ENTRY}${upstreamHint(specifier)}`);
+  const runtimeSpecifiers = new Set(runtime.map((reference) => reference.specifier));
+  for (const { specifier, kind } of moduleReferences(source)) {
+    if (specifier === CONTRACT_ENTRY) {
+      if (kind === "type-import" || kind === "import-call") pass(`${name(path)} imports types from the contract`);
+      continue;
+    }
+    // A runtime import is reported above; a type reference vanishes when types are stripped.
+    if (runtimeSpecifiers.has(specifier)) continue;
+    fail(`${name(path)} imports types from ${specifier}, not ${CONTRACT_ENTRY}${upstreamHint(specifier)}`);
   }
 }
 

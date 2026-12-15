@@ -12,7 +12,7 @@ This package defines the [frontend extension contract](../../docs/specifications
 | [`src/routing.ts`](src/routing.ts) | `pageHref` and `parsePageHref` for sidebar page routes. |
 | [`fixtures/`](fixtures/) | Synthetic plugins. `synthetic-plugin.ts` is the pinned synthetic contribution for every extension point, and `spec-example.ts` is the specification's example. |
 | [`test/`](test/) | Tests, including the fake DOM they mount into and compile-time checks in `types.check.ts`. |
-| [`tools/check-boundaries.ts`](tools/check-boundaries.ts) | The dependency boundary check. |
+| [`tools/check-boundaries.ts`](tools/check-boundaries.ts) | The dependency boundary check. [`tools/imports.ts`](tools/imports.ts) finds imports, re-exports, `import("…")` calls and type expressions and `require` calls by syntax for it. |
 
 ## Use
 

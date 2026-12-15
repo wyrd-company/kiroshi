@@ -86,6 +86,47 @@ describe("boundary check", () => {
     }
   });
 
+  it("finds imports by syntax: import type expressions and imports after another statement on a line", async () => {
+    const root = await tree({
+      ...cleanPackage,
+      "src/contract.ts":
+        'export interface ThreadRef {\n  readonly environmentId: string;\n  readonly threadId: string;\n}\nexport const marker = 1; import { readFileSync } from "node:fs";\nexport type Parsed = import("node:path").ParsedPath;\n',
+      "fixtures/type-expression.ts":
+        'import type { ThreadRef } from "../src/index.ts";\nexport const parse = (thread: ThreadRef, path: import("node:path").ParsedPath): string => thread.threadId + path.base;\n',
+      "fixtures/same-line.ts":
+        'export const first = 1; import type { ThreadId } from "@t3tools/contracts";\nexport const second = (value: ThreadId) => value;\n',
+      "fixtures/typeof-import.ts": 'export type Module = typeof import("@t3tools/client-runtime");\nexport const none = 0;\n',
+    });
+    try {
+      const { status, output } = run(root);
+      assert.equal(status, 1, output);
+      const failures = output.split("\n").filter((line) => line.startsWith("FAIL "));
+      assert.deepEqual(failures, [
+        "FAIL src/contract.ts imports node:fs, outside src/",
+        "FAIL src/contract.ts imports node:path, outside src/",
+        "FAIL fixtures/same-line.ts imports types from @t3tools/contracts, not ../src/index.ts (a private upstream module)",
+        "FAIL fixtures/type-expression.ts imports types from node:path, not ../src/index.ts",
+        "FAIL fixtures/typeof-import.ts imports types from @t3tools/client-runtime, not ../src/index.ts (a private upstream module)",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores import text in comments, strings, templates and regular expressions", async () => {
+    const root = await tree({
+      ...cleanPackage,
+      "src/contract.ts":
+        'export interface ThreadRef {\n  readonly environmentId: string;\n  readonly threadId: string;\n}\n// import { x } from "node:fs";\n/* import("node:path") */\nexport const text = \'import { y } from "node:os"\';\nexport const pattern = /import\\("[^"]*"\\)/;\nexport const template = `import("${"node:net"}")`;\n',
+    });
+    try {
+      const { status, output } = run(root);
+      assert.equal(status, 0, output);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("fails when there is nothing to check", async () => {
     const root = await tree({ "package.json": "{}" });
     try {
