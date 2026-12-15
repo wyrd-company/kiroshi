@@ -2,7 +2,7 @@ $schema: https://refinery.systems/ontology/risk
 slug: backend-stalls-service
 title: A backend blocks other users' work
 description: >-
-  A JavaScript loop or a WebAssembly call that never returns can stall the service if it runs on the request thread. A plugin can also exhaust shared memory or keep issuing host requests after a caller cancels.
+  A JavaScript loop or a WebAssembly call that never returns can stall the service if it runs on the request thread. A plugin can also exhaust shared memory or keep calling host operations after a caller cancels.
 categories: [technical, operational]
 likelihood: 3
 impact: 4

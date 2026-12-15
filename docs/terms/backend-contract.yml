@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Backend contract
 description: >-
-  The versioned rules a backend plugin and the Kiroshi service share for declaring operations, invoking them, requesting host services and returning results or errors. JavaScript and WebAssembly implementations expose the same behavior to callers.
+  The versioned rules a backend plugin and the Kiroshi service share for declaring operations, invoking them, calling [host operations](host-operation.yml) and returning results or errors. JavaScript and WebAssembly implementations expose the same behavior to callers.

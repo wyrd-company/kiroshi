@@ -3,42 +3,69 @@ objective: >-
   Can a JavaScript function and a WebAssembly module request asynchronous work from a Node.js host and return the same result under a common [backend contract](../terms/backend-contract.yml)?
 background:
   current-design: >-
-    The [plugin host](../technical-designs/plugin-host.yml) owns asynchronous work. Each backend returns a request and yields control to the service. The service decides whether to resume that invocation with the response.
+    The [plugin host](../technical-designs/plugin-host.yml) owns asynchronous work. Each backend requests a [host operation](../terms/host-operation.yml) and yields control to the service. The service decides whether to resume that invocation with the response.
 environment:
   tools:
     - Node.js 26.14.0
-    - Python wasmtime 51.0.0 for compiling the fixture
+    - Rust 1.100.1 with the wasm32-unknown-unknown target
+    - Python wasmtime 51.0.0 for inspecting the compiled module
 findings:
   module:
-    verdict: Compiled a core Wasm module with no imports
+    verdict: Rust exports a single result per step and a bounded memory
     notes: |-
-      Compile the following WebAssembly text with Python's `wasmtime.wat2wasm`. The fixture uses one fixed memory page and reuses offset zero for one message at a time. Its first return value selects a host request (1) or a final result (0). It passes the other two values, byte offset and length, through unchanged.
+      Save this fixture as `fixture.rs`. It reuses a 4096-byte message buffer and a 12-byte reply record in a single-threaded instance. The fixture passes its input through as a request for a test-only echo operation. It returns the entire response envelope as its final JSON value. The two step functions differ only in the tag they write.
 
-      ```wat
-      (module
-        (memory (export "memory") 1 1)
-        (func (export "alloc") (param i32) (result i32) i32.const 0)
-        (func (export "invoke") (param i32 i32) (result i32 i32 i32)
-          i32.const 1 local.get 0 local.get 1)
-        (func (export "resume") (param i32 i32) (result i32 i32 i32)
-          i32.const 0 local.get 0 local.get 1))
+      ```rust
+      static mut BUFFER: [u8; 4096] = [0; 4096];
+      static mut REPLY: [u32; 3] = [0; 3];
+
+      #[no_mangle]
+      pub extern "C" fn alloc(size: u32) -> *mut u8 {
+          if size > 4096 { core::arch::wasm32::unreachable() }
+          (&raw mut BUFFER).cast()
+      }
+
+      fn reply(tag: u32, offset: u32, length: u32) -> *const u32 {
+          // Only one call runs at a time. The host copies the reply before reentry.
+          unsafe { REPLY = [tag, offset, length] }
+          (&raw const REPLY).cast()
+      }
+
+      #[no_mangle]
+      pub extern "C" fn invoke(offset: u32, length: u32) -> *const u32 {
+          reply(1, offset, length)
+      }
+
+      #[no_mangle]
+      pub extern "C" fn resume(offset: u32, length: u32) -> *const u32 {
+          reply(0, offset, length)
+      }
+      ```
+
+      Compile with the target installed. The linker flag sets a 2 MiB maximum for this fixture. Inspection with Wasmtime found zero imports, an exported memory with 17 initial pages and 32 maximum pages, and two 32-bit arguments and one 32-bit result for each step. This build exercises the pointer convention with Rust. Other compilers remain untested.
+
+      ```sh
+      rustc --edition=2021 --target wasm32-unknown-unknown --crate-type=cdylib -O -C link-arg=--max-memory=2097152 fixture.rs -o fixture.wasm
       ```
   dispatch:
     verdict: Same result and denial for both adapters
     notes: |-
-      Run the following as a Node.js ES module with the compiled bytes on standard input. Both implementations passed a Unicode message to a mock host and returned the host's reply. When the harness revoked access during the asynchronous operation, it rejected the call before either implementation resumed.
+      Save this harness as `fixture.mjs` and run it with the compiled bytes on standard input. Both implementations passed a Unicode message to a mock host and returned the host's reply. When the harness revoked access during the asynchronous operation, it rejected the call before either implementation resumed.
 
       ```js
       import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
-      const { instance } = await WebAssembly.instantiate(readFileSync(0), {});
+      const { module, instance } = await WebAssembly.instantiate(readFileSync(0), {});
+      assert.deepEqual(WebAssembly.Module.imports(module), []);
       const guest = instance.exports;
       function wasm(step, message) {
         const bytes = Buffer.from(JSON.stringify(message));
-        const offset = guest.alloc(bytes.length);
+        const offset = guest.alloc(bytes.length) >>> 0;
         new Uint8Array(guest.memory.buffer, offset, bytes.length).set(bytes);
-        const [tag, start, length] = guest[step](offset, bytes.length);
-        const reply = new Uint8Array(guest.memory.buffer, start, length);
+        const address = guest[step](offset, bytes.length) >>> 0;
+        const record = new DataView(guest.memory.buffer, address, 12);
+        const [tag, start, length] = [0, 4, 8].map(i => record.getUint32(i, true));
+        const reply = new Uint8Array(guest.memory.buffer, start, length).slice();
         return [tag, JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(reply))];
       }
       function javascript(step, message) {
@@ -51,15 +78,19 @@ findings:
         assert.equal(request.operation, "echo");
         const response = await Promise.resolve().then(() => {
           if (revoke) allowed = false;
-          return { value: request.input };
+          return { result: { value: request.input } };
         });
         if (!allowed) throw new Error("denied");
         return adapter("resume", response);
       }
       for (const adapter of [javascript, wasm]) {
-        assert.deepEqual(await call(adapter, false), [0, { value: "café" }]);
+        assert.deepEqual(await call(adapter, false), [0, { result: { value: "café" } }]);
         await assert.rejects(call(adapter, true), /^Error: denied$/);
       }
+      ```
+
+      ```sh
+      node fixture.mjs < fixture.wasm
       ```
 conclusion: >-
   Node can handle asynchronous calls outside the module and apply one access check before resuming either implementation. This fixture tests the message exchange and the host's decision. It does not exercise package installation, real authorization, worker isolation, resource limits or live API and MCP traffic.
