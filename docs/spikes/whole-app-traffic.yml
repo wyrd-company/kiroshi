@@ -17,7 +17,7 @@ environment:
     - Node.js 26.14.0
     - Docker 29.10.1
     - Xvfb, openbox, xdotool and ImageMagick for input and screenshots
-    - Chrome DevTools Protocol, read-only, for page state and navigation events
+    - Chrome DevTools Protocol for page state, navigation events and element positions, and to scroll sidebar rows into view; every click and key press went through xdotool
   resources:
     - https://github.com/pingdotgg/t3code/tree/v0.1.16
     - https://github.com/pingdotgg/t3code/releases/tag/v0.1.16

@@ -68,7 +68,7 @@ Quits cancel pending approvals, so every trial that quits has its own approval.
 
 - `logs/actions.jsonl` has every user action and every start or end event, each timed immediately before or after the step it names.
 - `logs/state-checks.jsonl` has each four-item check with its page and backend evidence.
-- `logs/cdp-events.jsonl` has the page's navigations, document requests and responses, observed read-only through DevTools.
+- `logs/cdp-events.jsonl` has the page's navigations, document requests and responses, observed through DevTools. DevTools is otherwise used only to read page state and element positions and to scroll a sidebar row into view; every click and key press goes through `xdotool`.
 - `shots/` has the screenshots named in the actions log.
 - `timeline.mjs` computes each interval from a named start event to a named end event in those records, and reports a missing end event instead of estimating one.
 

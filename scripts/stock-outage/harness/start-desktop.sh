@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the installed stock Desktop with updates disabled. Set T3_EXTRA_ARGS=--remote-debugging-port=9222 for read-only DevTools observation.
+# Launch the installed stock Desktop with updates disabled. Set T3_EXTRA_ARGS=--remote-debugging-port=9222 for DevTools observation (page state, events, element positions, scrolling rows into view).
 set -euo pipefail
 . /harness/lib.sh
 export T3CODE_DISABLE_AUTO_UPDATE=1
