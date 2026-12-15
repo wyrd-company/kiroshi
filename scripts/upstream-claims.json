@@ -10,6 +10,15 @@
     { "ref": "v0.1.15", "path": "docs/user/custom-frontends.md" }
   ],
   "citations": [
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L173-L183", "contains": ["response.headers.get(DESKTOP_FRONTEND_HEADER) !== instance", "return new Response(null, { status: 503 });"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopApplicationMenu.ts#L345-L356", "contains": ["label: m(msg(\"Reload\"))", "click: mainContentsClick(\"reload\")", "click: mainContentsClick(\"forceReload\")"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopWindow.ts#L1447-L1454", "contains": ["if (command === \"reload\") webContents.reload();", "webContents.reloadIgnoringCache();"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/lib/bootError.ts#L294", "contains": ["window.location.reload()"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/components/clerk/clerkLoadFailure.ts#L7-L11", "contains": ["export function retryClerkLoad()", "window.location.reload();"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/routes/pair.tsx#L48-L52", "contains": ["onAuthenticated={() => {", "window.location.reload();"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/components/onboarding/FirstRunGate.tsx#L205-L214", "contains": ["window.location.reload();"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L115-L139", "contains": ["Electron.protocol.registerSchemesAsPrivileged([", "corsEnabled: true,"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L148-L194", "contains": ["const serveDesktopAsset = Effect.fn(\"desktop.protocol.serveAsset\")", "fileSystem.readFile(readPath)"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#L30-L32", "contains": ["If there’s a matching release tag, start your branch from that tag.", "a newer frontend can expect features they don’t have yet"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/preload.ts#L364", "contains": ["getUpdateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_GET_STATE_CHANNEL)"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/updates/DesktopUpdates.ts#L325", "contains": ["createInitialDesktopUpdateState(environment.appVersion"]},
