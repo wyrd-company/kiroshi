@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Workspace agent
+description: >-
+  The Kiroshi service role that performs authorized operations inside one [workspace](workspace.yml) for one [controller](controller.yml). It runs for as long as its workspace runs, runs each invocation in a [worker process](worker-process.yml) and acts only on requests the controller has authorized. A [coding agent](coding-agent.yml) is a different thing: an assistant that calls Kiroshi tools from a T3 Code thread.

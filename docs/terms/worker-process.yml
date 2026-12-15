@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Worker process
+description: >-
+  The short-lived process that runs one plugin invocation within its memory, time and message limits, on the [controller](controller.yml) or under a [workspace agent](workspace-agent.yml). It ends when the invocation ends.

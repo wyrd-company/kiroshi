@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Combined mode
+description: >-
+  A standalone installation in which one instance runs the [controller](controller.yml) and a local [workspace agent](workspace-agent.yml) with the same permission checks as a separate workspace agent. The local agent enrolls and connects as any other workspace agent does.

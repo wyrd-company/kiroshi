@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Host operation
 description: >-
-  An action Kiroshi provides to a running backend, such as reading a thread or storing job state. Kiroshi owns the name, schema and access rules. A plugin publishes its own operations separately. A backend calls another plugin through Kiroshi's `plugin.invoke` host operation.
+  An action Kiroshi provides to a running backend, such as reading a thread or storing job state. Kiroshi owns the name, schema and access rules. A plugin publishes its own operations separately. A backend calls another plugin through Kiroshi's `plugin.invoke` host operation. The [controller](controller.yml) authorizes every host operation, wherever the backend runs.
