@@ -4,7 +4,7 @@ description: >-
 end-descendant-type: behavior
 evidence:
   - >-
-    The [whole-app traffic study](../spikes/whole-app-traffic.yml) traced the `v0.1.16` source. A derived build at `t3code://app` takes addresses, credentials, saved environments and T3 Connect settings from the bridge and calls servers directly with the same requests as the bundled frontend. Desktop and a derived build were not run.
+    The [whole-app traffic study](../spikes/whole-app-traffic.yml) traced the `v0.1.16` source. A derived build at `t3code://app` takes addresses, credentials, saved environments and T3 Connect settings from the bridge and calls servers and the T3 Connect relay with the same requests as the bundled frontend. Desktop and a derived build were not run.
   - >-
     The [component extraction study](../spikes/frontend-reuse.yml) measured how individual views depend on the web app's private modules. It does not build or run the whole app.
   - >-
