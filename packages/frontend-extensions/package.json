@@ -9,10 +9,12 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "generate": "node tools/generate-contract.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check:generated": "node tools/generate-contract.ts --check",
     "check:boundaries": "node --disable-warning=ExperimentalWarning tools/check-boundaries.ts",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/**/*.test.ts\"",
-    "check": "pnpm run typecheck && pnpm run check:boundaries && pnpm run test"
+    "check": "pnpm run check:generated && pnpm run typecheck && pnpm run check:boundaries && pnpm run test"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

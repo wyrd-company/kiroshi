@@ -2,6 +2,7 @@
 // registers nothing; every other definition registers normally.
 import {
   CONTRACT_VERSION,
+  CONTRACT_VERSION_PATTERN,
   CONTRIBUTIONS_MAX,
   CONTRIBUTION_ID_MAX_LENGTH,
   CONTRIBUTION_ID_PATTERN,
@@ -84,10 +85,8 @@ export type VersionCheck =
       readonly message: string;
     };
 
-const VERSION_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-
 function parseVersion(version: string): readonly [number, number] | null {
-  const match = VERSION_PATTERN.exec(version);
+  const match = CONTRACT_VERSION_PATTERN.exec(version);
   return match ? [Number(match[1]), Number(match[2])] : null;
 }
 

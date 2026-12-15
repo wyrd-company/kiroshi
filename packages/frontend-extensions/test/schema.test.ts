@@ -1,0 +1,216 @@
+// Checks the JSON Schema that defines the contract's values: that it is a valid JSON Schema
+// 2020-12 document, that the fixtures and every value the package produces conform to it, and
+// that the registry and the schema agree on which declarations are valid.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+import {
+  createRegistry,
+  createScope,
+  checkIntegration,
+  hostThreadField,
+  hostView,
+  VIEW_POINTS,
+} from "../src/index.ts";
+import type { ContributionState, FieldValue, ThreadRef } from "../src/index.ts";
+import companion from "../fixtures/synthetic-companion.ts";
+import specExample from "../fixtures/spec-example.ts";
+import synthetic from "../fixtures/synthetic-plugin.ts";
+import { SCHEMA_FILE } from "../tools/generate-contract.ts";
+import { fakeContainer } from "./support/fake-dom.ts";
+
+const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { $id: string };
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+
+function validator(definition: string) {
+  const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
+  assert.ok(validate, `the schema defines ${definition}`);
+  return (value: unknown): boolean => validate(value) as boolean;
+}
+
+/** A plugin definition without its functions: what the schema's root describes. */
+function declarationOf(definition: unknown): unknown {
+  if (typeof definition !== "object" || definition === null) return definition;
+  const { contributions, ...rest } = definition as Record<string, unknown>;
+  const withoutFunctions = (value: unknown): unknown =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).filter(([, member]) => typeof member !== "function"))
+      : value;
+  return { ...rest, contributions: Array.isArray(contributions) ? contributions.map(withoutFunctions) : contributions };
+}
+
+describe("contract schema", () => {
+  it("is a valid JSON Schema 2020-12 document that compiles in strict mode", () => {
+    assert.equal(ajv.validateSchema(schema), true, ajv.errorsText());
+    ajv.addSchema(schema);
+    assert.ok(ajv.getSchema(schema.$id));
+  });
+
+  it("accepts the declarations of every fixture", () => {
+    const root = validator("PluginDeclaration");
+    for (const fixture of [synthetic, companion, specExample]) {
+      assert.equal(root(declarationOf(fixture)), true, `${fixture.pluginId}: ${ajv.errorsText()}`);
+    }
+  });
+});
+
+describe("registry and schema agreement", () => {
+  const mount = () => {};
+  const observe = () => {};
+  const widget = { point: "sidebar-widget", id: "widget", title: "Widget", mount };
+  const field = { point: "thread-field", id: "field", title: "Field", valueType: "text", capabilities: ["display"], observe };
+  const choice = { ...field, valueType: "choice", choices: [{ value: "a", label: "A" }] };
+  const plugin = (contributions: unknown[], extra: Record<string, unknown> = {}) => ({ pluginId: "agree.probe", contractVersion: "1.0", contributions, ...extra });
+  const cases: readonly (readonly [string, unknown])[] = [
+    ["a widget", plugin([widget])],
+    ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point })))],
+    ["every field value type", plugin(["text", "number", "boolean"].map((valueType, index) => ({ ...field, id: `f-${index}`, valueType })).concat([{ ...choice, id: "c" }]))],
+    ["no contributions", plugin([])],
+    ["order at the limits", plugin([{ ...widget, id: "low", order: -1000 }, { ...widget, id: "high", order: 1000 }])],
+    ["a 60 character title", plugin([{ ...widget, title: "x".repeat(60) }])],
+    ["a 64 character plugin ID", plugin([], { pluginId: "a".repeat(64) })],
+    ["64 contributions", plugin(Array.from({ length: 64 }, (_, index) => ({ ...widget, id: `w-${index}` })))],
+    ["50 choices", plugin([{ ...choice, choices: Array.from({ length: 50 }, (_, index) => ({ value: `v${index}`, label: `V${index}` })) }])],
+    ["65 contributions", plugin(Array.from({ length: 65 }, (_, index) => ({ ...widget, id: `w-${index}` })))],
+    ["a 65 character plugin ID", plugin([], { pluginId: "a".repeat(65) })],
+    ["an uppercase plugin ID", plugin([], { pluginId: "Acme" })],
+    ["a plugin ID with two dots", plugin([], { pluginId: "a..b" })],
+    ["a malformed version", plugin([], { contractVersion: "1" })],
+    ["a version with a leading zero", plugin([], { contractVersion: "01.0" })],
+    ["a numeric version", plugin([], { contractVersion: 1 })],
+    ["missing contributions", { pluginId: "agree.probe", contractVersion: "1.0" }],
+    ["an unknown point", plugin([{ ...widget, point: "toolbar" }])],
+    ["an uppercase contribution ID", plugin([{ ...widget, id: "Widget" }])],
+    ["a 49 character contribution ID", plugin([{ ...widget, id: `a${"b".repeat(48)}` }])],
+    ["a blank title", plugin([{ ...widget, title: "   " }])],
+    ["an empty title", plugin([{ ...widget, title: "" }])],
+    ["a 61 character title", plugin([{ ...widget, title: "x".repeat(61) }])],
+    ["a title with a control character", plugin([{ ...widget, title: "a\tb" }])],
+    ["a fractional order", plugin([{ ...widget, order: 1.5 }])],
+    ["an order past the limit", plugin([{ ...widget, order: 1001 }])],
+    ["a string order", plugin([{ ...widget, order: "1" }])],
+    ["an unknown value type", plugin([{ ...field, valueType: "date" }])],
+    ["no capabilities", plugin([{ ...field, capabilities: [] }])],
+    ["a repeated capability", plugin([{ ...field, capabilities: ["display", "display"] }])],
+    ["an unknown capability", plugin([{ ...field, capabilities: ["sort"] }])],
+    ["a choice field without choices", plugin([{ ...field, valueType: "choice" }])],
+    ["a choice field with no choices", plugin([{ ...choice, choices: [] }])],
+    ["51 choices", plugin([{ ...choice, choices: Array.from({ length: 51 }, (_, index) => ({ value: `v${index}`, label: `V${index}` })) }])],
+    ["an empty choice value", plugin([{ ...choice, choices: [{ value: "", label: "Empty" }] }])],
+    ["a blank choice label", plugin([{ ...choice, choices: [{ value: "a", label: " " }] }])],
+    ["choices on a text field", plugin([{ ...field, choices: [{ value: "a", label: "A" }] }])],
+  ];
+
+  for (const [label, definition] of cases) {
+    it(`agrees on ${label}`, () => {
+      const registry = createRegistry([{ source: label, definition }]);
+      const accepted = registry.plugins.length === 1;
+      const valid = validator("PluginDeclaration")(declarationOf(definition));
+      assert.equal(valid, accepted, `schema ${valid ? "accepts" : "rejects"} but registry ${accepted ? "accepts" : "rejects"}: ${JSON.stringify(registry.diagnostics)}`);
+    });
+  }
+
+  it("leaves to the registry only the rules the specification lists beside the schema", () => {
+    const root = validator("PluginDeclaration");
+    const registryOnly: readonly (readonly [string, unknown])[] = [
+      ["a repeated contribution ID", plugin([widget, { ...widget, point: "sidebar-page" }])],
+      ["a repeated choice value", plugin([{ ...choice, choices: [{ value: "a", label: "A" }, { value: "a", label: "Again" }] }])],
+      ["an incompatible version", plugin([], { contractVersion: "2.0" })],
+      ["a missing mount", plugin([{ point: "sidebar-widget", id: "widget", title: "Widget" }])],
+    ];
+    for (const [label, definition] of registryOnly) {
+      assert.equal(root(declarationOf(definition)), true, label);
+      assert.equal(createRegistry([{ source: label, definition }]).plugins.length, 0, label);
+    }
+  });
+});
+
+describe("values the package produces", () => {
+  const threadA: ThreadRef = { environmentId: "env-a", threadId: "thread-1" };
+
+  it("scopes conform to their definitions", () => {
+    const inputs = {
+      "sidebar-widget": { activeThread: { ...threadA, extra: "dropped" }, activeProject: null },
+      "sidebar-page": { location: { path: "/a/b/", search: JSON.parse('{"__proto__":"x","q":"1"}') } },
+      "thread-details-widget": { thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: false },
+      "right-panel-tab": { thread: threadA, project: null, isServerThread: true, visible: false },
+    } as const;
+    const definitions = {
+      "sidebar-widget": "SidebarWidgetScope",
+      "sidebar-page": "SidebarPageScope",
+      "thread-details-widget": "ThreadDetailsWidgetScope",
+      "right-panel-tab": "RightPanelTabScope",
+    } as const;
+    for (const point of VIEW_POINTS) {
+      assert.equal(validator(definitions[point])(createScope(point, inputs[point])), true, `${point}: ${ajv.errorsText()}`);
+    }
+  });
+
+  it("diagnostics conform to their definition", () => {
+    const registry = createRegistry([
+      { source: "a", definition: { pluginId: "dup", contractVersion: "1.0", contributions: [] } },
+      { source: "b", definition: { pluginId: "dup", contractVersion: "1.0", contributions: [] } },
+      { source: "c", definition: { pluginId: "c", contractVersion: 1n, contributions: [] } },
+      { source: "d", definition: { pluginId: "d", contractVersion: "1.0", contributions: [{ point: "toolbar", id: "x" }, { point: "sidebar-widget", id: "Y", title: "" }] } },
+      { source: "e", definition: null },
+    ]);
+    assert.ok(registry.diagnostics.length >= 6);
+    const diagnostic = validator("Diagnostic");
+    for (const entry of registry.diagnostics) assert.equal(diagnostic(entry), true, `${JSON.stringify(entry)}: ${ajv.errorsText()}`);
+  });
+
+  it("states conform to their definition", async () => {
+    const states: ContributionState[] = [];
+    const registry = createRegistry([
+      {
+        source: "states",
+        definition: {
+          pluginId: "states.probe",
+          contractVersion: "1.0",
+          contributions: [
+            { point: "sidebar-widget", id: "reporting", title: "Reporting", mount: ({ host }: { host: { reportError(message: string): void } }) => host.reportError("x".repeat(400)) },
+            { point: "sidebar-widget", id: "throwing", title: "Throwing", mount() { throw new Error("synthetic"); } },
+          ],
+        },
+      },
+    ]);
+    for (const entry of registry.contributions("sidebar-widget")) {
+      const view = hostView(entry, { element: fakeContainer().element, scope: { activeThread: null, activeProject: null }, host: { reportError() {}, openThread() {}, openPage() {} }, onStateChange: (state) => states.push(state), onError: () => {} });
+      view.retry();
+      view.suspend("grant-revoked");
+      view.dispose();
+    }
+    assert.ok(states.some((state) => state.status === "failed" && state.code === "reported" && state.message?.length === 200));
+    const valid = validator("ContributionState");
+    for (const state of states) assert.equal(valid(state), true, `${JSON.stringify(state)}: ${ajv.errorsText()}`);
+  });
+
+  it("field entries conform to their definition", () => {
+    const status = createRegistry([{ source: "synthetic", definition: synthetic }]).find("thread-field", "kiroshi.synthetic", "status");
+    assert.ok(status);
+    const rows: ThreadRef[] = [threadA, { environmentId: "env-b", threadId: "thread-1" }];
+    const hosted = hostThreadField(status, { threads: rows });
+    const entry = validator("FieldEntry");
+    for (const row of rows) {
+      const value: FieldValue | undefined = hosted.value(row);
+      assert.equal(entry({ thread: row, value }), true, ajv.errorsText());
+    }
+  });
+
+  it("integration declarations agree with checkIntegration on their form", () => {
+    const declaration = validator("IntegrationDeclaration");
+    for (const [input, wellFormed] of [
+      [{ point: "right-panel-tab", contractVersion: "1.0" }, true],
+      [{ point: "thread-field", contractVersion: "1.0" }, true],
+      [{ point: "composer", contractVersion: "1.0" }, false],
+      [{ point: "sidebar-page", contractVersion: "1" }, false],
+      [{ point: "sidebar-page" }, false],
+    ] as const) {
+      assert.equal(declaration(input), wellFormed, JSON.stringify(input));
+      assert.equal(checkIntegration(input).ok, wellFormed, JSON.stringify(input));
+    }
+  });
+});

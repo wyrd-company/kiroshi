@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wyrd-company:kiroshi:frontend-extensions:schema:v1",
+  "title": "Kiroshi frontend extension contract 1.0",
+  "description": "Every value that crosses the Kiroshi frontend extension contract. The root validates a plugin declaration: a plugin definition without its functions. frontend-extensions.yml specifies the functions and the rules that this schema cannot express, such as unique contribution IDs.",
+  "$ref": "#/$defs/PluginDeclaration",
+  "$defs": {
+    "ContractVersion": {
+      "description": "`MAJOR.MINOR`.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "ExtensionPointId": {
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field"]
+    },
+    "ViewPointId": {
+      "description": "Extension points whose contributions mount a view into a host element.",
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"]
+    },
+    "PluginId": {
+      "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+    },
+    "ContributionId": {
+      "description": "A lowercase letter, then lowercase letters and digits in runs joined by single `-`, at most 48 characters.",
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "Title": {
+      "description": "A visible label and accessible name: 1 to 60 characters, not blank, without control characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
+    "Order": {
+      "description": "Contribution order. Defaults to 0.",
+      "type": "integer",
+      "minimum": -1000,
+      "maximum": 1000
+    },
+    "Identifier": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ThreadRef": {
+      "description": "A thread is identified by its environment and its ID together.",
+      "type": "object",
+      "properties": {
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "threadId": { "$ref": "#/$defs/Identifier" }
+      },
+      "required": ["environmentId", "threadId"],
+      "additionalProperties": false
+    },
+    "ProjectRef": {
+      "type": "object",
+      "properties": {
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" }
+      },
+      "required": ["environmentId", "projectId"],
+      "additionalProperties": false
+    },
+    "PageLocation": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Decoded path segments after the page's route, joined by `/`, with no leading or trailing `/`.",
+          "type": "string"
+        },
+        "search": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      },
+      "required": ["path", "search"],
+      "additionalProperties": false
+    },
+    "SidebarWidgetScope": {
+      "type": "object",
+      "properties": {
+        "activeThread": { "oneOf": [{ "$ref": "#/$defs/ThreadRef" }, { "type": "null" }] },
+        "activeProject": { "oneOf": [{ "$ref": "#/$defs/ProjectRef" }, { "type": "null" }] }
+      },
+      "required": ["activeThread", "activeProject"],
+      "additionalProperties": false
+    },
+    "SidebarPageScope": {
+      "type": "object",
+      "properties": {
+        "location": { "$ref": "#/$defs/PageLocation" }
+      },
+      "required": ["location"],
+      "additionalProperties": false
+    },
+    "ThreadScope": {
+      "type": "object",
+      "properties": {
+        "thread": { "$ref": "#/$defs/ThreadRef" },
+        "project": { "oneOf": [{ "$ref": "#/$defs/ProjectRef" }, { "type": "null" }] },
+        "isServerThread": {
+          "description": "False for a draft that has no server thread yet.",
+          "type": "boolean"
+        }
+      },
+      "required": ["thread", "project", "isServerThread"],
+      "additionalProperties": false
+    },
+    "ThreadDetailsWidgetScope": { "$ref": "#/$defs/ThreadScope" },
+    "RightPanelTabScope": {
+      "type": "object",
+      "properties": {
+        "thread": { "$ref": "#/$defs/ThreadRef" },
+        "project": { "oneOf": [{ "$ref": "#/$defs/ProjectRef" }, { "type": "null" }] },
+        "isServerThread": {
+          "description": "False for a draft that has no server thread yet.",
+          "type": "boolean"
+        },
+        "visible": {
+          "description": "False while the panel is collapsed or another tab is selected.",
+          "type": "boolean"
+        }
+      },
+      "required": ["thread", "project", "isServerThread", "visible"],
+      "additionalProperties": false
+    },
+    "FieldValueType": { "enum": ["text", "number", "boolean", "choice"] },
+    "FieldCapability": { "enum": ["display", "group", "filter"] },
+    "FieldCapabilities": {
+      "description": "One or more distinct capabilities.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/FieldCapability" },
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true
+    },
+    "FieldText": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "FieldChoice": {
+      "type": "object",
+      "properties": {
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "label": { "$ref": "#/$defs/Title" }
+      },
+      "required": ["value", "label"],
+      "additionalProperties": false
+    },
+    "FieldValue": {
+      "description": "`null` means the thread has no value.",
+      "oneOf": [{ "$ref": "#/$defs/FieldText" }, { "type": "number" }, { "type": "boolean" }, { "type": "null" }]
+    },
+    "FieldEntry": {
+      "type": "object",
+      "properties": {
+        "thread": { "$ref": "#/$defs/ThreadRef" },
+        "value": { "$ref": "#/$defs/FieldValue" }
+      },
+      "required": ["thread", "value"],
+      "additionalProperties": false
+    },
+    "FieldFilter": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "op": { "enum": ["has-value", "no-value"] } },
+          "required": ["op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "op": { "enum": ["equals", "contains"] }, "value": { "type": "string" } },
+          "required": ["op", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "op": { "enum": ["eq", "lt", "lte", "gt", "gte"] }, "value": { "type": "number" } },
+          "required": ["op", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "op": { "const": "is" }, "value": { "type": "boolean" } },
+          "required": ["op", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "op": { "const": "in" }, "values": { "type": "array", "items": { "type": "string" } } },
+          "required": ["op", "values"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ViewContributionDeclaration": {
+      "description": "A view contribution without its `mount` function.",
+      "type": "object",
+      "properties": {
+        "point": { "$ref": "#/$defs/ViewPointId" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" }
+      },
+      "required": ["point", "id", "title"],
+      "additionalProperties": false
+    },
+    "TextFieldDeclaration": {
+      "description": "A text thread field without its `observe` function.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "thread-field" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "valueType": { "const": "text" },
+        "capabilities": { "$ref": "#/$defs/FieldCapabilities" }
+      },
+      "required": ["point", "id", "title", "valueType", "capabilities"],
+      "additionalProperties": false
+    },
+    "NumberFieldDeclaration": {
+      "description": "A number thread field without its `observe` function.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "thread-field" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "valueType": { "const": "number" },
+        "capabilities": { "$ref": "#/$defs/FieldCapabilities" }
+      },
+      "required": ["point", "id", "title", "valueType", "capabilities"],
+      "additionalProperties": false
+    },
+    "BooleanFieldDeclaration": {
+      "description": "A boolean thread field without its `observe` function.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "thread-field" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "valueType": { "const": "boolean" },
+        "capabilities": { "$ref": "#/$defs/FieldCapabilities" }
+      },
+      "required": ["point", "id", "title", "valueType", "capabilities"],
+      "additionalProperties": false
+    },
+    "ChoiceFieldDeclaration": {
+      "description": "A choice thread field without its `observe` function.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "thread-field" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "valueType": { "const": "choice" },
+        "capabilities": { "$ref": "#/$defs/FieldCapabilities" },
+        "choices": {
+          "description": "One to 50 choices with distinct values, in group order.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/FieldChoice" },
+          "minItems": 1,
+          "maxItems": 50
+        }
+      },
+      "required": ["point", "id", "title", "valueType", "capabilities", "choices"],
+      "additionalProperties": false
+    },
+    "ContributionDeclaration": {
+      "oneOf": [
+        { "$ref": "#/$defs/ViewContributionDeclaration" },
+        { "$ref": "#/$defs/TextFieldDeclaration" },
+        { "$ref": "#/$defs/NumberFieldDeclaration" },
+        { "$ref": "#/$defs/BooleanFieldDeclaration" },
+        { "$ref": "#/$defs/ChoiceFieldDeclaration" }
+      ]
+    },
+    "PluginDeclaration": {
+      "description": "A plugin definition without its functions.",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "description": "The plugin ID from the package's `kiroshi` manifest.",
+          "$ref": "#/$defs/PluginId"
+        },
+        "contractVersion": { "$ref": "#/$defs/ContractVersion" },
+        "contributions": {
+          "description": "At most 64 contributions, with IDs unique within the plugin.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContributionDeclaration" },
+          "maxItems": 64
+        }
+      },
+      "required": ["pluginId", "contractVersion", "contributions"],
+      "additionalProperties": false
+    },
+    "DiagnosticCode": {
+      "enum": [
+        "invalid-definition",
+        "invalid-plugin-id",
+        "invalid-contract-version",
+        "incompatible-contract-version",
+        "duplicate-plugin",
+        "unknown-extension-point",
+        "invalid-contribution-id",
+        "duplicate-contribution",
+        "invalid-contribution"
+      ]
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/DiagnosticCode" },
+        "source": {
+          "description": "The label the loader gave the bundle, such as its package name and version.",
+          "type": "string"
+        },
+        "message": { "type": "string" },
+        "pluginId": { "type": "string" },
+        "contributionId": { "type": "string" },
+        "point": { "type": "string" }
+      },
+      "required": ["code", "source", "message"],
+      "additionalProperties": false
+    },
+    "FailureCode": {
+      "enum": ["mount-failed", "mount-timeout", "update-failed", "reported", "invalid-field-value"]
+    },
+    "UnavailableReason": {
+      "enum": ["not-installed", "plugin-disabled", "signed-out", "grant-revoked", "server-unreachable"]
+    },
+    "ReportedMessage": {
+      "description": "A message a plugin reports, without surrounding whitespace and shortened to 200 characters.",
+      "type": "string",
+      "maxLength": 200
+    },
+    "ContributionState": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "status": { "enum": ["mounting", "mounted", "disposed"] } },
+          "required": ["status"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": { "const": "failed" },
+            "code": { "$ref": "#/$defs/FailureCode" },
+            "message": { "$ref": "#/$defs/ReportedMessage" }
+          },
+          "required": ["status", "code"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": { "const": "unavailable" },
+            "reason": { "$ref": "#/$defs/UnavailableReason" }
+          },
+          "required": ["status", "reason"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "IntegrationDeclaration": {
+      "description": "What each integration edit declares to the release routine.",
+      "type": "object",
+      "properties": {
+        "point": { "$ref": "#/$defs/ExtensionPointId" },
+        "contractVersion": { "$ref": "#/$defs/ContractVersion" }
+      },
+      "required": ["point", "contractVersion"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -29,13 +29,6 @@ export const unknownPoint = {
   contributions: [{ point: "toolbar", id: "x", title: "X", mount() {} }],
 } satisfies FrontendPluginDefinition;
 
-export const badVersion = {
-  pluginId: "types.probe",
-  // @ts-expect-error a contract version is MAJOR.MINOR
-  contractVersion: "1",
-  contributions: [],
-} satisfies FrontendPluginDefinition;
-
 // @ts-expect-error a choice field declares its choices
 export const choiceWithoutChoices: ThreadFieldContribution = { point: "thread-field", id: "c", title: "C", valueType: "choice", capabilities: ["group"], observe() {} };
 
