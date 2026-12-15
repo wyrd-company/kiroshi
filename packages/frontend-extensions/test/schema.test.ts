@@ -19,7 +19,7 @@ import type { ContributionState, FieldValue, ThreadRef } from "../src/index.ts";
 import companion from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic from "../fixtures/synthetic-plugin.ts";
-import { SCHEMA_FILE } from "../tools/generate-contract.ts";
+import { GENERATED_FILE, SCHEMA_FILE, generate } from "../tools/generate-contract.ts";
 import { fakeContainer } from "./support/fake-dom.ts";
 
 const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { $id: string };
@@ -47,6 +47,10 @@ describe("contract schema", () => {
     assert.equal(ajv.validateSchema(schema), true, ajv.errorsText());
     ajv.addSchema(schema);
     assert.ok(ajv.getSchema(schema.$id));
+  });
+
+  it("generates the committed data types, enumerations and limits", () => {
+    assert.equal(readFileSync(GENERATED_FILE, "utf8"), generate(schema), "run pnpm generate");
   });
 
   it("accepts the declarations of every fixture", () => {
