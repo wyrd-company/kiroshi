@@ -9,6 +9,10 @@
     { "ref": "v0.1.15", "path": "docs/user/custom-frontends.md" }
   ],
   "citations": [
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#L30-L32", "contains": ["If there’s a matching release tag, start your branch from that tag.", "a newer frontend can expect features they don’t have yet"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/preload.ts#L364", "contains": ["getUpdateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_GET_STATE_CHANNEL)"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/updates/DesktopUpdates.ts#L325", "contains": ["createInitialDesktopUpdateState(environment.appVersion"]},
+    {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/contracts/src/ipc.ts#L280-L284", "contains": ["export interface DesktopUpdateState {", "currentVersion: string;"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/ElectronProtocol.ts#L73-L83", "contains": ["`https://${input.clerkFrontendApiHostname}`", "...(clerkOrigin ? [clerkOrigin] : [])"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/cloud/dpop.ts#L25-L28", "contains": ["const DPOP_DATABASE_NAME = \"t3code:cloud-auth\";", "const DPOP_KEY_ID = \"relay-dpop-proof-key\";"]},
     {"url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/cloud/linkEnvironment.ts#L397-L465", "contains": ["const configuredRelayUrl = relayUrl();", ".createEnvironmentLinkChallenge({", "clerkToken: input.clerkToken,", "client.linkProof({", ".linkEnvironment({"]},
