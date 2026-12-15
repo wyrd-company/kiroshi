@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { createRegistry, hostView } from "../src/index.ts";
+import type {
+  ContributionErrorEvent,
+  ContributionHost,
+  ContributionState,
+  HostedView,
+  MountContext,
+  SidebarWidgetScope,
+  ViewInstance,
+} from "../src/index.ts";
+import { fakeContainer } from "./support/fake-dom.ts";
+
+type Mount = (context: MountContext<"sidebar-widget">) => unknown;
+
+function registered(mount: Mount) {
+  const registry = createRegistry([
+    {
+      source: "test",
+      definition: { pluginId: "test.plugin", contractVersion: "1.0", contributions: [{ point: "sidebar-widget", id: "probe", title: "Probe", mount }] },
+    },
+  ]);
+  const entry = registry.contributions("sidebar-widget")[0];
+  assert.ok(entry, JSON.stringify(registry.diagnostics));
+  return entry;
+}
+
+const scopeA: SidebarWidgetScope = { activeThread: { environmentId: "env", threadId: "a" }, activeProject: null };
+const scopeB: SidebarWidgetScope = { activeThread: { environmentId: "env", threadId: "b" }, activeProject: null };
+const scopeC: SidebarWidgetScope = { activeThread: null, activeProject: null };
+
+interface Harness {
+  readonly view: HostedView<"sidebar-widget">;
+  readonly states: string[];
+  readonly errors: ContributionErrorEvent[];
+  readonly calls: string[];
+  readonly focusLeaves: number[];
+  readonly container: ReturnType<typeof fakeContainer>;
+}
+
+function start(mount: Mount, options: { mountTimeoutMs?: number; host?: Partial<ContributionHost> } = {}): Harness {
+  const container = fakeContainer();
+  const states: string[] = [];
+  const errors: ContributionErrorEvent[] = [];
+  const calls: string[] = [];
+  const focusLeaves: number[] = [];
+  const host: ContributionHost = {
+    reportError: () => calls.push("integration reportError"),
+    openThread: (thread) => calls.push(`openThread ${thread.threadId}`),
+    openPage: (pageId) => calls.push(`openPage ${pageId}`),
+    ...options.host,
+  };
+  const describe = (state: ContributionState): string =>
+    state.status === "failed"
+      ? `failed:${state.code}${state.message === undefined ? "" : `:${state.message}`}`
+      : state.status === "unavailable"
+        ? `unavailable:${state.reason}`
+        : state.status;
+  const view = hostView(registered(mount), {
+    element: container.element,
+    scope: scopeA,
+    host,
+    ...(options.mountTimeoutMs === undefined ? {} : { mountTimeoutMs: options.mountTimeoutMs }),
+    onStateChange: (state) => states.push(describe(state)),
+    onError: (event) => errors.push(event),
+    onFocusLeave: () => focusLeaves.push(1),
+  });
+  return { view, states, errors, calls, focusLeaves, container };
+}
+
+/** A contribution that records every lifecycle call and renders its scope. */
+type Overrides = { readonly [K in keyof ViewInstance<"sidebar-widget">]?: ViewInstance<"sidebar-widget">[K] | undefined };
+
+function recorder(log: string[], instance: Overrides = {}): Mount {
+  return ({ element, scope, signal }) => {
+    log.push(`mount ${scope.activeThread?.threadId ?? "none"}`);
+    signal.addEventListener("abort", () => log.push("abort"));
+    const line = element.ownerDocument.createElement("p");
+    line.textContent = scope.activeThread?.threadId ?? "none";
+    element.append(line);
+    return {
+      update(next: SidebarWidgetScope) {
+        log.push(`update ${next.activeThread?.threadId ?? "none"}`);
+        line.textContent = next.activeThread?.threadId ?? "none";
+      },
+      dispose() {
+        log.push("dispose");
+      },
+      ...instance,
+    };
+  };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("mount, update and dispose", () => {
+  it("mounts once with the scope, updates in place and disposes once", () => {
+    const log: string[] = [];
+    const { view, states, container } = start(recorder(log));
+    assert.equal(container.fake.textContent, "a");
+    view.update(scopeB);
+    assert.equal(container.fake.textContent, "b");
+    view.dispose();
+    view.dispose();
+    view.update(scopeC);
+    assert.deepEqual(log, ["mount a", "update b", "abort", "dispose"]);
+    assert.deepEqual(states, ["mounting", "mounted", "disposed"]);
+    assert.equal(container.fake.children.length, 0, "the host empties its element");
+  });
+
+  it("remounts a contribution that has no update", () => {
+    const log: string[] = [];
+    const { view, container } = start(recorder(log, { update: undefined }));
+    view.update(scopeB);
+    assert.deepEqual(log, ["mount a", "abort", "dispose", "mount b"]);
+    assert.equal(container.fake.textContent, "b");
+  });
+
+  it("accepts a mount that returns nothing", () => {
+    const { view, states } = start(({ element }) => {
+      element.textContent = "static";
+    });
+    view.update(scopeB);
+    view.dispose();
+    assert.deepEqual(states, ["mounting", "mounted", "mounting", "mounted", "disposed"]);
+  });
+
+  it("delivers the latest scope once an asynchronous mount settles", async () => {
+    const log: string[] = [];
+    let resolve: (instance: ViewInstance<"sidebar-widget">) => void = () => {};
+    const { view, states } = start(({ scope }) => {
+      log.push(`mount ${scope.activeThread?.threadId}`);
+      return new Promise((done) => {
+        resolve = done;
+      });
+    });
+    view.update(scopeB);
+    view.update(scopeC);
+    assert.deepEqual(states, ["mounting"]);
+    resolve({ update: (next) => log.push(`update ${next.activeThread?.threadId ?? "none"}`) });
+    await tick();
+    assert.deepEqual(log, ["mount a", "update none"]);
+    assert.deepEqual(states, ["mounting", "mounted"]);
+  });
+
+  it("disposes an instance that settles after the view was disposed", async () => {
+    const log: string[] = [];
+    let resolve: (instance: ViewInstance<"sidebar-widget">) => void = () => {};
+    const { view, states } = start(({ signal }) => {
+      signal.addEventListener("abort", () => log.push("abort"));
+      return new Promise((done) => {
+        resolve = done;
+      });
+    });
+    view.dispose();
+    resolve({ update: () => log.push("update"), dispose: () => log.push("late dispose") });
+    await tick();
+    assert.deepEqual(log, ["abort", "late dispose"]);
+    assert.deepEqual(states, ["mounting", "disposed"]);
+  });
+});
+
+describe("failures", () => {
+  it("fails a mount that throws, without throwing to the caller", () => {
+    const { view, states, errors, container } = start(({ element }) => {
+      element.textContent = "partial";
+      throw new Error("synthetic mount error");
+    });
+    assert.deepEqual(states, ["mounting", "failed:mount-failed"]);
+    assert.equal(errors[0]?.phase, "mount");
+    assert.equal(errors[0]?.qualifiedId, "test.plugin/probe");
+    assert.equal(container.fake.textContent, "", "the host empties a failed contribution's element");
+    view.update(scopeB);
+    assert.deepEqual(states, ["mounting", "failed:mount-failed"]);
+  });
+
+  it("fails a mount that rejects", async () => {
+    const { states } = start(() => Promise.reject(new Error("synthetic rejection")));
+    await tick();
+    assert.deepEqual(states, ["mounting", "failed:mount-failed"]);
+  });
+
+  it("fails a mount that does not settle in time and disposes it if it settles later", async () => {
+    const log: string[] = [];
+    let resolve: (instance: ViewInstance<"sidebar-widget">) => void = () => {};
+    const { states } = start(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+      { mountTimeoutMs: 5 },
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    assert.deepEqual(states, ["mounting", "failed:mount-timeout"]);
+    resolve({ dispose: () => log.push("late dispose") });
+    await tick();
+    assert.deepEqual(log, ["late dispose"]);
+  });
+
+  it("fails and disposes an instance whose update throws", () => {
+    const log: string[] = [];
+    const { view, states, errors } = start(
+      recorder(log, {
+        update() {
+          throw new Error("synthetic update error");
+        },
+      }),
+    );
+    view.update(scopeB);
+    assert.deepEqual(log, ["mount a", "abort", "dispose"]);
+    assert.deepEqual(states, ["mounting", "mounted", "failed:update-failed"]);
+    assert.equal(errors[0]?.phase, "update");
+  });
+
+  it("records a dispose that throws and still disposes", () => {
+    const { view, states, errors } = start(() => ({
+      dispose() {
+        throw new Error("synthetic dispose error");
+      },
+    }));
+    view.dispose();
+    assert.deepEqual(states, ["mounting", "mounted", "disposed"]);
+    assert.deepEqual(errors.map((event) => event.phase), ["dispose"]);
+  });
+
+  it("shows a message the plugin reports, trimmed and bounded", () => {
+    let host: ContributionHost | undefined;
+    const { states, calls } = start((context) => {
+      host = context.host;
+    });
+    host?.reportError(`  ${"x".repeat(250)}  `);
+    assert.equal(states[2], `failed:reported:${"x".repeat(199)}…`);
+    assert.deepEqual(calls, [], "reportError is handled by the host, not passed to the integration");
+  });
+
+  it("mounts again on retry", () => {
+    let attempts = 0;
+    const { view, states } = start(() => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("first attempt");
+      return {};
+    });
+    view.update(scopeB);
+    view.retry();
+    assert.deepEqual(states, ["mounting", "failed:mount-failed", "mounting", "mounted"]);
+    assert.equal(view.scope, scopeB, "retry uses the latest scope");
+  });
+
+  it("contains an error from the integration's host call", () => {
+    let host: ContributionHost | undefined;
+    const { errors } = start(
+      (context) => {
+        host = context.host;
+      },
+      {
+        host: {
+          openThread() {
+            throw new Error("integration error");
+          },
+        },
+      },
+    );
+    assert.doesNotThrow(() => host?.openThread({ environmentId: "env", threadId: "x" }));
+    assert.equal(errors[0]?.phase, "host");
+  });
+});
+
+describe("availability", () => {
+  it("suspends with a reason and mounts again on resume", () => {
+    const log: string[] = [];
+    const { view, states } = start(recorder(log));
+    view.suspend("grant-revoked");
+    view.update(scopeB);
+    view.resume();
+    assert.deepEqual(log, ["mount a", "abort", "dispose", "mount b"]);
+    assert.deepEqual(states, ["mounting", "mounted", "unavailable:grant-revoked", "mounting", "mounted"]);
+  });
+
+  it("ignores host calls after disposal, failure or suspension", () => {
+    let host: ContributionHost | undefined;
+    const { view, calls } = start((context) => {
+      host = context.host;
+    });
+    host?.openThread({ environmentId: "env", threadId: "x" });
+    view.suspend("signed-out");
+    host?.openThread({ environmentId: "env", threadId: "y" });
+    host?.reportError("late");
+    view.resume();
+    view.dispose();
+    host?.openPage("notes");
+    assert.deepEqual(calls, ["openThread x"]);
+    assert.equal(view.state.status, "disposed");
+  });
+});
+
+describe("focus", () => {
+  it("delegates focus to the instance", () => {
+    const { view, container } = start(({ element }) => {
+      const button = element.ownerDocument.createElement("button");
+      element.append(button);
+      return { focus: () => button.focus() };
+    });
+    view.focus();
+    assert.equal(container.document.activeElement?.tagName, "BUTTON");
+  });
+
+  it("focuses the element when the instance has no focus", () => {
+    const { view, container } = start(() => ({}));
+    view.focus();
+    assert.equal(container.document.activeElement, container.fake);
+    assert.equal(container.fake.getAttribute("tabindex"), "-1");
+  });
+
+  it("does not move focus while mounting or failed", () => {
+    const { view, container } = start(() => {
+      throw new Error("failed");
+    });
+    view.focus();
+    assert.equal(container.document.activeElement, null);
+  });
+
+  it("asks the integration to move focus when focus was inside a disposed or failed contribution", () => {
+    const withFocus = (): Mount => ({ element }) => {
+      const button = element.ownerDocument.createElement("button");
+      element.append(button);
+      button.focus();
+      return { update() {
+        throw new Error("update error");
+      } };
+    };
+    const disposed = start(withFocus());
+    disposed.view.dispose();
+    assert.equal(disposed.focusLeaves.length, 1);
+    const failed = start(withFocus());
+    failed.view.update(scopeB);
+    assert.equal(failed.focusLeaves.length, 1);
+    const suspended = start(withFocus());
+    suspended.view.suspend("signed-out");
+    assert.equal(suspended.focusLeaves.length, 1);
+    const unfocused = start(() => ({}));
+    unfocused.view.dispose();
+    assert.equal(unfocused.focusLeaves.length, 0);
+  });
+
+  it("reports focus leaving after the new state", () => {
+    const order: string[] = [];
+    const { element } = fakeContainer();
+    const view = hostView(
+      registered(({ element: target }) => {
+        const button = target.ownerDocument.createElement("button");
+        target.append(button);
+        button.focus();
+      }),
+      {
+        element,
+        scope: scopeA,
+        host: { reportError() {}, openThread() {}, openPage() {} },
+        onStateChange: (state) => order.push(state.status),
+        onFocusLeave: () => order.push("focus leaves"),
+      },
+    );
+    view.dispose();
+    assert.deepEqual(order, ["mounting", "mounted", "disposed", "focus leaves"]);
+  });
+});

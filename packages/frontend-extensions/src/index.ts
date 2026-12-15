@@ -3,4 +3,6 @@
 export * from "./contract.ts";
 export * from "./registry.ts";
 export * from "./scope.ts";
+export * from "./lifecycle.ts";
+export * from "./fields.ts";
 export * from "./routing.ts";
