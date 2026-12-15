@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One observation of the four tracked items plus backend reachability: probe.sh <tag>
 set -uo pipefail
+. /harness/lib.sh
 tag=$1
-state=$(node /harness/cdp.mjs eval '(() => {
+state=$(cdp_eval '(() => {
   const composer = document.querySelector("[contenteditable=true], textarea");
   const rows = [...document.querySelectorAll("[aria-label]")].map(e => e.getAttribute("aria-label")).filter(l => /^Synthetic /.test(l));
   const text = document.body ? document.body.innerText : "";
@@ -17,7 +18,7 @@ state=$(node /harness/cdp.mjs eval '(() => {
     approvalCard: /Command approval/.test(text),
     unavailable: /unavailable|Try again|Use bundled frontend/i.test(text) ? text.replace(/\s+/g, " ").slice(0, 300) : null,
   };
-})()' 2>&1)
+})()' 2>/dev/null || echo null)
 backend=$(curl -s -o /dev/null -w '%{http_code} %{time_total}s' http://127.0.0.1:3773/ 2>&1)
 vite=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5733/ 2>/dev/null || true)
 jq -n --arg tag "$tag" --arg at "$(date -u +%FT%T.%3NZ)" --argjson page "${state:-null}" --arg backend "$backend" --arg vite "$vite" \

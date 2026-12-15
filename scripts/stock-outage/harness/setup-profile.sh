@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Create the synthetic project and register the stock Replay (dev) ACP agent from the v0.1.16 checkout.
+# Create the synthetic project, register the stock Replay (dev) ACP agent from the v0.1.16 checkout,
+# and add the project through the t3 CLI that Desktop installs on first launch.
 set -euo pipefail
-export PATH=$HOME/.local/bin:$PATH
+. /harness/lib.sh
 project=$HOME/project
 if [ ! -d "$project/.git" ]; then
   mkdir -p "$project/src"
@@ -28,3 +29,8 @@ json.dump(data, open(tmp, "w"), indent=2)
 os.replace(tmp, path)
 PY
 cat "$settings"
+for _ in $(seq 60); do [ -x "$HOME/.local/bin/t3" ] && break; sleep 0.5; done
+[ -x "$HOME/.local/bin/t3" ] || { echo "Desktop has not installed ~/.local/bin/t3; launch it once first" >&2; exit 1; }
+out=$("$HOME/.local/bin/t3" project add "$project" 2>&1) || { echo "$out" | grep -qi "already" || { echo "$out" >&2; exit 1; }; }
+echo "$out"
+act profile-ready "project=$project" "replayNode=$node"
