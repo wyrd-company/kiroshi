@@ -1,0 +1,68 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  Can a JavaScript function and a WebAssembly module request asynchronous work from a Node.js host and return the same result under a common [backend contract](../terms/backend-contract.yml)?
+background:
+  current-design: >-
+    The [plugin host](../technical-designs/plugin-host.yml) owns asynchronous work. Each backend returns a request and yields control to the service. The service decides whether to resume that invocation with the response.
+environment:
+  tools:
+    - Node.js 26.14.0
+    - Python wasmtime 51.0.0 for compiling the fixture
+findings:
+  module:
+    verdict: Compiled a core Wasm module with no imports
+    notes: |-
+      Compile the following WebAssembly text with Python's `wasmtime.wat2wasm`. The fixture uses one fixed memory page and reuses offset zero for one message at a time. Its first return value selects a host request (1) or a final result (0). It passes the other two values, byte offset and length, through unchanged.
+
+      ```wat
+      (module
+        (memory (export "memory") 1 1)
+        (func (export "alloc") (param i32) (result i32) i32.const 0)
+        (func (export "invoke") (param i32 i32) (result i32 i32 i32)
+          i32.const 1 local.get 0 local.get 1)
+        (func (export "resume") (param i32 i32) (result i32 i32 i32)
+          i32.const 0 local.get 0 local.get 1))
+      ```
+  dispatch:
+    verdict: Same result and denial for both adapters
+    notes: |-
+      Run the following as a Node.js ES module with the compiled bytes on standard input. Both implementations passed a Unicode message to a mock host and returned the host's reply. When the harness revoked access during the asynchronous operation, it rejected the call before either implementation resumed.
+
+      ```js
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      const { instance } = await WebAssembly.instantiate(readFileSync(0), {});
+      const guest = instance.exports;
+      function wasm(step, message) {
+        const bytes = Buffer.from(JSON.stringify(message));
+        const offset = guest.alloc(bytes.length);
+        new Uint8Array(guest.memory.buffer, offset, bytes.length).set(bytes);
+        const [tag, start, length] = guest[step](offset, bytes.length);
+        const reply = new Uint8Array(guest.memory.buffer, start, length);
+        return [tag, JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(reply))];
+      }
+      function javascript(step, message) {
+        return [step === "invoke" ? 1 : 0, message];
+      }
+      async function call(adapter, revoke) {
+        let allowed = true;
+        const [tag, request] = adapter("invoke", { operation: "echo", input: "café" });
+        assert.equal(tag, 1);
+        assert.equal(request.operation, "echo");
+        const response = await Promise.resolve().then(() => {
+          if (revoke) allowed = false;
+          return { value: request.input };
+        });
+        if (!allowed) throw new Error("denied");
+        return adapter("resume", response);
+      }
+      for (const adapter of [javascript, wasm]) {
+        assert.deepEqual(await call(adapter, false), [0, { value: "café" }]);
+        await assert.rejects(call(adapter, true), /^Error: denied$/);
+      }
+      ```
+conclusion: >-
+  Node can handle asynchronous calls outside the module and apply one access check before resuming either implementation. This fixture tests the message exchange and the host's decision. It does not exercise package installation, real authorization, worker isolation, resource limits or live API and MCP traffic.
+next-steps:
+  - Run the [same operation through both installed backends](../assumptions/backend-runtime-parity.yml). Include malformed messages, an out-of-bounds reply and an unexpected import. Verify that a failed upgrade leaves the working version active.
+  - Cancel a looping call in each runtime and exceed the memory limit in a separate call. Verify that another user can still receive a response and that the host rejects late results.

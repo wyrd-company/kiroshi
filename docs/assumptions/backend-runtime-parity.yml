@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  A plugin author can switch an operation between JavaScript and WebAssembly without changing its callers, including when the operation calls a host service asynchronously.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The [runtime experiment](../spikes/backend-runtimes.yml) compares a single host request in two in-memory adapters. It does not exercise installed packages or live clients.
+  - >-
+    Install two versions of one package that differ only in the backend implementation. Invoke the same operation through the TypeScript client, an MCP tool and a background job. Compare results and error codes for valid inputs, invalid inputs, an unavailable dependency, cancellation and a revoked grant. A caller change or an access difference disproves the assumption.

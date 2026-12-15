@@ -20,11 +20,11 @@ findings:
   permission-boundary:
     verdict: Isolation needs a separate test
     notes: >-
-      [Chrome extensions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions) declare required, optional and host permissions. [Node's permission model](https://nodejs.org/api/permissions.html) assumes trusted code. An in-process plugin can use ambient access outside Kiroshi's API. Frontend code sharing the desktop renderer also has access to the desktop bridge.
+      [Chrome extensions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions) declare required, optional and host permissions. [Node's permission model](https://nodejs.org/api/permissions.html) assumes trusted code. JavaScript can use ambient process privileges outside Kiroshi's API. Frontend code sharing the desktop renderer also has access to the desktop bridge.
 ideas:
   - Use an npm keyword for a public index and explicit package names for private installations. Read the manifest and show requested access before running plugin code.
   - Compare trusted full-access execution with isolated execution for restricted plugins. Test permission changes during an upgrade and the effect of disabling a shared plugin for one user.
 conclusion: >-
-  One package registered all three contributions in a Node test host. The test did not establish that a browser and live MCP client receive consistent results from the service or that restricted permissions can be enforced.
+  One JavaScript package registered all three contributions in a Node test host. The [backend experiment](backend-runtimes.yml) separately compares JavaScript and Wasm calls. The test did not establish that a browser and live MCP client receive consistent results from the service or that restricted permissions can be enforced.
 next-steps:
   - Load the same package in a real desktop renderer and service. Call its operation through the client library and its tool through MCP. Verify both see the same data and respect access changes.

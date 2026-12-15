@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Plugin package
 description: >-
-  The npm distribution unit containing a plugin's code and metadata. A package can contain code for both the desktop frontend and the Kiroshi service.
+  The npm distribution unit containing a plugin's code and metadata. A package can contain a browser bundle, a JavaScript or WebAssembly backend, or both a browser bundle and a backend.

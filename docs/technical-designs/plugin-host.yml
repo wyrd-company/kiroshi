@@ -5,19 +5,21 @@ relationships:
     - client-supports-conversation-ui
     - thread-context-reaches-agent-tools
     - one-package-can-serve-both-runtimes
+    - backend-runtime-parity
   mitigates:
     - desktop-update-breaks-the-frontend
     - plugin-exceeds-its-grant
+    - backend-stalls-service
     - tool-acts-on-the-wrong-thread
     - personal-settings-affect-other-users
 objective: >-
-  Let [Kiroshi](../concepts/kiroshi.yml) users add views, actions and agent tools while running unmodified T3 Code Desktop and server releases. A plugin should be able to add a widget without taking over the conversation.
+  Let [Kiroshi](../concepts/kiroshi.yml) users add views, actions and agent tools while running unmodified T3 Code Desktop and server releases. Plugins can add widgets while the host retains control of the conversation.
 background:
   current-design: >-
     Desktop's [custom frontend option](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md) switches the whole window to a new web app. The installed Desktop still supplies the native bridge and the server still runs the agents. The [UI reuse study](../spikes/frontend-reuse.yml) found that the bundled conversation views depend on private upstream packages.
 proposed-design:
   high-level-overview: >-
-    The Kiroshi plugin host has two parts. A TypeScript frontend renders conversations and loads frontend plugins. A Node.js service serves that frontend, loads backend plugins and exposes an authenticated API and a Model Context Protocol (MCP) server.
+    The Kiroshi plugin host has two parts. A TypeScript frontend renders conversations and loads frontend plugins. A Node.js service serves that frontend, loads JavaScript and WebAssembly (Wasm) backend plugins and exposes an authenticated API and a Model Context Protocol (MCP) server.
   conversation-interface: >-
     Kiroshi implements navigation, conversation history, message composition and panels with its own TypeScript client. These views must work with all plugins disabled. Plugins add to them through defined extension points. Kiroshi avoids a fork of the T3 Code web app by implementing [core conversation interactions](../assumptions/client-supports-conversation-ui.yml) itself. New upstream features appear in Kiroshi only when its frontend supports them.
   desktop-connection: >-
@@ -29,17 +31,25 @@ proposed-design:
   client-libraries: >-
     The frontend and independent programs share a TypeScript client developed alongside the Kiroshi API. The service uses `@wyrd-company/t3code-lib` to pair with a T3 Code server, observe threads and issue commands. Each user pairs their own environments. A shared service needs network access to each paired server. Use a local service when the T3 Code server is reachable only on loopback. The service checks access before selecting that user's pairing for a request.
   distribution: >-
-    A [plugin package](../terms/plugin-package.yml) comes from npm, a private registry or a local development directory. Its `package.json` includes a `kiroshi` manifest with a plugin ID, host API version range, required plugin IDs and version ranges, requested access and at least one JavaScript entry point named `frontend` or `backend`. A [plugin](../terms/plugin.yml) can also call an independently operated service.
+    A [plugin package](../terms/plugin-package.yml) comes from npm, a private registry or a local development directory. Its `package.json` includes a `kiroshi` manifest with a plugin ID, host API version range, required plugin IDs and version ranges, requested access and at least one entry point. The optional `frontend` names a browser JavaScript bundle. The optional `backend` declares a runtime (`javascript` or `wasm`), a package-relative module path and a backend contract version. A standalone Wasm backend ships a `.wasm` file without a JavaScript wrapper. A [plugin](../terms/plugin.yml) can also call an independently operated service.
   desktop-contributions: >-
     A frontend plugin registers a [contribution](../terms/contribution.yml) at an [extension point](../terms/extension-point.yml). Sidebar widgets stack alongside navigation. Sidebar entries open pages in the main thread area while keeping navigation available. Thread details widgets follow the active thread. Right panel tabs open beside the conversation. A thread field supplies a value for each row that Kiroshi can display, group and filter.
   service-contributions: >-
-    Backend plugins register operations with input and result schemas. The service authenticates the caller, checks access, validates inputs and routes each request. The author's frontend, alternative frontends, other plugins and MCP tools invoke the same operation under the caller's authority.
+    The manifest declares each operation's name, input and result schemas, required grants and any explicit MCP tool or job bindings. The service validates these declarations, the selected runtime, required module exports and [backend contract](../terms/backend-contract.yml) version before registration. An incompatible module fails activation. A frontend, another plugin, a job and an MCP tool all call the same operation by its published name.
+  invocation: >-
+    The service checks the caller's identity, effective configuration, grants and any required thread context. A background job runs under the authority of the user who enabled it. The service validates the input and dispatches a JSON message with the operation name and input through the selected runtime adapter. The service retains credentials and caller identity. It validates the result against the declared result schema and maps failures to the same error codes in both runtimes. [Runtime parity](../assumptions/backend-runtime-parity.yml) lets an author change implementations without changing callers.
+  runtime-adapters: >-
+    Both adapters call `invoke` for a new operation and `resume` for each response from the host. Each step returns a tag and a JSON value. The tags identify a result (0), a host request (1) or an error (2). A JavaScript ES module takes a JSON value and returns the pair directly.
+  wasm-adapter: >-
+    The service [instantiates a core Wasm module](../spikes/backend-runtimes.yml) with bounded exported memory and no imports. The adapter calls `alloc` with the UTF-8 JSON byte length and copies the message to the returned offset. Both step functions take an offset and length and return the tag, offset and length as three 32-bit integers. The adapter bounds-checks each buffer, copies the reply before the next call and rejects unknown tags, invalid UTF-8 and malformed JSON. The guest manages its allocations for the lifetime of one invocation.
+  host-requests: >-
+    A host request names an operation and supplies its input. The service validates the request against the named operation's schema, checks the plugin's declared access and the caller's current authority, performs authorized work asynchronously and resumes the same invocation with the outcome. It rechecks access before resuming and before releasing a result. The service controls which invocation receives the reply. A plugin cannot select another caller by supplying an identity in the payload.
   identity-and-access: >-
     The service owner manages packages, trust and shared settings and configures OpenID Connect. Sign-in uses the system browser and the authorization code flow with PKCE. A shared service uses a registered HTTPS callback. A personal service registers as a native client with a provider that supports [HTTP loopback redirects](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3). It listens for the callback only on a loopback IP address on the same machine as the browser. The frontend polls for completion with a single-use secret bound to the login attempt. This keeps provider scripts and forms outside Desktop. Kiroshi associates an issuer and subject with a user account.
   grants: >-
     A [permission grant](../terms/permission-grant.yml) limits what the API and MCP server provide for that account. Users approve required access before activation and optional access on demand, within the owner's limits. Enabling a plugin does not issue an API grant.
   plugin-trust: >-
-    The owner must fully trust every installed package and each upgrade. The frontend runs with Desktop privileges and the backend with service privileges. Either can bypass checks on Kiroshi calls. Only load code trusted by everyone sharing those runtimes. A personal override cannot sandbox that code. Neither runtime provides [plugin isolation](../spikes/plugin-loading.yml).
+    The owner reviews and trusts each package and upgrade. Frontend scripts can reach the desktop bridge and JavaScript backends can use their process privileges outside the contract. Wasm modules receive host access through checked requests. A Wasm backend offers no protection from a privileged frontend in the same package. The [grant risk](../risks/plugin-exceeds-its-grant.yml) applies to the entire package.
   agent-tools: >-
     Authors explicitly register tools with one Kiroshi MCP server. Codex connects through a local stdio adapter. It reads `T3CODE_THREAD_ID` and forwards the claimed identifier over an authenticated connection to the service. The [HTTP gateway](../spikes/mcp-thread-context.yml) does not forward a thread identifier automatically. On transports without verified context, offer only tools that require no thread. These calls still require an authenticated user and current grants.
   thread-authorization: >-
@@ -53,8 +63,10 @@ proposed-design:
 design-challenges:
   desktop-compatibility: >-
     A [Desktop or server update](../risks/desktop-update-breaks-the-frontend.yml) can break loading or conversation actions. Test loading, thread selection, history, sending, streaming, approvals, reload and recovery for each supported combination of Desktop, server and client library versions. Keep Desktop's native restore option available.
+  execution-limits: >-
+    A [stalled backend](../risks/backend-stalls-service.yml) can interrupt unrelated work. The service runs each invocation in a disposable worker process with a memory limit, a deadline and bounded messages. It limits concurrency per plugin and user. Module loading and export validation run under the same limits. On cancellation or timeout it stops dispatch, cancels pending host requests where possible, terminates the worker and discards late replies. Completed external effects remain in place. Background jobs use the same limits on each invocation and keep durable state through host operations.
   package-lifecycle: >-
-    Services can run different versions. Each owner pins package versions per service and checks host compatibility, required dependencies and cycles before activation. Reject an incompatible change or removal with the affected plugin names and retain the working set. Installation by name works without a public catalog.
+    Services can run different versions. The service installs packages with lifecycle scripts disabled and checks the manifest before loading any module. Each owner pins package versions per service and checks host compatibility, required dependencies and cycles before activation. Treat a runtime change as a new trust decision. Reject an incompatible change or removal with the affected plugin names and retain the working set. Installation by name works without a public catalog.
   configuration-publishing: >-
     A shared update can conflict with personal settings. Validate the combined result per user and show the conflicting layer and setting. Recheck access on each request so revocation takes effect even in an existing session.
   independent-contributions: >-
