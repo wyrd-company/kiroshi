@@ -101,7 +101,7 @@ Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https
 - names the app Kiroshi in the window title, the splash screen, the sidebar's home link, standalone pages such as pairing, error and not-found pages, and the web app manifest, keeping the release channel the stock name shows;
 - draws Kiroshi's mark wherever the stock app draws the T3 wordmark, shows a neutral glyph in place of the T3 Code app icon, and replaces the favicons and install icons;
 - adds `NOTICE.txt` to the build with the unofficial-build statement, where the build came from, how Kiroshi refers to T3 Code, and T3 Code's MIT License as the release ships it, which the license asks every copy to carry;
-- adds the unofficial-build statement as the first row of Settings → About → Legal.
+- shows the unofficial-build statement where the app starts and where it is used: on the splash screen, on the startup error page, as the first row of Settings → About → Legal, and in every window beside the sidebar's name, which reads `Kiroshi unofficial` and carries the full statement as the home link's description.
 
 Text that names T3 Code Desktop, T3 Code servers and T3 Connect stays as it is, because Kiroshi runs in unmodified T3 Code Desktop against T3 Code servers and those sentences describe them. Upstream's own third-party notices stay in `third-party-licenses.json`.
 
