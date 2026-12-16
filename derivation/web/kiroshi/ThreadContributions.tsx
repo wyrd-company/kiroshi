@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type RefCallback,
   useState,
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -97,7 +98,7 @@ function ContributionView<P extends Point>({
 
   useLayoutEffect(() => {
     if (container.current) return mount(container.current);
-  }, [contribution.contribution]);
+  }, [contribution]);
 
   useLayoutEffect(() => {
     if (view.current?.scope !== scope) view.current?.update(scope);
@@ -185,7 +186,7 @@ export function KiroshiDetailsWidgets({
   );
 }
 
-export function KiroshiPanelView({
+function KiroshiPanelView({
   threadScope,
   surface,
   visible,
@@ -261,6 +262,10 @@ export function KiroshiPanelView({
       )}
     </div>
   );
+}
+
+export function KiroshiPanelSlot({ attach }: { attach: RefCallback<HTMLDivElement> }) {
+  return <div className="flex min-h-0 flex-1 flex-col" ref={attach} />;
 }
 
 /** Keep each open tab mounted even while the stock panel shell is hidden or changing layout. */

@@ -258,10 +258,11 @@ const rendered = {
 
 // Opens the exact route, waits until it renders, reloads with Ctrl+R and checks that the same
 // route renders again from the currently loaded frontend.
-async function reloadKeepsRoute(route, isRendered, shot) {
+async function reloadKeepsRoute(route, isRendered, shot, { customFrontend = true } = {}) {
   await go(route, async () => (await state()).hash === route && (await isRendered()), `${route} did not open and render`);
   const before = await state();
   expect(before.hash === route, `The window moved from ${route} to ${before.hash} before the reload`);
+  expect(before.customFrontend === customFrontend, "The wrong frontend was loaded before reload");
   const marker = await page.evaluate(() => {
     window.__liveCheckMarker = Math.random().toString(36).slice(2);
     return window.__liveCheckMarker;
@@ -272,10 +273,10 @@ async function reloadKeepsRoute(route, isRendered, shot) {
   await waitFor(isRendered, `${route} did not render after the reload`, 30000);
   const after = await state();
   expect(after.hash === route, `The reload moved the window from ${route} to ${after.hash}`);
-  expect(after.customFrontend === before.customFrontend, "Reload did not keep the selected frontend");
+  expect(after.customFrontend === customFrontend, "Reload did not keep the selected frontend");
   return {
     route, before: before.href, after: after.href, rendered: true,
-    reference: before.customFrontend ? await expectReference() : null,
+    reference: customFrontend ? await expectReference() : null,
     screenshot: screenshot(shot),
   };
 }
@@ -439,7 +440,7 @@ function threadPanelContext(name) {
     route: threadRoute,
     remoteRoute: pairedDraftRoute,
     isRendered: rendered.thread,
-    reload: reloadKeepsRoute,
+    reload: (route, rendered, shot) => reloadKeepsRoute(route, rendered, shot, { customFrontend: name !== "panels-bundled" }),
   };
 }
 

@@ -104,7 +104,7 @@ export const threadContributionEdits = [
     "Lists plugins after stock actions, using the stock menu's keyboard interaction.", "replace"),
   edit(panel, "chat-import", chat,
     'import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";\n',
-    'import { useKiroshiPanelViews } from "../kiroshi/host/ThreadContributions";\nimport { kiroshiPanelSurface } from "../kiroshi/host/panel-storage";\nimport { useKiroshiRegistry } from "../kiroshi/host/registry";\n',
+    'import { KiroshiPanelSlot, useKiroshiPanelViews } from "../kiroshi/host/ThreadContributions";\nimport { kiroshiPanelSurface } from "../kiroshi/host/panel-storage";\nimport { useKiroshiRegistry } from "../kiroshi/host/registry";\n',
     "Connects the conversation to the plugin panels and the shared host registry."),
   edit(panel, "chat-scope", chat,
     '  const activeProject = useProject(activeProjectRef);\n',
@@ -120,6 +120,6 @@ export const threadContributionEdits = [
     "Sends explicit activation to the contributed view without changing the stock action.", "replace"),
   edit(panel, "chat-content", chat,
     '          {rightPanelContent}\n        </ChatRightPanel>\n      ) : null}',
-    '          {renderedRightPanelSurface?.kind === "kiroshi" ? <div className="flex min-h-0 flex-1 flex-col" ref={kiroshiPanel.attach} /> : rightPanelContent}\n        </ChatRightPanel>\n      ) : null}\n      {kiroshiPanel.views}',
+    '          {renderedRightPanelSurface?.kind === "kiroshi" ? <KiroshiPanelSlot attach={kiroshiPanel.attach} /> : rightPanelContent}\n        </ChatRightPanel>\n      ) : null}\n      {kiroshiPanel.views}',
     "Displays the active plugin in the stock content area and retains open views while hidden.", "replace"),
 ];
