@@ -460,6 +460,7 @@ try {
     }
     await page.getByRole("button", { name: "Open first listed thread" }).click();
     await waitFor(async () => (await hash()) === threadRoute(local), "The plugin did not open its scoped stock thread");
+    await body.waitFor({ state: "hidden" });
     const after = (await lifecycle()).page;
     assert.deepEqual(after, { ...before, disposals: before.disposals + 1 });
     return { shot, initial, transitions, after, destination: await hash() };
@@ -481,9 +482,10 @@ try {
     const matches = page.getByRole("listbox", { name: "Thread search results" }).getByRole("option");
     await matches.getByText("Collision remote", { exact: true }).waitFor();
     assert.equal(await matches.count(), 1);
+    const shot = await screenshot("sidebar-search-after-unload.png");
     await search.press("Enter");
     await waitFor(async () => (await hash()) === threadRoute(remote), "Stock search stopped navigating after unload");
-    return { focus: before, typed: "Collision remote", destination: await hash(), ...disposed };
+    return { focus: before, typed: "Collision remote", destination: await hash(), screenshot: shot, ...disposed };
   });
 
   await step("unloading a focused page transfers focus to recovery and restores stock parity", async () => {
@@ -495,13 +497,14 @@ try {
     const disposed = await unloadFromPage();
     const back = page.getByRole("button", { name: "Back to threads", exact: true });
     assert.equal(await back.evaluate((button) => button.ownerDocument.activeElement === button), true);
+    const recovery = await screenshot("sidebar-page-recovery.png");
     await page.keyboard.press("Enter");
     await waitFor(async () => !(await hash()).includes("/kiroshi/"), "The missing page did not lead back into stock navigation");
     // Selecting a stock thread closes any empty composer draft the home route started.
     await row(first).click();
     const observed = await sidebarSnapshot(first, second);
     assert.deepEqual(observed, stock);
-    return { ...observed, ...disposed, screenshot: await screenshot("sidebar-unloaded.png") };
+    return { ...observed, ...disposed, recovery, screenshot: await screenshot("sidebar-unloaded.png") };
   });
 
   await step("stock thread group controls change which rows the field groups can show", async () => {
