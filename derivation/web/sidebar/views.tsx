@@ -260,11 +260,18 @@ function KiroshiPageView({ page, contribution }: {
 }
 
 function UnavailablePage({ leave }: { readonly leave: () => void }) {
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Removing a focused page leaves focus on the body. If another control owns
+    // focus, including stock thread search, let it keep the user's input.
+    const button = back.current;
+    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+  }, []);
   return (
     <div className="space-y-2">
       <h1 className="text-lg font-semibold">Extension page unavailable</h1>
       <p>{contributionMessage({ status: "unavailable", reason: "not-installed" })}</p>
-      <button type="button" className="min-h-6 underline" onClick={leave} ref={(button) => button?.focus()}>
+      <button type="button" className="min-h-6 underline" onClick={leave} ref={back}>
         Back to threads
       </button>
     </div>

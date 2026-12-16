@@ -120,6 +120,22 @@ const kiroshiSidebarPage = createRoute({
                         items.push(renderThreadRow(thread, sectionByThreadKey.get(threadShellKey(thread))!));
                       }
                     }
+                    const stockControlsStart = items.length;
+`),
+  hook("thread-field", "grouped-controls", SIDEBAR, "Place stock visibility controls in a labeled region after field groups so they remain available without an empty stock outline.",
+    "                    return items;\n                  })()}\n", "replace", `                    if (kiroshiFields.groups != null && items.length > stockControlsStart) {
+                      const stockControls = items.splice(stockControlsStart);
+                      items.push(
+                        <li key="kiroshi-stock-list-controls" className="list-none border-t border-sidebar-border pt-2">
+                          <section aria-label="Stock list controls">
+                            <p className="px-2 py-1 text-xs font-medium text-sidebar-muted-foreground">Stock list controls</p>
+                            <ul role="presentation" className="flex flex-col gap-px">{stockControls}</ul>
+                          </section>
+                        </li>,
+                      );
+                    }
+                    return items;
+                  })()}
 `),
   hook("thread-field", "filter-row", SIDEBAR, "Apply the field filter to stock rows without changing the stock partition or persisted settings.",
     "                        if (!item.hidden)\n                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));", "replace", `                        const thread = threadByKey.get(item.key)!;
