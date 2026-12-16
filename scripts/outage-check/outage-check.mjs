@@ -507,8 +507,13 @@ try {
   progress(results.error);
 } finally {
   results.finishedAt = new Date().toISOString();
-  if (server) results.server.log = run("docker", ["logs", "--tail", "40", options.container]).split("\n").slice(-40);
-  run("docker", ["rm", "-f", options.container]);
+  try {
+    // The server's last lines, without the pairing links and tokens it prints.
+    if (server) results.server.log = run("docker", ["logs", "--tail", "60", options.container]).split("\n").filter((line) => !/token|pairing url|app link/iu.test(line)).slice(-40);
+  } catch {}
+  try {
+    run("docker", ["rm", "-f", options.container]);
+  } catch {}
   writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
   rmSync(work, { recursive: true, force: true });
   process.stdout.write(`${results.result}: outage check ${input.tag} (${relative(process.cwd(), join(out, "results.json"))})\n`);
