@@ -84,6 +84,9 @@ export function summarize(results, retained) {
   const unrecovered = walk.steps.filter((step) => !step.check?.ok && !step.recovery?.ok).map((step) => `${step.id}: ${step.recovery?.observed ?? "no retry"}`);
   add("kiroshi: every feature that failed during the outage works again once assets return", unrecovered.length === 0 && walk.recovery?.windowKept === true, unrecovered.join("; ") || JSON.stringify(walk.recovery));
 
+  const reloaded = walk.steps.filter((step) => step.recovery?.afterReload).map((step) => `${step.id}: ${step.recovery.ok ? "works after a reload" : "still broken after a reload"}; in the loaded window: ${step.recovery.inPlace}`);
+  add("kiroshi: features that work again only after reloading the window once assets return", true, reloaded.join("; ") || "none", true);
+
   const attribution = kiroshi.measurements.map((entry) => entry.attribution);
   add(
     "kiroshi: the splash screen and every window's sidebar say the build is unofficial",

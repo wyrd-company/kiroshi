@@ -39,7 +39,7 @@ const isBackend = (pathname) => BACKEND_PREFIXES.some((prefix) => pathname === p
  */
 export async function startAssetServer({ dist, backend, port = 0, host = "127.0.0.1" }) {
   const target = new URL(backend);
-  const state = { outage: false, log: [] };
+  const state = { outage: false, failing: null, log: [] };
   const record = (request, status, pathname) => {
     state.log.push({ at: Date.now(), path: pathname, destination: request.headers["sec-fetch-dest"] ?? null, status, outage: state.outage });
   };
@@ -58,7 +58,7 @@ export async function startAssetServer({ dist, backend, port = 0, host = "127.0.
       request.pipe(upstream);
       return;
     }
-    if (state.outage) {
+    if (state.outage || state.failing?.test(url.pathname)) {
       const document = request.headers["sec-fetch-dest"] === "document" || request.headers["sec-fetch-dest"] === "iframe";
       record(request, document ? 503 : 502, url.pathname);
       response.writeHead(document ? 503 : 502, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -117,6 +117,10 @@ export async function startAssetServer({ dist, backend, port = 0, host = "127.0.
     origin: `http://${host}:${address.port}`,
     setOutage(on) {
       state.outage = on;
+    },
+    /** Fails only the frontend paths that match, as an outage does, until set to null. */
+    setFailing(pattern) {
+      state.failing = pattern;
     },
     get outage() {
       return state.outage;
