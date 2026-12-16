@@ -212,6 +212,13 @@ async function unloadFromPage() {
 async function setLab(name, enabled, returnTo) {
   await page.evaluate(() => { location.hash = "#/settings/labs"; });
   const control = page.getByRole("switch", { name, exact: true });
+  // Releases after v0.1.16 cover Labs with a one-time warning until the user accepts it.
+  const warning = page.getByRole("dialog", { name: "Labs features are not stable", exact: true });
+  await waitFor(async () => (await control.isVisible()) || (await warning.isVisible()), "Labs settings did not render");
+  if (await warning.isVisible()) {
+    await warning.getByRole("button", { name: "I understand", exact: true }).click();
+    results.labsWarningAccepted = true;
+  }
   await control.waitFor();
   const expected = String(enabled);
   if (await control.getAttribute("aria-checked") !== expected) await control.click();
