@@ -61,7 +61,27 @@ node scripts/upgrade-rehearsal/break-target.mjs --input <release input> \
   --change right-panel-tab/chat-content --mode duplicate --out <new dir>
 ```
 
-It passes, with exit code 0, only when the build exits 4, its report is `rejected`, a diagnostic names the change, its extension point, its upstream file and `missing-anchor` or `ambiguous-anchor`, and the build left no `dist`, `dist.sha256` or `kiroshi.patch`. `<dir>/result.json` records the fixture commit, the command, the diagnostics and the result. Then build from clean sources again with the release's own input. Use a new directory, and compare the source difference with the earlier build of that input.
+It passes, with exit code 0, only when the build exits 4, its report is `rejected`, a diagnostic names the change, its extension point, its upstream file and `missing-anchor` or `ambiguous-anchor`, and the build left no `dist`, `dist.sha256` or `kiroshi.patch`. `<dir>/result.json` records the fixture commit, the command, the diagnostics and the result.
+
+Then show that the known-good build still runs in its own Desktop. The third form of the command runs one live check of a build in an earlier run's Desktop, with a fresh profile:
+
+```sh
+scripts/upgrade-rehearsal/rehearse.sh --input release-inputs/v0.1.16.json --work <old dir> \
+  --check recovery --build <old dir>/kiroshi --prefix <name> --port 19432 -- --thread-panels empty
+```
+
+Finally build from clean sources again with the newer release's own input. Use a new directory, and compare the source difference and output digests with the earlier build of that input.
+
+## Show that the empty-registry check catches stray markup
+
+[`fixtures/stray-details-region.mjs`](fixtures/stray-details-region.mjs) builds base Kiroshi whose thread details card renders an empty widget region. The live check of that build with `--thread-panels empty` must fail on the count of contributed regions in the open card:
+
+```sh
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
+  --change-set scripts/upgrade-rehearsal/fixtures/stray-details-region.mjs --checks none --out <stray dir>
+scripts/upgrade-rehearsal/rehearse.sh --input release-inputs/v0.1.16.json --work <old dir> \
+  --check stray-details --build <stray dir> --prefix <name> --port 19433 -- --thread-panels empty
+```
 
 ## Recover
 

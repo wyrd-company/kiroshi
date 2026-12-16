@@ -9,6 +9,9 @@
 #   scripts/upgrade-rehearsal/rehearse.sh --input <release input> --work <dir of that run> \
 #     --desktop-input <other release input> --desktop-work <dir of the other run> [--prefix <name>]
 #
+#   scripts/upgrade-rehearsal/rehearse.sh --input <release input> --work <dir of that run> \
+#     --check <name> --build <build dir> [--prefix <name>] [-- <live-check options>]
+#
 # The first form needs Docker and a checkout with no uncommitted changes. It writes:
 #   <work>/steps.tsv   one line per step: name, exit code, start and end (UTC)
 #   <work>/versions-start.txt, versions-end.txt   tools, Kiroshi revision and Docker images
@@ -19,13 +22,15 @@
 #   <work>/live-empty, live-combined, sidebar-keyboard, sidebar-pointer, outage   evidence
 # The second form runs the Kiroshi build of the first run in the other run's Desktop, where it
 # must stay blocked and restore that Desktop's bundled frontend, into <work>/mismatch-<version>.
+# The third form runs the live Desktop check of another build of the same input and revision in
+# this run's Desktop, such as the known-good build after a refused upgrade, into <work>/<name>.
 #
 # It stops before installing anything when the release checks, the change set check or the
 # download verification fail. It exits 0 only when every step passed.
 set -uo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-input="" work="" prefix="kiroshi-rehearsal" cpus="" workers=2 port=19400 desktop_input="" desktop_work=""
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+input="" work="" prefix="kiroshi-rehearsal" cpus="" workers=2 port=19400 desktop_input="" desktop_work="" check="" build=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --input) input=$2; shift 2 ;;
@@ -36,6 +41,9 @@ while [ $# -gt 0 ]; do
     --port) port=$2; shift 2 ;;
     --desktop-input) desktop_input=$2; shift 2 ;;
     --desktop-work) desktop_work=$2; shift 2 ;;
+    --check) check=$2; shift 2 ;;
+    --build) build=$2; shift 2 ;;
+    --) shift; break ;;
     -h|--help) usage ;;
     *) echo "Unknown option $1" >&2; usage ;;
   esac
@@ -126,6 +134,14 @@ sidebar() {
   stop_desktop "$name" "$evidence"
   return "$code"
 }
+
+if [ -n "$check" ]; then
+  # One live check of another build in this run's Desktop.
+  [ -n "$build" ] || usage
+  work=$(realpath "$work")
+  step "$check" live "$prefix-$check" "$(realpath "$build")" "$work/$check" "$port" "$@"
+  exit $?
+fi
 
 if [ -n "$desktop_input" ]; then
   # Mismatch: this run's Kiroshi build in the other release's Desktop.
