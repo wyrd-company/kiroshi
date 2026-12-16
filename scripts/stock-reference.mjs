@@ -1,41 +1,44 @@
 #!/usr/bin/env node
 // Builds the stock T3 Code web app from a release input, with no Kiroshi changes, as the clean
 // reference that derived builds are compared with. See release-inputs/README.md.
-import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { arch, platform, release as osRelease, tmpdir } from "node:os";
-import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
 
 import {
-  checkBuildInputs,
-  checkCapabilities,
-  checkDeclaredToolchain,
   checkLocalToolchain,
-  checkNoEnvFiles,
   checkOriginRelative,
   checkReleaseMetadata,
-  checkTagRevision,
-  classifyBuildInputs,
   digestFile,
   digestTree,
-  findEnvFiles,
   git,
   InputError,
   loadReleaseInput,
   parseSha256Sums,
   parseUpdateManifest,
   PrerequisiteError,
-  probeCapabilities,
-  readAtCommit,
-  resolveTag,
-  runnerEnvironment,
-  scanBuildInputsAtCommit,
   sha256Text,
   verifyAsset,
 } from "./release-input.mjs";
+import {
+  capture,
+  checkRelease,
+  CHECKS,
+  cleanEnvironment,
+  emptyDirectory,
+  fetchRelease,
+  kiroshiRevision,
+  kiroshiRoot,
+  linkToolchain,
+  progress,
+  resolveRemote,
+  runStep,
+  tally,
+  upstreamCi,
+  which,
+} from "./upstream-build.mjs";
 
 const USAGE = `Usage: node scripts/stock-reference.mjs <command> --input <file> [options]
 
@@ -70,20 +73,6 @@ Example:
   node scripts/stock-reference.mjs build --input release-inputs/v0.1.16.json \\
     --out /var/tmp/stock-v0.1.16`;
 
-const CHECKS = {
-  boot: { summary: "Boot the built web client in headless Chromium (CI: Build)", cwd: ".", command: ["node", "apps/web/scripts/verify-built-boot.ts"], browser: true },
-  unit: { summary: "Web unit tests (CI: Test Web, unit project)", cwd: "apps/web", command: (workers) => ["vp", "test", "run", "--project", "unit", `--maxWorkers=${workers}`] },
-  browser: {
-    summary: "Web browser tests in headless Chromium (CI: Test Web, browser project)",
-    cwd: "apps/web",
-    command: (workers) => ["vp", "test", "run", "--project", "browser", `--maxWorkers=${workers}`],
-    browser: true,
-  },
-};
-const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
-const SYSTEM_PATH = ["/usr/bin", "/bin"].join(delimiter);
-const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
 function parseArgs(argv) {
   const options = { checks: "boot,unit", workers: "4", platform: "linux-x64" };
   const flags = new Set(["json", "help"]);
@@ -105,177 +94,6 @@ function parseArgs(argv) {
   options.command = positional[0];
   if (positional.length > 1) throw new InputError(`Unexpected argument ${positional[1]}. Run with --help for usage.`);
   return options;
-}
-
-const progress = (message) => process.stderr.write(`${message}\n`);
-
-function which(command, pathValue = process.env.PATH ?? "") {
-  for (const directory of pathValue.split(delimiter)) {
-    if (directory && existsSync(join(directory, command))) return join(directory, command);
-  }
-  return null;
-}
-
-function emptyDirectory(path) {
-  if (existsSync(path)) {
-    if (!statSync(path).isDirectory() || readdirSync(path).length > 0) {
-      throw new InputError(`${path} is not empty. Choose a new or empty directory so the reference starts clean.`);
-    }
-  } else mkdirSync(path, { recursive: true });
-}
-
-function kiroshiRevision() {
-  try {
-    const revision = git(["-C", kiroshiRoot, "rev-parse", "HEAD"]).trim();
-    const dirty = git(["-C", kiroshiRoot, "status", "--porcelain", "--untracked-files=no"]).trim().length > 0;
-    return { revision, dirty };
-  } catch {
-    return { revision: null, dirty: null };
-  }
-}
-
-// Fetches only the release tag into a new repository and checks its commit and tree.
-function fetchRelease(input, repository, directory) {
-  git(["init", "--quiet", directory]);
-  git(["-C", directory, "fetch", "--quiet", "--depth=1", "--no-tags", repository, `+refs/tags/${input.tag}:refs/tags/${input.tag}`]);
-  const commit = git(["-C", directory, "rev-parse", `refs/tags/${input.tag}^{commit}`]).trim();
-  checkTagRevision(input, commit);
-  const tree = git(["-C", directory, "rev-parse", `${commit}^{tree}`]).trim();
-  if (tree !== input.tree) {
-    throw new PrerequisiteError("tag-revision", `Commit ${commit} has tree ${tree}, but the release input expects ${input.tree}. The fetched source is not the recorded release.`);
-  }
-  return { commit, tree };
-}
-
-// Runs every check that reads the release commit, before any of its code runs, and appends
-// each result to `results`.
-function checkRelease(input, gitDir, results) {
-  const record = (check, run, describe) => {
-    try {
-      const value = run();
-      results.push({ check, result: "passed", ...(describe ? { detail: describe(value) } : {}) });
-      return value;
-    } catch (error) {
-      if (error instanceof PrerequisiteError) results.push({ check, result: "failed", detail: error.message });
-      throw error;
-    }
-  };
-  const read = (path) => readAtCommit(gitDir, input.commit, path);
-  record(
-    "capabilities",
-    () => {
-      const probes = probeCapabilities(read);
-      checkCapabilities(input, probes);
-      return probes;
-    },
-    (probes) => probes.map((probe) => `${probe.id} present`).join(", "),
-  );
-  record(
-    "env-files",
-    () => checkNoEnvFiles(input, { present: findEnvFiles(gitDir, input.commit, input.build.workspace), viteConfig: read(`${input.build.workspace}/vite.config.ts`) }),
-    () => `no dotenv file the build loads at the release commit (.env and .env.local at the root, .env* in ${input.build.workspace}) and no envDir`,
-  );
-  record(
-    "declared-toolchain",
-    () => checkDeclaredToolchain(input, { packageJson: read("package.json"), lockfile: read(input.lockfile.path) }),
-    () => `node ${input.toolchain.node}, ${input.toolchain.packageManager}, lockfile sha256 ${input.lockfile.sha256}`,
-  );
-  const classification = record(
-    "build-inputs",
-    () => {
-      const result = classifyBuildInputs(scanBuildInputsAtCommit(gitDir, input.commit), input.build.environment);
-      checkBuildInputs(input, result);
-      return result;
-    },
-    (result) => `${Object.keys(result.set).length + result.unset.length} variables read, ${Object.keys(result.set).length} set, ${result.unset.length} unset`,
-  );
-  return { classification };
-}
-
-function resolveRemote(input, repository, results) {
-  progress(`==> resolve ${input.tag} in ${repository}`);
-  const resolved = resolveTag(repository, input.tag);
-  try {
-    checkTagRevision(input, resolved);
-    results.push({ check: "tag-revision", result: "passed", detail: `${input.tag} -> ${resolved}` });
-  } catch (error) {
-    results.push({ check: "tag-revision", result: "failed", detail: error.message });
-    throw error;
-  }
-}
-
-// Links the running Node.js and the pnpm on PATH into one directory, so the upstream commands
-// see only the recorded toolchain and the system directories.
-function linkToolchain(directory) {
-  const pnpm = which("pnpm");
-  if (!pnpm) throw new PrerequisiteError("local-toolchain", "pnpm is not on PATH. Install pnpm; it switches itself to the version the release pins.");
-  mkdirSync(directory, { recursive: true });
-  const links = { node: process.execPath, pnpm };
-  if (!which("git", SYSTEM_PATH)) {
-    const gitBinary = which("git");
-    if (!gitBinary) throw new PrerequisiteError("local-toolchain", "git is not on PATH. Install Git.");
-    links.git = gitBinary;
-  }
-  for (const [name, target] of Object.entries(links)) symlinkSync(realpathSync(target), join(directory, name));
-  return Object.fromEntries(Object.entries(links).map(([name, target]) => [name, realpathSync(target)]));
-}
-
-function cleanEnvironment(home, source, toolchainBin, extra = {}) {
-  return runnerEnvironment({ path: [join(source, "node_modules", ".bin"), toolchainBin, SYSTEM_PATH].join(delimiter), home }, extra);
-}
-
-function runStep(report, logs, name, command, { cwd, env }) {
-  const log = join(logs, `${name}.log`);
-  progress(`==> ${name}: ${command.join(" ")} (log: ${log})`);
-  const started = Date.now();
-  const fd = openSync(log, "w");
-  let run;
-  try {
-    run = spawnSync(command[0], command.slice(1), { cwd, env, stdio: ["ignore", fd, fd] });
-  } finally {
-    closeSync(fd);
-  }
-  const step = { name, command, cwd, env, exitCode: run.status ?? (run.signal ? 128 : 1), durationMs: Date.now() - started, log };
-  if (run.signal) step.signal = run.signal;
-  if (run.error) step.error = run.error.message;
-  report.steps.push(step);
-  if (run.signal === "SIGINT" || run.signal === "SIGTERM") {
-    progress(`Stopped by ${run.signal}.`);
-    process.exit(130);
-  }
-  progress(`    ${step.exitCode === 0 ? "done" : `failed with exit code ${step.exitCode}`} in ${Math.round(step.durationMs / 1000)}s`);
-  return step;
-}
-
-function capture(command, args, options) {
-  try {
-    return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
-  } catch (error) {
-    return null;
-  }
-}
-
-function upstreamCi(commit) {
-  if (!which("gh")) return { status: "unavailable", reason: "gh is not installed" };
-  try {
-    const raw = execFileSync("gh", ["api", "--paginate", `repos/pingdotgg/t3code/commits/${commit}/check-runs?per_page=100`, "--jq", ".check_runs[] | [.name, .status, (.conclusion // \"\"), .html_url] | @tsv"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const runs = raw
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [name, status, conclusion, url] = line.split("\t");
-        return { name, status, conclusion, url };
-      });
-    const counts = {};
-    for (const run of runs) counts[run.conclusion || run.status] = (counts[run.conclusion || run.status] ?? 0) + 1;
-    const failed = runs.filter((run) => FAILED_CONCLUSIONS.has(run.conclusion) || run.status !== "completed");
-    return { status: failed.length === 0 && runs.length > 0 ? "passed" : runs.length === 0 ? "unavailable" : "failed", total: runs.length, counts, failed, runs };
-  } catch (error) {
-    return { status: "unavailable", reason: (error.stderr || error.message || "").toString().trim().split("\n")[0] };
-  }
 }
 
 function writeReports(out, report) {
@@ -341,13 +159,6 @@ function renderMarkdown(report) {
     lines.push("");
   }
   return `${lines.join("\n")}\n`;
-}
-
-function tally(log) {
-  const text = readFileSync(log, "utf8").replace(/\x1b\[[0-9;]*m/g, "");
-  const files = text.match(/Test Files\s+([^\n]+)/)?.[1]?.trim();
-  const tests = text.match(/\n\s+Tests\s+([^\n]+)/)?.[1]?.trim();
-  return files ? `files ${files}; tests ${tests}` : text.includes("booted and mounted React") ? "booted and mounted React" : undefined;
 }
 
 async function build(options, input, inputFile) {
