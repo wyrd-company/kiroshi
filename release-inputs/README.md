@@ -1,6 +1,6 @@
 # Release inputs
 
-A release input pins one upstream T3 Code release as the starting point for a Kiroshi build. It names the tag and the commit the tag must resolve to, the toolchain and lockfile at that commit, the matching Desktop and server downloads, and how the web build treats every variable it reads. [`v0.1.16.json`](v0.1.16.json) is the first release whose Desktop can load a custom frontend.
+A release input pins one upstream T3 Code release as the starting point for a Kiroshi build. It names the tag and the commit the tag must resolve to, the toolchain and lockfile at that commit, the matching Desktop and server downloads, and how the web build treats every variable it reads. [`v0.1.16.json`](v0.1.16.json) is the first release whose Desktop can load a custom frontend. [`v0.1.17-nightly.20261215.6275.json`](v0.1.17-nightly.20261215.6275.json) is a published nightly that the [upgrade rehearsal](../scripts/upgrade-rehearsal/README.md) uses as the newer release. It is for rehearsals only and is never promoted or published.
 
 `scripts/stock-reference.mjs` turns a release input into the stock reference: the upstream web app built unchanged, with a report of what went in and what came out. Kiroshi builds are compared with it.
 
