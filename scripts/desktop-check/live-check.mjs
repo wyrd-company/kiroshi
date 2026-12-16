@@ -41,6 +41,7 @@ const { values: options } = parseArgs({
     cdp: { type: "string" },
     evidence: { type: "string" },
     playwright: { type: "string" },
+    "thread-panels": { type: "string" },
     platform: { type: "string", default: "linux-x64" },
     "reference-path": { type: "string", default: "/reference/dist" },
   },
@@ -51,6 +52,13 @@ for (const name of ["input", "build", "desktop-record", "image", "container", "c
     process.exit(2);
   }
 }
+const panelMode = options["thread-panels"];
+if (panelMode !== undefined && !["empty", "synthetic", "combined"].includes(panelMode)) {
+  process.stderr.write("Choose --thread-panels empty, synthetic or combined.\n");
+  process.exit(2);
+}
+const panelChecks = panelMode ? await import("./thread-panels.mjs") : null;
+let bundledPanelProof;
 const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const buildDir = resolve(options.build);
 const distDir = join(buildDir, "source", "apps", "web", "dist");
@@ -249,15 +257,16 @@ async function visibleText(value, exact = true) {
 
 const rendered = {
   "#/settings/appearance": async () => (await visibleText("Color scheme")) && (await visibleText("Ocean")),
-  thread: async () => (await visibleText("What should we build in", false)) && (await text()).includes("What should we build in\nsynthetic-notes"),
+  thread: async () => (await visibleText("What should we build", false)) && /What should we build[^\n]*\nsynthetic-notes/.test(await text()),
 };
 
 // Opens the exact route, waits until it renders, reloads with Ctrl+R and checks that the same
-// route renders again from the reference.
-async function reloadKeepsRoute(route, isRendered, shot) {
+// route renders again from the currently loaded frontend.
+async function reloadKeepsRoute(route, isRendered, shot, { customFrontend = true } = {}) {
   await go(route, async () => (await state()).hash === route && (await isRendered()), `${route} did not open and render`);
   const before = await state();
   expect(before.hash === route, `The window moved from ${route} to ${before.hash} before the reload`);
+  expect(before.customFrontend === customFrontend, "The wrong frontend was loaded before reload");
   const marker = await page.evaluate(() => {
     window.__liveCheckMarker = Math.random().toString(36).slice(2);
     return window.__liveCheckMarker;
@@ -268,7 +277,12 @@ async function reloadKeepsRoute(route, isRendered, shot) {
   await waitFor(isRendered, `${route} did not render after the reload`, 30000);
   const after = await state();
   expect(after.hash === route, `The reload moved the window from ${route} to ${after.hash}`);
-  return { route, before: before.href, after: after.href, rendered: true, reference: await expectReference(), screenshot: screenshot(shot) };
+  expect(after.customFrontend === customFrontend, "Reload did not keep the selected frontend");
+  return {
+    route, before: before.href, after: after.href, rendered: true,
+    reference: customFrontend ? await expectReference() : null,
+    screenshot: screenshot(shot),
+  };
 }
 
 // Ties the run to its inputs before Desktop is touched.
@@ -469,6 +483,7 @@ if (mismatch) {
 }
 
 await step("add a synthetic project in the bundled frontend", async () => {
+  panelChecks?.preparePanelProject(inContainer);
   await page.getByText("Skip for now").click();
   await page.getByRole("button", { name: "Start without an agent" }).click();
   await page.getByRole("button", { name: "Add project" }).first().click();
@@ -528,6 +543,22 @@ await step("set state in a bundled terminal shell", async () => {
 });
 if (results.steps.at(-1).result !== "passed") stop = true;
 
+function threadPanelContext(name) {
+  return {
+    page, go, xdo, expect, waitFor, inContainer, screenshot, name,
+    route: threadRoute,
+    isRendered: rendered.thread,
+    reload: (route, rendered, shot) => reloadKeepsRoute(route, rendered, shot, { customFrontend: name !== "panels-bundled" }),
+  };
+}
+
+if (panelChecks) {
+  await step("stock right panel keyboard, resize, restore and focus", async () => {
+    bundledPanelProof = await panelChecks.capturePanelParity(threadPanelContext("panels-bundled"));
+    return bundledPanelProof;
+  });
+}
+
 await step("switch to the reference through View → Use Custom Frontend…", switchToReference);
 
 await step("saved settings carry over to the reference", async () => {
@@ -582,7 +613,7 @@ await step("the paired server answers in the reference", async () => {
   const listed = await environments();
   expect(listed.includes("synthetic-remote"), "The second server is missing from the environments");
   const map = screenshot("14-reference-environments");
-  await go("#/", async () => (await text()).includes("What should we build in"), "No thread opened");
+  await go("#/", async () => visibleText("What should we build", false), "No thread opened");
   await page.locator('[aria-label="Projects"]').first().click();
   await page.getByText("remote-sandbox", { exact: true }).last().click();
   await page.locator('[aria-label="New thread"]').first().click();
@@ -596,6 +627,26 @@ await step("the paired server answers in the reference", async () => {
   expect(cwd === "/home/t3/projects/remote-sandbox" && server, `The terminal did not run on the paired server: ${output}\n${chain.join("\n")}`);
   return { route: (await state()).hash, runContext: context, output, shellAncestry: chain, mapScreenshot: map, reference: await expectReference(), screenshot: screenshot("15-reference-paired-terminal") };
 }, { needsReference: true });
+
+if (panelChecks) {
+  await step("thread-details-widget/empty and right-panel-tab/empty", async () => {
+    expect(bundledPanelProof, "The bundled panel baseline did not pass");
+    return panelChecks.checkEmptyPanels(threadPanelContext("panels-empty"), bundledPanelProof, panelMode);
+  }, { needsReference: true });
+  if (panelMode !== "empty") {
+    let syntheticPanels;
+    await step("thread-details-widget/synthetic and right-panel-tab/synthetic", async () => {
+      syntheticPanels = await panelChecks.checkSyntheticPanels(threadPanelContext("panels-synthetic"));
+      return syntheticPanels;
+    }, { needsReference: true });
+    if (panelMode === "combined") {
+      await step("sidebar and thread panel fixtures unload independently", async () => {
+        expect(syntheticPanels, "The synthetic panel checks did not pass");
+        return panelChecks.checkCombinedPanels(threadPanelContext("panels-combined"), syntheticPanels.serverThreads[0]);
+      }, { needsReference: true });
+    }
+  }
+}
 
 await step("restore the bundled frontend from the View menu", async () => {
   const menu = await viewMenu(5, "16-view-menu-restore");

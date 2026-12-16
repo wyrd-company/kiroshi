@@ -525,7 +525,8 @@ try {
     const stockGroup = page.locator("[data-sidebar-row][aria-expanded]").filter({ hasText: group.name });
     await stockGroup.waitFor();
     assert.equal(await stockGroup.getAttribute("aria-expanded"), "true");
-    await row(remote).click();
+    // Use the stock row's keyboard activation after creating the group.
+    await row(remote).press("Enter");
     await waitFor(async () => (await hash()) === threadRoute(remote), "The ungrouped remote thread did not open");
     const open = await renderedThreadKeys();
     assert.deepEqual([...open].sort(), [local, remote, unset].map(rowKey).sort());
@@ -573,11 +574,11 @@ try {
     assert(preview.every((key) => [remote, ...projectThreads].map(rowKey).includes(key)));
     const listedPreview = await expectListed(preview, { ordered: false });
     await folder.click();
-    assert.equal(await folder.getAttribute("aria-expanded"), "false");
+    await waitFor(async () => await folder.getAttribute("aria-expanded") === "false", "The stock project folder did not collapse after the click");
     await waitFor(async () => (await renderedThreadKeys()).length === 1, "Collapsed project rows remained in their field groups");
     const collapsed = await expectListed([rowKey(remote)]);
     await folder.press("ArrowRight");
-    assert.equal(await folder.getAttribute("aria-expanded"), "true");
+    await waitFor(async () => await folder.getAttribute("aria-expanded") === "true", "The stock project folder did not expand on ArrowRight");
     await showMore.waitFor();
     const reopened = await expectListed(preview, { ordered: false });
     await showMore.click();

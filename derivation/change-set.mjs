@@ -6,6 +6,7 @@
 // instead of matching somewhere else. Every edit must still leave the stock behavior in place.
 
 import { KIROSHI_UNOFFICIAL_NOTICE } from "./web/kiroshi/brand.ts";
+import { threadContributionEdits } from "./thread-contributions.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
 
 const KIROSHI_IMPORT_NOTE = "// Kiroshi: see derivation/README.md in the Kiroshi repository.\n";
@@ -176,6 +177,7 @@ export default {
       mode: "replace",
       text: "  createModuleHotContext: () => ({ accept() {}, prune() {} }),\n",
     },
+    ...threadContributionEdits,
     ...sidebarChanges,
 
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the

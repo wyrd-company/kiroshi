@@ -178,6 +178,19 @@ To exercise a different Desktop release, use its verified release input, downloa
 
 The mismatch run opens the build through the native picker, verifies the served files and sees the two versions before and after a document reload. It checks the absence of the stock bootstrap and app entry from resource timing, and checks for the extension runtime and the stock app in the document. It clicks **Restore Bundled Frontend**, then reads the saved Desktop settings and verifies that the bundled page renders and serves the same document bytes as before the switch. `results.json` ties both runs to the build revision and records the verified installer and server, runtime versions, assertions and screenshots.
 
+### Details widgets and right-panel tabs
+
+The [thread contribution edits](thread-contributions.mjs) add a widget region after the stock details controls and place contributed tabs in the stock panel. The panel stores a thread's contributed tabs and their selection under `kiroshi:right-panel-tabs:v1`. Plugin tabs in another thread get fresh instances. Restoring the saved selection without its plugin shows the saved tab and a close control.
+
+The default build has an empty registry and no synthetic fixture API. Use the [live Desktop check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) with `--thread-panels empty` to compare the bundled and derived details controls, keyboard actions, resize, reload and focus. For the synthetic check, build a separate candidate with the fixture overlay:
+
+```sh
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
+  --change-set derivation/fixtures/thread-panels-change-set.mjs --out <fixture-build>
+```
+
+Mount the fixture build in a fresh live Desktop container and run the check with `--thread-panels synthetic`. It starts with the empty comparison, then seeds real threads through the stock connection in the local and paired projects. It checks a widget update in the same details card, disposal on navigation to a closed details card and on unload, and a working terminal and diff alongside the contribution. It also checks that returning to a server thread keeps typing in a stock editor, while explicit tab activation, reload and unload each have their expected focus and selection behavior. It also exercises asynchronous failures and Retry for both kinds of contribution, including focus preservation when the user moves to another control. The build's change set report names the two integration points and rejects missing, ambiguous or incompatible anchors. The live check records the build revision and release digests, results and screenshots in the evidence directory.
+
 ## Sidebar extension checks
 
 The sidebar mounts registered widgets and page entries after the stock navigation. Plugin pages use the stock router and history inside the authenticated layout. The thread field controls display, group and filter the rows selected by stock project, shelf and search rules. Field grouping uses a single list of the threads the stock sidebar currently shows and preserves their stock order within each field group. In that view, **Stock list controls** keeps the original thread group, project folder and shelf controls available below the rows. Collapsing a group or folder omits its hidden threads from the field view, and expanding it or choosing **Show more** adds the rows stock would show. Search observes the stock result list for its query before the field filter runs. Reordering by drag uses the stock list view. The empty registry renders no extension controls.
@@ -194,3 +207,14 @@ node scripts/desktop-check/sidebar-check.mjs \
 ```
 
 The check compares controls, row order, thread shortcuts and keyboard focus with the stock reference before enabling extensions and after unloading them. It records the scopes and field values for identical thread IDs on two servers, exercises the sidebar's page history and verifies that an ordinary build starts with no fixture API. `sidebar-results.json` records the build digests, Desktop and server versions, observed behavior and screenshots. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
+
+### Combined sidebar and thread panel check
+
+Build a separate Desktop fixture output with both definitions and the shared setup helpers:
+
+```sh
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
+  --change-set derivation/fixtures/combined-change-set.mjs --out <combined-fixture-build>
+```
+
+Mount that output in a fresh Desktop container and run the [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) with `--thread-panels combined`. After the panel parity and lifecycle checks, it enables both fixtures on a real server thread, types a note, and checks that unloading the sidebar preserves the same panel input and note. It unloads the panels and checks for disposal and recovery to Diff, then repeats in reverse and checks that the sidebar widget and field observer keep their instances. Run the standalone sidebar check above for sidebar navigation, search and stock-list parity.
