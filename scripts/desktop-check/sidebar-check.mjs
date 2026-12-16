@@ -170,13 +170,17 @@ async function sidebarSnapshot(first, second) {
   assert.equal(await search.inputValue(), "");
   assert.deepEqual(await focus(), before);
   // Clearing a search saves it in stock Desktop and makes Recent searches available.
-  const snapshot = await stockSidebar.evaluate((sidebar) => ({
-    controls: [...sidebar.querySelectorAll("button[aria-label], a[aria-label], input[aria-label]")]
-      .filter((element) => !element.closest("[data-thread-item]"))
-      .map((element) => element.getAttribute("aria-label"))
-      .filter((label) => label !== "Kiroshi home" && label !== "T3 Code home"),
-    rows: [...sidebar.querySelectorAll("[data-sidebar-row]")].map((element) => element.getAttribute("data-sidebar-row")),
-  }));
+  const snapshot = await stockSidebar.evaluate((sidebar) => {
+    // This stock warning follows host load, which can change between renderer launches.
+    const pressureNotice = sidebar.querySelector("[data-host-pressure]")?.parentElement;
+    return {
+      controls: [...sidebar.querySelectorAll("button[aria-label], a[aria-label], input[aria-label]")]
+        .filter((element) => !element.closest("[data-thread-item]") && !pressureNotice?.contains(element))
+        .map((element) => element.getAttribute("aria-label"))
+        .filter((label) => label !== "Kiroshi home" && label !== "T3 Code home"),
+      rows: [...sidebar.querySelectorAll("[data-sidebar-row]")].map((element) => element.getAttribute("data-sidebar-row")),
+    };
+  });
   await row(first).focus();
   await page.keyboard.press("ArrowDown");
   const next = await focus();
