@@ -10,7 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ChangeSetError, formatDiagnostic, IntegrationError, planChangeSet, validateChangeSet, writePlan } from "./change-set.mjs";
-import { compareBranding, scanBranding } from "./branding.mjs";
+import { compareBranding, reviewedFor, scanBranding } from "./branding.mjs";
 import { checkIdentity, noticeText } from "./identity.mjs";
 import { checkLocalToolchain, checkOriginRelative, digestTree, git, InputError, loadReleaseInput, PrerequisiteError, sha256Text } from "./release-input.mjs";
 import { compareTrees } from "./compare-output.mjs";
@@ -120,13 +120,13 @@ async function integrate(loaded, input, checkout, report) {
 
 const BRANDING_REVIEW = "derivation/branding-review.json";
 
-/** Compares the changed source's remaining "T3 Code" lines with the reviewed list. */
-function reviewBranding(checkout, list) {
-  const reviewed = JSON.parse(readFileSync(resolve(kiroshiRoot, list), "utf8"));
+/** Compares the changed source's remaining "T3 Code" lines with the list reviewed for the release. */
+function reviewBranding(checkout, list, tag) {
+  const occurrences = reviewedFor(JSON.parse(readFileSync(resolve(kiroshiRoot, list), "utf8")).occurrences, tag);
   const found = scanBranding(checkout);
-  const { unreviewed, stale } = compareBranding(found, reviewed.occurrences);
+  const { unreviewed, stale } = compareBranding(found, occurrences);
   const counts = {};
-  for (const entry of reviewed.occurrences) counts[entry.reason] = (counts[entry.reason] ?? 0) + 1;
+  for (const entry of occurrences) counts[entry.reason] = (counts[entry.reason] ?? 0) + 1;
   return { list: relative(kiroshiRoot, resolve(kiroshiRoot, list)), found: found.length, reviewed: counts, unreviewed, stale };
 }
 
@@ -342,7 +342,7 @@ async function build(options, input, inputFile) {
     const plan = await integrate(loaded, input, source, report);
     writePlan(plan, source);
     report.sourceDifference = recordDifference(source, input.commit, out);
-    report.branding = reviewBranding(source, options["branding-review"]);
+    report.branding = reviewBranding(source, options["branding-review"], input.tag);
     if (report.branding.unreviewed.length + report.branding.stale.length > 0) {
       return finish("failed", `branding: ${report.branding.unreviewed.length} unreviewed and ${report.branding.stale.length} stale T3 Code lines; see ${report.branding.list}`, 1);
     }
@@ -470,7 +470,7 @@ async function check(options, input, inputFile) {
     const plan = await integrate(loaded, input, scratch, report);
     writePlan(plan, scratch);
     report.sourceDifference = recordDifference(scratch, input.commit, null);
-    report.branding = reviewBranding(scratch, options["branding-review"]);
+    report.branding = reviewBranding(scratch, options["branding-review"], input.tag);
     report.result = report.branding.unreviewed.length + report.branding.stale.length === 0 ? "passed" : "failed";
     if (report.result === "failed") code = 1;
   } catch (error) {

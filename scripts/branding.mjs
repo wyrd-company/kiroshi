@@ -56,6 +56,14 @@ export function scanBranding(checkout) {
 }
 
 /**
+ * The reviewed places that apply to one release. A place that only some releases contain lists
+ * their tags in `releases`; a place without `releases` applies to every release.
+ */
+export function reviewedFor(occurrences, tag) {
+  return occurrences.filter((entry) => entry.releases === undefined || entry.releases.includes(tag));
+}
+
+/**
  * Compares the places found with the reviewed list. `unreviewed` are new places, which need a
  * reason or a change; `stale` are reviewed places that are gone, which the list should drop.
  */

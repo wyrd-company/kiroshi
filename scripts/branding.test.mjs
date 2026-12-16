@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import { compareBranding, scanBranding } from "./branding.mjs";
+import { compareBranding, reviewedFor, scanBranding } from "./branding.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "branding-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -39,4 +39,16 @@ test("reports each new line and each reviewed line that is gone, counting repeat
   const result = compareBranding([line("x"), line("x"), line("y")], [line("x"), line("z")]);
   assert.deepEqual(result, { unreviewed: [line("x"), line("y")], stale: [line("z")] });
   assert.deepEqual(compareBranding([line("x")], [{ ...line("x"), reason: "desktop" }]), { unreviewed: [], stale: [] });
+});
+
+test("applies a reviewed line to the releases it lists and an unscoped line to every release", () => {
+  const every = { file: "a.ts", text: "x", reason: "server" };
+  const older = { file: "a.ts", text: "y", reason: "server", releases: ["v1.0.0"] };
+  const newer = { file: "a.ts", text: "z", reason: "server", releases: ["v1.1.0", "v1.2.0"] };
+  assert.deepEqual(reviewedFor([every, older, newer], "v1.0.0"), [every, older]);
+  assert.deepEqual(reviewedFor([every, older, newer], "v1.2.0"), [every, newer]);
+  assert.deepEqual(reviewedFor([every, older, newer], "v2.0.0"), [every]);
+  const found = [{ file: "a.ts", text: "x" }, { file: "a.ts", text: "z" }];
+  assert.deepEqual(compareBranding(found, reviewedFor([every, older, newer], "v1.1.0")), { unreviewed: [], stale: [] });
+  assert.deepEqual(compareBranding(found, reviewedFor([every, older, newer], "v1.0.0")), { unreviewed: [{ file: "a.ts", text: "z" }], stale: [{ file: "a.ts", text: "y" }] });
 });
