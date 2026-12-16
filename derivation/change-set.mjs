@@ -79,6 +79,16 @@ export default {
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.
     {
+      id: "identity/default-theme-label",
+      purpose: "identity",
+      reason: "The default theme uses Kiroshi's name while retaining its identifier and stock colors.",
+      kind: "edit",
+      file: "apps/web/src/components/settings/ThemePreviewCircles.tsx",
+      anchor: '    id: "default",\n    label: "T3 Code",',
+      mode: "replace",
+      text: '    id: "default",\n    label: "Kiroshi",',
+    },
+    {
       id: "identity/title-stamp",
       purpose: "identity",
       reason: "The build stamps the window title with the app's name.",
