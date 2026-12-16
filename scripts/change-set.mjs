@@ -14,7 +14,7 @@
 // A change that mounts an extension point also names `point` and `contractVersion`, which
 // the frontend extension contract's `checkIntegration` checks.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { checkIntegration } from "../packages/frontend-extensions/src/index.ts";
@@ -192,16 +192,82 @@ export function planChangeSet(changeSet, { checkout, kiroshiRoot, generators = {
       results.push({ id: change.id, kind: change.kind, purpose: change.purpose, file: change.to, result: "planned", from: change.from, files: copied.length });
     }
   }
+  for (const problem of pathProblems(files, checkout)) {
+    for (const id of problem.changes) {
+      const change = changeSet.changes.find((entry) => entry.id === id);
+      if (diagnostics.some((diagnostic) => diagnostic.change === id && diagnostic.code === problem.code && diagnostic.file === problem.file)) continue;
+      diagnostics.push({ change: id, ...(change.point ? { point: change.point } : {}), file: problem.file, code: problem.code, message: problem.message });
+      const result = results.find((entry) => entry.id === id);
+      if (result) Object.assign(result, { result: "failed", code: problem.code });
+    }
+  }
   return { files, results, diagnostics };
 }
 
-/** Writes a plan into the checkout. Call only when the plan has no diagnostics. */
+const statOrNull = (path) => {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Finds planned writes the file system would refuse or that would leave the checkout half
+ * changed: a path beneath an existing file, symbolic link or other non-directory, a path that is
+ * itself a directory, and a planned file that another planned path needs as a directory.
+ */
+function pathProblems(files, checkout) {
+  const problems = [];
+  const report = (file, changes, code, message) => {
+    if (!problems.some((problem) => problem.file === file && problem.code === code)) problems.push({ file, changes, code, message });
+  };
+  for (const [path, entry] of files) {
+    const parts = path.split("/");
+    for (let index = 1; index < parts.length; index += 1) {
+      const ancestor = parts.slice(0, index).join("/");
+      if (files.has(ancestor)) {
+        report(ancestor, [...new Set([...entry.changes, ...files.get(ancestor).changes])], "path-conflict", `${ancestor} is planned as a file and as the folder of ${path}.`);
+        break;
+      }
+      const stat = statOrNull(join(checkout, ...ancestor.split("/")));
+      if (stat === null) break;
+      if (!stat.isDirectory()) {
+        report(ancestor, entry.changes, "blocked-path", `${ancestor} is ${stat.isSymbolicLink() ? "a symbolic link" : "a file"} in this release, so ${path} cannot be written beneath it.`);
+        break;
+      }
+    }
+    const own = statOrNull(join(checkout, ...parts));
+    if (own !== null && !own.isFile()) report(path, entry.changes, "blocked-path", `${path} is ${own.isDirectory() ? "a folder" : own.isSymbolicLink() ? "a symbolic link" : "not a regular file"} in this release, so it cannot be written as a file.`);
+  }
+  return problems;
+}
+
+/**
+ * Writes a plan into the checkout. Call only when the plan has no diagnostics. When a write fails
+ * anyway, it restores every file it changed, removes the files and folders it created and
+ * rethrows, so the checkout is never left half changed.
+ */
 export function writePlan(plan, checkout) {
   if (plan.diagnostics.length > 0) throw new IntegrationError(plan.diagnostics);
-  for (const [path, { content }] of [...plan.files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const full = join(checkout, ...path.split("/"));
-    mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, content);
+  const undo = [];
+  try {
+    for (const [path, { content }] of [...plan.files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const full = join(checkout, ...path.split("/"));
+      let missing = dirname(full);
+      while (!existsSync(dirname(missing)) && dirname(missing) !== missing) missing = dirname(missing);
+      if (!existsSync(dirname(full))) undo.push({ folder: missing });
+      mkdirSync(dirname(full), { recursive: true });
+      undo.push({ file: full, original: existsSync(full) ? readFileSync(full) : null });
+      writeFileSync(full, content);
+    }
+  } catch (error) {
+    for (const step of undo.reverse()) {
+      if (step.folder) rmSync(step.folder, { recursive: true, force: true });
+      else if (step.original === null) rmSync(step.file, { force: true });
+      else writeFileSync(step.file, step.original);
+    }
+    throw error;
   }
   for (const result of plan.results) result.result = "applied";
 }

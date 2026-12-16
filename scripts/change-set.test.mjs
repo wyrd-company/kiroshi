@@ -3,7 +3,7 @@
 //   node --test scripts/
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -181,5 +181,70 @@ describe("planning and applying", () => {
       ],
     );
     assert.match(formatDiagnostic(plan.diagnostics[0]), /^unknown \(extension point toolbar-widget, apps\/web\/index\.html\): unknown-extension-point: /);
+  });
+
+  test("refuses a path beneath a file and writes nothing", () => {
+    const checkout = upstream();
+    writeFileSync(join(checkout, "apps/web/src/kiroshi"), "an upstream file where the runtime folder would go\n");
+    const set = goodSet();
+    set.changes = set.changes.filter((change) => ["identity/title", "runtime/files"].includes(change.id)).map((change) => (change.id === "runtime/files" ? { ...change, to: "apps/web/src/kiroshi/host" } : change));
+    const plan = planChangeSet(set, { checkout, kiroshiRoot: kiroshi(), generators, context: { tag: "v1" } });
+    assert.deepEqual(
+      plan.diagnostics.map((diagnostic) => [diagnostic.change, diagnostic.file, diagnostic.code]),
+      [["runtime/files", "apps/web/src/kiroshi", "blocked-path"]],
+    );
+    assert.match(formatDiagnostic(plan.diagnostics[0]), /apps\/web\/src\/kiroshi is a file in this release, so apps\/web\/src\/kiroshi\/host\/(nested\/mark\.tsx|runtime\.ts) cannot be written beneath it/);
+    assert.throws(() => writePlan(plan, checkout), IntegrationError);
+    assert.equal(readFileSync(join(checkout, "apps/web/index.html"), "utf8"), "<title>Stock</title>\n<body></body>\n", "the title edit was not written");
+  });
+
+  test("refuses a path through a symbolic link, which could leave the checkout", () => {
+    const checkout = upstream();
+    const outside = mkdtempSync(join(scratch, "outside-"));
+    symlinkSync(outside, join(checkout, "apps/web/src/kiroshi"));
+    const set = { schema: 1, changes: [goodSet().changes.find((change) => change.id === "runtime/files")] };
+    const plan = planChangeSet(set, { checkout, kiroshiRoot: kiroshi() });
+    assert.deepEqual(plan.diagnostics.map((diagnostic) => [diagnostic.file, diagnostic.code]), [["apps/web/src/kiroshi", "target-exists"]]);
+    const nested = { schema: 1, changes: [{ ...base, id: "runtime/nested", kind: "add", to: "apps/web/src/kiroshi/inner/file.ts", from: "derivation/notes.txt" }] };
+    const nestedPlan = planChangeSet(nested, { checkout, kiroshiRoot: kiroshi() });
+    assert.deepEqual(nestedPlan.diagnostics.map((diagnostic) => [diagnostic.file, diagnostic.code]), [["apps/web/src/kiroshi", "blocked-path"]]);
+    assert.match(nestedPlan.diagnostics[0].message, /is a symbolic link in this release/);
+  });
+
+  test("refuses one planned path inside another", () => {
+    const checkout = upstream();
+    const set = {
+      schema: 1,
+      changes: [
+        { ...base, id: "notice/a", kind: "add", to: "apps/web/public/extra", from: "derivation/notes.txt" },
+        { ...base, id: "notice/b", kind: "add", to: "apps/web/public/extra/inner.txt", from: "derivation/notes.txt" },
+      ],
+    };
+    const plan = planChangeSet(set, { checkout, kiroshiRoot: kiroshi() });
+    assert.deepEqual(
+      plan.diagnostics.map((diagnostic) => [diagnostic.change, diagnostic.file, diagnostic.code]),
+      [
+        ["notice/b", "apps/web/public/extra", "path-conflict"],
+        ["notice/a", "apps/web/public/extra", "path-conflict"],
+      ],
+    );
+  });
+
+  test("restores the checkout when a write fails part way", { skip: process.getuid?.() === 0 ? "root ignores folder permissions" : false }, () => {
+    const checkout = upstream();
+    const plan = planChangeSet(goodSet(), { checkout, kiroshiRoot: kiroshi(), generators, context: { tag: "v1" } });
+    assert.deepEqual(plan.diagnostics, []);
+    // apps/web/index.html is written before apps/web/public/NOTICE.txt, which this refuses.
+    chmodSync(join(checkout, "apps/web/public"), 0o555);
+    try {
+      assert.throws(() => writePlan(plan, checkout), /EACCES/);
+    } finally {
+      chmodSync(join(checkout, "apps/web/public"), 0o755);
+    }
+    assert.equal(readFileSync(join(checkout, "apps/web/index.html"), "utf8"), "<title>Stock</title>\n<body></body>\n");
+    assert.equal(readFileSync(join(checkout, "apps/web/src/bootstrap.ts"), "utf8"), 'import { a } from "./a";\n\nexport const boot = start();\n');
+    assert.equal(existsSync(join(checkout, "apps/web/public/NOTICE.txt")), false);
+    assert.equal(existsSync(join(checkout, "apps/web/src/kiroshi")), false, "the folders it created are gone");
+    assert.notEqual(plan.results[0].result, "applied");
   });
 });
