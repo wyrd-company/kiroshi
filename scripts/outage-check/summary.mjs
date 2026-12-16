@@ -138,6 +138,8 @@ export function summarize(results, retained) {
   // The stock comparison means something only when stock's terminal worked with assets served.
   add("stock reference: a terminal runs a command before the outage", stockTerminal?.before === true, JSON.stringify(stockTerminal ?? null));
   add("kiroshi: a terminal opened before the outage keeps working during it", terminal?.running === true, JSON.stringify(terminal ?? null));
-  add("kiroshi: a new terminal during the outage behaves as in stock", terminal?.opened === stockTerminal?.opened, `Kiroshi ${terminal?.opened}, stock ${stockTerminal?.opened}`);
+  // A new terminal must open and run in a fresh shell in both builds; both failing is not parity
+  // that this check can credit.
+  add("kiroshi: a new terminal opened during the outage works, as in stock", terminal?.opened === true && stockTerminal?.opened === true, `Kiroshi ${terminal?.observed?.opened ?? terminal?.opened}; stock ${stockTerminal?.observed?.opened ?? stockTerminal?.opened}`);
   return checks;
 }

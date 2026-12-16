@@ -122,7 +122,7 @@ test("fails a terminal comparison whose stock terminal did not work before the o
   const run = passingRun();
   run.builds.stock.terminal = { before: false, running: false, opened: false };
   run.builds.kiroshi.terminal.opened = false;
-  assert.deepEqual(failed(summarize(run, retained)), ["stock reference: a terminal runs a command before the outage"]);
+  assert.deepEqual(failed(summarize(run, retained)), ["stock reference: a terminal runs a command before the outage", "kiroshi: a new terminal opened during the outage works, as in stock"]);
   run.builds.kiroshi.terminal.running = false;
   assert.ok(failed(summarize(run, retained)).includes("kiroshi: a terminal opened before the outage keeps working during it"));
 });
@@ -197,4 +197,11 @@ test("accepts a declared message the page shows when the check's own text is ano
   assert.deepEqual(failed(summarize(run, retained)), [BROKEN]);
   terminal.shown = ["Unable to load libghostty-vt"];
   assert.deepEqual(failed(summarize(run, retained)), []);
+});
+
+test("fails when neither build's new terminal opens", () => {
+  const run = passingRun();
+  run.builds.kiroshi.terminal.opened = false;
+  run.builds.stock.terminal.opened = false;
+  assert.deepEqual(failed(summarize(run, retained)), ["kiroshi: a new terminal opened during the outage works, as in stock"]);
 });
