@@ -394,6 +394,12 @@ async function checkFailureFocus(region, outside, screenshot, label) {
   await trigger.focus();
   await trigger.press("Enter");
   await notice.waitFor();
+  // Let the stock popover run any focus restoration queued for the next frame.
+  await notice.evaluate(() =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    ),
+  );
   const failureFocusedNotice = await isFocused(notice);
   const shot = screenshot(`thread-${label}-failure`);
 
@@ -628,9 +634,15 @@ export async function checkSyntheticPanels(context) {
     ui.views, ui.tab(pluginTab), screenshot, "tab",
   );
   await showDetails();
-  const widgetFailure = await checkFailureFocus(
-    stockCard, stockCard.getByRole("button", { name: "Commit", exact: true }), screenshot, "widget",
-  );
+  const widgetFailure = {
+    ...await checkFailureFocus(
+      stockCard,
+      stockCard.getByRole("button", { name: "Commit", exact: true }),
+      screenshot,
+      "widget",
+    ),
+    layout: await stockCard.getAttribute("data-thread-details-panel"),
+  };
   for (const [label, observed] of [["tab", tabFailure], ["widget", widgetFailure]]) {
     expect(
       observed.failureFocusedNotice && observed.retryFocusedHost &&

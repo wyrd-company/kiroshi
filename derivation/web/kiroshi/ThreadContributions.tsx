@@ -87,6 +87,11 @@ function ContributionView<P extends Point>({
         if (latestState?.status === "failed") {
           // The notice belongs to React and may not exist until the next commit.
           pendingFailureFocus.current = latestState;
+          const doc = element.ownerDocument;
+          if (doc.activeElement === doc.body) {
+            // Keep the stock details popover from restoring focus to its frame.
+            element.focus();
+          }
           return;
         }
         queueMicrotask(() => {
