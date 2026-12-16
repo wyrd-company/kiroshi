@@ -50,6 +50,11 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/;
 const VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 // An error the caller can fix by changing the release input or the command line.
+// Check-run conclusions that fail upstream CI. A failed run blocks a build unless the release
+// input accepts it by name, URL and conclusion.
+export const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+const ACCEPTED_RUN_FIELDS = ["name", "url", "conclusion", "reason"];
+
 export class InputError extends Error {}
 // A release, toolchain or machine that does not meet a prerequisite. Nothing was built.
 export class PrerequisiteError extends Error {
@@ -128,6 +133,26 @@ export function validateReleaseInput(input) {
     if (isObject(input.reference)) {
       need(typeof input.reference.canonicalSha256 === "string" && SHA256.test(input.reference.canonicalSha256), "reference.canonicalSha256 must be a sha256 hex digest");
       need(Number.isInteger(input.reference.files) && input.reference.files > 0, "reference.files must be the number of output files");
+    }
+  }
+
+  if (input.upstreamCi !== undefined) {
+    const ci = input.upstreamCi;
+    const accepted = isObject(ci) ? ci.accepted : undefined;
+    need(isObject(ci) && Object.keys(ci).every((key) => key === "accepted"), "upstreamCi may only hold accepted");
+    need(Array.isArray(accepted) && accepted.length > 0, "upstreamCi.accepted must list at least one failed upstream check run");
+    const prerelease = typeof input.version === "string" && input.version.includes("-");
+    need(prerelease, `upstreamCi.accepted is allowed only in a prerelease input; ${input.version} is a stable release, which must pass upstream CI`);
+    const repository = typeof input.upstream === "string" ? input.upstream.match(/^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/)?.[1] : undefined;
+    for (const [index, entry] of (Array.isArray(accepted) ? accepted : []).entries()) {
+      const where = `upstreamCi.accepted[${index}]`;
+      need(isObject(entry) && ACCEPTED_RUN_FIELDS.every((key) => typeof entry[key] === "string" && entry[key].trim().length > 0) && Object.keys(entry).every((key) => ACCEPTED_RUN_FIELDS.includes(key)), `${where} must give exactly name, url, conclusion and reason`);
+      if (!isObject(entry)) continue;
+      need(FAILED_CONCLUSIONS.has(entry.conclusion), `${where}.conclusion must be a failed conclusion: ${[...FAILED_CONCLUSIONS].join(", ")}`);
+      need(
+        repository !== undefined && typeof entry.url === "string" && entry.url.startsWith(`https://github.com/${repository}/actions/runs/`) && /^\/actions\/runs\/\d+\/job\/\d+$/.test(entry.url.slice(`https://github.com/${repository}`.length)),
+        `${where}.url must be a GitHub Actions job of ${input.upstream}, such as https://github.com/<owner>/<repo>/actions/runs/<run>/job/<job>`,
+      );
     }
   }
 

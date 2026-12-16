@@ -15,7 +15,7 @@ import { checkIdentity, noticeText } from "./identity.mjs";
 import { checkLocalToolchain, checkOriginRelative, digestTree, git, InputError, loadReleaseInput, PrerequisiteError, sha256Text } from "./release-input.mjs";
 import { compareTrees } from "./compare-output.mjs";
 import { analyzeManifest, fillBuildData, stylesheetReferences, unlistedFiles } from "./retention.mjs";
-import { capture, checkRelease, CHECKS as UPSTREAM_CHECKS, cleanEnvironment, emptyDirectory, fetchRelease, kiroshiRevision, kiroshiRoot, linkToolchain, progress, resolveRemote, runStep, tally, upstreamCi } from "./upstream-build.mjs";
+import { acceptedSummary, capture, checkRelease, CHECKS as UPSTREAM_CHECKS, cleanEnvironment, emptyDirectory, fetchRelease, kiroshiRevision, kiroshiRoot, linkToolchain, progress, renderUpstreamCi, resolveRemote, runStep, tally, upstreamCi, upstreamCiFailure } from "./upstream-build.mjs";
 
 const USAGE = `Usage: node scripts/kiroshi-build.mjs <command> --input <file> [options]
 
@@ -157,7 +157,7 @@ function renderMarkdown(report) {
   const lines = [];
   const input = report.input;
   const list = (items, empty = "none") => (items.length === 0 ? empty : items.map((item) => `\`${item}\``).join(", "));
-  lines.push(`# Kiroshi ${input.tag}`, "", `Result: **${report.result}**${report.failure ? ` (${report.failure})` : ""}`, "");
+  lines.push(`# Kiroshi ${input.tag}`, "", `Result: **${report.result}**${report.failure ? ` (${report.failure})` : ""}${report.upstreamCi?.status === "accepted" ? `, with an accepted upstream CI failure: ${acceptedSummary(report.upstreamCi)}` : ""}`, "");
   lines.push("## Input", "", "| Field | Value |", "| --- | --- |");
   lines.push(`| Release input | \`${report.inputFile}\` (sha256 \`${report.inputSha256}\`) |`);
   lines.push(`| Upstream | ${report.upstream?.repository ?? input.upstream} |`);
@@ -263,15 +263,7 @@ function renderMarkdown(report) {
     for (const check of report.checks) lines.push(`| ${check.name} | ${check.result} | ${Math.round(check.durationMs / 1000)} | ${check.summary}${check.tally ? ` — ${check.tally}` : ""} |`);
     lines.push("");
   }
-  if (report.upstreamCi) {
-    lines.push("## Upstream CI at the release commit", "");
-    if (report.upstreamCi.status === "unavailable") lines.push(`Unavailable: ${report.upstreamCi.reason}`);
-    else {
-      lines.push(`${report.upstreamCi.status}: ${report.upstreamCi.total} check runs, ${Object.entries(report.upstreamCi.counts).map(([key, count]) => `${count} ${key}`).join(", ")}.`);
-      for (const run of report.upstreamCi.failed) lines.push(`- ${run.name}: ${run.conclusion || run.status} ${run.url}`);
-    }
-    lines.push("");
-  }
+  if (report.upstreamCi) lines.push(...renderUpstreamCi(report.upstreamCi));
   return `${lines.join("\n")}\n`;
 }
 
@@ -323,7 +315,10 @@ async function build(options, input, inputFile) {
     report.finishedAt = new Date().toISOString();
     writeReports(out, report);
     if (options.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    else process.stdout.write(`${result}: Kiroshi ${input.tag}${failure ? ` (${failure})` : ""}\nreport: ${join(out, "report.md")}\n`);
+    else {
+      process.stdout.write(`${result}: Kiroshi ${input.tag}${failure ? ` (${failure})` : ""}\nreport: ${join(out, "report.md")}\n`);
+      if (report.upstreamCi?.status === "accepted") process.stdout.write(`accepted upstream CI failure: ${acceptedSummary(report.upstreamCi)}\n`);
+    }
     return code;
   };
 
@@ -435,10 +430,10 @@ async function build(options, input, inputFile) {
       report.checks.push({ name, summary: check.summary, command, exitCode: step.exitCode, durationMs: step.durationMs, log: step.log, result: step.exitCode === 0 ? "passed" : "failed", tally: tally(step.log) });
     }
     progress("==> read upstream CI for the release commit");
-    report.upstreamCi = upstreamCi(input.commit);
+    report.upstreamCi = upstreamCi(input.commit, input.upstreamCi?.accepted ?? []);
     const failedChecks = report.checks.filter((check) => check.result !== "passed").map((check) => check.name);
     if (failedChecks.length > 0) return finish("failed", `upstream checks failed on the changed source: ${failedChecks.join(", ")}`, 1);
-    if (report.upstreamCi.status === "failed") return finish("failed", "upstream CI reports failed check runs at the release commit", 1);
+    if (report.upstreamCi.status === "failed") return finish("failed", upstreamCiFailure(report.upstreamCi), 1);
     return finish("passed", undefined, 0);
   } catch (error) {
     if (error instanceof PrerequisiteError) {

@@ -13,6 +13,7 @@ import {
   checkNoEnvFiles,
   checkTagRevision,
   classifyBuildInputs,
+  FAILED_CONCLUSIONS,
   findEnvFiles,
   git,
   InputError,
@@ -34,7 +35,7 @@ export const CHECKS = {
     browser: true,
   },
 };
-export const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+export { FAILED_CONCLUSIONS };
 export const SYSTEM_PATH = ["/usr/bin", "/bin"].join(delimiter);
 export const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -186,8 +187,16 @@ export function capture(command, args, options) {
   }
 }
 
-export function upstreamCi(commit) {
-  if (!which("gh")) return { status: "unavailable", reason: "gh is not installed" };
+/**
+ * Reads upstream CI for the release commit and judges it against the failed runs the release
+ * input accepts. Each accepted entry must match one completed failed run by name, URL and
+ * conclusion. The status is `passed` when every run passed, `accepted` when every failure matches
+ * an entry and every entry matches a failure, `unavailable` when CI cannot be read and nothing is
+ * accepted, and `failed` otherwise, including runs still queued or running, entries that match
+ * no failure and CI that cannot be read while entries wait for it.
+ */
+export function upstreamCi(commit, accepted = []) {
+  if (!which("gh")) return judgeUpstreamCi({ unreadable: "gh is not installed" }, accepted);
   try {
     const raw = execFileSync("gh", ["api", "--paginate", `repos/pingdotgg/t3code/commits/${commit}/check-runs?per_page=100`, "--jq", ".check_runs[] | [.name, .status, (.conclusion // \"\"), .html_url] | @tsv"], {
       encoding: "utf8",
@@ -200,13 +209,74 @@ export function upstreamCi(commit) {
         const [name, status, conclusion, url] = line.split("\t");
         return { name, status, conclusion, url };
       });
-    const counts = {};
-    for (const run of runs) counts[run.conclusion || run.status] = (counts[run.conclusion || run.status] ?? 0) + 1;
-    const failed = runs.filter((run) => FAILED_CONCLUSIONS.has(run.conclusion) || run.status !== "completed");
-    return { status: failed.length === 0 && runs.length > 0 ? "passed" : runs.length === 0 ? "unavailable" : "failed", total: runs.length, counts, failed, runs };
+    return judgeUpstreamCi({ runs }, accepted);
   } catch (error) {
-    return { status: "unavailable", reason: (error.stderr || error.message || "").toString().trim().split("\n")[0] };
+    return judgeUpstreamCi({ unreadable: (error.stderr || error.message || "").toString().trim().split("\n")[0] }, accepted);
   }
+}
+
+export function judgeUpstreamCi({ runs, unreadable }, accepted = []) {
+  if (unreadable !== undefined || runs.length === 0) {
+    const reason = unreadable ?? "no check runs at the release commit";
+    if (accepted.length === 0) return { status: "unavailable", reason };
+    return { status: "failed", reason: `${reason}, so the accepted failures cannot be matched`, accepted: accepted.map((entry) => ({ ...entry, matched: false })) };
+  }
+  const counts = {};
+  for (const run of runs) counts[run.conclusion || run.status] = (counts[run.conclusion || run.status] ?? 0) + 1;
+  const failed = runs.filter((run) => FAILED_CONCLUSIONS.has(run.conclusion) || run.status !== "completed");
+  const matches = (entry, run) => run.status === "completed" && entry.name === run.name && entry.url === run.url && entry.conclusion === run.conclusion;
+  const unmatched = failed.filter((run) => !accepted.some((entry) => matches(entry, run)));
+  const stale = accepted.filter((entry) => !failed.some((run) => matches(entry, run)));
+  const result = { total: runs.length, counts, failed, runs };
+  if (accepted.length === 0) return { status: failed.length === 0 ? "passed" : "failed", ...result };
+  const status = unmatched.length === 0 && stale.length === 0 ? "accepted" : "failed";
+  return { status, ...result, accepted: accepted.map((entry) => ({ ...entry, matched: !stale.includes(entry) })), unmatched, stale };
+}
+
+/** Names each accepted failure, for the last line of a report and of a command's output. */
+export function acceptedSummary(ci) {
+  return (ci?.accepted ?? []).map((entry) => `${entry.name} (${entry.conclusion}, ${entry.url})`).join("; ");
+}
+
+/** The upstream CI result a later check carries forward: its status, failed runs and accepted entries. */
+export function upstreamCiRecord(ci) {
+  if (!ci) return null;
+  return {
+    status: ci.status,
+    ...(ci.reason ? { reason: ci.reason } : {}),
+    failed: (ci.failed ?? []).map(({ name, status, conclusion, url }) => ({ name, status, conclusion, url })),
+    ...(ci.accepted ? { accepted: ci.accepted } : {}),
+  };
+}
+
+/** Why upstream CI failed the build, or null when it did not. */
+export function upstreamCiFailure(ci) {
+  if (ci?.status !== "failed") return null;
+  if (!ci.accepted) return "upstream CI reports failed check runs at the release commit";
+  const parts = [];
+  if (ci.reason) parts.push(ci.reason);
+  const pending = (ci.unmatched ?? []).filter((run) => run.status !== "completed");
+  const failures = (ci.unmatched ?? []).filter((run) => run.status === "completed");
+  if (failures.length > 0) parts.push(`failed runs the release input does not accept: ${failures.map((run) => run.name).join(", ")}`);
+  if (pending.length > 0) parts.push(`runs not finished: ${pending.map((run) => run.name).join(", ")}`);
+  if ((ci.stale ?? []).length > 0) parts.push(`accepted entries that match no failed run: ${ci.stale.map((entry) => entry.name).join(", ")}`);
+  return `upstream CI at the release commit does not match the accepted failures: ${parts.join("; ")}`;
+}
+
+/** The report section for upstream CI. An accepted failure is named on its last line. */
+export function renderUpstreamCi(ci) {
+  const lines = ["## Upstream CI at the release commit", ""];
+  if (ci.total === undefined) lines.push(`${ci.status === "unavailable" ? "Unavailable" : "Failed"}: ${ci.reason}`);
+  else {
+    lines.push(`${ci.status}: ${ci.total} check runs, ${Object.entries(ci.counts).map(([key, count]) => `${count} ${key}`).join(", ")}.`);
+    for (const run of ci.failed) lines.push(`- ${run.name}: ${run.conclusion || run.status} ${run.url}`);
+  }
+  if (ci.accepted) {
+    lines.push("", "Failed runs the release input accepts:", "");
+    for (const entry of ci.accepted) lines.push(`- ${entry.matched ? "Matched" : "Not matched"}: ${entry.name}, ${entry.conclusion}, ${entry.url}. ${entry.reason}`);
+  }
+  if (ci.status === "accepted") lines.push("", `Accepted upstream CI failure: ${acceptedSummary(ci)}`);
+  return [...lines, ""];
 }
 
 export function tally(log) {

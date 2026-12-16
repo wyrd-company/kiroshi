@@ -42,6 +42,16 @@
     "files": 2023,
     "canonicalSha256": "aa4709fb0d2c130520389b4a8434be154a990212236750dcb3520671e38aa88c"
   },
+  "upstreamCi": {
+    "accepted": [
+      {
+        "name": "Check the update feed",
+        "url": "https://github.com/pingdotgg/t3code/actions/runs/49561174672/job/152608047494",
+        "conclusion": "failure",
+        "reason": "Upstream's release job checks the public nightly update feed about 20 seconds after publishing, and the feed still offered v0.1.17-nightly.20261215.6253. The next check (https://github.com/pingdotgg/t3code/actions/runs/49642502873/job/152900819232) found the feed offering this release while it checked v0.1.17-nightly.20261215.6288. The job builds and tests nothing, and the upgrade rehearsal runs Desktop with automatic updates off. Accepted for the upgrade rehearsal only, by the Kiroshi MVP epic's ruling of 2026-12-16 (https://github.com/wyrd-company/kiroshi/issues/3). No other upstream CI failure is accepted."
+      }
+    ]
+  },
   "build": {
     "workspace": "apps/web",
     "environment": {

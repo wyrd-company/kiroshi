@@ -51,7 +51,7 @@ The build fetches the tag into an empty directory, checks the release as the sto
 - with `--stock`, the stock folder still matches the reference the release input records;
 - the built document checks the Desktop release before importing the stock bootstrap. A Chromium check exercises the emitted document and entry module, including matching, mismatched and unreadable Desktop versions and browser startup. It runs even with `--checks none`, which controls only the upstream checks.
 
-It then runs the upstream checks on the changed source and reads upstream CI for the release commit.
+It then runs the upstream checks on the changed source and reads upstream CI for the release commit, as [Upstream CI](../release-inputs/README.md#upstream-ci) describes.
 
 The output in `<dir>`:
 

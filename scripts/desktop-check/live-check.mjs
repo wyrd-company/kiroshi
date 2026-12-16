@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { checkDownloadRecord, loadReleaseInput } from "../release-input.mjs";
+import { upstreamCiRecord } from "../upstream-build.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -368,6 +369,7 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
       listingSha256: facts.report.output.sha256,
       canonicalSha256: facts.report.output.canonicalSha256,
       checks: facts.report.checks.map((check) => `${check.name} ${check.result}`),
+      upstreamCi: upstreamCiRecord(facts.report.upstreamCi),
     },
     downloads: {
       verifiedAt: facts.record.verifiedAt,

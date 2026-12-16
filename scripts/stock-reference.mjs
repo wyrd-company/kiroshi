@@ -35,8 +35,11 @@ import {
   progress,
   resolveRemote,
   runStep,
+  acceptedSummary,
+  renderUpstreamCi,
   tally,
   upstreamCi,
+  upstreamCiFailure,
   which,
 } from "./upstream-build.mjs";
 
@@ -105,7 +108,7 @@ function renderMarkdown(report) {
   const lines = [];
   const input = report.input;
   lines.push(`# Stock reference ${input.tag}`, "");
-  lines.push(`Result: **${report.result}**${report.failure ? ` (${report.failure})` : ""}`, "");
+  lines.push(`Result: **${report.result}**${report.failure ? ` (${report.failure})` : ""}${report.upstreamCi?.status === "accepted" ? `, with an accepted upstream CI failure: ${acceptedSummary(report.upstreamCi)}` : ""}`, "");
   lines.push("## Input", "");
   lines.push(`| Field | Value |`, `| --- | --- |`);
   lines.push(`| Release input | \`${report.inputFile}\` (sha256 \`${report.inputSha256}\`) |`);
@@ -149,15 +152,7 @@ function renderMarkdown(report) {
     for (const check of report.checks) lines.push(`| ${check.name} | ${check.result} | ${Math.round(check.durationMs / 1000)} | ${check.summary}${check.tally ? ` — ${check.tally}` : ""} |`);
     lines.push("");
   }
-  if (report.upstreamCi) {
-    lines.push("## Upstream CI at the release commit", "");
-    if (report.upstreamCi.status === "unavailable") lines.push(`Unavailable: ${report.upstreamCi.reason}`);
-    else {
-      lines.push(`${report.upstreamCi.status}: ${report.upstreamCi.total} check runs, ${Object.entries(report.upstreamCi.counts).map(([key, count]) => `${count} ${key}`).join(", ")}.`);
-      for (const run of report.upstreamCi.failed) lines.push(`- ${run.name}: ${run.conclusion || run.status} ${run.url}`);
-    }
-    lines.push("");
-  }
+  if (report.upstreamCi) lines.push(...renderUpstreamCi(report.upstreamCi));
   return `${lines.join("\n")}\n`;
 }
 
@@ -197,7 +192,10 @@ async function build(options, input, inputFile) {
     report.finishedAt = new Date().toISOString();
     writeReports(out, report);
     if (options.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    else process.stdout.write(`${result}: stock reference ${input.tag}${failure ? ` (${failure})` : ""}\nreport: ${join(out, "report.md")}\n`);
+    else {
+      process.stdout.write(`${result}: stock reference ${input.tag}${failure ? ` (${failure})` : ""}\nreport: ${join(out, "report.md")}\n`);
+      if (report.upstreamCi?.status === "accepted") process.stdout.write(`accepted upstream CI failure: ${acceptedSummary(report.upstreamCi)}\n`);
+    }
     return code;
   };
 
@@ -277,10 +275,10 @@ async function build(options, input, inputFile) {
       report.checks.push({ name, summary: check.summary, command, exitCode: step.exitCode, durationMs: step.durationMs, log: step.log, result: step.exitCode === 0 ? "passed" : "failed", tally: tally(step.log) });
     }
     progress("==> read upstream CI for the release commit");
-    report.upstreamCi = upstreamCi(input.commit);
+    report.upstreamCi = upstreamCi(input.commit, input.upstreamCi?.accepted ?? []);
     const failedChecks = report.checks.filter((check) => check.result !== "passed").map((check) => check.name);
     if (failedChecks.length > 0) return finish("failed", `upstream checks failed: ${failedChecks.join(", ")}`, 1);
-    if (report.upstreamCi.status === "failed") return finish("failed", "upstream CI reports failed check runs at the release commit", 1);
+    if (report.upstreamCi.status === "failed") return finish("failed", upstreamCiFailure(report.upstreamCi), 1);
     return finish("passed", undefined, 0);
   } catch (error) {
     if (error instanceof PrerequisiteError) {

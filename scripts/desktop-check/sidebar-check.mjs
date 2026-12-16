@@ -8,6 +8,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { upstreamCiRecord } from "../upstream-build.mjs";
+
 const { values: options } = parseArgs({
   options: {
     container: { type: "string" },
@@ -144,6 +146,7 @@ function verifyBuild(kind) {
     canonicalSha256: report.output.canonicalSha256,
     entry: anchor,
     checks: report.checks.map(({ name, result }) => ({ name, result })),
+    upstreamCi: upstreamCiRecord(report.upstreamCi),
   };
 }
 

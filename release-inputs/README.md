@@ -26,6 +26,12 @@ You need Git, the exact Node.js version in the input's `toolchain.node` first on
 
 3. Read `<dir>/report.md`. A passing build ends with `passed: stock reference v0.1.16` and exit code 0. The report records the input, the resolved commit and tree, every prerequisite, the toolchain, the build environment with every unset variable, each command with its exit code, the upstream checks, upstream CI and the output digests.
 
+### Upstream CI
+
+With `gh`, the build reads every upstream check run at the release commit after its own checks. A run that failed, or one still queued or running, fails the build. A failure of the build's own checks is reported first and is never excused. Without `gh`, or when CI cannot be read, the report says upstream CI is unavailable.
+
+A prerelease input may accept a completed failed run with `upstreamCi.accepted`. Each entry gives the run's `name`, its job `url` in the upstream repository's GitHub Actions, its failed `conclusion` and the `reason` it does not affect the build, with the authority that accepted it. The build passes as `accepted` only when every failed run matches an entry by name, URL and conclusion, and every entry matches a failed run. A failed run no entry names, a run still in progress, an entry that matches no failed run and unreadable CI all fail the build. The JSON and Markdown reports keep the failed run with each entry and whether it matched, and the last line of the output and of `report.md` names the accepted failure. A stable release must pass upstream CI: a stable input with entries is invalid and stops every command with exit code 2. [`v0.1.17-nightly.20261215.6275.json`](v0.1.17-nightly.20261215.6275.json) accepts one failed run, its update-feed check, for the upgrade rehearsal.
+
 The build installs from the frozen lockfile and builds `apps/web` in an environment that holds only `PATH`, a scratch `HOME`, `APP_VERSION` and `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The runner sets `PATH`, to the checked Node.js and pnpm and the system directories, and `HOME`; a release input that tries to set either is refused. It fails when install or build changes a tracked file, when `index.html` references an asset by anything but an origin-relative URL, or when the output differs from the `reference` the input records.
 
 The output is in `<dir>`:
@@ -124,5 +130,6 @@ The check adds only `--remote-debugging-port` to Desktop's command line, to read
 | `lockfile` | `pnpm-lock.yaml` and its SHA-256 at the release commit |
 | `desktop`, `server` | The release page and, per platform, the download's name, byte count and digests, with the update manifest or checksum file that lists it |
 | `reference` | The file count and canonical digest of a passing build of this input |
+| `upstreamCi.accepted` | Prerelease inputs only: the failed upstream check runs the build accepts, each with `name`, `url`, `conclusion` and `reason`. See [Upstream CI](#upstream-ci) |
 | `build.workspace` | The upstream workspace that is built, `apps/web` |
 | `build.environment` | Every variable the web build reads, with its value, or `null` to keep it unset. `PATH` and `HOME` belong to the build runner and cannot appear here. |

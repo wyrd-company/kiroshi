@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { loadReleaseInput } from "../release-input.mjs";
+import { upstreamCiRecord } from "../upstream-build.mjs";
 import { startAssetServer } from "./proxy.mjs";
 import { runRetentionProbe } from "./retention-probe.mjs";
 import { summarize } from "./summary.mjs";
@@ -96,8 +97,8 @@ function provenance() {
     kiroshiRevision: revision,
     kiroshiDirty: dirty !== "",
     inputSha256,
-    stock: { revision: reports.stock.kiroshi.revision, canonicalSha256: reports.stock.output.canonicalSha256 },
-    kiroshi: { revision: reports.kiroshi.kiroshi.revision, dirty: reports.kiroshi.kiroshi.dirty, canonicalSha256: reports.kiroshi.output.canonicalSha256, sourceTree: reports.kiroshi.sourceDifference.tree },
+    stock: { revision: reports.stock.kiroshi.revision, canonicalSha256: reports.stock.output.canonicalSha256, upstreamCi: upstreamCiRecord(reports.stock.upstreamCi) },
+    kiroshi: { revision: reports.kiroshi.kiroshi.revision, dirty: reports.kiroshi.kiroshi.dirty, canonicalSha256: reports.kiroshi.output.canonicalSha256, sourceTree: reports.kiroshi.sourceDifference.tree, upstreamCi: upstreamCiRecord(reports.kiroshi.upstreamCi) },
     server: { name: asset.name, sha256: asset.sha256, size: asset.size },
   };
   results.checks.push({ name: "provenance", result: problems.length === 0 ? "passed" : "failed", detail: problems.join("; ") || `stock ${reports.stock.output.canonicalSha256.slice(0, 12)}, Kiroshi ${reports.kiroshi.output.canonicalSha256.slice(0, 12)} at ${reports.kiroshi.kiroshi.revision.slice(0, 12)}` });
