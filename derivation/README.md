@@ -145,6 +145,8 @@ When upstream publishes a release:
 
 ## Check a build
 
+The upstream bundled-dev test builds the derived document with the release entry, stock bootstrap and a synthetic React component in a miniature checkout. Its Node runner supplies a browser location and Vite's stylesheet hooks. The bundle itself initializes React refresh before its shared UI chunk runs, and the test verifies the component renders and the refresh registration hook exists.
+
 ### The on-demand asset check
 
 [`scripts/outage-check/outage-check.mjs`](../scripts/outage-check/outage-check.mjs) compares a Kiroshi build with the stock reference of the same input in a browser. It needs Docker, a passing Kiroshi build with the boot check, which installs Chromium, the passing stock reference, and the server archive `stock-reference.mjs desktop` verified:
