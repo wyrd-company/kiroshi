@@ -53,6 +53,10 @@ async function activate(page, name) {
   await tab.and(page.locator('[aria-pressed="true"]')).waitFor();
 }
 
+export function preparePanelProject(inContainer) {
+  inContainer(`printf '\nsynthetic panel diff\n' >>"${folder}/README.md"`);
+}
+
 export async function capturePanelParity(context) {
   const {
     page,
@@ -60,7 +64,6 @@ export async function capturePanelParity(context) {
     xdo,
     expect,
     waitFor,
-    inContainer,
     screenshot,
     route,
     isRendered,
@@ -68,9 +71,6 @@ export async function capturePanelParity(context) {
     name,
   } = context;
   const ui = panelUI(page);
-  inContainer(
-    `cd "${folder}" && grep -q 'synthetic panel diff' README.md || printf '\nsynthetic panel diff\n' >>"${folder}/README.md"`,
-  );
   await go(route, isRendered, "The local synthetic draft did not render");
   const card = page.locator("[data-thread-details-panel]:visible");
   if (!(await card.count())) {

@@ -375,6 +375,7 @@ await step("bundled frontend starts", async () => {
 });
 
 await step("add a synthetic project in the bundled frontend", async () => {
+  panelChecks?.preparePanelProject(inContainer);
   await page.getByText("Skip for now").click();
   await page.getByRole("button", { name: "Start without an agent" }).click();
   await page.getByRole("button", { name: "Add project" }).first().click();
