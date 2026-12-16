@@ -24,7 +24,8 @@ for (const name of ["container", "cdp", "stock-build", "fixture-build", "empty-b
 const source = join(resolve(options["fixture-build"]), "source");
 const { chromium } = await import(join(source, "apps/web/node_modules/playwright/index.mjs"));
 const input = JSON.parse(readFileSync(new URL("../../release-inputs/v0.1.16.json", import.meta.url), "utf8"));
-const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", cwd: new URL("../..", import.meta.url) }).trim();
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", cwd: new URL("../..", import.meta.url) }).trim();
+const revision = git("rev-parse", "HEAD");
 const evidence = resolve(options.evidence);
 mkdirSync(evidence, { recursive: true });
 const results = { result: "failed", revision, versions: {}, builds: {}, steps: [] };
@@ -42,7 +43,12 @@ page.setDefaultTimeout(15000);
 async function waitFor(check, message, duration = 20000) {
   const deadline = Date.now() + duration;
   do {
-    if (await check()) return;
+    try {
+      if (await check()) return;
+    } catch (error) {
+      // Changing the frontend or route can replace the renderer context mid-read.
+      if (!String(error).includes("Execution context was destroyed")) throw error;
+    }
     await sleep(150);
   } while (Date.now() < deadline);
   assert.fail(message);
@@ -99,7 +105,13 @@ function verifyBuild(kind) {
     assert.equal(report.output.canonicalSha256, input.reference.canonicalSha256);
   } else {
     assert.equal(report.kind, "kiroshi-build");
-    assert.deepEqual(report.kiroshi, { revision, dirty: false });
+    assert.equal(report.kiroshi.dirty, false);
+    const builtRevision = report.kiroshi.revision;
+    assert.match(builtRevision, /^[a-f0-9]{40}$/);
+    if (builtRevision !== revision) {
+      // A correction to this proof runner does not change the build it exercises.
+      assert.equal(git("diff", "--name-only", builtRevision, revision, "--", ".", ":(exclude)scripts/desktop-check/sidebar-check.mjs"), "");
+    }
   }
   assert.equal(createHash("sha256").update(listing).digest("hex"), report.output.sha256);
   const anchor = readFileSync(join(dist, "index.html"), "utf8").match(/<script type="module"[^>]* src="([^"]+)"/)?.[1];
