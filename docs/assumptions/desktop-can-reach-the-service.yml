@@ -1,6 +1,6 @@
 $schema: https://refinery.systems/ontology/assumption
 description: >-
-  A user can select one bare Kiroshi service origin on loopback, a supported private network host or a `.lan` host in Desktop v0.1.16, sign in and receive authenticated API responses and events after reloading the frontend.
+  A user can select one bare [Kiroshi Controller](../terms/kiroshi-controller.yml) origin on loopback, a supported private network host or a `.lan` host in Desktop v0.1.16, sign in and receive authenticated API responses and events after reloading the frontend.
 end-descendant-type: behavior
 evidence:
   - >-

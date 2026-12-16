@@ -1,6 +1,6 @@
 $schema: https://refinery.systems/ontology/assumption
 description: >-
-  The npm package, GHCR image and Dev Container Feature provide equivalent service behavior when pinned to the same Kiroshi release.
+  The npm package, GHCR image and Dev Container Feature provide equivalent service behavior when pinned to the same Kiroshi release, in each role the [distribution design](../technical-designs/service-distribution.yml) `roles` section defines: the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server and [combined mode](../terms/combined-mode.yml).
 end-descendant-type: behavior
 evidence:
   - >-
@@ -13,3 +13,5 @@ evidence:
     Restart the npm service, replace the image container and rebuild the development container with their respective state retained. Verify that each installation keeps its own signing identity, pairing and settings, and that the Feature starts exactly one service. Confirm the same pinned plugin version remains active and repeat the API and MCP calls without reinstalling it. A version mismatch, lost state or a failed call in one format disproves the assumption.
   - >-
     Terminate the Feature's service child while the development container stays up. Verify that the supervisor restores exactly one healthy service and that the plugin responds again. Repeat the startup hook and check for duplicate processes. Confirm that intentional shutdown leaves the service stopped.
+  - >-
+    Run each installation above in combined mode alongside a T3 Code server and check that its local Agent enrolls, waits for approval and runs a plugin bound to it. In each format, also run the Controller alone and an Agent alone alongside a server. Connect the Feature's Agent-only option in two development containers, each with its own server, to a shared Controller. Check that each Feature Agent serves no frontend, runs no scheduler and forwards no port, that Desktop keeps the Controller's origin selected while one container rebuilds, and that the rebuilt Agent reconnects with its key, server identity and pairings and runs the same plugin operation without the plugin being installed again. A role that behaves differently in one format, a second frontend or scheduler, or lost agent state disproves the assumption.

@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Worker process
+description: >-
+  The short-lived process that runs one plugin invocation within its memory, time and message limits, on the [Kiroshi Controller](kiroshi-controller.yml) or on a [Kiroshi Agent](kiroshi-agent.yml). It ends when the invocation ends.

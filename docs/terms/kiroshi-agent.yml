@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Kiroshi Agent
+description: >-
+  An instance of Kiroshi that runs alongside one T3 Code server and executes authorized plugin operations for that server. It belongs to one [Kiroshi Controller](kiroshi-controller.yml), runs only the plugins its [bindings](binding.yml) assign to it and runs each invocation in a [worker process](worker-process.yml). The Controller can give it tags, which tag bindings select. A [coding agent](coding-agent.yml) is a different thing: an assistant that calls Kiroshi tools from a T3 Code thread.

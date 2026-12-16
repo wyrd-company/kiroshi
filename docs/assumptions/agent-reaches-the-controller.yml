@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  A Kiroshi Agent alongside a T3 Code server, on a computer or in a development container, can open and keep an outbound connection to the Controller's origin, the origin Desktop uses, and reconnects with the same identity after it, its server or its host restarts or rebuilds with the Agent's state retained.
+end-descendant-type: behavior
+evidence:
+  - >-
+    No experiment has run an Agent. The [distribution design](../technical-designs/service-distribution.yml) `connectivity` section establishes only that a server bound to loopback is reachable inside its own network namespace.
+  - >-
+    Confirm with a Controller on a private network HTTPS origin and Agents alongside two servers: one in a development container on a developer's computer and one on a separate computer or virtual machine. Enroll and approve both and run a call on each. Restart one Agent, restart its server, rebuild its host with the Agent's state retained and interrupt its network, and check that it reconnects with the same identity within its backoff and that its calls run there again. Record, for each platform tried, whether an Agent in a development container can reach a Controller that listens only on its host computer's loopback interface. An Agent that cannot reach or stay connected to the Controller's origin disproves the assumption for that setup.

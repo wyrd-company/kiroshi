@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Kiroshi Controller
+description: >-
+  The Kiroshi role that serves the signed frontend and the configuration web UI. It manages plugin installation, [policies](policy.yml), [bindings](binding.yml), Agent tags, authorization and schedules, and it makes every access decision. It can run on its own or with a [Kiroshi Agent](kiroshi-agent.yml) in [combined mode](combined-mode.yml). Each Agent serves exactly one Controller.

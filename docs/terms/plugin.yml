@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Plugin
 description: >-
-  An extension to Kiroshi that adds a view, an action, a background task or a tool an agent can call. A single plugin can provide several of these.
+  An extension to Kiroshi that adds a view, an action, a background task or a tool a [coding agent](coding-agent.yml) can call. A single plugin can provide several of these.

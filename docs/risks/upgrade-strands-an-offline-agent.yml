@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: upgrade-strands-an-offline-agent
+title: An upgrade strands an Agent that was offline
+description: >-
+  Every target runs a plugin's one pinned version. If an upgrade were checked only against Agents connected at the time, a new version that drops a platform or runtime an offline Agent uses would replace the pin, and that Agent would return unable to run a plugin that worked before it went offline, with the working version no longer pinned.
+categories: [operational, technical]
+likelihood: 3
+impact: 3
+response-strategy: mitigate
+response: >-
+  Check an upgrade against every target where the plugin is assigned, using each Agent's last reported runtime, refuse it when any target would fail or has never reported a runtime, and keep the previous version's packages for a rollback without registry access, as the [plugin policies](../technical-designs/plugin-policies.yml) `pins-and-updates` section describes. With a plugin assigned to two Agents on different platforms, try an upgrade whose `os` field excludes one of them, once with that Agent connected and once with it disconnected. Check that both attempts are refused with that Agent named and the working pin kept, and that the Agent runs the plugin when it reconnects. Then withdraw the plugin from that Agent, upgrade, and check that pinning the previous version again needs no registry access. An upgrade accepted while an assigned target would fail it disproves the response.
+status: open

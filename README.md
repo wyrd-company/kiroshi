@@ -10,6 +10,8 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 - [Frontend transitions](docs/technical-designs/frontend-transitions.yml) describes what a Kiroshi window does across Desktop starts, service restarts, promotions, rollbacks and version changes.
 - [Frontend extension contract](docs/specifications/frontend-extensions.yml) specifies the extension points plugins contribute to, and [frontend extensions](packages/frontend-extensions/README.md) defines and checks it.
 - [Service distribution](docs/technical-designs/service-distribution.yml) describes three planned delivery options.
+- [Service roles](docs/technical-designs/service-roles.yml) describes the Kiroshi Controller, which serves the frontend and decides all extension access, the Kiroshi Agents that run plugins alongside T3 Code servers, and combined mode, which runs both in one installation.
+- [Plugin policies](docs/technical-designs/plugin-policies.yml) describes how the Controller's web UI installs plugins, collects them into policies and binds those policies to the Controller, individual Agents or Agent tags.
 - [Terms](docs/terms/) define the language of the design.
 - [Assumptions](docs/assumptions/) and [experiments](docs/spikes/) distinguish what we expect from what we have verified.
 - [Risks](docs/risks/) describe what could go wrong and how to respond. Likelihood and impact are initial estimates on a scale from 1 to 5.
@@ -21,6 +23,8 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 | npm package | `@wyrd-company/kiroshi` |
 | GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` |
 | Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` |
+
+Each format runs the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server, or both in combined mode, which is the complete standalone installation.
 
 ## Checks
 

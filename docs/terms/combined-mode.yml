@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Combined mode
+description: >-
+  One instance runs the [Kiroshi Controller](kiroshi-controller.yml) and a [Kiroshi Agent](kiroshi-agent.yml) alongside a T3 Code server. The same policy and access checks apply to each role as in separate installations, and the local Agent enrolls and connects as any other Agent does.

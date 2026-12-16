@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Policy
+description: >-
+  A named collection of installed plugins. A policy assigns its plugins only through its [bindings](binding.yml), and it grants no caller any access.
