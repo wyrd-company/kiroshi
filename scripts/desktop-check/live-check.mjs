@@ -432,6 +432,8 @@ async function expectMismatch(shot) {
   const buildVersion = await recovery.locator("[data-build-version]").innerText();
   const installedVersion = await recovery.locator("[data-desktop-version]").innerText();
   expect(buildVersion === input.version && installedVersion === desktopInput.version, `Recovery shows build ${buildVersion} and Desktop ${installedVersion}`);
+  const reason = await recovery.locator("[data-reason]").innerText();
+  expect(reason === "This Kiroshi build needs the Desktop release shown below. Restore the bundled frontend to continue.", `Recovery gives the reason "${reason}"`);
   expect(await recovery.getByText("Kiroshi is an unofficial build", { exact: false }).isVisible(), "The unofficial-build notice is missing");
   const stage = await page.evaluate(() => window.desktopBridge.getAppBranding()?.stageLabel ?? null);
   const title = await page.title();
@@ -445,7 +447,7 @@ async function expectMismatch(shot) {
     stockAppRendered: Boolean(document.querySelector('[aria-label="Projects"], a[aria-label="Kiroshi home"]')),
   }), modules);
   expect(execution.stockModulesLoaded.length === 0 && !execution.extensionRuntimePresent && !execution.stockAppRendered, "Stock or the extension runtime started in mismatched Desktop");
-  return { buildVersion, installedVersion, title, windowTitle, ...execution, reference: await expectReference(), screenshot: screenshot(shot) };
+  return { buildVersion, installedVersion, reason, title, windowTitle, ...execution, reference: await expectReference(), screenshot: screenshot(shot) };
 }
 
 function finish() {
