@@ -177,3 +177,20 @@ node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
 ```
 
 Mount the fixture build in a fresh live Desktop container and run the check with `--thread-panels synthetic`. It starts with the empty comparison, then seeds real threads through the stock connection in the local and paired projects. It checks a widget update in the same details card, disposal on navigation to a closed details card and on unload, and a working terminal and diff alongside the contribution. It also checks that returning to a server thread keeps typing in a stock editor, while explicit tab activation, reload and unload each have their expected focus and selection behavior. It also exercises asynchronous failures and Retry for both kinds of contribution, including focus preservation when the user moves to another control. The build's change set report names the two integration points and rejects missing, ambiguous or incompatible anchors. The live check records the build revision and release digests, results and screenshots in the evidence directory.
+
+## Sidebar extension checks
+
+The sidebar mounts registered widgets and page entries after the stock navigation. Plugin pages use the stock router and history inside the authenticated layout. The thread field controls display, group and filter the rows selected by stock project, shelf and search rules. Field grouping uses a single list of the threads the stock sidebar currently shows and preserves their stock order within each field group. In that view, **Stock list controls** keeps the original thread group, project folder and shelf controls available below the rows. Collapsing a group or folder omits its hidden threads from the field view, and expanding it or choosing **Show more** adds the rows stock would show. Search observes the stock result list for its query before the field filter runs. Reordering by drag uses the stock list view. The empty registry renders no extension controls.
+
+Build the default production output and a separate synthetic output from the same clean Kiroshi revision. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` only for the synthetic output. It includes the sidebar fixture and an enable/unload control. The setup helpers load the authenticated stock RPC client when the check seeds deterministic IDs or assigns those threads to a stock group. The default change set contains none of these modules. Both builds support the default TypeScript, boot and upstream unit checks.
+
+Run the [Desktop image](../scripts/desktop-check/Dockerfile) from the verified v0.1.16 downloads, with a fresh container and the [Desktop start script](../scripts/desktop-check/start.sh) mounted read-only at `/start.sh`. Mount the stock, ordinary Kiroshi and synthetic `source/apps/web/dist` directories read-only at `/stock`, `/empty` and `/fixture`, respectively. Publish the image's CDP port 9223 to a free loopback port.
+
+```sh
+node scripts/desktop-check/sidebar-check.mjs \
+  --container <container> --cdp http://127.0.0.1:<port> \
+  --stock-build <stock output> --empty-build <ordinary output> \
+  --fixture-build <synthetic output> --evidence <evidence directory>
+```
+
+The check compares controls, row order, thread shortcuts and keyboard focus with the stock reference before enabling extensions and after unloading them. It records the scopes and field values for identical thread IDs on two servers, exercises the sidebar's page history and verifies that an ordinary build starts with no fixture API. `sidebar-results.json` records the build digests, Desktop and server versions, observed behavior and screenshots. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
