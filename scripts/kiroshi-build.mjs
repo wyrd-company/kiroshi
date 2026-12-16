@@ -10,6 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ChangeSetError, formatDiagnostic, IntegrationError, planChangeSet, validateChangeSet, writePlan } from "./change-set.mjs";
+import { compareBranding, scanBranding } from "./branding.mjs";
 import { checkIdentity, noticeText } from "./identity.mjs";
 import { checkLocalToolchain, checkOriginRelative, digestTree, git, InputError, loadReleaseInput, PrerequisiteError, sha256Text } from "./release-input.mjs";
 import { compareTrees } from "./compare-output.mjs";
@@ -36,6 +37,9 @@ Options:
   --stock <dir>      Stock reference output of the same input, to compare files (build)
   --repo <url|dir>   Fetch upstream from here instead of the input's upstream
   --change-set <f>   Change set module (default: derivation/change-set.mjs)
+  --branding-review <f>
+                     Reviewed lines that still name T3 Code
+                     (default: derivation/branding-review.json)
   --store <dir>      pnpm content store to reuse (default: <out>/cache/pnpm-store)
   --checks <list>    Upstream checks after the build, comma-separated:
                      typecheck, boot, unit, browser, or none
@@ -64,9 +68,9 @@ const CHECKS = {
 };
 
 function parseArgs(argv) {
-  const options = { checks: "typecheck,boot,unit", workers: "4", "change-set": DEFAULT_CHANGE_SET };
+  const options = { checks: "typecheck,boot,unit", workers: "4", "change-set": DEFAULT_CHANGE_SET, "branding-review": BRANDING_REVIEW };
   const flags = new Set(["json", "help"]);
-  const valued = new Set(["input", "out", "checkout", "stock", "repo", "change-set", "store", "checks", "workers"]);
+  const valued = new Set(["input", "out", "checkout", "stock", "repo", "change-set", "branding-review", "store", "checks", "workers"]);
   const positional = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -109,6 +113,18 @@ async function integrate(loaded, input, checkout, report) {
   report.integration = { changeSet: loaded.file, changeSetSha256: loaded.sha256, changes: plan.results, diagnostics: plan.diagnostics };
   if (plan.diagnostics.length > 0) throw new IntegrationError(plan.diagnostics);
   return plan;
+}
+
+const BRANDING_REVIEW = "derivation/branding-review.json";
+
+/** Compares the changed source's remaining "T3 Code" lines with the reviewed list. */
+function reviewBranding(checkout, list) {
+  const reviewed = JSON.parse(readFileSync(resolve(kiroshiRoot, list), "utf8"));
+  const found = scanBranding(checkout);
+  const { unreviewed, stale } = compareBranding(found, reviewed.occurrences);
+  const counts = {};
+  for (const entry of reviewed.occurrences) counts[entry.reason] = (counts[entry.reason] ?? 0) + 1;
+  return { list: relative(kiroshiRoot, resolve(kiroshiRoot, list)), found: found.length, reviewed: counts, unreviewed, stale };
 }
 
 /** Stages the applied changes and records the source difference against the release commit. */
@@ -193,6 +209,14 @@ function renderMarkdown(report) {
     lines.push(`- Canonical sha256: \`${output.canonicalSha256}\`; it reads ${list(output.orderUnstable, "no file")} with sorted keys`);
     lines.push(`- index.html at the root with origin-relative URLs: ${output.originRelative.length === 0 ? "yes" : output.originRelative.join("; ")}`);
     lines.push(`- Tracked source unchanged by install and build: ${report.sourceUnchanged ? "yes" : "no"}`, "");
+  }
+  if (report.branding) {
+    const branding = report.branding;
+    lines.push("## T3 Code in the changed source", "");
+    lines.push(`${branding.found} lines of the web app's source still name T3 Code. Each is reviewed in \`${branding.list}\`: ${Object.entries(branding.reviewed).map(([reason, count]) => `${count} ${reason}`).join(", ")}. Unreviewed: ${branding.unreviewed.length}. No longer present: ${branding.stale.length}.`, "");
+    for (const entry of branding.unreviewed) lines.push(`- Unreviewed \`${entry.file}\`: \`${entry.text}\``);
+    for (const entry of branding.stale) lines.push(`- No longer present \`${entry.file}\`: \`${entry.text}\``);
+    if (branding.unreviewed.length + branding.stale.length > 0) lines.push("");
   }
   if (report.identity) {
     const identity = report.identity;
@@ -315,6 +339,10 @@ async function build(options, input, inputFile) {
     const plan = await integrate(loaded, input, source, report);
     writePlan(plan, source);
     report.sourceDifference = recordDifference(source, input.commit, out);
+    report.branding = reviewBranding(source, options["branding-review"]);
+    if (report.branding.unreviewed.length + report.branding.stale.length > 0) {
+      return finish("failed", `branding: ${report.branding.unreviewed.length} unreviewed and ${report.branding.stale.length} stale T3 Code lines; see ${report.branding.list}`, 1);
+    }
 
     const set = Object.fromEntries(Object.entries(input.build.environment).filter(([, value]) => value !== null));
     const linked = linkToolchain(toolchainBin);
@@ -427,7 +455,9 @@ async function check(options, input, inputFile) {
     const plan = await integrate(loaded, input, scratch, report);
     writePlan(plan, scratch);
     report.sourceDifference = recordDifference(scratch, input.commit, null);
-    report.result = "passed";
+    report.branding = reviewBranding(scratch, options["branding-review"]);
+    report.result = report.branding.unreviewed.length + report.branding.stale.length === 0 ? "passed" : "failed";
+    if (report.result === "failed") code = 1;
   } catch (error) {
     if (error instanceof PrerequisiteError) {
       recordPrerequisiteFailure(report, error);
@@ -446,6 +476,12 @@ async function check(options, input, inputFile) {
     for (const change of report.integration?.changes ?? []) process.stdout.write(`${change.result === "failed" ? "FAIL" : "PASS"} change ${change.id} (${change.file})${change.code ? `: ${change.code}` : ""}\n`);
     for (const diagnostic of report.integration?.diagnostics ?? []) process.stdout.write(`  ${formatDiagnostic(diagnostic)}\n`);
     if (report.sourceDifference) process.stdout.write(`source difference: ${report.sourceDifference.files.length} files, tree ${report.sourceDifference.tree}, patch sha256 ${report.sourceDifference.patchSha256}\n`);
+    if (report.branding) {
+      const { found, unreviewed, stale } = report.branding;
+      process.stdout.write(`${unreviewed.length + stale.length === 0 ? "PASS" : "FAIL"} branding: ${found} lines name T3 Code, ${unreviewed.length} unreviewed, ${stale.length} stale (${report.branding.list})\n`);
+      for (const entry of unreviewed) process.stdout.write(`  unreviewed ${entry.file}: ${entry.text}\n`);
+      for (const entry of stale) process.stdout.write(`  stale ${entry.file}: ${entry.text}\n`);
+    }
     process.stdout.write(`${report.result}: ${input.tag} at ${input.commit} with ${loaded.file}\n`);
   }
   return code;

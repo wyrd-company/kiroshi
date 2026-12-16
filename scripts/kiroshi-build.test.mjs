@@ -90,8 +90,11 @@ function writeTemp(name, text) {
   return file;
 }
 
+const reviewList = (occurrences = []) => writeTemp("branding-review.json", JSON.stringify({ reasons: {}, occurrences }));
+
 function run(command, input, ...args) {
-  const result = spawnSync("node", [cli, command, "--input", writeTemp("input.json", JSON.stringify(input)), ...args], { encoding: "utf8" });
+  const review = args.includes("--branding-review") ? [] : ["--branding-review", reviewList()];
+  const result = spawnSync("node", [cli, command, "--input", writeTemp("input.json", JSON.stringify(input)), ...review, ...args], { encoding: "utf8" });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -105,6 +108,10 @@ before(() => {
   // The next release moves the start call and declares the bootstrap twice.
   commits["v2.1.0"] = commitFiles({ "apps/web/src/bootstrap.ts": 'import { a } from "./a";\n\nexport const boot = begin();\nexport const boot = start();\nexport const boot = start();\n', "apps/web/index.html": "<title>Stock</title>\n<main></main>\n" }, "move things");
   git(upstream, "tag", "v2.1.0");
+  // A release whose web app names T3 Code in a new place, and in a comment and a test.
+  git(upstream, "checkout", "-q", "--detach", "v2.0.0");
+  commits["v2.2.0"] = commitFiles({ "apps/web/src/Banner.tsx": '// T3 Code comment\nexport const banner = "Welcome to T3 Code";\n', "apps/web/src/Banner.test.tsx": 'it("says T3 Code", () => {});\n' }, "add a banner");
+  git(upstream, "tag", "v2.2.0");
 });
 
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -155,6 +162,23 @@ describe("kiroshi-build check", () => {
     const result = run("check", fixtureInput(), "--change-set", changeSetFile);
     assert.equal(result.status, 2);
     assert.match(result.stderr, /runtime\/host: reason must say why the change exists/);
+  });
+});
+
+describe("kiroshi-build branding review", () => {
+  test("fails on a new line that names T3 Code and on a reviewed line that is gone, and passes once reviewed", () => {
+    const changeSetFile = writeTemp("change-set.mjs", syntheticChangeSet());
+    const fresh = run("check", fixtureInput("v2.2.0"), "--change-set", changeSetFile);
+    assert.equal(fresh.status, 1, fresh.stderr);
+    assert.match(fresh.stdout, /FAIL branding: 1 lines name T3 Code, 1 unreviewed, 0 stale/);
+    assert.match(fresh.stdout, /unreviewed apps\/web\/src\/Banner\.tsx: export const banner = "Welcome to T3 Code";/);
+    const line = { file: "apps/web/src/Banner.tsx", text: 'export const banner = "Welcome to T3 Code";', reason: "test" };
+    const reviewed = run("check", fixtureInput("v2.2.0"), "--change-set", changeSetFile, "--branding-review", reviewList([line]));
+    assert.equal(reviewed.status, 0, reviewed.stdout);
+    assert.match(reviewed.stdout, /PASS branding: 1 lines name T3 Code, 0 unreviewed, 0 stale/);
+    const stale = run("check", fixtureInput(), "--change-set", changeSetFile, "--branding-review", reviewList([line]));
+    assert.equal(stale.status, 1);
+    assert.match(stale.stdout, /stale apps\/web\/src\/Banner\.tsx: export const banner = "Welcome to T3 Code";/);
   });
 });
 

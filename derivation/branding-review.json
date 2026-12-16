@@ -1,0 +1,864 @@
+{
+  "reasons": {
+    "hosted": "Names T3 Code on the hosted web pages, which render only in T3's hosted deployment (auth state hosted-static), not in Kiroshi in Desktop or against a server.",
+    "notice": "Kiroshi's unofficial-build notice, which names T3 Code to say what Kiroshi is built from.",
+    "author": "Names T3 Code as the author of messages its server sends into a thread.",
+    "theme": "Names the stock default theme. Whether its name and palette are T3 trade dress awaits the operator's ruling.",
+    "project": "Names the T3 Code project factually: its repository, tracker, data handling or the notices of its dependencies.",
+    "service": "Names a T3 Code service or tool Kiroshi uses unchanged, such as T3 Connect, its MCP server, its CLI, triage, mobile app or provider management.",
+    "server": "Names a T3 Code server or environment, or what one did, which Kiroshi connects to unchanged.",
+    "desktop": "Names the T3 Code Desktop app Kiroshi runs in: its restarts, updates, permissions, previews, links and features."
+  },
+  "occurrences": [
+    {
+      "file": "apps/web/index.html",
+      "text": "<p id=\"kiroshi-boot-notice\" style=\"position:absolute;bottom:24px;left:0;right:0;margin:0 auto;max-width:min(560px,90vw);text-align:center;font:12px system-ui;opacity:.6\">Kiroshi is an unofficial build of the T3 Code web app, made from the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.</p>",
+      "reason": "notice"
+    },
+    {
+      "file": "apps/web/src/branding.ts",
+      "text": "export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? \"T3 Code\";",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/cloud/linkEnvironment.ts",
+      "text": "msg`T3 Code cannot install the relay client automatically on ${{ platform: status.platform }}-${{ arch: status.arch }}.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/cloud/linkEnvironment.ts",
+      "text": "msg`T3 Code cannot install the relay client automatically on ${{ platform: installedStatus.platform }}-${{ arch: installedStatus.arch }}.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/ChatView.tsx",
+      "text": "? gt`Update this environment's T3 Code server to use side chats.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/CommandPalette.tsx",
+      "text": "description: gt`An agent investigates a T3 Code problem and helps file an issue`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/CommandPalette.tsx",
+      "text": "title: gt`Use T3 Code in another app (MCP)`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/EnvironmentContextChip.tsx",
+      "text": "label={environment ? gt`T3 Code environment` : gt`Machine not in this app`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/GitHubStarPrompt.tsx",
+      "text": "description: m(msg(\"It really helps T3 Code grow.\")),",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/components/GitHubStarPrompt.tsx",
+      "text": "description: m(msg(\"Kiroshi is built on T3 Code. Star T3 Code on GitHub to support it.\")),",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/components/HostedEmptyState.tsx",
+      "text": "<T>Your agents run on your computer. Start T3 Code there first.</T>",
+      "reason": "hosted"
+    },
+    {
+      "file": "apps/web/src/components/RightPanelTabs.tsx",
+      "text": "browser: msg(\"Browser previews are only available in the T3 Code desktop app.\"),",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/ServerUpdateAction.tsx",
+      "text": "gt`Update the T3 Code desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(\", \") }}? They will close and relaunch on those machines.`,",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/ServerUpdateAction.tsx",
+      "text": "gt`Update the T3 Code desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+      "text": "Get one from Use T3 Code in another app (MCP), Settings \u2192 Sharing & access, or{\" \"}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/chat/McpSignInAction.tsx",
+      "text": "aria-label={gt`Turn off ${{ server }} for agents in T3 Code`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/chat/McpSignInCard.tsx",
+      "text": ": gt`${{ server }} needs a sign-in in T3 Code`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/chat/QueuedRunsControl.tsx",
+      "text": "<T>Sent by T3 Code</T>",
+      "reason": "author"
+    },
+    {
+      "file": "apps/web/src/components/chat/RightPanelSurfaceContent.tsx",
+      "text": "error={gt`Update this environment's T3 Code server to browse pull requests.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/chat/RightPanelSurfaceContent.tsx",
+      "text": "error={gt`Update this environment's T3 Code server to browse issues.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/chat/TimelineAssistantRows.tsx",
+      "text": "<MessageAuthorHeading>T3 Code</MessageAuthorHeading>",
+      "reason": "author"
+    },
+    {
+      "file": "apps/web/src/components/chat/TimelineAssistantRows.tsx",
+      "text": "<MessageAuthorHeading>T3 Code</MessageAuthorHeading>",
+      "reason": "author"
+    },
+    {
+      "file": "apps/web/src/components/chat/TimelineUserMessageRow.tsx",
+      "text": "<T>Sent by T3 Code</T>",
+      "reason": "author"
+    },
+    {
+      "file": "apps/web/src/components/chat/TriageDraftHero.tsx",
+      "text": "The agent reads T3 Code's logs and source here, and asks before it applies a fix or",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/chat/turnDetailAnnouncement.ts",
+      "text": "const MESSAGE_AUTHOR = \"T3 Code\";",
+      "reason": "author"
+    },
+    {
+      "file": "apps/web/src/components/chat/useSystemComposerBanners.tsx",
+      "text": ": gt({ context: \"noun, the T3 Code server\" })`server`;",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/clerk/MobileClientsUserProfilePage.logic.ts",
+      "text": "return `${platform}${device.appVersion ? ` \u00b7 T3 Code ${device.appVersion}` : \"\"}`;",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/clerk/MobileClientsUserProfilePage.tsx",
+      "text": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/cloud/HostRequests.tsx",
+      "text": "Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T3 Code{\" \"}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/cloud/RelayClientInstallDialog.tsx",
+      "text": "? gt`T3 Code is preparing this environment for secure access through T3 Connect.`",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/cloud/RelayClientInstallDialog.tsx",
+      "text": ": gt`T3 Code needs the relay client to make this environment available through T3 Connect.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/cloud/RelayClientInstallDialog.tsx",
+      "text": "<T>Keep T3 Code open while the relay client is installed.</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/cloud/RelayClientInstallDialog.tsx",
+      "text": "T3 Code will download and install version{\" \"}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/desktop/SshPasswordPromptDialog.tsx",
+      "text": ". T3 Code passes your response to the local SSH process and keeps it in memory to",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/desktop/SshPasswordPromptDialog.tsx",
+      "text": "reuse for this host. T3 Code does not write it to disk.",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.ts",
+      "text": "\"This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.ts",
+      "text": "\"This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.ts",
+      "text": "\"This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.ts",
+      "text": "msg`Install update ${{ version }} and restart T3 Code?",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.ts",
+      "text": "\"Install update and restart T3 Code?\\n\\nAny running tasks will be interrupted. Make sure you're ready before continuing.\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/issue/IssuesPage.tsx",
+      "text": "error={gt`Update this environment's T3 Code server to browse issues.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx",
+      "text": "const title = `${gt`Use T3 Code in another app (MCP)`} \u00b7 ${label ?? \"T3 Code\"}`;",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx",
+      "text": "return <GateMessage title={gt`Update T3 Code on ${{ environment: name }}`} />;",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx",
+      "text": "Restart T3 Code on <Var>{name}</Var>.",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/onboarding/FirstRunGate.tsx",
+      "text": ": gt`T3 Code could not confirm this workspace.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/onboarding/WelcomePage.tsx",
+      "text": "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{\" \"}",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/components/onboarding/WelcomePage.tsx",
+      "text": "T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/onboarding/WelcomePage.tsx",
+      "text": "<T>Use T3 Code on your phone</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/onboarding/WelcomePage.tsx",
+      "text": "title={gt`T3 Code app for iPhone and Android`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/preview/PreviewPanel.tsx",
+      "text": "? gt`Preview is only available in the T3 Code desktop app.`",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/preview/PreviewView.tsx",
+      "text": "<T>This tab is open in the T3 Code desktop app.</T>",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx",
+      "text": "msg(\"It opens in T3 Code if you're connected to the machine it runs on.\"),",
+      "reason": "hosted"
+    },
+    {
+      "file": "apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx",
+      "text": "one: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,",
+      "reason": "hosted"
+    },
+    {
+      "file": "apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx",
+      "text": "other: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,",
+      "reason": "hosted"
+    },
+    {
+      "file": "apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx",
+      "text": "<T>Get T3 Code</T>",
+      "reason": "hosted"
+    },
+    {
+      "file": "apps/web/src/components/promptLinks/NewThreadLinkView.tsx",
+      "text": "setState({ status: \"failed\", message: gt`T3 Code could not open a new thread.` });",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/promptLinks/NewThreadLinkView.tsx",
+      "text": "message: gt`This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/pullRequest/PullRequestsPage.tsx",
+      "text": "error={gt`Update your T3 Code servers to browse pull requests.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/BrowserImportWizard.tsx",
+      "text": "Let T3 Code read <Var>{source.name}</Var>&rsquo;s cookies",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/BrowserImportWizard.tsx",
+      "text": "To import cookies from <Var>{source.name}</Var>, T3 Code needs Full Disk Access. Turn it",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/BrowserImportWizard.tsx",
+      "text": "? gt`Access is still required. Quit and reopen T3 Code if you just allowed it, then retry the import.`",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/BrowserImportWizard.tsx",
+      "text": ": gt`If access doesn't update after you allow it, quit and reopen T3 Code, then retry the import.`}",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/CaptureShortcutConfig.tsx",
+      "text": "Allow T3 Code to read your desktop settings. You'll review any changes here before",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/CaptureShortcutConfig.tsx",
+      "text": ": gt`Restart T3 Code to finish connecting your shortcut.`}",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/CaptureShortcutConfig.tsx",
+      "text": "<T>T3 Code also reads any files included by this file.</T>",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/CaptureShortcutConfig.tsx",
+      "text": "Turn capture off in T3 Code to stop it. Remove the shortcut from <Var>{desktop}</Var>{\" \"}",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/ChatGptWelcomeCoordinator.tsx",
+      "text": "Eligible usage in T3 Code uses your ChatGPT plan. Manage your shared usage and any",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CliCommandSettingsRow.tsx",
+      "text": "msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CliCommandSettingsRow.tsx",
+      "text": "? resolve(msg(\"Run T3 Code's CLI as `t3` from any terminal.\"))",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CodexSetupSection.tsx",
+      "text": ": gt`Managed by T3 Code \u00b7 v${{ version: installation.installedVersion }}.`",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CodexSetupSection.tsx",
+      "text": ": gt`Managed by T3 Code.`",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CodexSetupSection.tsx",
+      "text": ": (installation?.message ?? gt`T3 Code downloads and manages Codex for you.`);",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CodexSetupSection.tsx",
+      "text": "<T>If sign-in doesn't return to T3 Code, paste the URL from the final localhost page.</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CodexSetupSection.tsx",
+      "text": "description={gt`Selected by T3 Code.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "description={gt`Run only the WSL backend. T3 Code restarts when this changes.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": ": gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "? gt`T3 Code will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": ": gt`The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in T3 Code until you re-enable WSL.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "? gt`T3 Code will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "? gt`T3 Code will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": ": gt`T3 Code will restart and bring the Windows backend back up alongside WSL.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "<T>T3 Code will restart the local backend without Tailscale Serve.</T>",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/ConnectionsSettings.tsx",
+      "text": "T3 Code will restart the local backend with Tailscale Serve enabled and ask",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/DatabaseStorageNotice.tsx",
+      "text": "description: gt`T3 Code there restarts and is back in about ${{ minutes }} min.`,",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/DatabaseStorageNotice.tsx",
+      "text": "? gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/DatabaseStorageNotice.tsx",
+      "text": "T3 Code on <Var>{label}</Var> stops, rebuilds its database, and starts again. It",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/IntegrationsSettings.tsx",
+      "text": "app: \"T3 Code\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/IntegrationsSettings.tsx",
+      "text": "description={gt`Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.`}",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/IntegrationsSettings.tsx",
+      "text": "ariaLabel={gt`Reset open pull requests in T3 Code to default`}",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/IntegrationsSettings.tsx",
+      "text": "aria-label={gt`Open pull requests in T3 Code`}",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/KeybindingsSettings.tsx",
+      "text": "T3 Code does not recognize this condition yet. It can still be saved, but it may not match",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+      "text": "description={gt`Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+      "text": ". An alpha that may change or break. T3 Code never installs Simlock.",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+      "text": "\"When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.\",",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+      "text": "\"Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.\",",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx",
+      "text": "description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx",
+      "text": "description: gt`Revoke \"T3 Code \u00b7 \u2026\" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/LocalEnvironmentSetting.tsx",
+      "text": "? gt`Run agents on this computer. Turn off to use T3 Code only with remote environments.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/LocalEnvironmentSetting.tsx",
+      "text": "? gt`T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/LocalEnvironmentSetting.tsx",
+      "text": ": gt`T3 Code will restart and start running a server on this computer again.`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": ": gt`Add ${{ server: mode.name }} to T3 Code`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": "<T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": "aria-label={gt`How T3 Code reaches it`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": "don't let T3 Code register one.",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": "T3 Code registers a client itself when the server signs in with OAuth and allows",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": "{gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(\", \") }}.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/McpServerDialog.tsx",
+      "text": "<T>T3 Code already has a server with this name.</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/MultipleAccountsNote.tsx",
+      "text": "We do not recommend managing multiple <Var>{providerName}</Var> accounts in T3 Code.{\" \"}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/NotificationSettings.tsx",
+      "text": "gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.`",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/ProviderSettingsForm.tsx",
+      "text": "\"Leave blank to let T3 Code spawn the server when needed.\",",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ProviderSettingsForm.tsx",
+      "text": "msg(\"Leave blank to let T3 Code spawn the server when needed.\"),",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+      "text": "description: gt`This environment does not support this setting. Update T3 Code on it.`,",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/RenameEnvironmentDialog.tsx",
+      "text": "? gt`Update T3 Code on this environment to rename it.`",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+      "text": "description={gt`Run \\`t3 connect link\\` on the host, then restart T3 Code there.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+      "text": "gt`This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.`,",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/SecretsSettings.tsx",
+      "text": "Update T3 Code on <Var>{environment.label}</Var> to manage its secret providers.",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/SettingsPanels.logic.ts",
+      "text": "? [resolve(msg(\"Open pull requests in T3 Code\"))]",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/SettingsPanels.tsx",
+      "text": "? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/components/settings/SettingsPanels.tsx",
+      "text": "description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/components/settings/SnapShotSettings.tsx",
+      "text": "? gt`T3 Code already uses this for \"${{ command: commandLabel(candidateConflict, messages) }}\".`",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+      "text": "\"The T3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+      "text": "description: msg(\"Enable T3 Code SnapShots to start capturing windows.\"),",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+      "text": "description: msg(\"Check T3 Code SnapShots in GNOME Extensions, then try again.\"),",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+      "text": "description: gt`T3 Code's capture helper lets you capture other apps and return to your draft. It's included with T3 Code.`,",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+      "text": "<T>Included with T3 Code. No download needed.</T>",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/ThemeImportDialog.tsx",
+      "text": "{fileName ?? gt`Drop T3 Code or VS Code .json files`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ThemePreviewCircles.tsx",
+      "text": "label: \"T3 Code\",",
+      "reason": "theme"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "<T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "<T>Agents stop getting it from T3 Code.</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "Servers from your agents' own configs. Adding one copies it to T3 Code without changing",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "label={gt`Already in T3 Code.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "<T context=\"agent MCP server already added to T3 Code\">Added</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "label={gt`Uses SSE, which T3 Code doesn't support.`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "aria-label={gt`Add ${{ server: server.name }} to T3 Code`}",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "<T context=\"verb, adds an agent's MCP server to T3 Code\">Add</T>",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
+      "text": "? [gt`If T3 Code does not reopen after it restarts, open it again.`]",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/settings/providerStatus.ts",
+      "text": "resolve(msg(\"This provider is installed but disabled for new sessions in T3 Code.\")),",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/scopedSettings.ts",
+      "text": "message: m(msg(\"This environment does not support this setting. Update T3 Code on it.\")),",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/settings/settingsSearch.ts",
+      "text": "title: msg(\"Open pull requests in T3 Code\"),",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/SidebarFolderDrop.tsx",
+      "text": "description: response?.message ?? gt`T3 Code could not read the folder's path.`,",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx",
+      "text": ": gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
+      "text": "T3 Code <span className=\"font-mono text-xs\">{version}</span>",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
+      "text": "<span role=\"columnheader\">T3 Code</span>",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/updateEverything.logic.ts",
+      "text": "const UPDATE_ON_THAT_MACHINE = msg(\"update T3 Code on that machine\");",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/updateEverythingRun.tsx",
+      "text": "msg`T3 Code is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/usage/UsageAccessDialog.tsx",
+      "text": "return <T>T3 Code reads these from each agent, system-wide. Pick which agents to allow.</T>;",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/usage/UsageAccessReads.tsx",
+      "text": "return <T>Asks Grok Build for your account's usage, using the API key you gave T3 Code.</T>;",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+      "text": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/workflows/WorkflowsPage.tsx",
+      "text": "aria-label={gt({ context: \"a T3 Code server to pick\" })`Environment`}",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/connection/clientMetadata.ts",
+      "text": "label: \"T3 Code Desktop\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/connection/platform.ts",
+      "text": "msg`${{ label: descriptor.label }} runs T3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION }}, and that server could not accept its pairing. Restart the T3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION }}, then retry.`,",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/desktopAppActivation.ts",
+      "text": "errorMessage(error, \"T3 Code could not add the project.\"),",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/desktopAppActivation.ts",
+      "text": "\"T3 Code could not open a new thread for the project.\",",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/desktopAppActivation.ts",
+      "text": "errorMessage(error, \"T3 Code could not open a new thread for the project.\"),",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/hooks/useOpenLocalWorkspace.ts",
+      "text": ": new Error(m(msg(\"T3 Code could not add the project.\")));",
+      "reason": "server"
+    },
+    {
+      "file": "apps/web/src/hooks/useStartTriage.ts",
+      "text": "}).catch(() => fail(m(msg(\"T3 Code could not open a new thread.\"))));",
+      "reason": "service"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.ts",
+      "text": "(error: unknown) => console.warn(\"Could not update T3 Code.\", error),",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.ts",
+      "text": "issue.searchParams.set(\"title\", \"T3 Code failed to start\");",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.ts",
+      "text": ": \"Download and reinstall T3 Code\",",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.ts",
+      "text": "\"Run this on the computer that runs T3 Code. Your agent can check the local logs and help you file a bug report.\",",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.ts",
+      "text": "link(issue.href, \"File a bug report with T3 Code on GitHub\"),",
+      "reason": "project"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.ts",
+      "text": "element(\"p\", { id: \"kiroshi-boot-error-notice\", textContent: \"Kiroshi is an unofficial build of the T3 Code web app, made from the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.\" }),",
+      "reason": "notice"
+    },
+    {
+      "file": "apps/web/src/shortcuts/chatRouteCommands.ts",
+      "text": "description: m(msg(\"Open T3 Code in the desktop app to use the in-app preview.\")),",
+      "reason": "desktop"
+    },
+    {
+      "file": "apps/web/src/versionSkew.ts",
+      "text": "msg(\"Version mismatch. Try syncing the client and server to the same T3 Code version.\"),",
+      "reason": "server"
+    }
+  ]
+}
