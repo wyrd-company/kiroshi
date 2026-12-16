@@ -485,6 +485,9 @@ try {
     const shot = await screenshot("sidebar-search-after-unload.png");
     await search.press("Enter");
     await waitFor(async () => (await hash()) === threadRoute(remote), "Stock search stopped navigating after unload");
+    // Stock search retains its query after selecting a result. Clear it for the next parity pass.
+    await search.press("Escape");
+    assert.equal(await search.inputValue(), "");
     return { focus: before, typed: "Collision remote", destination: await hash(), screenshot: shot, ...disposed };
   });
 
