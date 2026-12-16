@@ -64,10 +64,12 @@ function ContributionView<P extends Point>({
   const view = useRef<HostedView<P> | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
+  const pendingFailureFocus = useRef<ContributionState | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
   const navigation = useViewNavigation(contribution.pluginId);
   const mount = useEffectEvent((element: HTMLDivElement) => {
     let disposed = false;
+    let latestState: ContributionState | undefined;
     const hosted = hostView<P>(contribution, {
       element,
       scope,
@@ -77,14 +79,19 @@ function ContributionView<P extends Point>({
         ...(onClose === undefined ? {} : { close: onClose }),
       } as HostByPoint[P],
       onStateChange: (next) => {
+        latestState = next;
+        pendingFailureFocus.current = null;
         if (!disposed) setState(next);
       },
       onFocusLeave: () => {
+        if (latestState?.status === "failed") {
+          // The notice belongs to React and may not exist until the next commit.
+          pendingFailureFocus.current = latestState;
+          return;
+        }
         queueMicrotask(() => {
           const doc = element.ownerDocument;
-          if (doc.activeElement !== doc.body) return;
-          if (notice.current?.isConnected) notice.current.focus();
-          else onFocusLeave?.(element);
+          if (doc.activeElement === doc.body) onFocusLeave?.(element);
         });
       },
     });
@@ -103,6 +110,20 @@ function ContributionView<P extends Point>({
   useLayoutEffect(() => {
     if (view.current?.scope !== scope) view.current?.update(scope);
   }, [scope]);
+
+  useLayoutEffect(() => {
+    if (pendingFailureFocus.current !== state) return;
+    pendingFailureFocus.current = null;
+    const element = container.current;
+    if (!element) return;
+    const doc = element.ownerDocument;
+    if (
+      doc.activeElement === doc.body ||
+      element.contains(doc.activeElement)
+    ) {
+      notice.current?.focus();
+    }
+  }, [state]);
 
   useLayoutEffect(() => {
     return () => focusRequest?.cancel();
@@ -141,7 +162,13 @@ function ContributionView<P extends Point>({
           <button
             type="button"
             className="underline"
-            onClick={() => view.current?.retry()}
+            onClick={(event) => {
+              const button = event.currentTarget;
+              if (button.ownerDocument.activeElement === button) {
+                container.current?.focus();
+              }
+              view.current?.retry();
+            }}
           >
             Retry
           </button>
