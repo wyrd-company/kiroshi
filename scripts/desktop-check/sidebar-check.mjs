@@ -536,7 +536,7 @@ try {
     await row(unset).waitFor({ state: "hidden" });
     await row(remote).waitFor();
     const collapsed = await expectListed([rowKey(remote)]);
-    await groupToggle.click();
+    await groupToggle.press("ArrowRight");
     assert.equal(await groupToggle.getAttribute("aria-expanded"), "true");
     await row(local).waitFor();
     await row(unset).waitFor();
@@ -567,7 +567,7 @@ try {
     assert.equal(await folder.getAttribute("aria-expanded"), "false");
     await waitFor(async () => (await renderedThreadKeys()).length === 1, "Collapsed project rows remained in their field groups");
     const collapsed = await expectListed([rowKey(remote)]);
-    await folder.click();
+    await folder.press("ArrowRight");
     assert.equal(await folder.getAttribute("aria-expanded"), "true");
     await showMore.waitFor();
     const reopened = await expectListed(preview, { ordered: false });
