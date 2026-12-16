@@ -5,8 +5,7 @@
 
 #boot-error[data-kiroshi-desktop-recovery] dl {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: 8px 16px;
+  gap: 8px;
   inline-size: 100%;
   box-sizing: border-box;
   margin: 16px 0 0;
@@ -14,8 +13,15 @@
   border-block: 1px solid var(--boot-error-line);
 }
 
+#boot-error[data-kiroshi-desktop-recovery] dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
 #boot-error[data-kiroshi-desktop-recovery] dd {
   margin: 0;
+  min-inline-size: 0;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -38,6 +44,10 @@
   display: none;
 }
 
+#boot-error[data-kiroshi-desktop-recovery] [data-restore-status] {
+  margin-block-start: 8px;
+}
+
 #boot-error[data-kiroshi-desktop-recovery] [data-restore-status]:empty {
   margin: 0;
 }
@@ -49,21 +59,5 @@
 @media (max-height: 480px) {
   #boot-error[data-kiroshi-desktop-recovery] {
     padding-block-start: 24px;
-  }
-}
-
-@media (max-width: 440px) {
-  #boot-error[data-kiroshi-desktop-recovery] dl {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  #boot-error[data-kiroshi-desktop-recovery] dl > div {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 8px;
-  }
-
-  #boot-error[data-kiroshi-desktop-recovery] dd {
-    min-inline-size: 0;
   }
 }
