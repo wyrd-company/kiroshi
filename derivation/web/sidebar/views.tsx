@@ -1,0 +1,302 @@
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useLocation, useRouter } from "@tanstack/react-router";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createScope,
+  hostView,
+  pageHref,
+  parsePageHref,
+  type ContributionState,
+  type HostedView,
+  type HostByPoint,
+  type RegisteredContribution,
+  type ScopeByPoint,
+  type SidebarWidgetScope,
+  type ProjectRef,
+  type ThreadRef,
+} from "../frontend-extensions/index.ts";
+import { useKiroshiRegistry } from "../host/registry.ts";
+import { SidebarInset, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import { isElectron } from "../../env";
+import { readThreadShell, useQuietThreadShell } from "../../state/entities";
+
+type Point = "sidebar-widget" | "sidebar-page";
+
+const failureText = {
+  "mount-failed": "Could not open the contribution.",
+  "mount-timeout": "The contribution took too long to open.",
+  "update-failed": "Could not update the contribution.",
+  "invalid-field-value": "The field returned an invalid value.",
+  reported: "The contribution reported a problem.",
+};
+
+export function contributionMessage(state: ContributionState): string | null {
+  if (state.status === "failed") return state.message ?? failureText[state.code];
+  if (state.status === "mounting") return "Loading…";
+  if (state.status !== "unavailable") return null;
+  return {
+    "not-installed": "This contribution is not installed.",
+    "plugin-disabled": "This plugin is disabled.",
+    "signed-out": "Sign in to Kiroshi to use this contribution.",
+    "grant-revoked": "This contribution’s access was revoked.",
+    "server-unreachable": "The server for this contribution is unavailable.",
+  }[state.reason];
+}
+
+function useContributionNavigation(pluginId: string, closeMobile?: () => void) {
+  const router = useRouter();
+  const registry = useKiroshiRegistry();
+  const openThread = (thread: ThreadRef) => {
+    const ref = scopeThreadRef(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId));
+    if (!readThreadShell(ref)) return;
+    closeMobile?.();
+    void router.navigate({ to: "/$environmentId/$threadId", params: ref });
+  };
+  const openPage: HostByPoint["sidebar-widget"]["openPage"] = (pageId, location) => {
+    if (!registry.find("sidebar-page", pluginId, pageId)) return;
+    closeMobile?.();
+    void router.navigate({ href: pageHref(pluginId, pageId, location) });
+  };
+  return { openThread, openPage };
+}
+
+function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, restoreFocus }: {
+  readonly contribution: RegisteredContribution<P>;
+  readonly scope: ScopeByPoint[P];
+  readonly host: HostByPoint[P];
+  readonly focusOnOpen?: boolean;
+  readonly restoreFocus: () => void;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
+  const instance = useRef<HostedView<P> | null>(null);
+  const [state, setState] = useState<ContributionState>({ status: "mounting" });
+  const shouldFocus = useRef(focusOnOpen === true);
+  const focusNotice = useRef(false);
+  const latest = useRef({ scope, host, restoreFocus });
+  useLayoutEffect(() => {
+    latest.current = { scope, host, restoreFocus };
+  });
+  useLayoutEffect(() => {
+    if (!container.current) return;
+    let disposing = false;
+    const owner = hostView<P>(contribution, {
+      element: container.current,
+      scope: latest.current.scope,
+      // A mounted plugin can call the current navigation handlers after a router or registry update.
+      host: new Proxy(latest.current.host, {
+        get(_target, key) {
+          return Reflect.get(latest.current.host, key);
+        },
+      }),
+      onStateChange: (next) => {
+        if (!disposing) setState(next);
+      },
+      onFocusLeave: () => {
+        if (disposing) latest.current.restoreFocus();
+        else focusNotice.current = true;
+      },
+    });
+    instance.current = owner;
+    return () => {
+      disposing = true;
+      owner.dispose();
+      instance.current = null;
+    };
+  }, [contribution]);
+  useEffect(() => {
+    if (instance.current?.scope !== scope) instance.current?.update(scope);
+  }, [scope]);
+  useLayoutEffect(() => {
+    if (state.status === "mounting") return;
+    if (focusNotice.current || shouldFocus.current) {
+      if (state.status === "mounted") instance.current?.focus();
+      else notice.current?.focus();
+    }
+    focusNotice.current = false;
+    shouldFocus.current = false;
+  }, [state]);
+
+  const message = contributionMessage(state);
+  return (
+    <div data-kiroshi-contribution={contribution.qualifiedId}>
+      <div ref={container} />
+      {message ? (
+        <div ref={notice} tabIndex={-1} role="status" className="px-2 py-1 text-sm">
+          {message}
+          {state.status === "failed" ? (
+            <button type="button" className="ml-2 min-h-6 underline" onClick={() => {
+              shouldFocus.current = focusOnOpen === true || Boolean(notice.current?.contains(document.activeElement));
+              instance.current?.retry();
+            }}>
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SidebarWidget({ contribution, scope, restoreFocus, closeMobile }: {
+  readonly contribution: RegisteredContribution<"sidebar-widget">;
+  readonly scope: SidebarWidgetScope;
+  readonly restoreFocus: () => void;
+  readonly closeMobile: () => void;
+}) {
+  const navigation = useContributionNavigation(contribution.pluginId, closeMobile);
+  return (
+    <section aria-label={contribution.title}>
+      <MountedView<"sidebar-widget">
+        contribution={contribution}
+        scope={scope}
+        host={{ ...navigation, reportError: () => {} }}
+        restoreFocus={restoreFocus}
+      />
+    </section>
+  );
+}
+
+function focusStockSidebar(owner: HTMLElement | null): void {
+  // The sidebar survives page visits and registry changes.
+  owner?.closest('[data-sidebar="sidebar"]')?.querySelector<HTMLElement>('[data-slot="sidebar-content"] input')?.focus();
+}
+
+type SidebarRegionProps = {
+  readonly activeThread: ScopedThreadRef | null;
+  readonly draftProject: ProjectRef | null;
+  readonly closeMobile: () => void;
+};
+
+export function KiroshiSidebarRegion(props: SidebarRegionProps) {
+  const registry = useKiroshiRegistry();
+  const widgets = registry.contributions("sidebar-widget");
+  const pages = registry.contributions("sidebar-page");
+  if (widgets.length === 0 && pages.length === 0) return null;
+  return <SidebarRegion {...props} widgets={widgets} pages={pages} />;
+}
+
+function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages }: SidebarRegionProps & {
+  readonly widgets: readonly RegisteredContribution<"sidebar-widget">[];
+  readonly pages: readonly RegisteredContribution<"sidebar-page">[];
+}) {
+  const router = useRouter();
+  const href = useLocation({ select: (location) => location.href });
+  const group = useRef<HTMLDivElement>(null);
+  const current = parsePageHref(href);
+  const activeProject = useQuietThreadShell(activeThread) ?? draftProject;
+  const threadEnvironmentId = activeThread?.environmentId;
+  const threadId = activeThread?.threadId;
+  const projectEnvironmentId = activeProject?.environmentId;
+  const projectId = activeProject?.projectId;
+  const scope = useMemo(() => createScope("sidebar-widget", {
+    activeThread: threadEnvironmentId && threadId ? { environmentId: threadEnvironmentId, threadId } : null,
+    activeProject: projectEnvironmentId && projectId ? { environmentId: projectEnvironmentId, projectId } : null,
+  }), [threadEnvironmentId, threadId, projectEnvironmentId, projectId]);
+  return (
+    <SidebarGroup ref={group} className="max-h-48 shrink-0 overflow-auto" role="region" aria-label="Kiroshi extensions" data-kiroshi-sidebar="">
+      {pages.length > 0 ? (
+        <SidebarMenu>
+          {pages.map((page) => {
+            const active = current?.pluginId === page.pluginId && current.pageId === page.id;
+            return (
+              <SidebarMenuItem key={page.qualifiedId}>
+                <SidebarMenuButton
+                  isActive={active}
+                  aria-current={active ? "page" : undefined}
+                  data-kiroshi-page-entry={page.qualifiedId}
+                  onClick={() => {
+                    closeMobile();
+                    void router.navigate({ href: pageHref(page.pluginId, page.id) });
+                  }}
+                >
+                  {page.title}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      ) : null}
+      {widgets.map((widget) => (
+        <SidebarWidget
+          key={widget.qualifiedId}
+          contribution={widget}
+          scope={scope}
+          restoreFocus={() => focusStockSidebar(group.current ?? document.querySelector('[data-sidebar="sidebar"]'))}
+          closeMobile={closeMobile}
+        />
+      ))}
+    </SidebarGroup>
+  );
+}
+
+function KiroshiPageView({ page, contribution }: {
+  readonly page: NonNullable<ReturnType<typeof parsePageHref>>;
+  readonly contribution: RegisteredContribution<"sidebar-page">;
+}) {
+  const router = useRouter();
+  const navigation = useContributionNavigation(page.pluginId);
+  const scope = useMemo(() => createScope("sidebar-page", { location: page.location }), [page.location]);
+  return (
+    <MountedView<"sidebar-page">
+      contribution={contribution}
+      scope={scope}
+      host={{
+        ...navigation,
+        reportError: () => {},
+        navigate: (location, options) => {
+          void router.navigate({ href: pageHref(page.pluginId, page.pageId, location), replace: options?.replace ?? false });
+        },
+      }}
+      focusOnOpen
+      restoreFocus={() => {
+        const entry = document.querySelector<HTMLElement>(`[data-kiroshi-page-entry="${contribution.qualifiedId}"]`);
+        if (entry) entry.focus();
+      }}
+    />
+  );
+}
+
+function UnavailablePage({ leave }: { readonly leave: () => void }) {
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Removing a focused page leaves focus on the body. If another control owns
+    // focus, including stock thread search, let it keep the user's input.
+    const button = back.current;
+    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+  }, []);
+  return (
+    <div className="space-y-2">
+      <h1 className="text-lg font-semibold">Extension page unavailable</h1>
+      <p>{contributionMessage({ status: "unavailable", reason: "not-installed" })}</p>
+      <button type="button" className="min-h-6 underline" onClick={leave} ref={back}>
+        Back to threads
+      </button>
+    </div>
+  );
+}
+
+export function KiroshiSidebarPage() {
+  const registry = useKiroshiRegistry();
+  const router = useRouter();
+  const href = useLocation({ select: (location) => location.href });
+  const page = useMemo(() => parsePageHref(href), [href]);
+  const contribution = page && registry.find("sidebar-page", page.pluginId, page.pageId);
+  return (
+    <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden" data-kiroshi-page="">
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <div className="min-h-0 flex-1 overflow-auto p-4">
+        {page && contribution ? (
+          <>
+            <h1 className="mb-2 text-lg font-semibold">{contribution.title}</h1>
+            <KiroshiPageView key={contribution.qualifiedId} page={page} contribution={contribution} />
+          </>
+        ) : (
+          <UnavailablePage leave={() => void router.navigate({ to: "/" })} />
+        )}
+      </div>
+    </SidebarInset>
+  );
+}
