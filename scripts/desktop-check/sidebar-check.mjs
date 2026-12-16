@@ -129,7 +129,7 @@ async function switchFrontend(kind) {
   await sleep(700);
   inside("xdotool mousemove 229 214 click 1");
   await waitFor(() => inside('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0, "The native frontend picker did not open");
-  inside(`xdotool type --delay 20 "${directory}"; xdotool key Return`);
+  inside(`xdotool key ctrl+a; xdotool type --delay 20 "${directory}"; xdotool key Return`);
   await waitFor(() => {
     const settings = JSON.parse(inside("cat ~/.t3/userdata/desktop-settings.json"));
     return settings.customFrontend?.directory === directory;
