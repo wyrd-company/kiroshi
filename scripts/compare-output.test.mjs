@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import { compareTrees, withoutHashes } from "./compare-output.mjs";
+import { compareTrees, differsOnlyInMinifiedNames, tokenize, withoutHashes } from "./compare-output.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "compare-output-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -44,7 +44,7 @@ test("separates real changes from renamed chunks and minified names", () => {
     "assets/index-ZZZZZZZZ.js": 'import{t as e}from"./shared-YYYYYYYY.js";e()',
     "assets/index-ZZZZZZZZ.js.map": "{changed}",
     "assets/shared-YYYYYYYY.js": "export const t=()=>2",
-    "assets/view-XXXXXXXX.js": 'import{J as b,K as a}from"./shared-YYYYYYYY.js";a(b)',
+    "assets/view-XXXXXXXX.js": 'import{J as b,K as a}from"./shared-YYYYYYYY.js";b(a)',
     "assets/same-DDDDDDDD.js": "same",
     "NOTICE.txt": "Kiroshi",
   });
@@ -57,4 +57,33 @@ test("separates real changes from renamed chunks and minified names", () => {
     renamedOnly: ["assets/view.js"],
     unchanged: 2,
   });
+});
+
+test("counts a script as renamed only when its names map one to one and everything else matches", () => {
+  const same = (a, b) => differsOnlyInMinifiedNames(a, b);
+  assert.equal(same('import{H as a,W as b}from"./x.js";a(b)', 'import{J as b,K as a}from"./x.js";b(a)'), true, "consistent renames");
+  assert.equal(same('import{H as a,W as b}from"./x.js";a(b)', 'import{J as b,K as a}from"./x.js";a(b)'), false, "the call now passes the other binding");
+  assert.equal(same('export const state="on";', 'export const state="off";'), false, "a string literal changed");
+  assert.equal(same("const a=1;", "const a=2;"), false, "a number changed");
+  assert.equal(same("const a=/on/g;", "const a=/of/g;"), false, "a regular expression changed");
+  assert.equal(same("const a=`on ${b}`;", "const a=`of ${b}`;"), false, "template text changed");
+  assert.equal(same("const a=`on ${b}`;", "const c=`on ${d}`;"), true, "names inside a substitution can be renamed");
+  assert.equal(same("let a=1;", "var a=1;"), false, "a keyword changed");
+  assert.equal(same("a.on=1;", "a.ob=1;"), true, "a short property name is renamed too, which is why this is a heuristic");
+  assert.equal(same("const longName=1;", "const otherName=1;"), false, "only short, minified names are renamed");
+  assert.equal(same('const a="unterminated;', 'const a="unterminated;'), false, "a file it cannot read counts as changed");
+});
+
+test("reads strings, templates, comments and regular expressions as single tokens", () => {
+  assert.deepEqual(
+    tokenize('/*! c */a=b/2;c=/[/]x/g.test("a/b");d=`x${e+`y${f}`}z`').map((token) => `${token.type}:${token.value}`),
+    ["name:a", "punct:=", "name:b", "punct:/", "number:2", "punct:;", "name:c", "punct:=", "regex:/[/]x/g", "punct:.", "name:test", "punct:(", 'string:"a/b"', "punct:)", "punct:;", "name:d", "punct:=", "template:x${", "name:e", "punct:+", "template:y${", "name:f", "template:", "template:z"],
+  );
+});
+
+test("lists a semantic change in a script as changed, not renamed", () => {
+  const stock = folder("stock-state", { "assets/state-AAAAAAAA.js": 'export const state="on";' });
+  const derived = folder("derived-state", { "assets/state-BBBBBBBB.js": 'export const state="off";' });
+  const compared = compareTrees(...stock, ...derived);
+  assert.deepEqual([compared.changed, compared.renamedOnly], [["assets/state.js"], []]);
 });

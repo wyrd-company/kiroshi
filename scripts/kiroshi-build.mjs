@@ -229,7 +229,7 @@ function renderMarkdown(report) {
     lines.push(`- Only in Kiroshi (${comparison.onlyDerived.length}): ${list(comparison.onlyDerived)}`);
     lines.push(`- Only in stock (${comparison.onlyStock.length}): ${list(comparison.onlyStock)}`);
     lines.push(`- Changed (${comparison.changed.length}): ${list(comparison.changed)}`);
-    lines.push(`- Differing only in minified names, which shift when an imported chunk changes (${comparison.renamedOnly.length}): ${list(comparison.renamedOnly)}`, "");
+    lines.push(`- Scripts that a heuristic finds differ only in minified names, which shift when an imported chunk changes (${comparison.renamedOnly.length}): ${list(comparison.renamedOnly)}. The heuristic compares tokens exactly except short names renamed one to one within the file; a rename can still change meaning, so the source difference decides.`, "");
   }
   if (report.checks.length > 0) {
     lines.push("## Upstream checks run on the changed source", "", "| Check | Result | Seconds | Summary |", "| --- | --- | --- | --- |");
