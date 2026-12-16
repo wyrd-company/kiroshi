@@ -1,0 +1,119 @@
+// Builds the scope each contribution receives. Every function copies only the members the
+// contract names, as strings and booleans, and freezes the result, so stock objects,
+// credentials, the desktop bridge and clients never reach a contribution through a scope.
+import type {
+  PageLocation,
+  ProjectRef,
+  RightPanelTabScope,
+  ScopeByPoint,
+  SidebarPageScope,
+  SidebarWidgetScope,
+  ThreadDetailsWidgetScope,
+  ThreadRef,
+  ThreadScope,
+  ViewPointId,
+} from "./contract.ts";
+import { setOwn } from "./internal.ts";
+
+function record(value: unknown, what: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null) throw new TypeError(`${what} must be an object`);
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, what: string): string {
+  if (typeof value !== "string" || value.length === 0) throw new TypeError(`${what} must be a non-empty string`);
+  return value;
+}
+
+function flag(value: unknown, what: string): boolean {
+  if (typeof value !== "boolean") throw new TypeError(`${what} must be a boolean`);
+  return value;
+}
+
+export function createThreadRef(input: unknown): ThreadRef {
+  const source = record(input, "thread");
+  return Object.freeze({
+    environmentId: text(source.environmentId, "thread.environmentId"),
+    threadId: text(source.threadId, "thread.threadId"),
+  });
+}
+
+export function createProjectRef(input: unknown): ProjectRef {
+  const source = record(input, "project");
+  return Object.freeze({
+    environmentId: text(source.environmentId, "project.environmentId"),
+    projectId: text(source.projectId, "project.projectId"),
+  });
+}
+
+function optional<T>(value: unknown, create: (input: unknown) => T): T | null {
+  return value === null || value === undefined ? null : create(value);
+}
+
+/** A stable key for a thread. Thread IDs repeat across environments, so the key holds both. */
+export function threadKey(thread: ThreadRef): string {
+  return JSON.stringify([thread.environmentId, thread.threadId]);
+}
+
+export function sameThread(a: ThreadRef | null, b: ThreadRef | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.environmentId === b.environmentId && a.threadId === b.threadId;
+}
+
+export function createPageLocation(input: unknown): PageLocation {
+  const source = input === undefined ? {} : record(input, "location");
+  const path = source.path === undefined ? "" : source.path;
+  if (typeof path !== "string") throw new TypeError("location.path must be a string");
+  const segments = path.split("/").filter((segment) => segment.length > 0);
+  const search: Record<string, string> = {};
+  if (source.search !== undefined) {
+    const entries = Object.entries(record(source.search, "location.search"));
+    for (const [key, value] of entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (key.length === 0) throw new TypeError("location.search keys must be non-empty");
+      if (typeof value !== "string") throw new TypeError(`location.search.${key} must be a string`);
+      setOwn(search, key, value);
+    }
+  }
+  return Object.freeze({ path: segments.join("/"), search: Object.freeze(search) });
+}
+
+export function createSidebarWidgetScope(input: unknown): SidebarWidgetScope {
+  const source = record(input, "scope");
+  return Object.freeze({
+    activeThread: optional(source.activeThread, createThreadRef),
+    activeProject: optional(source.activeProject, createProjectRef),
+  });
+}
+
+export function createSidebarPageScope(input: unknown): SidebarPageScope {
+  const source = record(input, "scope");
+  return Object.freeze({ location: createPageLocation(source.location) });
+}
+
+function threadScope(source: Record<string, unknown>): ThreadScope {
+  return {
+    thread: createThreadRef(source.thread),
+    project: optional(source.project, createProjectRef),
+    isServerThread: flag(source.isServerThread, "scope.isServerThread"),
+  };
+}
+
+export function createThreadDetailsWidgetScope(input: unknown): ThreadDetailsWidgetScope {
+  return Object.freeze(threadScope(record(input, "scope")));
+}
+
+export function createRightPanelTabScope(input: unknown): RightPanelTabScope {
+  const source = record(input, "scope");
+  return Object.freeze({ ...threadScope(source), visible: flag(source.visible, "scope.visible") });
+}
+
+const builders: { readonly [P in ViewPointId]: (input: unknown) => ScopeByPoint[P] } = {
+  "sidebar-widget": createSidebarWidgetScope,
+  "sidebar-page": createSidebarPageScope,
+  "thread-details-widget": createThreadDetailsWidgetScope,
+  "right-panel-tab": createRightPanelTabScope,
+};
+
+export function createScope<P extends ViewPointId>(point: P, input: unknown): ScopeByPoint[P] {
+  return builders[point](input);
+}

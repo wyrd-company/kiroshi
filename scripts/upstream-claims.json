@@ -83,6 +83,8 @@
     { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/src/versionSkew.ts#L49-L82", "contains": ["export function resolveVersionMismatch(", "if (!serverIsBehind) {"] },
     { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L160-L172", "contains": ["[DESKTOP_FRONTEND_HEADER]: challenge,", "accept: request.headers.get(\"accept\") ?? \"*/*\""] },
     { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L4-L45", "contains": ["\"t3code-frontend-v1\"", "DESKTOP_FRONTEND_KEY_TYPE = \"ml-dsa-44\""] },
-    { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite/desktopFrontend.ts#L48-L163", "contains": ["export function desktopFrontendPlugin(", "apply: \"serve\""] }
+    { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite/desktopFrontend.ts#L48-L163", "contains": ["export function desktopFrontendPlugin(", "apply: \"serve\""] },
+    { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/scripts/dev-replay-agent.ts#L45-L75", "contains": ["id: \"approval\"", "name: \"Write approval\"", "{ id: \"bench-stream\", name: \"Long stream\""] },
+    { "url": "https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/window/DesktopFrontendPages.ts#L145-L146", "contains": ["onclick=\"location.reload()\"", "window.desktopBridge.restoreBundledFrontend()"] }
   ]
 }
