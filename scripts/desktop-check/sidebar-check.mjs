@@ -49,7 +49,7 @@ async function waitFor(check, message, duration = 20000) {
 }
 
 const hash = () => page.evaluate(() => location.hash);
-const search = page.getByRole("searchbox", { name: "Search threads" }).or(page.getByRole("textbox", { name: "Search threads" }));
+const search = page.getByRole("combobox", { name: "Search threads" });
 const rowKey = ({ environmentId, threadId }) => `${environmentId}:${threadId}`;
 const threadRoute = ({ environmentId, threadId }) => `#/${environmentId}/${threadId}`;
 const stockSidebar = page.locator('[data-sidebar="sidebar"]:visible').first();
@@ -88,7 +88,8 @@ const mounts = {
 };
 
 function verifyBuild(kind) {
-  const folder = options[`${kind}-build`];
+  const folder = resolve(options[`${kind}-build`]);
+  const dist = join(folder, "source/apps/web/dist");
   const report = JSON.parse(readFileSync(join(folder, "report.json"), "utf8"));
   const listing = readFileSync(join(folder, "dist.sha256"), "utf8");
   assert.equal(report.result, "passed");
@@ -101,12 +102,15 @@ function verifyBuild(kind) {
     assert.deepEqual(report.kiroshi, { revision, dirty: false });
   }
   assert.equal(createHash("sha256").update(listing).digest("hex"), report.output.sha256);
+  const anchor = readFileSync(join(dist, "index.html"), "utf8").match(/<script type="module"[^>]* src="([^"]+)"/)?.[1];
+  assert(anchor, `The ${kind} build has no entry script`);
   inside(`cd ${mounts[kind]} && sha256sum --check --strict --quiet`, { input: listing });
-  return { upstream: report.upstream.commit, revision: report.kiroshi.revision, canonicalSha256: report.output.canonicalSha256 };
+  return { upstream: report.upstream.commit, revision: report.kiroshi.revision, canonicalSha256: report.output.canonicalSha256, entry: anchor };
 }
 
 async function switchFrontend(kind) {
   const directory = mounts[kind];
+  const previousLoad = await page.evaluate(() => performance.timeOrigin);
   xdo("xdotool key alt");
   await sleep(700);
   inside("xdotool mousemove 36 127 click 1");
@@ -118,8 +122,11 @@ async function switchFrontend(kind) {
     const settings = JSON.parse(inside("cat ~/.t3/userdata/desktop-settings.json"));
     return settings.customFrontend?.directory === directory;
   }, `Desktop did not save ${kind} as the custom frontend`);
-  await page.waitForLoadState("load");
-  await waitFor(() => page.evaluate(() => window.desktopBridge?.isCustomFrontend?.() === true), "Desktop did not start the custom frontend");
+  await waitFor(() => page.evaluate(({ previousLoad, entry }) => (
+    performance.timeOrigin !== previousLoad &&
+    window.desktopBridge?.isCustomFrontend?.() === true &&
+    document.querySelector('script[type="module"][src]')?.getAttribute("src") === entry
+  ), { previousLoad, entry: results.builds[kind].entry }), `Desktop did not load the ${kind} build's entry script`);
   await search.waitFor();
 }
 
@@ -145,6 +152,8 @@ async function sidebarSnapshot(first, second) {
   await page.keyboard.press("ArrowDown");
   const next = await focus();
   assert(next.row && next.row !== rowKey(first), "ArrowDown must move to another sidebar row");
+  await row(second).click();
+  await waitFor(async () => (await hash()) === threadRoute(second), "The second stock row did not navigate");
   await page.keyboard.press("Control+1");
   await waitFor(async () => (await hash()) === threadRoute(first), "The stock first-thread shortcut did not navigate");
   await page.keyboard.press("Control+2");
@@ -167,17 +176,21 @@ try {
   });
 
   await step("set up two projects and pair the second unmodified server through Desktop", async () => {
+    await page.getByText("Skip for now").click();
+    await page.getByRole("button", { name: "Start without an agent" }).click();
     await page.getByRole("button", { name: "Add project" }).first().click();
     await page.getByText("Local folder", { exact: true }).click();
     const folder = page.getByPlaceholder("Enter path (e.g. ~/projects/my-app)");
     await folder.fill("~/projects/synthetic-notes/");
+    await sleep(800);
     await folder.press("Enter");
     await search.waitFor();
     await page.evaluate(() => { location.hash = "#/settings/connections"; });
     await page.getByText("Add environment", { exact: true }).first().click();
-    const pairing = inside("grep -o 'Pairing URL: [^ ]*' /tmp/remote-server.log | tail -1 | cut -d' ' -f3");
+    const pairing = JSON.parse(inside("/opt/t3-server/t3 auth pairing create --base-dir /home/t3/remote-env --base-url http://127.0.0.1:3790 --ttl 5m --json")).pairUrl;
     assert(pairing.startsWith("http://127.0.0.1:3790/pair#token="), "The isolated server did not issue a pairing URL");
     await page.getByPlaceholder("backend.example.com").fill(pairing);
+    await sleep(800);
     await page.getByRole("dialog").getByRole("button", { name: "Add environment" }).click();
     await page.getByText("synthetic-remote", { exact: true }).first().waitFor();
     await page.keyboard.press("Escape");
@@ -243,11 +256,22 @@ try {
 
   await step("group, search and filter the stock rows including updates and field failure", async () => {
     await page.getByText("Thread fields", { exact: true }).click();
+    const display = page.getByRole("checkbox", { name: "Synthetic stage" });
+    await display.uncheck();
+    assert.equal(await page.locator("[data-kiroshi-field]").count(), 0);
+    await display.check();
+    await fieldValue(local).waitFor();
     await page.getByLabel("Group by field").selectOption("kiroshi.synthetic-sidebar/stage");
     const headings = page.locator("[data-kiroshi-field-group]");
     assert.deepEqual(await headings.allTextContents(), ["Draft review", "Ready to ship", "No value"]);
     const rows = () => stockSidebar.locator("[data-thread-item]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-thread-item")));
     assert.deepEqual(await rows(), [rowKey(remote), rowKey(local), rowKey(unset)]);
+    await page.evaluate(({ local, remote }) => {
+      window.__KIROSHI_SIDEBAR_FIXTURE__.set([{ thread: local, value: "draft" }, { thread: remote, value: "draft" }]);
+    }, { local, remote });
+    await waitFor(async () => (await headings.count()) === 2, "Two threads did not join the same field group");
+    const stockCollisionOrder = stock.rows.filter((key) => key === rowKey(local) || key === rowKey(remote));
+    assert.deepEqual(await rows(), [...stockCollisionOrder, rowKey(unset)]);
     await page.evaluate(({ local, remote }) => {
       window.__KIROSHI_SIDEBAR_FIXTURE__.set([{ thread: local, value: "draft" }, { thread: remote, value: "ready" }]);
     }, { local, remote });

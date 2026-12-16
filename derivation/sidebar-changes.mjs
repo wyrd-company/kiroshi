@@ -1,11 +1,10 @@
-import { CONTRACT_VERSION } from "../packages/frontend-extensions/src/index.ts";
-
 const SIDEBAR = "apps/web/src/components/Sidebar.tsx";
 const ROW = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
 const ROUTER = "apps/web/src/router.ts";
+const SIDEBAR_CONTRACT_VERSION = "1.0";
 
 function hook(point, id, file, reason, anchor, mode, text) {
-  return { id: `${point}/${id}`, purpose: "extension-point", point, contractVersion: CONTRACT_VERSION, kind: "edit", file, reason, anchor, mode, text };
+  return { id: `${point}/${id}`, purpose: "extension-point", point, contractVersion: SIDEBAR_CONTRACT_VERSION, kind: "edit", file, reason, anchor, mode, text };
 }
 
 export const sidebarChanges = [
