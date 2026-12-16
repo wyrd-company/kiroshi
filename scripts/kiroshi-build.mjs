@@ -14,7 +14,7 @@ import { checkIdentity, noticeText } from "./identity.mjs";
 import { checkLocalToolchain, checkOriginRelative, digestTree, git, InputError, loadReleaseInput, PrerequisiteError, sha256Text } from "./release-input.mjs";
 import { compareTrees } from "./compare-output.mjs";
 import { analyzeManifest, fillBuildData, stylesheetReferences, unlistedFiles } from "./retention.mjs";
-import { capture, checkRelease, CHECKS, cleanEnvironment, emptyDirectory, fetchRelease, kiroshiRevision, kiroshiRoot, linkToolchain, progress, resolveRemote, runStep, tally, upstreamCi } from "./upstream-build.mjs";
+import { capture, checkRelease, CHECKS as UPSTREAM_CHECKS, cleanEnvironment, emptyDirectory, fetchRelease, kiroshiRevision, kiroshiRoot, linkToolchain, progress, resolveRemote, runStep, tally, upstreamCi } from "./upstream-build.mjs";
 
 const USAGE = `Usage: node scripts/kiroshi-build.mjs <command> --input <file> [options]
 
@@ -38,7 +38,8 @@ Options:
   --change-set <f>   Change set module (default: derivation/change-set.mjs)
   --store <dir>      pnpm content store to reuse (default: <out>/cache/pnpm-store)
   --checks <list>    Upstream checks after the build, comma-separated:
-                     boot, unit, browser, or none (default: boot,unit)
+                     typecheck, boot, unit, browser, or none
+                     (default: typecheck,boot,unit)
   --workers <n>      Most parallel workers for installs and tests (default: 4)
   --json             Print the report as JSON on standard output
   -h, --help         Show this help
@@ -55,9 +56,15 @@ Example:
     --out /var/tmp/kiroshi-v0.1.16 --stock /var/tmp/stock-v0.1.16`;
 
 const DEFAULT_CHANGE_SET = "derivation/change-set.mjs";
+// The stock reference's upstream checks, and a type check of the changed web app with the
+// release's own compiler, which covers the files and edits Kiroshi adds.
+const CHECKS = {
+  typecheck: { summary: "Type-check the changed web app with the release's TypeScript", cwd: ".", command: ["effect-tsgo", "tsc", "-p", "apps/web/tsconfig.json", "--noEmit"] },
+  ...UPSTREAM_CHECKS,
+};
 
 function parseArgs(argv) {
-  const options = { checks: "boot,unit", workers: "4", "change-set": DEFAULT_CHANGE_SET };
+  const options = { checks: "typecheck,boot,unit", workers: "4", "change-set": DEFAULT_CHANGE_SET };
   const flags = new Set(["json", "help"]);
   const valued = new Set(["input", "out", "checkout", "stock", "repo", "change-set", "store", "checks", "workers"]);
   const positional = [];
@@ -268,7 +275,7 @@ async function build(options, input, inputFile) {
   const workers = Number(options.workers);
   if (!Number.isInteger(workers) || workers < 1) throw new InputError("--workers must be a positive whole number.");
   const checks = options.checks === "none" ? [] : options.checks.split(",").map((name) => name.trim());
-  for (const name of checks) if (!CHECKS[name]) throw new InputError(`Unknown check ${name}. Use boot, unit, browser or none.`);
+  for (const name of checks) if (!CHECKS[name]) throw new InputError(`Unknown check ${name}. Use typecheck, boot, unit, browser or none.`);
   const stockDir = options.stock ? resolve(options.stock) : null;
   if (stockDir && !existsSync(join(stockDir, "source", input.build.workspace, "dist", "index.html"))) throw new InputError(`${stockDir} holds no stock reference build. Pass the --out directory of scripts/stock-reference.mjs build.`);
   const loaded = await loadChangeSet(options["change-set"]);
