@@ -238,8 +238,8 @@ export default {
       reason: "The splash screen says the build is unofficial while the app starts.",
       kind: "edit",
       file: "apps/web/index.html",
-      anchor: '          <p id="boot-shell-progress" role="status" aria-live="polite"></p>\n        </div>\n',
-      mode: "after",
+      anchor: "      </div>\n    </div>\n    <script>\n      const migration",
+      mode: "before",
       text: `        <p id="kiroshi-boot-notice" style="position:absolute;bottom:24px;left:0;right:0;margin:0 auto;max-width:min(560px,90vw);text-align:center;font:12px system-ui;opacity:.6">${NOTICE_HTML}</p>\n`,
     },
     {

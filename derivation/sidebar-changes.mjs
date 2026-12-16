@@ -37,10 +37,10 @@ const kiroshiSidebarPage = createRoute({
   }
 `),
   hook("sidebar-widget", "import", SIDEBAR, "Import the Kiroshi sidebar region.",
-    'import { msg, T, useGT, useMessages, plural, part } from "gt-react";\n', "after",
+    'plural, part } from "gt-react";\n', "after",
     'import { KiroshiSidebarRegion } from "../kiroshi/sidebar/views";\n'),
   hook("sidebar-widget", "region", SIDEBAR, "Place Kiroshi widgets and page entries after the stock navigation and pass the active route's scoped identifiers.",
-    "      <SidebarChromeFooter />\n", "after", `      <KiroshiSidebarRegion
+    "    </SidebarFolderDrop>\n  );\n}\n", "before", `      <KiroshiSidebarRegion
         activeThread={routeThreadRef}
         draftProject={routeDraftThread}
         closeMobile={() => { if (isMobile) setOpenMobile(false); }}
