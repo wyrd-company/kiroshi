@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options } = parseArgs({
@@ -15,20 +16,24 @@ const { values: options } = parseArgs({
     "fixture-build": { type: "string" },
     "empty-build": { type: "string" },
     evidence: { type: "string" },
+    input: { type: "string", default: "release-inputs/v0.1.16.json" },
+    // How the ungrouped remote row is opened right after a stock group is created.
+    activation: { type: "string", default: "keyboard" },
   },
 });
 for (const name of ["container", "cdp", "stock-build", "fixture-build", "empty-build", "evidence"]) {
   assert(options[name], `--${name} is required`);
 }
+assert(["keyboard", "pointer"].includes(options.activation), "--activation must be keyboard or pointer");
 
 const source = join(resolve(options["fixture-build"]), "source");
 const { chromium } = await import(join(source, "apps/web/node_modules/playwright/index.mjs"));
-const input = JSON.parse(readFileSync(new URL("../../release-inputs/v0.1.16.json", import.meta.url), "utf8"));
+const input = JSON.parse(readFileSync(resolve(fileURLToPath(new URL("../..", import.meta.url)), options.input), "utf8"));
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", cwd: new URL("../..", import.meta.url) }).trim();
 const revision = git("rev-parse", "HEAD");
 const evidence = resolve(options.evidence);
 mkdirSync(evidence, { recursive: true });
-const results = { result: "failed", revision, versions: {}, builds: {}, steps: [] };
+const results = { result: "failed", revision, input: options.input, activation: options.activation, versions: {}, builds: {}, steps: [] };
 const save = () => writeFileSync(join(evidence, "sidebar-results.json"), JSON.stringify(results, null, 2) + "\n");
 save();
 
@@ -525,8 +530,9 @@ try {
     const stockGroup = page.locator("[data-sidebar-row][aria-expanded]").filter({ hasText: group.name });
     await stockGroup.waitFor();
     assert.equal(await stockGroup.getAttribute("aria-expanded"), "true");
-    // Use the stock row's keyboard activation after creating the group.
-    await row(remote).press("Enter");
+    // Open the ungrouped remote row right after creating the group, by --activation.
+    if (options.activation === "pointer") await row(remote).click();
+    else await row(remote).press("Enter");
     await waitFor(async () => (await hash()) === threadRoute(remote), "The ungrouped remote thread did not open");
     const open = await renderedThreadKeys();
     assert.deepEqual([...open].sort(), [local, remote, unset].map(rowKey).sort());
@@ -551,7 +557,7 @@ try {
     await row(local).waitFor();
     await row(unset).waitFor();
     const reopened = await expectListed(open);
-    return { expanded, collapsed, reopened, screenshot: await screenshot("sidebar-stock-group.png") };
+    return { activation: options.activation, expanded, collapsed, reopened, screenshot: await screenshot("sidebar-stock-group.png") };
   });
 
   await step("project folder collapse, expand and Show more still control the grouped list", async () => {
