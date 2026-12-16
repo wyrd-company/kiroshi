@@ -253,7 +253,7 @@ async function visibleText(value, exact = true) {
 
 const rendered = {
   "#/settings/appearance": async () => (await visibleText("Color scheme")) && (await visibleText("Ocean")),
-  thread: async () => (await visibleText("What should we build in", false)) && (await text()).includes("What should we build in\nsynthetic-notes"),
+  thread: async () => (await visibleText("What should we build", false)) && /What should we build[^\n]*\nsynthetic-notes/.test(await text()),
 };
 
 // Opens the exact route, waits until it renders, reloads with Ctrl+R and checks that the same
@@ -439,7 +439,7 @@ function threadPanelContext(name) {
     page, go, xdo, expect, waitFor, inContainer, screenshot, name,
     route: threadRoute,
     remoteRoute: pairedDraftRoute,
-    isRendered: async () => (await visibleText("What should we build", false)) && /What should we build[^\n]*\nsynthetic-notes/.test(await text()),
+    isRendered: rendered.thread,
     reload: (route, rendered, shot) => reloadKeepsRoute(route, rendered, shot, { customFrontend: name !== "panels-bundled" }),
   };
 }
@@ -520,7 +520,7 @@ await step("the paired server answers in the reference", async () => {
   const listed = await environments();
   expect(listed.includes("synthetic-remote"), "The second server is missing from the environments");
   const map = screenshot("14-reference-environments");
-  await go("#/", async () => (await text()).includes("What should we build in"), "No thread opened");
+  await go("#/", async () => visibleText("What should we build", false), "No thread opened");
   await page.locator('[aria-label="Projects"]').first().click();
   await page.getByText("remote-sandbox", { exact: true }).last().click();
   await page.locator('[aria-label="New thread"]').first().click();

@@ -80,7 +80,7 @@ export async function capturePanelParity(context) {
       .click();
   }
   await card.waitFor();
-  await card.getByText("Uncommitted", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "Commit", exact: true }).waitFor();
   const detailsControls = await card
     .getByRole("button")
     .evaluateAll((controls) =>
@@ -186,6 +186,8 @@ export async function capturePanelParity(context) {
   await ui.root
     .getByRole("button", { name: `Close ${terminalName}`, exact: true })
     .click();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await ui.root.waitFor({ state: "hidden" });
   return {
     keyboardLauncher: true,
     keyboardTab: true,
@@ -228,7 +230,7 @@ export async function checkEmptyPanels(context, baseline, mode) {
   expect(
     JSON.stringify(observed.detailsControls) ===
       JSON.stringify(baseline.detailsControls),
-    "Empty registry changed the stock details controls or their order",
+    `Empty registry changed the stock details controls or their order: ${JSON.stringify({ bundled: baseline.detailsControls, derived: observed.detailsControls })}`,
   );
   const empty = await page.evaluate(
     (key) => ({
@@ -413,6 +415,8 @@ export async function checkSyntheticPanels(context) {
     "The restored tab received the wrong thread",
   );
 
+  // The stock terminal keeps Ctrl+R for shell history while its input has focus.
+  await ui.tab(pluginTab).focus();
   await reload(
     route,
     async () =>
