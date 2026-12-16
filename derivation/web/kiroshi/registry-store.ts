@@ -15,9 +15,9 @@ export function getKiroshiRegistry(): Registry {
   return registry;
 }
 
-function sameRegistration<P extends ExtensionPointId>(
-  current: RegisteredContribution<P>,
-  previous: RegisteredContribution<P>,
+function sameRegistration(
+  current: RegisteredContribution<ExtensionPointId>,
+  previous: RegisteredContribution<ExtensionPointId>,
 ): boolean {
   if (current.contribution !== previous.contribution || current.source !== previous.source ||
       current.title !== previous.title || current.order !== previous.order) return false;
