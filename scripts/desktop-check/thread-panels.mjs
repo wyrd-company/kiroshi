@@ -333,6 +333,7 @@ export async function checkServerPanelReturn(context, local, other) {
     (await note.count()) === 0,
     "The plugin panel leaked into server thread B",
   );
+  const disposedOnB = await count(page, "panelsDisposed");
 
   // On return one of the stock editors owns typing. Also catch transient focus that
   // the stock composer might recover before Playwright can inspect activeElement.
@@ -381,7 +382,7 @@ export async function checkServerPanelReturn(context, local, other) {
     await page.keyboard.press("Control+a");
     await page.keyboard.press("Backspace");
   }
-  return observed;
+  return { ...observed, disposedOnB };
 }
 
 export async function checkSyntheticPanels(context) {
@@ -548,11 +549,17 @@ export async function checkSyntheticPanels(context) {
   );
 
   const panelsBeforeNavigation = await count(page, "panelsDisposed");
+  const mountsBeforeReturn = await count(page, "panelsMounted");
   const typing = await checkServerPanelReturn(context, local, other);
   const disposedPanels = await count(page, "panelsDisposed");
   expect(
-    disposedPanels === panelsBeforeNavigation + 1,
+    typing.disposedOnB === panelsBeforeNavigation + 1,
     "Server-thread navigation did not dispose the previous tab instance",
+  );
+  expect(
+    disposedPanels === typing.disposedOnB &&
+      (await count(page, "panelsMounted")) === mountsBeforeReturn + 1,
+    "Returning mounted a tab instance in a detached panel container",
   );
   const returnedPanel = await scope(plugin);
   checkScope(returnedPanel, expectedScope(local));

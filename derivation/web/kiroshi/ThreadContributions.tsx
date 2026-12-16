@@ -312,7 +312,11 @@ export function useKiroshiPanelViews(
   }, [focus, key, activeSurfaceId]);
 
   useLayoutEffect(() => {
-    if (!hasTabs) return;
+    if (!hasTabs) {
+      // A later visit must wait for its new container instead of mounting into the detached one.
+      setPortal(null);
+      return;
+    }
     const node = doc.createElement("div");
     node.className = "flex min-h-0 flex-1 flex-col";
     setPortal(node);
