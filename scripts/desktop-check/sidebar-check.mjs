@@ -133,7 +133,13 @@ function verifyBuild(kind) {
   const anchor = readFileSync(join(dist, "index.html"), "utf8").match(/<script type="module"[^>]* src="([^"]+)"/)?.[1];
   assert(anchor, `The ${kind} build has no entry script`);
   inside(`cd ${mounts[kind]} && sha256sum --check --strict --quiet`, { input: listing });
-  return { upstream: report.upstream.commit, revision: report.kiroshi.revision, canonicalSha256: report.output.canonicalSha256, entry: anchor };
+  return {
+    upstream: report.upstream.commit,
+    revision: report.kiroshi.revision,
+    canonicalSha256: report.output.canonicalSha256,
+    entry: anchor,
+    checks: report.checks.map(({ name, result }) => ({ name, result })),
+  };
 }
 
 async function switchFrontend(kind) {
