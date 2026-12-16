@@ -187,8 +187,11 @@ async function sidebarSnapshot(first, second) {
   assert(next.row && next.row !== rowKey(first), "ArrowDown must move to another sidebar row");
   await row(second).click();
   await waitFor(async () => (await hash()) === threadRoute(second), "The second stock row did not navigate");
+  // A thread navigation focuses its composer, which can consume shortcut events before they bubble.
+  await row(second).focus();
   await page.keyboard.press("Control+1");
   await waitFor(async () => (await hash()) === threadRoute(first), "The stock first-thread shortcut did not navigate");
+  await row(first).focus();
   await page.keyboard.press("Control+2");
   await waitFor(async () => (await hash()) === threadRoute(second), "The stock second-thread shortcut did not navigate");
   return { ...snapshot, focusAfterSearch: before, focusAfterArrowDown: next, shortcutRoutes: [threadRoute(first), await hash()] };
@@ -245,8 +248,11 @@ try {
 
   await step("measure stock controls, order, shortcuts and keyboard focus", async () => {
     await switchFrontend("stock");
+    const seeded = [local, remote, unset];
+    for (const ref of seeded) await row(ref).waitFor();
     const keys = await stockSidebar.locator("[data-thread-item]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-thread-item")));
-    [first, second] = keys.slice(0, 2).map((key) => [local, remote, unset].find((thread) => rowKey(thread) === key));
+    assert.deepEqual([...keys].sort(), seeded.map(rowKey).sort());
+    [first, second] = keys.slice(0, 2).map((key) => seeded.find((thread) => rowKey(thread) === key));
     assert(first && second, "Two seeded rows must be first in the stock list");
     stock = await sidebarSnapshot(first, second);
     return { ...stock, screenshot: await screenshot("sidebar-stock.png") };
