@@ -43,12 +43,15 @@ const { values: options } = parseArgs({
     runs: { type: "string", default: "3" },
     container: { type: "string", default: "kiroshi-outage-check" },
     port: { type: "string", default: "18774" },
+    // The server image tag. The default names the Dockerfile and archive digest, so runs that
+    // must not replace a shared tag pass their own.
+    image: { type: "string" },
     steps: { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
 if (options.help || !options.input || !options.kiroshi || !options.stock || !options["server-archive"] || !options.out) {
-  process.stdout.write("Usage: node scripts/outage-check/outage-check.mjs --input <release input> --kiroshi <dir> --stock <dir> --server-archive <file> --out <dir> [--runs 3] [--steps <regex>]\n");
+  process.stdout.write("Usage: node scripts/outage-check/outage-check.mjs --input <release input> --kiroshi <dir> --stock <dir> --server-archive <file> --out <dir> [--runs 3] [--steps <regex>] [--container <name>] [--port <port>] [--image <tag>]\n");
   process.exit(options.help ? 0 : 2);
 }
 
@@ -108,7 +111,7 @@ function buildServerImage() {
   const context = join(work, "server-context");
   mkdirSync(context, { recursive: true });
   copyFileSync(resolve(options["server-archive"]), join(context, asset.name));
-  const image = `kiroshi-outage-server:${sha256(readFileSync(join(here, "Dockerfile")) + asset.sha256).slice(0, 12)}`;
+  const image = options.image ?? `kiroshi-outage-server:${sha256(readFileSync(join(here, "Dockerfile")) + asset.sha256).slice(0, 12)}`;
   progress(`==> build ${image} from the verified ${asset.name}`);
   run("docker", ["build", "-q", "-f", join(here, "Dockerfile"), "--build-arg", `SERVER_ASSET=${asset.name}`, "--build-arg", `SERVER_SHA256=${asset.sha256}`, "-t", image, context]);
   results.server.image = image;
