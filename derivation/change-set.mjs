@@ -6,6 +6,7 @@
 // instead of matching somewhere else. Every edit must still leave the stock behavior in place.
 
 import { KIROSHI_UNOFFICIAL_NOTICE } from "./web/kiroshi/brand.ts";
+import { sidebarChanges } from "./sidebar-changes.mjs";
 
 const KIROSHI_IMPORT_NOTE = "// Kiroshi: see derivation/README.md in the Kiroshi repository.\n";
 // The notice as a JavaScript string, for files an upstream test bundles on their own, which
@@ -94,6 +95,7 @@ export default {
       mode: "replace",
       text: '    <script type="module" src="/src/kiroshi/host/desktop-start.ts"></script>\n',
     },
+    ...sidebarChanges,
 
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.

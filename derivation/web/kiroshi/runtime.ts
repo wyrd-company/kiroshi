@@ -2,14 +2,9 @@
 // to the stock app's main module, which starts this with the stock startup promise. It holds the
 // extension registry, which base Kiroshi leaves empty, installs the stylesheet fallback and starts
 // retention of on-demand assets after the stock app's first render. See derivation/README.md.
-import { CONTRACT_VERSION, createRegistry, EXTENSION_POINTS } from "../frontend-extensions/index.ts";
+import { CONTRACT_VERSION, EXTENSION_POINTS } from "../frontend-extensions/index.ts";
 import { BUILD_DATA_ELEMENT_ID, parseBuildData, retentionStatus, startRetention, watchHeldStylesheets } from "./retention.ts";
-
-/**
- * The extension registry. Base Kiroshi registers no plugin definitions, so every extension point
- * is empty and renders nothing.
- */
-export const kiroshiRegistry = createRegistry([]);
+import { getKiroshiRegistry } from "./registry.ts";
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -33,7 +28,7 @@ export function startKiroshi(stockStartup: Promise<unknown>): void {
     value: Object.freeze({
       contractVersion: CONTRACT_VERSION,
       /** Contributions per extension point; all zero in base Kiroshi. */
-      contributions: () => Object.fromEntries(EXTENSION_POINTS.map((point) => [point, kiroshiRegistry.contributions(point).length])),
+      contributions: () => Object.fromEntries(EXTENSION_POINTS.map((point) => [point, getKiroshiRegistry().contributions(point).length])),
       retention: retentionStatus,
     }),
   });

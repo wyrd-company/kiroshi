@@ -173,3 +173,20 @@ The [live check](../release-inputs/README.md#check-the-reference-live-in-an-isol
 To exercise a different Desktop release, use its verified release input, download record and check image in a separate disposable container. Mount the same Kiroshi build. Pass `--input` for the build as before and add `--desktop-input <other release input>`. Pass that release’s download record and image as `--desktop-record` and `--image`. See [installer verification](../release-inputs/README.md#verify-the-matching-desktop-and-server-downloads) and [the recovery guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#switch-back-or-recover).
 
 The mismatch run opens the build through the native picker, verifies the served files and sees the two versions before and after a document reload. It checks the absence of the stock bootstrap and app entry from resource timing, and checks for the extension runtime and the stock app in the document. It clicks **Restore Bundled Frontend**, then reads the saved Desktop settings and verifies that the bundled page renders and serves the same document bytes as before the switch. `results.json` ties both runs to the build revision and records the verified installer and server, runtime versions, assertions and screenshots.
+
+## Sidebar extension checks
+
+The sidebar mounts registered widgets and page entries after the stock navigation. Plugin pages use the stock router and history inside the authenticated layout. The thread field controls display, group and filter the rows selected by stock project, shelf and search rules. Field grouping uses a single list of the threads the stock sidebar currently shows and preserves their stock order within each field group. In that view, **Stock list controls** keeps the original thread group, project folder and shelf controls available below the rows. Collapsing a group or folder omits its hidden threads from the field view, and expanding it or choosing **Show more** adds the rows stock would show. Search observes the stock result list for its query before the field filter runs. Reordering by drag uses the stock list view. The empty registry renders no extension controls.
+
+Build the default production output and a separate synthetic output from the same clean Kiroshi revision. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` only for the synthetic output. It includes the sidebar fixture and an enable/unload control. The setup helpers load the authenticated stock RPC client when the check seeds deterministic IDs or assigns those threads to a stock group. The default change set contains none of these modules. Both builds support the default TypeScript, boot and upstream unit checks.
+
+Run the [Desktop image](../scripts/desktop-check/Dockerfile) from the verified v0.1.16 downloads, with a fresh container and the [Desktop start script](../scripts/desktop-check/start.sh) mounted read-only at `/start.sh`. Mount the stock, ordinary Kiroshi and synthetic `source/apps/web/dist` directories read-only at `/stock`, `/empty` and `/fixture`, respectively. Publish the image's CDP port 9223 to a free loopback port.
+
+```sh
+node scripts/desktop-check/sidebar-check.mjs \
+  --container <container> --cdp http://127.0.0.1:<port> \
+  --stock-build <stock output> --empty-build <ordinary output> \
+  --fixture-build <synthetic output> --evidence <evidence directory>
+```
+
+The check compares controls, row order, thread shortcuts and keyboard focus with the stock reference before enabling extensions and after unloading them. It records the scopes and field values for identical thread IDs on two servers, exercises the sidebar's page history and verifies that an ordinary build starts with no fixture API. `sidebar-results.json` records the build digests, Desktop and server versions, observed behavior and screenshots. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
