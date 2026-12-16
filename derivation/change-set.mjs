@@ -76,6 +76,25 @@ export default {
       text: '    <script type="application/json" id="kiroshi-build">{}</script>\n',
     },
 
+    {
+      id: "desktop/release-version",
+      purpose: "runtime",
+      reason: "Stamps the exact release input's version into the document entry point.",
+      kind: "generate",
+      to: "apps/web/src/kiroshi/release-version.ts",
+      generator: "releaseVersion",
+    },
+    {
+      id: "desktop/version-gate",
+      purpose: "runtime",
+      reason: "Checks the Desktop release before importing the stock bootstrap or the extension runtime.",
+      kind: "edit",
+      file: "apps/web/index.html",
+      anchor: '    <script type="module" src="/src/bootstrap.ts"></script>\n',
+      mode: "replace",
+      text: '    <script type="module" src="/src/kiroshi/host/desktop-start.ts"></script>\n',
+    },
+
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.
     {

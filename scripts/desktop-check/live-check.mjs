@@ -4,7 +4,7 @@
 //
 //   node scripts/desktop-check/live-check.mjs --input <release input> --build <build output> \
 //     --desktop-record <downloads>/desktop.json --image <image> --container <name> \
-//     --cdp <url> --evidence <dir> [--playwright <dir>]
+//     --cdp <url> --evidence <dir> [--playwright <dir>] [--desktop-input <other release input>]
 //
 // It first ties the run to its inputs: the Kiroshi revision, the build report and its output
 // digests, the verified Desktop and server downloads, the image built from them, the build folder
@@ -18,7 +18,9 @@
 // frontend from the View menu. For a Kiroshi build it also checks, in the custom frontend, the
 // window title, the empty extension registry, retention of the on-demand assets, the sidebar's
 // unofficial label and the unofficial-build notice in Settings. It writes results.json and screenshots to the evidence
-// directory, starts failed, and exits 0 only when every step passes.
+// directory, starts failed, and exits 0 only when every step passes. With --desktop-input from a
+// different release it verifies that same build stays blocked on load and reload, then restores
+// the installed Desktop’s bundled frontend with the button on the recovery page.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -26,13 +28,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { checkDownloadRecord } from "../release-input.mjs";
+import { checkDownloadRecord, loadReleaseInput } from "../release-input.mjs";
 
 const { values: options } = parseArgs({
   options: {
     input: { type: "string" },
     build: { type: "string" },
     "desktop-record": { type: "string" },
+    "desktop-input": { type: "string" },
     image: { type: "string" },
     container: { type: "string" },
     cdp: { type: "string" },
@@ -52,7 +55,9 @@ const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const buildDir = resolve(options.build);
 const distDir = join(buildDir, "source", "apps", "web", "dist");
 const { chromium } = await import(join(options.playwright ?? join(buildDir, "source", "apps", "web", "node_modules", "playwright"), "index.mjs"));
-const input = JSON.parse(readFileSync(options.input, "utf8"));
+const input = loadReleaseInput(resolve(options.input));
+const desktopInput = options["desktop-input"] ? loadReleaseInput(resolve(options["desktop-input"])) : input;
+const mismatch = desktopInput.version !== input.version;
 const listingText = readFileSync(join(buildDir, "dist.sha256"), "utf8");
 const listing = new Map(listingText.split("\n").filter(Boolean).map((line) => [`/${line.slice(66)}`, line.slice(0, 64)]));
 
@@ -284,11 +289,12 @@ function provenance() {
   expect(listing.size === report.output.files, "dist.sha256 does not list every output file");
 
   const record = JSON.parse(readFileSync(options["desktop-record"], "utf8"));
-  const verified = checkDownloadRecord(record, { input, revision, platform: options.platform });
+  expect(!mismatch || report.kind === "kiroshi-build", "The mismatch path requires a Kiroshi build");
+  const verified = checkDownloadRecord(record, { input: desktopInput, revision, platform: options.platform });
 
   const image = JSON.parse(run("docker", ["image", "inspect", options.image]))[0];
   const labels = image.Config.Labels ?? {};
-  expect(labels["dev.kiroshi.release.version"] === input.version, `The image is labelled for ${labels["dev.kiroshi.release.version"]}`);
+  expect(labels["dev.kiroshi.release.version"] === desktopInput.version, `The image is labelled for ${labels["dev.kiroshi.release.version"]}`);
   for (const kind of ["desktop", "server"]) {
     expect(labels[`dev.kiroshi.${kind}.asset`] === verified[kind].name && labels[`dev.kiroshi.${kind}.sha256`] === verified[kind].local.sha256, `The image did not install the verified ${kind} download`);
   }
@@ -303,6 +309,7 @@ function provenance() {
   const environment = (port) => JSON.parse(inContainer(`curl -s -m 10 http://127.0.0.1:${port}/.well-known/t3/environment`));
   const versions = {
     desktopApp: null,
+    desktopBridge: null,
     desktopStarted: inContainer("cat ~/.t3/userdata/desktop-last-started-version"),
     bundledServer: environment(3773).serverVersion,
     pairedServer: environment(3790).serverVersion,
@@ -321,12 +328,14 @@ let threadRoute;
 await step("tie the run to its revision, build, downloads, image and runtime", async () => {
   const facts = provenance();
   facts.versions.desktopApp = (await page.evaluate(() => navigator.userAgent)).match(/ T3Code[A-Za-z]*\/(\S+) /)?.[1] ?? null;
+  facts.versions.desktopBridge = await page.evaluate(async () => (await window.desktopBridge.getUpdateState()).currentVersion);
   for (const [name, version] of Object.entries(facts.versions)) {
-    expect(version === input.version || version === `t3 v${input.version}`, `${name} reports ${version}, not ${input.version}`);
+    expect(version === desktopInput.version || version === `t3 v${desktopInput.version}`, `${name} reports ${version}, not ${desktopInput.version}`);
   }
   results.provenance = {
     kiroshiRevision: facts.revision,
     releaseInput: { file: options.input, sha256: facts.inputSha256, tag: input.tag, commit: input.commit },
+    desktopInput: { tag: desktopInput.tag, commit: desktopInput.commit, version: desktopInput.version },
     build: {
       kind: facts.report.kind,
       kiroshiRevision: facts.report.kiroshi.revision,
@@ -350,14 +359,100 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
 });
 if (results.steps.at(-1).result !== "passed") stop = true;
 
+let bundledDocument;
 await step("bundled frontend starts", async () => {
   await waitFor(async () => (await state()).hash === "#/welcome", "Desktop did not open the welcome route");
   const current = await state();
   expect(current.customFrontend === false, "Desktop reports a custom frontend at first start");
   const files = await servedFiles();
   expect(files.mismatched.length > 0, "The bundled frontend serves the reference's files; the check could not tell them apart");
-  return { ...current, screenshot: screenshot("01-bundled-welcome") };
+  if (mismatch) bundledDocument = await documentDigest();
+  return { ...current, ...(mismatch ? { documentSha256: bundledDocument } : {}), screenshot: screenshot("01-bundled-welcome") };
 });
+
+async function switchToReference() {
+  const menu = await viewMenu(3, "06-view-menu");
+  await waitFor(() => inContainer('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0, "The custom frontend picker did not open", 10000);
+  const picker = screenshot("07-picker");
+  inContainer(`xdotool type --delay 20 "${options["reference-path"]}"`);
+  const typed = screenshot("08-picker-filled");
+  inContainer("xdotool key Return");
+  await waitFor(async () => (await state()).customFrontend === true, "Desktop did not switch to the custom frontend");
+  await page.waitForLoadState("load");
+  await sleep(4000);
+  const reference = await expectReference();
+  const savedSource = inContainer("cat ~/.t3/userdata/desktop-settings.json");
+  expect(JSON.parse(savedSource).customFrontend?.directory === options["reference-path"], `Desktop did not save the reference folder: ${savedSource}`);
+  switched = true;
+  return { ...reference, savedSource, menu, picker, typed, screenshot: screenshot("09-reference-loaded") };
+}
+
+async function documentDigest() {
+  return page.evaluate(async () => {
+    const response = await fetch("/index.html", { cache: "no-store" });
+    if (!response.ok) throw new Error(`index.html returned ${response.status}`);
+    const bytes = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+    return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  });
+}
+
+async function expectMismatch(shot) {
+  const manifest = JSON.parse(readFileSync(join(distDir, ".vite", "manifest.json"), "utf8"));
+  const modules = ["src/bootstrap.ts", "src/main.tsx"].map((entry) => {
+    expect(manifest[entry]?.file, `The build does not list ${entry}`);
+    return `/${manifest[entry].file}`;
+  });
+  const recovery = page.locator("#kiroshi-desktop-recovery");
+  await recovery.getByRole("heading", { name: "Kiroshi couldn’t start" }).waitFor();
+  const buildVersion = await recovery.locator("[data-build-version]").innerText();
+  const installedVersion = await recovery.locator("[data-desktop-version]").innerText();
+  expect(buildVersion === input.version && installedVersion === desktopInput.version, `Recovery shows build ${buildVersion} and Desktop ${installedVersion}`);
+  expect(await recovery.getByText("Kiroshi is an unofficial build", { exact: false }).isVisible(), "The unofficial-build notice is missing");
+  const execution = await page.evaluate((modules) => ({
+    timeOrigin: performance.timeOrigin,
+    stockModulesLoaded: performance.getEntriesByType("resource").map(({ name }) => new URL(name).pathname).filter((path) => modules.includes(path)),
+    extensionRuntimePresent: typeof window.__KIROSHI__ !== "undefined",
+    stockAppRendered: Boolean(document.querySelector('[aria-label="Projects"], a[aria-label="Kiroshi home"]')),
+  }), modules);
+  expect(execution.stockModulesLoaded.length === 0 && !execution.extensionRuntimePresent && !execution.stockAppRendered, "Stock or the extension runtime started in mismatched Desktop");
+  return { buildVersion, installedVersion, ...execution, reference: await expectReference(), screenshot: screenshot(shot) };
+}
+
+function finish() {
+  results.finishedAt = new Date().toISOString();
+  results.result = results.steps.length > 0 && results.steps.every((item) => item.result === "passed") ? "passed" : "failed";
+  save();
+  process.stdout.write(`${results.result}: ${results.steps.filter((item) => item.result === "passed").length}/${results.steps.length} steps\n`);
+  process.exit(results.result === "passed" ? 0 : 1);
+}
+
+if (mismatch) {
+  if (results.steps.at(-1).result !== "passed") stop = true;
+  await step("switch to the Kiroshi folder through View → Use Custom Frontend…", switchToReference);
+  let mismatchOnLoad;
+  await step("show both releases and start neither stock nor extensions", async () => {
+    mismatchOnLoad = await expectMismatch("version-mismatch");
+    return mismatchOnLoad;
+  }, { needsReference: true });
+  if (results.steps.at(-1).result !== "passed") stop = true;
+  await step("apply the release check on document reload", async () => {
+    await page.reload();
+    const reloaded = await expectMismatch("version-mismatch-reloaded");
+    expect(reloaded.timeOrigin !== mismatchOnLoad.timeOrigin, "Reload did not create a new document");
+    return reloaded;
+  }, { needsReference: true });
+  await step("restore the bundled frontend using the recovery page", async () => {
+    await page.getByRole("button", { name: "Restore Bundled Frontend" }).click();
+    await waitFor(async () => (await state()).customFrontend === false, "Desktop still reports a custom frontend");
+    await waitFor(async () => (await state()).hash === "#/welcome" && await visibleText("Skip for now"), "The bundled welcome page did not render");
+    const settings = () => JSON.parse(inContainer("cat ~/.t3/userdata/desktop-settings.json"));
+    await waitFor(() => settings().customFrontend === undefined, "Desktop still saves a custom frontend");
+    const restoredDocument = await documentDigest();
+    expect(restoredDocument === bundledDocument, "The restored index.html differs from the bundled index.html before selection");
+    return { ...await state(), documentSha256: restoredDocument, savedCustomSource: false, screenshot: screenshot("version-mismatch-bundled-restored") };
+  }, { needsReference: true });
+  finish();
+}
 
 await step("add a synthetic project in the bundled frontend", async () => {
   await page.getByText("Skip for now").click();
@@ -419,22 +514,7 @@ await step("set state in a bundled terminal shell", async () => {
 });
 if (results.steps.at(-1).result !== "passed") stop = true;
 
-await step("switch to the reference through View → Use Custom Frontend…", async () => {
-  const menu = await viewMenu(3, "06-view-menu");
-  await waitFor(() => inContainer('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0, "The custom frontend picker did not open", 10000);
-  const picker = screenshot("07-picker");
-  inContainer(`xdotool type --delay 20 "${options["reference-path"]}"`);
-  const typed = screenshot("08-picker-filled");
-  inContainer("xdotool key Return");
-  await waitFor(async () => (await state()).customFrontend === true, "Desktop did not switch to the custom frontend");
-  await page.waitForLoadState("load");
-  await sleep(4000);
-  const reference = await expectReference();
-  const savedSource = inContainer("cat ~/.t3/userdata/desktop-settings.json");
-  expect(JSON.parse(savedSource).customFrontend?.directory === options["reference-path"], `Desktop did not save the reference folder: ${savedSource}`);
-  switched = true;
-  return { ...reference, savedSource, menu, picker, typed, screenshot: screenshot("09-reference-loaded") };
-});
+await step("switch to the reference through View → Use Custom Frontend…", switchToReference);
 
 await step("saved settings carry over to the reference", async () => {
   const saved = await switches();
@@ -519,8 +599,4 @@ await step("restore the bundled frontend from the View menu", async () => {
   return { ...current, switches: saved, savedSource, menu, screenshot: screenshot("17-bundled-restored") };
 }, { needsReference: true });
 
-results.finishedAt = new Date().toISOString();
-results.result = results.steps.length > 0 && results.steps.every((item) => item.result === "passed") ? "passed" : "failed";
-save();
-process.stdout.write(`${results.result}: ${results.steps.filter((item) => item.result === "passed").length}/${results.steps.length} steps\n`);
-process.exit(results.result === "passed" ? 0 : 1);
+finish();

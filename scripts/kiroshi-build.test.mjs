@@ -236,7 +236,7 @@ describe("kiroshi-build apply", () => {
 
 describe("the Kiroshi change set", () => {
   test("is valid, and every file it takes from this repository exists", () => {
-    validateChangeSet(changeSet, { generators: { notice: noticeText } });
+    validateChangeSet(changeSet, { generators: { notice: noticeText, releaseVersion: () => "" } });
     for (const change of changeSet.changes) if (change.from) assert.ok(existsSync(join(kiroshiRoot, change.from)), `${change.id}: ${change.from} is missing`);
   });
 

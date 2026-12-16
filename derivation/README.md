@@ -7,7 +7,7 @@ This folder holds everything Kiroshi changes in upstream source:
 | Path | Holds |
 | --- | --- |
 | [`change-set.mjs`](change-set.mjs) | Every change, in the order the build applies it |
-| [`web/kiroshi/`](web/kiroshi/) | Kiroshi's files in the web app: the host entry point and registry ([`runtime.ts`](web/kiroshi/runtime.ts)), retention ([`retention.ts`](web/kiroshi/retention.ts)), the name, notice and mark ([`brand.ts`](web/kiroshi/brand.ts)) and their components ([`identity.tsx`](web/kiroshi/identity.tsx)) |
+| [`web/kiroshi/`](web/kiroshi/) | Kiroshi's files in the web app: the host entry point and registry ([`runtime.ts`](web/kiroshi/runtime.ts)), retention ([`retention.ts`](web/kiroshi/retention.ts)), the Desktop release check ([`desktop-start.ts`](web/kiroshi/desktop-start.ts)), the name, notice and mark ([`brand.ts`](web/kiroshi/brand.ts)) and their components ([`identity.tsx`](web/kiroshi/identity.tsx)) |
 | [`identity/`](identity/) | Files that replace stock files: the icons and web app manifest [`scripts/identity.mjs`](../scripts/identity.mjs) renders from the mark, and stand-ins for the stock T3 wordmark and app icon components |
 
 The frontend extension contract in [`packages/frontend-extensions`](../packages/frontend-extensions/README.md) is copied into the build unchanged.
@@ -48,7 +48,8 @@ The build fetches the tag into an empty directory, checks the release as the sto
 - `index.html` references its assets by origin-relative URLs;
 - no output file is a protected upstream brand file, which means a stock file a change replaces for identity or any file in upstream's `assets/` folder, and no script, page or stylesheet draws the T3 wordmark;
 - `NOTICE.txt` carries the unofficial-build statement and the release's own `LICENSE` text, and the title and web app manifest name Kiroshi;
-- with `--stock`, the stock folder still matches the reference the release input records.
+- with `--stock`, the stock folder still matches the reference the release input records;
+- the built document checks the Desktop release before importing the stock bootstrap. A Chromium check exercises the emitted document and entry module, including matching, mismatched and unreadable Desktop versions and browser startup. It runs even with `--checks none`, which controls only the upstream checks.
 
 It then runs the upstream checks on the changed source and reads upstream CI for the release commit.
 
@@ -81,6 +82,10 @@ Each change names its `purpose` and its `reason`. The kinds:
 
 A change that mounts an extension point also names `point` and `contractVersion`, and fails with `unknown-extension-point`, `incompatible-contract-version` or `invalid-contract-version` when the frontend extension contract's `checkIntegration` rejects them. Base Kiroshi mounts no extension point yet; the extension points arrive with their own changes.
 
+### Desktop release check
+
+The derivation stamps the release input’s exact version into the web app. On each document load in Desktop, Kiroshi reads `currentVersion` through `desktopBridge.getUpdateState()`. An exact match loads the stock bootstrap and the extension runtime. Another version opens a recovery page with both versions. A missing or blank version, a failed call or a call still waiting after five seconds opens the same page with **Unknown** for the Desktop version. The recovery page offers **Restore Bundled Frontend** and points to the native **View → Restore Bundled Frontend** menu if the bridge cannot restore from the page. A regular browser with no Desktop bridge starts the app as usual.
+
 ### Runtime and retention
 
 The stock app's main module imports Kiroshi's runtime and starts it with the stock startup promise. The stock bootstrap stays unchanged, because an upstream test bundles it on its own. The runtime creates the extension registry with no plugin definitions, so every extension point is empty, and exposes `window.__KIROSHI__` for checks: the contract version, the number of contributions per extension point and the retention status.
@@ -101,7 +106,7 @@ Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https
 - names the app Kiroshi in the window title, the splash screen, the sidebar's home link, standalone pages such as pairing, error and not-found pages, and the web app manifest, keeping the release channel the stock name shows;
 - draws Kiroshi's mark wherever the stock app draws the T3 wordmark, shows a neutral glyph in place of the T3 Code app icon, and replaces the favicons and install icons;
 - adds `NOTICE.txt` to the build with the unofficial-build statement, where the build came from, how Kiroshi refers to T3 Code, and T3 Code's MIT License as the release ships it, which the license asks every copy to carry;
-- shows the unofficial-build statement where the app starts and where it is used: on the splash screen, on the startup error page, as the first row of Settings → About → Legal, and in every window beside the sidebar's name, which reads `Kiroshi unofficial` and carries the full statement as the home link's description.
+- shows the unofficial-build statement where the app starts and where it is used: on the splash screen, on the startup error and Desktop recovery pages, as the first row of Settings → About → Legal, and in every window beside the sidebar's name, which reads `Kiroshi unofficial` and carries the full statement as the home link's description.
 
 Where the stock app speaks as itself, Kiroshi uses its own name: the startup error page, the first-run welcome, the star prompt, the read-aloud preview, the notice about hidden characters removed from a linked prompt, and the client name a browser session reports to the server. The star prompt and the startup error page's bug report link still lead to T3 Code's repository, and say so.
 
@@ -152,7 +157,7 @@ node scripts/outage-check/outage-check.mjs --input release-inputs/v0.1.16.json \
 
 It checks that both builds passed, used the input and still match their listings, and that the archive is the verified one. It builds a server image from that archive, with the libraries and fonts T3's server browser needs, and for each build starts fresh containers with two unmodified servers of the release: each has a synthetic Git project with an uncommitted change, a source file, a table, a PDF, an image, a Mermaid diagram and a binary file, and a thread the stock Replay agent plays, and the first links the second. A local page gives the browser preview something to load. Each build is served from an asset server that disables caching and forwards the backend paths to the servers, as the stock development proxy does.
 
-For each build it pairs a fresh browser profile and measures cold starts: the time to the first render, the time retention takes, the JavaScript heap, the renderer's memory and, for Kiroshi, the splash notice and the sidebar's unofficial label. It then walks every route in the release's route tree, with the fixtures' ids, and a set of lazy panels, and checks each one's intended content: a route that renders without the error or not-found page, the license list in Settings → Open source licenses, a drawn terminal font preview in Settings → Appearance, a terminal that runs a command on the server, an expanded diff that shows the change, each file preview showing its file, a browser preview whose server browser loads the page, and the dialogs and pickers with their content. It walks:
+For each build it pairs a fresh browser profile and measures cold starts: the time to the first render, the time retention takes, the JavaScript heap, the renderer's memory and, for Kiroshi, the splash notice and the sidebar's unofficial label. It then walks every route in the release's route tree, with the fixtures' ids, and a set of lazy panels. It checks that routes render nonempty pages without the error or not-found screen, then compares each route’s path and visible headings. Specific assertions check the license list in Settings → Open source licenses, a drawn terminal font preview in Settings → Appearance, a terminal that runs a command on the server, an expanded diff that shows the change, each file preview showing its file, a browser preview whose server browser loads the page, and the dialogs and pickers with their content. It walks:
 
 - the stock build with its assets served, as the reference, which must pass every check, and with the asset server down;
 - the Kiroshi build with the asset server down after retention has finished, then importing every retained chunk, then retrying every feature that failed once assets are served again: each first in the document that stayed loaded through the outage, as a user retries, and only then, for those still broken, once more after a single reload.
@@ -164,3 +169,7 @@ Each step declares the assets fetched at use that may fail in it during the outa
 ### The live Desktop check
 
 The [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) runs a Kiroshi build in unmodified Desktop as it runs the stock reference: mount `<kiroshi dir>/source/apps/web/dist` and pass `--build <kiroshi dir>`. For a Kiroshi build it checks the build against its own report instead of the release input's stock reference, and adds a step that checks, in the custom frontend, the window title, the empty registry, completed retention, the sidebar's name and the unofficial-build notice in Settings. It passes with `passed: 14/14 steps`.
+
+To exercise a different Desktop release, use its verified release input, download record and check image in a separate disposable container. Mount the same Kiroshi build. Pass `--input` for the build as before and add `--desktop-input <other release input>`. Pass that release’s download record and image as `--desktop-record` and `--image`. See [installer verification](../release-inputs/README.md#verify-the-desktop-and-server-downloads) and [the recovery guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#switch-back-or-recover).
+
+The mismatch run opens the build through the native picker, verifies the served files and sees the two versions before and after a document reload. It checks the absence of the stock bootstrap and app entry from resource timing, and checks for the extension runtime and the stock app in the document. It clicks **Restore Bundled Frontend**, then reads the saved Desktop settings and verifies that the bundled page renders and serves the same document bytes as before the switch. `results.json` ties both runs to the build revision and records the verified installer and server, runtime versions, assertions and screenshots.

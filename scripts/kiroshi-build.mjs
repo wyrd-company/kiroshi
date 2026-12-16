@@ -93,7 +93,10 @@ function parseArgs(argv) {
 const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
 /** The generators the change set's `generate` changes name. */
-const GENERATORS = { notice: noticeText };
+const GENERATORS = {
+  notice: noticeText,
+  releaseVersion: ({ input }) => `// Version from the Kiroshi release input.\nexport const RELEASE_VERSION = ${JSON.stringify(input.version)};\n`,
+};
 
 async function loadChangeSet(file) {
   const path = resolve(kiroshiRoot, file);
@@ -407,11 +410,23 @@ async function build(options, input, inputFile) {
     if (report.identity.problems.length > 0) return finish("failed", `identity: ${report.identity.problems.join("; ")}`, 1);
     if (report.comparison && !report.comparison.stockMatchesReference) return finish("failed", `${stockDir} does not match the stock reference the release input records`, 1);
 
-    if (checks.some((name) => CHECKS[name].browser)) {
-      const playwrightEnv = cleanEnvironment(home, source, toolchainBin, { PLAYWRIGHT_BROWSERS_PATH: browsers });
-      const browsersInstall = runStep(report, logs, "install-chromium", ["node", "apps/web/node_modules/playwright/cli.js", "install", "--only-shell", "chromium"], { cwd: source, env: playwrightEnv });
-      if (browsersInstall.exitCode !== 0) return finish("failed", "Chromium for the upstream checks could not be installed", 1);
-    }
+    const playwrightEnv = cleanEnvironment(home, source, toolchainBin, { PLAYWRIGHT_BROWSERS_PATH: browsers });
+    const playwright = join(source, input.build.workspace, "node_modules", "playwright");
+    const browsersInstall = runStep(report, logs, "install-chromium", ["node", join(playwright, "cli.js"), "install", "--only-shell", "chromium"], { cwd: source, env: playwrightEnv });
+    if (browsersInstall.exitCode !== 0) return finish("failed", "Chromium for the frontend checks could not be installed", 1);
+
+    const gateCommand = ["node", join(kiroshiRoot, "scripts", "version-check", "built-check.mjs"), dist, input.version, playwright];
+    const gate = runStep(report, logs, "check-desktop-version", gateCommand, { cwd: source, env: playwrightEnv });
+    report.checks.push({
+      name: "desktop-version",
+      summary: "Exercise the built document's release gate with synthetic bridge responses",
+      result: gate.exitCode === 0 ? "passed" : "failed",
+      command: gateCommand,
+      exitCode: gate.exitCode,
+      durationMs: gate.durationMs,
+      log: gate.log,
+    });
+    if (gate.exitCode !== 0) return finish("failed", "the built Desktop release gate failed; see check-desktop-version.log", 1);
     for (const name of checks) {
       const check = CHECKS[name];
       const command = typeof check.command === "function" ? check.command(workers) : check.command;
