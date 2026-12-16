@@ -15,6 +15,8 @@ test("removes or duplicates the one occurrence of a target", () => {
   assert.throws(() => breakTarget("<Layout />\n", anchor, "remove"), /occurs 0 times/);
   assert.throws(() => breakTarget(`${text}${text}`, anchor, "duplicate"), /occurs 2 times/);
   assert.throws(() => breakTarget(text, anchor, "rename"), /Unknown mode/);
+  const template = "label={`${name} $& $'`}\n";
+  assert.equal(breakTarget(`<a>\n${template}</a>\n`, template, "duplicate"), `<a>\n${template}${template}</a>\n`);
 });
 
 const change = { id: "right-panel-tab/chat-content", point: "right-panel-tab", file: "apps/web/src/components/ChatView.tsx" };

@@ -23,8 +23,9 @@ export const EXPECTED_CODE = { remove: "missing-anchor", duplicate: "ambiguous-a
 export function breakTarget(text, anchor, mode) {
   const occurrences = text.split(anchor).length - 1;
   if (occurrences !== 1) throw new Error(`The target occurs ${occurrences} times; the fixture needs a release where it occurs once.`);
-  if (mode === "remove") return text.replace(anchor, "");
-  if (mode === "duplicate") return text.replace(anchor, `${anchor}${anchor}`);
+  // A replacement function keeps any $ in the anchor literal.
+  if (mode === "remove") return text.replace(anchor, () => "");
+  if (mode === "duplicate") return text.replace(anchor, () => `${anchor}${anchor}`);
   throw new Error(`Unknown mode ${mode}; use remove or duplicate.`);
 }
 
