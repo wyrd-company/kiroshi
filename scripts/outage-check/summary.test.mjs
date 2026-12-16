@@ -31,11 +31,11 @@ function passingRun() {
   ];
   return {
     builds: {
-      stock: { walks: { up: { steps: steps.map((entry) => ({ ...entry, check: { ok: true, observed: "ok" } })) } }, terminal: { running: true, opened: true } },
+      stock: { walks: { up: { steps: steps.map((entry) => ({ ...entry, check: { ok: true, observed: "ok" } })) } }, terminal: { before: true, running: true, opened: true } },
       kiroshi: {
         measurements: [{ attribution: { splash: true, sidebarLabel: true, sidebarDescription: true } }],
         bootError: { heading: "Kiroshi failed to start", notice: true, reload: true },
-        terminal: { running: true, opened: true },
+        terminal: { before: true, running: true, opened: true },
         walks: {
           outage: {
             retentionBefore: { state: "complete", js: { total: 2, retained: 2, failed: [] }, css: { total: 1, retained: 1, failed: [] } },
@@ -106,4 +106,13 @@ test("fails a stock reference that did not open its intended content, and missin
     "kiroshi: the splash screen and every window's sidebar say the build is unofficial",
     "kiroshi: a failed start shows Kiroshi's name, the notice and native recovery",
   ]);
+});
+
+test("fails a terminal comparison whose stock terminal did not work before the outage", () => {
+  const run = passingRun();
+  run.builds.stock.terminal = { before: false, running: false, opened: false };
+  run.builds.kiroshi.terminal.opened = false;
+  assert.deepEqual(failed(summarize(run, retained)), ["stock reference: a terminal runs a command before the outage"]);
+  run.builds.kiroshi.terminal.running = false;
+  assert.ok(failed(summarize(run, retained)).includes("kiroshi: a terminal opened before the outage keeps working during it"));
 });

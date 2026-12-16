@@ -294,16 +294,27 @@ async function terminalFocused(page, timeout = 8000) {
   return false;
 }
 
-/** Runs a shell command in the focused terminal and reads the file it writes on the server. */
+/**
+ * Runs a shell command in the focused terminal and reads the file it writes on the server. A new
+ * terminal's input takes focus before its shell reads, and keys typed then are lost, so a command
+ * that wrote nothing is typed again on a cleared line, up to three times. Commands must be safe
+ * to repeat.
+ */
 async function runInTerminal(page, server, command, file, expected) {
-  if (!(await terminalFocused(page))) return result(false, (await errorText(page)) ?? "terminal input not available");
-  await page.keyboard.type(command, { delay: 8 });
-  await page.keyboard.press("Enter");
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (server.read(file) === expected) return result(true, "ran a command on the server");
-    await sleep(250);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (!(await terminalFocused(page))) return result(false, (await errorText(page)) ?? "terminal input not available");
+    if (attempt > 1) {
+      await page.keyboard.press("Control+c");
+      await sleep(1000);
+    }
+    await page.keyboard.type(command, { delay: 8 });
+    await page.keyboard.press("Enter");
+    for (let poll = 0; poll < 20; poll += 1) {
+      if (server.read(file) === expected) return result(true, `ran a command on the server${attempt > 1 ? ` (typed ${attempt} times)` : ""}`);
+      await sleep(250);
+    }
   }
-  return result(false, (await errorText(page)) ?? "no command output");
+  return result(false, (await errorText(page)) ?? "no command output after typing it 3 times");
 }
 
 const visible = (page, selector) => page.evaluate((target) => [...document.querySelectorAll(target)].some((element) => element.getClientRects().length > 0), selector);
