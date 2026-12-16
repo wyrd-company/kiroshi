@@ -7,14 +7,17 @@
 // intended content: the stock build with its assets served, as the reference, and both builds with
 // the asset server down. During the outage it records document loads, Vite preload errors, the
 // stock error and unavailable pages, every failed request and a screenshot per step; afterwards it
-// retries every feature that failed. It also compares a terminal opened before the outage with one
+// retries every feature that failed, first in the loaded document and then after one reload. It also compares a terminal opened before the outage with one
 // opened during it, renders a failed start, imports every retained chunk during the outage, and
 // runs the retention runtime in Chromium for failed, pending and unavailable chunks.
 // summary.mjs decides the results. See derivation/README.md.
 //
 //   node scripts/outage-check/outage-check.mjs --input release-inputs/v0.1.16.json \
 //     --kiroshi <kiroshi build dir> --stock <stock reference dir> \
-//     --server-archive <t3-<version>-linux-x64.tar.gz> --out <evidence dir> [--runs 3]
+//     --server-archive <t3-<version>-linux-x64.tar.gz> --out <evidence dir> [--runs 3] \
+//     [--steps <regex>]
+//
+// --steps walks only the steps whose id matches, to try a change quickly. Such a run cannot pass.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +29,7 @@ import { loadReleaseInput } from "../release-input.mjs";
 import { startAssetServer } from "./proxy.mjs";
 import { runRetentionProbe } from "./retention-probe.mjs";
 import { summarize } from "./summary.mjs";
+import { openNewTerminal, result, runInTerminal } from "./terminal.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const kiroshiRoot = resolve(here, "..", "..");
@@ -39,11 +43,12 @@ const { values: options } = parseArgs({
     runs: { type: "string", default: "3" },
     container: { type: "string", default: "kiroshi-outage-check" },
     port: { type: "string", default: "18774" },
+    steps: { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
 if (options.help || !options.input || !options.kiroshi || !options.stock || !options["server-archive"] || !options.out) {
-  process.stdout.write("Usage: node scripts/outage-check/outage-check.mjs --input <release input> --kiroshi <dir> --stock <dir> --server-archive <file> --out <dir> [--runs 3]\n");
+  process.stdout.write("Usage: node scripts/outage-check/outage-check.mjs --input <release input> --kiroshi <dir> --stock <dir> --server-archive <file> --out <dir> [--runs 3] [--steps <regex>]\n");
   process.exit(options.help ? 0 : 2);
 }
 
@@ -58,7 +63,8 @@ mkdirSync(join(out, "shots"), { recursive: true });
 const work = join(out, "work");
 const input = loadReleaseInput(resolve(options.input));
 const builds = { stock: resolve(options.stock), kiroshi: resolve(options.kiroshi) };
-const results = { kind: "kiroshi-outage-check", result: "failed", startedAt: new Date().toISOString(), input: { tag: input.tag, commit: input.commit, version: input.version }, provenance: {}, server: {}, builds: {}, checks: [] };
+const results = { kind: "kiroshi-outage-check", result: "failed", startedAt: new Date().toISOString(), input: { tag: input.tag, commit: input.commit, version: input.version }, stepsFilter: options.steps ?? null, provenance: {}, server: {}, builds: {}, checks: [] };
+const stepFilter = options.steps ? new RegExp(options.steps, "u") : null;
 
 // Ties the run to its inputs before anything runs.
 function provenance() {
@@ -279,47 +285,11 @@ async function openFile(page, query) {
   await page.keyboard.press("Enter");
 }
 
-/** Waits for the terminal's input to take focus, so nothing typed can reach the composer. */
-async function terminalFocused(page, timeout = 8000) {
-  for (const started = Date.now(); Date.now() - started < timeout; await sleep(250)) {
-    // The active terminal's input, as a click on the terminal would focus it.
-    const focused = await page.evaluate(() => {
-      const inputs = [...document.querySelectorAll("textarea.t3-ghostty-input")].filter((input) => input.parentElement?.getClientRects().length);
-      if (document.activeElement?.classList?.contains("t3-ghostty-input")) return true;
-      inputs.at(-1)?.focus();
-      return document.activeElement?.classList?.contains("t3-ghostty-input") === true;
-    });
-    if (focused) return true;
-  }
-  return false;
-}
-
-/**
- * Runs a shell command in the focused terminal and reads the file it writes on the server. A new
- * terminal's input takes focus before its shell reads, and keys typed then are lost, so a command
- * that wrote nothing is typed again on a cleared line, up to three times. Commands must be safe
- * to repeat.
- */
-async function runInTerminal(page, server, command, file, expected) {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    if (!(await terminalFocused(page))) return result(false, (await errorText(page)) ?? "terminal input not available");
-    if (attempt > 1) {
-      await page.keyboard.press("Control+c");
-      await sleep(1000);
-    }
-    await page.keyboard.type(command, { delay: 8 });
-    await page.keyboard.press("Enter");
-    for (let poll = 0; poll < 20; poll += 1) {
-      if (server.read(file) === expected) return result(true, `ran a command on the server${attempt > 1 ? ` (typed ${attempt} times)` : ""}`);
-      await sleep(250);
-    }
-  }
-  return result(false, (await errorText(page)) ?? "no command output after typing it 3 times");
-}
+/** Runs a shell command in the focused terminal; see terminal.mjs. */
+const runCommand = (page, server, command, file, expected) => runInTerminal(page, server, command, file, expected, { errorText });
 
 const visible = (page, selector) => page.evaluate((target) => [...document.querySelectorAll(target)].some((element) => element.getClientRects().length > 0), selector);
 const errorText = async (page) => (/(Unable to load[^\n]{0,80}|Setting up fake worker failed[^\n]{0,80}|[^\n]{0,40}unavailable[^\n]{0,60}|could not[^\n]{0,60}|failed to[^\n]{0,60})/iu.exec(await deepText(page)) ?? [null])[0];
-const result = (ok, observed) => ({ ok: Boolean(ok), observed });
 
 /** Fills each route's parameters from the fixtures; a route without fixtures stops the check. */
 function routePaths(server) {
@@ -371,6 +341,68 @@ async function signature(page, server) {
 }
 
 /** The walk: every route of the route tree, then lazy panels on the thread route, each with its check. */
+// Each asset fetched at use that may fail in a step during the outage, as a path pattern, with the
+// message the feature shows when that asset is the cause. A failed step counts as an exception
+// only when a declared asset failed in it and the step showed that asset's message; any other
+// failed request in a step fails the check. See summary.mjs.
+const atUse = (asset, symptom = null) => ({ asset: asset.source, symptom: symptom?.source ?? null });
+const GHOSTTY_WASM = /^\/assets\/ghostty-vt-[\w-]{8}\.wasm$/u;
+
+/** Counts the distinct colours an element renders, from its screenshot. */
+async function renderedColours(page, locator) {
+  const png = (await locator.screenshot()).toString("base64");
+  return page.evaluate(async (data) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, image.width, image.height).data;
+    const colours = new Set();
+    for (let index = 0; index < pixels.length; index += 4) colours.add((pixels[index] << 16) | (pixels[index + 1] << 8) | pixels[index + 2]);
+    return colours.size;
+  }, png);
+}
+
+// Routes whose content is more than their headings, with checks for that content. Stock with its
+// assets served must pass the same check.
+const ROUTE_CONTENT = {
+  "/settings/open-source-licenses": {
+    check: async (page) => {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const text = await page.evaluate(() => document.body.innerText);
+        if (/@babel\/runtime/u.test(text)) return result(true, "listed the third-party licenses");
+        if (/Open-source notices are unavailable/u.test(text)) return result(false, "Open-source notices are unavailable");
+        await sleep(500);
+      }
+      return result(false, "no license list");
+    },
+    // The page offers Try again after a failed load.
+    recover: (path) => async (page) => {
+      await navigate(page, path());
+      await sleep(1500);
+      const retry = page.getByRole("button", { name: "Try again" });
+      if (await retry.count()) await retry.first().click();
+    },
+    atUse: [atUse(/^\/third-party-licenses\.json$/u, /Open-source notices are unavailable/u)],
+  },
+  "/settings/appearance": {
+    // The terminal font preview draws sample text with the terminal engine and its symbols font.
+    // Drawn, it shows thousands of colours; without the engine it is a blank box of a few dozen.
+    check: async (page) => {
+      const preview = page.getByLabel("Terminal font preview", { exact: true }).first();
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        if (await preview.isVisible().catch(() => false)) {
+          const colours = await renderedColours(page, preview).catch(() => 0);
+          if (colours >= 500) return result(true, `drew the terminal font preview (${colours} colours)`);
+          if (attempt === 9) return result(false, `the terminal font preview is blank (${colours} colours)`);
+        }
+        await sleep(500);
+      }
+      return result(false, "no terminal font preview");
+    },
+    atUse: [atUse(GHOSTTY_WASM, /terminal font preview is blank/u), atUse(/^\/assets\/SymbolsNerdFontMono-Regular-[\w-]{8}\.woff2$/u, /terminal font preview is blank/u)],
+  },
+};
+
 function steps(server, marker) {
   const threadPath = `/${server.fixtures.primary.environmentId}/${encodeURIComponent(server.fixtures.primary.threadId)}`;
   const routes = routePaths(server).map(({ route, path, newDraft }) => ({
@@ -386,10 +418,12 @@ function steps(server, marker) {
       const state = await page.evaluate(() => ({ text: document.body.innerText, path: location.pathname }));
       const broken = /Something went wrong\.|doesn't point to a page in/u.exec(state.text)?.[0];
       const wrongDraft = newDraft && !state.path.startsWith("/draft/");
-      return result(!broken && !wrongDraft && state.text.trim().length > 0, broken ?? `at ${normalize(state.path, server)}`);
+      const shown = result(!broken && !wrongDraft && state.text.trim().length > 0, broken ?? `at ${normalize(state.path, server)}`);
+      return shown.ok && ROUTE_CONTENT[route] ? ROUTE_CONTENT[route].check(page) : shown;
     },
+    ...(ROUTE_CONTENT[route] && { recover: ROUTE_CONTENT[route].recover?.(path), atUse: ROUTE_CONTENT[route].atUse }),
   }));
-  const terminalCommand = (page, label) => runInTerminal(page, server, `echo ${marker}-${label} > /tmp/${marker}-${label}.txt`, `/tmp/${marker}-${label}.txt`, `${marker}-${label}`);
+  const terminalCommand = (page, label) => runCommand(page, server, `echo ${marker}-${label} > /tmp/${marker}-${label}.txt`, `/tmp/${marker}-${label}.txt`, `${marker}-${label}`);
   const filePanel = (name, test) => async (page) => {
     const open = await visible(page, `[aria-label="Close ${name}"]`);
     const text = await deepText(page);
@@ -405,8 +439,10 @@ function steps(server, marker) {
       // The failed terminal keeps its message; a new terminal loads again once assets return.
       recover: async (page) => {
         if (!(await visible(page, 'button[aria-label="New Terminal (Ctrl+N)"]'))) await keys(page, "Control+j");
-        await page.locator('button[aria-label="New Terminal (Ctrl+N)"]').first().click({ timeout: 10_000 });
+        const opened = await openNewTerminal(page);
+        if (!opened.ok) throw new Error(opened.observed);
       },
+      atUse: [atUse(GHOSTTY_WASM, /Unable to load libghostty-vt/u)],
     },
     { id: "close terminal", action: (page) => keys(page, "Control+j"), check: async (page) => result(!(await visible(page, "textarea.t3-ghostty-input")), "closed") },
     {
@@ -423,6 +459,9 @@ function steps(server, marker) {
         }
         return result(false, (await errorText(page)) ?? "no diff body");
       },
+      // The diff falls back to the main thread when its worker fails, so the worker's failure
+      // explains no broken diff.
+      atUse: [atUse(/^\/assets\/worker-[\w-]{8}\.js$/u)],
       recover: async (page) => {
         await page.locator('button[aria-label="Refresh diff"]').first().click({ timeout: 5000 }).catch(() => undefined);
         await sleep(1500);
@@ -432,7 +471,12 @@ function steps(server, marker) {
       },
     },
     { id: "panel file preview: source", action: (page) => openFile(page, "greeting.ts"), check: filePanel("greeting.ts", (page, text) => text.includes("farewell") && text.includes("goodbye")) },
-    { id: "panel file preview: CSV table", action: (page) => openFile(page, "table.csv"), check: filePanel("table.csv", (page, text) => text.includes("alpha") && text.includes("beta")) },
+    {
+      id: "panel file preview: CSV table",
+      action: (page) => openFile(page, "table.csv"),
+      check: filePanel("table.csv", (page, text) => text.includes("alpha") && text.includes("beta")),
+      atUse: [atUse(/^\/assets\/largeText\.worker-[\w-]{8}\.js$/u, /Could not load the text viewer/u)],
+    },
     {
       id: "panel file preview: PDF",
       action: (page) => openFile(page, "sample.pdf"),
@@ -444,6 +488,7 @@ function steps(server, marker) {
         const retry = page.getByRole("button", { name: "Try again" });
         if (await retry.count()) await retry.first().click();
       },
+      atUse: [atUse(/^\/assets\/pdf\.worker\.min-[\w-]{8}\.mjs$/u, /Setting up fake worker failed/u)],
     },
     {
       id: "panel file preview: image",
@@ -451,7 +496,12 @@ function steps(server, marker) {
       check: filePanel("mark.png", (page) => page.evaluate(() => [...document.querySelectorAll("img")].some((image) => image.getClientRects().length > 0 && image.naturalWidth === 16))),
     },
     { id: "panel file preview: Mermaid diagram", action: (page) => openFile(page, "diagram.mmd"), check: filePanel("diagram.mmd", (page, text) => /Stock/u.test(text) && /Kiroshi/u.test(text)) },
-    { id: "panel file preview: SQLite database", action: (page) => openFile(page, "sample.db"), check: filePanel("sample.db", (page, text) => /\bitems\b/u.test(text)) },
+    {
+      id: "panel file preview: SQLite database",
+      action: (page) => openFile(page, "sample.db"),
+      check: filePanel("sample.db", (page, text) => /\bitems\b/u.test(text)),
+      atUse: [atUse(/^\/assets\/binaryPreview\.worker-[\w-]{8}\.js$/u, /Could not load the file viewer/u)],
+    },
     {
       id: "panel browser preview",
       action: async (page) => {
@@ -537,6 +587,8 @@ async function detect(page, server) {
   return page
     .evaluate(() => ({
       marker: window.__outageMarker ?? null,
+      // A new document has a new time origin, so this tells the loaded document from a reload.
+      document: performance.timeOrigin,
       title: document.title,
       errorPage: document.body.innerText.includes("Something went wrong."),
       unavailablePage: document.title === "Custom frontend unavailable",
@@ -558,11 +610,11 @@ async function walk(chromium, name, base, profile, server, outage) {
   const retention = await waitForSettled(page, name);
   await sleep(3000);
   await page.evaluate(() => (window.__outageMarker = "loaded"));
-  const record = { build: name, outage, retentionBefore: retention, steps: [], importAll: null, recovery: null, windowLostAt: null };
+  const record = { build: name, outage, document: (await detect(page, server)).document, retentionBefore: retention, steps: [], importAll: null, recovery: null, windowLostAt: null };
   const marker = `walk-${label}-${randomBytes(3).toString("hex")}`;
   base.setOutage(outage);
   const loadsBefore = events.loads;
-  for (const step of steps(server, marker)) {
+  for (const step of steps(server, marker).filter((candidate) => !stepFilter || stepFilter.test(candidate.id))) {
     const logStart = base.log.length;
     const before = await detect(page, server);
     let check;
@@ -574,6 +626,9 @@ async function walk(chromium, name, base, profile, server, outage) {
       check = result(false, `action failed: ${String(error.message).split("\n")[0].slice(0, 160)}`);
     }
     const seen = await detect(page, server);
+    // The declared messages the page shows, as the check's own text may be another feature's.
+    const pageText = check.ok ? "" : await deepText(page).catch(() => "");
+    const shown = (step.atUse ?? []).flatMap((entry) => (entry.symptom ? (new RegExp(entry.symptom, "u").exec(pageText)?.[0] ?? []) : []));
     const shot = `${label}-${String(record.steps.length + 1).padStart(2, "0")}.png`;
     await page.screenshot({ path: join(out, "shots", shot) }).catch(() => undefined);
     const entry = {
@@ -583,13 +638,16 @@ async function walk(chromium, name, base, profile, server, outage) {
       signature: step.kind === "route" ? await signature(page, server).catch(() => null) : null,
       title: seen.title,
       documentLoads: events.loads - loadsBefore,
-      windowKept: seen.marker === "loaded",
+      document: seen.document,
+      windowKept: seen.marker === "loaded" && seen.document === record.document,
       errorPage: Boolean(seen.errorPage),
       unavailablePage: Boolean(seen.unavailablePage),
       preloadErrors: seen.preloadErrors.slice(before.preloadErrors.length),
       fallbacksApplied: seen.fallbacks.slice(before.fallbacks.length),
       failedRequests: base.log.slice(logStart).filter((request) => request.status >= 400).map((request) => ({ path: request.path, status: request.status, destination: request.destination })),
       requests: base.log.length - logStart,
+      declared: step.atUse ?? [],
+      shown: [...new Set(shown)],
       screenshot: `shots/${shot}`,
     };
     entry._step = step;
@@ -614,35 +672,57 @@ async function walk(chromium, name, base, profile, server, outage) {
   }
   base.setOutage(false);
   if (outage && record.windowLostAt === null) {
-    progress("==> retry every feature that failed, with assets served again");
-    // First in the loaded window, as a user retries; a feature that stays broken is retried once
-    // more after reloading the window, which the served assets now allow.
+    // Every failed feature is retried first in the document that stayed loaded through the
+    // outage, as a user retries. Only then, if any is still broken, the window reloads once, which
+    // the served assets now allow, and those are retried again.
+    progress("==> retry every feature that failed in the loaded window, with assets served again");
     const retry = async (entry) => {
+      let outcome;
       try {
         await navigate(page, threadPath);
         await sleep(1500);
         await (entry._step.recover ?? entry._step.action)(page);
         await sleep(1500);
-        return await entry._step.check(page);
+        outcome = await entry._step.check(page);
       } catch (error) {
-        return result(false, `retry failed: ${String(error.message).split("\n")[0].slice(0, 160)}`);
+        outcome = result(false, `retry failed: ${String(error.message).split("\n")[0].slice(0, 160)}`);
       }
+      return { ...outcome, document: (await detect(page, server)).document };
     };
-    for (const entry of record.steps.filter((candidate) => !candidate.check.ok)) {
-      entry.recovery = { ...(await retry(entry)), afterReload: false };
-      if (!entry.recovery.ok) {
-        const inPlace = entry.recovery.observed;
-        await page.reload({ waitUntil: "commit" });
-        await waitForApp(page);
-        await page.evaluate(() => (window.__outageMarker = "loaded"));
-        entry.recovery = { ...(await retry(entry)), afterReload: true, inPlace };
-      }
-      const shot = `${label}-recovery-${String(record.steps.indexOf(entry) + 1).padStart(2, "0")}.png`;
+    const shoot = async (entry, kind) => {
+      const shot = `${label}-${kind}-${String(record.steps.indexOf(entry) + 1).padStart(2, "0")}.png`;
       await page.screenshot({ path: join(out, "shots", shot) }).catch(() => undefined);
-      entry.recoveryScreenshot = `shots/${shot}`;
+      return `shots/${shot}`;
+    };
+    const failed = record.steps.filter((candidate) => !candidate.check.ok);
+    const loadsBeforeRetry = events.loads;
+    for (const entry of failed) {
+      const inPlace = { ...(await retry(entry)), screenshot: null };
+      inPlace.screenshot = await shoot(entry, "recovery");
+      entry.recovery = { ok: inPlace.ok, inPlace, afterReload: null };
     }
-    const seen = await detect(page, server);
-    record.recovery = { windowKept: seen.marker === "loaded", errorPage: Boolean(seen.errorPage) };
+    const settled = await detect(page, server);
+    record.recovery = {
+      windowKept: settled.marker === "loaded" && settled.document === record.document,
+      errorPage: Boolean(settled.errorPage),
+      documentLoadsInPlace: events.loads - loadsBeforeRetry,
+      reloads: 0,
+      reloadedDocument: null,
+    };
+    const stillBroken = failed.filter((entry) => !entry.recovery.ok);
+    if (stillBroken.length > 0) {
+      progress(`==> reload the window once and retry what still fails: ${stillBroken.map((entry) => entry.id).join(", ")}`);
+      await page.reload({ waitUntil: "commit" });
+      await waitForApp(page);
+      record.recovery.reloads = 1;
+      record.recovery.reloadedDocument = (await detect(page, server)).document;
+      for (const entry of stillBroken) {
+        const afterReload = { ...(await retry(entry)), screenshot: null };
+        afterReload.screenshot = await shoot(entry, "reload");
+        entry.recovery.afterReload = afterReload;
+        entry.recovery.ok = afterReload.ok;
+      }
+    }
   }
   for (const entry of record.steps) delete entry._step;
   record.finalRetention = (await detect(page, server)).retention;
@@ -665,16 +745,26 @@ async function terminalContinuity(chromium, name, base, profile, server) {
   await waitForSettled(page, name);
   await sleep(2000);
   await keys(page, "Control+j");
-  const before = await runInTerminal(page, server, `export KIROSHI_MARK=${marker}; echo "$KIROSHI_MARK" > /tmp/${marker}-before.txt`, `/tmp/${marker}-before.txt`, marker);
+  // The first shell sets KIROSHI_MARK. The running terminal must still have it during the outage;
+  // a new terminal must be a distinct active terminal whose fresh shell does not.
+  const before = await runCommand(page, server, `export KIROSHI_MARK=${marker}; echo "$KIROSHI_MARK" > /tmp/${marker}-before.txt`, `/tmp/${marker}-before.txt`, marker);
   base.setOutage(true);
-  const running = await runInTerminal(page, server, `echo "$KIROSHI_MARK" > /tmp/${marker}-running.txt`, `/tmp/${marker}-running.txt`, marker);
-  await page.locator('button[aria-label="New Terminal (Ctrl+N)"]').first().click({ timeout: 10_000 }).catch(() => undefined);
-  const opened = await runInTerminal(page, server, `echo ${marker}-new > /tmp/${marker}-new.txt`, `/tmp/${marker}-new.txt`, `${marker}-new`);
+  const running = await runCommand(page, server, `echo "$KIROSHI_MARK" > /tmp/${marker}-running.txt`, `/tmp/${marker}-running.txt`, marker);
+  const newTerminal = await openNewTerminal(page);
+  const opened = newTerminal.ok
+    ? await runCommand(page, server, `echo "${marker}-new:\${KIROSHI_MARK:-unset}" > /tmp/${marker}-new.txt`, `/tmp/${marker}-new.txt`, `${marker}-new:unset`)
+    : newTerminal;
   await page.screenshot({ path: join(out, "shots", `${name}-terminal-outage.png`) }).catch(() => undefined);
   base.setOutage(false);
   await context.close();
   rmSync(copy, { recursive: true, force: true });
-  return { before: before.ok, running: running.ok, opened: opened.ok, observed: { before: before.observed, running: running.observed, opened: opened.observed }, screenshot: `shots/${name}-terminal-outage.png` };
+  return {
+    before: before.ok,
+    running: running.ok,
+    opened: opened.ok,
+    observed: { before: before.observed, running: running.observed, newTerminal: newTerminal.observed, opened: opened.observed },
+    screenshot: `shots/${name}-terminal-outage.png`,
+  };
 }
 
 /** Renders a failed start: the main chunk fails on the first load and on the chunk guard's reload. */

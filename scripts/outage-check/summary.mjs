@@ -23,6 +23,8 @@ export function summarize(results, retained) {
   const walk = kiroshi.walks.outage;
   const reference = stock.walks.up;
 
+  add("the walk covered every route and panel", !results.stepsFilter, results.stepsFilter ? `only steps matching ${results.stepsFilter}` : `${walk.steps.length} steps`);
+
   const before = walk.retentionBefore;
   const complete =
     before?.state === "complete" && before.js.retained === before.js.total && before.css.retained === before.css.total && before.js.failed.length + before.css.failed.length === 0;
@@ -31,7 +33,8 @@ export function summarize(results, retained) {
   const referenceFailures = reference.steps.filter((step) => !step.check?.ok).map((step) => `${step.id}: ${step.check?.observed ?? "no check"}`);
   add("stock reference: every route and panel opens with its intended content while assets are served", referenceFailures.length === 0, referenceFailures.join("; ") || `${reference.steps.length} steps`);
 
-  const lost = walk.steps.filter((step) => step.documentLoads !== 0 || !step.windowKept);
+  // The same document throughout: no load, the marker set before the outage and the same time origin.
+  const lost = walk.steps.filter((step) => step.documentLoads !== 0 || !step.windowKept || (walk.document !== undefined && step.document !== walk.document));
   add("kiroshi: the window stayed loaded through every route and panel", walk.windowLostAt === null && lost.length === 0, lost.map((step) => step.id).join(", ") || `${walk.steps.length} steps`);
   const errorPages = walk.steps.filter((step) => step.errorPage || step.unavailablePage);
   add("kiroshi: no step showed the stock error or unavailable page", errorPages.length === 0, errorPages.map((step) => step.id).join(", "));
@@ -61,17 +64,33 @@ export function summarize(results, retained) {
     imports ? `${imports.imported}/${imports.chunks} imported, ${imports.fetchFailures.length} fetch failures, ${imports.evaluationErrors.length} evaluation errors, ${imports.requests} frontend requests` : "not run",
   );
 
-  // A step whose feature did not work during the outage is an exception only when an asset fetched
-  // at use failed in it; otherwise retention or the build broke it.
+  // A step whose feature did not work during the outage is an exception only when an asset the
+  // step declares failed in it and the step showed that asset's message. Every other failed
+  // request for an asset fetched at use must also be one its step declares.
+  const declaredFor = (step) => (step.declared ?? []).map((entry) => ({ asset: new RegExp(entry.asset, "u"), symptom: entry.symptom ? new RegExp(entry.symptom, "u") : null }));
+  const atUseFailures = (step) => [...new Set(step.failedRequests.filter((request) => !retained.has(request.path)).map((request) => request.path))];
   const exceptions = [];
   const broken = [];
+  const unexplained = [];
   for (const step of walk.steps) {
+    const declared = declaredFor(step);
+    const failures = atUseFailures(step);
+    const strays = failures.filter((path) => !declared.some((entry) => entry.asset.test(path)));
+    if (strays.length > 0) unexplained.push(`${step.id}: ${strays.join(", ")}`);
     if (step.check?.ok) continue;
-    const atUse = step.failedRequests.filter((request) => !retained.has(request.path));
-    if (atUse.length > 0) exceptions.push(`${step.id}: ${[...new Set(atUse.map((request) => request.path))].join(", ")}`);
-    else broken.push(`${step.id}: ${step.check?.observed ?? "no check"}`);
+    // The step must show the message of the asset that failed: in its check's text, or among the
+    // declared messages the walk found on the page.
+    const showsSymptom = (symptom) => Boolean(symptom) && [step.check?.observed ?? "", ...(step.shown ?? [])].some((text) => symptom.test(text));
+    const causes = failures.filter((path) => declared.some((entry) => entry.asset.test(path) && showsSymptom(entry.symptom)));
+    if (causes.length > 0) exceptions.push(`${step.id}: ${causes.join(", ")} (${step.check.observed})`);
+    else broken.push(`${step.id}: ${step.check?.observed ?? "no check"}${failures.length ? `; failed at use: ${failures.join(", ")}` : ""}`);
   }
-  add("kiroshi: every route and panel works during the outage, except where an asset fetched at use failed", broken.length === 0, broken.join("; ") || `${walk.steps.length - exceptions.length} of ${walk.steps.length} steps worked`);
+  add("kiroshi: every failed request for an asset fetched at use is one its step declares", unexplained.length === 0, unexplained.join("; "));
+  add(
+    "kiroshi: every route and panel works during the outage, except where a declared asset fetched at use failed and the feature showed its message",
+    broken.length === 0,
+    broken.join("; ") || `${walk.steps.length - exceptions.length} of ${walk.steps.length} steps worked`,
+  );
   add("kiroshi: features that failed during the outage because an asset fetched at use failed", true, exceptions.join("; ") || "none", true);
 
   const mismatched = walk.steps
@@ -81,10 +100,23 @@ export function summarize(results, retained) {
     .map(([step, other]) => `${step.id}: Kiroshi ${JSON.stringify(step.signature)} stock ${JSON.stringify(other?.signature)}`);
   add("kiroshi: every route shows the same path and headings as stock", mismatched.length === 0, mismatched.join("; "));
 
-  const unrecovered = walk.steps.filter((step) => !step.check?.ok && !step.recovery?.ok).map((step) => `${step.id}: ${step.recovery?.observed ?? "no retry"}`);
-  add("kiroshi: every feature that failed during the outage works again once assets return", unrecovered.length === 0 && walk.recovery?.windowKept === true, unrecovered.join("; ") || JSON.stringify(walk.recovery));
-
-  const reloaded = walk.steps.filter((step) => step.recovery?.afterReload).map((step) => `${step.id}: ${step.recovery.ok ? "works after a reload" : "still broken after a reload"}; in the loaded window: ${step.recovery.inPlace}`);
+  // Recovery: every failed feature is retried in the document that stayed loaded through the
+  // outage before the window reloads, and the window reloads at most once.
+  const failedSteps = walk.steps.filter((step) => !step.check?.ok);
+  const unrecovered = failedSteps.filter((step) => !step.recovery?.ok).map((step) => `${step.id}: ${(step.recovery?.afterReload ?? step.recovery?.inPlace)?.observed ?? "no retry"}`);
+  add("kiroshi: every feature that failed during the outage works again once assets return", unrecovered.length === 0, unrecovered.join("; ") || `${failedSteps.length} features`);
+  const notInPlace = failedSteps
+    .filter((step) => !step.recovery?.inPlace || step.recovery.inPlace.document !== walk.document || (step.recovery.afterReload && step.recovery.inPlace.ok))
+    .map((step) => step.id);
+  const recovery = walk.recovery ?? {};
+  add(
+    "kiroshi: every failed feature was retried in the loaded document before any reload",
+    notInPlace.length === 0 && recovery.windowKept === true && recovery.documentLoadsInPlace === 0 && (recovery.reloads ?? 0) <= 1,
+    notInPlace.length ? `not retried in place first: ${notInPlace.join(", ")}` : `same document for every retry in place; ${recovery.reloads ?? 0} reload after them`,
+  );
+  const inPlace = failedSteps.filter((step) => step.recovery?.inPlace?.ok).map((step) => step.id);
+  const reloaded = failedSteps.filter((step) => step.recovery?.afterReload).map((step) => `${step.id}: ${step.recovery.afterReload.ok ? "works after the reload" : "still broken after the reload"}; in the loaded window: ${step.recovery.inPlace?.observed ?? "not retried"}`);
+  add("kiroshi: features that work again in the loaded window once assets return", true, inPlace.join(", ") || "none", true);
   add("kiroshi: features that work again only after reloading the window once assets return", true, reloaded.join("; ") || "none", true);
 
   const attribution = kiroshi.measurements.map((entry) => entry.attribution);
