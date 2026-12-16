@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Combined mode
 description: >-
-  A standalone installation in which one instance runs the [controller](controller.yml) and a local [workspace agent](workspace-agent.yml) with the same permission checks as a separate workspace agent. The local agent enrolls and connects as any other workspace agent does.
+  One instance runs the [Kiroshi Controller](kiroshi-controller.yml) and a [Kiroshi Agent](kiroshi-agent.yml) alongside a T3 Code server. The same policy and access checks apply to each role as in separate installations, and the local Agent enrolls and connects as any other Agent does.

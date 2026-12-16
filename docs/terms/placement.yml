@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Placement
 description: >-
-  Where an operation runs, as its plugin declares it. A shared operation runs on the [controller](controller.yml). A workspace operation runs in the one [workspace](workspace.yml) each call targets, through that workspace's [workspace agent](workspace-agent.yml). Placement decides what an operation can reach, never what it is allowed to do.
+  The [targets](target.yml) where a plugin may run: those its [bindings](binding.yml) assign it to and whose runtime meets its requirements. Placement decides where code runs and what it can reach, never what a caller is allowed to do.
