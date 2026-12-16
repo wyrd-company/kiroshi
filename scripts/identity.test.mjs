@@ -14,15 +14,23 @@ import { checkIdentity, decodePng, identityFiles, noticeText } from "./identity.
 
 const identityDir = new URL("../derivation/identity/", import.meta.url).pathname;
 
+// Compressed bytes depend on the zlib a Node.js build links, so images are compared by their
+// pixels: each PNG an ICO file holds, with its size.
+function decodeIco(ico) {
+  return Array.from({ length: ico.readUInt16LE(4) }, (_, index) => {
+    const entry = 6 + index * 16;
+    const png = ico.subarray(ico.readUInt32LE(entry + 12), ico.readUInt32LE(entry + 12) + ico.readUInt32LE(entry + 8));
+    return { width: ico.readUInt8(entry) || 256, image: decodePng(png) };
+  });
+}
+
 describe("Kiroshi identity files", () => {
   test("the committed icons and manifest are the ones the mark renders", () => {
     for (const [name, rendered] of Object.entries(identityFiles())) {
       const committed = readFileSync(join(identityDir, name));
       if (name.endsWith(".png")) assert.deepEqual(decodePng(committed), decodePng(rendered), `${name} differs from the mark; run node scripts/identity.mjs`);
-      else if (name.endsWith(".ico")) {
-        assert.equal(committed.readUInt16LE(4), 3, "favicon.ico holds three images");
-        assert.equal(committed.length, rendered.length, "favicon.ico differs from the mark; run node scripts/identity.mjs");
-      } else assert.equal(committed.toString(), rendered.toString(), `${name} differs; run node scripts/identity.mjs`);
+      else if (name.endsWith(".ico")) assert.deepEqual(decodeIco(committed), decodeIco(rendered), "favicon.ico differs from the mark; run node scripts/identity.mjs");
+      else assert.equal(committed.toString(), rendered.toString(), `${name} differs; run node scripts/identity.mjs`);
     }
   });
 
