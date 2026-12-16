@@ -9,8 +9,9 @@
 //   preload helper later fails to load that stylesheet, the fallback applies the held copy in a
 //   `<style>` element and stops the failure from reaching the stock chunk guard, so the import
 //   goes on and the view renders as it would with the service up. Listeners on one target run in
-//   the order they were added, so the bootstrap calls watchHeldStylesheets before it starts the
-//   chunk guard.
+//   the order they were added, so an inline script the derivation adds to index.html, which runs
+//   before the stock bootstrap starts the chunk guard, listens for the failures and hands them to
+//   the fallback that watchHeldStylesheets installs.
 //
 // The derivation fills the list of assets into index.html after the build; see
 // scripts/retention.mjs and derivation/README.md.
@@ -154,22 +155,22 @@ function onPreloadError(event: Event): void {
     update({ fallbacks: [...status.fallbacks, new URL(url).pathname] });
   }
   // The held copy replaces the failed request, so the import goes on and the chunk guard, whose
-  // listener was added after this one, never sees this failure.
+  // listener was added after the one in index.html, never sees this failure.
   event.preventDefault();
   event.stopImmediatePropagation();
 }
 
-let watching = false;
+/** The global the listener in index.html calls with each preload failure. */
+export const PRELOAD_ERROR_HOOK = "__kiroshiPreloadError";
 
 /**
- * Listens for the preload helper's stylesheet failures. Call it before the stock chunk guard adds
- * its listener: listeners on one target run in the order they were added, and this one stops the
- * failures it answers from reaching the guard. It does nothing until retention holds a stylesheet.
+ * Installs the stylesheet fallback where the listener index.html adds before the stock chunk guard
+ * calls it. That listener runs first, so the fallback stops the failures it answers from reaching
+ * the guard. It does nothing until retention holds a stylesheet.
  */
 export function watchHeldStylesheets(): void {
-  if (watching) return;
-  watching = true;
-  window.addEventListener("vite:preloadError", onPreloadError);
+  if (Object.hasOwn(window, PRELOAD_ERROR_HOOK)) return;
+  Object.defineProperty(window, PRELOAD_ERROR_HOOK, { value: onPreloadError });
 }
 
 /** Retains every listed asset the document has not loaded yet. Resolves with the final status. */

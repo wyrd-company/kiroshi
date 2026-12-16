@@ -83,12 +83,12 @@ A change that mounts an extension point also names `point` and `contractVersion`
 
 ### Runtime and retention
 
-The stock bootstrap imports Kiroshi's runtime and starts it with the stock startup promise. The runtime creates the extension registry with no plugin definitions, so every extension point is empty, and exposes `window.__KIROSHI__` for checks: the contract version, the number of contributions per extension point and the retention status.
+The stock app's main module imports Kiroshi's runtime and starts it with the stock startup promise. The stock bootstrap stays unchanged, because an upstream test bundles it on its own. The runtime creates the extension registry with no plugin definitions, so every extension point is empty, and exposes `window.__KIROSHI__` for checks: the contract version, the number of contributions per extension point and the retention status.
 
 Once the stock app has replaced its boot shell, the runtime retains every on-demand JavaScript chunk and stylesheet the build manifest lists for the window:
 
 - Each chunk gets a `modulepreload` link. The browser fetches and compiles the module into the document's module map without running it, and a later dynamic import of the same URL takes the module from the map without a request. The stock preload helper sees the links and adds none of its own.
-- Each stylesheet the window has not loaded yet is fetched as text and held without being applied. When the stock preload helper later fails to load that stylesheet, Kiroshi applies the held copy in a `<style>` element and stops the failure before the stock chunk guard, which would otherwise reload the window. The import then goes on as it would with the service up.
+- Each stylesheet the window has not loaded yet is fetched as text and held without being applied. When the stock preload helper later fails to load that stylesheet, Kiroshi applies the held copy in a `<style>` element and stops the failure before the stock chunk guard, which would otherwise reload the window. The import then goes on as it would with the service up. Listeners on one target run in the order they were added, whatever their capture flag, so an inline script in `index.html` adds the listener before the bootstrap starts the chunk guard and hands each failure to the runtime.
 
 Chunks that run only in workers, the entries of other documents and files loaded by URL are not retained in the window. The report's inventory lists everything the app still fetches when a feature first needs it, such as workers, WebAssembly, 3D models, fonts and sounds, with the features that use them.
 
