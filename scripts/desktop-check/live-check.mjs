@@ -629,7 +629,9 @@ await step("the paired server answers in the reference", async () => {
   await page.getByText("remote-sandbox", { exact: true }).last().click();
   await page.locator('[aria-label="New thread"]').first().click();
   await waitFor(async () => (await text()).includes("What should we build in\nremote-sandbox"), "No thread opened in the second server's project");
-  const context = await page.evaluate(() => [...document.querySelectorAll("button[aria-label^='Run context:']")].map((button) => button.getAttribute("aria-label")));
+  // v0.1.16 names the machine and workspace in one control; the nightly gives each its own, and
+  // a locked machine row is not a button.
+  const context = await page.evaluate(() => [...document.querySelectorAll("[aria-label^='Run context:']")].map((control) => control.getAttribute("aria-label")));
   expect(context.some((label) => label.includes("synthetic-remote")), `The thread runs in ${context.join(", ")}`);
   const output = await runInTerminal('echo "remote-terminal $$ $(pwd)" > /tmp/remote-terminal.txt', "/tmp/remote-terminal.txt");
   const [, pid, cwd] = output.split(" ");
