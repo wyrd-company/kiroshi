@@ -158,6 +158,54 @@ async function switchFrontend(kind) {
   await search.waitFor();
 }
 
+const renderedThreadKeys = () => stockSidebar.locator("[data-thread-item]").evaluateAll(
+  (nodes) => nodes.map((node) => node.getAttribute("data-thread-item")),
+);
+const lifecycle = () => page.evaluate(() => window.__KIROSHI_SIDEBAR_FIXTURE__.lifecycle());
+const listed = () => page.evaluate(() => window.__KIROSHI_SIDEBAR_FIXTURE__.listed());
+const threadRef = ({ environmentId, threadId }) => ({ environmentId, threadId });
+
+async function expectListed(keys, { ordered = true } = {}) {
+  const expected = ordered ? keys : [...keys].sort();
+  await waitFor(async () => {
+    const actual = (await listed()).map(rowKey);
+    return JSON.stringify(ordered ? actual : actual.sort()) === JSON.stringify(expected);
+  },
+    `Observer scope did not match stock row keys ${JSON.stringify(keys)}`);
+  return listed();
+}
+
+function assertUpdate(before, after) {
+  assert.equal(after.mounts, before.mounts, "A scope change remounted its contribution");
+  assert(after.updates > before.updates, "The existing contribution did not receive an update");
+  assert.equal(after.disposals, before.disposals, "A scope change disposed its contribution");
+}
+
+async function unloadFromPage() {
+  const before = await lifecycle();
+  await page.evaluate(() => window.__KIROSHI_FIXTURES__.setEnabled([]));
+  await page.getByRole("heading", { name: "Extension page unavailable" }).waitFor();
+  await expectListed([]);
+  const after = await lifecycle();
+  for (const point of ["widget", "page", "field"]) {
+    assert.deepEqual(after[point], { ...before[point], disposals: before[point].disposals + 1 },
+      `Unloading must dispose the current ${point} exactly once`);
+  }
+  assert.equal(await page.locator("[data-kiroshi-sidebar], [data-kiroshi-field-controls], [data-kiroshi-field]").count(), 0);
+  return { before, after, listed: await listed() };
+}
+
+async function setLab(name, enabled, returnTo) {
+  await page.evaluate(() => { location.hash = "#/settings/labs"; });
+  const control = page.getByRole("switch", { name, exact: true });
+  await control.waitFor();
+  const expected = String(enabled);
+  if (await control.getAttribute("aria-checked") !== expected) await control.click();
+  await waitFor(async () => await control.getAttribute("aria-checked") === expected, `Stock setting ${name} did not change`);
+  await page.evaluate((route) => { location.hash = route; }, threadRoute(returnTo));
+  await search.waitFor();
+}
+
 async function sidebarSnapshot(first, second) {
   await row(first).waitFor();
   await row(second).waitFor();
@@ -197,7 +245,7 @@ async function sidebarSnapshot(first, second) {
   return { ...snapshot, focusAfterSearch: before, focusAfterArrowDown: next, shortcutRoutes: [threadRoute(first), await hash()] };
 }
 
-let local, remote, unset, first, second, stock;
+let local, remote, unset, first, second, stock, stockThreadKeys;
 try {
   xdo('xdotool windowmove "$W" 0 0; xdotool windowsize "$W" 1440 900');
   await step("verify the two builds, stock reference and unmodified Desktop and servers", async () => {
@@ -250,9 +298,9 @@ try {
     await switchFrontend("stock");
     const seeded = [local, remote, unset];
     for (const ref of seeded) await row(ref).waitFor();
-    const keys = await stockSidebar.locator("[data-thread-item]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-thread-item")));
-    assert.deepEqual([...keys].sort(), seeded.map(rowKey).sort());
-    [first, second] = keys.slice(0, 2).map((key) => seeded.find((thread) => rowKey(thread) === key));
+    stockThreadKeys = await renderedThreadKeys();
+    assert.deepEqual([...stockThreadKeys].sort(), seeded.map(rowKey).sort());
+    [first, second] = stockThreadKeys.slice(0, 2).map((key) => seeded.find((thread) => rowKey(thread) === key));
     assert(first && second, "Two seeded rows must be first in the stock list");
     stock = await sidebarSnapshot(first, second);
     return { ...stock, screenshot: await screenshot("sidebar-stock.png") };
@@ -261,7 +309,7 @@ try {
   await step("start the ordinary build with an empty registry and match stock behavior", async () => {
     await switchFrontend("empty");
     await waitFor(() => page.evaluate(() => window.__KIROSHI__ !== undefined), "Kiroshi did not start");
-    assert.equal(await page.evaluate(() => "__KIROSHI_FIXTURES__" in window || "__KIROSHI_SIDEBAR_SEED__" in window || "__KIROSHI_SIDEBAR_FIXTURE__" in window), false);
+    assert.equal(await page.evaluate(() => "__KIROSHI_FIXTURES__" in window || "__KIROSHI_SIDEBAR_SEED__" in window || "__KIROSHI_SIDEBAR_FIXTURE__" in window || "__KIROSHI_SIDEBAR_GROUP__" in window), false);
     assert.deepEqual(Object.values(await page.evaluate(() => window.__KIROSHI__.contributions())), [0, 0, 0, 0, 0]);
     assert.equal(await page.locator("[data-kiroshi-sidebar], [data-kiroshi-field-controls], [data-kiroshi-page]").count(), 0);
     const observed = await sidebarSnapshot(first, second);
@@ -271,6 +319,9 @@ try {
 
   await step("mount sidebar scope and distinct live field values across environments", async () => {
     await switchFrontend("fixture");
+    for (const thread of [local, remote, unset]) await row(thread).waitFor();
+    await row(unset).click();
+    await waitFor(async () => (await hash()) === threadRoute(unset), "The widget's starting thread did not open");
     await page.evaluate(({ local, remote }) => {
       window.__KIROSHI_SIDEBAR_FIXTURE__.set([{ thread: local, value: "ready" }, { thread: remote, value: "draft" }]);
       window.__KIROSHI_FIXTURES__.setEnabled(["sidebar"]);
@@ -279,7 +330,14 @@ try {
     assert((await fieldValue(remote).textContent())?.endsWith("Draft review"));
     assert.equal(await fieldValue(unset).count(), 0);
     const widgetScope = page.locator("[data-fixture-sidebar-scope]");
+    const initial = await lifecycle();
+    for (const point of ["widget", "field"]) {
+      assert.equal(initial[point].mounts, 1);
+      assert.equal(initial[point].disposals, 0);
+    }
+    const scopes = [];
     for (const thread of [local, remote]) {
+      const before = (await lifecycle()).widget;
       await row(thread).click();
       await waitFor(async () => (await hash()) === threadRoute(thread), "The stock row did not navigate");
       await waitFor(async () => JSON.parse(await widgetScope.getAttribute("data-scope")).activeProject?.projectId === thread.projectId, "The sidebar widget did not follow the active project");
@@ -287,8 +345,33 @@ try {
         activeThread: { environmentId: thread.environmentId, threadId: thread.threadId },
         activeProject: { environmentId: thread.environmentId, projectId: thread.projectId },
       });
+      const after = (await lifecycle()).widget;
+      assertUpdate(before, after);
+      assert.equal(after.mounts, 1);
+      scopes.push({ thread: threadRef(thread), before, after });
     }
-    return { local: await fieldValue(local).textContent(), remote: await fieldValue(remote).textContent() };
+    const rows = await expectListed(stockThreadKeys);
+    return { local: await fieldValue(local).textContent(), remote: await fieldValue(remote).textContent(), scopes, listed: rows };
+  });
+
+  await step("the field observer updates to stock search subsets without remounting", async () => {
+    const before = (await lifecycle()).field;
+    const subsets = [];
+    for (const [query, expected] of [["Collision local", local], ["Collision remote", remote]]) {
+      await search.fill(query);
+      const options = page.getByRole("listbox", { name: "Thread search results" }).getByRole("option");
+      await options.getByText(query, { exact: true }).waitFor();
+      assert.equal(await options.count(), 1);
+      const observed = await expectListed([rowKey(expected)]);
+      assert.deepEqual(observed, [threadRef(expected)]);
+      const counts = (await lifecycle()).field;
+      assertUpdate(before, counts);
+      assert.equal(counts.mounts, 1);
+      subsets.push({ query, listed: observed, counts });
+    }
+    await search.press("Escape");
+    const restored = await expectListed(stockThreadKeys);
+    return { before, subsets, restored, after: (await lifecycle()).field };
   });
 
   await step("group, search and filter the stock rows including updates and field failure", async () => {
@@ -301,7 +384,7 @@ try {
     await page.getByLabel("Group by field").selectOption("kiroshi.synthetic-sidebar/stage");
     const headings = page.locator("[data-kiroshi-field-group]");
     assert.deepEqual(await headings.allTextContents(), ["Draft review", "Ready to ship", "No value"]);
-    const rows = () => stockSidebar.locator("[data-thread-item]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-thread-item")));
+    const rows = renderedThreadKeys;
     assert.deepEqual(await rows(), [rowKey(remote), rowKey(local), rowKey(unset)]);
     await page.evaluate(({ local, remote }) => {
       window.__KIROSHI_SIDEBAR_FIXTURE__.set([{ thread: local, value: "draft" }, { thread: remote, value: "draft" }]);
@@ -319,22 +402,31 @@ try {
     await page.getByLabel("Ready to ship", { exact: true }).check();
     await row(remote).waitFor();
     assert.deepEqual(await rows(), [rowKey(remote)]);
-    await search.fill("local");
+    await search.fill("Collision local");
     await page.getByText("No threads found", { exact: true }).waitFor();
-    await search.fill("remote");
+    await expectListed([rowKey(local)]);
+    await search.fill("Collision remote");
     const options = page.getByRole("listbox", { name: "Thread search results" }).getByRole("option");
     await options.first().waitFor();
     assert.equal(await options.count(), 1);
     assert((await options.first().innerText()).includes("Collision remote"));
     await search.press("Escape");
+    await expectListed(stockThreadKeys);
+    const beforeFailure = (await lifecycle()).field;
     await page.evaluate(() => window.__KIROSHI_SIDEBAR_FIXTURE__.fail());
     await page.getByText(/Synthetic field failure/).waitFor();
     assert.equal(await headings.count(), 0);
-    assert.deepEqual(await rows(), stock.rows.filter((key) => [local, remote, unset].some((thread) => rowKey(thread) === key)));
+    assert.deepEqual(await rows(), stockThreadKeys);
+    await expectListed([]);
+    assert.deepEqual((await lifecycle()).field, { ...beforeFailure, disposals: beforeFailure.disposals + 1 });
     await page.getByRole("button", { name: "Retry" }).click();
     await waitFor(async () => (await rows()).length === 1, "Retry did not restore the chosen field filter");
+    await expectListed(stockThreadKeys);
+    const afterRetry = (await lifecycle()).field;
+    assert.equal(afterRetry.mounts, beforeFailure.mounts + 1);
+    assert.equal(afterRetry.disposals, beforeFailure.disposals + 1);
     await page.getByLabel("Filter by field").selectOption("");
-    return { groupScreenshot, failurePreservedStockRows: true };
+    return { groupScreenshot, failurePreservedStockRows: true, beforeFailure, afterRetry };
   });
 
   await step("open a page, navigate with stock history, and return to a real thread", async () => {
@@ -346,34 +438,145 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Open synthetic subpage");
     await search.waitFor();
     const shot = await screenshot("sidebar-page.png");
-    await page.getByRole("button", { name: "Open synthetic subpage" }).click();
-    await waitFor(async () => (await readLocation()).path === "weekly notes/café", "The synthetic page location did not update");
-    assert.deepEqual(await readLocation(), { path: "weekly notes/café", search: { tab: "1", view: "a+b" } });
-    await page.getByRole("button", { name: "Replace synthetic location" }).click();
-    await waitFor(async () => (await readLocation()).path === "replacement", "Page replace navigation did not update");
-    await page.getByRole("button", { name: "Go back" }).click();
-    await waitFor(async () => (await readLocation()).path === "", "Going back did not restore the page home");
-    await page.getByRole("button", { name: "Go forward" }).click();
-    await waitFor(async () => (await readLocation()).path === "replacement", "Going forward did not restore the replacement location");
+    const initial = (await lifecycle()).page;
+    assert.deepEqual(initial, { mounts: 1, updates: 0, disposals: 0 });
+    const transitions = [];
+    let before = initial;
+    for (const [button, path] of [
+      ["Open synthetic subpage", "weekly notes/café"],
+      ["Replace synthetic location", "replacement"],
+      ["Go back", ""],
+      ["Go forward", "replacement"],
+    ]) {
+      await page.getByRole("button", { name: button, exact: true }).click();
+      await waitFor(async () => (await readLocation()).path === path, `${button} did not set the expected page path`);
+      const location = await readLocation();
+      if (path === "weekly notes/café") assert.deepEqual(location.search, { tab: "1", view: "a+b" });
+      const after = (await lifecycle()).page;
+      assertUpdate(before, after);
+      assert.equal(after.mounts, 1);
+      transitions.push({ button, location, counts: after });
+      before = after;
+    }
     await page.getByRole("button", { name: "Open first listed thread" }).click();
     await waitFor(async () => (await hash()) === threadRoute(local), "The plugin did not open its scoped stock thread");
-    return { shot, destination: await hash() };
+    const after = (await lifecycle()).page;
+    assert.deepEqual(after, { ...before, disposals: before.disposals + 1 });
+    return { shot, initial, transitions, after, destination: await hash() };
   });
 
-  await step("unload contributions on their page and match stock after returning", async () => {
+  await step("unloading while typing preserves stock search focus and subsequent keystrokes", async () => {
     await page.getByRole("button", { name: "Open synthetic page", exact: true }).click();
     await page.locator("[data-fixture-sidebar-page]").waitFor();
-    await page.evaluate(() => window.__KIROSHI_FIXTURES__.setEnabled([]));
-    await page.getByRole("heading", { name: "Extension page unavailable" }).waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Back to threads");
-    assert.equal(await page.locator("[data-kiroshi-sidebar], [data-kiroshi-field-controls], [data-kiroshi-field]").count(), 0);
-    await page.getByRole("button", { name: "Back to threads" }).click();
+    await search.fill("Collision");
+    await search.focus();
+    await search.press("End");
+    const before = await focus();
+    assert.equal(before.label, "Search threads");
+    const disposed = await unloadFromPage();
+    assert.deepEqual(await focus(), before, "Unloading stole focus from stock search");
+    await page.keyboard.type(" remote");
+    assert.equal(await search.inputValue(), "Collision remote");
+    assert.deepEqual(await focus(), before);
+    const matches = page.getByRole("listbox", { name: "Thread search results" }).getByRole("option");
+    await matches.getByText("Collision remote", { exact: true }).waitFor();
+    assert.equal(await matches.count(), 1);
+    await search.press("Enter");
+    await waitFor(async () => (await hash()) === threadRoute(remote), "Stock search stopped navigating after unload");
+    return { focus: before, typed: "Collision remote", destination: await hash(), ...disposed };
+  });
+
+  await step("unloading a focused page transfers focus to recovery and restores stock parity", async () => {
+    await page.evaluate(() => window.__KIROSHI_FIXTURES__.setEnabled(["sidebar"]));
+    await page.getByRole("button", { name: "Open synthetic page", exact: true }).click();
+    const focused = page.getByRole("button", { name: "Open synthetic subpage", exact: true });
+    await focused.focus();
+    assert.equal(await focused.evaluate((button) => button.ownerDocument.activeElement === button), true);
+    const disposed = await unloadFromPage();
+    const back = page.getByRole("button", { name: "Back to threads", exact: true });
+    assert.equal(await back.evaluate((button) => button.ownerDocument.activeElement === button), true);
+    await page.keyboard.press("Enter");
     await waitFor(async () => !(await hash()).includes("/kiroshi/"), "The missing page did not lead back into stock navigation");
     // Selecting a stock thread closes any empty composer draft the home route started.
     await row(first).click();
     const observed = await sidebarSnapshot(first, second);
     assert.deepEqual(observed, stock);
-    return { ...observed, screenshot: await screenshot("sidebar-unloaded.png") };
+    return { ...observed, ...disposed, screenshot: await screenshot("sidebar-unloaded.png") };
+  });
+
+  await step("stock thread group controls change which rows the field groups can show", async () => {
+    await row(local).click();
+    await waitFor(async () => (await hash()) === threadRoute(local), "The local server's thread did not open");
+    await setLab("Thread groups", true, local);
+    const group = { id: "sidebar-review-group", name: "Synthetic review group" };
+    await page.evaluate(({ threads, group }) => window.__KIROSHI_SIDEBAR_GROUP__(threads, group), { threads: [local, unset], group });
+    const stockGroup = page.locator("[data-sidebar-row][aria-expanded]").filter({ hasText: group.name });
+    await stockGroup.waitFor();
+    assert.equal(await stockGroup.getAttribute("aria-expanded"), "true");
+    await row(remote).click();
+    await waitFor(async () => (await hash()) === threadRoute(remote), "The ungrouped remote thread did not open");
+    const open = await renderedThreadKeys();
+    assert.deepEqual([...open].sort(), [local, remote, unset].map(rowKey).sort());
+    await page.evaluate(() => window.__KIROSHI_FIXTURES__.setEnabled(["sidebar"]));
+    const controls = page.getByText("Thread fields", { exact: true });
+    await controls.click();
+    const groupBy = page.getByLabel("Group by field");
+    await groupBy.selectOption("kiroshi.synthetic-sidebar/stage");
+    const visibility = page.getByRole("region", { name: "Stock list controls", exact: true });
+    const groupToggle = visibility.locator("[data-sidebar-row][aria-expanded]").filter({ hasText: group.name });
+    await groupToggle.waitFor();
+    assert.equal(await visibility.locator("[data-thread-item]").count(), 0);
+    const expanded = await expectListed(open);
+    await groupToggle.click();
+    assert.equal(await groupToggle.getAttribute("aria-expanded"), "false");
+    await row(local).waitFor({ state: "hidden" });
+    await row(unset).waitFor({ state: "hidden" });
+    await row(remote).waitFor();
+    const collapsed = await expectListed([rowKey(remote)]);
+    await groupToggle.click();
+    assert.equal(await groupToggle.getAttribute("aria-expanded"), "true");
+    await row(local).waitFor();
+    await row(unset).waitFor();
+    const reopened = await expectListed(open);
+    return { expanded, collapsed, reopened, screenshot: await screenshot("sidebar-stock-group.png") };
+  });
+
+  await step("project folder collapse, expand and Show more still control the grouped list", async () => {
+    await setLab("Boring sidebar (group by project)", true, remote);
+    const extra = [];
+    for (let index = 0; index < 5; index += 1) {
+      extra.push(await seedThread({ project: "synthetic-notes", threadId: `folder-extra-${index}`, title: `Folder thread ${index}` }));
+    }
+    const projectThreads = [local, unset, ...extra];
+    const visibility = page.getByRole("region", { name: "Stock list controls", exact: true });
+    const folder = visibility.locator("[data-project-folder]").filter({ hasText: "synthetic-notes" });
+    await folder.waitFor();
+    assert.equal(await folder.getAttribute("aria-expanded"), "true");
+    const showMore = visibility.getByRole("button", { name: "Show 1 more", exact: true });
+    await showMore.waitFor();
+    assert.equal(await visibility.locator("[data-thread-item]").count(), 0);
+    const preview = await renderedThreadKeys();
+    assert.equal(preview.length, 7);
+    assert(preview.includes(rowKey(remote)));
+    assert(preview.every((key) => [remote, ...projectThreads].map(rowKey).includes(key)));
+    const listedPreview = await expectListed(preview, { ordered: false });
+    await folder.click();
+    assert.equal(await folder.getAttribute("aria-expanded"), "false");
+    await waitFor(async () => (await renderedThreadKeys()).length === 1, "Collapsed project rows remained in their field groups");
+    const collapsed = await expectListed([rowKey(remote)]);
+    await folder.click();
+    assert.equal(await folder.getAttribute("aria-expanded"), "true");
+    await showMore.waitFor();
+    const reopened = await expectListed(preview, { ordered: false });
+    await showMore.click();
+    await visibility.getByRole("button", { name: "Show less", exact: true }).waitFor();
+    for (const thread of projectThreads) await row(thread).waitFor();
+    const expanded = await renderedThreadKeys();
+    assert.deepEqual([...expanded].sort(), [remote, ...projectThreads].map(rowKey).sort());
+    const listedExpanded = await expectListed(expanded, { ordered: false });
+    await visibility.getByRole("button", { name: "Show less", exact: true }).click();
+    await showMore.waitFor();
+    return { listedPreview, collapsed, reopened, listedExpanded, screenshot: await screenshot("sidebar-project-folders.png") };
   });
   results.result = "passed";
 } finally {

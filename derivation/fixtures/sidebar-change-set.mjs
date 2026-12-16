@@ -16,6 +16,14 @@ export default {
       to: "apps/web/src/kiroshi/fixtures/sidebar-seed.ts",
     },
     {
+      id: "fixture/sidebar-stock-groups",
+      purpose: "runtime",
+      reason: "Assign existing synthetic threads to a stock thread group through the release RPC client.",
+      kind: "add",
+      from: "derivation/fixtures/sidebar-stock-groups.ts",
+      to: "apps/web/src/kiroshi/fixtures/sidebar-stock-groups.ts",
+    },
+    {
       id: "fixture/sidebar-seed-import",
       purpose: "runtime",
       reason: "Include the Desktop setup helper only in this test build.",
@@ -23,7 +31,7 @@ export default {
       file: "apps/web/src/main.tsx",
       anchor: 'import { installDesktopFixtures } from "./kiroshi/fixtures/desktop-control";\n',
       mode: "after",
-      text: 'import "./kiroshi/fixtures/sidebar-seed";\n',
+      text: 'import "./kiroshi/fixtures/sidebar-seed";\nimport "./kiroshi/fixtures/sidebar-stock-groups";\n',
     },
   ],
 };
