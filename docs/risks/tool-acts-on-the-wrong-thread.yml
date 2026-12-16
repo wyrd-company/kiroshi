@@ -8,5 +8,5 @@ likelihood: 3
 impact: 5
 response-strategy: mitigate
 response: >-
-  Bind the adapter registration to a user and environment. Bind each session credential to that user, environment, approved thread and tool set. Check that renewal preserves the scope and approved end time. Verify that a substituted thread ID fails even when the same user owns both threads. Reject ambiguous calls and [test concurrent conversations](../spikes/mcp-thread-context.yml) during navigation, reconnect and resume. Verify that a tool bound to a workspace operation runs only in the workspace of its approved thread.
+  Bind the adapter registration to a user and environment. Bind each session credential to that user, environment, approved thread and tool set. Check that renewal preserves the scope and approved end time. Verify that a substituted thread ID fails even when the same user owns both threads. Reject ambiguous calls and [test concurrent conversations](../spikes/mcp-thread-context.yml) during navigation, reconnect and resume. Verify that a tool addressing the server of its thread runs only on the Agent alongside the server of its approved thread.
 status: open

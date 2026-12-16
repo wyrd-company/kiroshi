@@ -2,11 +2,11 @@ $schema: https://refinery.systems/ontology/risk
 slug: backend-stalls-service
 title: A backend blocks other users' work
 description: >-
-  A JavaScript loop or a WebAssembly call that never returns can stall the service if it runs on the request thread. A plugin can also exhaust shared memory or keep calling host operations after a caller cancels. A stalled backend in a [workspace agent](../terms/workspace-agent.yml) can block that workspace's other work in the same way.
+  A JavaScript loop or a WebAssembly call that never returns can stall the service if it runs on the request thread. A plugin can also exhaust shared memory or keep calling host operations after a caller cancels. A stalled backend on a [Kiroshi Agent](../terms/kiroshi-agent.yml) can block other work on that Agent in the same way.
 categories: [technical, operational]
 likelihood: 3
 impact: 4
 response-strategy: mitigate
 response: >-
-  Run backend calls outside the service event loop. Bound execution time, memory, message size and concurrent work per plugin and user. [Test cancellation](../spikes/backend-runtimes.yml) with a looping implementation in each runtime while an unrelated user continues to make requests. Verify that the service rejects late replies and releases resources. Apply the same limits in each workspace agent and repeat the cancellation test in one agent while another workspace and shared operations continue.
+  Run backend calls outside the service event loop. Bound execution time, memory, message size and concurrent work per plugin and user. [Test cancellation](../spikes/backend-runtimes.yml) with a looping implementation in each runtime while an unrelated user continues to make requests. Verify that the service rejects late replies and releases resources. Apply the same limits on each Agent and repeat the cancellation test on one Agent while another Agent and work on the Controller continue.
 status: open
