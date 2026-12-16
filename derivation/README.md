@@ -118,7 +118,7 @@ git clone --branch v0.1.16 --depth 1 https://github.com/pingdotgg/t3code.git <ch
 node scripts/kiroshi-build.mjs apply --input release-inputs/v0.1.16.json --checkout <checkout>
 ```
 
-It refuses a checkout at another commit or with any change, and writes nothing when a location fails. Start again from a clean checkout after changing the change set. `apply` leaves the retention list empty; `build` fills it in after the build.
+It refuses a checkout at another commit or with any change, and writes nothing when a location fails. If a write fails after planning passed, for example on a read-only file, it undoes every earlier write, carrying on past any step it cannot undo, then reports the write error, says whether the checkout is as it was or lists what could not be undone, and exits with 1. Start again from a clean checkout after changing the change set. `apply` leaves the retention list empty; `build` fills it in after the build.
 
 To add or change a change:
 

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 
-import { ChangeSetError, formatDiagnostic, IntegrationError, planChangeSet, validateChangeSet, writePlan } from "./change-set.mjs";
+import { ChangeSetError, formatDiagnostic, IntegrationError, planChangeSet, undoWrites, validateChangeSet, writePlan } from "./change-set.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "change-set-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -246,5 +246,54 @@ describe("planning and applying", () => {
     assert.equal(existsSync(join(checkout, "apps/web/public/NOTICE.txt")), false);
     assert.equal(existsSync(join(checkout, "apps/web/src/kiroshi")), false, "the folders it created are gone");
     assert.notEqual(plan.results[0].result, "applied");
+  });
+
+  test("keeps the write error and undoes every earlier write when an existing target is read-only", { skip: process.getuid?.() === 0 ? "root ignores file permissions" : false }, () => {
+    const checkout = upstream();
+    const plan = planChangeSet(goodSet(), { checkout, kiroshiRoot: kiroshi(), generators, context: { tag: "v1" } });
+    assert.deepEqual(plan.diagnostics, []);
+    // index.html and NOTICE.txt are written before bootstrap.ts, which refuses the write.
+    const target = join(checkout, "apps/web/src/bootstrap.ts");
+    chmodSync(target, 0o444);
+    let thrown;
+    try {
+      writePlan(plan, checkout);
+    } catch (error) {
+      thrown = error;
+    } finally {
+      chmodSync(target, 0o644);
+    }
+    assert.equal(thrown?.code, "EACCES", "the write error itself is rethrown");
+    assert.equal(thrown.path, target);
+    assert.deepEqual(thrown.undoFailures, [], "the unchanged read-only target is not written again");
+    assert.equal(readFileSync(join(checkout, "apps/web/index.html"), "utf8"), "<title>Stock</title>\n<body></body>\n");
+    assert.equal(readFileSync(target, "utf8"), 'import { a } from "./a";\n\nexport const boot = start();\n');
+    assert.equal(existsSync(join(checkout, "apps/web/public/NOTICE.txt")), false);
+    assert.equal(existsSync(join(checkout, "apps/web/src/kiroshi")), false);
+  });
+
+  test("undoes every other write when one cannot be undone, and names it", { skip: process.getuid?.() === 0 ? "root ignores file permissions" : false }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "undo-"));
+    const file = (name, content) => {
+      writeFileSync(join(dir, name), content);
+      return join(dir, name);
+    };
+    const replaced = file("replaced.txt", "changed");
+    const stuck = file("stuck.txt", "changed");
+    const created = file("created.txt", "new");
+    mkdirSync(join(dir, "made", "deep"), { recursive: true });
+    chmodSync(stuck, 0o444);
+    let failures;
+    try {
+      // Written in this order, so undone from the last: created, stuck, replaced, then the folder.
+      failures = undoWrites([{ folder: join(dir, "made") }, { file: replaced, original: Buffer.from("before") }, { file: stuck, original: Buffer.from("before") }, { file: created, original: null }]);
+    } finally {
+      chmodSync(stuck, 0o644);
+    }
+    assert.deepEqual(failures.map((failure) => [failure.path, failure.code]), [[stuck, "EACCES"]]);
+    assert.equal(readFileSync(replaced, "utf8"), "before", "a write before the stuck one is still undone");
+    assert.equal(existsSync(created), false);
+    assert.equal(existsSync(join(dir, "made")), false);
+    assert.equal(readFileSync(stuck, "utf8"), "changed");
   });
 });

@@ -244,9 +244,32 @@ function pathProblems(files, checkout) {
 }
 
 /**
+ * Puts back what `writePlan` changed, newest first: removes the folders it created, removes the
+ * files it created and restores the files it replaced. A step that fails does not stop the rest.
+ * A file that still holds its original bytes is left alone, so a target the write never changed,
+ * such as a read-only one, is not written again. Returns `[{ path, code, message }]` for each step
+ * that failed.
+ */
+export function undoWrites(undo) {
+  const failures = [];
+  for (const step of [...undo].reverse()) {
+    const path = step.folder ?? step.file;
+    try {
+      if (step.folder) rmSync(step.folder, { recursive: true, force: true });
+      else if (step.original === null) rmSync(step.file, { force: true });
+      else if (!(existsSync(step.file) && readFileSync(step.file).equals(step.original))) writeFileSync(step.file, step.original);
+    } catch (error) {
+      failures.push({ path, code: error.code ?? error.name, message: error.message });
+    }
+  }
+  return failures;
+}
+
+/**
  * Writes a plan into the checkout. Call only when the plan has no diagnostics. When a write fails
- * anyway, it restores every file it changed, removes the files and folders it created and
- * rethrows, so the checkout is never left half changed.
+ * anyway, it undoes every earlier write with `undoWrites`, even past a step that cannot be undone,
+ * and rethrows the write error itself. The steps it could not undo are on the error's
+ * `undoFailures`; when that is empty the checkout is as it was.
  */
 export function writePlan(plan, checkout) {
   if (plan.diagnostics.length > 0) throw new IntegrationError(plan.diagnostics);
@@ -262,11 +285,9 @@ export function writePlan(plan, checkout) {
       writeFileSync(full, content);
     }
   } catch (error) {
-    for (const step of undo.reverse()) {
-      if (step.folder) rmSync(step.folder, { recursive: true, force: true });
-      else if (step.original === null) rmSync(step.file, { force: true });
-      else writeFileSync(step.file, step.original);
-    }
+    // The write error is the one to report, so it is rethrown as it is, with what could not be
+    // put back attached as `undoFailures`.
+    error.undoFailures = undoWrites(undo);
     throw error;
   }
   for (const result of plan.results) result.result = "applied";

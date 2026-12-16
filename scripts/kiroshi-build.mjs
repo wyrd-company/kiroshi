@@ -505,6 +505,13 @@ async function apply(options, input) {
     const plan = await integrate(loaded, input, checkout, report);
     writePlan(plan, checkout);
   } catch (error) {
+    if (Array.isArray(error.undoFailures)) {
+      // A write failed after the plan passed. Report that error, then what the undo left.
+      progress(`failed: could not write ${error.path ?? "a planned file"}: ${error.message}`);
+      if (error.undoFailures.length === 0) progress(`Every earlier change was undone, so ${checkout} is as it was.`);
+      else progress(`These changes could not be undone and are still in ${checkout}:\n${error.undoFailures.map((failure) => `  ${failure.path}: ${failure.message}`).join("\n")}`);
+      return 1;
+    }
     if (!(error instanceof IntegrationError)) throw error;
     process.stdout.write(`${error.message}\nrejected: nothing was written\n`);
     return 4;

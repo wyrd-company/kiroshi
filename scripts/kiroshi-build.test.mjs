@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -215,6 +215,22 @@ describe("kiroshi-build apply", () => {
     assert.equal(result.status, 4);
     assert.match(result.stdout, /runtime\/start \(apps\/web\/src\/bootstrap\.ts\): missing-anchor/);
     assert.equal(git(checkout, "status", "--porcelain"), "");
+  });
+
+  test("reports the write error and leaves the checkout as it was when an existing target is read-only", { skip: process.getuid?.() === 0 ? "root ignores file permissions" : false }, () => {
+    const checkout = clone("v2.0.0");
+    const target = join(checkout, "apps/web/src/bootstrap.ts");
+    chmodSync(target, 0o444);
+    let result;
+    try {
+      result = run("apply", fixtureInput(), "--checkout", checkout, "--change-set", writeTemp("change-set.mjs", syntheticChangeSet()));
+    } finally {
+      chmodSync(target, 0o644);
+    }
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /failed: could not write .*apps\/web\/src\/bootstrap\.ts: EACCES/);
+    assert.match(result.stderr, /Every earlier change was undone/);
+    assert.equal(git(checkout, "status", "--porcelain"), "", "no tracked or untracked change remains");
   });
 });
 
