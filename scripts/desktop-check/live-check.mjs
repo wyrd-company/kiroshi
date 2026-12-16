@@ -310,7 +310,9 @@ function provenance() {
   const versions = {
     desktopApp: null,
     desktopBridge: null,
-    desktopStarted: inContainer("cat ~/.t3/userdata/desktop-last-started-version"),
+    // Stable writes this recovery marker. The nightly removed it, so corroborate the two
+    // required Desktop version sources when the marker exists.
+    desktopStarted: inContainer("if [ -f ~/.t3/userdata/desktop-last-started-version ]; then cat ~/.t3/userdata/desktop-last-started-version; fi") || null,
     bundledServer: environment(3773).serverVersion,
     pairedServer: environment(3790).serverVersion,
     pairedServerBinary: inContainer("/opt/t3-server/t3 --version"),
@@ -330,6 +332,7 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
   facts.versions.desktopApp = (await page.evaluate(() => navigator.userAgent)).match(/ T3Code[A-Za-z]*\/(\S+) /)?.[1] ?? null;
   facts.versions.desktopBridge = await page.evaluate(async () => (await window.desktopBridge.getUpdateState()).currentVersion);
   for (const [name, version] of Object.entries(facts.versions)) {
+    if (name === "desktopStarted" && version === null) continue;
     expect(version === desktopInput.version || version === `t3 v${desktopInput.version}`, `${name} reports ${version}, not ${desktopInput.version}`);
   }
   results.provenance = {
