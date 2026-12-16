@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: request-reaches-the-wrong-server
+title: A call runs on the Agent of another server
+description: >-
+  A call addressed to one T3 Code server carries a user's input and acts on that server's host and threads. If the Controller resolved the wrong target, accepted a stale or substituted Agent identity, trusted a server identity an Agent misreported or let one Agent answer for another Agent's invocation, the call could read or change another server's host or another user's work, or return another server's data to the caller.
+categories: [security, technical]
+likelihood: 2
+impact: 5
+response-strategy: mitigate
+response: >-
+  Resolve each target at the Controller from the call, its verified thread context or its job instance, bind each Agent's key to one approved server identity, confirm that identity through a pairing and recheck it with every heartbeat, dispatch only on that Agent's live connection, accept host operations and results only on the dispatching connection, and have the Agent refuse a dispatch for another server, as the [service roles](../technical-designs/service-roles.yml) design describes. With Agents alongside two different servers, call each server and check that only the intended Agent records the call. Repeat with a target that differs from the call's thread context, a server with no approved Agent, a pending or revoked Agent, a connection presenting another Agent's identity and an Agent whose server answers with another identity, and check that each is rejected or reported unavailable before dispatch. A call recorded by any Agent other than the target's disproves the routing design.
+status: open

@@ -1,9 +1,0 @@
-$schema: https://refinery.systems/ontology/assumption
-description: >-
-  A workspace agent in an isolated workspace, such as a Dev Container or another computer, can open and keep an outbound connection to the controller's origin, the origin Desktop uses, and reconnects with the same identity after its workspace restarts or rebuilds with the agent's state retained.
-end-descendant-type: behavior
-evidence:
-  - >-
-    No experiment has run a workspace agent. The [distribution design](../technical-designs/service-distribution.yml) `connectivity` section establishes only that a server bound to loopback is reachable inside its own network namespace.
-  - >-
-    Confirm with a controller on a private network HTTPS origin and agents in two isolated workspaces, a Dev Container on a developer's computer and a separate computer or virtual machine. Enroll and approve both and run a workspace operation in each. Restart one agent, rebuild its workspace with the agent's state retained and interrupt its network, and check that it reconnects with the same identity within its backoff and that its operations run there again. Record, for each platform tried, whether a Dev Container agent can reach a controller that listens only on its host computer's loopback interface. An agent that cannot reach or stay connected to the controller's origin disproves the assumption for that setup.

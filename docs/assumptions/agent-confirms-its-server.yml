@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  A Kiroshi Agent can read the identity of the T3 Code server it runs alongside from the stock environment descriptor without credentials, and a pairing made through the Agent reads the same `environmentId` through its authenticated session, so the Controller can confirm which server an Agent serves and notice when that changes.
+end-descendant-type: behavior
+evidence:
+  - >-
+    The stock [pairing command](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/cli/pair.ts#L53) reads `/.well-known/t3/environment` before it pairs, and the [descriptor](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/contracts/src/environment.ts#L265-L270) carries `environmentId`. This is source evidence from v0.1.16 only. No Agent has read it from a running server.
+  - >-
+    Confirm against matching stock servers: read the descriptor from an Agent alongside each of two servers, pair through each Agent and compare the `environmentId` read through the authenticated session. Restart a server and check the identity is unchanged. Reset a server's state and check that the Agent reports `server_changed`. Point an Agent at a process that serves another server's descriptor and check that pairing through it fails the comparison. An identity that differs between the descriptor and the session, or that changes across an ordinary restart, disproves the assumption.
