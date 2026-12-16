@@ -24,6 +24,7 @@ import {
   type ThreadScope,
 } from "../frontend-extensions/index.ts";
 import { useKiroshiRegistry } from "./registry";
+import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
 import {
   useRightPanelStore,
   type RightPanelSurface,
@@ -56,14 +57,13 @@ function ContributionView<P extends Point>({
 }: {
   contribution: RegisteredContribution<P>;
   scope: ScopeByPoint[P];
-  focusRequest?: object | undefined;
+  focusRequest?: PanelFocusRequest | undefined;
   onClose?: (() => void) | undefined;
   onFocusLeave?: ((element: HTMLElement) => void) | undefined;
 }) {
   const view = useRef<HostedView<P> | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
-  const focusedRequest = useRef<object | undefined>(undefined);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
   const navigation = useViewNavigation(contribution.pluginId);
   const mount = useEffectEvent((element: HTMLDivElement) => {
@@ -105,15 +105,22 @@ function ContributionView<P extends Point>({
   }, [scope]);
 
   useLayoutEffect(() => {
-    if (!focusRequest || focusedRequest.current === focusRequest) return;
-    if (state.status === "mounted") {
-      focusedRequest.current = focusRequest;
-      view.current?.focus();
-    } else if (state.status === "failed") {
-      focusedRequest.current = focusRequest;
-      notice.current?.focus();
+    return () => focusRequest?.cancel();
+  }, [contribution, focusRequest]);
+
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    const hosted = view.current;
+    if (hosted?.state.status === "mounted" && focusRequest.take()) {
+      hosted.focus();
+    } else if (
+      hosted?.state.status === "failed" &&
+      notice.current &&
+      focusRequest.take()
+    ) {
+      notice.current.focus();
     }
-  }, [focusRequest, state.status]);
+  }, [contribution, focusRequest, state.status]);
 
   const failure = state.status === "failed" ? state : null;
   return (
@@ -196,7 +203,7 @@ function KiroshiPanelView({
   threadScope: ThreadScope;
   surface: import("./panel-storage").KiroshiPanelSurface;
   visible: boolean;
-  focusRequest: object | undefined;
+  focusRequest: PanelFocusRequest | undefined;
   onClose: () => void;
 }) {
   const contribution = useKiroshiRegistry().find(
@@ -209,12 +216,10 @@ function KiroshiPanelView({
     [threadScope, visible],
   );
   const unavailable = useRef<HTMLDivElement>(null);
-  const lastFocus = useRef<object | undefined>(undefined);
 
   useLayoutEffect(() => {
-    if (!focusRequest || lastFocus.current === focusRequest || !visible) return;
-    lastFocus.current = focusRequest;
-    if (!contribution) unavailable.current?.focus();
+    if (!contribution && visible && focusRequest?.take())
+      unavailable.current?.focus();
   }, [contribution, focusRequest, visible]);
 
   return (
@@ -264,7 +269,11 @@ function KiroshiPanelView({
   );
 }
 
-export function KiroshiPanelSlot({ attach }: { attach: RefCallback<HTMLDivElement> }) {
+export function KiroshiPanelSlot({
+  attach,
+}: {
+  attach: RefCallback<HTMLDivElement>;
+}) {
   return <div className="flex min-h-0 flex-1 flex-col" ref={attach} />;
 }
 
@@ -279,10 +288,7 @@ export function useKiroshiPanelViews(
 ) {
   const tabs = surfaces.filter((surface) => surface.kind === "kiroshi");
   const [portal, setPortal] = useState<HTMLDivElement | null>(null);
-  const [focus, setFocus] = useState<{
-    thread: string;
-    surface: string;
-  } | null>(null);
+  const [focus, setFocus] = useState<PanelFocusRequest | null>(null);
   const environmentId = thread?.environmentId;
   const threadId = thread?.threadId;
   const scope = useMemo(
@@ -298,6 +304,12 @@ export function useKiroshiPanelViews(
   );
   const key = scope === null ? null : threadKey(scope.thread);
   const hasTabs = tabs.length > 0;
+
+  useLayoutEffect(() => {
+    if (focus && (focus.thread !== key || focus.surface !== activeSurfaceId)) {
+      focus.cancel();
+    }
+  }, [focus, key, activeSurfaceId]);
 
   useLayoutEffect(() => {
     if (!hasTabs) return;
@@ -333,7 +345,7 @@ export function useKiroshiPanelViews(
     ),
     focus(surface: RightPanelSurface) {
       if (key !== null && surface.kind === "kiroshi")
-        setFocus({ thread: key, surface: surface.id });
+        setFocus(requestPanelFocus(doc, key, surface.id));
     },
     views:
       hasTabs && portal && scope && thread
