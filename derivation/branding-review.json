@@ -3,7 +3,6 @@
     "hosted": "Names T3 Code on the hosted web pages, which render only in T3's hosted deployment (auth state hosted-static), not in Kiroshi in Desktop or against a server.",
     "notice": "Kiroshi's unofficial-build notice, which names T3 Code to say what Kiroshi is built from.",
     "author": "Names T3 Code as the author of messages its server sends into a thread.",
-    "theme": "Names the stock default theme. Whether its name and palette are T3 trade dress awaits the operator's ruling.",
     "project": "Names the T3 Code project factually: its repository, tracker, data handling or the notices of its dependencies.",
     "service": "Names a T3 Code service or tool Kiroshi uses unchanged, such as T3 Connect, its MCP server, its CLI, triage, mobile app or provider management.",
     "server": "Names a T3 Code server or environment, or what one did, which Kiroshi connects to unchanged.",
@@ -644,11 +643,6 @@
       "file": "apps/web/src/components/settings/ThemeImportDialog.tsx",
       "text": "{fileName ?? gt`Drop T3 Code or VS Code .json files`}",
       "reason": "service"
-    },
-    {
-      "file": "apps/web/src/components/settings/ThemePreviewCircles.tsx",
-      "text": "label: \"T3 Code\",",
-      "reason": "theme"
     },
     {
       "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
