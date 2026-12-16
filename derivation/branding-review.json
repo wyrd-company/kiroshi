@@ -15,6 +15,14 @@
       "reason": "notice"
     },
     {
+      "file": "apps/web/index.html",
+      "text": "This step can take a while with a lot of chat history. T3 Code opens when it's done.",
+      "reason": "desktop",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
+    },
+    {
       "file": "apps/web/src/branding.ts",
       "text": "export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? \"T3 Code\";",
       "reason": "server"
@@ -647,7 +655,10 @@
     {
       "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
       "text": "<T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>",
-      "reason": "service"
+      "reason": "service",
+      "releases": [
+        "v0.1.16"
+      ]
     },
     {
       "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
@@ -710,6 +721,30 @@
       "reason": "service"
     },
     {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "aria-label={gt`Remove ${{ server: name }} from T3 Code`}",
+      "reason": "service",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "Agents in T3 Code will stop loading this server. The original config stays in",
+      "reason": "service",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "<T>T3 Code signs out unless another configuration uses this sign-in.</T>",
+      "reason": "service",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
+    },
+    {
       "file": "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
       "text": "? [gt`If T3 Code does not reopen after it restarts, open it again.`]",
       "reason": "desktop"
@@ -722,7 +757,26 @@
     {
       "file": "apps/web/src/components/settings/scopedSettings.ts",
       "text": "message: m(msg(\"This environment does not support this setting. Update T3 Code on it.\")),",
-      "reason": "server"
+      "reason": "server",
+      "releases": [
+        "v0.1.16"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/settings/scopedSettings.ts",
+      "text": "\"This setting no longer exists in the T3 Code version this environment runs.\",",
+      "reason": "server",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/settings/scopedSettings.ts",
+      "text": ": m(msg(\"This environment does not support this setting. Update T3 Code on it.\")),",
+      "reason": "server",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
     },
     {
       "file": "apps/web/src/components/settings/settingsSearch.ts",
@@ -738,6 +792,14 @@
       "file": "apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx",
       "text": ": gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;",
       "reason": "server"
+    },
+    {
+      "file": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+      "text": "? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]",
+      "reason": "desktop",
+      "releases": [
+        "v0.1.17-nightly.20261215.6275"
+      ]
     },
     {
       "file": "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",

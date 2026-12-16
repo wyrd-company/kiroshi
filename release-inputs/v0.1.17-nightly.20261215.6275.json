@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/pingdotgg/t3code.git",
+  "tag": "v0.1.17-nightly.20261215.6275",
+  "commit": "490be6eb81b299d542e21915daee94aee28e7280",
+  "tree": "db9c617abe94a4f988b3c8caefe19e946b91c63b",
+  "version": "0.1.17-nightly.20261215.6275",
+  "toolchain": {
+    "node": "26.14.0",
+    "packageManager": "pnpm@12.26.0"
+  },
+  "lockfile": {
+    "path": "pnpm-lock.yaml",
+    "sha256": "d76ce7885b0295c42f5bdb7176ce1f7c7eedd49009c7cfefd1997a3ad3711bbc"
+  },
+  "desktop": {
+    "version": "0.1.17-nightly.20261215.6275",
+    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17-nightly.20261215.6275",
+    "assets": {
+      "linux-x64": {
+        "name": "T3-Code-Nightly-x86_64.AppImage",
+        "size": 270715977,
+        "sha256": "2d822fc57dc5406108fb78db6c8a6172076eb339b3f98b53e26adbb91510395f",
+        "sha512": "xevFuIgVAw2DH5FApEPoqq+YVIqdU/9yKhmUDEDRr0WC3iUzh9XihzV9HhhdiF+M3TakLXpz2MzpU0rQ0Aq/UA==",
+        "updateManifest": "nightly-linux.yml"
+      }
+    }
+  },
+  "server": {
+    "version": "0.1.17-nightly.20261215.6275",
+    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17-nightly.20261215.6275",
+    "assets": {
+      "linux-x64": {
+        "name": "t3-0.1.17-nightly.20261215.6275-linux-x64.tar.gz",
+        "size": 200328935,
+        "sha256": "01124316e34c60215cb3e7a7f004a1b1541033d2df3cfa5573de8a3dc4819df3",
+        "checksums": "SHA256SUMS"
+      }
+    }
+  },
+  "reference": {
+    "files": 2023,
+    "canonicalSha256": "aa4709fb0d2c130520389b4a8434be154a990212236750dcb3520671e38aa88c"
+  },
+  "build": {
+    "workspace": "apps/web",
+    "environment": {
+      "APP_VERSION": "0.1.17-nightly.20261215.6275",
+      "T3CODE_DESKTOP_UPDATE_REPOSITORY": "pingdotgg/t3code",
+      "EXPO_PUBLIC_CLERK_JWT_TEMPLATE": null,
+      "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": null,
+      "EXPO_PUBLIC_OTLP_TRACES_DATASET": null,
+      "EXPO_PUBLIC_OTLP_TRACES_TOKEN": null,
+      "EXPO_PUBLIC_OTLP_TRACES_URL": null,
+      "GITHUB_REPOSITORY": null,
+      "HOST": null,
+      "NODE_ENV": null,
+      "PORT": null,
+      "T3CODE_BUILT_DEV": null,
+      "T3CODE_BUNDLED_DEV": null,
+      "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID": null,
+      "T3CODE_CLERK_JWT_TEMPLATE": null,
+      "T3CODE_CLERK_PUBLISHABLE_KEY": null,
+      "T3CODE_DEV_ALLOWED_HOSTS": null,
+      "T3CODE_DEV_WEB_HOST": null,
+      "T3CODE_HOST": null,
+      "T3CODE_MOBILE_OTLP_TRACES_DATASET": null,
+      "T3CODE_MOBILE_OTLP_TRACES_TOKEN": null,
+      "T3CODE_MOBILE_OTLP_TRACES_URL": null,
+      "T3CODE_PORT": null,
+      "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET": null,
+      "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN": null,
+      "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL": null,
+      "T3CODE_RELAY_URL": null,
+      "T3CODE_SINGLE_ORIGIN_DEV": null,
+      "T3CODE_WEB_SOURCEMAP": null,
+      "VERCEL_ENV": null,
+      "VERCEL_PROJECT_PRODUCTION_URL": null,
+      "VERCEL_URL": null,
+      "VITE_CLERK_CLI_OAUTH_CLIENT_ID": null,
+      "VITE_CLERK_JWT_TEMPLATE": null,
+      "VITE_CLERK_PUBLISHABLE_KEY": null,
+      "VITE_DEV_SERVER_URL": null,
+      "VITE_HOSTED_APP_CHANNEL": null,
+      "VITE_HOSTED_APP_URL": null,
+      "VITE_HTTP_URL": null,
+      "VITE_RELAY_OTLP_TRACES_DATASET": null,
+      "VITE_RELAY_OTLP_TRACES_TOKEN": null,
+      "VITE_RELAY_OTLP_TRACES_URL": null,
+      "VITE_RELEASE_CHANNEL": null,
+      "VITE_T3CODE_RELAY_URL": null,
+      "VITE_WS_URL": null
+    }
+  }
+}
