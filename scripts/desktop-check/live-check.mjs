@@ -16,8 +16,8 @@
 // shell keeps its state, that a reload keeps and renders the requested routes, and that a
 // terminal in the paired server's project runs on that server. Finally it restores the bundled
 // frontend from the View menu. For a Kiroshi build it also checks, in the custom frontend, the
-// window title, the empty extension registry, retention of the on-demand assets and the
-// unofficial-build notice in Settings. It writes results.json and screenshots to the evidence
+// window title, the empty extension registry, retention of the on-demand assets, the sidebar's
+// unofficial label and the unofficial-build notice in Settings. It writes results.json and screenshots to the evidence
 // directory, starts failed, and exits 0 only when every step passes.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -468,6 +468,8 @@ if (results.provenance?.build.kind === "kiroshi-build") {
       contributions: window.__KIROSHI__.contributions(),
       retention: window.__KIROSHI__.retention(),
       sidebarHome: document.querySelector('a[aria-label="Kiroshi home"]')?.innerText ?? null,
+      sidebarDescription: document.querySelector('a[aria-label="Kiroshi home"]')?.getAttribute("title") ?? null,
+      sidebarUnofficial: Boolean(document.querySelector("[data-kiroshi-unofficial]")?.getClientRects().length),
       notice: document.getElementById("kiroshi-notice")?.innerText ?? null,
     }));
     const windowTitle = xdo("xdotool getwindowname $W");
@@ -476,7 +478,8 @@ if (results.provenance?.build.kind === "kiroshi-build") {
     expect(points.length === 5 && points.every(([, count]) => count === 0), `The extension registry is not empty: ${JSON.stringify(kiroshi.contributions)}`);
     const { retention } = kiroshi;
     expect(retention.state === "complete" && retention.js.retained === retention.js.total && retention.css.retained === retention.css.total, `Retention is ${retention.state}: ${retention.js.retained}/${retention.js.total} scripts, ${retention.css.retained}/${retention.css.total} stylesheets, failed ${[...retention.js.failed, ...retention.css.failed].join(", ") || "none"}`);
-    expect(kiroshi.sidebarHome?.includes("Kiroshi"), `The sidebar's home link reads ${JSON.stringify(kiroshi.sidebarHome)}`);
+    expect(kiroshi.sidebarHome?.includes("Kiroshi") && kiroshi.sidebarUnofficial, `The sidebar's home link reads ${JSON.stringify(kiroshi.sidebarHome)}`);
+    expect(kiroshi.sidebarDescription?.includes("unofficial build of the T3 Code web app"), `The sidebar's home link is described as ${JSON.stringify(kiroshi.sidebarDescription)}`);
     return { ...kiroshi, windowTitle, reference: await expectReference(), screenshot: screenshot("kiroshi-notice") };
   }, { needsReference: true });
 }
