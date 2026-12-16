@@ -17,7 +17,7 @@ scripts/upgrade-rehearsal/rehearse.sh --input release-inputs/v0.1.17-nightly.202
   --work <new dir> --prefix <name> --cpus 6,7 --port 19420
 ```
 
-`--prefix` names the Docker images and containers, so a run never replaces another run's image tag. `--cpus` pins the heavy commands and containers to those CPUs, and every heavy command runs with `nice -n 10`. `--workers` sets the build and test workers (default 2). `--port` is the first of five loopback ports the run uses.
+`--prefix` names the Docker images and containers, so a run never replaces another run's image tag. Image tags and container names also carry the release version, so the runs of both releases can share a prefix and run at the same time. `--cpus` pins the heavy commands and containers to those CPUs, and every heavy command runs with `nice -n 10`. `--workers` sets the build and test workers (default 2). `--port` is the first of five loopback ports the run uses.
 
 The command runs these steps in order and records each one in `<dir>/steps.tsv`, with its output in `<dir>/logs/`:
 

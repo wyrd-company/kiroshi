@@ -55,6 +55,8 @@ cd "$root"
 input=$(realpath "$input")
 version=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$input")
 image="$prefix-desktop:$version"
+# Container names carry the release, so runs of two releases with one prefix never collide.
+run_name="$prefix-$version"
 # Heavy commands run at low priority and, with --cpus, on the listed CPUs only.
 pin=(nice -n 10)
 docker_cpus=(--cpus=2)
@@ -123,7 +125,7 @@ live() {
 
 sidebar() {
   local activation=$1 cdp=$2
-  local name="$prefix-sidebar-$activation" evidence="$work/sidebar-$activation"
+  local name="$run_name-sidebar-$activation" evidence="$work/sidebar-$activation"
   mkdir -m 0777 "$evidence"
   start_desktop "$name" "$image" "$cdp" -v "$work/stock/source/apps/web/dist:/stock:ro" \
     -v "$work/kiroshi/source/apps/web/dist:/empty:ro" -v "$work/combined/source/apps/web/dist:/fixture:ro" \
@@ -140,7 +142,7 @@ if [ -n "$check" ]; then
   # One live check of another build in this run's Desktop.
   [ -n "$build" ] || usage
   work=$(realpath "$work")
-  step "$check" live "$prefix-$check" "$(realpath "$build")" "$work/$check" "$port" "$@"
+  step "$check" live "$run_name-$check" "$(realpath "$build")" "$work/$check" "$port" "$@"
   exit $?
 fi
 
@@ -193,13 +195,13 @@ step combined-build "${pin[@]}" node scripts/kiroshi-build.mjs build --input "$i
 
 # Live checks, each in a fresh container and profile with automatic updates off.
 failed=0
-step live-empty live "$prefix-live-empty" "$work/kiroshi" "$work/live-empty" "$port" --thread-panels empty || failed=1
-step live-combined live "$prefix-live-combined" "$work/combined" "$work/live-combined" "$((port + 1))" --thread-panels combined || failed=1
+step live-empty live "$run_name-live-empty" "$work/kiroshi" "$work/live-empty" "$port" --thread-panels empty || failed=1
+step live-combined live "$run_name-live-combined" "$work/combined" "$work/live-combined" "$((port + 1))" --thread-panels combined || failed=1
 step sidebar-keyboard sidebar keyboard "$((port + 2))" || failed=1
 step sidebar-pointer sidebar pointer "$((port + 3))" || failed=1
 server_archive="$work/downloads/$server_asset"
 step outage "${pin[@]}" node scripts/outage-check/outage-check.mjs --input "$input" --kiroshi "$work/kiroshi" --stock "$work/stock" \
-  --server-archive "$server_archive" --out "$work/outage" --runs 3 --container "$prefix-outage" --port "$((port + 4))" \
+  --server-archive "$server_archive" --out "$work/outage" --runs 3 --container "$run_name-outage" --port "$((port + 4))" \
   --image "$prefix-outage-server:$version" || failed=1
 
 versions "$work/versions-end.txt"
