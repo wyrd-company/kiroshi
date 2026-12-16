@@ -95,6 +95,10 @@ export async function capturePanelParity(context) {
     detailsControls.length > 0,
     "The stock details controls did not render",
   );
+  // Count contributed regions while the card is open; closing it removes them.
+  const detailsWidgetRegions = await card
+    .locator("[data-kiroshi-details-widgets]")
+    .count();
   const detailsScreenshot = screenshot(`${name}-details`);
   if ((await card.getAttribute("data-thread-details-panel")) === "popover") {
     await page.keyboard.press("Escape");
@@ -209,6 +213,7 @@ export async function capturePanelParity(context) {
     screenshot: shot,
     detailsScreenshot,
     detailsControls,
+    detailsWidgetRegions,
   };
 }
 
@@ -251,6 +256,10 @@ export async function checkEmptyPanels(context, baseline, mode) {
       storage: localStorage.getItem(key),
     }),
     storageKey,
+  );
+  expect(
+    observed.detailsWidgetRegions === 0,
+    `Empty registry rendered ${observed.detailsWidgetRegions} contributed details region(s) in the open details card`,
   );
   expect(
     empty.details === 0 && empty.panels === 0 && empty.storage === null,
