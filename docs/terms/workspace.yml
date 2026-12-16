@@ -1,4 +1,0 @@
-$schema: https://refinery.systems/ontology/term
-title: Workspace
-description: >-
-  An isolated environment with its own files, processes and network, such as a development container, a virtual machine or a computer, where T3 Code servers and a [workspace agent](workspace-agent.yml) run. The [controller](controller.yml) identifies each registered workspace by an ID.

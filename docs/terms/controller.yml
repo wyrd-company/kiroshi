@@ -1,4 +1,0 @@
-$schema: https://refinery.systems/ontology/term
-title: Controller
-description: >-
-  The Kiroshi service role that serves the signed frontend, the API and the MCP server and holds extension identity, configuration, permission grants, plugin pins and schedules. It makes every access decision, including for work that runs in a [workspace](workspace.yml). An installation runs at most one controller, and each [workspace agent](workspace-agent.yml) serves exactly one.
