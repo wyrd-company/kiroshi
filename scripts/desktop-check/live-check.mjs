@@ -439,7 +439,7 @@ function threadPanelContext(name) {
     page, go, xdo, expect, waitFor, inContainer, screenshot, name,
     route: threadRoute,
     remoteRoute: pairedDraftRoute,
-    isRendered: rendered.thread,
+    isRendered: async () => (await visibleText("What should we build", false)) && /What should we build[^\n]*\nsynthetic-notes/.test(await text()),
     reload: (route, rendered, shot) => reloadKeepsRoute(route, rendered, shot, { customFrontend: name !== "panels-bundled" }),
   };
 }

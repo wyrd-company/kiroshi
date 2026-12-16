@@ -68,6 +68,9 @@ export async function capturePanelParity(context) {
     name,
   } = context;
   const ui = panelUI(page);
+  inContainer(
+    `cd "${folder}" && grep -q 'synthetic panel diff' README.md || printf '\nsynthetic panel diff\n' >>"${folder}/README.md"`,
+  );
   await go(route, isRendered, "The local synthetic draft did not render");
   const card = page.locator("[data-thread-details-panel]:visible");
   if (!(await card.count())) {
@@ -77,6 +80,7 @@ export async function capturePanelParity(context) {
       .click();
   }
   await card.waitFor();
+  await card.getByText("Uncommitted", { exact: true }).waitFor();
   const detailsControls = await card
     .getByRole("button")
     .evaluateAll((controls) =>
@@ -92,10 +96,13 @@ export async function capturePanelParity(context) {
     "The stock details controls did not render",
   );
   const detailsScreenshot = screenshot(`${name}-details`);
+  if ((await card.getAttribute("data-thread-details-panel")) === "popover") {
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+  }
 
-  inContainer(
-    `cd "${folder}" && grep -q 'synthetic panel diff' README.md || printf '\nsynthetic panel diff\n' >>"${folder}/README.md"`,
-  );
+
+
 
   if (!(await ui.root.isVisible())) xdo("xdotool key ctrl+alt+b");
   await ui.root.waitFor();
@@ -104,6 +111,7 @@ export async function capturePanelParity(context) {
     "The registered keyboard shortcut did not open the panel",
   );
 
+  await ui.root.getByRole("button", { name: "Add panel surface" }).focus();
   xdo("xdotool key ctrl+t");
   const diff = page.getByRole("menuitem", { name: /^Diff(?:\s+D)?$/ });
   await diff.waitFor();
@@ -144,10 +152,12 @@ export async function capturePanelParity(context) {
   expect(terminalFocused, "The stock terminal input did not take focus");
 
   await activate(page, "Diff");
-  const diffFocused = await ui
-    .tab("Diff")
-    .evaluate((node) => node.ownerDocument.activeElement === node);
-  expect(diffFocused, "Stock keyboard activation lost focus from the Diff tab");
+  const diffFocused = await page.evaluate(() => {
+    const active = document.activeElement;
+    if (!active?.closest('[data-workspace-area="panel"]')) return null;
+    return active.getAttribute("aria-label") ?? active.textContent.trim() ?? active.tagName;
+  });
+  expect(diffFocused, "Stock keyboard activation did not focus the Diff workspace");
   const shot = screenshot(`${name}-diff-terminal`);
   xdo("xdotool key ctrl+alt+b");
   await waitFor(
@@ -214,6 +224,7 @@ export async function checkEmptyPanels(context, baseline, mode) {
     "Empty registry changed the effect of dragging the stock resize handle",
   );
   expect(observed.focusReturned === baseline.focusReturned, "Empty registry changed the keyboard close focus target");
+  expect(observed.diffFocused === baseline.diffFocused, "Empty registry changed the keyboard activation focus target");
   expect(
     JSON.stringify(observed.detailsControls) ===
       JSON.stringify(baseline.detailsControls),
