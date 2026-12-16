@@ -38,6 +38,7 @@ const { values: options } = parseArgs({
     cdp: { type: "string" },
     evidence: { type: "string" },
     playwright: { type: "string" },
+    "thread-panels": { type: "string" },
     platform: { type: "string", default: "linux-x64" },
     "reference-path": { type: "string", default: "/reference/dist" },
   },
@@ -48,6 +49,14 @@ for (const name of ["input", "build", "desktop-record", "image", "container", "c
     process.exit(2);
   }
 }
+const panelMode = options["thread-panels"];
+if (panelMode !== undefined && !["empty", "synthetic"].includes(panelMode)) {
+  process.stderr.write("Choose --thread-panels empty or --thread-panels synthetic.\n");
+  process.exit(2);
+}
+const panelChecks = panelMode ? await import("./thread-panels.mjs") : null;
+let bundledPanelProof;
+let pairedDraftRoute;
 const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const buildDir = resolve(options.build);
 const distDir = join(buildDir, "source", "apps", "web", "dist");
@@ -248,7 +257,7 @@ const rendered = {
 };
 
 // Opens the exact route, waits until it renders, reloads with Ctrl+R and checks that the same
-// route renders again from the reference.
+// route renders again from the currently loaded frontend.
 async function reloadKeepsRoute(route, isRendered, shot) {
   await go(route, async () => (await state()).hash === route && (await isRendered()), `${route} did not open and render`);
   const before = await state();
@@ -263,7 +272,12 @@ async function reloadKeepsRoute(route, isRendered, shot) {
   await waitFor(isRendered, `${route} did not render after the reload`, 30000);
   const after = await state();
   expect(after.hash === route, `The reload moved the window from ${route} to ${after.hash}`);
-  return { route, before: before.href, after: after.href, rendered: true, reference: await expectReference(), screenshot: screenshot(shot) };
+  expect(after.customFrontend === before.customFrontend, "Reload did not keep the selected frontend");
+  return {
+    route, before: before.href, after: after.href, rendered: true,
+    reference: before.customFrontend ? await expectReference() : null,
+    screenshot: screenshot(shot),
+  };
 }
 
 // Ties the run to its inputs before Desktop is touched.
@@ -419,6 +433,23 @@ await step("set state in a bundled terminal shell", async () => {
 });
 if (results.steps.at(-1).result !== "passed") stop = true;
 
+function threadPanelContext(name) {
+  return {
+    page, go, xdo, expect, waitFor, inContainer, screenshot, name,
+    route: threadRoute,
+    remoteRoute: pairedDraftRoute,
+    isRendered: rendered.thread,
+    reload: reloadKeepsRoute,
+  };
+}
+
+if (panelChecks) {
+  await step("stock right panel keyboard, resize, restore and focus", async () => {
+    bundledPanelProof = await panelChecks.capturePanelParity(threadPanelContext("panels-bundled"));
+    return bundledPanelProof;
+  });
+}
+
 await step("switch to the reference through View → Use Custom Frontend…", async () => {
   const menu = await viewMenu(3, "06-view-menu");
   await waitFor(() => inContainer('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0, "The custom frontend picker did not open", 10000);
@@ -493,6 +524,7 @@ await step("the paired server answers in the reference", async () => {
   await page.getByText("remote-sandbox", { exact: true }).last().click();
   await page.locator('[aria-label="New thread"]').first().click();
   await waitFor(async () => (await text()).includes("What should we build in\nremote-sandbox"), "No thread opened in the second server's project");
+  pairedDraftRoute = (await state()).hash;
   const context = await page.evaluate(() => [...document.querySelectorAll("button[aria-label^='Run context:']")].map((button) => button.getAttribute("aria-label")));
   expect(context.some((label) => label.includes("synthetic-remote")), `The thread runs in ${context.join(", ")}`);
   const output = await runInTerminal('echo "remote-terminal $$ $(pwd)" > /tmp/remote-terminal.txt', "/tmp/remote-terminal.txt");
@@ -502,6 +534,17 @@ await step("the paired server answers in the reference", async () => {
   expect(cwd === "/home/t3/projects/remote-sandbox" && server, `The terminal did not run on the paired server: ${output}\n${chain.join("\n")}`);
   return { route: (await state()).hash, runContext: context, output, shellAncestry: chain, mapScreenshot: map, reference: await expectReference(), screenshot: screenshot("15-reference-paired-terminal") };
 }, { needsReference: true });
+
+if (panelChecks) {
+  await step("thread-details-widget/empty and right-panel-tab/empty", async () => {
+    expect(bundledPanelProof, "The bundled panel baseline did not pass");
+    return panelChecks.checkEmptyPanels(threadPanelContext("panels-empty"), bundledPanelProof, panelMode);
+  }, { needsReference: true });
+  if (panelMode === "synthetic") {
+    await step("thread-details-widget/synthetic and right-panel-tab/synthetic", () =>
+      panelChecks.checkSyntheticPanels(threadPanelContext("panels-synthetic")), { needsReference: true });
+  }
+}
 
 await step("restore the bundled frontend from the View menu", async () => {
   const menu = await viewMenu(5, "16-view-menu-restore");

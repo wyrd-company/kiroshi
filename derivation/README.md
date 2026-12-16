@@ -164,3 +164,16 @@ Each step declares the assets fetched at use that may fail in it during the outa
 ### The live Desktop check
 
 The [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) runs a Kiroshi build in unmodified Desktop as it runs the stock reference: mount `<kiroshi dir>/source/apps/web/dist` and pass `--build <kiroshi dir>`. For a Kiroshi build it checks the build against its own report instead of the release input's stock reference, and adds a step that checks, in the custom frontend, the window title, the empty registry, completed retention, the sidebar's name and the unofficial-build notice in Settings. It passes with `passed: 14/14 steps`.
+
+### Details widgets and right-panel tabs
+
+The [thread contribution edits](thread-contributions.mjs) add a widget region after the stock details controls and place contributed tabs in the stock panel. The panel stores a thread's contributed tabs and their selection under `kiroshi:right-panel-tabs:v1`. Plugin tabs in another thread get fresh instances. Restoring the saved selection without its plugin shows the saved tab and a close control.
+
+The default build has an empty registry and no synthetic fixture API. Use the [live Desktop check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) with `--thread-panels empty` to compare the bundled and derived details controls, keyboard actions, resize, reload and focus. For the synthetic check, build a separate candidate with the fixture overlay:
+
+```sh
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
+  --change-set derivation/fixtures/thread-panels-change-set.mjs --out <fixture-build>
+```
+
+Mount the fixture build in a fresh live Desktop container and run the check with `--thread-panels synthetic`. It starts with the empty comparison, then checks the widget and tab across the local and paired projects, a working terminal and diff alongside the contribution, visibility and focus, disposal and restored selection, and removal of the fixture. The build's change set report names the two integration points and rejects missing, ambiguous or incompatible anchors. The live check records the build revision and release digests, results and screenshots in the evidence directory.
