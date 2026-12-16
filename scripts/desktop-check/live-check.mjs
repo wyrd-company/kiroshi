@@ -324,6 +324,8 @@ function provenance() {
   const environment = (port) => JSON.parse(inContainer(`curl -s -m 10 http://127.0.0.1:${port}/.well-known/t3/environment`));
   const marker = "~/.t3/userdata/desktop-last-started-version";
   const markerExists = inContainer(`if [ -e ${marker} ]; then printf present; fi`) === "present";
+  // Desktop v0.1.16 records the version it last started in this file; later releases dropped it.
+  const writesMarker = inContainer("grep -a -c desktop-last-started-version /opt/t3code-desktop/resources/app.asar || true") !== "0";
   const versions = {
     desktopApp: null,
     desktopBridge: null,
@@ -332,7 +334,7 @@ function provenance() {
     pairedServer: environment(3790).serverVersion,
     pairedServerBinary: inContainer("/opt/t3-server/t3 --version"),
   };
-  return { revision, inputSha256, report, record, verified, image, container, versions };
+  return { revision, inputSha256, report, record, verified, image, container, versions, writesMarker };
 }
 
 await connect();
@@ -348,6 +350,10 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
   facts.versions.desktopBridge = await page.evaluate(async () => (await window.desktopBridge.getUpdateState()).currentVersion);
   for (const [name, version] of Object.entries(facts.versions)) {
     if (name === "desktopStarted") {
+      if (!facts.writesMarker) {
+        expect(version === null, `This Desktop release does not write desktop-last-started-version, but the fresh profile holds ${version}`);
+        continue;
+      }
       if (mismatch && version === null) continue;
       expect(version !== null, "Missing desktop-last-started-version in matching Desktop");
       expect(version !== "", "Empty desktop-last-started-version");
@@ -379,6 +385,7 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
     image: { id: facts.image.Id, created: facts.image.Created, labels: facts.image.Config.Labels },
     container: { name: options.container, image: facts.container.Image, referenceMount: { destination: options["reference-path"], readOnly: true, filesVerified: listing.size } },
     runtimeVersions: facts.versions,
+    desktopStartedMarker: facts.writesMarker ? "written by this Desktop release" : "not written by this Desktop release",
   };
   return results.provenance;
 });
