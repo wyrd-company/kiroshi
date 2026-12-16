@@ -1,5 +1,6 @@
-// Live check of a stock reference build in unmodified T3 Code Desktop, run in the container
-// that Dockerfile and start.sh in this folder describe. See release-inputs/README.md.
+// Live check of a stock reference build, or a Kiroshi build, in unmodified T3 Code Desktop, run
+// in the container that Dockerfile and start.sh in this folder describe. See release-inputs/README.md
+// and derivation/README.md.
 //
 //   node scripts/desktop-check/live-check.mjs --input <release input> --build <build output> \
 //     --desktop-record <downloads>/desktop.json --image <image> --container <name> \
@@ -14,7 +15,9 @@
 // their bytes with the reference listing, then confirms that the settings carry over, that the same
 // shell keeps its state, that a reload keeps and renders the requested routes, and that a
 // terminal in the paired server's project runs on that server. Finally it restores the bundled
-// frontend from the View menu. It writes results.json and screenshots to the evidence
+// frontend from the View menu. For a Kiroshi build it also checks, in the custom frontend, the
+// window title, the empty extension registry, retention of the on-demand assets and the
+// unofficial-build notice in Settings. It writes results.json and screenshots to the evidence
 // directory, starts failed, and exits 0 only when every step passes.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -67,7 +70,8 @@ const screenshot = (name) => {
   inContainer(`import -window root /evidence/${name}.png`);
   return `${name}.png`;
 };
-const xdo = (args) => inContainer(`W=$(xdotool search --onlyvisible --name "T3 Code" | head -1); xdotool windowactivate --sync $W >/dev/null 2>&1; xdotool windowfocus --sync $W; ${args}`);
+// The window is found by its class, because the custom frontend can title it.
+const xdo = (args) => inContainer(`W=$(xdotool search --onlyvisible --classname "com.t3tools.t3code" | head -1); xdotool windowactivate --sync $W >/dev/null 2>&1; xdotool windowfocus --sync $W; ${args}`);
 const expect = (condition, message) => {
   if (!condition) throw new Error(message);
 };
@@ -270,10 +274,13 @@ function provenance() {
   const inputSha256 = sha256(readFileSync(options.input));
   const report = JSON.parse(readFileSync(join(buildDir, "report.json"), "utf8"));
   expect(report.result === "passed", `The build report's result is ${report.result}`);
+  expect(report.kind === "stock-reference" || report.kind === "kiroshi-build", `The build report is a ${report.kind}, not a stock reference or Kiroshi build`);
   expect(report.kiroshi?.revision === revision && report.kiroshi?.dirty === false, `The build ran at ${report.kiroshi?.revision}${report.kiroshi?.dirty ? " with changes" : ""}, not at ${revision}`);
   expect(report.inputSha256 === inputSha256, "The build used a different release input");
   expect(report.output?.sha256 === sha256(listingText), "dist.sha256 differs from the listing the build report records");
-  expect(report.output?.canonicalSha256 === input.reference.canonicalSha256 && report.output?.files === input.reference.files, "The build output differs from the reference the release input records");
+  // A stock reference must reproduce the recorded reference; a Kiroshi build is checked against
+  // its own report and dist.sha256 instead.
+  if (report.kind === "stock-reference") expect(report.output?.canonicalSha256 === input.reference.canonicalSha256 && report.output?.files === input.reference.files, "The build output differs from the reference the release input records");
   expect(listing.size === report.output.files, "dist.sha256 does not list every output file");
 
   const record = JSON.parse(readFileSync(options["desktop-record"], "utf8"));
@@ -321,6 +328,7 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
     kiroshiRevision: facts.revision,
     releaseInput: { file: options.input, sha256: facts.inputSha256, tag: input.tag, commit: input.commit },
     build: {
+      kind: facts.report.kind,
       kiroshiRevision: facts.report.kiroshi.revision,
       startedAt: facts.report.startedAt,
       upstreamCommit: facts.report.upstream.commit,
@@ -448,6 +456,30 @@ await step("the same terminal shell continues in the reference", async () => {
 await step("reload keeps and renders the settings route in the reference", () => reloadKeepsRoute("#/settings/appearance", rendered["#/settings/appearance"], "12-reference-reload-settings"), { needsReference: true });
 
 await step("reload keeps and renders the thread route in the reference", () => reloadKeepsRoute(threadRoute, rendered.thread, "13-reference-reload-thread"), { needsReference: true });
+
+if (results.provenance?.build.kind === "kiroshi-build") {
+  await step("Kiroshi's title, empty extension registry, retention and notice in the custom frontend", async () => {
+    await waitFor(async () => ["complete", "incomplete", "unavailable"].includes(await page.evaluate(() => window.__KIROSHI__?.retention().state)), "Retention of the on-demand assets did not finish", 180000);
+    await go("#/settings/about", async () => (await text()).includes("unofficial build of the T3 Code web app"), "Settings did not show the unofficial-build notice");
+    await sleep(1000);
+    const kiroshi = await page.evaluate(() => ({
+      title: document.title,
+      contractVersion: window.__KIROSHI__.contractVersion,
+      contributions: window.__KIROSHI__.contributions(),
+      retention: window.__KIROSHI__.retention(),
+      sidebarHome: document.querySelector('a[aria-label="Kiroshi home"]')?.innerText ?? null,
+      notice: document.getElementById("kiroshi-notice")?.innerText ?? null,
+    }));
+    const windowTitle = xdo("xdotool getwindowname $W");
+    const points = Object.entries(kiroshi.contributions);
+    expect(kiroshi.title.startsWith("Kiroshi") && windowTitle.startsWith("Kiroshi"), `The window is titled "${windowTitle}" and the document "${kiroshi.title}"`);
+    expect(points.length === 5 && points.every(([, count]) => count === 0), `The extension registry is not empty: ${JSON.stringify(kiroshi.contributions)}`);
+    const { retention } = kiroshi;
+    expect(retention.state === "complete" && retention.js.retained === retention.js.total && retention.css.retained === retention.css.total, `Retention is ${retention.state}: ${retention.js.retained}/${retention.js.total} scripts, ${retention.css.retained}/${retention.css.total} stylesheets, failed ${[...retention.js.failed, ...retention.css.failed].join(", ") || "none"}`);
+    expect(kiroshi.sidebarHome?.includes("Kiroshi"), `The sidebar's home link reads ${JSON.stringify(kiroshi.sidebarHome)}`);
+    return { ...kiroshi, windowTitle, reference: await expectReference(), screenshot: screenshot("kiroshi-notice") };
+  }, { needsReference: true });
+}
 
 await step("the paired server answers in the reference", async () => {
   const listed = await environments();
