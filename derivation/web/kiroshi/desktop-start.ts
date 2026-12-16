@@ -6,12 +6,12 @@ import "./desktop-start.css";
 const VERSION_READ_TIMEOUT_MS = 5_000;
 
 async function desktopVersion(bridge: Window["desktopBridge"]): Promise<string | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | undefined;
   try {
     const state = await Promise.race([
       bridge?.getUpdateState?.(),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(resolve, VERSION_READ_TIMEOUT_MS);
+        timer = window.setTimeout(resolve, VERSION_READ_TIMEOUT_MS);
       }),
     ]);
     const version = state?.currentVersion;
@@ -19,7 +19,7 @@ async function desktopVersion(bridge: Window["desktopBridge"]): Promise<string |
   } catch {
     return null;
   } finally {
-    clearTimeout(timer);
+    window.clearTimeout(timer);
   }
 }
 
@@ -49,13 +49,14 @@ function showRecovery(version: string | null, bridge: Window["desktopBridge"]): 
   const restore = page.querySelector<HTMLButtonElement>("button")!;
   const nativeRecovery = page.querySelector<HTMLElement>("[data-native-recovery]")!;
   const status = page.querySelector<HTMLElement>("[data-restore-status]")!;
-  if (typeof bridge?.restoreBundledFrontend === "function") {
+  const restoreBundledFrontend = bridge?.restoreBundledFrontend;
+  if (typeof restoreBundledFrontend === "function") {
     restore.hidden = false;
     restore.addEventListener("click", async () => {
       restore.disabled = true;
       status.textContent = "Restoring the bundled frontend…";
       try {
-        await bridge.restoreBundledFrontend();
+        await restoreBundledFrontend();
       } catch {
         status.textContent = "Desktop couldn’t restore the bundled frontend from this page.";
         nativeRecovery.hidden = false;
@@ -76,7 +77,7 @@ async function start(): Promise<void> {
   const bridge = window.desktopBridge;
   // A regular browser has no Desktop release to compare. A Desktop document without its
   // preload bridge still needs recovery.
-  if (bridge || location.protocol === "t3code:") {
+  if (bridge || location.protocol === "t3code:" || location.protocol === "t3code-dev:") {
     const version = await desktopVersion(bridge);
     if (version !== RELEASE_VERSION) {
       showRecovery(version, bridge);

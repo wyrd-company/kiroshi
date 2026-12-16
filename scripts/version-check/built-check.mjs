@@ -76,10 +76,11 @@ try {
         assert.equal(await page.locator("#kiroshi-desktop-recovery").count(), 0);
       } else {
         const recovery = page.locator("#kiroshi-desktop-recovery");
-        await recovery.getByRole("heading", { name: "Kiroshi couldn’t start" }).waitFor({ timeout: 10_000 });
+        await page.waitForFunction(() => document.getElementById("kiroshi-desktop-recovery") || document.documentElement.dataset.stockBootstrapRan, null, { timeout: 10_000 });
+        assert.ok(!requested.has(stock) && !requested.has(main), "Stock was requested on a blocked Desktop");
+        await recovery.getByRole("heading", { name: "Kiroshi couldn’t start" }).waitFor();
         assert.equal(await recovery.locator("[data-build-version]").textContent(), version);
         assert.equal(await recovery.locator("[data-desktop-version]").textContent(), fixture.unknown ? "Unknown" : fixture.version ?? "Unknown");
-        assert.ok(!requested.has(stock) && !requested.has(main), "Stock was requested on a blocked Desktop");
         assert.equal(await page.evaluate(() => typeof window.__KIROSHI__), "undefined");
         if (fixture.version === otherVersion) {
           const restore = recovery.getByRole("button", { name: "Restore Bundled Frontend" });
