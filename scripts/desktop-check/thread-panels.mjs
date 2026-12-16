@@ -101,9 +101,6 @@ export async function capturePanelParity(context) {
     await card.waitFor({ state: "hidden" });
   }
 
-
-
-
   if (!(await ui.root.isVisible())) xdo("xdotool key ctrl+alt+b");
   await ui.root.waitFor();
   await waitFor(
@@ -155,9 +152,16 @@ export async function capturePanelParity(context) {
   const diffFocused = await page.evaluate(() => {
     const active = document.activeElement;
     if (!active?.closest('[data-workspace-area="panel"]')) return null;
-    return active.getAttribute("aria-label") ?? active.textContent.trim() ?? active.tagName;
+    return (
+      active.getAttribute("aria-label") ??
+      active.textContent.trim() ??
+      active.tagName
+    );
   });
-  expect(diffFocused, "Stock keyboard activation did not focus the Diff workspace");
+  expect(
+    diffFocused,
+    "Stock keyboard activation did not focus the Diff workspace",
+  );
   const shot = screenshot(`${name}-diff-terminal`);
   xdo("xdotool key ctrl+alt+b");
   await waitFor(
@@ -170,12 +174,22 @@ export async function capturePanelParity(context) {
   );
   const focusReturned = await page.evaluate(() => {
     const active = document.activeElement;
-    if (!active || active === document.body || active.closest('[data-workspace-area="panel"]')) return null;
-    return active.closest("[data-right-panel-toggle]") ? "panel toggle"
-      : active.closest('[data-workspace-area="composer"]') ? "composer"
-      : (active.getAttribute("aria-label") ?? active.tagName);
+    if (
+      !active ||
+      active === document.body ||
+      active.closest('[data-workspace-area="panel"]')
+    )
+      return null;
+    return active.closest("[data-right-panel-toggle]")
+      ? "panel toggle"
+      : active.closest('[data-workspace-area="composer"]')
+        ? "composer"
+        : (active.getAttribute("aria-label") ?? active.tagName);
   });
-  expect(focusReturned, "Keyboard close did not return focus outside the panel");
+  expect(
+    focusReturned,
+    "Keyboard close did not return focus outside the panel",
+  );
 
   xdo("xdotool key ctrl+alt+b");
   await ui.tab("Diff").and(page.locator('[aria-pressed="true"]')).waitFor();
@@ -189,11 +203,6 @@ export async function capturePanelParity(context) {
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await ui.root.waitFor({ state: "hidden" });
   return {
-    keyboardLauncher: true,
-    keyboardTab: true,
-    keyboardToggle: true,
-    diffRendered: true,
-    terminalFocused,
     diffFocused,
     focusReturned,
     widths: { original, resized, restored },
@@ -213,10 +222,6 @@ export async function checkEmptyPanels(context, baseline, mode) {
     "The fixture control must exist only in the synthetic build",
   );
   const observed = await capturePanelParity(context);
-  for (const [check, value] of Object.entries(baseline)) {
-    if (typeof value === "boolean")
-      expect(observed[check] === value, `Empty registry changed ${check}`);
-  }
   expect(
     Math.abs(
       observed.widths.resized -
@@ -225,8 +230,14 @@ export async function checkEmptyPanels(context, baseline, mode) {
     ) <= 2,
     "Empty registry changed the effect of dragging the stock resize handle",
   );
-  expect(observed.focusReturned === baseline.focusReturned, "Empty registry changed the keyboard close focus target");
-  expect(observed.diffFocused === baseline.diffFocused, "Empty registry changed the keyboard activation focus target");
+  expect(
+    observed.focusReturned === baseline.focusReturned,
+    "Empty registry changed the keyboard close focus target",
+  );
+  expect(
+    observed.diffFocused === baseline.diffFocused,
+    "Empty registry changed the keyboard activation focus target",
+  );
   expect(
     JSON.stringify(observed.detailsControls) ===
       JSON.stringify(baseline.detailsControls),
@@ -259,31 +270,129 @@ const toggleFixture = (page, enabled) =>
     { name: fixture, enabled },
   );
 
+const routeOf = ({ environmentId, threadId }) =>
+  `#/${environmentId}/${threadId}`;
+
+async function seedPanelThreads({ page, waitFor }) {
+  const refs = [];
+  for (const [project, letter] of [
+    ["synthetic-notes", "A"],
+    ["synthetic-notes", "B"],
+    ["remote-sandbox", "C"],
+  ]) {
+    const row = {
+      project,
+      threadId: `kiroshi-panel-${letter.toLowerCase()}`,
+      title: `Panel fixture ${letter}`,
+    };
+    await waitFor(async () => {
+      try {
+        const [ref] = await page.evaluate(
+          (input) => window.__KIROSHI_SIDEBAR_SEED__([input]),
+          row,
+        );
+        refs.push({ ...ref, title: row.title });
+        return true;
+      } catch (error) {
+        // These readiness errors precede dispatch. Do not retry a write with an uncertain outcome.
+        if (
+          !/EnvironmentRpcUnavailableError: .* is not connected|Expected one project titled/.test(
+            String(error),
+          )
+        )
+          throw error;
+        return false;
+      }
+    }, `The stock connection for thread ${letter} did not become ready`);
+  }
+  return refs;
+}
+
+const panelNote = (page) =>
+  page.getByRole("textbox", { name: "Synthetic panel note", exact: true });
+const sidebarSearch = (page) =>
+  page.getByRole("combobox", { name: "Search threads" }).first();
+const threadTitle = (page, ref) =>
+  page.locator("main").getByText(ref.title, { exact: true }).first();
+
+async function openServerThread({ page, go }, ref) {
+  await go(
+    routeOf(ref),
+    () => threadTitle(page, ref).isVisible(),
+    `${ref.title} did not render`,
+  );
+}
+
+/** The same assertions run on the reviewed host to reproduce the stale focus request. */
+export async function checkServerPanelReturn(context, local, other) {
+  const { page, expect } = context;
+  const note = panelNote(page);
+  const search = sidebarSearch(page);
+  await openServerThread(context, other);
+  expect(
+    (await note.count()) === 0,
+    "The plugin panel leaked into server thread B",
+  );
+
+  // On return one of the stock editors owns typing. Also catch transient focus that
+  // the stock composer might recover before Playwright can inspect activeElement.
+  await search.focus();
+  await page.evaluate(() => {
+    const record = { stolen: 0, target: null };
+    const focus = (event) => {
+      if (event.target.getAttribute?.("aria-label") === "Synthetic panel note")
+        record.stolen += 1;
+    };
+    const typing = (event) => {
+      const target = event.target;
+      record.target = target.closest?.('[data-testid="composer-editor"]')
+        ? "composer"
+        : target.getAttribute?.("aria-label") === "Search threads"
+          ? "sidebar search"
+          : (target.getAttribute?.("aria-label") ?? target.tagName);
+    };
+    document.addEventListener("focusin", focus);
+    document.addEventListener("input", typing);
+    window.kiroshiPanelFocusProbe = () => {
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("input", typing);
+      delete window.kiroshiPanelFocusProbe;
+      return record;
+    };
+  });
+  await openServerThread(context, local);
+  await note.waitFor();
+  await page.keyboard.type("unsent focus probe");
+  const observed = await page.evaluate(() => window.kiroshiPanelFocusProbe());
+  expect(
+    observed.stolen === 0,
+    `Returning to server thread A replayed plugin focus (${JSON.stringify(observed)})`,
+  );
+  expect(
+    ["composer", "sidebar search"].includes(observed.target),
+    `Typing missed the stock editor (${JSON.stringify(observed)})`,
+  );
+  expect(
+    (await note.inputValue()) === "",
+    "Typing or stale plugin state appeared in the returned tab",
+  );
+  if (observed.target === "sidebar search") await search.press("Escape");
+  else {
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Backspace");
+  }
+  return observed;
+}
+
 export async function checkSyntheticPanels(context) {
-  const {
-    page,
-    go,
-    xdo,
-    inContainer,
-    expect,
-    waitFor,
-    screenshot,
-    route,
-    remoteRoute,
-    isRendered,
-    reload,
-  } = context;
+  const { page, xdo, inContainer, expect, waitFor, screenshot, reload } =
+    context;
   const ui = panelUI(page);
   const details = page.locator(detailsSelector);
   const plugin = page.locator(pluginSelector);
-  const note = page.getByRole("textbox", {
-    name: "Synthetic panel note",
-    exact: true,
-  });
+  const note = panelNote(page);
   const showDetails = async () => {
-    if (
-      !(await page.locator("[data-thread-details-panel]").first().isVisible())
-    ) {
+    if (!(await page.locator("[data-thread-details-panel]:visible").count())) {
       await page
         .getByRole("button", { name: detailsToggle, exact: true })
         .first()
@@ -292,6 +401,20 @@ export async function checkSyntheticPanels(context) {
     await details.waitFor();
     return scope(details);
   };
+  const checkScope = (observed, expected) => {
+    for (const field of ["environment", "project", "thread", "serverThread"]) {
+      expect(
+        observed[field] === expected[field],
+        `Unexpected ${field} in contribution scope: ${JSON.stringify(observed)}`,
+      );
+    }
+  };
+  const expectedScope = ({ environmentId, projectId, threadId }) => ({
+    environment: environmentId,
+    project: projectId,
+    thread: threadId,
+    serverThread: "true",
+  });
   const expectFocus = () =>
     waitFor(
       async () =>
@@ -299,30 +422,74 @@ export async function checkSyntheticPanels(context) {
         (await note.evaluate(
           (node) => node.ownerDocument.activeElement === node,
         )),
-      "Opening the contributed tab did not focus its input",
+      "Explicit activation did not focus the plugin input",
     );
-  await go(
-    route,
-    isRendered,
-    "The local draft did not render for the synthetic fixture",
-  );
-  await toggleFixture(page, true);
-  const local = await showDetails();
+  const [local, other, paired] = await seedPanelThreads(context);
+  const environmentOn = (port) =>
+    JSON.parse(
+      inContainer(
+        `curl -fsS http://127.0.0.1:${port}/.well-known/t3/environment`,
+      ),
+    ).environmentId;
   expect(
-    local.environment &&
-      local.thread &&
-      local.project &&
-      local.serverThread === "false",
-    "The local draft's scope is incomplete",
+    local.environmentId === environmentOn(3773) &&
+      other.environmentId === local.environmentId &&
+      paired.environmentId === environmentOn(3790) &&
+      paired.environmentId !== local.environmentId,
+    "The three fixture threads did not seed on the intended stock servers",
   );
+  await openServerThread(context, local);
+  await toggleFixture(page, true);
+  const firstDetails = await showDetails();
+  checkScope(firstDetails, expectedScope(local));
   const localShot = screenshot("thread-details-local");
+  const updatesBefore = await count(page, "detailsUpdated");
+  const disposalsBefore = await count(page, "detailsDisposed");
+  await openServerThread(context, other);
+  await waitFor(
+    async () => (await scope(details)).thread === other.threadId,
+    "The details card did not follow server thread B",
+  );
+  const secondDetails = await scope(details);
+  checkScope(secondDetails, expectedScope(other));
+  const updated = await count(page, "detailsUpdated");
+  expect(
+    secondDetails.instance === firstDetails.instance &&
+      updated > updatesBefore &&
+      (await count(page, "detailsDisposed")) === disposalsBefore,
+    "The mounted details widget did not update in place on server-thread navigation",
+  );
 
+  await context.go(
+    "#/settings/general",
+    () =>
+      page
+        .getByRole("switch", { name: "Confirm thread archiving" })
+        .isVisible(),
+    "Settings did not open",
+  );
+  await details.waitFor({ state: "detached" });
+  const disposedOnNavigation = await count(page, "detailsDisposed");
+  expect(
+    disposedOnNavigation === disposalsBefore + 1,
+    "Leaving the conversation did not dispose the details instance",
+  );
+  await openServerThread(context, paired);
+  const pairedDetails = await showDetails();
+  checkScope(pairedDetails, expectedScope(paired));
+  const pairedShot = screenshot("thread-details-paired");
+
+  await openServerThread(context, local);
+  if (
+    await page.locator('[data-thread-details-panel="popover"]:visible').count()
+  ) {
+    await page.keyboard.press("Escape");
+  }
   xdo("xdotool key ctrl+alt+b");
   await ui.root.waitFor();
   await clickMenu(page, /^Diff(?:\s+D)?$/);
   await clickMenu(page, /^Terminal(?:\s+T)?$/);
   const terminalName = (await ui.active.innerText()).trim();
-  // A real panel terminal must run in the local project, with its own focused input.
   const terminal = ui.views
     .locator('textarea[aria-label="Terminal input"]')
     .first();
@@ -342,107 +509,95 @@ export async function checkSyntheticPanels(context) {
 
   await clickMenu(page, pluginTab);
   await expectFocus();
-  const localPanel = await scope(plugin);
-  for (const field of ["environment", "thread", "project", "serverThread"]) {
-    expect(
-      localPanel[field] === local[field],
-      `Details and right panel disagree on ${field}`,
-    );
-  }
-  const labels = await ui.root
-    .locator("[data-right-panel-tab-list] button[aria-pressed]")
-    .allTextContents();
+  const firstPanel = await scope(plugin);
+  checkScope(firstPanel, expectedScope(local));
+  const labels = (
+    await ui.root
+      .locator("[data-right-panel-tab-list] button[aria-pressed]")
+      .allTextContents()
+  ).map((label) => label.trim());
   expect(
-    labels.map((label) => label.trim()).join(",") ===
-      `Diff,${terminalName},${pluginTab}`,
+    labels.join(",") === `Diff,${terminalName},${pluginTab}`,
     `Unexpected tab order: ${labels}`,
   );
   await note.fill("discard on navigation");
   const pluginShot = screenshot("thread-panel-coexists");
+  const panelUpdates = await count(page, "panelsUpdated");
   await activate(page, "Diff");
   await ui.views.getByText("README.md", { exact: true }).first().waitFor();
   await waitFor(
     async () =>
       (await page
         .locator("html")
-        .getAttribute("data-kiroshi-test-panel-visibility")) === "false",
-    "Inactive plugin tab did not get visible=false",
+        .getAttribute("data-kiroshi-test-panel-visibility")) === "false" &&
+      (await count(page, "panelsUpdated")) > panelUpdates,
+    "Inactive plugin tab did not get a visible=false update",
   );
   await activate(page, pluginTab);
   await expectFocus();
   expect(
     (await note.inputValue()) === "discard on navigation",
-    "Selecting a stock sibling disposed the open plugin tab",
+    "Selecting Diff disposed the open plugin tab",
   );
 
-  const before = await count(page, "panelsDisposed");
-  await go(
-    remoteRoute,
-    async () =>
-      (await page.locator("body").innerText()).includes(
-        "What should we build in\nremote-sandbox",
-      ),
-    "The paired draft did not render",
-  );
-  const remote = await showDetails();
-  const expectedRemote = JSON.parse(
-    inContainer("curl -fsS http://127.0.0.1:3790/.well-known/t3/environment"),
-  ).environmentId;
+  const panelsBeforeNavigation = await count(page, "panelsDisposed");
+  const typing = await checkServerPanelReturn(context, local, other);
+  const disposedPanels = await count(page, "panelsDisposed");
   expect(
-    remote.environment === expectedRemote &&
-      remote.environment !== local.environment &&
-      remote.thread !== local.thread &&
-      remote.project !== local.project,
-    `The details widget did not follow the paired draft: ${JSON.stringify(remote)}`,
+    disposedPanels === panelsBeforeNavigation + 1,
+    "Server-thread navigation did not dispose the previous tab instance",
   );
+  const returnedPanel = await scope(plugin);
+  checkScope(returnedPanel, expectedScope(local));
   expect(
-    !(await note.count()),
-    "The local plugin tab leaked into the paired draft",
-  );
-  await waitFor(
-    async () => (await count(page, "panelsDisposed")) > before,
-    "Navigation did not abort and dispose the previous plugin instance",
-  );
-  const remoteShot = screenshot("thread-details-paired");
-  await go(route, isRendered, "The local draft did not return");
-  await note.waitFor();
-  expect(
-    (await note.inputValue()) === "",
-    "A stale instance carried its state across navigation",
-  );
-  expect(
-    (await scope(plugin)).thread === local.thread,
-    "The restored tab received the wrong thread",
+    returnedPanel.instance !== firstPanel.instance,
+    "The returned tab reused a disposed instance",
   );
 
-  // The stock terminal keeps Ctrl+R for shell history while its input has focus.
+  // With terminal focus, Ctrl+R belongs to the shell.
   await ui.tab(pluginTab).focus();
   await reload(
-    route,
+    routeOf(local),
     async () =>
       (await ui.tab(pluginTab).getAttribute("aria-pressed")) === "true",
     "thread-panel-restored",
   );
-  await ui.views
-    .getByText(`${pluginTab} is no longer installed.`, { exact: true })
-    .waitFor();
+  const unavailable = ui.views.getByText(
+    `${pluginTab} is no longer installed.`,
+    { exact: true },
+  );
+  await unavailable.waitFor();
   const unavailableShot = screenshot("thread-panel-unavailable");
+
   await toggleFixture(page, true);
   await note.waitFor();
-  const beforeUnload = await count(page, "panelsDisposed");
-  await note.focus();
+  await showDetails();
+  const beforeUnloadDetails = await count(page, "detailsDisposed");
+  const beforeUnloadPanels = await count(page, "panelsDisposed");
   await toggleFixture(page, false);
-  await ui.views
-    .getByText(`${pluginTab} is no longer installed.`, { exact: true })
-    .waitFor();
-  await waitFor(
-    async () => (await count(page, "panelsDisposed")) > beforeUnload,
-    "Unloading did not abort and dispose the visible tab",
+  await unavailable.waitFor();
+  await details.waitFor({ state: "detached" });
+  const afterUnloadDetails = await count(page, "detailsDisposed");
+  const afterUnloadPanels = await count(page, "panelsDisposed");
+  expect(
+    afterUnloadDetails === beforeUnloadDetails + 1,
+    "Unloading did not dispose the mounted details widget",
   );
   expect(
-    (await details.count()) === 0,
-    "Unloading did not remove the details widget",
+    afterUnloadPanels === beforeUnloadPanels + 1,
+    "Unloading did not dispose the mounted tab",
   );
+
+  // Check focus restoration separately so the stock details popover can own focus above.
+  if (
+    await page.locator('[data-thread-details-panel="popover"]:visible').count()
+  )
+    await page.keyboard.press("Escape");
+  await toggleFixture(page, true);
+  await note.waitFor();
+  await note.focus();
+  await toggleFixture(page, false);
+  await unavailable.waitFor();
   const focusedNotice = await page.evaluate(
     () => document.activeElement?.getAttribute("role") === "status",
   );
@@ -473,11 +628,26 @@ export async function checkSyntheticPanels(context) {
   await activate(page, "Diff");
   await ui.views.getByText("README.md", { exact: true }).first().waitFor();
   return {
-    local,
-    localPanel,
-    remote,
-    labels,
+    serverThreads: [local, other, paired],
+    details: {
+      first: firstDetails,
+      updated: secondDetails,
+      paired: pairedDetails,
+      updateCounts: [updatesBefore, updated],
+      disposedOnNavigation,
+      beforeUnload: beforeUnloadDetails,
+      afterUnload: afterUnloadDetails,
+    },
+    panels: {
+      first: firstPanel,
+      returned: returnedPanel,
+      labels,
+      disposedOnNavigation: disposedPanels,
+      beforeUnload: beforeUnloadPanels,
+      afterUnload: afterUnloadPanels,
+    },
+    typing,
     focusedNotice,
-    screenshots: [localShot, pluginShot, remoteShot, unavailableShot],
+    screenshots: [localShot, pluginShot, pairedShot, unavailableShot],
   };
 }

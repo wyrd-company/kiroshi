@@ -5,6 +5,8 @@ import type {
 } from "../frontend-extensions/index.ts";
 
 const evidence = {
+  detailsMounted: 0,
+  panelsMounted: 0,
   detailsDisposed: 0,
   panelsDisposed: 0,
   detailsUpdated: 0,
@@ -17,6 +19,7 @@ function mark(element: HTMLElement, counter: keyof typeof evidence) {
     `data-kiroshi-test-${counter}`,
     String(evidence[counter]),
   );
+  return evidence[counter];
 }
 
 function showScope(element: HTMLElement, scope: ThreadDetailsWidgetScope) {
@@ -42,6 +45,7 @@ export default {
         const value = element.ownerDocument.createElement("p");
         title.textContent = "Synthetic thread details";
         value.dataset.kiroshiTestDetailsScope = "";
+        value.dataset.instance = String(mark(element, "detailsMounted"));
         block.append(title, value);
         element.append(block);
         showScope(value, scope);
@@ -64,6 +68,7 @@ export default {
       mount({ element, scope, signal, host }) {
         const value = element.ownerDocument.createElement("p");
         value.dataset.kiroshiTestPanelScope = "";
+        value.dataset.instance = String(mark(element, "panelsMounted"));
         const input = element.ownerDocument.createElement("input");
         input.setAttribute("aria-label", "Synthetic panel note");
         input.className = "rounded border px-2 py-1";

@@ -56,7 +56,6 @@ if (panelMode !== undefined && !["empty", "synthetic"].includes(panelMode)) {
 }
 const panelChecks = panelMode ? await import("./thread-panels.mjs") : null;
 let bundledPanelProof;
-let pairedDraftRoute;
 const kiroshiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const buildDir = resolve(options.build);
 const distDir = join(buildDir, "source", "apps", "web", "dist");
@@ -439,7 +438,6 @@ function threadPanelContext(name) {
   return {
     page, go, xdo, expect, waitFor, inContainer, screenshot, name,
     route: threadRoute,
-    remoteRoute: pairedDraftRoute,
     isRendered: rendered.thread,
     reload: (route, rendered, shot) => reloadKeepsRoute(route, rendered, shot, { customFrontend: name !== "panels-bundled" }),
   };
@@ -526,7 +524,6 @@ await step("the paired server answers in the reference", async () => {
   await page.getByText("remote-sandbox", { exact: true }).last().click();
   await page.locator('[aria-label="New thread"]').first().click();
   await waitFor(async () => (await text()).includes("What should we build in\nremote-sandbox"), "No thread opened in the second server's project");
-  pairedDraftRoute = (await state()).hash;
   const context = await page.evaluate(() => [...document.querySelectorAll("button[aria-label^='Run context:']")].map((button) => button.getAttribute("aria-label")));
   expect(context.some((label) => label.includes("synthetic-remote")), `The thread runs in ${context.join(", ")}`);
   const output = await runInTerminal('echo "remote-terminal $$ $(pwd)" > /tmp/remote-terminal.txt', "/tmp/remote-terminal.txt");
