@@ -525,7 +525,8 @@ try {
     const stockGroup = page.locator("[data-sidebar-row][aria-expanded]").filter({ hasText: group.name });
     await stockGroup.waitFor();
     assert.equal(await stockGroup.getAttribute("aria-expanded"), "true");
-    await row(remote).click();
+    // Activate the row itself after the group redraws, without hitting its hover controls.
+    await row(remote).press("Enter");
     await waitFor(async () => (await hash()) === threadRoute(remote), "The ungrouped remote thread did not open");
     const open = await renderedThreadKeys();
     assert.deepEqual([...open].sort(), [local, remote, unset].map(rowKey).sort());
