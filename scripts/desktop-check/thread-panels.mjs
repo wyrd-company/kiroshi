@@ -438,6 +438,17 @@ export async function checkSyntheticPanels(context) {
       paired.environmentId !== local.environmentId,
     "The three fixture threads did not seed on the intended stock servers",
   );
+  // Leave C's details closed so navigating there ends the mounted card from B.
+  const stockCard = page.locator("[data-thread-details-panel]:visible");
+  await openServerThread(context, paired);
+  if (await stockCard.count()) {
+    await page
+      .getByRole("button", { name: detailsToggle, exact: true })
+      .first()
+      .click();
+    await stockCard.waitFor({ state: "hidden" });
+  }
+
   await openServerThread(context, local);
   await toggleFixture(page, true);
   const firstDetails = await showDetails();
@@ -460,23 +471,19 @@ export async function checkSyntheticPanels(context) {
     "The mounted details widget did not update in place on server-thread navigation",
   );
 
-  await context.go(
-    "#/settings/general",
-    () =>
-      page
-        .getByRole("switch", { name: "Confirm thread archiving" })
-        .isVisible(),
-    "Settings did not open",
-  );
+  await openServerThread(context, paired);
   await details.waitFor({ state: "detached" });
   const disposedOnNavigation = await count(page, "detailsDisposed");
   expect(
     disposedOnNavigation === disposalsBefore + 1,
-    "Leaving the conversation did not dispose the details instance",
+    "Navigating to a thread with details closed did not dispose the preceding card's instance",
   );
-  await openServerThread(context, paired);
   const pairedDetails = await showDetails();
   checkScope(pairedDetails, expectedScope(paired));
+  expect(
+    pairedDetails.instance !== secondDetails.instance,
+    "Reopening details reused a disposed widget",
+  );
   const pairedShot = screenshot("thread-details-paired");
 
   await openServerThread(context, local);
