@@ -8,7 +8,9 @@
 // - CSS: the text of each on-demand stylesheet is fetched and held without applying it. When the
 //   preload helper later fails to load that stylesheet, the fallback applies the held copy in a
 //   `<style>` element and stops the failure from reaching the stock chunk guard, so the import
-//   goes on and the view renders as it would with the service up.
+//   goes on and the view renders as it would with the service up. Listeners on one target run in
+//   the order they were added, so the bootstrap calls watchHeldStylesheets before it starts the
+//   chunk guard.
 //
 // The derivation fills the list of assets into index.html after the build; see
 // scripts/retention.mjs and derivation/README.md.
@@ -151,10 +153,23 @@ function onPreloadError(event: Event): void {
     appliedFallbacks.add(url);
     update({ fallbacks: [...status.fallbacks, new URL(url).pathname] });
   }
-  // The held copy replaces the failed request, so the import goes on and the chunk guard,
-  // which listens without capture, never sees this failure.
+  // The held copy replaces the failed request, so the import goes on and the chunk guard, whose
+  // listener was added after this one, never sees this failure.
   event.preventDefault();
   event.stopImmediatePropagation();
+}
+
+let watching = false;
+
+/**
+ * Listens for the preload helper's stylesheet failures. Call it before the stock chunk guard adds
+ * its listener: listeners on one target run in the order they were added, and this one stops the
+ * failures it answers from reaching the guard. It does nothing until retention holds a stylesheet.
+ */
+export function watchHeldStylesheets(): void {
+  if (watching) return;
+  watching = true;
+  window.addEventListener("vite:preloadError", onPreloadError);
 }
 
 /** Retains every listed asset the document has not loaded yet. Resolves with the final status. */
@@ -172,8 +187,7 @@ export async function startRetention(data: BuildData | null): Promise<RetentionS
     css: { total: data.retain.css.length, retained: 0, failed: [] },
     startedAt: performance.now(),
   });
-  // Capture runs before the chunk guard's listener on the same target.
-  window.addEventListener("vite:preloadError", onPreloadError, { capture: true });
+  watchHeldStylesheets();
 
   const loadedStylesheets = linkHrefs('link[rel="stylesheet"]');
   await runLimited(data.retain.css, async (path) => {

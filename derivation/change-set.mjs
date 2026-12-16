@@ -36,7 +36,17 @@ export default {
       file: "apps/web/src/bootstrap.ts",
       anchor: 'import { chunkLoadState, handleChunkLoadErrors } from "./lib/chunkReloadGuard";\n',
       mode: "after",
-      text: `${KIROSHI_IMPORT_NOTE}import { startKiroshi } from "./kiroshi/host/runtime";\n`,
+      text: `${KIROSHI_IMPORT_NOTE}import { startKiroshi, watchHeldStylesheets } from "./kiroshi/host/runtime";\n`,
+    },
+    {
+      id: "retention/stylesheet-fallback",
+      purpose: "retention",
+      reason: "A held stylesheet stands in for one that fails to load, before the stock chunk guard, whose listener would run first if added first, reloads the window.",
+      kind: "edit",
+      file: "apps/web/src/bootstrap.ts",
+      anchor: "handleChunkLoadErrors();\n",
+      mode: "before",
+      text: "// Kiroshi: before the stock chunk guard, so a held stylesheet can stand in for one that fails to load.\nwatchHeldStylesheets();\n",
     },
     {
       id: "runtime/bootstrap-start",
