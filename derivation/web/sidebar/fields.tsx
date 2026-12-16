@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   fieldDisplayText,
   fieldFilterOperators,
@@ -63,14 +63,10 @@ function readFilter(field: RegisteredField, draft: FilterDraft): FieldFilter | n
 export function useSidebarFields<RowType extends Row>(getRows: () => readonly RowType[]) {
   const registered = useKiroshiRegistry().contributions("thread-field");
   const rows = registered.length > 0 ? getRows() : [];
-  const listKey = registered.length > 0 ? JSON.stringify(rows.map(asRef)) : "";
-  const threads = useMemo(
-    (): readonly ThreadRef[] => listKey === "" ? noThreads : JSON.parse(listKey) as ThreadRef[],
-    [listKey],
-  );
+  const threads = rows.length > 0 ? rows.map(asRef) : noThreads;
   const currentHosts = useRef(new Map<RegisteredField, HostedField>());
   const [hosts, setHosts] = useState(noFields);
-  const currentThreads = useRef(threads);
+  const currentThreads = useRef(noThreads);
 
   useEffect(() => {
     const mounted = currentHosts.current;
@@ -83,12 +79,22 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
   useEffect(() => {
     const mounted = currentHosts.current;
     const publish = () => setHosts(new Map(mounted));
+    const previousThreads = currentThreads.current;
+    const scopeChanged = previousThreads.length !== threads.length ||
+      previousThreads.some((thread, index) => {
+        const current = threads[index];
+        return thread.environmentId !== current?.environmentId || thread.threadId !== current?.threadId;
+      });
+    if (scopeChanged) currentThreads.current = threads;
+
     let changed = false;
     for (const [registration, field] of mounted) {
       if (!registered.includes(registration)) {
         mounted.delete(registration);
         field.dispose();
         changed = true;
+      } else if (scopeChanged) {
+        field.update(threads);
       }
     }
     for (const registration of registered) {
@@ -99,10 +105,6 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
       const host = hostThreadField(registration, { threads, onValues: notify, onStateChange: notify });
       mounted.set(registration, host);
       changed = true;
-    }
-    if (currentThreads.current !== threads) {
-      currentThreads.current = threads;
-      for (const field of mounted.values()) field.update(threads);
     }
     if (changed) publish();
   }, [registered, threads]);
