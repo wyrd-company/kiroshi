@@ -23,6 +23,6 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 
 ## Checks
 
-Run `task check` from the repository root to run the same checks as pull request CI. Use [Task](https://taskfile.dev/) 3.55.0, Node.js 26.14.0 and the pnpm version pinned in the [frontend extension package](packages/frontend-extensions/package.json). The check reads public upstream source for documentation citations, runs the script tests and checks the frontend extension package after a frozen install.
+Run `task check` from the repository root to run the same checks as pull request CI. Use [Task](https://taskfile.dev/) 3.55.0, Node.js 26.14.0 and the pnpm version pinned in the [frontend extension package](packages/frontend-extensions/package.json). The check reads public upstream source for documentation citations, runs the script tests, checks every integration location of the Kiroshi change set against the pinned release and checks the frontend extension package after a frozen install.
 
 Run `node scripts/check-docs.mjs` to check the documents' links, relationships and the upstream source facts listed in `scripts/upstream-claims.json`. Add `--ref <tag>` to see which cited facts differ in another upstream release, or `--repo <git dir>` to read tags, absences and citations from a local clone that holds every tag listed in the claims. Run `node --test scripts/` to test the checks and the stock reference scripts against a synthetic upstream.
