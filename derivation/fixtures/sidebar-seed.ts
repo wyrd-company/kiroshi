@@ -1,13 +1,20 @@
 // Test-only Desktop setup. Seed real server threads through the authenticated stock RPC
 // client without sending a message, starting a provider, or editing either database.
-import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readProjects } from "../../state/entities";
-import { orchestrationEnvironment } from "../../state/orchestration";
-
 Object.defineProperty(window, "__KIROSHI_SIDEBAR_SEED__", {
   value: async (rows: readonly { readonly project: string; readonly threadId: string; readonly title: string }[]) => {
+    const [
+      { CommandId, ProviderInstanceId, ThreadId },
+      { runAtomCommand, squashAtomCommandFailure },
+      { appAtomRegistry },
+      { readProjects },
+      { orchestrationEnvironment },
+    ] = await Promise.all([
+      import("@t3tools/contracts"),
+      import("@t3tools/client-runtime/state/runtime"),
+      import("../../rpc/atomRegistry"),
+      import("../../state/entities"),
+      import("../../state/orchestration"),
+    ]);
     const projects = readProjects();
     return Promise.all(rows.map(async (row) => {
       const matching = projects.filter((project) => project.title === row.project);
