@@ -194,3 +194,14 @@ node scripts/desktop-check/sidebar-check.mjs \
 ```
 
 The check compares controls, row order, thread shortcuts and keyboard focus with the stock reference before enabling extensions and after unloading them. It records the scopes and field values for identical thread IDs on two servers, exercises the sidebar's page history and verifies that an ordinary build starts with no fixture API. `sidebar-results.json` records the build digests, Desktop and server versions, observed behavior and screenshots. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
+
+### Combined sidebar and thread panel check
+
+Build a separate Desktop fixture output with both definitions and the shared setup helpers:
+
+```sh
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
+  --change-set derivation/fixtures/combined-change-set.mjs --out <combined-fixture-build>
+```
+
+Mount that output in a fresh Desktop container and run the [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) with `--thread-panels combined`. After the panel parity and lifecycle checks, it enables both fixtures on a real server thread, types a note, and checks that unloading the sidebar preserves the same panel input and note. It unloads the panels and checks for disposal and recovery to Diff, then repeats in reverse and checks that the sidebar widget and field observer keep their instances. Run the standalone sidebar check above for sidebar navigation, search and stock-list parity.

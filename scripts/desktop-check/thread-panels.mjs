@@ -218,7 +218,7 @@ export async function checkEmptyPanels(context, baseline, mode) {
     () => typeof window.__KIROSHI_FIXTURES__ !== "undefined",
   );
   expect(
-    hasFixtureAPI === (mode === "synthetic"),
+    hasFixtureAPI === (mode !== "empty"),
     "The fixture control must exist only in the synthetic build",
   );
   const observed = await capturePanelParity(context);
@@ -728,5 +728,177 @@ export async function checkSyntheticPanels(context) {
     failures: { tab: tabFailure, widget: widgetFailure },
     focusedNotice,
     screenshots: [localShot, pluginShot, pairedShot, unavailableShot],
+  };
+}
+
+export async function checkCombinedPanels(context, thread) {
+  const { page, expect, waitFor, screenshot } = context;
+  const ui = panelUI(page);
+  const note = panelNote(page);
+  const panelScope = page.locator(pluginSelector);
+  const details = page.locator(detailsSelector);
+  const widget = page.locator("[data-fixture-sidebar-scope]");
+  const pageEntry = page.getByRole("button", { name: "Synthetic sidebar page", exact: true });
+  const rowKey = `${thread.environmentId}:${thread.threadId}`;
+  const sidebar = page.locator('[data-sidebar="sidebar"]:visible').first();
+  const row = sidebar.locator(`[data-sidebar-row="${rowKey}"]`);
+  const field = sidebar.locator(`[data-thread-item="${rowKey}"] [data-kiroshi-field]`);
+  const unavailable = ui.views.getByText(`${pluginTab} is no longer installed.`, { exact: true });
+  const expectedNote = "keep this note while the sidebar unloads";
+
+  async function selectFixtures(withSidebar, withPanels) {
+    const names = [...(withSidebar ? ["sidebar"] : []), ...(withPanels ? [fixture] : [])];
+    const registrations = await page.evaluate((names) => {
+      window.__KIROSHI_FIXTURES__.setEnabled(names);
+      return window.__KIROSHI__.contributions();
+    }, names);
+    const expected = {
+      "sidebar-widget": Number(withSidebar),
+      "sidebar-page": Number(withSidebar),
+      "thread-field": Number(withSidebar),
+      "thread-details-widget": Number(withPanels),
+      "right-panel-tab": Number(withPanels),
+    };
+    expect(
+      Object.keys(registrations).length === Object.keys(expected).length &&
+        Object.entries(expected).every(([point, total]) => registrations[point] === total),
+      `Unexpected registrations for ${names.join(", ")}: ${JSON.stringify(registrations)}`,
+    );
+    return registrations;
+  }
+
+  const sidebarLifecycle = () =>
+    page.evaluate(() => window.__KIROSHI_SIDEBAR_FIXTURE__.lifecycle());
+  async function sidebarMounted() {
+    await widget.waitFor();
+    await pageEntry.waitFor();
+    await waitFor(async () => (await field.textContent())?.endsWith("Ready to ship"), "The active stock thread row did not display its sidebar field");
+    return {
+      scope: JSON.parse(await widget.getAttribute("data-scope")),
+      field: await field.textContent(),
+      lifecycle: await sidebarLifecycle(),
+    };
+  }
+
+  async function sidebarUnloaded(previous) {
+    for (const locator of [widget, pageEntry, field]) {
+      await locator.waitFor({ state: "detached" });
+    }
+    const lifecycle = await sidebarLifecycle();
+    for (const point of ["widget", "field"]) {
+      expect(
+        lifecycle[point].disposals === previous[point].disposals + 1,
+        `Removing the sidebar did not dispose its ${point} once`,
+      );
+    }
+    await row.waitFor();
+    return lifecycle;
+  }
+
+  async function showDetails() {
+    if (!(await page.locator("[data-thread-details-panel]:visible").count())) {
+      await page.getByRole("button", { name: detailsToggle, exact: true }).first().click();
+    }
+    await details.waitFor();
+    return scope(details);
+  }
+
+  async function panelUnloaded(before) {
+    await unavailable.waitFor();
+    await note.waitFor({ state: "detached" });
+    await details.waitFor({ state: "detached" });
+    const after = {
+      details: await count(page, "detailsDisposed"),
+      tab: await count(page, "panelsDisposed"),
+    };
+    expect(after.details === before.details + 1 && after.tab === before.tab + 1, "Removing thread panels did not dispose the tab and widget once each");
+    if (await page.locator('[data-thread-details-panel="popover"]:visible').count()) {
+      await page.keyboard.press("Escape");
+    }
+    await ui.views.getByRole("button", { name: "Close tab", exact: true }).click();
+    await activate(page, "Diff");
+    await ui.views.getByText("README.md", { exact: true }).first().waitFor();
+    return { before, after };
+  }
+
+  async function panelDisposals() {
+    return {
+      details: await count(page, "detailsDisposed"),
+      tab: await count(page, "panelsDisposed"),
+    };
+  }
+
+  await openServerThread(context, thread);
+  await page.evaluate(({ environmentId, threadId }) => {
+    window.__KIROSHI_SIDEBAR_FIXTURE__.set([
+      { thread: { environmentId, threadId }, value: "ready" },
+    ]);
+  }, thread);
+  const both = await selectFixtures(true, true);
+  const sidebarBefore = await sidebarMounted();
+  expect(
+    sidebarBefore.scope.activeThread?.environmentId === thread.environmentId &&
+      sidebarBefore.scope.activeThread?.threadId === thread.threadId,
+    "The sidebar widget did not receive the active server thread",
+  );
+  await clickMenu(page, pluginTab);
+  await note.pressSequentially(expectedNote);
+  expect((await note.inputValue()) === expectedNote, "The panel note did not accept typing");
+  const panelBefore = await scope(panelScope);
+  const panelInput = await note.elementHandle();
+  const mountsBefore = await count(page, "panelsMounted");
+  const disposalsBeforeSidebar = await panelDisposals();
+  const bothScreenshot = screenshot("combined-sidebar-and-panel");
+
+  const panelOnly = await selectFixtures(false, true);
+  const sidebarDisposed = await sidebarUnloaded(sidebarBefore.lifecycle);
+  const panelAfter = await scope(panelScope);
+  const samePanelInput = await note.evaluate((node, before) => node === before, panelInput);
+  const retainedNote = await note.inputValue();
+  expect(
+    samePanelInput && panelAfter.instance === panelBefore.instance &&
+      (await count(page, "panelsMounted")) === mountsBefore &&
+      (await count(page, "panelsDisposed")) === disposalsBeforeSidebar.tab &&
+      retainedNote === expectedNote,
+    "Removing the sidebar replaced the panel instance or lost its note",
+  );
+  const panelOnlyScreenshot = screenshot("combined-panel-survives");
+  const firstDetails = await showDetails();
+  const beforeFirstUnload = await panelDisposals();
+  const empty = await selectFixtures(false, false);
+  const firstUnload = await panelUnloaded(beforeFirstUnload);
+
+  await selectFixtures(true, true);
+  await clickMenu(page, pluginTab);
+  await note.waitFor();
+  const secondDetails = await showDetails();
+  expect(secondDetails.instance !== firstDetails.instance, "The details widget reused its disposed instance");
+  const sidebarBeforePanelRemoval = await sidebarMounted();
+  const sidebarOutput = await widget.elementHandle();
+  const beforeSecondUnload = await panelDisposals();
+  const sidebarOnly = await selectFixtures(true, false);
+  const secondUnload = await panelUnloaded(beforeSecondUnload);
+  const sidebarAfter = await sidebarMounted();
+  const sameSidebarOutput = await widget.evaluate((node, before) => node === before, sidebarOutput);
+  expect(
+    sameSidebarOutput && sidebarAfter.field === sidebarBeforePanelRemoval.field &&
+      ["widget", "field"].every((point) =>
+        sidebarAfter.lifecycle[point].mounts === sidebarBeforePanelRemoval.lifecycle[point].mounts &&
+        sidebarAfter.lifecycle[point].disposals === sidebarBeforePanelRemoval.lifecycle[point].disposals
+      ),
+    "Removing thread panels replaced the sidebar widget or field observer",
+  );
+  const sidebarOnlyScreenshot = screenshot("combined-sidebar-survives");
+  await selectFixtures(false, false);
+  const finalSidebarDisposal = await sidebarUnloaded(sidebarAfter.lifecycle);
+  const search = sidebarSearch(page);
+  await search.focus();
+  expect(await search.evaluate((node) => document.activeElement === node), "The stock sidebar search did not take focus");
+
+  return {
+    registrations: { both, panelOnly, empty, sidebarOnly },
+    sidebarRemoved: { before: sidebarBefore.lifecycle, after: sidebarDisposed, samePanelInput, retainedNote, instances: [panelBefore.instance, panelAfter.instance], panelDisposal: firstUnload },
+    panelsRemoved: { sameSidebarOutput, before: sidebarBeforePanelRemoval, after: sidebarAfter, panelDisposal: secondUnload, finalSidebarDisposal },
+    screenshots: [bothScreenshot, panelOnlyScreenshot, sidebarOnlyScreenshot],
   };
 }

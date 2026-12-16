@@ -50,8 +50,8 @@ for (const name of ["input", "build", "desktop-record", "image", "container", "c
   }
 }
 const panelMode = options["thread-panels"];
-if (panelMode !== undefined && !["empty", "synthetic"].includes(panelMode)) {
-  process.stderr.write("Choose --thread-panels empty or --thread-panels synthetic.\n");
+if (panelMode !== undefined && !["empty", "synthetic", "combined"].includes(panelMode)) {
+  process.stderr.write("Choose --thread-panels empty, synthetic or combined.\n");
   process.exit(2);
 }
 const panelChecks = panelMode ? await import("./thread-panels.mjs") : null;
@@ -539,9 +539,18 @@ if (panelChecks) {
     expect(bundledPanelProof, "The bundled panel baseline did not pass");
     return panelChecks.checkEmptyPanels(threadPanelContext("panels-empty"), bundledPanelProof, panelMode);
   }, { needsReference: true });
-  if (panelMode === "synthetic") {
-    await step("thread-details-widget/synthetic and right-panel-tab/synthetic", () =>
-      panelChecks.checkSyntheticPanels(threadPanelContext("panels-synthetic")), { needsReference: true });
+  if (panelMode !== "empty") {
+    let syntheticPanels;
+    await step("thread-details-widget/synthetic and right-panel-tab/synthetic", async () => {
+      syntheticPanels = await panelChecks.checkSyntheticPanels(threadPanelContext("panels-synthetic"));
+      return syntheticPanels;
+    }, { needsReference: true });
+    if (panelMode === "combined") {
+      await step("sidebar and thread panel fixtures unload independently", async () => {
+        expect(syntheticPanels, "The synthetic panel checks did not pass");
+        return panelChecks.checkCombinedPanels(threadPanelContext("panels-combined"), syntheticPanels.serverThreads[0]);
+      }, { needsReference: true });
+    }
   }
 }
 
