@@ -93,6 +93,22 @@ const mounts = {
   empty: "/empty",
 };
 
+async function seedThread(input) {
+  let thread;
+  await waitFor(async () => {
+    try {
+      [thread] = await page.evaluate((input) => window.__KIROSHI_SIDEBAR_SEED__([input]), input);
+      return Boolean(thread);
+    } catch (error) {
+      // The project cache can render before the authenticated RPC connection finishes reconnecting.
+      // These errors occur before dispatch. Never retry a command with an uncertain outcome.
+      if (!/EnvironmentRpcUnavailableError: .* is not connected|Expected one project titled/.test(String(error))) throw error;
+      return false;
+    }
+  }, `The stock connection for ${input.project} did not become ready`);
+  return thread;
+}
+
 function verifyBuild(kind) {
   const folder = resolve(options[`${kind}-build`]);
   const dist = join(folder, "source/apps/web/dist");
@@ -212,11 +228,9 @@ try {
 
   await step("seed the same thread ID on both stock servers", async () => {
     await switchFrontend("fixture");
-    [local, remote, unset] = await page.evaluate(() => window.__KIROSHI_SIDEBAR_SEED__([
-      { project: "synthetic-notes", threadId: "sidebar-shared", title: "Collision local" },
-      { project: "remote-sandbox", threadId: "sidebar-shared", title: "Collision remote" },
-      { project: "synthetic-notes", threadId: "sidebar-unset", title: "No stage assigned" },
-    ]));
+    local = await seedThread({ project: "synthetic-notes", threadId: "sidebar-shared", title: "Collision local" });
+    remote = await seedThread({ project: "remote-sandbox", threadId: "sidebar-shared", title: "Collision remote" });
+    unset = await seedThread({ project: "synthetic-notes", threadId: "sidebar-unset", title: "No stage assigned" });
     assert.equal(local.threadId, remote.threadId);
     assert.notEqual(local.environmentId, remote.environmentId);
     assert.notEqual(local.projectId, remote.projectId);
