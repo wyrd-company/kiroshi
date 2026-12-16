@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: revoked-work-keeps-running
+title: Running work outlives its authority or its server
+description: >-
+  A JavaScript worker has ambient access to its target for as long as it runs. If revoking a grant, disabling a plugin, removing a pairing, withdrawing an assignment, revoking an Agent or losing the Agent's server only took effect at the worker's next host operation or result, the worker could keep reading credentials, changing files or calling services until it returned or timed out, and its record would not say what happened.
+categories: [security, operational]
+likelihood: 3
+impact: 4
+response-strategy: mitigate
+response: >-
+  Terminate the worker as soon as the Controller records the change or the Agent loses its server or its Controller connection, refuse every later host operation and result, and end the invocation as `interrupted` with the reason, as the [service roles](../technical-designs/service-roles.yml) `interruption` section describes. With a JavaScript and a WebAssembly fixture that loop and write a marker file every second on an Agent and on the Controller, separately revoke the caller's grant, disable the plugin for the caller, remove the caller's pairing, remove the binding, revoke the Agent, stop the Agent's server and cut its Controller connection. Check that marker writes stop within the termination message's delivery or three heartbeats, that the caller and the job history show `interrupted` with the matching reason, that no host operation starts after the change, and that the Agent's report after reconnecting names how far each invocation got. A marker written after the worker should have been terminated, or a missing or wrong reason, disproves the response.
+status: open
