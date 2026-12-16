@@ -169,7 +169,14 @@ try {
         if (process.platform === "linux" && fixture.keyboard) await assertRenderedInter(page);
         assert.equal(await recovery.locator("[data-build-version]").textContent(), version);
         const installed = recovery.locator("[data-desktop-version]");
-        assert.equal(await installed.textContent(), fixture.unknown ? "Unknown" : fixture.version ?? "Unknown");
+        const known = !fixture.unknown && fixture.version !== undefined;
+        assert.equal(await installed.textContent(), known ? fixture.version : "Unknown");
+        assert.equal(
+          await recovery.locator("[data-reason]").textContent(),
+          known
+            ? "This Kiroshi build needs the Desktop release shown below. Restore the bundled frontend to continue."
+            : "Kiroshi couldn’t read the installed Desktop version. Restore the bundled frontend to continue.",
+        );
         if (fixture.version === nightlyVersion) {
           const lines = await installed.evaluate((element) => {
             const range = document.createRange();
