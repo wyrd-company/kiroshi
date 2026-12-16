@@ -161,13 +161,6 @@ async function switchFrontend(kind) {
 async function sidebarSnapshot(first, second) {
   await row(first).waitFor();
   await row(second).waitFor();
-  const snapshot = await stockSidebar.evaluate((sidebar) => ({
-    controls: [...sidebar.querySelectorAll("button[aria-label], a[aria-label], input[aria-label]")]
-      .filter((element) => !element.closest("[data-thread-item]"))
-      .map((element) => element.getAttribute("aria-label"))
-      .filter((label) => label !== "Kiroshi home" && label !== "T3 Code home"),
-    rows: [...sidebar.querySelectorAll("[data-sidebar-row]")].map((element) => element.getAttribute("data-sidebar-row")),
-  }));
   await search.focus();
   const before = await focus();
   assert.equal(before.label, "Search threads");
@@ -176,6 +169,14 @@ async function sidebarSnapshot(first, second) {
   await page.keyboard.press("Escape");
   assert.equal(await search.inputValue(), "");
   assert.deepEqual(await focus(), before);
+  // Clearing a search saves it in stock Desktop and makes Recent searches available.
+  const snapshot = await stockSidebar.evaluate((sidebar) => ({
+    controls: [...sidebar.querySelectorAll("button[aria-label], a[aria-label], input[aria-label]")]
+      .filter((element) => !element.closest("[data-thread-item]"))
+      .map((element) => element.getAttribute("aria-label"))
+      .filter((label) => label !== "Kiroshi home" && label !== "T3 Code home"),
+    rows: [...sidebar.querySelectorAll("[data-sidebar-row]")].map((element) => element.getAttribute("data-sidebar-row")),
+  }));
   await row(first).focus();
   await page.keyboard.press("ArrowDown");
   const next = await focus();
