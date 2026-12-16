@@ -1,0 +1,10 @@
+version: '3'
+
+tasks:
+  check:
+    desc: Check documentation, scripts and the frontend extension package
+    cmds:
+      - node scripts/check-docs.mjs
+      - node --test scripts/
+      - pnpm --dir packages/frontend-extensions install --frozen-lockfile
+      - pnpm --dir packages/frontend-extensions run check
