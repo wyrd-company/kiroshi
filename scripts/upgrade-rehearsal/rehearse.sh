@@ -122,7 +122,8 @@ live() {
 }
 
 sidebar() {
-  local activation=$1 cdp=$2 name="$prefix-sidebar-$activation" evidence="$work/sidebar-$activation"
+  local activation=$1 cdp=$2
+  local name="$prefix-sidebar-$activation" evidence="$work/sidebar-$activation"
   mkdir -m 0777 "$evidence"
   start_desktop "$name" "$image" "$cdp" -v "$work/stock/source/apps/web/dist:/stock:ro" \
     -v "$work/kiroshi/source/apps/web/dist:/empty:ro" -v "$work/combined/source/apps/web/dist:/fixture:ro" \
