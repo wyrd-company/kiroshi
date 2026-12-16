@@ -1,0 +1,158 @@
+# Base Kiroshi
+
+Base Kiroshi is the stock T3 Code web app of one release with Kiroshi's identity, the notices the upstream license and trademark policy ask for, an extension runtime with an empty registry, and retention of the app's on-demand assets. It is built from a [release input](../release-inputs/README.md) by one command that starts from a clean checkout of the release every time. The [release routine](../docs/technical-designs/release-routine.yml) explains why it is built this way.
+
+This folder holds everything Kiroshi changes in upstream source:
+
+| Path | Holds |
+| --- | --- |
+| [`change-set.mjs`](change-set.mjs) | Every change, in the order the build applies it |
+| [`web/kiroshi/`](web/kiroshi/) | Kiroshi's files in the web app: the host entry point and registry ([`runtime.ts`](web/kiroshi/runtime.ts)), retention ([`retention.ts`](web/kiroshi/retention.ts)), the name, notice and mark ([`brand.ts`](web/kiroshi/brand.ts)) and their components ([`identity.tsx`](web/kiroshi/identity.tsx)) |
+| [`identity/`](identity/) | Files that replace stock files: the icons and web app manifest [`scripts/identity.mjs`](../scripts/identity.mjs) renders from the mark, and stand-ins for the stock T3 wordmark and app icon components |
+
+The frontend extension contract in [`packages/frontend-extensions`](../packages/frontend-extensions/README.md) is copied into the build unchanged.
+
+## Build it
+
+You need the same tools as for the [stock reference](../release-inputs/README.md#build-the-stock-reference): Git, the exact Node.js version in the input's `toolchain.node` first on `PATH`, any recent pnpm, and about 10 GB of disk.
+
+1. Check that every change still applies to the release, without building:
+
+   ```sh
+   node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.16.json
+   ```
+
+   It runs the stock reference's release checks, then checks each change's location against the release and prints one `PASS` or `FAIL` line per change. It ends with the source difference's tree and patch digest, and `passed`. `task check` runs this check.
+
+2. Build into a new or empty directory. Pass the stock reference of the same input to compare the outputs file by file:
+
+   ```sh
+   node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json --out <dir> --stock <stock dir>
+   ```
+
+   The default checks are `typecheck,boot,unit`: a type check of the changed web app with the release's own TypeScript, which covers Kiroshi's files and edits, and the stock reference's boot and unit checks. Add `browser` for the upstream browser tests. `--store <path>` reuses a pnpm package store and `--workers <n>` changes the default of four parallel workers.
+
+3. Read `<dir>/report.md`. A passing build ends with `passed: Kiroshi v0.1.16` and exit code 0.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Passed |
+| 1 | The build, an output check or an upstream check failed |
+| 2 | Invalid usage, release input or change set |
+| 3 | A prerequisite was not met; nothing was built |
+| 4 | An integration location is missing, ambiguous or incompatible; nothing was built |
+
+The build fetches the tag into an empty directory, checks the release as the stock reference does, plans every change and stops with exit code 4 if any location fails, naming each failed change, its extension point where it has one, the upstream file and the reason. Otherwise it writes the changes, records the source difference, installs from the frozen lockfile and builds `apps/web` in the stock reference's clean environment. After the build it writes the list of on-demand assets into `index.html`, then checks the output:
+
+- install and build changed no source file;
+- `index.html` references its assets by origin-relative URLs;
+- no output file is a protected upstream brand file, which means a stock file a change replaces for identity or any file in upstream's `assets/` folder, and no script, page or stylesheet draws the T3 wordmark;
+- `NOTICE.txt` carries the unofficial-build statement and the release's own `LICENSE` text, and the title and web app manifest name Kiroshi;
+- with `--stock`, the stock folder still matches the reference the release input records.
+
+It then runs the upstream checks on the changed source and reads upstream CI for the release commit.
+
+The output in `<dir>`:
+
+| Path | Holds |
+| --- | --- |
+| `source/` | The checkout with the changes applied and staged, and its dependencies |
+| `source/apps/web/dist/` | Base Kiroshi, the folder Desktop or the Kiroshi service serves |
+| `kiroshi.patch` | The complete source difference against the release commit, binary files included |
+| `dist.sha256` | The digest of every output file |
+| `report.md`, `report.json` | The report, for people and for tools |
+| `logs/` | The output of each command |
+
+The report lists every change with its result, every changed file with its lines added and removed, the toolchain, the build environment, the output digests, the identity check, the retention list and the inventory of assets fetched at use. With `--stock` it compares the outputs by name and content with the output hashes removed, because a changed chunk renames every chunk that imports it. It separates the files whose only differences are minified names, which shift in every chunk that imports from a changed chunk. `kiroshi.patch` is the record of what changed; the comparison shows where the changes reached the output.
+
+Two builds of the same input and change set produce the same source difference: the same changed tree and the same patch digest. The build never applies changes to a checkout it did not just create. `apply`, below, refuses a checkout with any change, so edits cannot accumulate.
+
+## What the change set changes
+
+Each change names its `purpose` and its `reason`. The kinds:
+
+| Kind | Does | Fails with |
+| --- | --- | --- |
+| `edit` | Replaces an anchor, or inserts text before or after it, in an upstream file | `missing-file`, `missing-anchor`, `ambiguous-anchor` when the anchor does not occur exactly once |
+| `replace` | Replaces a whole upstream file | `missing-file`, `changed-file` when its SHA-256 is no longer the recorded one |
+| `add` | Adds a file from this repository | `target-exists` when upstream uses the path |
+| `copy-tree` | Copies a folder of this repository | `target-exists` |
+| `generate` | Writes a file a named generator produces, such as `NOTICE.txt` | `target-exists` |
+
+A change that mounts an extension point also names `point` and `contractVersion`, and fails with `unknown-extension-point`, `incompatible-contract-version` or `invalid-contract-version` when the frontend extension contract's `checkIntegration` rejects them. Base Kiroshi mounts no extension point yet; the extension points arrive with their own changes.
+
+### Runtime and retention
+
+The stock bootstrap imports Kiroshi's runtime and starts it with the stock startup promise. The runtime creates the extension registry with no plugin definitions, so every extension point is empty, and exposes `window.__KIROSHI__` for checks: the contract version, the number of contributions per extension point and the retention status.
+
+Once the stock app has replaced its boot shell, the runtime retains every on-demand JavaScript chunk and stylesheet the build manifest lists for the window:
+
+- Each chunk gets a `modulepreload` link. The browser fetches and compiles the module into the document's module map without running it, and a later dynamic import of the same URL takes the module from the map without a request. The stock preload helper sees the links and adds none of its own.
+- Each stylesheet the window has not loaded yet is fetched as text and held without being applied. When the stock preload helper later fails to load that stylesheet, Kiroshi applies the held copy in a `<style>` element and stops the failure before the stock chunk guard, which would otherwise reload the window. The import then goes on as it would with the service up.
+
+Chunks that run only in workers, the entries of other documents and files loaded by URL are not retained in the window. The report's inventory lists everything the app still fetches when a feature first needs it, such as workers, WebAssembly, 3D models, fonts and sounds, with the features that use them.
+
+Retention keeps the loaded document working. A new document request, such as Reload, still needs the service; see the [frontend transitions](../docs/technical-designs/frontend-transitions.yml).
+
+### Identity and notices
+
+Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md) asks it to use its own branding, to say prominently that it is unofficial and to keep references to T3 Code factual. The change set:
+
+- names the app Kiroshi in the window title, the splash screen, the sidebar's home link, standalone pages such as pairing, error and not-found pages, and the web app manifest, keeping the release channel the stock name shows;
+- draws Kiroshi's mark wherever the stock app draws the T3 wordmark, shows a neutral glyph in place of the T3 Code app icon, and replaces the favicons and install icons;
+- adds `NOTICE.txt` to the build with the unofficial-build statement, where the build came from, how Kiroshi refers to T3 Code, and T3 Code's MIT License as the release ships it, which the license asks every copy to carry;
+- adds the unofficial-build statement as the first row of Settings → About → Legal.
+
+Text that names T3 Code Desktop, T3 Code servers and T3 Connect stays as it is, because Kiroshi runs in unmodified T3 Code Desktop against T3 Code servers and those sentences describe them. Upstream's own third-party notices stay in `third-party-licenses.json`.
+
+To change the mark, edit `KIROSHI_MARK_POLYGONS` in [`brand.ts`](web/kiroshi/brand.ts), run `node scripts/identity.mjs` and commit the regenerated files in [`identity/`](identity/). `scripts/identity.test.mjs` fails while they differ from the mark.
+
+## Work on the changes
+
+`apply` writes the change set into a clean checkout of the release commit, for running the app or its tests while you work:
+
+```sh
+git clone --branch v0.1.16 --depth 1 https://github.com/pingdotgg/t3code.git <checkout>
+node scripts/kiroshi-build.mjs apply --input release-inputs/v0.1.16.json --checkout <checkout>
+```
+
+It refuses a checkout at another commit or with any change, and writes nothing when a location fails. Start again from a clean checkout after changing the change set. `apply` leaves the retention list empty; `build` fills it in after the build.
+
+To add or change a change:
+
+1. Edit [`change-set.mjs`](change-set.mjs). Give the change an `id`, a `purpose` and a `reason`. Choose the smallest anchor that is distinctive in its file; the check fails when it is missing or occurs more than once, so a move upstream stops the build instead of editing the wrong place. Insert before or after an anchor rather than replacing stock code where you can.
+2. Run `node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.16.json`, then `node --test scripts/`.
+3. Build with `--stock` and read the source difference and the output comparison in the report.
+4. Run the outage check and the live Desktop check below on the build.
+
+## Refresh the release input
+
+When upstream publishes a release:
+
+1. Write its release input as [Release inputs](../release-inputs/README.md) describes, and build and verify its stock reference and downloads with `scripts/stock-reference.mjs`.
+2. Run `kiroshi-build.mjs check` with the new input. For each failed change, read the upstream difference at its file. Move the anchor to the same place in the new code, or, for `changed-file`, review the upstream change, update the replacement and record the new SHA-256. Never weaken an anchor to make it match.
+3. Build with `--stock` and review the report: the source difference, the output comparison and the inventory of assets fetched at use, which lists new workers, WebAssembly or models.
+4. Run the outage check and the live Desktop check, and compare their results with the previous release's.
+
+## Check a build
+
+### The on-demand asset check
+
+[`scripts/outage-check/outage-check.mjs`](../scripts/outage-check/outage-check.mjs) compares a Kiroshi build with the stock reference of the same input in a browser. It needs Docker, a passing Kiroshi build with the boot check, which installs Chromium, the passing stock reference, and the server archive `stock-reference.mjs desktop` verified:
+
+```sh
+node scripts/outage-check/outage-check.mjs --input release-inputs/v0.1.16.json \
+  --kiroshi <kiroshi dir> --stock <stock dir> \
+  --server-archive <downloads>/t3-0.1.16-linux-x64.tar.gz --out <evidence> [--runs 3]
+```
+
+It checks that both builds passed, used the input and still match their listings, and that the archive is the verified one. It then runs the unmodified server of the release in a container with a synthetic Git project and one thread the stock Replay agent plays, and serves each build from an asset server that disables caching and forwards the backend paths to the server, as the stock development proxy does. For each build it pairs a fresh browser profile and measures cold starts: the time to the first render, the time retention takes, the JavaScript heap and the renderer's memory. It then walks every route of the web app and a set of lazy panels opened with the stock keyboard shortcuts, such as the terminal, the diff, file previews of source, a table, a PDF and an image, the command palette and the pickers:
+
+- the stock build once with the asset server up, for reference screenshots, and once with it down;
+- the Kiroshi build with the asset server down after retention has finished, then importing every retained chunk.
+
+Each step records document loads, Vite preload errors, the stock error and unavailable pages, every failed request and a screenshot. The Kiroshi build passes when the window stays loaded through every step with no preload error reaching the chunk guard and no request for on-demand JavaScript or CSS, every retained chunk imports without a request, and the window works again when the asset server returns. Requests for assets fetched at use are listed with their step. `<evidence>/results.json` holds the measurements, every step and screenshot pairs of stock with the service up and Kiroshi during the outage, with their pixel difference.
+
+### The live Desktop check
+
+The [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) runs a Kiroshi build in unmodified Desktop as it runs the stock reference: mount `<kiroshi dir>/source/apps/web/dist` and pass `--build <kiroshi dir>`. For a Kiroshi build it checks the build against its own report instead of the release input's stock reference, and adds a step that checks, in the custom frontend, the window title, the empty registry, completed retention, the sidebar's name and the unofficial-build notice in Settings. It passes with `passed: 14/14 steps`.

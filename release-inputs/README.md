@@ -103,6 +103,8 @@ The command downloads the Desktop installer and the server archive for `--platfo
 
    Finally it restores the bundled frontend from the View menu. It prints `passed: 13/13 steps` and exits 0 when every step passes. `<evidence>/results.json` records the provenance and each step's observations next to its screenshots.
 
+   The same check runs a Kiroshi build: mount its `source/apps/web/dist` and pass its directory as `--build`. [Base Kiroshi](../derivation/README.md#the-live-desktop-check) describes what it adds.
+
 4. Remove the container when you are done:
 
    ```sh
