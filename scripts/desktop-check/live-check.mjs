@@ -307,12 +307,12 @@ function provenance() {
   expect(mountedFiles === listing.size, `The mounted folder holds ${mountedFiles} files, the build ${listing.size}`);
 
   const environment = (port) => JSON.parse(inContainer(`curl -s -m 10 http://127.0.0.1:${port}/.well-known/t3/environment`));
+  const marker = "~/.t3/userdata/desktop-last-started-version";
+  const markerExists = inContainer(`if [ -e ${marker} ]; then printf present; fi`) === "present";
   const versions = {
     desktopApp: null,
     desktopBridge: null,
-    // Stable writes this recovery marker. The nightly removed it, so corroborate the two
-    // required Desktop version sources when the marker exists.
-    desktopStarted: inContainer("if [ -f ~/.t3/userdata/desktop-last-started-version ]; then cat ~/.t3/userdata/desktop-last-started-version; fi") || null,
+    desktopStarted: markerExists ? inContainer(`cat ${marker}`) : null,
     bundledServer: environment(3773).serverVersion,
     pairedServer: environment(3790).serverVersion,
     pairedServerBinary: inContainer("/opt/t3-server/t3 --version"),
@@ -332,7 +332,13 @@ await step("tie the run to its revision, build, downloads, image and runtime", a
   facts.versions.desktopApp = (await page.evaluate(() => navigator.userAgent)).match(/ T3Code[A-Za-z]*\/(\S+) /)?.[1] ?? null;
   facts.versions.desktopBridge = await page.evaluate(async () => (await window.desktopBridge.getUpdateState()).currentVersion);
   for (const [name, version] of Object.entries(facts.versions)) {
-    if (name === "desktopStarted" && version === null) continue;
+    if (name === "desktopStarted") {
+      if (mismatch && version === null) continue;
+      expect(version !== null, "Missing desktop-last-started-version in matching Desktop");
+      expect(version !== "", "Empty desktop-last-started-version");
+      expect(version === desktopInput.version, `desktopStarted reports ${version}, not ${desktopInput.version}`);
+      continue;
+    }
     expect(version === desktopInput.version || version === `t3 v${desktopInput.version}`, `${name} reports ${version}, not ${desktopInput.version}`);
   }
   results.provenance = {
@@ -405,12 +411,17 @@ async function expectMismatch(shot) {
     expect(manifest[entry]?.file, `The build does not list ${entry}`);
     return `/${manifest[entry].file}`;
   });
-  const recovery = page.locator("#kiroshi-desktop-recovery");
-  await recovery.getByRole("heading", { name: "Kiroshi couldn’t start" }).waitFor();
+  const recovery = page.locator("#boot-error[data-kiroshi-desktop-recovery]");
+  await recovery.getByRole("heading", { name: "Kiroshi failed to start" }).waitFor();
   const buildVersion = await recovery.locator("[data-build-version]").innerText();
   const installedVersion = await recovery.locator("[data-desktop-version]").innerText();
   expect(buildVersion === input.version && installedVersion === desktopInput.version, `Recovery shows build ${buildVersion} and Desktop ${installedVersion}`);
   expect(await recovery.getByText("Kiroshi is an unofficial build", { exact: false }).isVisible(), "The unofficial-build notice is missing");
+  const stage = await page.evaluate(() => window.desktopBridge.getAppBranding()?.stageLabel ?? null);
+  const title = await page.title();
+  const windowTitle = xdo("xdotool getwindowname $W");
+  const expectedTitle = stage && stage.trim().toLowerCase() !== "latest" ? `Kiroshi (${stage})` : "Kiroshi";
+  expect(title === expectedTitle && windowTitle === expectedTitle, `Recovery title is "${title}" and window title is "${windowTitle}", expected "${expectedTitle}"`);
   const execution = await page.evaluate((modules) => ({
     timeOrigin: performance.timeOrigin,
     stockModulesLoaded: performance.getEntriesByType("resource").map(({ name }) => new URL(name).pathname).filter((path) => modules.includes(path)),
@@ -418,7 +429,7 @@ async function expectMismatch(shot) {
     stockAppRendered: Boolean(document.querySelector('[aria-label="Projects"], a[aria-label="Kiroshi home"]')),
   }), modules);
   expect(execution.stockModulesLoaded.length === 0 && !execution.extensionRuntimePresent && !execution.stockAppRendered, "Stock or the extension runtime started in mismatched Desktop");
-  return { buildVersion, installedVersion, ...execution, reference: await expectReference(), screenshot: screenshot(shot) };
+  return { buildVersion, installedVersion, title, windowTitle, ...execution, reference: await expectReference(), screenshot: screenshot(shot) };
 }
 
 function finish() {

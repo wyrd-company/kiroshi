@@ -1,64 +1,47 @@
-#kiroshi-desktop-recovery {
+/* The shell and panel use the stock boot error layout, fonts and theme tokens. */
+#boot-error[data-kiroshi-desktop-recovery] h1:focus {
+  outline: none;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px 16px;
+  inline-size: 100%;
   box-sizing: border-box;
-  max-inline-size: 36rem;
-  margin: clamp(1rem, 9vh, 6rem) auto;
-  padding: 1.5rem;
-  font: 1rem/1.5 system-ui, sans-serif;
+  margin: 16px 0 0;
+  padding-block: 8px;
+  border-block: 1px solid var(--boot-error-line);
+}
+
+#boot-error[data-kiroshi-desktop-recovery] dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-#kiroshi-desktop-recovery h1 {
-  margin: 1rem 0 0.5rem;
-  font-size: 1.75rem;
-  line-height: 1.2;
+#boot-error[data-kiroshi-desktop-recovery] button {
+  height: auto;
+  min-height: 32px;
+  padding-block: 4px;
+  border-color: var(--boot-error-fg);
+  background: var(--boot-error-fg);
+  color: var(--boot-error-bg);
 }
 
-#kiroshi-desktop-recovery dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 1rem;
-  margin-block: 1.5rem;
-  padding-block: 1rem;
-  border-block: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+#boot-error[data-kiroshi-desktop-recovery] button:not([aria-disabled="true"]):hover {
+  opacity: 0.9;
 }
 
-#kiroshi-desktop-recovery dd {
-  margin: 0.25rem 0 0;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-#kiroshi-desktop-recovery button {
-  min-block-size: 2.75rem;
-  border: 1px solid ButtonBorder;
-  border-radius: 0.375rem;
-  padding: 0.5rem 1rem;
-  background: ButtonFace;
-  color: ButtonText;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-#kiroshi-desktop-recovery button:enabled:hover {
-  background: color-mix(in srgb, ButtonFace 88%, ButtonText);
-}
-
-#kiroshi-desktop-recovery button:disabled {
-  color: GrayText;
-  cursor: wait;
-}
-
-#kiroshi-desktop-recovery :focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 4px;
-}
-
-#kiroshi-desktop-recovery [data-restore-status]:empty {
+#boot-error[data-kiroshi-desktop-recovery] #boot-error-actions[hidden] {
   display: none;
 }
 
-#kiroshi-desktop-recovery [data-notice] {
-  margin-block-start: 1.5rem;
-  font-size: 0.875rem;
+#boot-error[data-kiroshi-desktop-recovery] [data-restore-status]:empty {
+  margin: 0;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] [data-notice] {
+  margin-block-start: 16px;
 }

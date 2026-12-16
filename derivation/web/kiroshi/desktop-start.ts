@@ -25,42 +25,49 @@ async function desktopVersion(bridge: Window["desktopBridge"]): Promise<string |
 
 function showRecovery(version: string | null, bridge: Window["desktopBridge"]): void {
   const page = document.createElement("main");
-  page.id = "kiroshi-desktop-recovery";
+  page.id = "boot-error";
+  page.dataset.kiroshiDesktopRecovery = "";
+  page.setAttribute("aria-labelledby", "kiroshi-recovery-heading");
   page.innerHTML = `
-    <img src="/apple-touch-icon.png" alt="" width="40" height="40">
-    <h1 tabindex="-1">Kiroshi couldn’t start</h1>
+    <h1 id="kiroshi-recovery-heading" tabindex="-1">Kiroshi failed to start</h1>
     <p data-reason></p>
     <dl>
-      <div><dt>Kiroshi build</dt><dd data-build-version></dd></div>
-      <div><dt>T3 Code Desktop</dt><dd data-desktop-version></dd></div>
+      <div><dt>Built for T3 Code Desktop</dt><dd data-build-version></dd></div>
+      <div><dt>Installed T3 Code Desktop</dt><dd data-desktop-version></dd></div>
     </dl>
-    <button type="button" hidden>Restore Bundled Frontend</button>
+    <div id="boot-error-actions" hidden>
+      <button type="button">Restore Bundled Frontend</button>
+    </div>
     <p data-restore-status role="status"></p>
-    <p data-native-recovery hidden>Choose <strong>View → Restore Bundled Frontend</strong> in the Desktop menu.</p>
+    <p data-native-recovery hidden><span data-menu-shortcut hidden>Press <kbd>Alt</kbd> to show the menu bar. </span>Choose <strong>View → Restore Bundled Frontend</strong> in the Desktop menu.</p>
     <p data-notice></p>
   `;
   page.querySelector<HTMLElement>("[data-reason]")!.textContent = version === null
     ? "Kiroshi couldn’t read the installed Desktop version. Restore the bundled frontend to continue using T3 Code."
-    : "This Kiroshi build requires a different Desktop release. Restore the bundled frontend to continue using T3 Code.";
+    : "This Kiroshi build needs the Desktop release shown below. Restore the bundled frontend to continue using T3 Code.";
   page.querySelector<HTMLElement>("[data-build-version]")!.textContent = RELEASE_VERSION;
   page.querySelector<HTMLElement>("[data-desktop-version]")!.textContent = version ?? "Unknown";
   page.querySelector<HTMLElement>("[data-notice]")!.textContent = KIROSHI_UNOFFICIAL_NOTICE;
+
+  // Without a preload bridge the browser's platform still identifies the native menu behavior.
+  page.querySelector<HTMLElement>("[data-menu-shortcut]")!.hidden = !/^(linux|win|x11)/iu.test(navigator.platform);
 
   const restore = page.querySelector<HTMLButtonElement>("button")!;
   const nativeRecovery = page.querySelector<HTMLElement>("[data-native-recovery]")!;
   const status = page.querySelector<HTMLElement>("[data-restore-status]")!;
   const restoreBundledFrontend = bridge?.restoreBundledFrontend;
   if (typeof restoreBundledFrontend === "function") {
-    restore.hidden = false;
+    page.querySelector<HTMLElement>("#boot-error-actions")!.hidden = false;
     restore.addEventListener("click", async () => {
-      restore.disabled = true;
+      if (restore.getAttribute("aria-disabled") === "true") return;
+      restore.setAttribute("aria-disabled", "true");
       status.textContent = "Restoring the bundled frontend…";
       try {
         await restoreBundledFrontend();
       } catch {
         status.textContent = "Desktop couldn’t restore the bundled frontend from this page.";
         nativeRecovery.hidden = false;
-        restore.disabled = false;
+        restore.removeAttribute("aria-disabled");
         restore.focus();
       }
     });
@@ -68,8 +75,7 @@ function showRecovery(version: string | null, bridge: Window["desktopBridge"]): 
     nativeRecovery.hidden = false;
   }
 
-  document.title = "Kiroshi couldn’t start";
-  document.getElementById("root")!.replaceChildren(page);
+  document.getElementById("boot-shell")!.replaceChildren(page);
   page.querySelector("h1")!.focus();
 }
 
