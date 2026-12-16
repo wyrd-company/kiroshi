@@ -385,6 +385,45 @@ export async function checkServerPanelReturn(context, local, other) {
   return { ...observed, disposedOnB };
 }
 
+async function checkFailureFocus(region, outside, screenshot, label) {
+  const trigger = region.getByRole("button", { name: "Trigger async failure" });
+  const notice = region.getByRole("status").filter({ hasText: "Synthetic asynchronous failure." });
+  const retry = notice.getByRole("button", { name: "Retry", exact: true });
+  const isFocused = (locator) => locator.evaluate((node) => node === document.activeElement);
+
+  await trigger.focus();
+  await trigger.press("Enter");
+  await notice.waitFor();
+  const failureFocusedNotice = await isFocused(notice);
+  const shot = screenshot(`thread-${label}-failure`);
+
+  await retry.focus();
+  await retry.press("Enter");
+  await trigger.waitFor();
+  const retryFocusedHost = await trigger.evaluate(
+    (button) =>
+      document.activeElement ===
+      button.closest("[data-kiroshi-contribution]").parentElement,
+  );
+
+  // Key activation starts a timer. Move to the other control in the same JS task
+  // as the click so the timer cannot beat the focus change.
+  const outsideControl = await outside.elementHandle();
+  await trigger.focus();
+  await trigger.evaluate((button, control) => {
+    button.click();
+    control.focus();
+  }, outsideControl);
+  await notice.waitFor();
+  const failurePreservedFocus = await isFocused(outside);
+
+  // Invoke Retry without moving focus to it, as an accessibility tool can.
+  await retry.evaluate((button) => button.click());
+  await trigger.waitFor();
+  const retryPreservedFocus = await isFocused(outside);
+  return { failureFocusedNotice, retryFocusedHost, failurePreservedFocus, retryPreservedFocus, screenshot: shot };
+}
+
 export async function checkSyntheticPanels(context) {
   const { page, xdo, inContainer, expect, waitFor, screenshot, reload } =
     context;
@@ -585,7 +624,20 @@ export async function checkSyntheticPanels(context) {
 
   await toggleFixture(page, true);
   await note.waitFor();
+  const tabFailure = await checkFailureFocus(
+    ui.views, ui.tab(pluginTab), screenshot, "tab",
+  );
   await showDetails();
+  const widgetFailure = await checkFailureFocus(
+    stockCard, stockCard.getByRole("button", { name: "Commit", exact: true }), screenshot, "widget",
+  );
+  for (const [label, observed] of [["tab", tabFailure], ["widget", widgetFailure]]) {
+    expect(
+      observed.failureFocusedNotice && observed.retryFocusedHost &&
+        observed.failurePreservedFocus && observed.retryPreservedFocus,
+      `Unexpected focus on asynchronous ${label} failure or Retry: ${JSON.stringify({ tabFailure, widgetFailure })}`,
+    );
+  }
   const beforeUnloadDetails = await count(page, "detailsDisposed");
   const beforeUnloadPanels = await count(page, "panelsDisposed");
   await toggleFixture(page, false);
@@ -661,6 +713,7 @@ export async function checkSyntheticPanels(context) {
       afterUnload: afterUnloadPanels,
     },
     typing,
+    failures: { tab: tabFailure, widget: widgetFailure },
     focusedNotice,
     screenshots: [localShot, pluginShot, pairedShot, unavailableShot],
   };

@@ -30,6 +30,16 @@ function showScope(element: HTMLElement, scope: ThreadDetailsWidgetScope) {
   element.textContent = `Thread ${scope.thread.threadId} on ${scope.thread.environmentId}`;
 }
 
+function failureButton(element: HTMLElement, reportError: (message: string) => void) {
+  const button = element.ownerDocument.createElement("button");
+  button.type = "button";
+  button.textContent = "Trigger async failure";
+  button.className = "ml-2 underline";
+  button.onclick = () =>
+    setTimeout(() => reportError("Synthetic asynchronous failure."), 0);
+  return button;
+}
+
 export default {
   pluginId: "kiroshi.thread-panels",
   contractVersion: "1.0",
@@ -39,14 +49,14 @@ export default {
       id: "thread-scope",
       title: "Synthetic thread details",
       order: 0,
-      mount({ element, scope, signal }) {
+      mount({ element, scope, signal, host }) {
         const block = element.ownerDocument.createElement("section");
         const title = element.ownerDocument.createElement("strong");
         const value = element.ownerDocument.createElement("p");
         title.textContent = "Synthetic thread details";
         value.dataset.kiroshiTestDetailsScope = "";
         value.dataset.instance = String(mark(element, "detailsMounted"));
-        block.append(title, value);
+        block.append(title, value, failureButton(element, host.reportError));
         element.append(block);
         showScope(value, scope);
         return {
@@ -77,7 +87,7 @@ export default {
         close.textContent = "Close synthetic panel";
         close.className = "ml-2 underline";
         close.onclick = host.close;
-        element.append(value, input, close);
+        element.append(value, input, close, failureButton(element, host.reportError));
 
         function render(next: RightPanelTabScope) {
           showScope(value, next);

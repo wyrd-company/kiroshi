@@ -44,3 +44,18 @@ test("a return to the stock menu trigger preserves explicit activation", () => {
   panel.activeElement = launcher;
   assert.equal(request.take(), true);
 });
+
+test("body focus can complete activation after its origin disconnects", () => {
+  const { panel, origin } = workspace();
+  const request = requestPanelFocus(panel, "thread-a", "tab");
+  origin.isConnected = false;
+  panel.activeElement = panel.body;
+  assert.equal(request.take(), true);
+});
+
+test("body focus does not complete activation while its origin remains connected", () => {
+  const { panel } = workspace();
+  const request = requestPanelFocus(panel, "thread-a", "tab");
+  panel.activeElement = panel.body;
+  assert.equal(request.take(), false);
+});
