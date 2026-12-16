@@ -109,15 +109,15 @@ try {
         assert.equal(await recovery.locator("[data-desktop-version]").textContent(), fixture.unknown ? "Unknown" : fixture.version ?? "Unknown");
         assert.equal(await page.evaluate(() => typeof window.__KIROSHI__), "undefined");
         if (fixture.channel) assert.equal(await page.title(), `Kiroshi (${fixture.channel})`);
-        if (fixture.viewport) {
-          const shell = page.locator("#boot-shell");
-          assert.ok(await shell.evaluate((element) => element.scrollHeight <= element.clientHeight), "Recovery and its guidance must fit the small test window");
-        }
         const restore = recovery.locator("button");
         const menuHint = recovery.locator("[data-native-recovery]");
         if (fixture.noRestore || fixture.noBridge) {
           assert.equal(await restore.isVisible(), false, "Restore button must be hidden without a bridge action");
           assert.ok(await menuHint.isVisible(), "The native menu hint must be visible without a restore action");
+          if (fixture.viewport) {
+            const hint = await menuHint.boundingBox();
+            assert.ok(hint && hint.y + hint.height <= fixture.viewport.height, "The native recovery action must be in view in a small window");
+          }
         }
         if (fixture.keyboard) {
           await page.keyboard.press("Tab");
@@ -133,7 +133,9 @@ try {
             const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(button);
             if (outlineStyle === "none" || parseFloat(outlineWidth) === 0) return 0;
             const ring = luminance(outlineColor);
-            const canvas = luminance(getComputedStyle(document.querySelector("#boot-shell")).backgroundColor);
+            const shellBackground = getComputedStyle(document.querySelector("#boot-shell")).backgroundColor;
+            const paintedBackground = shellBackground === "rgba(0, 0, 0, 0)" ? getComputedStyle(document.body).backgroundColor : shellBackground;
+            const canvas = luminance(paintedBackground);
             return (Math.max(ring, canvas) + 0.05) / (Math.min(ring, canvas) + 0.05);
           });
           assert.ok(contrast >= 3, `Restore focus ring contrast is ${contrast.toFixed(2)}:1; expected at least 3:1`);

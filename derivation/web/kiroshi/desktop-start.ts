@@ -43,8 +43,8 @@ function showRecovery(version: string | null, bridge: Window["desktopBridge"]): 
     <p data-notice></p>
   `;
   page.querySelector<HTMLElement>("[data-reason]")!.textContent = version === null
-    ? "Kiroshi couldn’t read the installed Desktop version. Restore the bundled frontend to continue using T3 Code."
-    : "This Kiroshi build needs the Desktop release shown below. Restore the bundled frontend to continue using T3 Code.";
+    ? "Kiroshi couldn’t read the installed Desktop version. Restore the bundled frontend to continue."
+    : "This Kiroshi build needs the Desktop release shown below. Restore the bundled frontend to continue.";
   page.querySelector<HTMLElement>("[data-build-version]")!.textContent = RELEASE_VERSION;
   page.querySelector<HTMLElement>("[data-desktop-version]")!.textContent = version ?? "Unknown";
   page.querySelector<HTMLElement>("[data-notice]")!.textContent = KIROSHI_UNOFFICIAL_NOTICE;

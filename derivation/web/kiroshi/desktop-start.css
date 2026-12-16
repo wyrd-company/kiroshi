@@ -51,3 +51,19 @@
     padding-block-start: 24px;
   }
 }
+
+@media (max-width: 440px) {
+  #boot-error[data-kiroshi-desktop-recovery] dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #boot-error[data-kiroshi-desktop-recovery] dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+
+  #boot-error[data-kiroshi-desktop-recovery] dd {
+    min-inline-size: 0;
+  }
+}
