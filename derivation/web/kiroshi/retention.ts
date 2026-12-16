@@ -111,8 +111,13 @@ function idle(): Promise<void> {
   });
 }
 
-function linkHrefs(selector: string): Set<string> {
-  return new Set(Array.from(document.querySelectorAll<HTMLLinkElement>(selector), (link) => link.href));
+/** Stylesheets the document has applied: a link whose sheet loaded. A failed or pending link has none. */
+function appliedStylesheets(): Set<string> {
+  return new Set(
+    Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
+      .filter((link) => link.sheet !== null)
+      .map((link) => link.href),
+  );
 }
 
 function preloadModule(href: string): Promise<boolean> {
@@ -190,10 +195,11 @@ export async function startRetention(data: BuildData | null): Promise<RetentionS
   });
   watchHeldStylesheets();
 
-  const loadedStylesheets = linkHrefs('link[rel="stylesheet"]');
+  // A stylesheet counts as retained only when the document has applied it or a copy is held.
+  const applied = appliedStylesheets();
   await runLimited(data.retain.css, async (path) => {
     const url = absolute(path);
-    if (loadedStylesheets.has(url)) {
+    if (applied.has(url)) {
       update({ css: { ...status.css, retained: status.css.retained + 1 } });
       return;
     }
@@ -207,9 +213,10 @@ export async function startRetention(data: BuildData | null): Promise<RetentionS
     }
   });
 
-  const present = new Set([...linkHrefs('link[rel="modulepreload"]'), ...Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"), (script) => script.src)]);
-  const pending = data.retain.js.filter((path) => !present.has(absolute(path)));
-  update({ js: { ...status.js, retained: data.retain.js.length - pending.length } });
+  // Every chunk gets its own preload, whatever links the document already has: a link that failed
+  // or is still pending holds nothing. A module already in the map loads again without a request,
+  // and a chunk counts as retained only when its own preload loads.
+  const pending = data.retain.js;
   for (let start = 0; start < pending.length; start += CONCURRENCY * 4) {
     await idle();
     await runLimited(pending.slice(start, start + CONCURRENCY * 4), async (path) => {
