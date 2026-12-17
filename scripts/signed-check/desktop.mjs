@@ -176,7 +176,8 @@ export class Desktop {
 
   /** Opens View in the application menu and activates a row. */
   async viewMenu(row, shot) {
-    this.environment.xdo("xdotool key alt");
+    // A held Alt shows the menu bar; a bare tap can be missed after Desktop restarts.
+    this.environment.xdo("xdotool keydown Alt_L; sleep 0.3; xdotool keyup Alt_L");
     await sleep(700);
     this.environment.desktopShell("xdotool mousemove 36 127 click 1");
     await sleep(700);
@@ -189,7 +190,8 @@ export class Desktop {
 
   /** Opens View, takes a screenshot of the menu and closes it without choosing anything. */
   async peekViewMenu(shot) {
-    this.environment.xdo("xdotool key alt");
+    // A held Alt shows the menu bar; a bare tap can be missed after Desktop restarts.
+    this.environment.xdo("xdotool keydown Alt_L; sleep 0.3; xdotool keyup Alt_L");
     await sleep(700);
     this.environment.desktopShell("xdotool mousemove 36 127 click 1");
     await sleep(700);
