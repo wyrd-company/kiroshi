@@ -177,6 +177,16 @@ export function itemsFor(part, results, { wayland = null } = {}) {
     case "repeated-loads":
       for (const cycle of part.cycles ?? []) handover(`cycle ${cycle.cycle} ${cycle.kind}`, cycle.summary ?? null);
       break;
+    // The cross-release parts of cross-release.mjs. version-mismatch ends on the bundled frontend,
+    // which is stock, so it raises nothing. A handover that some Desktop followed is settled as
+    // any handover; its gates already require each Desktop without a watcher to be untouched.
+    case "cross-version-promotion":
+      for (const trial of part.trials ?? []) handover(`cross-version promotion, ${trial.label ?? `${trial.probe} in interval ${trial.interval}`}`, trial.promotion);
+      break;
+    case "cross-version-rollback":
+      for (const trial of part.trials ?? []) handover(`cross-version rollback after ${trial.label ?? `${trial.probe} in interval ${trial.interval}`}`, trial.rollback);
+      if (part.handover) handover(`end-state ${part.handover.label ?? "restart"}`, part.handover);
+      break;
     case "at-use": {
       for (const group of part.coverage ?? []) {
         if (group.status === "failed") raise(`at-use-coverage:${group.group}`, "violation", `${group.group}: ${(group.problems ?? []).join("; ")}`);

@@ -11,6 +11,24 @@ const ms = (value) => (typeof value === "number" ? `${Math.round(value)} ms` : "
 // Renderer PSS is in MiB. Runs before 6a141d2 named the field rendererPssMb.
 const pss = (values) => values?.rendererPssMiB ?? values?.rendererPssMb ?? null;
 const ORDER = ["failed", "blocked", "pending-decision", "deferred", "passed"];
+// A promotion trial is named by its probe and interval, or by its own label when it has no probe.
+const trialName = (trial) => (trial.probe ? `${trial.probe} ${trial.interval}` : (trial.label ?? "without a probe"));
+
+/** The inputs of a cross-release run: each release's input, build, downloads, image and upstream CI. */
+function releaseLines(provenance) {
+  const lines = [`- Kiroshi revision: \`${provenance.kiroshiRevision}\``];
+  for (const [role, release] of Object.entries(provenance.releases)) {
+    const input = release.releaseInput;
+    lines.push(`- ${role} build, for the ${release.desktop} Desktop: ${input.tag} at \`${input.commit}\` (release input sha256 \`${input.sha256}\`); ${release.build.kind} at \`${release.build.revision}\`${release.build.sameRevision ? "" : " (same build inputs as the checked revision)"}, ${release.build.files} files, listing \`${release.build.listingSha256}\``);
+    for (const asset of release.downloads) lines.push(`  - ${asset.kind}: ${asset.name}, ${asset.size} bytes, sha256 \`${asset.sha256}\`, verified at \`${release.downloadsVerifiedAt}\``);
+    lines.push(`  - Desktop image: ${release.image.name} \`${release.image.id}\``);
+    lines.push(`  - Upstream CI for the release commit: ${release.upstreamCi.status}${release.upstreamCi.accepted.length ? `; accepted: ${release.upstreamCi.accepted.map((entry) => `${entry.name} (${entry.conclusion}, ${entry.url}): ${entry.reason}`).join("; ")}` : ""}`);
+  }
+  if (provenance.staging) lines.push(`- Staging service: ${provenance.staging.origin}, fingerprint \`${provenance.staging.fingerprint}\`, ${provenance.staging.state}; published ports ${JSON.stringify(provenance.staging.publishedPorts)}; networks ${provenance.staging.networks.join(", ")}`);
+  for (const [side, desktop] of Object.entries(provenance.desktops ?? {})) lines.push(`- ${side} Desktop: ${desktop.update?.currentVersion} as its bridge reports it, started with \`${desktop.autoUpdate}\` and \`${desktop.command}\`, in a new profile in ${desktop.container}`);
+  lines.push(`- Service image ${provenance.serviceImage}; Node.js ${provenance.node.runtime}; Docker ${provenance.docker}`);
+  return lines;
+}
 
 export function summarize(results) {
   const parts = results.parts ?? [];
@@ -18,9 +36,10 @@ export function summarize(results) {
   const passed = counts.passed;
   const result = parts.length === 0 || results.partsFilter || counts.skipped || counts.failed ? "failed" : counts.blocked ? "blocked" : counts["pending-decision"] ? "pending-decision" : counts.deferred ? "deferred" : "passed";
   const lines = [];
-  lines.push(`# Signed Desktop check: ${result}`, "");
+  lines.push(`# ${results.title ?? "Signed Desktop check"}: ${result}`, "");
   const provenance = results.provenance;
-  if (provenance) {
+  if (provenance?.releases) lines.push(...releaseLines(provenance), "");
+  else if (provenance) {
     lines.push(`- Kiroshi revision: \`${provenance.kiroshiRevision}\``);
     lines.push(`- Release input: ${provenance.releaseInput.tag} at \`${provenance.releaseInput.commit}\` (sha256 \`${provenance.releaseInput.sha256}\`)`);
     for (const [name, build] of Object.entries(provenance.builds)) lines.push(`- ${name} build: ${build.kind} at \`${build.revision}\`${build.sameRevision ? "" : " (same build inputs as the checked revision)"}, ${build.files} files, listing \`${build.listingSha256}\``);
@@ -57,11 +76,20 @@ export function summarize(results) {
     for (const load of loads) lines.push(`| ${load.index} | ${cell(load.part)} | ${cell(load.trigger)} | ${load.kind} | ${load.usable ? "yes" : "no"} | ${ms(load.domReadyMs)} | ${ms(load.visibleMs)} |`);
     lines.push("");
   }
-  const handovers = parts.flatMap((part) => (part.handover ? [{ part: part.part, ...part.handover }] : []).concat((part.trials ?? []).flatMap((trial) => (trial.promotion ? [{ part: `${part.part} ${trial.probe} ${trial.interval}`, ...trial.promotion }, { part: `rollback after ${trial.probe} ${trial.interval}`, ...trial.rollback }] : []))));
+  const handovers = parts.flatMap((part) => (part.handover ? [{ part: part.part, ...part.handover }] : []).concat((part.trials ?? []).flatMap((trial) => (trial.promotion ? [{ part: `${part.part} ${trialName(trial)}`, ...trial.promotion }, { part: `rollback after ${trialName(trial)}`, ...trial.rollback }] : []))));
   if (handovers.length) {
     lines.push("## Signed handovers", "", "| Handover | No listener | Second interval | Watch accepted after release | DOM check passed after release | Documents | In order | Probe | Work kept |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${handover.chronology ? (handover.chronology.inOrder ? "yes" : "no") : "not recorded"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.probe === "reload" ? (handover.probe.intermediate?.unavailable ? "unavailable page, then the replacement" : `intermediate ${JSON.stringify(handover.probe.intermediate)}`) : handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? `same document; ${handover.probe.view?.ok ? "view checked" : `view failed: ${handover.probe.view?.observed}`}` : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
     lines.push("");
+  }
+  const sequences = parts.flatMap((part) => [...(part.sequence?.length ? [{ name: part.part, sequence: part.sequence }] : []), ...(part.trials ?? []).filter((trial) => trial.sequence?.length).map((trial) => ({ name: `${part.part}, ${trial.label ?? trialName(trial)}`, sequence: trial.sequence }))]);
+  if (sequences.length) {
+    lines.push("## Observed sequences", "", "What each Desktop and the service did, in order, as the run recorded it.", "");
+    for (const { name, sequence } of sequences) {
+      lines.push(`### ${name}`, "", "| Time | Who | Observed |", "| --- | --- | --- |");
+      for (const item of sequence) lines.push(`| ${cell(item.at?.slice(11, 23))} | ${cell(item.desktop)} | ${cell(item.observed)} |`);
+      lines.push("");
+    }
   }
   const atUse = parts.find((part) => part.part === "at-use");
   if (atUse?.coverage) {
