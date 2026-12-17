@@ -59,6 +59,8 @@ export function summarize(results) {
     for (const group of atUse.coverage) {
       for (const step of group.steps.length ? group.steps : [{ step: "none", during: {}, afterReturn: {} }]) lines.push(`| ${cell(group.group)} | ${group.status}${group.problems.length ? `: ${cell(group.problems.join("; "))}` : ""} | ${cell(step.step)} | ${cell(step.blocked ? `blocked: ${step.blocked}` : `${step.during.worked ? "worked" : "failed"}: ${step.during.observed}`)} | ${cell(step.during.requested?.map((path) => path.split("/").pop()).join(", ") || "none")} | ${cell(step.blocked ? "—" : `${step.afterReturn.worked ? "worked" : "failed"}: ${step.afterReturn.observed}; loaded ${step.afterReturn.requested?.map((path) => path.split("/").pop()).join(", ") || "none"}`)} |`);
     }
+    const notes = atUse.coverage.flatMap((group) => (group.notes ?? []).map((note) => `${group.group}: ${note}`));
+    if (notes.length) lines.push("", ...notes.map((note) => `- ${cell(note)}`));
     lines.push("");
     if (atUse.exceptions?.length) {
       lines.push("Exceptions for the operator: features that failed while the service was stopped.", "", "| Feature | During the outage | Works after the service returned | How |", "| --- | --- | --- | --- |");

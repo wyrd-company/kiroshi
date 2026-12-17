@@ -1018,7 +1018,11 @@ async function main() {
       await step.recover?.(ctx)?.catch?.(() => {});
       await step.action(ctx);
     } })), { tag: "at-use-return" });
-    entry.afterReturnLoad = requestsSince(desktop, since, walkStarted);
+    // The service's own log of what it answered, for fetches the window's DevTools do not show.
+    const served = loop.control(loopProcess, "GET", "/requests").filter((request) => request.signed).map((request) => ({ ms: Date.parse(request.at), path: request.url.replace(/[?#].*$/u, ""), status: request.status, failure: null, answered: request.status < 400 }));
+    const servedBetween = (from, to) => served.filter((request) => request.ms >= from && request.ms <= to).map(({ ms: _ms, ...request }) => request);
+    for (const record of entry.afterReturn) record.serviceRequests = servedBetween(record.startedMs, record.endedMs);
+    entry.afterReturnLoad = [...requestsSince(desktop, since, walkStarted), ...servedBetween(since, walkStarted)];
     entry.coverage = atUseCoverage({ inventory: atUseInventory(), steps, outage: entry.firstUse, afterReturn: entry.afterReturn, afterReturnLoad: entry.afterReturnLoad });
     for (const group of entry.coverage) {
       if (group.status === "failed") fail(entry, `${group.group}: ${group.problems.join("; ")}`);

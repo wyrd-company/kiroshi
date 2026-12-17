@@ -56,9 +56,23 @@ test("at-use coverage counts a group only when its own step requested its files,
   assert.deepEqual(coverage["PDF preview"].steps[0].during.requested, ["/assets/pdf.worker.min-AAAAAAAA.mjs"]);
   assert.equal(coverage["diff rendering"].status, "failed");
   assert.match(coverage["diff rendering"].problems.join("\n"), /first requested by "markdown"/u);
-  assert.match(coverage["diff rendering"].problems.join("\n"), /diff requested none of the group's files during the outage/u);
+  assert.match(coverage["diff rendering"].notes.join("\n"), /diff: no request for the group's files was visible during the outage/u);
   assert.equal(coverage["device previews"].status, "blocked");
   assert.equal(coverage["voice input"].status, "failed", "a group no step covers fails");
+});
+
+test("at-use coverage takes a fetch only the service saw when the same step made it after the return", () => {
+  const inventory = { "voice input": ["assets/pcmWorklet-CCCCCCCC.js"], "image attachments": ["assets/heic-to-DDDDDDDD.js"] };
+  const steps = [{ id: "voice", covers: [{ group: "voice input", files: "pcmWorklet" }] }, { id: "heic", covers: [{ group: "image attachments", files: "heic-to" }] }];
+  const outage = [{ id: "voice", ok: false, observed: "not listening", requests: [] }, { id: "heic", ok: false, observed: "could not be read", requests: [] }];
+  const afterReturn = [
+    { id: "voice", ok: true, observed: "transcribed", requests: [], serviceRequests: [{ path: "/assets/pcmWorklet-CCCCCCCC.js", status: 200, failure: null, answered: true }] },
+    { id: "heic", ok: true, observed: "shown", requests: [] },
+  ];
+  const coverage = Object.fromEntries(atUseCoverage({ inventory, steps, outage, afterReturn, afterReturnLoad: [{ path: "/assets/heic-to-DDDDDDDD.js", status: 200, failure: null, answered: true }] }).map((group) => [group.group, group]));
+  assert.equal(coverage["voice input"].status, "exercised");
+  assert.match(coverage["voice input"].notes[0], /no request for the group's files was visible during the outage, where the step failed/u);
+  assert.equal(coverage["image attachments"].status, "failed", "a file the document loaded on its own does not show the step needs it");
 });
 
 test("the report presents failures, exceptions, handovers and measurements", () => {

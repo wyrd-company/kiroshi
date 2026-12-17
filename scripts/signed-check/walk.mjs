@@ -589,16 +589,32 @@ export function atUseSteps({ marker, fixtures }) {
       after: ({ page }) => closeDialogs(page),
     },
     {
-      id: "fonts for other scripts: Markdown with Cyrillic, Greek and Vietnamese",
+      // The composer draws in Inter, whose stylesheet loads each script's font when text first
+      // needs it.
+      id: "fonts for other scripts: type Cyrillic, Greek and Vietnamese in the composer",
       covers: [cover("stylesheet fonts for other scripts", /inter-(?:cyrillic|greek|vietnamese)/u)],
-      ...fileStep("scripts.md", "scripts.md", async (page, text) => {
-        if (!text.includes("Кириллица")) return false;
-        const faces = await page.evaluate(() => [...document.fonts].filter((face) => /Inter/u.test(face.family) && /U\+0400|U\+0370|U\+1EA0|U\+0460|U\+1F00/iu.test(face.unicodeRange)).map((face) => face.status));
-        return faces.includes("loaded") && !faces.includes("error");
-      }),
-      recover: retryPreview("scripts.md"),
+      action: async ({ page }) => {
+        await closeDialogs(page);
+        await go(page, "#/");
+        await sleep(1500);
+        await page.locator("[contenteditable=true]").first().click();
+        await page.keyboard.type("Кириллица синтетическая. Ελληνικά συνθετικά. Tiếng Việt tổng hợp.", { delay: 10 });
+      },
+      check: ({ page }) => poll(async () => {
+        const state = await page.evaluate(() => ({
+          composer: document.querySelector("[contenteditable=true]")?.innerText ?? "",
+          faces: [...document.fonts].filter((face) => /Inter/u.test(face.family) && /U\+0400|U\+0370|U\+1EA0|U\+0460|U\+1F00/iu.test(face.unicodeRange)).map((face) => face.status),
+        }));
+        const shown = state.composer.includes("Кириллица");
+        return result(shown && state.faces.includes("loaded") && !state.faces.includes("error"), `${shown ? "the composer shows the text" : "the text is missing"}; Inter faces for other scripts: ${state.faces.join(", ") || "none"}`);
+      }, 16),
+      after: async ({ page }) => {
+        await page.locator("[contenteditable=true]").first().click().catch(() => {});
+        await page.keyboard.press("Control+a");
+        await page.keyboard.press("Backspace");
+      },
     },
-    // After the Markdown preview: the license list may show text in other scripts.
+    // After the fonts step: the license list may show text in other scripts.
     {
       id: "licenses: Settings → Open source licenses",
       covers: [cover("open-source notices", /third-party-licenses\.json$/u)],
@@ -804,7 +820,7 @@ export function atUseCoverage({ inventory, steps, outage, afterReturn, afterRetu
   return Object.entries(inventory).map(([group, files]) => {
     const paths = new Set(files.map((file) => `/${file}`));
     const covering = steps.flatMap((step) => (step.covers ?? []).filter((item) => item.group === group).map((item) => ({ step, pattern: new RegExp(item.files, "u") })));
-    const record = { group, files: files.length, steps: [], status: "exercised", problems: [] };
+    const record = { group, files: files.length, steps: [], status: "exercised", problems: [], notes: [] };
     if (covering.length === 0) {
       record.status = "failed";
       record.problems.push("no step covers this group");
@@ -815,16 +831,25 @@ export function atUseCoverage({ inventory, steps, outage, afterReturn, afterRetu
       const pick = (requests) => requests.filter((request) => paths.has(request.path) && pattern.test(request.path));
       const outageRequests = pick(during?.requests ?? []);
       // After the service returned, a file counts once the new document loaded it, while loading
-      // or in any step up to this one: an earlier step may have needed it first.
+      // or in any step up to this one: an earlier step may have needed it first. The service's own
+      // log counts too, since the window's DevTools do not see every fetch, such as an audio
+      // worklet's.
       const upTo = afterReturn.findIndex((item) => item.id === step.id);
-      const returnRequests = pick([...afterReturnLoad, ...afterReturn.slice(0, upTo + 1).flatMap((item) => item.requests)]);
-      const entry = { step: step.id, during: { worked: during?.ok ?? null, observed: during?.observed ?? null, requested: [...new Set(outageRequests.map((request) => request.path))], answered: outageRequests.some((request) => request.answered) }, afterReturn: { worked: after?.ok ?? null, observed: after?.observed ?? null, requested: [...new Set(returnRequests.filter((request) => request.answered).map((request) => request.path))] }, blocked: during?.blocked ?? null };
+      const answered = (request) => request.answered;
+      const returnRequests = pick([...afterReturnLoad, ...afterReturn.slice(0, upTo + 1).flatMap((item) => [...item.requests, ...(item.serviceRequests ?? [])])]).filter(answered);
+      const ownReturn = pick([...(after?.requests ?? []), ...(after?.serviceRequests ?? [])]).filter(answered);
+      const entry = { step: step.id, during: { worked: during?.ok ?? null, observed: during?.observed ?? null, requested: [...new Set(outageRequests.map((request) => request.path))], answered: outageRequests.some(answered) }, afterReturn: { worked: after?.ok ?? null, observed: after?.observed ?? null, requested: [...new Set(returnRequests.map((request) => request.path))] }, blocked: during?.blocked ?? null };
       record.steps.push(entry);
       if (entry.blocked) {
         if (record.status === "exercised") record.status = "blocked";
         continue;
       }
-      if (entry.during.requested.length === 0) record.problems.push(`${step.id} requested none of the group's files during the outage`);
+      if (entry.during.requested.length === 0) {
+        // No request the window could see. The step still counts when, after the service returned,
+        // the same step fetched the group's files itself: its first use needs them.
+        if (ownReturn.length > 0) record.notes.push(`${step.id}: no request for the group's files was visible during the outage, where the step ${during?.ok ? "worked" : "failed"}; after the service returned the step itself fetched ${[...new Set(ownReturn.map((request) => request.path.split("/").pop()))].join(", ")}`);
+        else record.problems.push(`${step.id} requested none of the group's files during the outage`);
+      }
       if (!entry.afterReturn.worked) record.problems.push(`${step.id} did not work after the service returned: ${entry.afterReturn.observed}`);
       if (entry.afterReturn.requested.length === 0) record.problems.push(`${step.id} loaded none of the group's files after the service returned`);
     }
@@ -864,7 +889,7 @@ export async function walk(context, steps, { tag }) {
     const shot = environment.screenshot(`${tag}-${String(index + 1).padStart(2, "0")}`);
     const requests = requestsSince(desktop, started);
     const failures = requests.filter((request) => !request.answered).map(({ path, status, failure }) => ({ path, status, failure }));
-    records.push({ id: step.id, view: step.view ?? null, covers: step.covers ?? [], ok: outcome.ok, observed: outcome.observed, blocked: outcome.blocked ?? null, timeOrigin: state?.timeOrigin ?? null, marker: state?.marker ?? null, unavailable: state?.unavailable ?? null, hash: state?.hash ?? null, failures, requests, screenshot: shot, ms: Date.now() - started });
+    records.push({ id: step.id, startedMs: started, endedMs: Date.now(), view: step.view ?? null, covers: step.covers ?? [], ok: outcome.ok, observed: outcome.observed, blocked: outcome.blocked ?? null, timeOrigin: state?.timeOrigin ?? null, marker: state?.marker ?? null, unavailable: state?.unavailable ?? null, hash: state?.hash ?? null, failures, requests, screenshot: shot, ms: Date.now() - started });
     try {
       await step.after?.(context);
     } catch {}

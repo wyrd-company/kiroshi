@@ -52,12 +52,13 @@ export class Desktop {
     page.on("load", () => this.record("load", { url: page.url() }));
     page.on("response", (response) => {
       if (!response.url().startsWith("t3code://app")) return;
-      const document = response.request().resourceType() === "document";
+      // Only the window's own documents; a frame's document, such as the EPUB preview's, is an asset.
+      const document = response.request().resourceType() === "document" && response.frame() === page.mainFrame();
       // Answered requests are kept too, so a check can show that a feature fetched its assets.
       this.record(response.status() >= 400 ? "failed-response" : "response", { url: response.url(), status: response.status(), document });
     });
     page.on("requestfailed", (request) => {
-      if (request.url().startsWith("t3code://app")) this.record("failed-request", { url: request.url(), failure: request.failure()?.errorText ?? null, document: request.resourceType() === "document" });
+      if (request.url().startsWith("t3code://app")) this.record("failed-request", { url: request.url(), failure: request.failure()?.errorText ?? null, document: request.resourceType() === "document" && request.frame() === page.mainFrame() });
     });
     this.crashed = false;
     page.on("crash", () => {
