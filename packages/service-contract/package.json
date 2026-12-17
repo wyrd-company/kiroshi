@@ -13,8 +13,9 @@
     "generate": "node tools/generate-contract.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check:generated": "node tools/generate-contract.ts --check",
+    "check:boundaries": "node tools/check-boundaries.ts",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "pnpm run check:generated && pnpm run typecheck && pnpm run test"
+    "check": "pnpm run check:generated && pnpm run typecheck && pnpm run check:boundaries && pnpm run test"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
