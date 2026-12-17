@@ -87,3 +87,14 @@ export function recoverJournal(entries: readonly JournalEntry[], isRunning: (pid
 export function acknowledgeReports(entries: readonly JournalEntry[], acknowledged: readonly Identifier[]): readonly JournalEntry[] {
   return entries.filter((entry) => !acknowledged.includes(entry.entryId));
 }
+
+/**
+ * Records delivered reports at the Controller, once per journal entry. A report delivered again,
+ * because its acknowledgement was lost or the owner crashed again before it arrived, changes
+ * nothing, and the Controller acknowledges it again so the owner can delete the entry.
+ */
+export function recordReports(recorded: readonly JournalReport[], delivered: readonly JournalReport[]): { readonly recorded: readonly JournalReport[]; readonly acknowledged: readonly Identifier[] } {
+  const known = new Set(recorded.map((report) => report.entryId));
+  const added = delivered.filter((report) => !known.has(report.entryId) && (known.add(report.entryId), true));
+  return { recorded: [...recorded, ...added], acknowledged: delivered.map((report) => report.entryId) };
+}

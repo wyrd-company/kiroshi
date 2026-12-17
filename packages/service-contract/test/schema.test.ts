@@ -54,6 +54,23 @@ describe("the schemas", () => {
     rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "server" }, input: {} });
     rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {}, credentials: "x" });
   });
+
+  it("hold the progress invariant of journal reports and the Agent's required members", () => {
+    valid("JournalReport", { entryId: "e1", invocationId: "i1", outcome: "not_loaded", progress: "not_started" });
+    valid("JournalReport", { entryId: "e1", invocationId: "i1", outcome: "ended_before_restart", progress: "unknown" });
+    rejects("JournalReport", { entryId: "e1", invocationId: "i1", outcome: "ended_before_restart", progress: "not_started" });
+    rejects("JournalReport", { entryId: "e1", invocationId: "i1", outcome: "terminated_at_restart", progress: "not_started" });
+    rejects("JournalReport", { entryId: "e1", invocationId: "i1", outcome: "not_loaded", progress: "unknown" });
+    const agentMessage = ajv.getSchema(`${agent.$id}#/$defs/AgentMessage`)!;
+    const controllerMessage = ajv.getSchema(`${agent.$id}#/$defs/ControllerMessage`)!;
+    assert.equal(agentMessage({ type: "heartbeat", seq: 1 }), false, "an Agent heartbeat carries its server observation");
+    assert.equal(agentMessage({ type: "heartbeat", seq: 1, server: { state: "unavailable" } }), true);
+    assert.equal(controllerMessage({ type: "heartbeat", seq: 1 }), true);
+    const dispatch = { type: "dispatch", invocationId: "i1", agentId: "agent-a", environmentId: "env-a", revision: 8, plugin: { pluginId: "example.probe", version: "1.0.0" }, operation: "example.probe/v1/inspect", input: {}, caller: { kind: "user", userId: "ana" }, deadlineAt: "2026-12-16T12:00:00Z" };
+    assert.equal(controllerMessage(dispatch), true);
+    const { agentId: _agentId, ...unaddressed } = dispatch;
+    assert.equal(controllerMessage(unaddressed), false, "a dispatch names the Agent it addresses");
+  });
 });
 
 describe("qualified operation names", () => {

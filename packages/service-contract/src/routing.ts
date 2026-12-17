@@ -10,6 +10,8 @@ export interface RoutedInvocation {
   readonly invocationId: Identifier;
   readonly agentId: Name;
   readonly connectionId: Identifier;
+  /** The Controller cancelled or interrupted it and awaits only the Agent's `terminated`. */
+  readonly stopping?: boolean;
 }
 
 export interface Router {
@@ -50,18 +52,25 @@ export function dispatchTo(router: Router, agentId: Name, invocationId: Identifi
   return { router: { ...router, running: [...router.running, { invocationId, agentId, connectionId }] }, connectionId };
 }
 
+/** Records that the Controller sent `cancel` for an invocation: from now on only its `terminated` is accepted, and a late result is discarded. */
+export function stopInvocation(router: Router, invocationId: Identifier): Router {
+  return { ...router, running: router.running.map((invocation) => (invocation.invocationId === invocationId ? { ...invocation, stopping: true } : invocation)) };
+}
+
 /** Records that an invocation ended. */
 export function endInvocation(router: Router, invocationId: Identifier): Router {
   return { ...router, running: router.running.filter((invocation) => invocation.invocationId !== invocationId) };
 }
 
-export type RouteDecision = { readonly accept: true } | { readonly accept: false; readonly reason: "not_live" | "unknown_invocation" | "other_connection" | "pairing_not_held" };
+export type RouteDecision = { readonly accept: true } | { readonly accept: false; readonly reason: "not_live" | "unknown_invocation" | "other_connection" | "stopping" | "pairing_not_held" };
 
 const INVOCATION_MESSAGES = new Set(["dispatch_accepted", "dispatch_refused", "host_request", "host_outcome", "result", "terminated"]);
 
 /**
  * Whether the Controller accepts a message an Agent sent on a connection. It discards anything
- * else and logs the reason. Events must come through a pairing the sending Agent holds.
+ * else and logs the reason. Events must come through a pairing the sending Agent holds. Once the
+ * Controller has cancelled an invocation, it accepts only that invocation's `terminated`, so a
+ * result that crossed the cancel is never released to the caller.
  */
 export function routeFromAgent(router: Router, agentId: Name, connectionId: Identifier, message: AgentMessage, pairings: readonly PairingModel[]): RouteDecision {
   if (router.live[agentId] !== connectionId) return { accept: false, reason: "not_live" };
@@ -69,6 +78,7 @@ export function routeFromAgent(router: Router, agentId: Name, connectionId: Iden
     const invocation = router.running.find((candidate) => candidate.invocationId === message.invocationId);
     if (invocation === undefined) return { accept: false, reason: "unknown_invocation" };
     if (invocation.connectionId !== connectionId || invocation.agentId !== agentId) return { accept: false, reason: "other_connection" };
+    if (invocation.stopping === true && message.type !== "terminated") return { accept: false, reason: "stopping" };
   }
   if (message.type === "event" && !pairings.some((pairing) => pairing.pairingId === message.pairingId && pairing.holder === agentId)) return { accept: false, reason: "pairing_not_held" };
   return { accept: true };

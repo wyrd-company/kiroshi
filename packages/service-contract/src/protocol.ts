@@ -32,6 +32,7 @@ export const TRANSCRIPT_RULES = [
   "report-first",
   "reconcile-after-report",
   "reconciled-ack",
+  "acknowledgement",
   "assignment-ack",
   "package",
   "dispatch-ready",
@@ -39,6 +40,7 @@ export const TRANSCRIPT_RULES = [
   "invocation-open",
   "host-sequence",
   "cancel-terminated",
+  "withdrawal",
   "event-pairing",
   "pairing",
   "end-pairing",
@@ -48,6 +50,7 @@ export const TRANSCRIPT_RULES = [
 export type TranscriptRule = (typeof TRANSCRIPT_RULES)[number];
 
 type Invocation = {
+  agentId: Identifier;
   plugin: PluginVersion;
   environmentId: Identifier;
   answered: "none" | "accepted" | "refused";
@@ -56,6 +59,10 @@ type Invocation = {
   result: boolean;
   cancelled: boolean;
   terminated: boolean;
+  /** A revision withdrew the plugin while the invocation ran, so the Controller owes a `cancel`. */
+  withdrawn: boolean;
+  /** The Agent was revoked while the invocation ran, so the Agent owes a `terminated`. */
+  revoked: boolean;
 };
 
 const key = (plugin: PluginVersion): string => `${plugin.pluginId}@${plugin.version}`;
@@ -69,10 +76,16 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
 
   let phase: "start" | "versioned" | "welcomed" | "enrolling" | "authenticating" | "authenticated" | "reported" | "reconciling" | "reconciled" | "closed" = "start";
   let closedBy = "";
+  let agentId: Identifier | undefined;
   let environmentId: Identifier | undefined;
+  // The latest assignment the Controller sent, and the latest one the Agent acknowledged with what it reported active.
   let revision = -1;
   let assignment: readonly AssignedPlugin[] = [];
+  const sent = new Map<number, readonly AssignedPlugin[]>();
+  let acknowledged = { revision: -1, assignment: [] as readonly AssignedPlugin[] };
   let active = new Set<string>();
+  // What the Agent's report listed, which the Controller may acknowledge.
+  let reported = { journal: new Set<string>(), terminated: new Set<string>(), deletions: new Set<string>() };
   let server: ServerObservation = { state: "unconfirmed" };
   let pendingEnd = new Set<string>();
   let revoked = false;
@@ -101,7 +114,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (phase !== "authenticated" && phase !== "reported" && phase !== "reconciling" && phase !== "reconciled") violate(index, "heartbeat", "heartbeat before authentication");
       if (message.seq !== heartbeats[frame.from] + 1) violate(index, "heartbeat", `${frame.from} heartbeat ${message.seq} after ${heartbeats[frame.from]}`);
       heartbeats[frame.from] = message.seq;
-      if (frame.from === "agent" && message.server !== undefined) server = message.server;
+      if (frame.from === "agent" && frame.message.type === "heartbeat") server = frame.message.server;
       return;
     }
 
@@ -128,7 +141,10 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
     }
     if (phase === "welcomed") {
       if (frame.from === "agent" && message.type === "enroll") phase = "enrolling";
-      else if (frame.from === "agent" && message.type === "authenticate") phase = "authenticating";
+      else if (frame.from === "agent" && message.type === "authenticate") {
+        phase = "authenticating";
+        agentId = message.agentId;
+      }
       else violate(index, "authenticate-first", `${frame.from} ${message.type} before enroll or authenticate`);
       return;
     }
@@ -149,15 +165,26 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (frame.from === "agent" && message.type === "report") {
         phase = "reported";
         server = message.server;
+        reported = {
+          journal: new Set(message.journal.map((report) => report.entryId)),
+          terminated: new Set(message.terminated.map((report) => report.invocationId)),
+          deletions: new Set(message.deletions.map((ack) => ack.pairingId)),
+        };
       } else violate(index, frame.from === "agent" ? "report-first" : "reconcile-after-report", `${frame.from} ${message.type} before the Agent's report`);
       return;
     }
     if (phase === "reported") {
       if (frame.from === "controller" && message.type === "reconcile") {
         phase = "reconciling";
+        if (message.agentId !== agentId) violate(index, "reconcile-after-report", `reconcile names ${message.agentId}, not the authenticated ${agentId ?? "Agent"}`);
+        // Each acknowledgement must name something the Agent reported: the Agent deletes what is acknowledged.
+        for (const [kind, ids] of [["journal", message.acknowledged.journal], ["terminated", message.acknowledged.terminated], ["deletions", message.acknowledged.deletions]] as const) {
+          for (const id of ids) if (!reported[kind].has(id)) violate(index, "acknowledgement", `reconcile acknowledges ${kind} ${id}, which the report did not list`);
+        }
         revision = message.revision;
         environmentId = message.environmentId;
         assignment = message.assignment;
+        sent.set(message.revision, message.assignment);
         pendingEnd = new Set(message.endPairings);
         for (const grant of message.pairings) held.add(grant.pairingId);
         for (const pairingId of message.endPairings) held.add(pairingId);
@@ -184,6 +211,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         }
         if (pendingEnd.size > 0) violate(index, "reconciled-ack", `reconciled without ending ${[...pendingEnd].join(", ")}`);
         active = new Set(message.active.map(key));
+        acknowledged = { revision: message.revision, assignment: sent.get(message.revision) ?? [] };
         server = message.server;
         phase = "reconciled";
         return;
@@ -192,10 +220,17 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (revoked) violate(index, "revoked", "assignment after revoke");
         revision = message.revision;
         assignment = message.assignment;
+        sent.set(message.revision, message.assignment);
+        // A running invocation of a plugin the revision withdrew must be cancelled.
+        for (const invocation of invocations.values()) {
+          const running = invocation.answered === "accepted" && !invocation.result && !invocation.terminated;
+          if (running && !message.assignment.some((plugin) => key(plugin) === key(invocation.plugin))) invocation.withdrawn = true;
+        }
         return;
       case "assignment_ack":
         if (message.revision !== revision) violate(index, "assignment-ack", `assignment_ack ${message.revision} for assignment ${revision}`);
         active = new Set(message.active.map(key));
+        acknowledged = { revision: message.revision, assignment: sent.get(message.revision) ?? [] };
         return;
       case "package_request":
         if (!assignment.some((plugin) => plugin.packages.some((ref) => ref.integrity === message.integrity))) violate(index, "package", "package_request for a tarball outside the assignment");
@@ -206,14 +241,20 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (message.last) packages.delete(message.integrity);
         return;
       case "dispatch": {
-        const assigned = assignment.find((plugin) => key(plugin) === key(message.plugin));
+        // The plugin's pinned version must be assigned in the latest revision sent, assigned in the
+        // revision the Agent acknowledged, and reported active; the frame carries that acknowledged
+        // revision. A revision that changes other plugins, or no plugin of this Agent, leaves it dispatchable.
+        const current = assignment.find((plugin) => key(plugin) === key(message.plugin));
+        const acked = acknowledged.assignment.some((plugin) => key(plugin) === key(message.plugin));
         if (revoked) violate(index, "revoked", "dispatch after revoke");
         else if (!ready()) violate(index, "dispatch-ready", "dispatch to an Agent that is not ready");
+        else if (message.agentId !== agentId) violate(index, "dispatch-ready", `dispatch names ${message.agentId}, not the authenticated ${agentId ?? "Agent"}`);
         else if (message.environmentId !== environmentId) violate(index, "dispatch-ready", `dispatch for ${message.environmentId}, not the approved server`);
-        else if (assigned === undefined || message.revision !== revision) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} outside the current revision`);
-        else if (!assigned.reachConfirmed) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} while its reach is unconfirmed`);
+        else if (message.revision !== acknowledged.revision) violate(index, "dispatch-ready", `dispatch at revision ${message.revision}; the Agent acknowledged ${acknowledged.revision}`);
+        else if (current === undefined || !acked) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)}, which is not assigned in both the latest and the acknowledged revision`);
+        else if (!current.reachConfirmed) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} while its reach is unconfirmed`);
         else if (!active.has(key(message.plugin))) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} before the Agent reported it active`);
-        invocations.set(message.invocationId, { plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false });
+        invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, revoked: false });
         return;
       }
       case "dispatch_accepted":
@@ -223,7 +264,16 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
           violate(index, "dispatch-answer", `${message.type} for ${message.invocationId}, which awaits no answer`);
           return;
         }
-        const due = invocation.environmentId !== environmentId ? "wrong_server" : !active.has(key(invocation.plugin)) ? "not_assigned" : server.state !== "confirmed" ? "server_not_confirmed" : undefined;
+        const due =
+          invocation.agentId !== agentId
+            ? "wrong_agent"
+            : invocation.environmentId !== environmentId
+              ? "wrong_server"
+              : !active.has(key(invocation.plugin))
+                ? "not_assigned"
+                : server.state !== "confirmed" || server.environmentId !== invocation.environmentId
+                  ? "server_not_confirmed"
+                  : undefined;
         if (message.type === "dispatch_accepted" && due !== undefined) violate(index, "dispatch-answer", `accepted a dispatch it had to refuse as ${due}`);
         if (message.type === "dispatch_refused" && message.reason !== due) violate(index, "dispatch-answer", `refused as ${message.reason}, expected ${due ?? "acceptance"}`);
         invocation.answered = message.type === "dispatch_accepted" ? "accepted" : "refused";
@@ -241,7 +291,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
           violate(index, "invocation-open", `${message.type} for unknown invocation ${message.invocationId}`);
           return;
         }
-        invocationStep(index, invocation, message, server.state === "confirmed", violate);
+        invocationStep(index, invocation, message, server.state === "confirmed" && !revoked, violate);
         return;
       }
       case "event":
@@ -280,6 +330,8 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         return;
       case "revoke":
         revoked = true;
+        // Every worker still running must stop: the Agent owes a `terminated` for each.
+        for (const invocation of invocations.values()) if (invocation.answered === "accepted" && !invocation.result && !invocation.terminated) invocation.revoked = true;
         return;
       default:
         violate(index, "closed", `${frame.from} ${message.type} after authentication`);
@@ -291,7 +343,10 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
     const end = frames.length;
     for (const [invocationId, invocation] of invocations) {
       if (invocation.answered === "none") violate(end, "dispatch-answer", `${invocationId} was never answered`);
-      if (invocation.cancelled && !invocation.terminated && !invocation.result) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
+      // A result that crossed the cancel does not stop the worker; only `terminated` does.
+      if (invocation.cancelled && !invocation.terminated) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
+      if (invocation.withdrawn && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
+      if (invocation.revoked && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
     }
     if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);
     for (const pairingId of ending) violate(end, "end-pairing", `${pairingId} was never ended`);
@@ -301,8 +356,9 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
 
 /**
  * One message of an invocation. The Agent terminates a worker when the Controller cancels it,
- * and on its own when its server is lost, so `terminated` without a cancel is allowed only
- * while the Agent's server is not confirmed.
+ * when the Agent is revoked, and on its own when its server is lost, so `terminated` without a
+ * cancel is allowed only after a revocation or while the Agent's server is not confirmed. Once an
+ * invocation has a result or has terminated, the Controller authorizes and resumes nothing more.
  */
 function invocationStep(
   index: number,
@@ -319,6 +375,7 @@ function invocationStep(
       invocation.requests.set(message.requestId, "requested");
       return;
     case "host_perform":
+      if (ended) violate(index, "invocation-open", `host_perform for ${message.invocationId}, which has ended`);
       if (invocation.cancelled) violate(index, "cancel-terminated", `host_perform after cancel of ${message.invocationId}`);
       if (invocation.requests.get(message.requestId) !== "requested") violate(index, "host-sequence", `host_perform for ${message.requestId}, which is not an open request`);
       invocation.requests.set(message.requestId, "authorized");
@@ -329,21 +386,24 @@ function invocationStep(
       return;
     case "resume": {
       const state = invocation.requests.get(message.requestId);
+      if (ended) violate(index, "invocation-open", `resume for ${message.invocationId}, which has ended`);
       if (invocation.cancelled) violate(index, "cancel-terminated", `resume after cancel of ${message.invocationId}`);
       if (state !== "requested" && state !== "performed") violate(index, "host-sequence", `resume for ${message.requestId}, which is ${state ?? "unknown"}`);
       invocation.requests.set(message.requestId, "resumed");
       return;
     }
     case "result":
+      // A result may cross a cancel; the Controller discards it, and the Agent still owes `terminated`.
       if (invocation.answered !== "accepted" || ended) violate(index, "invocation-open", `result for ${message.invocationId}, which is not running`);
       invocation.result = true;
       return;
     case "cancel":
       if (invocation.answered === "refused" || ended) violate(index, "invocation-open", `cancel for ${message.invocationId}, which is not running`);
+      if (invocation.withdrawn && message.reason !== "withdrawn") violate(index, "withdrawal", `cancel of ${message.invocationId} as ${message.reason}; a revision withdrew its plugin`);
       invocation.cancelled = true;
       return;
     case "terminated":
-      if (!invocation.cancelled && serverConfirmed) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel while its server is confirmed`);
+      if (!invocation.cancelled && !invocation.revoked && serverConfirmed) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
       if (invocation.terminated) violate(index, "cancel-terminated", `terminated ${message.invocationId} twice`);
       invocation.terminated = true;
       return;

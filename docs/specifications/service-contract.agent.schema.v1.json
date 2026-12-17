@@ -252,10 +252,17 @@
       "required": ["type", "revision", "active", "server", "deletions"],
       "additionalProperties": false
     },
-    "Heartbeat": {
-      "description": "Either side. Three missed heartbeats or a closed connection is a lost connection. The Agent's heartbeat carries its server observation.",
+    "AgentHeartbeat": {
+      "description": "Agent: its server observation, numbered from 1. Three missed heartbeats or a closed connection is a lost connection.",
       "type": "object",
       "properties": { "type": { "const": "heartbeat" }, "seq": { "type": "integer", "minimum": 1 }, "server": { "$ref": "#/$defs/ServerObservation" } },
+      "required": ["type", "seq", "server"],
+      "additionalProperties": false
+    },
+    "ControllerHeartbeat": {
+      "description": "Controller: numbered from 1. Three missed heartbeats or a closed connection is a lost connection.",
+      "type": "object",
+      "properties": { "type": { "const": "heartbeat" }, "seq": { "type": "integer", "minimum": 1 } },
       "required": ["type", "seq"],
       "additionalProperties": false
     },
@@ -302,11 +309,12 @@
       "additionalProperties": false
     },
     "Dispatch": {
-      "description": "Controller: runs one invocation on this Agent. Names the Agent's approved server, the plugin's pinned version and the revision it was decided at.",
+      "description": "Controller: runs one invocation on this Agent. Names the authenticated Agent, its approved server, the plugin's pinned version, and the assignment revision the Agent last acknowledged, in which that version is assigned and reported active.",
       "type": "object",
       "properties": {
         "type": { "const": "dispatch" },
         "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
         "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
         "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
@@ -317,7 +325,7 @@
         "deadlineAt": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp" },
         "recordId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier", "description": "The job record, for a scheduled invocation." }
       },
-      "required": ["type", "invocationId", "environmentId", "revision", "plugin", "operation", "input", "caller", "deadlineAt"],
+      "required": ["type", "invocationId", "agentId", "environmentId", "revision", "plugin", "operation", "input", "caller", "deadlineAt"],
       "additionalProperties": false
     },
     "DispatchAccepted": {
@@ -327,12 +335,12 @@
       "additionalProperties": false
     },
     "DispatchRefused": {
-      "description": "Agent: refuses a dispatch for another server, for a plugin or version outside the revision it acknowledged, or while its server is not confirmed. Nothing ran.",
+      "description": "Agent: refuses a dispatch for another Agent, for another server, for a plugin or version outside the revision it acknowledged, or while its server is not confirmed. Nothing ran.",
       "type": "object",
       "properties": {
         "type": { "const": "dispatch_refused" },
         "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
-        "reason": { "enum": ["wrong_server", "not_assigned", "server_not_confirmed"] }
+        "reason": { "enum": ["wrong_agent", "wrong_server", "not_assigned", "server_not_confirmed"] }
       },
       "required": ["type", "invocationId", "reason"],
       "additionalProperties": false
@@ -398,7 +406,7 @@
       "additionalProperties": false
     },
     "Cancel": {
-      "description": "Controller: terminate the invocation's worker at once. `reason` is why it ended.",
+      "description": "Controller: terminate the invocation's worker at once. `reason` is why it ended: `withdrawn` when a revision removed the plugin from this Agent. The Agent answers `terminated` even when a result crosses the cancel, and the Controller releases no result after it.",
       "type": "object",
       "properties": {
         "type": { "const": "cancel" },
@@ -414,7 +422,7 @@
       "additionalProperties": false
     },
     "Terminated": {
-      "description": "Agent: it terminated the worker, and how far the invocation had got.",
+      "description": "Agent: it terminated the worker after a `cancel`, a `revoke` or the loss of its server, and how far the invocation had got. `ended` when the worker had already ended, such as after a result that crossed the cancel.",
       "type": "object",
       "properties": {
         "type": { "const": "terminated" },
@@ -522,7 +530,7 @@
         { "$ref": "#/$defs/Authenticate" },
         { "$ref": "#/$defs/Report" },
         { "$ref": "#/$defs/Reconciled" },
-        { "$ref": "#/$defs/Heartbeat" },
+        { "$ref": "#/$defs/AgentHeartbeat" },
         { "$ref": "#/$defs/AssignmentAck" },
         { "$ref": "#/$defs/PackageRequest" },
         { "$ref": "#/$defs/DispatchAccepted" },
@@ -549,7 +557,7 @@
         { "$ref": "#/$defs/Authenticated" },
         { "$ref": "#/$defs/AuthenticationFailed" },
         { "$ref": "#/$defs/Reconcile" },
-        { "$ref": "#/$defs/Heartbeat" },
+        { "$ref": "#/$defs/ControllerHeartbeat" },
         { "$ref": "#/$defs/Assignment" },
         { "$ref": "#/$defs/PackageChunk" },
         { "$ref": "#/$defs/Dispatch" },

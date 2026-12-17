@@ -863,17 +863,33 @@
       "enum": ["not_loaded", "ended_before_restart", "terminated_at_restart"]
     },
     "JournalReport": {
-      "description": "A restarted owner's report for one journal entry. `progress` is `not_started` only with `not_loaded`, which needs positive evidence that the module was never sent; otherwise how far the invocation got died with the owner and is `unknown`.",
-      "type": "object",
-      "properties": {
-        "entryId": { "$ref": "#/$defs/Identifier" },
-        "invocationId": { "$ref": "#/$defs/Identifier" },
-        "recordId": { "$ref": "#/$defs/Identifier" },
-        "outcome": { "$ref": "#/$defs/JournalOutcome" },
-        "progress": { "enum": ["not_started", "unknown"] }
-      },
-      "required": ["entryId", "invocationId", "outcome", "progress"],
-      "additionalProperties": false
+      "description": "A restarted owner's report for one journal entry. `not_loaded` with progress `not_started` needs positive evidence that the module was never sent: the entry was still `starting`. Every other outcome has progress `unknown`, because how far the invocation got died with the owner.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "entryId": { "$ref": "#/$defs/Identifier" },
+            "invocationId": { "$ref": "#/$defs/Identifier" },
+            "recordId": { "$ref": "#/$defs/Identifier" },
+            "outcome": { "const": "not_loaded" },
+            "progress": { "const": "not_started" }
+          },
+          "required": ["entryId", "invocationId", "outcome", "progress"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "entryId": { "$ref": "#/$defs/Identifier" },
+            "invocationId": { "$ref": "#/$defs/Identifier" },
+            "recordId": { "$ref": "#/$defs/Identifier" },
+            "outcome": { "enum": ["ended_before_restart", "terminated_at_restart"] },
+            "progress": { "const": "unknown" }
+          },
+          "required": ["entryId", "invocationId", "outcome", "progress"],
+          "additionalProperties": false
+        }
+      ]
     },
     "TerminationReport": {
       "description": "An Agent's report, after it reconnects, of an invocation it terminated when it lost its connection, and how far it had got.",

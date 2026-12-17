@@ -641,14 +641,20 @@ export type JobRecordState = (typeof JOB_RECORD_STATES)[number];
 export const JOURNAL_OUTCOMES = ["not_loaded", "ended_before_restart", "terminated_at_restart"] as const;
 export type JournalOutcome = (typeof JOURNAL_OUTCOMES)[number];
 
-/** A restarted owner's report for one journal entry. `progress` is `not_started` only with `not_loaded`, which needs positive evidence that the module was never sent; otherwise how far the invocation got died with the owner and is `unknown`. */
-export interface JournalReport {
+/** A restarted owner's report for one journal entry. `not_loaded` with progress `not_started` needs positive evidence that the module was never sent: the entry was still `starting`. Every other outcome has progress `unknown`, because how far the invocation got died with the owner. */
+export type JournalReport = {
   readonly entryId: Identifier;
   readonly invocationId: Identifier;
   readonly recordId?: Identifier;
-  readonly outcome: JournalOutcome;
-  readonly progress: "not_started" | "unknown";
-}
+  readonly outcome: "not_loaded";
+  readonly progress: "not_started";
+} | {
+  readonly entryId: Identifier;
+  readonly invocationId: Identifier;
+  readonly recordId?: Identifier;
+  readonly outcome: "ended_before_restart" | "terminated_at_restart";
+  readonly progress: "unknown";
+};
 
 /** An Agent's report, after it reconnects, of an invocation it terminated when it lost its connection, and how far it had got. */
 export interface TerminationReport {
@@ -850,11 +856,17 @@ export interface Reconciled {
   readonly deletions: readonly DeletionAck[];
 }
 
-/** Either side. Three missed heartbeats or a closed connection is a lost connection. The Agent's heartbeat carries its server observation. */
-export interface Heartbeat {
+/** Agent: its server observation, numbered from 1. Three missed heartbeats or a closed connection is a lost connection. */
+export interface AgentHeartbeat {
   readonly type: "heartbeat";
   readonly seq: number;
-  readonly server?: ServerObservation;
+  readonly server: ServerObservation;
+}
+
+/** Controller: numbered from 1. Three missed heartbeats or a closed connection is a lost connection. */
+export interface ControllerHeartbeat {
+  readonly type: "heartbeat";
+  readonly seq: number;
 }
 
 /** Controller: a revision changed this Agent's effective assignment or a pin in it. Carries the whole assignment. */
@@ -886,10 +898,11 @@ export interface PackageChunk {
   readonly last: boolean;
 }
 
-/** Controller: runs one invocation on this Agent. Names the Agent's approved server, the plugin's pinned version and the revision it was decided at. */
+/** Controller: runs one invocation on this Agent. Names the authenticated Agent, its approved server, the plugin's pinned version, and the assignment revision the Agent last acknowledged, in which that version is assigned and reported active. */
 export interface Dispatch {
   readonly type: "dispatch";
   readonly invocationId: Identifier;
+  readonly agentId: Name;
   readonly environmentId: Identifier;
   readonly revision: Revision;
   readonly plugin: PluginVersion;
@@ -907,11 +920,11 @@ export interface DispatchAccepted {
   readonly invocationId: Identifier;
 }
 
-/** Agent: refuses a dispatch for another server, for a plugin or version outside the revision it acknowledged, or while its server is not confirmed. Nothing ran. */
+/** Agent: refuses a dispatch for another Agent, for another server, for a plugin or version outside the revision it acknowledged, or while its server is not confirmed. Nothing ran. */
 export interface DispatchRefused {
   readonly type: "dispatch_refused";
   readonly invocationId: Identifier;
-  readonly reason: "wrong_server" | "not_assigned" | "server_not_confirmed";
+  readonly reason: "wrong_agent" | "wrong_server" | "not_assigned" | "server_not_confirmed";
 }
 
 /** Agent: a running invocation asked for a host operation. The Controller decides it. */
@@ -954,14 +967,14 @@ export interface Result {
   readonly outcome: Outcome;
 }
 
-/** Controller: terminate the invocation's worker at once. `reason` is why it ended. */
+/** Controller: terminate the invocation's worker at once. `reason` is why it ended: `withdrawn` when a revision removed the plugin from this Agent. The Agent answers `terminated` even when a result crosses the cancel, and the Controller releases no result after it. */
 export interface Cancel {
   readonly type: "cancel";
   readonly invocationId: Identifier;
   readonly reason: "cancelled" | "timeout" | InterruptionReason;
 }
 
-/** Agent: it terminated the worker, and how far the invocation had got. */
+/** Agent: it terminated the worker after a `cancel`, a `revoke` or the loss of its server, and how far the invocation had got. `ended` when the worker had already ended, such as after a result that crossed the cancel. */
 export interface Terminated {
   readonly type: "terminated";
   readonly invocationId: Identifier;
@@ -1033,10 +1046,10 @@ export interface ProtocolError {
 }
 
 /** A message an Agent sends. */
-export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | Heartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | Result | Terminated | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
+export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | Result | Terminated | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
 
 /** A message the Controller sends. */
-export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | Heartbeat | Assignment | PackageChunk | Dispatch | HostPerform | Resume | Cancel | Pair | EndPairing | Revoke | ProtocolError;
+export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | HostPerform | Resume | Cancel | Pair | EndPairing | Revoke | ProtocolError;
 
 /** `MAJOR.MINOR`. */
 export const API_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "u");

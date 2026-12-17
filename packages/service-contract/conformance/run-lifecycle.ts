@@ -15,6 +15,7 @@ import type {
   HeldSession,
   JobRecord,
   JournalEntry,
+  JournalReport,
   NamedTarget,
   PairingHolder,
   PairingModel,
@@ -46,6 +47,7 @@ import {
   pendingRecord,
   recordCases,
   recoveryCases,
+  redelivery,
   routing,
   secondCrash,
   sessionCases,
@@ -69,6 +71,7 @@ export interface LifecycleRules {
   startWorker(owner: WorkerOwner, entryId: string, invocationId: string): Promise<JournalEntry>;
   recoverJournal(entries: readonly JournalEntry[], isRunning: (pid: number, startTime: string) => boolean): Recovery;
   acknowledgeReports(entries: readonly JournalEntry[], acknowledged: readonly string[]): readonly JournalEntry[];
+  recordReports(recorded: readonly JournalReport[], delivered: readonly JournalReport[]): { readonly recorded: readonly JournalReport[]; readonly acknowledged: readonly string[] };
   transitionRecord(record: JobRecord, event: RecordEvent): JobRecord;
   recoverRecord(record: JobRecord, target: NamedTarget): JobRecord;
   deliverThreadEvent(subscriptions: readonly ThreadSubscription[], pairing: PairingModel, event: ThreadEvent): Delivery;
@@ -79,6 +82,7 @@ export interface LifecycleRules {
   disconnectAgent(router: Router, connectionId: string): ConnectionChange;
   dispatchTo(router: Router, agentId: string, invocationId: string): { readonly router: Router; readonly connectionId: string } | { readonly refused: "agent_disconnected" };
   routeFromAgent(router: Router, agentId: string, connectionId: string, message: AgentMessage, pairings: readonly PairingModel[]): RouteDecision;
+  stopInvocation(router: Router, invocationId: string): Router;
 }
 
 /** Runs the transcript and lifecycle fixtures against an implementation. Transcripts run through the contract's checker, and an implementation replays them. */
@@ -179,6 +183,20 @@ export function runLifecycle(implementation: LifecycleRules, register: Register)
     assert.deepEqual(remaining.map((kept) => kept.entryId), secondCrash.remaining);
   });
 
+  register("journal: a report delivered again after a lost acknowledgement and a second crash is recorded once, then deleted", () => {
+    const first = implementation.recoverJournal(redelivery.entries, (pid, startTime) => redelivery.firstRunning.includes(`${pid}@${startTime}` as never));
+    const delivered = first.entries.map((kept) => kept.report!);
+    const recorded = implementation.recordReports([], delivered);
+    assert.deepEqual(recorded.recorded.map(pick), redelivery.recordedAfterFirst);
+    // The acknowledgement is lost: the Agent keeps its entries, crashes and recovers again.
+    const second = implementation.recoverJournal(first.entries, () => false);
+    const again = implementation.recordReports(recorded.recorded, second.entries.map((kept) => kept.report!));
+    assert.deepEqual(again.recorded.map(pick), redelivery.recordedAfterSecond, "the Controller keeps one record of the entry");
+    assert.deepEqual(again.acknowledged, redelivery.acknowledgedAfterSecond);
+    assert.deepEqual(implementation.acknowledgeReports(second.entries, again.acknowledged), [], "the Agent deletes the entry only once it is acknowledged");
+    assert.deepEqual(implementation.acknowledgeReports(second.entries, ["entry-never-reported"]).map((kept) => kept.entryId), ["e9"], "an acknowledgement of something else deletes nothing");
+  });
+
   for (const entry of recordCases) {
     register(`job record: ${entry.name}`, () => {
       let record = pendingRecord;
@@ -252,6 +270,18 @@ export function runLifecycle(implementation: LifecycleRules, register: Register)
     assert.deepEqual(implementation.routeFromAgent(replaced.router, agentId, first, result, pairings), { accept: false, reason: "not_live" });
     assert.deepEqual(implementation.routeFromAgent(replaced.router, agentId, second, result, pairings), { accept: false, reason: "unknown_invocation" });
   });
+  register("routing: after a cancel only the invocation's termination is accepted, and a crossing result is discarded", () => {
+    const { agentId, first, invocationId } = routing;
+    const connected = implementation.connectAgent(emptyRouter, agentId, first).router;
+    const dispatched = implementation.dispatchTo(connected, agentId, invocationId);
+    assert.ok("router" in dispatched);
+    const stopped = implementation.stopInvocation(dispatched.router, invocationId);
+    const late: AgentMessage = { type: "result", invocationId, outcome: { result: { files: 3 } } };
+    assert.deepEqual(implementation.routeFromAgent(stopped, agentId, first, late, pairings), { accept: false, reason: "stopping" });
+    assert.deepEqual(implementation.routeFromAgent(stopped, agentId, first, { type: "host_request", invocationId, requestId: "r", operation: "state.read", input: {} }, pairings), { accept: false, reason: "stopping" });
+    assert.deepEqual(implementation.routeFromAgent(stopped, agentId, first, { type: "terminated", invocationId, progress: "ended" }, pairings), { accept: true });
+  });
+
   register("routing: a lost connection interrupts its invocations and an event must come through a held pairing", () => {
     const { agentId, first, invocationId } = routing;
     const connected = implementation.connectAgent(emptyRouter, agentId, first).router;

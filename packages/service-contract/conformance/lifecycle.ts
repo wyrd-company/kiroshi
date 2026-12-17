@@ -157,6 +157,20 @@ export const secondCrash = {
   remaining: ["e7"],
 } as const;
 
+/**
+ * Delivery across a lost acknowledgement and a second crash: the Agent reports e9 terminated at
+ * restart, the Controller records it but its acknowledgement is lost, the Agent crashes and recovers
+ * again, and delivers e9 as ended before restart. The Controller keeps its one record of e9,
+ * acknowledges it again, and only then does the Agent delete the entry.
+ */
+export const redelivery = {
+  entries: [entry("e9", "running", 109)],
+  firstRunning: ["109@t0"],
+  recordedAfterFirst: [{ entryId: "e9", outcome: "terminated_at_restart", progress: "unknown" }],
+  recordedAfterSecond: [{ entryId: "e9", outcome: "terminated_at_restart", progress: "unknown" }],
+  acknowledgedAfterSecond: ["e9"],
+} as const;
+
 // Job records ---------------------------------------------------------------------------------
 
 export interface RecordCase {
