@@ -28,7 +28,7 @@ import { parseArgs } from "node:util";
 import { checkDownloadRecord, loadReleaseInput } from "../release-input.mjs";
 import { Desktop, VIEW } from "./desktop.mjs";
 import { PNG, writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs";
-import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
+import { buildInputTrees, Environment, expect, gitIn, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
 import { assess } from "./decisions.mjs";
 import { readProxyFetches } from "./netlog.mjs";
@@ -83,11 +83,8 @@ save();
 
 // ---- Provenance ----
 
-// Paths a build reads from the Kiroshi repository. A build at another revision with the same trees
-// for these paths has the same inputs as one at the checked revision.
-const BUILD_INPUTS = ["derivation", "packages/frontend-extensions", "release-inputs", "scripts/kiroshi-build.mjs", "scripts/change-set.mjs", "scripts/stock-reference.mjs", "scripts/release-input.mjs", "scripts/upstream-build.mjs", "scripts/identity.mjs", "scripts/retention.mjs", "scripts/branding.mjs", "scripts/compare-output.mjs", "packages/service/src/protocol.mjs"];
-const git = (...args) => run("git", ["-C", kiroshiRoot, ...args], { env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))) });
-const treeOf = (revision) => Object.fromEntries(BUILD_INPUTS.map((path) => [path, git("rev-parse", `${revision}:${path}`)]));
+const git = (...args) => gitIn(kiroshiRoot, ...args);
+const treeOf = (revision) => buildInputTrees(kiroshiRoot, revision);
 
 function provenance() {
   const revision = git("rev-parse", "HEAD");

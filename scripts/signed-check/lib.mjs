@@ -16,6 +16,16 @@ export function run(command, args, extra = {}) {
   return execFileSync(command, args, { encoding: "utf8", stdio: [extra.input === undefined ? "ignore" : "pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024, ...extra }).trim();
 }
 
+// Paths a build reads from the Kiroshi repository. A build at another revision with the same trees
+// for these paths has the same inputs as one at the checked revision.
+export const BUILD_INPUTS = ["derivation", "packages/frontend-extensions", "release-inputs", "scripts/kiroshi-build.mjs", "scripts/change-set.mjs", "scripts/stock-reference.mjs", "scripts/release-input.mjs", "scripts/upstream-build.mjs", "scripts/identity.mjs", "scripts/retention.mjs", "scripts/branding.mjs", "scripts/compare-output.mjs", "packages/service/src/protocol.mjs"];
+
+/** Runs git in the checkout at `root`, without any GIT_ variable of the caller's environment. */
+export const gitIn = (root, ...args) => run("git", ["-C", root, ...args], { env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))) });
+
+/** The object id of each build input at `revision` in the checkout at `root`. */
+export const buildInputTrees = (root, revision) => Object.fromEntries(BUILD_INPUTS.map((path) => [path, gitIn(root, "rev-parse", `${revision}:${path}`)]));
+
 /** Waits until `predicate` returns a truthy value and returns it, or throws `message`. */
 export async function waitFor(predicate, message, timeout = 30_000, interval = 250) {
   const started = Date.now();
