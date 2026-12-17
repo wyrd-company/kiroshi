@@ -81,7 +81,9 @@ The state keeps two builds: the active one and the known-good one. Starting with
 node packages/service/bin/kiroshi-service.mjs status --state /var/lib/kiroshi
 ```
 
-To promote, start the replacement with the same `--state` once it has passed its checks, then stop the old process. Open windows lose the service for the moment no process listens and reload once Desktop accepts the replacement. A window that must load a fresh page during that moment, such as **View → Reload**, shows Desktop's **Custom frontend unavailable** page until the service answers, and returns by itself. **View → Restore Bundled Frontend** always returns a window to Desktop's own frontend.
+To promote, stop the old process, then start the replacement with the same `--state` and the new `--build`. A start records the new active build only once it listens. A start that fails before then, such as one made while the old process still holds the address, exits with code 3 and leaves the active and known-good builds and their folders as they were, so a later start or `--rollback` serves what it would have served before. Open windows lose the service for the moment no process listens and reload once Desktop accepts the replacement. A window that must load a fresh page during that moment, such as **View → Reload**, shows Desktop's **Custom frontend unavailable** page until the service answers, and returns by itself. **View → Restore Bundled Frontend** always returns a window to Desktop's own frontend.
+
+Desktop does not close a watch stream it gave up on, so a stalled stream stays open beside the one that replaced it. After one stall the window reconnects and reloads by itself. In a separate trial, repeated stalls against a healthy service with the same key brought the window to the unavailable page on the fifth stall; [issue 20](https://github.com/wyrd-company/kiroshi/issues/20) tracks it. **View → Restore Bundled Frontend** returns such a window to Desktop's own frontend.
 
 ## Exit codes
 
@@ -89,11 +91,11 @@ To promote, start the replacement with the same `--state` once it has passed its
 | --- | --- |
 | 0 | Stopped by SIGTERM or SIGINT, or a command finished |
 | 2 | Invalid options or configuration, such as an origin Desktop would refuse |
-| 3 | A startup check failed: the state, key, build or certificate |
+| 3 | A startup check failed, or the service could not listen: the state, key, build, certificate or address. The recorded builds are unchanged. |
 
 ## Staging controls
 
-The release routine's transition check runs a staging service with `--staging-control 127.0.0.1:<port>`, a loopback listener that holds each start and interval open. `--hold-listen` starts the process, loads its key and build and then waits for `POST /listen`. `POST /watches/end` ends the open watch streams while assets keep answering; `/watches/hold` leaves new watch requests unanswered until `/watches/release`; `/watches/stall` stops heartbeats until `/watches/resume`. `GET /status` and `GET /requests` report the instance, watches and signed requests. Never enable them on a service people use.
+The release routine's transition check runs a staging service with `--staging-control 127.0.0.1:<port>`, a loopback listener that holds each start and interval open. `--hold-listen` starts the process, loads its key and build and then waits for `POST /listen`. `POST /watches/end` ends the open watch streams while assets keep answering; `/watches/hold` leaves new watch requests unanswered until `/watches/release`; `/watches/stall` stops heartbeats until `/watches/resume`. `GET /status` reports the instance, builds, watches and the totals of requests and signed requests since the process started; `GET /requests` lists the latest 5000 requests. Never enable them on a service people use.
 
 ## Check it
 
