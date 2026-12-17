@@ -41,6 +41,8 @@ import {
   transitionRecord,
   releaseOutcome,
   markSessionRevoked,
+  isAgentValue,
+  isApiValue,
   submitCall,
   cancelCall,
   emptyLedger,
@@ -56,11 +58,40 @@ const ajv = new Ajv2020({ strict: true, allErrors: true });
 ajv.addSchema(api);
 ajv.addSchema(agent);
 
+/** Broken and extended copies of a value: an extra member, and each member removed or replaced by another type. */
+function variants(value: unknown): readonly unknown[] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return [null, 7, "x", [value]];
+  const record = value as Record<string, unknown>;
+  return [
+    { ...record, laterMember: true },
+    ...Object.keys(record).flatMap((key) => {
+      const { [key]: _removed, ...rest } = record;
+      return [rest, { ...record, [key]: null }, { ...record, [key]: 7 }, { ...record, [key]: "x" }, { ...record, [key]: {} }];
+    }),
+  ];
+}
+
+/** Comparisons of the package's own checker with Ajv, counted across the file. */
+export const compared = { values: 0, variants: 0 };
+
+/**
+ * Checks a value against the published schema with Ajv and with the package's own checker, which
+ * the client and the Controller use at their boundaries, and checks that both give the same
+ * answer for every broken or extended copy of it.
+ */
 function check(file: typeof api, definition: string, value: unknown): void {
   const validate = ajv.getSchema(`${file.$id}#/$defs/${definition}`);
   assert.ok(validate, `the schema defines ${definition}`);
-  const valid = validate(JSON.parse(JSON.stringify(value)));
+  const json = JSON.parse(JSON.stringify(value)) as unknown;
+  const valid = validate(json);
   assert.ok(valid, `${definition}: ${JSON.stringify(validate.errors)} for ${JSON.stringify(value)}`);
+  const own = file === api ? isApiValue : isAgentValue;
+  assert.equal(own(definition, json), true, `the package's checker accepts this ${definition}`);
+  compared.values += 1;
+  for (const variant of variants(json)) {
+    assert.equal(own(definition, variant), validate(variant) === true, `${definition}: the package's checker and Ajv disagree on ${JSON.stringify(variant).slice(0, 200)}`);
+    compared.variants += 1;
+  }
 }
 const apiValue = (definition: string, value: unknown): void => check(api, definition, value);
 const agentValue = (definition: string, value: unknown): void => check(agent, definition, value);
@@ -180,5 +211,12 @@ describe("protocol and lifecycle values", () => {
     for (const kept of recoverJournal(secondCrash.entries, () => false).entries) apiValue("JournalReport", kept.report);
     for (const message of deliverThreadEvent(subscriptions, delivery.pairing, delivery.event).messages) apiValue("ServerMessage", message);
     for (const entry of endingCases) for (const ended of endSubscriptions(subscriptions, pairings, entry.loss).ended) apiValue("ServerMessage", ended);
+  });
+});
+
+describe("the package's own checker", () => {
+  it("agreed with Ajv on every value above and every broken or extended copy", () => {
+    assert.ok(compared.values > 400 && compared.variants > 4000, JSON.stringify(compared));
+    console.log(`compared ${compared.values} values and ${compared.variants} variants with Ajv`);
   });
 });
