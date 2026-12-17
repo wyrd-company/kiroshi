@@ -9,7 +9,16 @@ import {
   availabilityCases,
   callCases,
   changeCases,
+  delivery,
+  endingCases,
+  journalCases,
+  pairings,
+  pendingRecord,
   placementState,
+  recordCases,
+  secondCrash,
+  subscriptions,
+  transcripts,
   walkthrough,
 } from "../conformance/index.ts";
 import {
@@ -18,6 +27,11 @@ import {
   availability,
   computeAssignment,
   decideCall,
+  deliverThreadEvent,
+  endSubscriptions,
+  recoverJournal,
+  recoverRecord,
+  transitionRecord,
 } from "../src/index.ts";
 import type { ApiError } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
@@ -34,6 +48,7 @@ function check(file: typeof api, definition: string, value: unknown): void {
   assert.ok(valid, `${definition}: ${JSON.stringify(validate.errors)} for ${JSON.stringify(value)}`);
 }
 const apiValue = (definition: string, value: unknown): void => check(api, definition, value);
+const agentValue = (definition: string, value: unknown): void => check(agent, definition, value);
 const withMessage = (error: Readonly<Record<string, unknown>>): ApiError => ({ message: "A caller-safe message.", ...error }) as ApiError;
 
 describe("decision values", () => {
@@ -65,5 +80,39 @@ describe("decision values", () => {
       if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
       else apiValue("ChangeResult", outcome.result);
     }
+  });
+});
+
+describe("protocol and lifecycle values", () => {
+  it("validate every message of every Agent transcript, from the side that sends it", () => {
+    let count = 0;
+    for (const entry of transcripts) {
+      for (const frame of entry.frames) {
+        agentValue(frame.from === "agent" ? "AgentMessage" : "ControllerMessage", frame.message);
+        count += 1;
+      }
+    }
+    assert.ok(count > 100, `only ${count} messages`);
+  });
+
+  it("validate job records, journal reports and event messages the rules produce", () => {
+    for (const entry of recordCases) {
+      let record = pendingRecord;
+      for (const event of entry.events) {
+        try {
+          record = transitionRecord(record, event);
+        } catch {
+          continue;
+        }
+        apiValue("JobRecord", record);
+      }
+    }
+    for (const state of ["pending", "dispatching", "running"] as const) apiValue("JobRecord", recoverRecord({ ...pendingRecord, state }, { kind: "server", environmentId: "env-b" }));
+    for (const entry of journalCases) {
+      for (const kept of recoverJournal(entry.entries, (pid, startTime) => entry.running.includes(`${pid}@${startTime}`)).entries) apiValue("JournalReport", kept.report);
+    }
+    for (const kept of recoverJournal(secondCrash.entries, () => false).entries) apiValue("JournalReport", kept.report);
+    for (const message of deliverThreadEvent(subscriptions, delivery.pairing, delivery.event).messages) apiValue("ServerMessage", message);
+    for (const entry of endingCases) for (const ended of endSubscriptions(subscriptions, pairings, entry.loss).ended) apiValue("ServerMessage", ended);
   });
 });
