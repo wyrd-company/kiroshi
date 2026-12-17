@@ -262,7 +262,7 @@ export const STEPS = [
       step.facts.bridgeMethods = bridge.methods;
       check(step, "the desktop bridge and backend address are unchanged", JSON.stringify(bridge.methods) === JSON.stringify(context.state.bridge.methods) && bridge.localServer === context.state.bridge.localServer, { methods: bridge.methods.length, localServer: bridge.localServer === context.state.bridge.localServer });
       step.facts.environments = await environmentsList(context);
-      check(step, "the paired server is still connected, with no second pairing", step.facts.environments.some((line) => line.includes("synthetic-remote")), step.facts.environments);
+      check(step, "the paired server is still listed, with no second pairing", step.facts.environments.some((line) => line.includes("synthetic-remote")), step.facts.environments);
       const text = await context.page.evaluate(() => document.body.innerText);
       check(step, "no Kiroshi sign-in or pairing is asked for", !/Sign in to Kiroshi|Kiroshi sign-in|Pair with Kiroshi|Kiroshi account/iu.test(text), "searched the page for a Kiroshi sign-in or pairing prompt");
       await openThread(context, TITLES.existing);
