@@ -3,8 +3,10 @@
 // each call for `CALL_RETENTION_MS` after its last change: a running call can be cancelled, a
 // finished one answers `finished`, and a cancel that arrives before its call is kept, so the call
 // is refused as `cancelled` when it arrives and never runs.
-import type { ApiError, CancelResult, Identifier } from "./schema.generated.ts";
+import type { ApiError, CallRequest, CancelResult, Identifier } from "./schema.generated.ts";
 import type { CallerModel } from "./model.ts";
+import { checkCallRequest } from "./decide.ts";
+import type { CallDecisionOptions } from "./decide.ts";
 
 /** How long the Controller remembers a call ID after the call's last change. */
 export const CALL_RETENTION_MS = 15 * 60 * 1000;
@@ -73,4 +75,18 @@ export function cancelCall(ledger: CallLedger, key: string, callId: Identifier, 
     case undefined:
       return { outcome: "unknown", ledger: set(ledger, key, callId, "cancel_requested", now) };
   }
+}
+
+export type Admission = { readonly outcome: "admitted"; readonly request: CallRequest; readonly ledger: CallLedger } | { readonly outcome: "error"; readonly error: ApiError; readonly ledger: CallLedger };
+
+/**
+ * Admits a decoded call to the ledger: its version, its credential and its whole shape first,
+ * then its call ID. A request refused before its ID is admitted leaves the ledger as it was, so
+ * a malformed or unsupported request can neither use up an ID nor answer a later cancel.
+ */
+export function admitCall(ledger: CallLedger, caller: CallerModel, decoded: unknown, options: Pick<CallDecisionOptions, "apiVersion" | "validateRequest">, now: number): Admission {
+  const checked = checkCallRequest(caller, decoded, options);
+  if (checked.outcome === "error") return { outcome: "error", error: checked.error, ledger };
+  const submitted = submitCall(ledger, callerKey(caller), checked.request.callId, now);
+  return submitted.outcome === "admitted" ? { outcome: "admitted", request: checked.request, ledger: submitted.ledger } : submitted;
 }

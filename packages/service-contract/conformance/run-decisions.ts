@@ -10,7 +10,6 @@ import type {
   CallDecision,
   CallDecisionOptions,
   CallerModel,
-  CallInput,
   ChangeActor,
   ChangeOutcome,
   ChangeRequest,
@@ -25,6 +24,7 @@ import type {
   ReadDecision,
   ReadResource,
   RecordedSession,
+  Admission,
   Release,
   ResolvedTarget,
   SessionEvent,
@@ -32,7 +32,7 @@ import type {
   Submission,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
-import { ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
+import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
 import { ana, settle } from "./world.ts";
@@ -43,13 +43,12 @@ export type Register = (name: string, check: () => void | Promise<void>) => void
 export interface ConformanceOptions {
   /** A JSON Schema 2020-12 validator, which result checks use for each operation's result schema. */
   readonly validate: (schema: Readonly<Record<string, unknown>>, value: unknown) => boolean;
-  /** Validates a request against the API's `CallRequest` schema for the version this contract defines. */
-  readonly validateRequest: (request: unknown) => boolean;
 }
 
 /** The decision and placement rules an implementation provides. */
 export interface DecisionRules {
-  decideCall(state: ControllerModel, caller: CallerModel, request: CallInput, options: CallDecisionOptions): CallDecision;
+  decideCall(state: ControllerModel, caller: CallerModel, request: unknown, options: CallDecisionOptions): CallDecision;
+  admitCall(ledger: CallLedger, caller: CallerModel, decoded: unknown, options: Pick<CallDecisionOptions, "apiVersion">, now: number): Admission;
   computeAssignment(state: ControllerModel): AssignmentView;
   visibleAssignment(state: ControllerModel, userId: string, pairings: readonly PairingModel[]): AssignmentView;
   availability(state: ControllerModel, enabled: readonly string[], pairings: readonly PairingModel[]): Availability;
@@ -81,7 +80,7 @@ function decisionShape(decision: CallDecision): unknown {
 export function runDecisions(implementation: DecisionRules, register: Register, options: ConformanceOptions): void {
   for (const entry of callCases) {
     register(`call: ${entry.name}`, () => {
-      const decision = implementation.decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateRequest: options.validateRequest, validateInput: () => entry.inputValid ?? true });
+      const decision = implementation.decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateInput: () => entry.inputValid ?? true });
       assert.deepEqual(decisionShape(decision), entry.expect);
     });
   }
@@ -168,6 +167,18 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
           ledger = result.ledger;
           assert.equal(result.outcome === "admitted" ? "admitted" : "reason" in result.error ? result.error.reason : result.error.code, step.expect, `${step.caller} submits ${step.callId} at ${step.at}`);
         }
+      }
+    });
+  }
+
+  for (const entry of admitCases) {
+    register(`call intake: ${entry.name}`, () => {
+      const admission = implementation.admitCall(emptyLedger, entry.caller, entry.body, { apiVersion: entry.apiVersion }, 0);
+      assert.equal(admission.outcome === "admitted" ? "admitted" : `${admission.error.code}/${"reason" in admission.error ? admission.error.reason : ""}`, entry.expect);
+      if (admission.outcome === "error") {
+        assert.deepEqual(admission.ledger, emptyLedger, "a refused request leaves the ledger as it was");
+        const later = implementation.admitCall(admission.ledger, entry.caller.authentication === "ok" ? entry.caller : { ...entry.caller, authentication: "ok" }, { callId: "c-admit", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} }, { apiVersion: "1.0" }, 1);
+        assert.equal(later.outcome, "admitted", "its call ID is still free");
       }
     });
   }

@@ -207,3 +207,29 @@ export const markCases: readonly MarkCase[] = [
   { name: "a session no ended pairing recorded is refused", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-a", sessionId: "session-unknown" }, expect: "unknown_session" },
   { name: "a session is matched by its server as well as its ID", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ana-a" }, expect: "unknown_session" },
 ];
+
+export interface AdmitCase {
+  readonly name: string;
+  readonly caller: CallerModel;
+  readonly apiVersion: string;
+  readonly body: unknown;
+  /** `admitted`, or the error code and reason. */
+  readonly expect: string;
+}
+
+const summarizeCall = { callId: "c-admit", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "release" } };
+
+/** Decoded bodies, any JSON value, checked before their call ID reaches the ledger. Each runs on an empty ledger, then a valid call with the same ID must still be admitted. */
+export const admitCases: readonly AdmitCase[] = [
+  { name: "a JSON null body under API 1.0 is malformed", caller: ana, apiVersion: "1.0", body: null, expect: "invalid_input/malformed_request" },
+  { name: "a JSON array body is malformed", caller: ana, apiVersion: "1.0", body: [summarizeCall], expect: "invalid_input/malformed_request" },
+  { name: "a JSON string body is malformed", caller: ana, apiVersion: "1.0", body: "call", expect: "invalid_input/malformed_request" },
+  { name: "a JSON number body is malformed", caller: ana, apiVersion: "1.0", body: 7, expect: "invalid_input/malformed_request" },
+  { name: "an object without a target names the missing target", caller: ana, apiVersion: "1.0", body: { callId: "c-admit", operation: "example.notes/v1/summarize", input: {} }, expect: "invalid_input/missing_target" },
+  { name: "a call ID of the wrong type is malformed", caller: ana, apiVersion: "1.0", body: { ...summarizeCall, callId: 7 }, expect: "invalid_input/malformed_request" },
+  { name: "a member API 1.0 does not define is malformed under 1.0", caller: ana, apiVersion: "1.0", body: { ...summarizeCall, priority: "high" }, expect: "invalid_input/malformed_request" },
+  { name: "a JSON null body under API 1.1 is refused for its version", caller: ana, apiVersion: "1.1", body: null, expect: "unsupported_version/api" },
+  { name: "the version is checked before the credential", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.1", body: null, expect: "unsupported_version/api" },
+  { name: "the credential is checked before the body", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.0", body: null, expect: "unauthenticated/invalid" },
+  { name: "a valid call is admitted", caller: ana, apiVersion: "1.0", body: summarizeCall, expect: "admitted" },
+];

@@ -16,6 +16,7 @@
 // step is dispatched to exactly the target it resolved, never anywhere else.
 import { acceptsVersion, API_VERSION } from "./versions.ts";
 import { parseOperationName } from "./names.ts";
+import { isApiValue } from "./validate.ts";
 import { agentReadiness, agentTarget, assignedPlugins, pinnedRelease, placementStatus } from "./assignment.ts";
 import type { AgentModel, CallerModel, ControllerModel, InstalledPlugin, PairingModel } from "./model.ts";
 import type {
@@ -39,7 +40,7 @@ export interface CallDecisionOptions {
   readonly apiVersion: string;
   /**
    * Validates the request against the `CallRequest` schema of the declared version, which is a
-   * version the Controller speaks by then. Implementations use a JSON Schema 2020-12 validator.
+   * version the Controller speaks by then. Defaults to the package's own checker of the published schema.
    */
   readonly validateRequest?: (request: unknown) => boolean;
   /** Validates input against the operation's input schema. Implementations use a JSON Schema 2020-12 validator. */
@@ -135,14 +136,26 @@ function findOperation(state: ControllerModel, name: string): { readonly plugin:
   return { code: "unknown_operation", message: message("unknown_operation") };
 }
 
-/** Decides a call. Pure: the Controller's records, the caller and the request decide it. */
-export function decideCall(state: ControllerModel, caller: CallerModel, request: CallInput, options: CallDecisionOptions): CallDecision {
-  if (!acceptsVersion(API_VERSION, options.apiVersion)) return fail({ code: "unsupported_version", message: message("api"), reason: "api", supported: [API_VERSION] });
-  if (caller.authentication !== "ok") return fail({ code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication });
-  if (options.validateRequest !== undefined) {
-    if (request.target === undefined) return fail({ code: "invalid_input", message: message("missing_target"), reason: "missing_target" });
-    if (!options.validateRequest(request)) return fail({ code: "invalid_input", message: message("malformed_request"), reason: "malformed_request" });
-  }
+/**
+ * Steps 1 to 3 of the decision, on the request as it was decoded: anything JSON can carry,
+ * including `null`. Nothing in the request is read before its version and credential are
+ * checked, and no member is read before the whole request matches the declared version's schema.
+ */
+export function checkCallRequest(caller: CallerModel, request: unknown, options: Pick<CallDecisionOptions, "apiVersion" | "validateRequest">): { readonly outcome: "valid"; readonly request: CallRequest } | { readonly outcome: "error"; readonly error: ApiError } {
+  if (!acceptsVersion(API_VERSION, options.apiVersion)) return { outcome: "error", error: { code: "unsupported_version", message: message("api"), reason: "api", supported: [API_VERSION] } };
+  if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
+  const malformed: ApiError = { code: "invalid_input", message: message("malformed_request"), reason: "malformed_request" };
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return { outcome: "error", error: malformed };
+  if (!("target" in request)) return { outcome: "error", error: { code: "invalid_input", message: message("missing_target"), reason: "missing_target" } };
+  if (!(options.validateRequest ?? ((value) => isApiValue("CallRequest", value)))(request)) return { outcome: "error", error: malformed };
+  return { outcome: "valid", request: request as CallRequest };
+}
+
+/** Decides a call. Pure: the Controller's records, the caller and the decoded request decide it. */
+export function decideCall(state: ControllerModel, caller: CallerModel, decoded: unknown, options: CallDecisionOptions): CallDecision {
+  const checked = checkCallRequest(caller, decoded, options);
+  if (checked.outcome === "error") return fail(checked.error);
+  const request = checked.request;
 
   const found = findOperation(state, request.operation);
   if ("code" in found) return fail(found);

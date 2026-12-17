@@ -29,9 +29,9 @@ import {
   finishCall,
   markSessionRevoked,
   mayReadJob,
+  admitCall,
   openAvailability,
   releaseOutcome,
-  submitCall,
   visibleAgents,
   visibleAssignment,
   visibleOperations,
@@ -77,6 +77,9 @@ export const STATUS: Readonly<Record<string, number>> = {
   backend_failed: 502,
   invalid_reply: 502,
 };
+
+/** A body that is not JSON. It fails the request schema like any other value. */
+const UNREADABLE = Symbol("unreadable");
 
 export interface FakeController {
   readonly apiUrl: string;
@@ -212,10 +215,16 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
     },
   };
 
+  /** The decoded body: any JSON value, `undefined` when empty, or `unreadable` when it is not JSON. */
   async function body(request: IncomingMessage): Promise<unknown> {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    return chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (chunks.length === 0) return undefined;
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    } catch {
+      return UNREADABLE;
+    }
   }
 
   /** Answers a read the caller may make, with the caller's own view of it. */
@@ -228,21 +237,17 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
   }
 
   async function call(request: IncomingMessage, response: ServerResponse, caller: CallerModel, declared: string): Promise<void> {
-    const sent = await body(request);
-    check("CallRequest", sent, "client sent");
-    const input = sent as { callId: string; input: unknown };
+    const decoded = await body(request);
     if (options.admitDelayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.admitDelayMs));
+    // The version was checked before the body was read. The whole decoded body is checked before
+    // any member is read or its call ID reaches the ledger, with the contract's own checker.
+    const admission = admitCall(ledger, caller, decoded === UNREADABLE ? undefined : decoded, { apiVersion: declared }, Date.now());
+    ledger = admission.ledger;
+    if (admission.outcome === "error") return fail(response, admission.error);
+    const input = admission.request;
     const key = callerKey(caller);
-    const admitted = submitCall(ledger, key, input.callId, Date.now());
-    ledger = admitted.ledger;
-    if (admitted.outcome === "error") return fail(response, admitted.error);
     const state = fake.state;
-    // The declared version was checked before the body was read; the body is validated against that version's schema.
-    const decision = decideCall(state, caller, sent as never, {
-      apiVersion: declared,
-      validateRequest: (value) => ajv.getSchema(`${api.$id}#/$defs/CallRequest`)!(value) === true,
-      validateInput: (operation, value) => ajv.validate(operation.input, value),
-    });
+    const decision = decideCall(state, caller, input, { apiVersion: declared, validateInput: (operation, value) => ajv.validate(operation.input, value) });
     if (decision.outcome === "error") {
       ledger = finishCall(ledger, key, input.callId, Date.now());
       return fail(response, decision.error);
