@@ -9,6 +9,7 @@
 //     --downloads <verified downloads dir> --image <signed-check image> --out <evidence dir> \
 //     [--prefix <name>] [--cdp-port <port>] [--cold-starts 5] [--parts <regex>]
 //     [--wayland-evidence <capture-sounds trial results.json>] [--final-acceptance]
+//     [--network-image <packet filter helper image>] [--stall-origins https,loopback]
 //
 // Each part ends passed, failed, blocked (evidence it needs could not be had here),
 // pending-decision (an outcome the operator has to judge) or deferred (evidence an operator
@@ -34,6 +35,7 @@ import { assess } from "./decisions.mjs";
 import { readProxyFetches } from "./netlog.mjs";
 import { atUseCoverage, atUseSteps, chooseOption, deepText, go, proxyRequestsIn, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "./work.mjs";
+import { repeatedStalls } from "./repeated-stalls.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const kiroshiRoot = resolve(here, "..", "..");
@@ -52,6 +54,8 @@ const { values: options } = parseArgs({
     parts: { type: "string" },
     "wayland-evidence": { type: "string" },
     "final-acceptance": { type: "boolean" },
+    "network-image": { type: "string" },
+    "stall-origins": { type: "string", default: "https,loopback" },
     node: { type: "string", default: dirname(dirname(process.execPath)) },
     "service-image": { type: "string", default: "node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5" },
     keep: { type: "boolean" },
@@ -928,6 +932,17 @@ async function main() {
     return { whileWatching: entry.whileWatching, reload: { unavailable: entry.reload.unavailable, ms: entry.reload.ms }, pickerSameSession: { warned: Boolean(entry.pickerSameSession.dialog), refused: Boolean(entry.pickerSameSession.pickerError) }, startup: entry.startup.bundled, warnedAfterRestart: Boolean(entry.picker.dialog) };
   });
 
+  await part("repeated-stalls", "repeated watch stalls: twelve in one session on each origin, with a second session following the same service", async (entry) =>
+    repeatedStalls({
+      environment, desktop, chromium: desktop.chromium, switches: SPEECH_SWITCHES, here, work, builds, node: options.node, image: options.image, networkImage: options["network-image"], cdpPort: Number(options["cdp-port"]),
+      origins: options["stall-origins"].split(",").map((origin) => origin.trim()),
+      targets: {
+        loopback: { host: loop, origin: LOOP_ORIGIN, get process() { return loopProcess; }, set process(value) { loopProcess = value; } },
+        https: { host: lan, origin: LAN_ORIGIN, get process() { return lanProcess; }, set process(value) { lanProcess = value; } },
+      },
+      buildWork, checkWork, fail, save,
+    }, entry));
+
   await part("tampering-and-origins", "tampered responses and origins Desktop or the service refuse", async (entry) => {
     // A relay that changes bytes after the service signed them.
     run("docker", ["exec", "-d", environment.names.loop, "sh", "-c", "exec node /tamper.mjs 3782 3780 >> /logs/tamper.log 2>&1"]);
@@ -1338,7 +1353,7 @@ try {
   await desktop?.disconnect();
   process.stdout.write(`${summary.result}: ${summary.passed}/${summary.total} parts\n`);
   if (!options.keep) {
-    for (const name of [environment.names.loop, environment.names.lan, environment.names.desktop]) {
+    for (const name of [environment.names.loop, environment.names.lan, environment.names.desktop, environment.names.desktop2, environment.names.netctl].filter(Boolean)) {
       try {
         run("docker", ["rm", "-f", name]);
       } catch {}

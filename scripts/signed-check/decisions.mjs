@@ -148,6 +148,14 @@ export function itemsFor(part, results, { wayland = null } = {}) {
     case "private-https":
       if (part.longBlock?.reconnect?.usable && workKept(part.longBlock.workCheck)) raise("watch-reconnect-reload", "judgment", "a 60-second block of the network path ended the watch; Desktop reloaded the window once by itself when the path cleared, with the work intact");
       break;
+    case "repeated-stalls":
+      // Each stall ends with the same reconnect reload as watch-reconnect; the part's own criteria
+      // decide whether it recovered, and the reload itself awaits the same judgment.
+      for (const run of part.runs ?? []) {
+        const recovered = (run.cycles ?? []).filter((cycle) => cycle.session1?.automatic?.outcome === "usable" && cycle.session1?.work?.passed);
+        if (recovered.length) raise("watch-reconnect-reload", "judgment", `${run.origin}: after ${recovered.length} of ${run.cycles.length} watch stalls Desktop reloaded the stalled session's window once by itself, with the work intact; the other session kept its document`);
+      }
+      break;
     case "identity-change":
       if (part.reload?.unavailable) raise("changed-key-recovery", "judgment", `another key at the saved address: Reload reached Desktop's unavailable page after ${(part.reload.ms / 1000).toFixed(1)} s${part.pickerSameSession?.pickerError ? ", and choosing the service again in the same session was refused" : ""}; Desktop then started on its bundled frontend`);
       break;

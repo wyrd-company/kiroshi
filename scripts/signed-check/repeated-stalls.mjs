@@ -1,0 +1,635 @@
+// The repeated-stall part of the signed Desktop check. One unmodified Desktop session follows a
+// trusted Kiroshi service through consecutive stalls of its watch stream, alternately a paused
+// heartbeat on that session's watch and a blocked network path between that session and the
+// service, while a second Desktop session with its own profile follows the same service process.
+// After every stall Desktop's automatic reconnect reload and a native Reload must reach a usable
+// window, and both sessions keep their work. See README.md in this folder.
+//
+// Stock Desktop gives up a watch after three missed 15-second heartbeats and opens a new one:
+// https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L120-L157
+// https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/app/DesktopCustomFrontend.ts#L118-L138
+// Session 1 runs with Chromium's network log, which shows which of Desktop's requests to the
+// service stay open and how long the others took.
+import { execFile, execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+import { Desktop, VIEW } from "./desktop.mjs";
+import { Environment, expect, now, run, sleep, waitFor } from "./lib.mjs";
+import { go } from "./walk.mjs";
+
+const execFileAsync = promisify(execFile);
+
+export const STALLS = 12;
+// Longer than Desktop's three missed heartbeats, so Desktop gives up the watch during the block.
+export const BLOCK_MS = 60_000;
+const WATCH_PATH = "/@t3code/desktop-frontend";
+// Session 1 is the check's Desktop, started as the container's user t3 (uid and gid 1001). Session
+// 2 on loopback runs as the same user with group 1002, so the packet filter tells them apart.
+const SESSION1_GID = 1001;
+const SESSION2_USER = "1001:1002";
+const MARK = "0x42";
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+/**
+ * Settles one stall cycle against the part's criteria. `limits` holds session 1's slowest healthy
+ * native Reload and signed probe, its automatic reload after the first stall, and session 2's
+ * slowest healthy probe. Returns the failures, an empty list when the cycle passed.
+ */
+export function cycleFailures(cycle, limits) {
+  const failures = [];
+  const label = `${cycle.origin} stall ${cycle.index} (${cycle.kind})`;
+  const s1 = cycle.session1;
+  if (!s1.reconnect?.watch) failures.push(`${label}: Desktop opened no new watch within ${Math.round((s1.reconnect?.waitedMs ?? 0) / 1000)} s`);
+  if (s1.automatic?.outcome !== "usable") failures.push(`${label}: the automatic reload ended: ${s1.automatic?.outcome ?? "unrecorded"}`);
+  else if (limits.automaticMs !== null && s1.automatic.afterWatchMs > 2 * limits.automaticMs) failures.push(`${label}: the automatic reload took ${s1.automatic.afterWatchMs} ms after the new watch, over twice the first stall's ${limits.automaticMs} ms`);
+  if (s1.probe?.status !== 200) failures.push(`${label}: the signed probe got ${s1.probe?.status ?? s1.probe?.error}`);
+  else if (s1.probe.ms > 2 * limits.probeMs) failures.push(`${label}: the signed probe took ${s1.probe.ms} ms, over twice the slowest healthy ${limits.probeMs} ms`);
+  if (s1.reload?.outcome !== "usable") failures.push(`${label}: native Reload ended: ${s1.reload?.outcome ?? "unrecorded"} after ${s1.reload?.ms} ms`);
+  else if (s1.reload.ms > 2 * limits.reloadMs) failures.push(`${label}: native Reload took ${s1.reload.ms} ms, over twice the slowest healthy ${limits.reloadMs} ms`);
+  if (!s1.work?.passed) failures.push(`${label}: session 1's work ${JSON.stringify(s1.work?.items ?? null)}`);
+  const s2 = cycle.session2;
+  if (!s2.sameDocument) failures.push(`${label}: session 2 left its document: ${JSON.stringify(s2.state)}`);
+  if (s2.documentLoads !== 0) failures.push(`${label}: session 2 loaded ${s2.documentLoads} documents`);
+  if (!s2.watchOpen) failures.push(`${label}: session 2's watch ${s2.watch} closed`);
+  if (s2.newWatches) failures.push(`${label}: session 2 opened ${s2.newWatches} new watches`);
+  if (!(s2.heartbeatAgeMs <= 20_000)) failures.push(`${label}: session 2's watch had no heartbeat for ${s2.heartbeatAgeMs} ms`);
+  if (s2.probe?.status !== 200) failures.push(`${label}: session 2's signed probe got ${s2.probe?.status ?? s2.probe?.error}`);
+  else if (s2.probe.ms > 2 * limits.session2ProbeMs) failures.push(`${label}: session 2's signed probe took ${s2.probe.ms} ms, over twice its slowest healthy ${limits.session2ProbeMs} ms`);
+  if (!s2.work?.passed) failures.push(`${label}: session 2's work ${JSON.stringify(s2.work?.items ?? null)}`);
+  if (!cycle.service.sameInstance) failures.push(`${label}: the service instance changed`);
+  if (!cycle.service.controlsOk) failures.push(`${label}: a direct control failed: ${JSON.stringify(cycle.service.controls)}`);
+  if (!cycle.trust.unchanged) failures.push(`${label}: a saved source changed: ${JSON.stringify(cycle.trust)}`);
+  if (cycle.trust.dialog) failures.push(`${label}: a dialog opened: ${JSON.stringify(cycle.trust.dialog)}`);
+  return failures;
+}
+
+/** A run's own failures beyond its cycles: too few stalls, a missing kind, or more retained watches. */
+export function runFailures(record) {
+  const failures = [];
+  const counts = record.cycles.map((cycle) => cycle.service?.session1Watches).filter((count) => typeof count === "number");
+  if (record.cycles.length < STALLS) failures.push(`${record.origin}: ${record.cycles.length} stalls instead of ${STALLS}`);
+  for (const kind of ["heartbeat", "network"]) if (!record.cycles.some((cycle) => cycle.kind === kind)) failures.push(`${record.origin}: no ${kind} stall`);
+  if (counts.length && counts.at(-1) > counts[0]) failures.push(`${record.origin}: the service held ${counts.at(-1)} watches for session 1 after the last stall, ${counts[0]} after the first`);
+  return failures;
+}
+
+/**
+ * From Chromium's network log of a session: each watch request to `origin`, with when it started and
+ * ended (null while still open when the log ended), and the other requests to the origin with how
+ * long each took. Times are Unix milliseconds.
+ */
+export function watchRequests(text, origin) {
+  const trimmed = text.trimEnd().replace(/,$/u, "");
+  let log = null;
+  for (const candidate of [trimmed, `${trimmed}]}`, `${trimmed}\n]}`]) {
+    try {
+      log = JSON.parse(candidate);
+      break;
+    } catch {}
+  }
+  log ??= JSON.parse(`${trimmed.slice(0, trimmed.lastIndexOf("},") + 1)}]}`);
+  const types = Object.fromEntries(Object.entries(log.constants.logEventTypes).map(([name, value]) => [value, name]));
+  const phases = log.constants.logEventPhase;
+  const errors = Object.fromEntries(Object.entries(log.constants.netError ?? {}).map(([name, value]) => [value, name]));
+  const offset = Number(log.constants.timeTickOffset);
+  const requests = new Map();
+  let loggedUntilMs = 0;
+  for (const event of log.events ?? []) {
+    const at = Number(event.time) + offset;
+    loggedUntilMs = Math.max(loggedUntilMs, at);
+    const type = types[event.type];
+    const id = event.source?.id;
+    if (type === "URL_REQUEST_START_JOB" && event.params?.url?.startsWith(origin) && !requests.has(id)) {
+      const url = new URL(event.params.url);
+      requests.set(id, { path: url.pathname + url.search, startMs: at, endMs: null, netError: null });
+    }
+    const request = requests.get(id);
+    if (!request) continue;
+    if (type === "REQUEST_ALIVE" && event.phase === phases.PHASE_END) {
+      request.endMs = at;
+      if (event.params?.net_error) request.netError = errors[event.params.net_error] ?? `net error ${event.params.net_error}`;
+    }
+  }
+  const all = [...requests.values()];
+  return {
+    loggedUntilMs,
+    watches: all.filter((request) => request.path === WATCH_PATH),
+    others: all.filter((request) => request.path !== WATCH_PATH).map((request) => ({ ...request, ms: request.endMs === null ? null : request.endMs - request.startMs })),
+  };
+}
+
+/** An environment for a second Desktop session: its own container, or its own group, display and home. */
+class SessionEnvironment extends Environment {
+  constructor(base, { container, user = null, display = ":99", home = "/home/t3", label }) {
+    super({ prefix: base.prefix, evidence: base.evidence });
+    this.names = { ...base.names, desktop: container };
+    Object.assign(this, { user, display, home, label });
+  }
+
+  exec(container, script, extra = {}) {
+    return run("docker", ["exec", "-i", ...(this.user ? ["-u", this.user] : []), container, "bash", "-c", script], extra);
+  }
+
+  desktopShell(script, extra) {
+    return this.exec(this.names.desktop, `export DISPLAY=${this.display}; . /tmp/session.env 2>/dev/null; export HOME=${this.home}; cd ${this.home}; ${script}`, extra);
+  }
+
+  screenshot(name) {
+    const file = `shots/${this.label}-${name}.png`;
+    writeFileSync(join(this.evidence, file), execFileSync("docker", ["exec", this.names.desktop, "bash", "-c", `DISPLAY=${this.display} import -window root png:-`], { maxBuffer: 64 * 1024 * 1024 }));
+    return file;
+  }
+
+  region(x, y, width, height) {
+    return execFileSync("docker", ["exec", this.names.desktop, "bash", "-c", `DISPLAY=${this.display} import -window root -crop ${width}x${height}+${x}+${y} rgb:-`], { maxBuffer: 64 * 1024 * 1024 });
+  }
+
+  xdo(args) {
+    return this.desktopShell(`W=$(xdotool search --onlyvisible --classname "com.t3tools.t3code" | head -1); xdotool windowactivate --sync $W >/dev/null 2>&1; ${args}`);
+  }
+
+  backendThreads() {
+    const text = this.desktopShell(`/opt/t3-server/t3 thread list --project ${this.home}/project --json 2>/dev/null || echo '[]'`);
+    try {
+      return JSON.parse(text);
+    } catch {
+      return [];
+    }
+  }
+}
+
+/** Session 2's Desktop. Nothing in it goes through native input, so no key is left held. */
+class SessionDesktop extends Desktop {
+  constructor(environment, options) {
+    super(environment, options);
+    Object.assign(this, { launchCommand: options.launchCommand, quitCommand: options.quitCommand });
+  }
+
+  releaseHeldKeys() {
+    return [];
+  }
+
+  async launch(switches = this.switches) {
+    this.launchedAt = Date.now();
+    this.environment.log("desktop-launch", { detail: `${this.environment.label}: ${this.environment.desktopShell(this.launchCommand(switches))} ${switches.join(" ")}`.trim() });
+    await this.connect(90_000);
+    this.placeWindow();
+    return this.launchedAt;
+  }
+
+  async quit() {
+    await this.disconnect();
+    this.environment.log("desktop-quit", { detail: `${this.environment.label}: ${this.environment.desktopShell(this.quitCommand)}` });
+  }
+}
+
+/** Completes Desktop's first-run welcome in session 2's new profile and adds the synthetic project. */
+async function welcome(desktop) {
+  const page = desktop.page;
+  await waitFor(async () => {
+    const state = await desktop.state();
+    return state.kiroshi !== null && state.customFrontend === true && /Skip for now/u.test(await page.evaluate(() => document.body.innerText));
+  }, "Session 2 did not show Desktop's welcome in Kiroshi", 120_000, 500);
+  await page.getByText("Skip for now").click();
+  await page.getByRole("button", { name: "Start without an agent" }).click();
+  await page.getByRole("button", { name: "Add project" }).first().click();
+  await page.getByText("Local folder", { exact: true }).click();
+  const field = page.getByPlaceholder("Enter path (e.g. ~/projects/my-app)");
+  await field.fill("~/project/");
+  await sleep(800);
+  await field.press("Enter");
+  await waitFor(async () => /^#\/draft\//u.test((await desktop.state()).hash), "Session 2's project did not open a draft", 30_000);
+}
+
+/** Saves the source as Desktop saves it when a user chooses the service, in the profile at `home`. */
+const saveSourceScript = (home, saved) => `cd ${home}/.t3/userdata && /opt/node/bin/node -e 'const fs = require("node:fs"); const file = "desktop-settings.json"; const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {}; settings.customFrontend = ${JSON.stringify(saved)}; fs.writeFileSync(file, JSON.stringify(settings));'`;
+
+/** A new profile in `home` as the container's start script makes one: the project and the Replay agent. */
+const profileScript = (home, saved) => `set -e
+mkdir -p ${home}/.t3/userdata ${home}/project
+cp -R /fixtures/project/. ${home}/project/
+git -C ${home}/project init -q -b main
+git -c user.name=Synthetic -c user.email=synthetic@example.invalid -C ${home}/project add -A
+git -c user.name=Synthetic -c user.email=synthetic@example.invalid -C ${home}/project commit -q -m "Synthetic start"
+cat >${home}/.t3/userdata/settings.json <<'JSON'
+{"providerInstances": {"devReplay": {"displayName": "Replay (dev)", "driver": "acpRegistry",
+  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}}}}
+JSON
+${saveSourceScript(home, saved)}`;
+
+const networkAddress = (environment, container) => run("docker", ["inspect", "-f", `{{(index .NetworkSettings.Networks "${environment.names.network}").IPAddress}}`, container]);
+
+/**
+ * Runs the part: one run per origin in `ctx.origins`. `ctx` holds the check's environment, session
+ * 1's Desktop, the service hosts and the helpers the part uses; see signed-check.mjs.
+ */
+export async function repeatedStalls(ctx, entry) {
+  const { environment } = ctx;
+  expect(ctx.networkImage, "The repeated-stall part needs --network-image, the packet filter helper built from scripts/signed-check/network");
+  for (const origin of ctx.origins) expect(ctx.targets[origin], `--stall-origins names ${origin}; the origins are https and loopback`);
+  // A helper in session 1's network namespace that changes its packet filter.
+  environment.names.netctl = `${environment.prefix}-netctl`;
+  run("docker", ["run", "-d", "--name", environment.names.netctl, "--network", `container:${environment.names.desktop}`, "--cap-add", "NET_ADMIN", ctx.networkImage, "sleep", "infinity"]);
+  const filter = (rules) => environment.exec(environment.names.netctl, rules);
+  entry.networkHelper = { image: ctx.networkImage, iptables: filter("iptables -V"), capability: "NET_ADMIN in session 1's network namespace only" };
+  entry.runs = [];
+  try {
+    for (const origin of ctx.origins) {
+      const record = { origin, cycles: [], startedAt: now() };
+      entry.runs.push(record);
+      try {
+        await originRun(ctx, entry, record, filter);
+      } catch (error) {
+        record.error = String(error.stack ?? error.message).split("\n").slice(0, 4).join("\n");
+        ctx.fail(entry, `${origin}: ${record.error.split("\n")[0]}`);
+      } finally {
+        record.finishedAt = now();
+        ctx.save();
+      }
+      for (const failure of runFailures(record)) ctx.fail(entry, failure);
+    }
+  } finally {
+    run("docker", ["rm", "-f", environment.names.netctl]);
+  }
+  return entry.runs.map((record) => ({ origin: record.origin, stalls: record.cycles.length, session1WatchesAfterFirst: record.cycles[0]?.service?.session1Watches ?? null, session1WatchesAfterLast: record.cycles.at(-1)?.service?.session1Watches ?? null, failedStalls: record.cycles.filter((cycle) => cycle.failures?.length).map((cycle) => cycle.index) }));
+}
+
+async function originRun(ctx, entry, record, filter) {
+  const { environment, desktop } = ctx;
+  const origin = record.origin;
+  const target = ctx.targets[origin];
+  const host = target.host;
+  const netLog = `/tmp/netlog-repeated-stalls-${origin}.json`;
+  // Mark session 1's connections to the service before it opens any, so a block drops them alone.
+  const serviceAddress = origin === "loopback" ? "127.0.0.1" : networkAddress(environment, host.container);
+  const markRule = `OUTPUT -p tcp --syn -d ${serviceAddress} --dport ${new URL(target.origin).port} -m owner --gid-owner ${SESSION1_GID} -j CONNMARK --set-mark ${MARK}`;
+  filter(`iptables -t mangle -A ${markRule}`);
+  record.network = { markRule, block: `iptables -I OUTPUT -m connmark --mark ${MARK} -j DROP; iptables -I INPUT -m connmark --mark ${MARK} -j DROP`, blockMs: BLOCK_MS };
+  let session2 = null;
+  let relaunched = false;
+  try {
+    // Session 1 on this origin, then started again with the network log against a new process of
+    // the same service, so the run starts with no watch left from earlier parts.
+    if (desktop.savedSource()?.server !== target.origin) {
+      const before = (await desktop.state().catch(() => null))?.timeOrigin ?? null;
+      const since = Date.now();
+      record.selection = await desktop.choose(target.origin, { shot: `stalls-${origin}-select` });
+      const load = await desktop.waitUsable(since, { kind: "kiroshi", after: before, timeout: 90_000 });
+      expect(load.usable, `Session 1 did not load Kiroshi from ${target.origin}`);
+    }
+    const saved1 = desktop.savedSource();
+    expect(saved1?.server === target.origin, `Session 1 saved ${JSON.stringify(saved1)}`);
+    await desktop.quit();
+    relaunched = true;
+    await host.stop(target.process);
+    target.process = host.start({ build: "/builds/kiroshi" });
+    await host.ready(target.process);
+    const service = target.process;
+    const ready = host.events(service).find((event) => event.event === "ready");
+    const instance = host.control(service, "GET", "/status").instance;
+    record.service = { process: service.name, instance, fingerprint: ready.fingerprint };
+    const switches = [...ctx.switches, `--log-net-log=${netLog}`];
+    record.session1 = { switches };
+    let since = await desktop.launch(switches);
+    const start1 = await desktop.waitUsable(since, { kind: "kiroshi", timeout: 90_000 });
+    expect(start1.usable, "Session 1 did not start on Kiroshi from its saved source");
+    await desktop.waitRetention();
+    const work1 = await ctx.buildWork(desktop, `stalls-${origin}`);
+    record.session1.work = work1;
+
+    // Session 2, from the same source address (loopback) or another (private HTTPS).
+    session2 = await startSession2(ctx, origin, saved1);
+    record.session2 = { ...session2.describe };
+    const before2 = new Set(host.control(service, "GET", "/watches").map((watch) => watch.id));
+    since = await session2.desktop.launch(ctx.switches);
+    await welcome(session2.desktop);
+    const start2 = await session2.desktop.waitUsable(since, { kind: "kiroshi", timeout: 60_000 });
+    expect(start2.usable, "Session 2 is not usable on Kiroshi after the welcome");
+    await session2.desktop.waitRetention();
+    const work2 = await ctx.buildWork(session2.desktop, `second-${origin}`);
+    record.session2.work = work2;
+    const opened2 = host.control(service, "GET", "/watches").filter((watch) => !before2.has(watch.id));
+    expect(opened2.length === 1, `Session 2 opened ${opened2.length} watches at its start: ${JSON.stringify(opened2)}`);
+    const watch2 = opened2[0];
+    record.session2.watch = watch2;
+    expect(watch2.remoteAddress.endsWith(session2.address), `Session 2's watch came from ${watch2.remoteAddress}, not ${session2.address}`);
+    const saved2 = session2.desktop.savedSource();
+
+    const probe = async (session, tag) => {
+      // Three requests in a row; the probe's time is their median.
+      const samples = [];
+      for (let index = 1; index <= 3 && !samples.some((sample) => sample.status !== 200); index += 1) samples.push(await signedProbe(session, `${origin}-${tag}-${index}`));
+      const failed = samples.find((sample) => sample.status !== 200);
+      return { status: failed ? (failed.status ?? null) : 200, error: failed?.error ?? null, ms: median(samples.map((sample) => sample.ms ?? Number.POSITIVE_INFINITY)), samples };
+    };
+    const controls = () => directControls(ctx, origin, target, instance, ready.fingerprint);
+
+    // A healthy baseline: probes and native Reloads in session 1 around an idle period longer than
+    // Desktop's watch timeout, and probes in session 2.
+    const baseline = { session1: [], session2: [] };
+    for (let index = 1; index <= 2; index += 1) {
+      await go(desktop.page, work1.route);
+      await sleep(1000);
+      const probe1 = await probe(desktop, `baseline-${index}`);
+      const reload1 = await nativeReload(desktop, environment, `stalls-${origin}-baseline-${index}`);
+      await desktop.waitRetention().catch(() => null);
+      const probe2 = await probe(session2.desktop, `baseline-${index}-second`);
+      baseline.session1.push({ probe: probe1, reload: reload1 });
+      baseline.session2.push({ probe: probe2 });
+      expect(probe1.status === 200 && reload1.outcome === "usable" && probe2.status === 200, `Healthy baseline ${index} failed: ${JSON.stringify({ probe1, reload1, probe2 })}`);
+      if (index === 1) await sleep(50_000);
+    }
+    baseline.controls = await controls();
+    baseline.watches = host.control(service, "GET", "/watches");
+    record.baseline = baseline;
+    const limits = {
+      reloadMs: Math.max(...baseline.session1.map((sample) => sample.reload.ms)),
+      probeMs: Math.max(...baseline.session1.map((sample) => sample.probe.ms)),
+      session2ProbeMs: Math.max(...baseline.session2.map((sample) => sample.probe.ms)),
+      automaticMs: null,
+    };
+    record.limits = limits;
+    ctx.save();
+
+    for (let index = 1; index <= STALLS; index += 1) {
+      const kind = index % 2 === 1 ? "heartbeat" : "network";
+      const cycle = { origin, index, kind, startedAt: now() };
+      record.cycles.push(cycle);
+      await go(desktop.page, work1.route).catch(() => {});
+      await sleep(1000);
+      const marker2 = await session2.desktop.mark();
+      const state2 = await session2.desktop.state();
+      await desktop.mark();
+      const state1 = await desktop.state();
+      const watchesBefore = host.control(service, "GET", "/watches");
+      // Desktop follows the newest watch it opened; older ones are watches it gave up.
+      const followed = watchesBefore.filter((watch) => watch.id !== watch2.id).at(-1);
+      cycle.before = { watches: watchesBefore, followed: followed?.id ?? null, document: state1.timeOrigin };
+      const eventsBefore = host.events(service).length;
+      const cycleStart = Date.now();
+      cycle.stalledAt = new Date(cycleStart).toISOString();
+      if (kind === "heartbeat") host.control(service, "POST", `/watches/stall?watch=${followed.id}`);
+      else {
+        filter(`iptables -I OUTPUT 1 -m connmark --mark ${MARK} -j DROP && iptables -I INPUT 1 -m connmark --mark ${MARK} -j DROP`);
+        environment.log("path-blocked", { detail: `session 1's connections to ${target.origin} for ${BLOCK_MS / 1000} s` });
+        await sleep(BLOCK_MS);
+        cycle.filterCounters = filter("iptables -L OUTPUT -v -n -x | sed -n 3p; iptables -L INPUT -v -n -x | sed -n 3p");
+        filter(`iptables -D OUTPUT -m connmark --mark ${MARK} -j DROP && iptables -D INPUT -m connmark --mark ${MARK} -j DROP`);
+        environment.log("path-restored", { detail: `session 1's connections to ${target.origin}` });
+        cycle.unblockedAt = now();
+      }
+      // Desktop opens a new watch once it gives up the stalled one; after a block, once the path clears.
+      const reconnectWithin = kind === "heartbeat" ? 90_000 : BLOCK_MS + 45_000;
+      const watchEvent = await waitFor(() => host.events(service).slice(eventsBefore).find((event) => event.event === "watch-open" && event.watch !== watch2.id) ?? null, "no new watch", Math.max(1000, reconnectWithin - (Date.now() - cycleStart)), 200).catch(() => null);
+      cycle.session1 = { reconnect: { watch: watchEvent?.watch ?? null, openedAt: watchEvent?.at ?? null, afterStallMs: watchEvent ? Date.parse(watchEvent.at) - cycleStart : null, waitedMs: Date.now() - cycleStart } };
+      if (kind === "heartbeat") {
+        // A transient stall: the watch's heartbeat resumes if the watch is still open.
+        if (host.control(service, "GET", "/watches").some((watch) => watch.id === followed.id)) host.control(service, "POST", `/watches/resume?watch=${followed.id}`);
+        cycle.resumedAt = now();
+      }
+      cycle.session1.automatic = await automaticReload(desktop, state1.timeOrigin, watchEvent ? Date.parse(watchEvent.at) : null, 40_000);
+      if (cycle.session1.automatic.outcome !== "usable") cycle.session1.automatic.screenshot = environment.screenshot(`stalls-${origin}-${index}-automatic`);
+      if (limits.automaticMs === null && cycle.session1.automatic.outcome === "usable") limits.automaticMs = cycle.session1.automatic.afterWatchMs;
+      if (cycle.session1.automatic.outcome === "usable") await desktop.waitRetention().catch(() => null);
+      await go(desktop.page, work1.route).catch(() => {});
+      await sleep(1000);
+      cycle.session1.probe = await probe(desktop, `stall-${index}`);
+      const controlsDuringReload = controls();
+      cycle.session1.reload = await nativeReload(desktop, environment, `stalls-${origin}-${index}`);
+      const reloadControls = await controlsDuringReload;
+      if (cycle.session1.reload.outcome === "usable") await desktop.waitRetention().catch(() => null);
+      cycle.session1.work = await ctx.checkWork(desktop, work1, { navigate: true });
+      // Session 2: the same document, its watch still open and beating, no new watch, work intact.
+      const state2After = await session2.desktop.state().catch((error) => ({ error: error.message }));
+      const watchesAfter = host.control(service, "GET", "/watches");
+      const watch2After = watchesAfter.find((watch) => watch.id === watch2.id);
+      const events = host.events(service).slice(eventsBefore).filter((event) => event.event === "watch-open");
+      cycle.session2 = {
+        state: state2After,
+        sameDocument: state2After.timeOrigin === state2.timeOrigin && state2After.marker === marker2 && !state2After.unavailable,
+        documentLoads: session2.desktop.since(cycleStart, "load").length,
+        watch: watch2.id,
+        watchOpen: Boolean(watch2After),
+        heartbeatAgeMs: watch2After ? Date.now() - Date.parse(watch2After.lastWriteAt) : null,
+        // From another address its watches are its own; on loopback the watch staying open and no
+        // document load show it did not reconnect.
+        newWatches: origin === "loopback" ? null : events.filter((event) => event.remoteAddress?.endsWith(session2.address)).length,
+      };
+      cycle.session2.probe = await probe(session2.desktop, `stall-${index}-second`);
+      cycle.session2.work = await ctx.checkWork(session2.desktop, work2, { navigate: true });
+      const status = host.control(service, "GET", "/status");
+      const controlsAfter = await controls();
+      cycle.service = {
+        instance: status.instance,
+        sameInstance: status.instance === instance,
+        watches: watchesAfter,
+        watchesOpened: events.map((event) => ({ watch: event.watch, at: event.at, remoteAddress: event.remoteAddress, remotePort: event.remotePort })),
+        session1Watches: watchesAfter.filter((watch) => watch.id !== watch2.id).length,
+        controls: { duringReload: reloadControls, after: controlsAfter },
+        controlsOk: reloadControls.ok && controlsAfter.ok,
+      };
+      const saved1After = desktop.savedSource();
+      const saved2After = session2.desktop.savedSource();
+      cycle.trust = { unchanged: JSON.stringify(saved1After) === JSON.stringify(saved1) && JSON.stringify(saved2After) === JSON.stringify(saved2), session1: saved1After?.server ?? null, session2: saved2After?.server ?? null, dialog: desktop.activeDialog() };
+      cycle.failures = cycleFailures(cycle, limits);
+      for (const failure of cycle.failures) ctx.fail(entry, failure);
+      cycle.finishedAt = now();
+      cycle.summary = { reconnectAfterStallMs: cycle.session1.reconnect.afterStallMs, automatic: cycle.session1.automatic.outcome, automaticAfterWatchMs: cycle.session1.automatic.afterWatchMs, probeMs: cycle.session1.probe.ms, reload: cycle.session1.reload.outcome, reloadMs: cycle.session1.reload.ms, work: cycle.session1.work.passed, session1Watches: cycle.service.session1Watches, session2: cycle.session2.sameDocument && cycle.session2.watchOpen && cycle.session2.documentLoads === 0, session2ProbeMs: cycle.session2.probe.ms, session2Work: cycle.session2.work.passed, controls: cycle.service.controlsOk };
+      environment.log("stall-cycle", { detail: `${origin} ${index} ${kind}: ${JSON.stringify(cycle.summary)}` });
+      ctx.save();
+      // Three failed stalls in a row establish the failure; the run records them and stops.
+      if (record.cycles.length >= 3 && record.cycles.slice(-3).every((recorded) => recorded.failures.length)) {
+        record.stoppedEarly = `after ${index} stalls, the last three failed`;
+        break;
+      }
+    }
+    record.watchesAtEnd = host.control(service, "GET", "/watches");
+  } finally {
+    if (session2) await session2.stop().catch((error) => ctx.fail(entry, `${origin}: stopping session 2: ${error.message}`));
+    filter(`iptables -D OUTPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -D INPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -t mangle -D ${markRule}`);
+    if (target.process) record.serviceEvents = host.events(target.process).filter((event) => /^watch/u.test(event.event));
+    // Session 1's network log stays in work/ and is not published; the record keeps what it shows.
+    // Session 1 then continues with the check's usual switches.
+    if (relaunched) {
+      await desktop.quit().catch((error) => ctx.fail(entry, `${origin}: quitting session 1: ${error.message}`));
+      try {
+        const copy = join(ctx.work, `netlog-repeated-stalls-${origin}.json`);
+        run("docker", ["cp", `${environment.names.desktop}:${netLog}`, copy]);
+        record.networkLog = { switch: `--log-net-log=${netLog}`, file: `work/netlog-repeated-stalls-${origin}.json`, ...watchRequests(readFileSync(copy, "utf8"), target.origin) };
+      } catch (error) {
+        record.networkLogError = error.message;
+      }
+      const since = await desktop.launch();
+      await desktop.waitUsable(since, { kind: "kiroshi", timeout: 90_000 });
+    }
+  }
+}
+
+/** Starts session 2's processes or container and returns its Desktop, its source address and its stop. */
+async function startSession2(ctx, origin, saved) {
+  const { environment } = ctx;
+  if (origin === "loopback") {
+    // The same container and source address as session 1: a second Desktop under group 1002 with
+    // its own home, display, window manager and DevTools port.
+    const home = "/home/t3/second";
+    const env = new SessionEnvironment(environment, { container: environment.names.desktop, user: SESSION2_USER, display: ":98", home, label: "second-loopback" });
+    env.exec(environment.names.desktop, `${profileScript(home, saved)}
+(Xvfb :98 -screen 0 1440x900x24 -nolisten tcp >${home}/xvfb.log 2>&1 &)
+for _ in $(seq 100); do DISPLAY=:98 xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
+(DISPLAY=:98 openbox >${home}/openbox.log 2>&1 &)
+(socat TCP-LISTEN:9225,fork,reuseaddr,bind=0.0.0.0 TCP:127.0.0.1:9224 >${home}/socat.log 2>&1 &)
+echo started`);
+    const desktop = new SessionDesktop(env, {
+      cdp: `http://${networkAddress(environment, environment.names.desktop)}:9225`,
+      chromium: ctx.chromium,
+      switches: ctx.switches,
+      launchCommand: (switches) => `T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9224 ${switches.join(" ")} >>${home}/desktop.log 2>&1 & echo "launched $(date -u +%FT%T.%3NZ)"`,
+      quitCommand: `pkill -TERM -G 1002 -f /opt/t3code-desktop/ || true; for _ in $(seq 80); do pgrep -G 1002 -f /opt/t3code-desktop/ >/dev/null || break; sleep 0.25; done; echo "quit; processes left: $(pgrep -c -G 1002 -f /opt/t3code-desktop/ || true)"`,
+    });
+    return {
+      desktop,
+      address: "127.0.0.1",
+      describe: { placement: "the same container as session 1: its network namespace and source address 127.0.0.1, with its own home, display :98 and group 1002", home },
+      async stop() {
+        await desktop.quit();
+        run("docker", ["exec", "-u", SESSION2_USER, environment.names.desktop, "bash", "-c", "pkill -KILL -G 1002 || true"]);
+        await waitFor(() => run("docker", ["exec", environment.names.desktop, "bash", "-c", "pgrep -c -G 1002 || true"]) === "0", "Session 2's processes did not end", 15_000, 250);
+      },
+    };
+  }
+  // Another source address: a second container on the run's network, prepared as session 1's is.
+  const container = `${environment.prefix}-desktop2`;
+  environment.names.desktop2 = container;
+  const mounts = (pairs) => pairs.flatMap(([from, to]) => ["-v", `${from}:${to}:ro`]);
+  run("docker", ["run", "-d", "--name", container, "--network", environment.names.network, "--shm-size=2g", "-p", `127.0.0.1:${ctx.cdpPort + 1}:9223`, ...mounts([[join(ctx.here, "start.sh"), "/harness/start.sh"], [join(ctx.here, "desktop.sh"), "/harness/desktop.sh"], [join(ctx.work, "fixtures"), "/fixtures"], [ctx.node, "/opt/node"], [join(ctx.builds.kiroshi, "source"), "/work/t3code"], [join(ctx.work, "tls", "ca.pem"), "/ca/ca.pem"]]), ctx.image, "/harness/start.sh"]);
+  await waitFor(() => environment.exec(container, "test -f /tmp/ready && echo yes || true") === "yes", "Session 2's container did not become ready", 60_000, 500);
+  const env = new SessionEnvironment(environment, { container, label: "second-https" });
+  env.desktopShell(saveSourceScript("/home/t3", saved));
+  const desktop = new SessionDesktop(env, {
+    cdp: `http://127.0.0.1:${ctx.cdpPort + 1}`,
+    chromium: ctx.chromium,
+    switches: ctx.switches,
+    launchCommand: (switches) => `/harness/desktop.sh launch ${switches.join(" ")}`,
+    quitCommand: "/harness/desktop.sh kill",
+  });
+  const address = networkAddress(environment, container);
+  return {
+    desktop,
+    address,
+    describe: { placement: `a second container on the run's network, source address ${address}; session 1 connects from its own container's address`, container },
+    async stop() {
+      await desktop.quit();
+      run("docker", ["rm", "-f", container]);
+    },
+  };
+}
+
+/** Reads the signed configuration through Desktop, tagged, timed in the window. */
+async function signedProbe(desktop, tag) {
+  try {
+    return await desktop.evaluate(async (url) => {
+      const started = performance.now();
+      try {
+        const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(36_000) });
+        const body = await response.text();
+        return { status: response.status, ms: Math.round(performance.now() - started), origin: response.ok ? JSON.parse(body).origin : null };
+      } catch (error) {
+        return { error: error.name, ms: Math.round(performance.now() - started) };
+      }
+    }, `/kiroshi-config.json?repeated-stall=${encodeURIComponent(tag)}`, 39_000);
+  } catch (error) {
+    return { error: String(error.message).split("\n")[0] };
+  }
+}
+
+/**
+ * Native View → Reload through the X server, timed from the click to the new document: usable,
+ * Desktop's unavailable page, or none within 65 seconds.
+ */
+async function nativeReload(desktop, environment, label) {
+  const before = (await desktop.state().catch(() => null))?.timeOrigin ?? null;
+  await desktop.openViewMenu();
+  const start = Date.now();
+  environment.desktopShell(`xdotool mousemove 229 ${127 + VIEW.reload * 29} click 1`);
+  environment.log("view-menu", { row: VIEW.reload, detail: `reload (${label})` });
+  desktop.releaseHeldKeys(`View → Reload (${label})`);
+  const result = { clickedAt: new Date(start).toISOString(), outcome: "no new document within 65 s" };
+  while (Date.now() - start < 65_000) {
+    const state = await desktop.state().catch(() => null);
+    if (state && state.timeOrigin !== before) {
+      result.newDocumentMs ??= Date.now() - start;
+      if (state.unavailable) {
+        result.outcome = "unavailable";
+        break;
+      }
+      if (state.kiroshi !== null && state.customFrontend === true && (await desktop.appReady())) {
+        result.outcome = "usable";
+        break;
+      }
+    }
+    await sleep(150);
+  }
+  result.ms = Date.now() - start;
+  if (result.outcome !== "usable") result.screenshot = environment.screenshot(`${label}-reload`);
+  return result;
+}
+
+/** Waits for Desktop's own reload after the new watch: usable, the unavailable page, or none. */
+async function automaticReload(desktop, before, watchOpenedAt, timeout) {
+  if (watchOpenedAt === null) return { outcome: "no new watch, so no reload", afterWatchMs: null };
+  const result = { outcome: `no new document within ${timeout / 1000} s of the new watch`, afterWatchMs: null };
+  while (Date.now() - watchOpenedAt < timeout) {
+    const state = await desktop.state().catch(() => null);
+    if (state && state.timeOrigin !== before) {
+      if (state.unavailable) {
+        result.outcome = "unavailable";
+        break;
+      }
+      if (state.kiroshi !== null && state.customFrontend === true && (await desktop.appReady())) {
+        result.outcome = "usable";
+        result.afterWatchMs = Date.now() - watchOpenedAt;
+        break;
+      }
+    }
+    await sleep(100);
+  }
+  return result;
+}
+
+/**
+ * The service's health check and a signed request for its configuration, from the service's own
+ * host to the same origin, outside Desktop's connections: both must answer 200 with the run's
+ * fingerprint and instance.
+ */
+async function directControls(ctx, origin, target, instance, fingerprint) {
+  const script = `
+    const { randomBytes } = require("node:crypto");
+    const sample = async (path, signed) => {
+      const start = performance.now();
+      try {
+        const response = await fetch(process.argv[1] + path, { headers: signed ? { "x-t3code-desktop-frontend": randomBytes(16).toString("hex") } : {}, signal: AbortSignal.timeout(5000) });
+        const body = await response.json();
+        return { status: response.status, ms: Math.round(performance.now() - start), fingerprint: body.fingerprint, origin: body.origin, signed: response.headers.has("x-t3code-frontend-proof"), instance: response.headers.get("x-t3code-desktop-frontend") };
+      } catch (error) {
+        return { error: error.name, ms: Math.round(performance.now() - start) };
+      }
+    };
+    Promise.all([sample("/healthz", false), sample("/kiroshi-config.json?repeated-stall-control=" + Date.now(), true)]).then(([health, signed]) => console.log(JSON.stringify({ health, signed })));`;
+  // The private service's container trusts the synthetic authority only for this control.
+  if (origin === "https" && !ctx.controlCa) {
+    run("docker", ["cp", join(ctx.work, "tls", "ca.pem"), `${target.host.container}:/tmp/stall-control-ca.pem`]);
+    ctx.controlCa = true;
+  }
+  const env = origin === "https" ? ["-e", "NODE_EXTRA_CA_CERTS=/tmp/stall-control-ca.pem"] : [];
+  const at = now();
+  try {
+    const { stdout } = await execFileAsync("docker", ["exec", ...env, target.host.container, "node", "-e", script, target.origin], { timeout: 15_000 });
+    const answer = JSON.parse(stdout.trim());
+    const ok = answer.health.status === 200 && answer.health.fingerprint === fingerprint && answer.signed.status === 200 && answer.signed.signed && answer.signed.instance === instance && answer.signed.origin === target.origin;
+    return { at, ok, ...answer };
+  } catch (error) {
+    return { at, ok: false, error: String(error.message).split("\n")[0] };
+  }
+}

@@ -63,6 +63,24 @@ export function summarize(results) {
     for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${handover.chronology ? (handover.chronology.inOrder ? "yes" : "no") : "not recorded"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.probe === "reload" ? (handover.probe.intermediate?.unavailable ? "unavailable page, then the replacement" : `intermediate ${JSON.stringify(handover.probe.intermediate)}`) : handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? `same document; ${handover.probe.view?.ok ? "view checked" : `view failed: ${handover.probe.view?.observed}`}` : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
     lines.push("");
   }
+  const stalls = parts.find((part) => part.part === "repeated-stalls");
+  for (const run of stalls?.runs ?? []) {
+    lines.push(`## Repeated watch stalls: ${run.origin}`, "", `Session 2: ${cell(run.session2?.placement ?? "not started")}. Healthy baseline: native Reload up to ${ms(run.limits?.reloadMs)}, signed probe up to ${ms(run.limits?.probeMs)}, session 2's probe up to ${ms(run.limits?.session2ProbeMs)}; automatic reload after the first stall ${ms(run.limits?.automaticMs)}.${run.stoppedEarly ? ` Stopped ${run.stoppedEarly}.` : ""}${run.error ? ` Stopped by an error: ${cell(run.error.split("\n")[0])}` : ""}`, "");
+    lines.push("| Stall | Kind | New watch after the stall began | Automatic reload after the new watch | Signed probe | Native Reload | Work | Session 1's watches on the service | Session 2 | Direct controls |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const cycle of run.cycles ?? []) {
+      const s1 = cycle.session1 ?? {};
+      const s2 = cycle.session2 ?? {};
+      const session2 = s2.state ? `${s2.sameDocument && s2.documentLoads === 0 ? "same document" : "disturbed"}, watch ${s2.watchOpen ? "open" : "closed"}, probe ${s2.probe?.status === 200 ? ms(s2.probe.ms) : (s2.probe?.status ?? s2.probe?.error)}, work ${s2.work?.passed ? "intact" : "lost"}` : "—";
+      lines.push(`| ${cycle.index} | ${cycle.kind} | ${ms(s1.reconnect?.afterStallMs)} | ${s1.automatic?.outcome === "usable" ? ms(s1.automatic.afterWatchMs) : cell(s1.automatic?.outcome)} | ${s1.probe?.status === 200 ? ms(s1.probe.ms) : cell(s1.probe?.status ?? s1.probe?.error)} | ${s1.reload?.outcome === "usable" ? ms(s1.reload.ms) : cell(`${s1.reload?.outcome} after ${ms(s1.reload?.ms)}`)} | ${s1.work ? (s1.work.passed ? "intact" : "lost") : "—"} | ${cycle.service?.session1Watches ?? "—"} | ${cell(session2)} | ${cycle.service ? (cycle.service.controlsOk ? "200" : "failed") : "—"} |`);
+    }
+    const log = run.networkLog;
+    if (log) {
+      const open = log.watches.filter((watch) => watch.endMs === null).length;
+      const slow = log.others.filter((request) => request.ms === null || request.ms > 25_000);
+      lines.push("", `Session 1's network log (\`${log.switch}\`): ${log.watches.length} watch requests, ${open} still open when the log ended; ${log.others.length} other requests to the service, ${slow.length} of them unfinished or longer than 25 s.`);
+    }
+    lines.push("");
+  }
   const atUse = parts.find((part) => part.part === "at-use");
   if (atUse?.coverage) {
     lines.push("## Features that fetch assets at use", "", "Each group of the build's inventory, the step that is its first use, the group's files that step requested while the service was stopped, and what happened then and after the service returned.", "", "| Group | Status | Step | During the outage | Files requested | After the service returned |", "| --- | --- | --- | --- | --- | --- |");
