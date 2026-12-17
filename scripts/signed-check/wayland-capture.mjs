@@ -179,10 +179,13 @@ async function quit() {
 const settingsRegion = () => desktop.page.locator('[role="dialog"][aria-label="Settings"] [role="region"]:visible').first();
 
 async function openSnapShots() {
-  await desktop.page.keyboard.press("Escape").catch(() => {});
-  await desktop.page.evaluate(() => {
-    location.hash = "#/settings/snap-shot";
-  });
+  // From the root route, so the Settings view opens even when the window already shows its route.
+  for (const hash of ["#/", "#/settings/snap-shot"]) {
+    await desktop.page.evaluate((target) => {
+      location.hash = target;
+    }, hash);
+    await sleep(1000);
+  }
   await waitFor(async () => /SnapShots/u.test(await settingsRegion().innerText().catch(() => "")), "Settings → SnapShots did not open", 15_000);
 }
 
