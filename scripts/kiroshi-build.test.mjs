@@ -13,6 +13,7 @@ import { after, before, describe, test } from "node:test";
 import { planChangeSet, validateChangeSet } from "./change-set.mjs";
 import { identityFiles, noticeText } from "./identity.mjs";
 import changeSet from "../derivation/change-set.mjs";
+import { SIGNING_PROTOCOL_SOURCE } from "../packages/service/src/protocol.mjs";
 
 const cli = new URL("./kiroshi-build.mjs", import.meta.url).pathname;
 const kiroshiRoot = new URL("..", import.meta.url).pathname;
@@ -25,6 +26,8 @@ const git = (cwd, ...args) =>
   }).trim();
 
 const LOCKFILE = "lockfileVersion: '9.0'\n";
+// A devProxy module with every protocol line the Kiroshi service implements.
+const SIGNED_DEV_PROXY = `${SIGNING_PROTOCOL_SOURCE.join("\n")}\n`;
 const releaseFiles = {
   "package.json": JSON.stringify({ engines: { node: process.versions.node }, packageManager: "pnpm@12.26.0" }),
   "pnpm-lock.yaml": LOCKFILE,
@@ -33,7 +36,7 @@ const releaseFiles = {
   "apps/desktop/src/electron/FrontendServer.ts": "export {};\n",
   "apps/desktop/src/window/DesktopApplicationMenu.ts": 'label: m(msg("Use Custom Frontend…")),\n',
   "apps/desktop/src/preload.ts": "restoreBundledFrontend: () => {},\n",
-  "packages/shared/src/devProxy.ts": "export {};\n",
+  "packages/shared/src/devProxy.ts": SIGNED_DEV_PROXY,
   "apps/web/vite/desktopFrontend.ts": "export {};\n",
   "apps/web/vite.config.ts": "const v = process.env.APP_VERSION;\n",
   "apps/web/index.html": "<title>Stock</title>\n<body></body>\n",

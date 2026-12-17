@@ -38,7 +38,10 @@ import {
   validateReleaseInput,
   verifyAsset,
 } from "./release-input.mjs";
+import { SIGNING_PROTOCOL_SOURCE } from "../packages/service/src/protocol.mjs";
 
+// A devProxy module with every protocol line the Kiroshi service implements.
+const SIGNED_DEV_PROXY = `${SIGNING_PROTOCOL_SOURCE.join("\n")}\n`;
 const cli = new URL("./stock-reference.mjs", import.meta.url).pathname;
 const committedInput = JSON.parse(readFileSync(new URL("../release-inputs/v0.1.16.json", import.meta.url), "utf8"));
 
@@ -55,7 +58,7 @@ const capabilityFiles = {
   "apps/desktop/src/electron/FrontendServer.ts": "export {};\n",
   "apps/desktop/src/window/DesktopApplicationMenu.ts": 'label: m(msg("Use Custom Frontend…")),\n',
   "apps/desktop/src/preload.ts": "restoreBundledFrontend: () => {},\n",
-  "packages/shared/src/devProxy.ts": "export {};\n",
+  "packages/shared/src/devProxy.ts": SIGNED_DEV_PROXY,
   "apps/web/vite/desktopFrontend.ts": "export {};\n",
 };
 const buildFiles = {
@@ -114,7 +117,7 @@ before(() => {
   const packageJson = JSON.stringify({ engines: { node: process.versions.node }, packageManager: "pnpm@12.26.0" });
   // A release from before custom frontends: the Desktop menu has no picker.
   commits["v1.2.2"] = commitFiles(
-    { "package.json": packageJson, "pnpm-lock.yaml": LOCKFILE, "apps/desktop/src/window/DesktopApplicationMenu.ts": "label: 'Reload'\n", "apps/desktop/src/preload.ts": "\n", "packages/shared/src/devProxy.ts": "export {};\n", ...buildFiles },
+    { "package.json": packageJson, "pnpm-lock.yaml": LOCKFILE, "apps/desktop/src/window/DesktopApplicationMenu.ts": "label: 'Reload'\n", "apps/desktop/src/preload.ts": "\n", "packages/shared/src/devProxy.ts": SIGNED_DEV_PROXY, ...buildFiles },
     "old release",
   );
   git(upstream, "tag", "v1.2.2");
@@ -232,8 +235,26 @@ describe("tag and revision", () => {
 describe("capabilities", () => {
   test("pass when every probe matches", () => {
     const results = probeCapabilities(readAt(commits["v1.2.3"]));
-    assert.deepEqual(results.map((result) => result.missing), [[]]);
+    assert.deepEqual(results.map((result) => [result.id, result.missing]), [["desktop-custom-frontend", []], ["signed-frontend-protocol", []]]);
     checkCapabilities(fixtureInput(), results);
+  });
+
+  test("name the protocol line a release changed, so a changed proof stops the routine", () => {
+    const read = readAt(commits["v1.2.3"]);
+    const changed = (path) => (path === "packages/shared/src/devProxy.ts" ? SIGNED_DEV_PROXY.replace('"t3code-frontend-v1"', '"t3code-frontend-v2"').replace("15_000", "5_000") : read(path));
+    const results = probeCapabilities(changed);
+    assert.deepEqual(results[0].missing, []);
+    assert.deepEqual(results[1].missing, [
+      'packages/shared/src/devProxy.ts does not contain "export const DESKTOP_FRONTEND_HEARTBEAT_MS = 15_000;"',
+      'packages/shared/src/devProxy.ts does not contain "JSON.stringify(["t3code-frontend-v1", challenge, instance, url, status, type, digest]),"',
+    ]);
+    assert.throws(() => checkCapabilities(fixtureInput(), results), (error) => {
+      assert.equal(error.check, "capabilities");
+      assert.match(error.message, /v1\.2\.3 \([0-9a-f]{12}\) lacks signed-frontend-protocol: Desktop verifies signed frontend responses with the t3code-frontend-v1 proof/u);
+      assert.match(error.message, /packages\/service\/src\/protocol\.mjs/u);
+      assert.doesNotMatch(error.message, /desktop-custom-frontend/u);
+      return true;
+    });
   });
 
   test("name the missing capability and each failed probe", () => {

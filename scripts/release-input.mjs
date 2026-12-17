@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
 import { createReadStream, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
+import { SIGNING_PROTOCOL_SOURCE } from "../packages/service/src/protocol.mjs";
+
 export const SCHEMA_VERSION = 1;
 
 // Capabilities a release needs before Kiroshi can build from it. Each probe reads a file at
@@ -28,6 +30,13 @@ export const REQUIRED_CAPABILITIES = [
       { path: "packages/shared/src/devProxy.ts" },
       { path: "apps/web/vite/desktopFrontend.ts" },
     ],
+  },
+  {
+    id: "signed-frontend-protocol",
+    summary:
+      "Desktop verifies signed frontend responses with the t3code-frontend-v1 proof, headers, watch path, key type, heartbeat and size limit the Kiroshi service implements (packages/service/src/protocol.mjs)",
+    introducedIn: "7198bdf27eace7697d224556ce066c715bb6f6e9",
+    probes: SIGNING_PROTOCOL_SOURCE.map((line) => ({ path: "packages/shared/src/devProxy.ts", contains: line })),
   },
 ];
 
