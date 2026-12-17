@@ -8,8 +8,9 @@ export const VIEW = { reload: 0, forceReload: 1, devTools: 2, customFrontend: 3,
 const UNAVAILABLE_TITLE = "Custom frontend unavailable";
 
 export class Desktop {
-  constructor(environment, { cdp, chromium }) {
-    Object.assign(this, { environment, cdp, chromium });
+  /** `switches` are Chromium switches every launch passes to Desktop; the check records them. */
+  constructor(environment, { cdp, chromium, switches = [] }) {
+    Object.assign(this, { environment, cdp, chromium, switches });
     this.browser = null;
     this.page = null;
     this.events = [];
@@ -50,7 +51,10 @@ export class Desktop {
     });
     page.on("load", () => this.record("load", { url: page.url() }));
     page.on("response", (response) => {
-      if (response.status() >= 400 && response.url().startsWith("t3code://app")) this.record("failed-response", { url: response.url(), status: response.status(), document: response.request().resourceType() === "document" });
+      if (!response.url().startsWith("t3code://app")) return;
+      const document = response.request().resourceType() === "document";
+      // Answered requests are kept too, so a check can show that a feature fetched its assets.
+      this.record(response.status() >= 400 ? "failed-response" : "response", { url: response.url(), status: response.status(), document });
     });
     page.on("requestfailed", (request) => {
       if (request.url().startsWith("t3code://app")) this.record("failed-request", { url: request.url(), failure: request.failure()?.errorText ?? null, document: request.resourceType() === "document" });
@@ -287,9 +291,9 @@ export class Desktop {
 
   // ---- Process ----
 
-  async launch() {
+  async launch(switches = this.switches) {
     this.launchedAt = Date.now();
-    this.environment.log("desktop-launch", { detail: this.environment.desktopShell("/harness/desktop.sh launch") });
+    this.environment.log("desktop-launch", { detail: `${this.environment.desktopShell(`/harness/desktop.sh launch ${switches.join(" ")}`)} ${switches.join(" ")}`.trim() });
     await this.connect(60_000);
     this.placeWindow();
     return this.launchedAt;

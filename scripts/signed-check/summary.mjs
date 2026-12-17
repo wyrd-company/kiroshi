@@ -1,16 +1,18 @@
-// Decides the signed check's result from its parts and writes the report. The check passes only
-// when every part ran and passed and no part filter narrowed the run. Feature exceptions and the
-// startup and memory figures are presented for the operator whatever the result.
+// Decides the signed check's result from its parts and writes the report. Each part is passed,
+// failed, blocked (evidence it needs could not be had here) or pending-decision (an outcome the
+// operator has to judge). The run's result is the worst of its parts in that order; it passes only
+// when every part ran and passed and no part filter narrowed the run. Missing evidence, decisions
+// and feature exceptions are listed apart from failures, with the startup and memory figures.
 
 const cell = (value) => String(value ?? "—").replaceAll("|", "\\|").replaceAll("\n", " ");
 const ms = (value) => (typeof value === "number" ? `${Math.round(value)} ms` : "—");
+const ORDER = ["failed", "blocked", "pending-decision", "passed"];
 
 export function summarize(results) {
   const parts = results.parts ?? [];
-  const ran = parts.filter((part) => part.result !== "skipped");
-  const passed = parts.filter((part) => part.result === "passed").length;
-  const complete = parts.length > 0 && parts.every((part) => part.result === "passed") && !results.partsFilter;
-  const result = complete ? "passed" : "failed";
+  const counts = Object.fromEntries([...ORDER, "skipped"].map((name) => [name, parts.filter((part) => part.result === name).length]));
+  const passed = counts.passed;
+  const result = parts.length === 0 || results.partsFilter || counts.skipped || counts.failed ? "failed" : counts.blocked ? "blocked" : counts["pending-decision"] ? "pending-decision" : "passed";
   const lines = [];
   lines.push(`# Signed Desktop check: ${result}`, "");
   const provenance = results.provenance;
@@ -20,12 +22,25 @@ export function summarize(results) {
     for (const [name, build] of Object.entries(provenance.builds)) lines.push(`- ${name} build: ${build.kind} at \`${build.revision}\`${build.sameRevision ? "" : " (same build inputs as the checked revision)"}, ${build.files} files, listing \`${build.listingSha256}\``);
     for (const asset of provenance.downloads) lines.push(`- ${asset.kind}: ${asset.name}, ${asset.size} bytes, sha256 \`${asset.sha256}\``);
     lines.push(`- Desktop image: ${provenance.image.name} \`${provenance.image.id}\`; service image ${provenance.serviceImage}; Node.js ${provenance.node.runtime}; Docker ${provenance.docker}`);
+    if (provenance.speech) lines.push(`- Desktop switches on every launch: \`${provenance.speech.switches.join(" ")}\`. System voices listed: ${provenance.speech.voicesWithoutSwitches} without the switches, as a default install has; ${provenance.speech.voicesWithSwitches} with them. ${provenance.speech.scope}`);
+    if (provenance.replayMath) lines.push(`- Read aloud's reply: an unchanged copy of the stock Replay agent (sha256 \`${provenance.replayMath.agent.sha256}\`) playing a synthetic transcript (sha256 \`${provenance.replayMath.syntheticTranscript.sha256}\`), the stock showcase (sha256 \`${provenance.replayMath.stockTranscript.sha256}\`) with lines ${provenance.replayMath.syntheticTranscript.changedLines.join(" and ")} changed to add ${provenance.replayMath.syntheticTranscript.formula}`);
+    if (provenance.baselineBuild) lines.push(`- Retention baseline: ${provenance.baselineBuild.from} with an empty retained list (${provenance.baselineBuild.retainedInKiroshi.js} scripts and ${provenance.baselineBuild.retainedInKiroshi.css} stylesheets in Kiroshi); only ${provenance.baselineBuild.changed.join(", ")} differs`);
     lines.push("");
   }
   if (results.partsFilter) lines.push(`Parts filter \`${results.partsFilter}\`: this run cannot pass.`, "");
+  lines.push(`Parts: ${ORDER.map((name) => `${counts[name]} ${name}`).join(", ")}${counts.skipped ? `, ${counts.skipped} skipped` : ""}.`, "");
   lines.push("## Parts", "", "| Part | Case | Result | Unavailable page | Failures |", "| --- | --- | --- | --- | --- |");
   for (const part of parts) lines.push(`| ${cell(part.part)} | ${cell(part.case)} | ${part.result} | ${part.unavailablePageAppeared ? "yes" : "no"} | ${cell([...(part.failures ?? []), ...(part.error ? [part.error.split("\n")[0]] : [])].join("; ") || "none")} |`);
   lines.push("");
+  const listed = (key, title, intro) => {
+    const items = parts.flatMap((part) => (part[key] ?? []).map((message) => ({ part: part.part, message })));
+    if (!items.length) return;
+    lines.push(`## ${title}`, "", intro, "", "| Part | What |", "| --- | --- |");
+    for (const item of items) lines.push(`| ${cell(item.part)} | ${cell(item.message)} |`);
+    lines.push("");
+  };
+  listed("blocked", "Blocked: evidence this check could not get", "Each item keeps its part from passing until the evidence is had another way.");
+  listed("pending", "Pending operator decisions", "Each item is an observed outcome no ruling covers yet; its part passes only once the operator accepts it.");
   const loads = results.loads ?? [];
   if (loads.length) {
     lines.push("## Every document load", "", "Time from the trigger to the DOM check and to the first frame whose sidebar shows text.", "", "| # | Part | Trigger | Kind | Usable | DOM ready | Visible |", "| --- | --- | --- | --- | --- | --- | --- |");
@@ -35,26 +50,39 @@ export function summarize(results) {
   const handovers = parts.flatMap((part) => (part.handover ? [{ part: part.part, ...part.handover }] : []).concat((part.trials ?? []).flatMap((trial) => (trial.promotion ? [{ part: `${part.part} ${trial.probe} ${trial.interval}`, ...trial.promotion }, { part: `rollback after ${trial.probe} ${trial.interval}`, ...trial.rollback }] : []))));
   if (handovers.length) {
     lines.push("## Signed handovers", "", "| Handover | No listener | Second interval | Watch accepted after release | Window shows build after release | Documents | Probe | Work kept |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? "same document" : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
+    for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.probe === "reload" ? (handover.probe.intermediate?.unavailable ? "unavailable page, then the replacement" : `intermediate ${JSON.stringify(handover.probe.intermediate)}`) : handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? `same document; ${handover.probe.view?.ok ? "view checked" : `view failed: ${handover.probe.view?.observed}`}` : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
     lines.push("");
   }
   const atUse = parts.find((part) => part.part === "at-use");
-  if (atUse?.exceptions) {
-    lines.push("## Features that fetch assets at use: exceptions for the operator", "", "| Feature | During the outage | Works after the service returned | How |", "| --- | --- | --- | --- |");
-    for (const exception of atUse.exceptions) lines.push(`| ${cell(exception.step)} | ${cell(exception.duringOutage)} | ${exception.worksAfterReturn ? "yes" : "no"} | ${cell(exception.recoveredBy)} |`);
-    lines.push("", `Worked during the outage: ${(atUse.firstUse ?? []).filter((record) => record.ok && !record.unreachable).map((record) => record.id).join("; ") || "none"}.`, "");
-    if (atUse.notExercised?.length) {
-      lines.push("Not exercised here, for the operator: their assets fetched at use load only with something this check cannot provide.", "", "| Feature | What the window showed | Why not exercised |", "| --- | --- | --- |");
-      for (const item of atUse.notExercised) lines.push(`| ${cell(item.step)} | ${cell(item.observed)} | ${cell(item.reason)} |`);
+  if (atUse?.coverage) {
+    lines.push("## Features that fetch assets at use", "", "Each group of the build's inventory, the step that is its first use, the group's files that step requested while the service was stopped, and what happened then and after the service returned.", "", "| Group | Status | Step | During the outage | Files requested | After the service returned |", "| --- | --- | --- | --- | --- | --- |");
+    for (const group of atUse.coverage) {
+      for (const step of group.steps.length ? group.steps : [{ step: "none", during: {}, afterReturn: {} }]) lines.push(`| ${cell(group.group)} | ${group.status}${group.problems.length ? `: ${cell(group.problems.join("; "))}` : ""} | ${cell(step.step)} | ${cell(step.blocked ? `blocked: ${step.blocked}` : `${step.during.worked ? "worked" : "failed"}: ${step.during.observed}`)} | ${cell(step.during.requested?.map((path) => path.split("/").pop()).join(", ") || "none")} | ${cell(step.blocked ? "—" : `${step.afterReturn.worked ? "worked" : "failed"}: ${step.afterReturn.observed}; loaded ${step.afterReturn.requested?.map((path) => path.split("/").pop()).join(", ") || "none"}`)} |`);
+    }
+    lines.push("");
+    if (atUse.exceptions?.length) {
+      lines.push("Exceptions for the operator: features that failed while the service was stopped.", "", "| Feature | During the outage | Works after the service returned | How |", "| --- | --- | --- | --- |");
+      for (const exception of atUse.exceptions) lines.push(`| ${cell(exception.step)} | ${cell(exception.duringOutage)} | ${exception.worksAfterReturn ? "yes" : "no"} | ${cell(exception.recoveredBy)} |`);
       lines.push("");
     }
+  }
+  const fresh = parts.find((part) => part.part === "fresh-loads");
+  const restore = parts.find((part) => part.part === "bundled-recovery");
+  if (fresh?.trials?.length) {
+    lines.push("## Fresh documents while the service is stopped", "", "Where the window landed on its own when the service returned, before anything navigated.", "", "| Trial | Unavailable page | Recovered on its own | Landing | Work after navigating back |", "| --- | --- | --- | --- | --- |");
+    for (const trial of fresh.trials) lines.push(`| ${cell(trial.trial)} | ${trial.unavailablePage ? "yes" : "no"} | ${trial.recovery?.automatic ? `yes, ${ms(trial.recovery.ms)}` : "no"} | ${cell(`${trial.landing?.kind} (${trial.landing?.hash})`)} | ${cell(Object.entries(trial.workCheck ?? {}).map(([item, value]) => `${item} ${value}`).join(", "))} |`);
+    if (restore?.crashParity) lines.push(`| renderer crash in the bundled frontend | — | ${restore.bundledCrash?.usable ? "yes" : "no"} | ${cell(`${restore.crashParity.bundled?.kind} (${restore.crashParity.bundled?.hash})`)} | ${cell(Object.entries(restore.bundledCrash?.workCheck ?? {}).map(([item, value]) => `${item} ${value}`).join(", "))} |`);
+    lines.push("");
   }
   if (results.measurements) {
     lines.push(`## Startup and memory (medians of ${results.measurements.coldStarts} cold starts each)`, "", "| Variant | DOM ready | Visible | First contentful paint | JS heap | DOM nodes | Requests | Renderer PSS |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
     for (const [name, median] of Object.entries(results.measurements.medians)) lines.push(`| ${name} | ${ms(median.domReadyMs)} | ${ms(median.visibleMs)} | ${ms(median.firstContentfulPaintMs)} | ${median.heapMb?.toFixed(1) ?? "—"} MB | ${median.nodes ?? "—"} | ${median.requests ?? "—"} | ${median.rendererPssMb?.toFixed(0) ?? "—"} MB |`);
+    lines.push("", "Requests are the signed requests the variant's service answered from just before Desktop launched until five seconds after the window was usable and retention, if any, had finished. The bundled frontend uses no service.");
+    const cost = results.measurements.retentionCost;
+    if (cost) lines.push("", `What retention adds, as medians of Kiroshi with its retained list minus the same build with an empty one: ${cost.heapMb?.toFixed(1)} MB JS heap, ${cost.rendererPssMb?.toFixed(0)} MB renderer PSS, ${cost.requests} signed requests.`);
     lines.push("");
   }
   if (results.notes?.length) lines.push("## Notes", "", ...results.notes.map((note) => `- ${cell(note.split("\n")[0])}`), "");
-  lines.push(`${result}: ${passed}/${parts.length} parts passed${ran.length !== parts.length ? `, ${parts.length - ran.length} skipped` : ""}.`, "");
+  lines.push(`${result}: ${passed}/${parts.length} parts passed${counts.skipped ? `, ${counts.skipped} skipped` : ""}.`, "");
   return { result, passed, total: parts.length, markdown: lines.join("\n") };
 }

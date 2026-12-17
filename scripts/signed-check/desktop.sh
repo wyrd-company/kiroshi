@@ -1,6 +1,7 @@
 #!/bin/bash
 # Starts or stops unmodified Desktop in a signed-check container, on the container's one profile.
-#   desktop.sh launch   start Desktop with updates off and the DevTools port the check reads
+#   desktop.sh launch [switch...]   start Desktop with updates off, the DevTools port the check
+#                       reads and any further Chromium switches, which the check records
 #   desktop.sh quit     quit the way a user does, with the window's close button, and wait for
 #                       every process to end
 #   desktop.sh kill     end every Desktop process at once, as a crash does
@@ -13,7 +14,8 @@ case "${1:-}" in
   launch)
     [ "$(count)" = 0 ] || { echo "Desktop is already running" >&2; exit 1; }
     cd /home/t3
-    T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9222 >>/tmp/desktop.log 2>&1 &
+    shift
+    T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9222 "$@" >>/tmp/desktop.log 2>&1 &
     echo "launched $(date -u +%FT%T.%3NZ)"
     ;;
   quit)

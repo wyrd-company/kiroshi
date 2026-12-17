@@ -2,7 +2,8 @@
 // the build fetches at use, and a certificate authority for a private HTTPS service. Nothing here
 // is real data.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { crc32 } from "node:zlib";
@@ -70,7 +71,67 @@ endstream endobj
 trailer<</Root 1 0 R>>
 %%EOF
 `;
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAApklEQVR42mMQE5NiAOIIIL4MxP+JxJehehhgmv+TiSMYSLQZwyUMFGgGYwwDFBRU/mdm5vwPCYkA8yUlZf+npWWCxRwcnAkbYGRk+v/Ll6//9+7dB9a8evVaMP/AgUNgw4k2AKSBkGa8BsAwPs1EGVBX10haIMIMuHr12v+LFy+D2eXlVaQbAApEbW19goYQjEaQISA+CBMVC+QkJIqTMsWZiaLsDABEA4MNxDpmUgAAAABJRU5ErkJggg==";
+export const PNG = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAApklEQVR42mMQE5NiAOIIIL4MxP+JxJehehhgmv+TiSMYSLQZwyUMFGgGYwwDFBRU/mdm5vwPCYkA8yUlZf+npWWCxRwcnAkbYGRk+v/Ll6//9+7dB9a8evVaMP/AgUNgw4k2AKSBkGa8BsAwPs1EGVBX10haIMIMuHr12v+LFy+D2eXlVaQbAApEbW19goYQjEaQISA+CBMVC+QkJIqTMsWZiaLsDABEA4MNxDpmUgAAAABJRU5ErkJggg==";
+
+/** A 16 by 16 uncompressed RGB TIFF in one colour, which the browser cannot show by itself. */
+export function tiff([red, green, blue] = [51, 102, 204]) {
+  const width = 16;
+  const entries = [
+    [256, 3, 1, width],
+    [257, 3, 1, width],
+    [258, 3, 3, 134],
+    [259, 3, 1, 1],
+    [262, 3, 1, 2],
+    [273, 4, 1, 140],
+    [277, 3, 1, 3],
+    [278, 3, 1, width],
+    [279, 4, 1, width * width * 3],
+    [284, 3, 1, 1],
+  ];
+  const file = Buffer.alloc(140 + width * width * 3);
+  file.write("II", 0, "latin1");
+  file.writeUInt16LE(42, 2);
+  file.writeUInt32LE(8, 4);
+  file.writeUInt16LE(entries.length, 8);
+  for (const [index, [tag, type, count, value]] of entries.entries()) {
+    const at = 10 + index * 12;
+    file.writeUInt16LE(tag, at);
+    file.writeUInt16LE(type, at + 2);
+    file.writeUInt32LE(count, at + 4);
+    if (type === 3 && count === 1) file.writeUInt16LE(value, at + 8);
+    else file.writeUInt32LE(value, at + 8);
+  }
+  file.writeUInt32LE(0, 10 + entries.length * 12);
+  for (let offset = 134; offset < 140; offset += 2) file.writeUInt16LE(8, offset);
+  for (let pixel = 0; pixel < width * width; pixel += 1) file.set([red, green, blue], 140 + pixel * 3);
+  return file;
+}
+
+/**
+ * Writes a synthetic transcript for a copy of the stock Replay agent: the stock showcase, whose
+ * reply ends with a formula, so read aloud has math to speak. Only the transcript's scenario
+ * metadata and that reply differ from the stock file. Returns what the evidence records.
+ */
+export function writeReplayMath(root, upstream) {
+  const agent = join(upstream, "apps", "server", "scripts", "dev-replay-agent.ts");
+  const stock = join(upstream, "apps", "server", "scripts", "dev-replay", "showcase_transcript.ndjson");
+  const lines = readFileSync(stock, "utf8").split("\n");
+  const start = JSON.parse(lines[0]);
+  start.scenario = "synthetic_math_reply";
+  start.metadata = { generatedBy: "synthetic transcript for the Kiroshi signed Desktop check: the stock showcase with a formula" };
+  lines[0] = JSON.stringify(start);
+  const reply = lines.findIndex((line) => line.includes('"agent_message_chunk"') && line.includes("## Done"));
+  if (reply < 0) throw new Error(`No final reply in ${stock}`);
+  const frame = JSON.parse(lines[reply]);
+  frame.frame.params.update.content.text += "\n\nThe helper keeps every value in range: $\\min(\\max(x, a), b)$ for $a \\le b$, and the midpoint is\n\n$$\\frac{a + b}{2}$$\n";
+  lines[reply] = JSON.stringify(frame);
+  const folder = join(root, "replay-math", "dev-replay");
+  mkdirSync(folder, { recursive: true });
+  const transcript = lines.join("\n");
+  writeFileSync(join(folder, "showcase_transcript.ndjson"), transcript);
+  const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+  return { agent: { path: "apps/server/scripts/dev-replay-agent.ts", sha256: sha256(readFileSync(agent)), copiedUnchanged: true }, stockTranscript: { path: "apps/server/scripts/dev-replay/showcase_transcript.ndjson", sha256: sha256(readFileSync(stock)) }, syntheticTranscript: { sha256: sha256(transcript), changedLines: [1, reply + 1], formula: "$\\min(\\max(x, a), b)$, $a \\le b$ and $$\\frac{a + b}{2}$$" } };
+}
 
 /** Writes the synthetic project into `<root>/project`. */
 export function writeProject(root) {
@@ -82,6 +143,7 @@ export function writeProject(root) {
   writeFileSync(join(project, "docs", "table.csv"), "name,value\nalpha,1\nbeta,2\n");
   writeFileSync(join(project, "docs", "sample.pdf"), PDF);
   writeFileSync(join(project, "docs", "mark.png"), Buffer.from(PNG, "base64"));
+  writeFileSync(join(project, "docs", "mark.tiff"), tiff());
   writeFileSync(join(project, "docs", "diagram.mmd"), "flowchart LR\n  Stock --> Kiroshi\n");
   writeFileSync(join(project, "docs", "report.docx"), zip(DOCX));
   writeFileSync(join(project, "docs", "book.epub"), zip(EPUB));

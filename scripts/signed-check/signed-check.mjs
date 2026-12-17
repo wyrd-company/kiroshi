@@ -9,21 +9,23 @@
 //     --downloads <verified downloads dir> --image <signed-check image> --out <evidence dir> \
 //     [--prefix <name>] [--cdp-port <port>] [--cold-starts 5] [--parts <regex>]
 //
-// It starts failed and exits 0 only when every part passed. --parts runs only the matching parts
-// after setup, for trying a change; such a run always fails.
+// Each part ends passed, failed, blocked (evidence it needs could not be had here) or
+// pending-decision (an outcome the operator has to judge). The run's result is the worst of its
+// parts in that order, and it exits 0 only when every part passed. --parts runs only the matching
+// parts after setup, for trying a change; such a run always fails.
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { checkDownloadRecord, loadReleaseInput } from "../release-input.mjs";
 import { Desktop, VIEW } from "./desktop.mjs";
-import { writeCertificates, writeProject } from "./fixtures.mjs";
+import { PNG, writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs";
 import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
-import { atUseSteps, deepText, go, viewSteps, walk } from "./walk.mjs";
-import { buildWork, checkWork } from "./work.mjs";
+import { atUseCoverage, atUseSteps, deepText, go, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
+import { buildWork, checkWork, terminalTakesInput } from "./work.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const kiroshiRoot = resolve(here, "..", "..");
@@ -62,6 +64,8 @@ const dist = (dir) => join(dir, "source", "apps", "web", "dist");
 const input = loadReleaseInput(resolve(options.input));
 const partFilter = options.parts ? new RegExp(options.parts, "u") : null;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+// Bytes the first-use steps paste into the composer.
+const fixtures = { png: Buffer.from(PNG, "base64"), heic: null };
 const environment = new Environment({ prefix, evidence: out });
 const results = { kind: "kiroshi-signed-check", result: "failed", startedAt: now(), prefix, partsFilter: options.parts ?? null, provenance: null, parts: [], loads: [], measurements: null, notes: [] };
 const save = () => writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
@@ -136,7 +140,7 @@ async function part(name, caseName, body, { required = false } = {}) {
   }
   try {
     const observed = await body(entry);
-    entry.result = entry.failures?.length ? "failed" : "passed";
+    entry.result = entry.failures?.length ? "failed" : entry.blocked?.length ? "blocked" : entry.pending?.length ? "pending-decision" : "passed";
     entry.observed = observed ?? entry.observed ?? null;
   } catch (error) {
     entry.result = "failed";
@@ -146,7 +150,7 @@ async function part(name, caseName, body, { required = false } = {}) {
     } catch {}
   }
   entry.finishedAt = now();
-  entry.events = (desktop?.since(started) ?? []).filter((event) => event.kind !== "load").map(({ at, kind, url, status, failure, document }) => ({ at, kind, path: url?.replace("t3code://app", ""), status, failure, document }));
+  entry.events = (desktop?.since(started) ?? []).filter((event) => event.kind !== "load" && event.kind !== "response").map(({ at, kind, url, status, failure, document }) => ({ at, kind, path: url?.replace("t3code://app", ""), status, failure, document }));
   entry.unavailablePageAppeared = entry.events.some((event) => event.kind === "failed-response" && event.document && event.status === 503) || (entry.documents ?? []).some((document) => document.unavailable);
   save();
   if (required && entry.result !== "passed") stopAll = true;
@@ -163,6 +167,18 @@ const check = (entry, condition, message) => {
   if (!condition) fail(entry, message);
   return condition;
 };
+/** Records required evidence this check could not get; the part cannot pass while it is missing. */
+const block = (entry, message) => {
+  entry.blocked ??= [];
+  entry.blocked.push(message);
+  process.stderr.write(`   BLOCKED ${message}\n`);
+};
+/** Records an outcome the operator has to judge; the part cannot pass until they decide. */
+const pending = (entry, message) => {
+  entry.pending ??= [];
+  entry.pending.push(message);
+  process.stderr.write(`   PENDING ${message}\n`);
+};
 
 // Every new document the window loads, with how long it took to be usable.
 async function recordLoad(partName, trigger, since, kind = "kiroshi", timeout, after = null) {
@@ -177,12 +193,19 @@ let desktop;
 let loop;
 let lan;
 let stockHost;
+let baselineHost;
 let loopProcess;
 let lanProcess;
 let stockProcess;
+// Chromium lists system voices on Linux only with this switch. Every launch passes it, so read
+// aloud has voices; setup records the voices with and without it, and results that need voices
+// hold for a Desktop started with it, not for a default install.
+const SPEECH_SWITCHES = ["--enable-speech-dispatcher"];
 const LOOP_ORIGIN = "http://127.0.0.1:3780";
 const LAN_ORIGIN = "https://kiroshi.lan:8443";
 const STOCK_ORIGIN = "http://127.0.0.1:3785";
+// The Kiroshi build with an empty retained list, the measurements' baseline for what retention costs.
+const BASELINE_ORIGIN = "http://127.0.0.1:3786";
 const TAMPER_ORIGIN = "http://127.0.0.1:3782";
 
 async function indexDigest() {
@@ -214,6 +237,91 @@ async function ensureLoop(entry) {
   entry.startedFrom = { saved: "other", reselected: LOOP_ORIGIN };
 }
 
+/**
+ * Where the window is after it came back on its own, before anything navigates: the route, what
+ * kind of view it is and a screenshot. A new draft is a draft other than the work's own thread.
+ */
+async function crashLanding(work, shot) {
+  const state = await desktop.state().catch(() => null);
+  const hash = state?.hash ?? null;
+  const kind = hash === null ? "no window" : hash === work.route ? "the route before the crash" : /^#\/draft\//u.test(hash) ? "a new draft" : hash === "#/" ? "the root route" : `another route`;
+  return { hash, kind, composer: state?.composer ?? null, screenshot: environment.screenshot(shot) };
+}
+
+/**
+ * The files the Kiroshi build fetches only at use, by feature group, from its build report, with
+ * three groups the report lists apart: the open-source notices, the EPUB preview's own document
+ * and the stylesheet's fonts for other scripts.
+ */
+function atUseInventory() {
+  const retention = JSON.parse(readFileSync(join(builds.kiroshi, "report.json"), "utf8")).retention;
+  const groups = {};
+  for (const item of retention.atUse) for (const feature of item.features) (groups[feature] ??= []).push(item.file);
+  groups["open-source notices"] = retention.unlisted.filter((item) => item.file === "third-party-licenses.json").map((item) => item.file);
+  groups["EPUB preview document"] = ["epub-preview.html", ...retention.entries.filter((item) => item.document === "epub-preview.html").map((item) => item.file)];
+  groups["stylesheet fonts for other scripts"] = retention.stylesheetReferences.map((item) => item.file).filter((file) => !/latin/u.test(file));
+  return groups;
+}
+
+/**
+ * Prepares first use in the current document: System voices for read aloud, math rendering, the
+ * stock speech model through Settings → Voice, and a finished reply with a formula from the
+ * synthetic Replay transcript. Notification sounds are left off: turning them on is their first use.
+ */
+async function prepareFirstUse() {
+  const page = desktop.page;
+  const choose = async (label, option) => {
+    const field = page.locator(`[aria-label="${label}"]`).first();
+    await field.waitFor({ timeout: 15_000 });
+    if ((await field.innerText()).includes(option)) return;
+    await field.click();
+    await sleep(600);
+    await page.locator('[role="option"]', { hasText: option }).first().click({ timeout: 10_000 });
+    await sleep(600);
+  };
+  await go(page, "#/settings/appearance");
+  const math = page.locator('[role=switch][aria-label="Render math"]').first();
+  await math.waitFor({ timeout: 15_000 });
+  if ((await math.getAttribute("aria-checked")) !== "true") await math.click();
+  await go(page, "#/settings/voice");
+  await choose("Read-aloud provider", "System voices");
+  // The stock speech model downloads on the server, with no account, licence prompt or key.
+  const model = page.locator('[role="dialog"][aria-label="Settings"] [role="region"]:visible').first();
+  const started = Date.now();
+  const download = page.getByRole("button", { name: "Download", exact: true });
+  if (await download.count()) await download.first().click();
+  const ready = await waitFor(async () => /Parakeet[^\n]*·\s*Ready/u.exec(await model.innerText())?.[0] ?? null, "The speech model did not finish downloading within 20 minutes", 20 * 60_000, 2000);
+  const speechModel = { shown: ready.replace(/\s+/gu, " "), downloadMs: Date.now() - started, file: environment.desktopShell("ls -l /home/t3/.t3/userdata/speech/models/ | tail -n +2") };
+  await page.keyboard.press("Escape").catch(() => {});
+  // The reply read aloud reads: made through the backend, as a user's earlier turn would be.
+  // The server lists a provider's models only once it has run the agent; until then it offers
+  // "default", which the agent plays as its first scenario, the showcase.
+  environment.desktopShell("for model in showcase default showcase; do timeout 300 /opt/t3-server/t3 thread start /home/t3/project 'Synthetic math reply' --title 'Synthetic math reply' --provider devReplayMath --model $model --wait >/tmp/math-reply.log 2>&1 && break; sleep 3; done; true");
+  const replyThread = environment.backendThreads().find((thread) => thread.title === "Synthetic math reply");
+  expect(replyThread, "The reply with a formula was not made");
+  const reply = { route: `#/${new URL(replyThread.link).pathname.split("/").slice(-2).join("/")}`, status: replyThread.status };
+  return { readAloud: "System voices", renderMath: true, speechModel, reply };
+}
+
+/**
+ * Writes a copy of the Kiroshi build whose index.html holds an empty retained list, and returns
+ * how it differs from the build: only index.html, whose digests it records.
+ */
+function writeBaselineBuild(folder) {
+  cpSync(dist(builds.kiroshi), folder, { recursive: true });
+  const index = join(folder, "index.html");
+  const html = readFileSync(index, "utf8");
+  const pattern = /(<script type="application\/json" id="kiroshi-build">)([\s\S]*?)(<\/script>)/u;
+  const data = JSON.parse(pattern.exec(html)[2]);
+  const retained = { js: data.retain.js.length, css: data.retain.css.length };
+  data.retain = { js: [], css: [] };
+  writeFileSync(index, html.replace(pattern, (_, open, _json, close) => `${open}${JSON.stringify(data).replaceAll("<", "\\u003c")}${close}`));
+  const original = listingOf(builds.kiroshi);
+  const changed = [...original].filter(([file, digest]) => sha256(readFileSync(join(folder, file))) !== digest).map(([file]) => file);
+  expect(JSON.stringify(changed) === JSON.stringify(["index.html"]), `The baseline build differs in ${changed.join(", ")}`);
+  return { from: "the Kiroshi build", changed, retainedInKiroshi: retained, retainedInBaseline: { js: 0, css: 0 }, indexHtml: { kiroshi: original.get("index.html"), baseline: sha256(readFileSync(index)) } };
+}
+
 /** The window's current document, so a later wait counts only a new one. */
 const documentNow = async () => (await desktop.state().catch(() => null))?.timeOrigin ?? null;
 
@@ -232,20 +340,29 @@ async function main() {
 
   await part("setup", "setup", async () => {
     writeProject(join(work, "fixtures"));
+    // Read aloud's math speech needs a reply with a formula: an unchanged copy of the stock Replay
+    // agent plays a synthetic transcript. The HEIC photo pasted at first use is the stock release's
+    // own test image.
+    results.provenance.replayMath = writeReplayMath(join(work, "fixtures"), join(builds.kiroshi, "source"));
+    const heicPath = join(builds.kiroshi, "source", "apps", "web", "test", "fixtures", "images", "photo.heic");
+    fixtures.heic = readFileSync(heicPath);
+    results.provenance.pastedImages = { png: { sha256: sha256(fixtures.png), source: "synthetic, in fixtures.mjs" }, heic: { sha256: sha256(fixtures.heic), source: "apps/web/test/fixtures/images/photo.heic in the release source" } };
     const tls = writeCertificates(join(work, "tls"), "kiroshi.lan");
     mkdirSync(join(work, "plugins", "synthetic", "1.0.0"), { recursive: true });
     writeFileSync(join(work, "plugins", "synthetic", "1.0.0", "index.js"), 'globalThis.__kiroshiSyntheticPlugin = "loaded";\nexport const loaded = true;\n');
-    for (const dir of ["state-loop", "state-lan", "state-lan-other", "state-stock", "logs-loop", "logs-lan"]) mkdirSync(join(work, dir), { recursive: true });
+    for (const dir of ["state-loop", "state-lan", "state-lan-other", "state-stock", "state-baseline", "logs-loop", "logs-lan"]) mkdirSync(join(work, dir), { recursive: true });
+    results.provenance.baselineBuild = writeBaselineBuild(join(work, "baseline"));
     chmodSync(join(work, "fixtures"), 0o755);
     run("docker", ["network", "create", environment.names.network]);
     const mounts = (pairs) => pairs.flatMap(([from, to, mode = "ro"]) => ["-v", `${from}:${to}:${mode}`]);
     run("docker", ["run", "-d", "--name", environment.names.desktop, "--network", environment.names.network, "--shm-size=2g", "-p", `127.0.0.1:${options["cdp-port"]}:9223`, ...mounts([[join(here, "start.sh"), "/harness/start.sh"], [join(here, "desktop.sh"), "/harness/desktop.sh"], [join(work, "fixtures"), "/fixtures"], [options.node, "/opt/node"], [join(builds.kiroshi, "source"), "/work/t3code"], [tls.ca, "/ca/ca.pem"]]), options.image, "/harness/start.sh"]);
     await waitFor(() => environment.exec(environment.names.desktop, "test -f /tmp/ready && echo yes || true") === "yes", "The Desktop container did not become ready", 60_000, 500);
     const serviceMounts = (logs, state) => mounts([[join(kiroshiRoot, "packages", "service"), "/service"], [dist(builds.kiroshi), "/builds/kiroshi"], [dist(builds.stock), "/builds/stock"], [dist(builds.candidate), "/builds/candidate"], [join(work, "plugins"), "/plugins"], [join(work, logs), "/logs", "rw"], [join(work, state), "/state", "rw"]]);
-    run("docker", ["run", "-d", "--name", environment.names.loop, "--network", `container:${environment.names.desktop}`, "--user", "1000:1000", ...serviceMounts("logs-loop", "state-loop"), ...mounts([[join(work, "state-stock"), "/state-stock", "rw"], [join(here, "tamper.mjs"), "/tamper.mjs"]]), options["service-image"], "sleep", "infinity"]);
+    run("docker", ["run", "-d", "--name", environment.names.loop, "--network", `container:${environment.names.desktop}`, "--user", "1000:1000", ...serviceMounts("logs-loop", "state-loop"), ...mounts([[join(work, "state-stock"), "/state-stock", "rw"], [join(work, "state-baseline"), "/state-baseline", "rw"], [join(work, "baseline"), "/builds/baseline"], [join(here, "tamper.mjs"), "/tamper.mjs"]]), options["service-image"], "sleep", "infinity"]);
     run("docker", ["run", "-d", "--name", environment.names.lan, "--network", environment.names.network, "--network-alias", "kiroshi.lan", "--user", "1000:1000", ...serviceMounts("logs-lan", "state-lan"), ...mounts([[join(work, "state-lan-other"), "/state-other", "rw"], [tls.cert, "/tls/cert.pem"], [tls.key, "/tls/key.pem"]]), options["service-image"], "sleep", "infinity"]);
     loop = new ServiceHost(environment, { container: environment.names.loop, origin: LOOP_ORIGIN, listen: "127.0.0.1:3780", controlBase: 4100, label: "loop" });
     stockHost = new ServiceHost(environment, { container: environment.names.loop, origin: STOCK_ORIGIN, listen: "127.0.0.1:3785", controlBase: 4300, label: "stock" });
+    baselineHost = new ServiceHost(environment, { container: environment.names.loop, origin: BASELINE_ORIGIN, listen: "127.0.0.1:3786", controlBase: 4400, label: "baseline" });
     lan = new ServiceHost(environment, { container: environment.names.lan, origin: LAN_ORIGIN, listen: "0.0.0.0:8443", controlBase: 4500, label: "lan", tls: true });
     loopProcess = await startLoop();
     lanProcess = lan.start({ build: "/builds/kiroshi" });
@@ -253,8 +370,23 @@ async function main() {
     stockProcess = stockHost.start({ state: "/state-stock", build: "/builds/stock" });
     await stockHost.ready(stockProcess);
     const { chromium } = await import(join(builds.kiroshi, "source", "apps", "web", "node_modules", "playwright", "index.mjs"));
-    desktop = new Desktop(environment, { cdp: `http://127.0.0.1:${options["cdp-port"]}`, chromium });
+    desktop = new Desktop(environment, { cdp: `http://127.0.0.1:${options["cdp-port"]}`, chromium, switches: SPEECH_SWITCHES });
+    // The voices Chromium lists without the speech switch, as a default install has, then with it.
+    const voices = async () => {
+      let count = 0;
+      for (let attempt = 0; attempt < 20 && count === 0; attempt += 1) {
+        count = await desktop.evaluate(() => speechSynthesis.getVoices().length).catch(() => 0);
+        if (count === 0) await sleep(500);
+      }
+      return count;
+    };
+    await desktop.launch([]);
+    const withoutSwitch = await voices();
+    await desktop.quit();
     await desktop.launch();
+    const withSwitch = await voices();
+    results.provenance.speech = { switches: SPEECH_SWITCHES, voicesWithoutSwitches: withoutSwitch, voicesWithSwitches: withSwitch, speechService: environment.desktopShell("speech-dispatcher --version 2>/dev/null | head -1; espeak-ng --version 2>/dev/null | head -1").split("\n"), scope: "Every Desktop launch in this run passes these switches. Read aloud with system voices needs them on Linux; its results do not describe a default install." };
+    expect(withSwitch > 0, `Chromium listed no system voices with ${SPEECH_SWITCHES.join(" ")}`);
     return {
       containers: environment.names,
       services: {
@@ -267,6 +399,7 @@ async function main() {
 
   // The bundled frontend, as a new user meets it, and the state that must carry over.
   let bundledBridge;
+  let bundledSignIn;
   let work1;
   await part("bundled-start", "bundled frontend before selection", async (entry) => {
     const page = desktop.page;
@@ -295,6 +428,10 @@ async function main() {
     await page.keyboard.press("Escape").catch(() => {});
     bundledBridge = await bridgeFacts();
     entry.bridge = bundledBridge;
+    // The stock sign-in as far as it goes without an account, for comparison with Kiroshi.
+    bundledSignIn = await signInOffer("bundled");
+    entry.signInOffer = bundledSignIn;
+    check(entry, bundledSignIn.modal !== null, "The bundled frontend did not open its sign-in");
     await go(page, "#/");
     await sleep(1500);
     work1 = await buildWork(desktop, "first");
@@ -370,6 +507,20 @@ async function main() {
     }, LOOP_ORIGIN);
     check(entry, entry.directRequest.status === 404 || entry.directRequest.error, "The service served an asset to a request without Desktop's challenge");
     return { configuration, bundle: entry.bundle, crossOrigin: entry.crossOrigin, directRequest: entry.directRequest };
+  });
+
+  await part("sign-in", "the stock T3 Connect sign-in through Kiroshi, as far as it goes without an account", async (entry) => {
+    await ensureLoop(entry);
+    entry.welcome = { bundled: "the bundled welcome offered Sign in with GitHub and Skip for now; see bundled-start" };
+    entry.kiroshi = await signInOffer("kiroshi");
+    entry.bundled = bundledSignIn;
+    const same = (key) => JSON.stringify(entry.kiroshi.modal?.[key]) === JSON.stringify(bundledSignIn?.modal?.[key]);
+    check(entry, entry.kiroshi.modal !== null, "Kiroshi did not open the stock sign-in");
+    for (const key of ["heading", "providers", "fields"]) check(entry, same(key), `The sign-in ${key} differ: Kiroshi ${JSON.stringify(entry.kiroshi.modal?.[key])}, bundled ${JSON.stringify(bundledSignIn?.modal?.[key])}`);
+    check(entry, entry.kiroshi.origin === bundledSignIn?.origin, `The sign-in opened from ${entry.kiroshi.origin}, bundled from ${bundledSignIn?.origin}`);
+    // Nothing is submitted. Completing sign-in needs a T3 Connect test account.
+    block(entry, "Completing T3 Connect sign-in through Kiroshi needs a T3 Connect test account, which this check does not have. Both frontends reached the same sign-in step from the same origin; that does not show sign-in succeeds.");
+    return { kiroshi: entry.kiroshi.modal, bundled: bundledSignIn?.modal, origin: entry.kiroshi.origin };
   });
 
   await part("watch-reconnect", "watch-reconnect (stream ended by the service, then stalled)", async (entry) => {
@@ -466,15 +617,21 @@ async function main() {
       loopProcess = await startLoop();
       const recovery = await automaticRecovery(entry, back, `service returned after ${trial}`, shown.timeOrigin ?? before.timeOrigin);
       const crash = trial.startsWith("renderer crash");
-      // Desktop recovers a crashed renderer by loading the app's start URL, not the route; the
-      // bundled-recovery part records what the bundled frontend does after the same crash.
-      const routeAfter = (await desktop.state().catch(() => ({}))).hash ?? null;
+      // Where the window landed on its own, recorded before anything navigates. A reload keeps
+      // the current URL; Desktop recovers a crashed renderer by loading the app's start URL, and
+      // bundled-recovery compares this landing with the bundled frontend's after the same crash.
+      const landing = await crashLanding(work, `fresh-${entry.trials.length + 1}-landing`);
+      if (!crash) check(entry, landing.hash === work.route, `${trial}: the window came back on ${landing.hash}, not on ${work.route}`);
       const workCheck = await checkWork(desktop, work, { navigate: true });
-      entry.trials.push({ trial, newDocument: shown.timeOrigin ?? null, unavailablePage: shown.unavailable ?? null, unavailable: page, stayedOnUnavailablePageFor5s: stillThere?.unavailable ?? null, nativeMenu: menu, recovery: { automatic: recovery.usable, ms: recovery.domReadyMs, visibleMs: recovery.visibleMs }, routeAfter, workCheck: workCheck.items, error: shown.error ?? null });
+      const terminal = crash ? await terminalTakesInput(desktop, work, "crash") : null;
+      entry.trials.push({ trial, newDocument: shown.timeOrigin ?? null, unavailablePage: shown.unavailable ?? null, unavailable: page, stayedOnUnavailablePageFor5s: stillThere?.unavailable ?? null, nativeMenu: menu, recovery: { automatic: recovery.usable, ms: recovery.domReadyMs, visibleMs: recovery.visibleMs }, landing, workCheck: workCheck.items, terminalAfterReturn: terminal, error: shown.error ?? null });
       check(entry, shown.unavailable === true, `${trial}: Desktop did not show its unavailable page for the fresh document`);
       const items = Object.entries(workCheck.items).filter(([item]) => !(crash && item === "route"));
       check(entry, items.every(([, value]) => value === "pass"), `${trial}: work lost ${JSON.stringify(workCheck.items)}`);
-      if (crash) entry.crashRoute = { before: work.route, after: routeAfter };
+      if (crash) {
+        check(entry, terminal.ok, `${trial}: the terminal opened before the crash did not take input: ${terminal.observed}`);
+        entry.crashLanding = landing;
+      }
       void since;
     }
     return entry.trials.map(({ trial, unavailablePage, recovery }) => ({ trial, unavailablePage, recovery }));
@@ -495,21 +652,24 @@ async function main() {
     entry.paths.push({ path: "View → Restore Bundled Frontend", load, saved, workCheck: workCheck.items, screenshot: environment.screenshot("restore-menu-bundled") });
     check(entry, load.usable && saved === null, `View → Restore Bundled Frontend: usable ${load.usable}, saved ${JSON.stringify(saved)}`);
     check(entry, workCheck.passed, `After View → Restore Bundled Frontend: ${JSON.stringify(workCheck.items)}`);
-    // The same renderer crash in the bundled frontend, for comparison with fresh-loads.
+    // The same renderer crash in the bundled frontend, with the service still stopped, as in
+    // fresh-loads: both crash on the work's route and come back without any input.
     await go(desktop.page, work.route);
     await sleep(1500);
     const crashBefore = await desktop.state();
     await desktop.page.context().newCDPSession(desktop.page).then((session) => session.send("Page.crash").catch(() => {}));
     const crashed = await recordLoad(entry.part, "renderer crash in the bundled frontend", Date.now(), "bundled", 60_000, crashBefore.timeOrigin);
-    entry.bundledCrash = { routeBefore: work.route, routeAfter: crashed.usable ? (await desktop.state()).hash : null, usable: crashed.usable, screenshot: environment.screenshot("bundled-crash-recovered") };
-    const kiroshiCrash = results.parts.find((candidate) => candidate.part === "fresh-loads")?.crashRoute;
-    if (kiroshiCrash) {
-      const sameRule = (kiroshiCrash.after === kiroshiCrash.before) === (entry.bundledCrash.routeAfter === work.route);
-      entry.crashParity = { kiroshi: kiroshiCrash, bundled: entry.bundledCrash, sameRouteRule: sameRule };
-      check(entry, sameRule, `After a renderer crash Kiroshi ${kiroshiCrash.after === kiroshiCrash.before ? "kept" : "lost"} the route and bundled ${entry.bundledCrash.routeAfter === work.route ? "kept" : "lost"} it`);
-    }
+    check(entry, crashed.usable, "The bundled frontend did not come back after a renderer crash");
+    const bundledLanding = await crashLanding(work, "bundled-crash-landing");
     const crashWork = await checkWork(desktop, work, { navigate: true });
-    entry.bundledCrash.workCheck = crashWork.items;
+    const crashTerminal = await terminalTakesInput(desktop, work, "bundled-crash");
+    entry.bundledCrash = { routeBefore: work.route, usable: crashed.usable, landing: bundledLanding, workCheck: crashWork.items, terminalAfterReturn: crashTerminal };
+    const kiroshiLanding = results.parts.find((candidate) => candidate.part === "fresh-loads")?.crashLanding ?? null;
+    entry.crashParity = { kiroshi: kiroshiLanding, bundled: bundledLanding, sameLanding: kiroshiLanding?.kind === bundledLanding.kind };
+    check(entry, kiroshiLanding !== null, "fresh-loads recorded no landing after the renderer crash, so it cannot be compared");
+    if (kiroshiLanding) check(entry, kiroshiLanding.kind === bundledLanding.kind, `After a renderer crash Kiroshi landed on ${kiroshiLanding.kind} (${kiroshiLanding.hash}) and bundled on ${bundledLanding.kind} (${bundledLanding.hash})`);
+    const bundledItems = Object.entries(crashWork.items).filter(([item]) => item !== "route");
+    check(entry, bundledItems.every(([, value]) => value === "pass") && crashTerminal.ok, `After the bundled crash: ${JSON.stringify(crashWork.items)}; terminal ${crashTerminal.observed}`);
     // Return to Kiroshi, then use the unavailable page's own button.
     loopProcess = await startLoop();
     let previous = await documentNow();
@@ -580,6 +740,48 @@ async function main() {
     return promotion.trials.map((trial) => trial.rollback.summary);
   });
 
+  await part("failed-promotion", "a promotion that cannot listen, then a restart and rollbacks of the same state", async (entry) => {
+    await ensureLoop(entry);
+    await desktop.waitRetention();
+    const known = listingOf(builds.kiroshi).get("index.html");
+    const candidate = listingOf(builds.candidate).get("index.html");
+    const work = await buildWork(desktop, "failed-promotion");
+    entry.work = work;
+    await go(desktop.page, work.route);
+    await sleep(1000);
+    const marker = await desktop.mark();
+    const before = await desktop.state();
+    const stateBefore = loop.stateOf();
+    const statusBefore = loop.control(loopProcess, "GET", "/status");
+    // An operator starts a new build while the running service still holds the address, as the
+    // replacement-before-stop procedure does when the old process has not stopped: the stock
+    // reference build, which this state has never served.
+    entry.attempt = loop.serveOnce({ build: "/builds/stock" });
+    const stateAfter = loop.stateOf();
+    const statusAfter = loop.control(loopProcess, "GET", "/status");
+    await sleep(3000);
+    const during = await desktop.state();
+    entry.digestDuring = await indexDigest();
+    entry.states = { before: stateBefore, after: stateAfter, running: { before: { build: statusBefore.build, knownGood: statusBefore.knownGood, instance: statusBefore.instance }, after: { build: statusAfter.build, knownGood: statusAfter.knownGood, instance: statusAfter.instance } } };
+    check(entry, entry.attempt.exit === 3 && /EADDRINUSE|address already in use/iu.test(entry.attempt.output), `The start that could not listen exited ${entry.attempt.exit}: ${entry.attempt.output.slice(-300)}`);
+    check(entry, JSON.stringify(stateAfter.current) === JSON.stringify(stateBefore.current), `The failed start changed the recorded builds: ${JSON.stringify(stateBefore.current)} → ${JSON.stringify(stateAfter.current)}`);
+    check(entry, [stateBefore.current.active, stateBefore.current.knownGood].every((id) => stateAfter.folders.includes(id)), `The failed start removed a build folder: ${JSON.stringify(stateAfter.folders)}`);
+    check(entry, statusAfter.instance === statusBefore.instance && statusAfter.build === statusBefore.build, "The running service changed during the failed start");
+    check(entry, sameDocumentAs({ ...before, marker }, during) && entry.digestDuring === known, "The window left its document or its build during the failed start");
+    // A plain restart serves the active build; a rollback serves the known-good build from before
+    // the failed start, and a second rollback the active one again.
+    entry.trials = [];
+    for (const [name, replacement, expected] of [["restart", {}, known], ["rollback", { rollback: true }, candidate], ["rollback again", { rollback: true }, known]]) {
+      await desktop.waitRetention();
+      const outcome = await handover(entry, { work, replacement });
+      const digest = await indexDigest();
+      entry.trials.push({ name, state: loop.stateOf().current, shows: digest === known ? "known-good build" : digest === candidate ? "candidate build" : digest, summary: outcome.summary });
+      check(entry, digest === expected, `${name} after the failed start: the window shows ${entry.trials.at(-1).shows}`);
+    }
+    entry.endState = { frontend: "kiroshi", build: "known-good", watcher: "running on the replacement instance" };
+    return { attempt: { exit: entry.attempt.exit }, recordedBuildsKept: JSON.stringify(stateAfter.current) === JSON.stringify(stateBefore.current), trials: entry.trials.map(({ name, shows }) => ({ name, shows })) };
+  });
+
   await part("desktop-start", "desktop-start with the service up and with it down", async (entry) => {
     await ensureLoop(entry);
     entry.trials = [];
@@ -632,12 +834,12 @@ async function main() {
     since = Date.now();
     const blocked = await walk({ desktop, environment, page: desktop.page, work }, [
       ...viewSteps({ work, previewUrl: "http://127.0.0.1:8000/", marker }).filter((step) => /^settings (keybindings|diffs|threads)$/u.test(step.id)),
-      ...atUseSteps({ marker }).filter((step) => /^licenses/u.test(step.id)),
+      ...atUseSteps({ marker, fixtures }).filter((step) => /^licenses/u.test(step.id)),
     ], { tag: "lan-blocked" });
     run("docker", ["network", "connect", "--alias", "kiroshi.lan", environment.names.network, environment.names.lan]);
     environment.log("path-restored", { detail: "kiroshi.lan reconnected" });
     entry.blockedMs = Date.now() - since;
-    const retry = await walk({ desktop, environment, page: desktop.page, work }, atUseSteps({ marker }).filter((step) => /^licenses/u.test(step.id)).map((step) => ({ ...step, action: async (context) => {
+    const retry = await walk({ desktop, environment, page: desktop.page, work }, atUseSteps({ marker, fixtures }).filter((step) => /^licenses/u.test(step.id)).map((step) => ({ ...step, action: async (context) => {
       await step.recover?.(context);
       await step.action(context);
     } })), { tag: "lan-retry" });
@@ -779,6 +981,10 @@ async function main() {
 
   await part("at-use", "service-outage: first use of each feature that fetches assets at use", async (entry) => {
     await ensureLoop(entry);
+    const page = () => desktop.page;
+    // Before the document the steps run in: the settings the features need, the speech model and
+    // a finished reply with a formula. None of these uses a feature's at-use files.
+    entry.preparation = await prepareFirstUse();
     // A fresh document in which no feature has been used yet.
     const previous = await documentNow();
     let since = Date.now();
@@ -786,38 +992,46 @@ async function main() {
     await recordLoad(entry.part, "fresh document for first use", since, "kiroshi", undefined, previous);
     await desktop.waitRetention();
     const work = { route: (await desktop.state()).hash };
-    // A finished reply for read aloud, made through the backend before the outage.
-    environment.desktopShell("timeout 300 /opt/t3-server/t3 thread start /home/t3/project 'Synthetic reply' --title 'Synthetic reply' --provider devReplay --model showcase --wait >/dev/null 2>&1 || true");
-    const replyThread = environment.backendThreads().find((thread) => thread.title === "Synthetic reply");
-    expect(replyThread, "The finished reply was not made");
-    const reply = { route: `#/${new URL(replyThread.link).pathname.split("/").slice(-2).join("/")}`, status: replyThread.status };
-    entry.reply = reply;
+    const reply = entry.preparation.reply;
     const marker = await desktop.mark();
     const before = await desktop.state();
     await loop.stop(loopProcess);
-    const context = { desktop, environment, page: desktop.page, work, reply };
-    const steps = atUseSteps({ marker });
+    const context = { desktop, environment, page: page(), work, reply };
+    const steps = atUseSteps({ marker, fixtures });
     entry.firstUse = await walk(context, steps, { tag: "at-use" });
     const after = await desktop.state();
-    entry.stayedInFeature = after.timeOrigin === before.timeOrigin && after.marker === marker && !after.unavailable;
-    check(entry, entry.stayedInFeature, "A first use during the outage reloaded the window or showed the unavailable page");
+    entry.stayedInDocument = after.timeOrigin === before.timeOrigin && after.marker === marker && !after.unavailable;
+    check(entry, entry.stayedInDocument, "A first use during the outage reloaded the window or showed the unavailable page");
     for (const record of entry.firstUse) check(entry, record.timeOrigin === before.timeOrigin && !record.unavailable, `${record.id}: left the loaded document`);
     since = Date.now();
     loopProcess = await startLoop();
     entry.recovery = await automaticRecovery(entry, since, "service returned after first use", before.timeOrigin);
     await desktop.waitRetention();
-    const failed = steps.filter((step) => !entry.firstUse.find((record) => record.id === step.id).ok);
-    entry.notExercised = entry.firstUse.filter((record) => record.unreachable).map(({ feature, id, observed, unreachable, failures, screenshot }) => ({ feature, step: id, observed, reason: unreachable, failedRequests: failures, screenshot }));
-    entry.afterReturn = await walk({ ...context, page: desktop.page }, failed.map((step) => ({ ...step, action: async (ctx) => {
-      await step.recover?.(ctx).catch?.(() => {});
+    const walkStarted = Date.now();
+    // Every step again, in the document Desktop loaded when the service returned: each feature
+    // must work and load its files from the service.
+    entry.afterReturn = await walk({ ...context, page: page() }, steps.map((step) => ({ ...step, action: async (ctx) => {
+      await step.recover?.(ctx)?.catch?.(() => {});
       await step.action(ctx);
     } })), { tag: "at-use-return" });
-    entry.exceptions = entry.firstUse.filter((record) => !record.ok).map((record) => {
+    entry.afterReturnLoad = requestsSince(desktop, since, walkStarted);
+    entry.coverage = atUseCoverage({ inventory: atUseInventory(), steps, outage: entry.firstUse, afterReturn: entry.afterReturn, afterReturnLoad: entry.afterReturnLoad });
+    for (const group of entry.coverage) {
+      if (group.status === "failed") fail(entry, `${group.group}: ${group.problems.join("; ")}`);
+      if (group.status === "blocked") block(entry, `${group.group}: ${group.steps.filter((step) => step.blocked).map((step) => step.blocked).join("; ")}`);
+    }
+    // A feature that failed while the service was stopped and worked after it returned is an
+    // exception the operator decides on.
+    entry.exceptions = entry.firstUse.filter((record) => !record.ok && !record.blocked).map((record) => {
       const again = entry.afterReturn.find((item) => item.id === record.id);
-      return { feature: record.feature, step: record.id, duringOutage: record.observed, failedRequests: record.failures, worksAfterReturn: again?.ok ?? null, afterReturn: again?.observed ?? null, recoveredBy: again?.ok ? "Desktop reloaded the window when the service returned; the feature then worked when opened again" : "not recovered", screenshot: record.screenshot };
+      return { step: record.id, duringOutage: record.observed, failedRequests: record.failures, worksAfterReturn: again?.ok ?? null, afterReturn: again?.observed ?? null, recoveredBy: again?.ok ? "Desktop reloaded the window when the service returned; the feature then worked when used again" : "not recovered", screenshot: record.screenshot };
     });
-    for (const exception of entry.exceptions) check(entry, exception.worksAfterReturn, `${exception.step} did not work after the service returned: ${exception.afterReturn}`);
-    return { features: entry.firstUse.length, workedDuringOutage: entry.firstUse.filter((record) => record.ok && !record.unreachable).map((record) => record.id), exceptions: entry.exceptions.map(({ step, duringOutage, worksAfterReturn }) => ({ step, duringOutage, worksAfterReturn })), notExercised: entry.notExercised.map(({ step, reason }) => ({ step, reason })) };
+    for (const exception of entry.exceptions) {
+      if (exception.worksAfterReturn) pending(entry, `${exception.step}: during the outage "${exception.duringOutage}"; worked after the service returned`);
+      else fail(entry, `${exception.step} did not work after the service returned: ${exception.afterReturn}`);
+    }
+    for (const record of entry.afterReturn.filter((item) => !item.blocked)) check(entry, record.ok, `${record.id} after the service returned: ${record.observed}`);
+    return { groups: entry.coverage.map(({ group, status }) => ({ group, status })), workedDuringOutage: entry.firstUse.filter((record) => record.ok && !record.blocked).map((record) => record.id), exceptions: entry.exceptions.map(({ step, duringOutage, worksAfterReturn }) => ({ step, duringOutage, worksAfterReturn })), blocked: entry.firstUse.filter((record) => record.blocked).map(({ id, blocked }) => ({ step: id, reason: blocked })) };
   });
 
   await part("repeated-loads", "repeated signed restarts and promotions in one profile with the code cache kept", async (entry) => {
@@ -836,11 +1050,20 @@ async function main() {
     return entry.cycles.map(({ cycle, kind, usableMs, visibleMs }) => ({ cycle, kind, usableMs, visibleMs }));
   });
 
-  await part("measurements", "startup time and memory over repeated cold starts: bundled, stock reference signed, Kiroshi signed", async (entry) => {
+  await part("measurements", "startup time, memory and requests over repeated cold starts: bundled, stock reference signed, Kiroshi signed with and without retention", async (entry) => {
     const count = Number(options["cold-starts"]);
     entry.variants = {};
-    const variants = [["kiroshi-signed", LOOP_ORIGIN, "kiroshi"], ["stock-signed", STOCK_ORIGIN, "custom"], ["bundled", null, "bundled"]];
-    for (const [name, origin, kind] of variants) {
+    const baselineProcess = baselineHost.start({ state: "/state-baseline", build: "/builds/baseline" });
+    await baselineHost.ready(baselineProcess);
+    // Each variant's service, whose signed request total is read just before each launch and
+    // after the window settled; the difference is that start's requests.
+    const variants = [
+      ["kiroshi-signed", LOOP_ORIGIN, "kiroshi", () => [loop, loopProcess]],
+      ["kiroshi-signed-without-retention", BASELINE_ORIGIN, "kiroshi", () => [baselineHost, baselineProcess]],
+      ["stock-signed", STOCK_ORIGIN, "custom", () => [stockHost, stockProcess]],
+      ["bundled", null, "bundled", () => null],
+    ];
+    for (const [name, origin, kind, hostOf] of variants) {
       const previous = await documentNow();
       const since = Date.now();
       if (origin) {
@@ -853,9 +1076,11 @@ async function main() {
       entry.variants[name] = [];
       for (let index = 0; index < count; index += 1) {
         await desktop.quit();
+        const host = hostOf();
+        const signedBefore = host ? host[0].control(host[1], "GET", "/status").signedRequests : null;
         const since = await desktop.launch();
         const load = await recordLoad(entry.part, `cold start ${name} ${index + 1}`, since, kind);
-        if (kind === "kiroshi") await desktop.waitRetention();
+        const retention = kind === "kiroshi" ? await desktop.waitRetention().catch(() => null) : null;
         await sleep(5000);
         const metrics = await desktop.page.context().newCDPSession(desktop.page).then(async (session) => {
           await session.send("Performance.enable");
@@ -864,12 +1089,9 @@ async function main() {
         });
         const resources = await desktop.evaluate(() => performance.getEntriesByType("resource").length);
         // Desktop's protocol requests do not appear in resource timing; the signing service counts them.
-        const host = name === "kiroshi-signed" ? [loop, loopProcess] : name === "stock-signed" ? [stockHost, stockProcess] : null;
-        const signed = host ? host[0].control(host[1], "GET", "/status").signedRequests : null;
-        const requests = signed === null ? null : signed - (entry.lastSigned?.[name] ?? 0);
-        entry.lastSigned = { ...entry.lastSigned, [name]: signed };
+        const signedAfter = host ? host[0].control(host[1], "GET", "/status").signedRequests : null;
         const memory = desktop.rendererMemory();
-        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retentionMs: load.retention ? null : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests, resources, rendererPssMb: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
+        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retained: retention ? { js: retention.js.retained, css: retention.css.retained, state: retention.state } : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests: host ? signedAfter - signedBefore : null, resources, rendererPssMb: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
         check(entry, load.usable, `${name} cold start ${index + 1}: no usable window`);
       }
     }
@@ -878,13 +1100,17 @@ async function main() {
     const since = Date.now();
     await desktop.choose(LOOP_ORIGIN, { shot: "measure-return" });
     await recordLoad(entry.part, "return to Kiroshi", since, "kiroshi", undefined, previous);
+    await baselineHost.stop(baselineProcess);
     const median = (values) => {
       const sorted = values.filter((value) => typeof value === "number").sort((a, b) => a - b);
       return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
     };
     entry.medians = Object.fromEntries(Object.entries(entry.variants).map(([name, samples]) => [name, Object.fromEntries(["domReadyMs", "visibleMs", "firstContentfulPaintMs", "heapMb", "nodes", "requests", "rendererPssMb"].map((key) => [key, median(samples.map((sample) => sample[key]))]))]));
-    results.measurements = { coldStarts: count, medians: entry.medians, samples: entry.variants };
-    return entry.medians;
+    const retained = entry.medians["kiroshi-signed"];
+    const without = entry.medians["kiroshi-signed-without-retention"];
+    entry.retentionCost = { heapMb: retained.heapMb - without.heapMb, rendererPssMb: retained.rendererPssMb - without.rendererPssMb, requests: retained.requests - without.requests, note: "Kiroshi with its retained list minus the same build with an empty list, served the same way; only index.html differs between them" };
+    results.measurements = { coldStarts: count, medians: entry.medians, retentionCost: entry.retentionCost, samples: entry.variants };
+    return { medians: entry.medians, retentionCost: entry.retentionCost };
   });
 }
 
@@ -917,23 +1143,25 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   await loop.stop(loopProcess);
   const probeRun = async () => {
     const start = Date.now();
+    const shot = `probe-${probe}-${interval}-${record.timeline["old process stopped"].slice(11, 19).replaceAll(":", "")}`;
     if (probe === "navigate") {
-      // A settings page this document has not opened, which the stock router does not redirect.
+      // A settings view this document has not opened, which the stock router does not redirect,
+      // checked as the outage walk checks it: title, own text and a control's result.
       probeTargets += 1;
-      const target = ["#/settings/tools", "#/settings/worktrees", "#/settings/diagnostics", "#/settings/keybindings"][probeTargets % 4];
+      const name = ["tools", "worktrees", "diagnostics", "keybindings"][probeTargets % 4];
+      const target = `#/settings/${name}`;
       await go(desktop.page, target);
-      await sleep(1500);
+      const view = await viewShows(target, SETTINGS_VIEWS[name])({ page: desktop.page });
       const state = await desktop.state();
-      const text = await desktop.page.evaluate(() => document.body.innerText);
-      record.probe = { probe, interval, target, sameDocument: state.timeOrigin === before.timeOrigin, unavailable: state.unavailable, rendered: state.hash === target && !/Something went wrong/u.test(text) && text.trim().length > 0, ms: Date.now() - start, screenshot: environment.screenshot(`probe-${probe}-${interval}-${record.timeline["old process stopped"].slice(11, 19).replaceAll(":", "")}`) };
+      record.probe = { probe, interval, target, sameDocument: state.timeOrigin === before.timeOrigin && state.marker === before.marker, unavailable: state.unavailable, view, ms: Date.now() - start, screenshot: environment.screenshot(shot) };
       await go(desktop.page, work.route);
     } else if (probe === "reload") {
       await desktop.viewMenu(VIEW.reload);
       const state = await waitFor(async () => {
         const current = await desktop.state();
         return current.timeOrigin !== before.timeOrigin ? current : null;
-      }, "Reload made no new document", 30_000);
-      record.probe = { probe, interval, unavailable: state.unavailable, title: state.title, ms: Date.now() - start, screenshot: environment.screenshot(`probe-${probe}-${interval}-${record.timeline["old process stopped"].slice(11, 19).replaceAll(":", "")}`) };
+      }, "Reload made no new document", 45_000).catch((error) => ({ error: error.message }));
+      record.probe = { probe, interval, intermediate: { unavailable: state.unavailable ?? null, title: state.title ?? null, timeOrigin: state.timeOrigin ?? null, error: state.error ?? null }, ms: Date.now() - start, screenshot: environment.screenshot(shot) };
     }
   };
   if (interval === 1) await probeRun();
@@ -959,14 +1187,64 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   const workCheck = await checkWork(desktop, work, { navigate: true });
   record.workCheck = workCheck.items;
   record.load = load;
-  record.passed = load.usable && workCheck.passed && (probe === "reload" || reloads === 1);
-  check(entry, load.usable, `Handover ${JSON.stringify(replacement)}: the window did not show the build`);
-  check(entry, workCheck.passed, `Handover ${JSON.stringify(replacement)}${probe ? ` ${probe} ${interval}` : ""}: work lost ${JSON.stringify(workCheck.items)}`);
-  if (probe !== "reload") check(entry, reloads === 1, `Handover ${JSON.stringify(replacement)}: ${reloads} document loads instead of one`);
-  if (probe === "navigate") check(entry, record.probe.sameDocument && record.probe.rendered && !record.probe.unavailable, `Probe navigate in interval ${interval}: ${JSON.stringify(record.probe)}`);
-  record.summary = { noListenerMs: record.noListenerMs, secondIntervalMs: record.secondIntervalMs, watchAcceptedAfterReleaseMs: record.watchAcceptedAfterReleaseMs, windowShowsBuildAfterReleaseMs: record.windowShowsBuildAfterReleaseMs, documentsLoaded: reloads, probe: record.probe ? { unavailable: record.probe.unavailable, sameDocument: record.probe.sameDocument ?? null } : null, work: workCheck.passed };
+  // The recorded sequence each trial must show. Without a probe, or with navigation, the window
+  // keeps its document until Desktop adopts the replacement and then loads one new document. A
+  // Reload probe makes Desktop's unavailable page first, then the replacement's document: two.
+  const label = `Handover ${replacement.build ? "promotion" : replacement.rollback ? "rollback" : "restart"}${probe ? ` with ${probe} in interval ${interval}` : ""}`;
+  const expectedDocuments = probe === "reload" ? 2 : 1;
+  const gates = {
+    watchAccepted: check(entry, record.watchAcceptedAfterReleaseMs !== null, `${label}: the replacement never accepted Desktop's watch after its release`),
+    windowShowsBuild: check(entry, load.usable, `${label}: the window did not show the build`),
+    documents: check(entry, reloads === expectedDocuments, `${label}: ${reloads} document loads instead of ${expectedDocuments}`),
+    work: check(entry, workCheck.passed, `${label}: work lost ${JSON.stringify(workCheck.items)}`),
+  };
+  if (probe === "navigate") gates.probe = check(entry, record.probe.sameDocument && !record.probe.unavailable && record.probe.view.ok, `${label}: ${JSON.stringify({ sameDocument: record.probe.sameDocument, unavailable: record.probe.unavailable, view: record.probe.view })}`);
+  if (probe === "reload") {
+    gates.probe = check(entry, record.probe.intermediate.unavailable === true, `${label}: the document between the old and the replacement was ${JSON.stringify(record.probe.intermediate)}, not Desktop's unavailable page`);
+    // With no listener, a fresh document request is the outage the earlier ruling covers. With the
+    // replacement answering while Desktop still expects the old instance, the unavailable page
+    // and its recovery are for the operator to judge.
+    if (interval === 2) pending(entry, `${label}: while the replacement answered but Desktop still expected the old instance, Reload showed Desktop's unavailable page, and the window recovered on its own ${record.windowShowsBuildAfterReleaseMs === null ? "(time not recorded)" : `${Math.round(record.windowShowsBuildAfterReleaseMs)} ms after the release`}. The outage ruling covers only the interval with no listener; this interval awaits the operator's decision.`);
+  }
+  record.gates = gates;
+  record.passed = Object.values(gates).every(Boolean);
+  record.summary = { noListenerMs: record.noListenerMs, secondIntervalMs: record.secondIntervalMs, watchAcceptedAfterReleaseMs: record.watchAcceptedAfterReleaseMs, windowShowsBuildAfterReleaseMs: record.windowShowsBuildAfterReleaseMs, documentsLoaded: reloads, expectedDocuments, probe: record.probe ? { unavailable: record.probe.unavailable ?? record.probe.intermediate?.unavailable ?? null, sameDocument: record.probe.sameDocument ?? null, view: record.probe.view?.observed ?? null } : null, gates, work: workCheck.passed };
   void quick;
   return record;
+}
+
+/**
+ * Opens the stock T3 Connect sign-in from Settings → Sharing & access and records the step it
+ * shows, without entering or submitting anything, then closes it.
+ */
+async function signInOffer(tag) {
+  const page = desktop.page;
+  await page.keyboard.press("Escape").catch(() => {});
+  await go(page, "#/settings/access");
+  await sleep(1500);
+  await page.getByRole("button", { name: "Sign in", exact: true }).first().click({ timeout: 10_000 });
+  const modal = await waitFor(
+    () =>
+      page.evaluate(() => {
+        const root = document.querySelector(".cl-modalContent");
+        if (!root || !/Sign in to/u.test(root.innerText)) return null;
+        const shown = (element) => element.getClientRects().length > 0;
+        return {
+          heading: [...root.querySelectorAll("h1, .cl-headerTitle")].filter(shown).map((element) => element.innerText.trim()),
+          providers: [...root.querySelectorAll("button")].filter(shown).map((button) => button.getAttribute("aria-label") ?? button.innerText.trim()).filter((name) => /^Continue with /u.test(name)),
+          fields: [...root.querySelectorAll("input")].filter(shown).map((input) => `${input.type}:${input.name}`).filter((field) => !field.endsWith(":")),
+        };
+      }),
+    "no sign-in",
+    30_000,
+    500,
+  ).catch(() => null);
+  const origin = await page.evaluate(() => location.origin);
+  const screenshot = environment.screenshot(`${tag}-sign-in`);
+  await page.keyboard.press("Escape").catch(() => {});
+  await sleep(800);
+  await page.keyboard.press("Escape").catch(() => {});
+  return { modal, origin, screenshot };
 }
 
 async function bridgeFacts() {

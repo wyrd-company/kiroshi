@@ -100,17 +100,39 @@ export class ServiceHost {
     this.processes += 1;
     const name = `${this.label}-${String(this.processes).padStart(2, "0")}`;
     const control = this.controlBase + this.processes;
-    const args = ["serve", "--state", state, "--origin", this.origin, "--listen", this.listen, "--staging-control", `127.0.0.1:${control}`, "--plugin-bundles", "/plugins"];
-    if (build) args.push("--build", build);
-    if (rollback) args.push("--rollback");
+    const args = [...this.serveArgs({ state, build, rollback }), "--staging-control", `127.0.0.1:${control}`];
     if (holdListen) args.push("--hold-listen");
-    if (this.tls) args.push("--tls-cert", "/tls/cert.pem", "--tls-key", "/tls/key.pem");
     args.push(...extra);
     const quoted = args.map((arg) => `'${arg}'`).join(" ");
     run("docker", ["exec", "-d", this.container, "sh", "-c", `echo $$ > /logs/${name}.pid; exec node /service/bin/kiroshi-service.mjs ${quoted} >> /logs/${name}.log 2>&1`]);
     const process = { name, control, args, startedAt: now() };
     this.environment.log("service-start", { host: this.label, name, args, detail: `${this.label} ${name}${build ? ` build ${build}` : ""}${rollback ? " rollback" : ""}${holdListen ? " held" : ""}` });
     return process;
+  }
+
+  serveArgs({ state = "/state", build = null, rollback = false }) {
+    const args = ["serve", "--state", state, "--origin", this.origin, "--listen", this.listen, "--plugin-bundles", "/plugins"];
+    if (build) args.push("--build", build);
+    if (rollback) args.push("--rollback");
+    if (this.tls) args.push("--tls-cert", "/tls/cert.pem", "--tls-key", "/tls/key.pem");
+    return args;
+  }
+
+  /**
+   * Runs `serve` as an operator does, without staging control, and waits for it to exit, as one
+   * that cannot listen does. Returns its exit code and output.
+   */
+  serveOnce(options, timeout = 60) {
+    const quoted = this.serveArgs(options).map((arg) => `'${arg}'`).join(" ");
+    const output = run("docker", ["exec", this.container, "sh", "-c", `timeout ${timeout} node /service/bin/kiroshi-service.mjs ${quoted} 2>&1; echo "exit=$?"`]);
+    const exit = Number(/exit=(\d+)\s*$/u.exec(output)?.[1] ?? Number.NaN);
+    this.environment.log("service-run", { host: this.label, args: this.serveArgs(options), detail: `${this.label} serve ${JSON.stringify(options)} exited ${exit}` });
+    return { exit, output: output.replace(/exit=\d+\s*$/u, "").trim() };
+  }
+
+  /** The state's record of the active and known-good builds, and the build folders it holds. */
+  stateOf(state = "/state") {
+    return { current: JSON.parse(run("docker", ["exec", this.container, "cat", `${state}/builds/current.json`])), folders: run("docker", ["exec", this.container, "ls", "-A", `${state}/builds`]).split("\n").filter(Boolean).sort() };
   }
 
   logOf(process) {

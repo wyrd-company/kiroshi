@@ -1,7 +1,8 @@
 #!/bin/bash
-# Prepares a signed-check container: a virtual display, a window manager, an unlocked keyring, the
-# DevTools relay, the synthetic projects, a second unmodified server paired later from Desktop, a
-# page for the browser preview and the stock Replay agent for Desktop's own server. It does not
+# Prepares a signed-check container: a virtual display, a window manager, an unlocked keyring, sound
+# and speech services with a synthetic microphone, the DevTools relay, the synthetic projects, a
+# second unmodified server paired later from Desktop, a page for the browser preview and the stock
+# Replay agent for Desktop's own server. It does not
 # start Desktop; desktop.sh does, so a check can quit and relaunch it on the same profile.
 #
 # Mounts: /fixtures (synthetic files, read-only), /opt/node (Node.js for the Replay agent and the
@@ -22,6 +23,24 @@ fi
 eval "$(gnome-keyring-daemon --start --components=secrets)"
 printf 'export GNOME_KEYRING_CONTROL=%q\n' "${GNOME_KEYRING_CONTROL:-}" >>/tmp/session.env
 openbox >/tmp/openbox.log 2>&1 &
+
+# A Linux desktop's sound and speech services. PulseAudio's null sink "speakers" takes playback, and
+# the monitor of the null sink "microphone" is the default input, fed in a loop with synthetic
+# speech, so voice input hears words. speech-dispatcher gives Chromium its espeak-ng voices.
+export XDG_RUNTIME_DIR=/tmp/runtime-t3
+mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+printf 'export XDG_RUNTIME_DIR=%q\n' "$XDG_RUNTIME_DIR" >>/tmp/session.env
+pulseaudio --start --exit-idle-time=-1 >/tmp/pulseaudio.log 2>&1
+for _ in $(seq 50); do pactl info >/dev/null 2>&1 && break; sleep 0.2; done
+pactl load-module module-null-sink sink_name=speakers sink_properties=device.description=Speakers >/dev/null
+pactl load-module module-null-sink sink_name=microphone sink_properties=device.description=Microphone >/dev/null
+# Chromium lists no monitor sources as microphones; a remapped source is an ordinary input.
+pactl load-module module-remap-source master=microphone.monitor source_name=virtmic source_properties=device.description=VirtualMicrophone >/dev/null
+pactl set-default-sink speakers
+pactl set-default-source virtmic
+espeak-ng -w /tmp/synthetic-voice.wav "Synthetic voice input for Kiroshi. The quick check passes." 2>/dev/null
+( while true; do paplay --device=microphone /tmp/synthetic-voice.wav; sleep 1; done ) >/dev/null 2>&1 &
+speech-dispatcher -d >/tmp/speech-dispatcher.log 2>&1 || true
 socat TCP-LISTEN:9223,fork,reuseaddr,bind=0.0.0.0 TCP:127.0.0.1:9222 >/tmp/socat.log 2>&1 &
 
 # A private service's certificate authority, trusted in this profile's NSS database as a user
@@ -65,12 +84,18 @@ mkdir -p /home/t3/preview
 printf '<!doctype html><title>Synthetic preview</title><h1 id="synthetic-preview">Synthetic preview page</h1>\n' >/home/t3/preview/index.html
 /opt/node/bin/node -e 'const fs = require("node:fs"); require("node:http").createServer((q, r) => { fs.appendFileSync("/home/t3/preview/requests.log", `${q.url}\n`); r.end(fs.readFileSync("/home/t3/preview/index.html")); }).listen(8000, "127.0.0.1")' &
 
-# The stock Replay agent for Desktop's own server, so turns and approvals need no account.
-mkdir -p /home/t3/.t3/userdata
+# The stock Replay agent for Desktop's own server, so turns and approvals need no account. A second
+# instance runs an unchanged copy of the agent beside a synthetic transcript whose reply has a
+# formula, for read aloud's math speech.
+mkdir -p /home/t3/.t3/userdata /home/t3/replay-math/dev-replay
+cp /work/t3code/apps/server/scripts/dev-replay-agent.ts /home/t3/replay-math/
+cp /fixtures/replay-math/dev-replay/showcase_transcript.ndjson /home/t3/replay-math/dev-replay/
 if [ ! -f /home/t3/.t3/userdata/settings.json ]; then
   cat >/home/t3/.t3/userdata/settings.json <<JSON
 {"providerInstances": {"devReplay": {"displayName": "Replay (dev)", "driver": "acpRegistry",
-  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}}}}
+  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}},
+  "devReplayMath": {"displayName": "Replay math (synthetic)", "driver": "acpRegistry",
+  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/home/t3/replay-math/dev-replay-agent.ts"]}}}}
 JSON
 fi
 echo "signed-check container ready"
