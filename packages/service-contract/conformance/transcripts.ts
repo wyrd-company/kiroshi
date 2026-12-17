@@ -203,6 +203,18 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
+    name: "a dispatch accepted after the revocation crossed it is reported terminated",
+    frames: [...reconciled, dispatch("inv-26"), c({ type: "revoke" }), a({ type: "dispatch_accepted", invocationId: "inv-26" }), a({ type: "terminated", invocationId: "inv-26", progress: "in_worker" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a dispatch refused after the revocation crossed it started no worker and owes no termination",
+    frames: [...reconciled, dispatch("inv-27"), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } }), c({ type: "revoke" }), a({ type: "dispatch_refused", invocationId: "inv-27", reason: "server_not_confirmed" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
+    complete: true,
+    violates: [],
+  },
+  {
     name: "revocation ends every pairing the Agent holds",
     frames: [...reconciled, c({ type: "revoke" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
     complete: true,
@@ -363,6 +375,18 @@ export const transcripts: readonly TranscriptCase[] = [
   {
     name: "no resume after the Agent is revoked",
     frames: [...hostWaiting("inv-43"), c({ type: "revoke" }), c({ type: "resume", invocationId: "inv-43", requestId: "req-43", outcome: { result: null } }), a({ type: "terminated", invocationId: "inv-43", progress: "waiting_host_operation" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
+    complete: true,
+    violates: ["revoked"],
+  },
+  {
+    name: "a dispatch accepted after the revocation crossed it owes termination",
+    frames: [...reconciled, dispatch("inv-44"), c({ type: "revoke" }), a({ type: "dispatch_accepted", invocationId: "inv-44" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
+    complete: true,
+    violates: ["revoked"],
+  },
+  {
+    name: "no host work resumes for a dispatch accepted after the revocation crossed it",
+    frames: [...reconciled, dispatch("inv-45"), c({ type: "revoke" }), a({ type: "dispatch_accepted", invocationId: "inv-45" }), a({ type: "host_request", invocationId: "inv-45", requestId: "req-45", operation: "state.read", input: {} }), c({ type: "resume", invocationId: "inv-45", requestId: "req-45", outcome: { result: null } }), a({ type: "terminated", invocationId: "inv-45", progress: "waiting_host_operation" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
     complete: true,
     violates: ["revoked"],
   },

@@ -151,7 +151,7 @@ description: |
 
   - The caller cancels, or the deadline passes: the Controller sends `cancel`, accepts from then on only that invocation's `terminated`, and discards a `result` that crosses the cancel, which never reaches the caller. The Agent answers `terminated` even when its result crossed, with progress `ended`.
   - A revision withdraws the plugin: the Controller sends `cancel` with reason `withdrawn` for each of its running invocations on that Agent, then as for a cancel.
-  - The Agent is revoked: the Agent terminates every worker still running and reports `terminated` for each, without a `cancel`, then ends every pairing.
+  - The Agent is revoked: the Agent terminates every worker still running and reports `terminated` for each, without a `cancel`, then ends every pairing. A dispatch still awaiting its answer when the Controller revokes the Agent is settled by the answer, which can cross the revocation: an acceptance started a worker that owes a `terminated` and gets no further host work, and a refusal started none and owes nothing.
   - The Agent's server is lost: every worker running when an Agent heartbeat first reports its server no longer confirmed owes a `terminated`, even if the server returns, and the Agent terminates each on its own and reports it; the Controller has already ended them as `interrupted` with `server_lost`.
   - The connection is lost: both sides end its invocations, and the Agent reports them in its next `report`.
 

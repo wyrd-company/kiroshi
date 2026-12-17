@@ -342,8 +342,12 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         return;
       case "revoke":
         revoked = true;
-        // Every worker still running must stop: the Agent owes a `terminated` for each.
-        for (const invocation of invocations.values()) if (invocation.answered === "accepted" && !invocation.result && !invocation.terminated) invocation.revoked = true;
+        // Every worker still running must stop: the Agent owes a `terminated` for each. A dispatch
+        // still awaiting its answer is settled by that answer, which can cross the revocation: an
+        // acceptance started a worker that owes a `terminated`, and a refusal started none.
+        for (const invocation of invocations.values()) {
+          if (invocation.answered === "none" || (invocation.answered === "accepted" && !invocation.result && !invocation.terminated)) invocation.revoked = true;
+        }
         return;
       default:
         violate(index, "closed", `${frame.from} ${message.type} after authentication`);
@@ -358,7 +362,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       // A result that crossed the cancel does not stop the worker; only `terminated` does.
       if (invocation.cancelled && !invocation.terminated) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
       if (invocation.withdrawn && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
-      if (invocation.revoked && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
+      if (invocation.revoked && invocation.answered === "accepted" && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
       if (invocation.serverLost && !invocation.terminated) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
     }
     if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);
