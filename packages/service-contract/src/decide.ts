@@ -1,0 +1,179 @@
+// The access decision for a call, made at the Controller before anything is dispatched. It
+// runs in one order and stops at the first failure:
+//
+//   1. the API version the caller declared                    unsupported_version (api)
+//   2. the caller's credential                                 unauthenticated
+//   3. the operation's published name                          unknown_operation, unsupported_version (operation)
+//   4. the target the call names                               invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
+//   5. the caller: enabled, tool, grants, pairing, thread      denied
+//   6. the target: assigned, compatible, reach, ready, active  unavailable
+//   7. the input against the operation's input schema          invalid_input (input_schema)
+//
+// Steps 4 to 6 are the use conditions of the plugin policies design. A call that passes every
+// step is dispatched to exactly the target it resolved, never anywhere else.
+import { acceptsVersion, API_VERSION } from "./versions.ts";
+import { parseOperationName } from "./names.ts";
+import { agentReadiness, agentTarget, assignedPlugins, pinnedRelease, placementStatus } from "./assignment.ts";
+import type { AgentModel, CallerModel, ControllerModel, InstalledPlugin, PairingModel } from "./model.ts";
+import type {
+  ApiError,
+  CallRequest,
+  NamedTarget,
+  OperationDescriptor,
+  PluginVersion,
+  ResolvedTarget,
+  SubscribeAvailability,
+  SubscribeThread,
+  Target,
+  ThreadRef,
+} from "./schema.generated.ts";
+
+/** A call as the Controller receives it. A request with no target is still decided, and fails at step 4. */
+export type CallInput = Omit<CallRequest, "target"> & { readonly target?: Target };
+
+export interface CallDecisionOptions {
+  /** The API version the caller declared. */
+  readonly apiVersion: string;
+  /** Validates input against the operation's input schema. Implementations use a JSON Schema 2020-12 validator. */
+  readonly validateInput?: (operation: OperationDescriptor, input: unknown) => boolean;
+}
+
+export type CallDecision =
+  | {
+      readonly outcome: "dispatch";
+      readonly target: ResolvedTarget;
+      readonly plugin: PluginVersion;
+      readonly operation: OperationDescriptor;
+      /** The verified thread context the invocation carries, if any. */
+      readonly thread?: ThreadRef;
+    }
+  | { readonly outcome: "error"; readonly error: ApiError };
+
+const MESSAGES: Readonly<Record<string, string>> = {
+  api: "This client's API version is not supported.",
+  operation: "This major version of the operation is not installed.",
+  unknown_operation: "No installed plugin publishes this operation.",
+  missing_target: "The call names no target.",
+  thread_context_missing: "The call addresses the thread's server without a verified thread context.",
+  target_conflict: "The call's server differs from the server of its thread.",
+  input_schema: "The input does not match the operation's input schema.",
+  plugin_disabled: "The plugin is not enabled for you.",
+  tool_not_approved: "This tool is not approved for the thread session.",
+  grant_missing: "Your grants do not cover this operation.",
+  no_pairing: "You have not paired this server through its Agent.",
+  thread_context_required: "This operation needs a verified thread context.",
+};
+
+const message = (key: string): string => MESSAGES[key] ?? `Unavailable: ${key.replaceAll("_", " ")}.`;
+const fail = (error: ApiError): CallDecision => ({ outcome: "error", error });
+
+/** The verified thread context of a call: a thread session's own thread, or the thread the frontend names when the caller holds a pairing with its server. */
+export function verifiedThread(caller: CallerModel, named: ThreadRef | undefined): { readonly thread?: ThreadRef; readonly conflict: boolean } {
+  if (caller.kind === "thread-session") {
+    if (caller.thread === undefined) return { conflict: false };
+    const conflict = named !== undefined && (named.environmentId !== caller.thread.environmentId || named.threadId !== caller.thread.threadId);
+    return { thread: caller.thread, conflict };
+  }
+  if (named === undefined) return { conflict: false };
+  return caller.pairings.some((pairing) => pairing.environmentId === named.environmentId) ? { thread: named, conflict: false } : { conflict: false };
+}
+
+/** The Agent a server resolves to: its approved Agent, else a pending one, else a revoked one. */
+export function agentFor(state: ControllerModel, environmentId: string): AgentModel | undefined {
+  const agents = state.agents.filter((agent) => agent.server.environmentId === environmentId);
+  return agents.find((agent) => agent.state === "approved") ?? agents.find((agent) => agent.state === "pending") ?? agents.find((agent) => agent.state === "revoked");
+}
+
+export type TargetResolution =
+  | { readonly outcome: "resolved"; readonly target: ResolvedTarget; readonly named: NamedTarget; readonly agent?: AgentModel }
+  | { readonly outcome: "error"; readonly error: ApiError };
+
+/** Step 4: resolves the target a call names, from the Controller's own records. */
+export function resolveTarget(state: ControllerModel, target: Target | undefined, thread: ThreadRef | undefined, conflict: boolean): TargetResolution {
+  if (target === undefined) return { outcome: "error", error: { code: "invalid_input", message: message("missing_target"), reason: "missing_target" } };
+  if (conflict) return { outcome: "error", error: { code: "invalid_input", message: message("target_conflict"), reason: "target_conflict" } };
+  if (target.kind === "controller") return { outcome: "resolved", target, named: target };
+  let environmentId: string;
+  if (target.kind === "thread-server") {
+    if (thread === undefined) return { outcome: "error", error: { code: "invalid_input", message: message("thread_context_missing"), reason: "thread_context_missing" } };
+    environmentId = thread.environmentId;
+  } else {
+    if (thread !== undefined && thread.environmentId !== target.environmentId) return { outcome: "error", error: { code: "invalid_input", message: message("target_conflict"), reason: "target_conflict" } };
+    environmentId = target.environmentId;
+  }
+  const named: NamedTarget = { kind: "server", environmentId };
+  const agent = agentFor(state, environmentId);
+  const missing = agent === undefined ? "no_agent" : agent.state === "pending" ? "agent_pending" : agent.state === "revoked" ? "agent_revoked" : undefined;
+  if (missing !== undefined) return { outcome: "error", error: { code: "unavailable", message: message(missing), reason: missing, target: named } };
+  return { outcome: "resolved", target: agentTarget(agent!), named, agent: agent! };
+}
+
+/** The pairing a caller holds with an Agent's server through that Agent. */
+export function pairingThrough(pairings: readonly PairingModel[], agent: AgentModel): PairingModel | undefined {
+  return pairings.find((pairing) => pairing.environmentId === agent.server.environmentId && pairing.holder === agent.agentId);
+}
+
+function findOperation(state: ControllerModel, name: string): { readonly plugin: InstalledPlugin; readonly operation: OperationDescriptor } | ApiError {
+  const parts = parseOperationName(name);
+  const plugin = parts && state.plugins.find((candidate) => candidate.pluginId === parts.pluginId);
+  if (parts === undefined || plugin === undefined) return { code: "unknown_operation", message: message("unknown_operation") };
+  const operations = pinnedRelease(plugin).operations;
+  const operation = operations.find((candidate) => candidate.name === name);
+  if (operation !== undefined) return { plugin, operation };
+  const others = operations.filter((candidate) => parseOperationName(candidate.name)?.operation === parts.operation).map((candidate) => candidate.name);
+  if (others.length > 0) return { code: "unsupported_version", message: message("operation"), reason: "operation", supported: others };
+  return { code: "unknown_operation", message: message("unknown_operation") };
+}
+
+/** Decides a call. Pure: the Controller's records, the caller and the request decide it. */
+export function decideCall(state: ControllerModel, caller: CallerModel, request: CallInput, options: CallDecisionOptions): CallDecision {
+  if (!acceptsVersion(API_VERSION, options.apiVersion)) return fail({ code: "unsupported_version", message: message("api"), reason: "api", supported: [API_VERSION] });
+  if (caller.authentication !== "ok") return fail({ code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication });
+
+  const found = findOperation(state, request.operation);
+  if ("code" in found) return fail(found);
+  const { plugin, operation } = found;
+
+  const { thread, conflict } = verifiedThread(caller, request.thread);
+  const resolution = resolveTarget(state, request.target, thread, conflict);
+  if (resolution.outcome === "error") return fail(resolution.error);
+  const { target, named, agent } = resolution;
+
+  if (!caller.enabled.includes(plugin.pluginId)) return fail({ code: "denied", message: message("plugin_disabled"), reason: "plugin_disabled" });
+  if (caller.kind === "thread-session" && !(caller.tools ?? []).includes(parseOperationName(operation.name)!.operation)) {
+    return fail({ code: "denied", message: message("tool_not_approved"), reason: "tool_not_approved" });
+  }
+  const granted = caller.grants[plugin.pluginId] ?? [];
+  if (!operation.access.every((access) => granted.includes(access))) return fail({ code: "denied", message: message("grant_missing"), reason: "grant_missing" });
+  if (agent !== undefined && pairingThrough(caller.pairings, agent) === undefined) return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
+  if (operation.thread === "required" && thread === undefined) return fail({ code: "denied", message: message("thread_context_required"), reason: "thread_context_required" });
+
+  if (!assignedPlugins(state, agent).has(plugin.pluginId)) return fail({ code: "unavailable", message: message("not_assigned"), reason: "not_assigned", target: named });
+  const status = placementStatus(state, plugin, target, agent);
+  if (status.status === "inactive") return fail({ code: "unavailable", message: message(status.reason), reason: status.reason, target: named });
+
+  if (options.validateInput !== undefined && !options.validateInput(operation, request.input)) {
+    return fail({ code: "invalid_input", message: message("input_schema"), reason: "input_schema" });
+  }
+  return { outcome: "dispatch", target, plugin: { pluginId: plugin.pluginId, version: plugin.version }, operation, ...(thread && { thread }) };
+}
+
+export type SubscriptionDecision = { readonly outcome: "subscribed" } | { readonly outcome: "error"; readonly error: ApiError };
+
+/**
+ * Decides a subscription. Thread events come only through the caller's own pairing with the
+ * server, from whichever of the Controller or the server's Agent holds it, and only while that
+ * holder is ready.
+ */
+export function decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability): SubscriptionDecision {
+  if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
+  if (request.topic === "availability") return { outcome: "subscribed" };
+  const pairing = caller.pairings.find((candidate) => candidate.environmentId === request.environmentId);
+  if (pairing === undefined) return { outcome: "error", error: { code: "denied", message: message("no_pairing"), reason: "no_pairing" } };
+  if (pairing.holder === "controller") return { outcome: "subscribed" };
+  const agent = state.agents.find((candidate) => candidate.agentId === pairing.holder);
+  const target: NamedTarget = { kind: "server", environmentId: request.environmentId };
+  if (agent === undefined || agent.state === "revoked") return { outcome: "error", error: { code: "unavailable", message: message("agent_revoked"), reason: "agent_revoked", target } };
+  const status = agentReadiness(agent);
+  return status === undefined ? { outcome: "subscribed" } : { outcome: "error", error: { code: "unavailable", message: message(status), reason: status, target } };
+}

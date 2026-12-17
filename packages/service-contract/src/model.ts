@@ -1,0 +1,101 @@
+// The Controller's records that the contract's rules read. These are not wire values: an
+// implementation keeps its records however it likes and presents them in this form to the
+// rules and to the conformance fixtures. Wire values come from schema.generated.ts.
+import type {
+  AccessName,
+  AgentState,
+  AuthenticationReason,
+  BackendRuntime,
+  Binding,
+  CallerKind,
+  Identifier,
+  Name,
+  OperationDescriptor,
+  OperationName,
+  PluginId,
+  PackageVersion,
+  PluginVersion,
+  Policy,
+  Revision,
+  Runtime,
+  RuntimeRequirements,
+  ServerIdentity,
+  ServerState,
+  Store,
+  ThreadRef,
+} from "./schema.generated.ts";
+
+/** One trusted version of an installed plugin. */
+export interface PluginRelease {
+  readonly version: PackageVersion;
+  readonly runtime: BackendRuntime;
+  readonly requirements: RuntimeRequirements;
+  readonly operations: readonly OperationDescriptor[];
+}
+
+/** An installed, trusted plugin. `version` is its pin; `releases` holds every trusted version kept, including the pin. */
+export interface InstalledPlugin {
+  readonly pluginId: PluginId;
+  readonly version: PackageVersion;
+  readonly releases: readonly PluginRelease[];
+}
+
+/** A target's own runtime facts: what it runs on, the role stores its account can read and the plugin versions it reports active. */
+export interface TargetFacts {
+  readonly runtime?: Runtime;
+  readonly reach: readonly Store[];
+  readonly active: readonly PluginVersion[];
+}
+
+export interface AgentModel extends TargetFacts {
+  readonly agentId: Name;
+  readonly state: AgentState;
+  /** The approved server identity, or for a pending Agent the identity its server's public descriptor gave. */
+  readonly server: ServerIdentity;
+  readonly tags: readonly Name[];
+  readonly connected: boolean;
+  /** Whether the Agent acknowledged the current revision since its connection opened. */
+  readonly reconciled: boolean;
+  readonly serverState: ServerState;
+  /** The revision the Agent last acknowledged. */
+  readonly acknowledgedRevision?: Revision;
+}
+
+export interface ControllerModel {
+  readonly revision: Revision;
+  /** Users who are service owners. */
+  readonly owners: readonly Identifier[];
+  readonly controller: TargetFacts & { readonly runtime: Runtime };
+  /** The role stores an owner last confirmed for each target, keyed `controller` or by Agent ID. A target with no entry has its own role's store confirmed. */
+  readonly confirmedReach: Readonly<Record<string, readonly Store[]>>;
+  readonly plugins: readonly InstalledPlugin[];
+  readonly policies: readonly Policy[];
+  readonly bindings: readonly Binding[];
+  readonly agents: readonly AgentModel[];
+}
+
+/** A pairing as the Controller records it: one user, one server and one holder. */
+export interface PairingModel {
+  readonly pairingId: Identifier;
+  readonly userId: Identifier;
+  readonly environmentId: Identifier;
+  /** `controller`, or the ID of the Agent that holds the pairing's session. */
+  readonly holder: "controller" | Name;
+}
+
+/** An authenticated (or not) caller, with what the Controller knows of it when it decides a call. */
+export interface CallerModel {
+  readonly kind: CallerKind;
+  readonly userId: Identifier;
+  /** `ok`, or why the credential was not accepted. */
+  readonly authentication: "ok" | AuthenticationReason;
+  /** Plugins enabled in the caller's effective configuration. */
+  readonly enabled: readonly PluginId[];
+  /** The caller's permission grants, by plugin. */
+  readonly grants: Readonly<Record<PluginId, readonly AccessName[]>>;
+  readonly pairings: readonly PairingModel[];
+  /** A thread session's approved thread. */
+  readonly thread?: ThreadRef;
+  /** A thread session's approved tools, by operation name. */
+  readonly tools?: readonly OperationName[];
+}

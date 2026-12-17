@@ -4,3 +4,7 @@ export * from "./schema.generated.ts";
 export * from "./versions.ts";
 export * from "./names.ts";
 export * from "./ranges.ts";
+export type * from "./model.ts";
+export * from "./assignment.ts";
+export * from "./decide.ts";
+export * from "./changes.ts";
