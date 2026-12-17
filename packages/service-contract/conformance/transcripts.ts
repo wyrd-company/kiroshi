@@ -248,6 +248,11 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: ["dispatch-ready"],
   },
   {
+    name: "no dispatch of a plugin the Agent acknowledged but could not make active",
+    frames: [...reconciled, c({ type: "assignment", revision: 9, assignment: [probe, notes] }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.0.0" }] }), dispatch("inv-14", { pluginId: "example.notes", version: "1.0.0" }, "env-a", 9), a({ type: "dispatch_refused", invocationId: "inv-14", reason: "not_assigned" })],
+    violates: ["dispatch-ready"],
+  },
+  {
     name: "no dispatch of a JavaScript backend whose reach is unconfirmed",
     frames: [...reconciled, c({ type: "assignment", revision: 9, assignment: [probe, notesUnconfirmed] }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.0.0" }, { pluginId: "example.notes", version: "1.0.0" }] }), dispatch("inv-10", { pluginId: "example.notes", version: "1.0.0" }, "env-a", 9), a({ type: "dispatch_accepted", invocationId: "inv-10" })],
     violates: ["dispatch-ready"],
