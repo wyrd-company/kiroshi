@@ -99,10 +99,15 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   const watches = new Set();
   const held = new Set();
   const staging = { holdWatches: false, stalled: false };
+  // The latest requests, for staging and tests, and totals since the process started, which a
+  // measurement can difference between two reads however many requests came between them.
   const requests = [];
+  const totals = { requests: 0, signedRequests: 0 };
   const record = (entry) => {
     requests.push({ at: new Date().toISOString(), ...entry });
     if (requests.length > 5000) requests.splice(0, requests.length - 5000);
+    totals.requests += 1;
+    if (entry.signed) totals.signedRequests += 1;
   };
 
   // Resolves a request path to a file below `base`, or null when it is outside, missing or not a file.
@@ -268,7 +273,7 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
       log(stalled ? "watches-stalled" : "watches-resumed", { open: watches.size });
     },
     status() {
-      return { instance, build, knownGood, listening: server.listening, watches: { open: watches.size, held: held.size, stalled: staging.stalled, holding: staging.holdWatches }, signedRequests: requests.filter((entry) => entry.signed).length };
+      return { instance, build, knownGood, listening: server.listening, watches: { open: watches.size, held: held.size, stalled: staging.stalled, holding: staging.holdWatches }, requests: totals.requests, signedRequests: totals.signedRequests };
     },
     /** Stops listening and ends open watches. */
     close() {

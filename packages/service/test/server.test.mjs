@@ -332,3 +332,19 @@ test("the configuration is resolved from options and environment, and refuses wh
   assert.throws(() => resolveConfiguration({ state: "/s", "hold-listen": true }, {}), /needs --staging-control/u);
   assert.throws(() => resolveConfiguration({ state: "/s", listen: "nope" }, {}), /host:port/u);
 });
+
+test("the signed request total keeps counting past the recent requests the service keeps", async () => {
+  const service = await start({ build: one });
+  try {
+    const watch = await openWatch(service.origin);
+    const before = service.service.status();
+    for (let batch = 0; batch < 51; batch += 1) await Promise.all(Array.from({ length: 100 }, () => fetchAsset(service.origin, "/assets/missing.js", watch.identity)));
+    const after = service.service.status();
+    assert.equal(service.service.requests.length, 5000, "the service keeps only the latest requests");
+    assert.equal(after.signedRequests - before.signedRequests, 5100);
+    assert.equal(after.requests - before.requests, 5100);
+    watch.close();
+  } finally {
+    await service.stop();
+  }
+});
