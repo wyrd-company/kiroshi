@@ -1099,7 +1099,7 @@ async function main() {
         // Desktop's protocol requests do not appear in resource timing; the signing service counts them.
         const signedAfter = host ? host[0].control(host[1], "GET", "/status").signedRequests : null;
         const memory = desktop.rendererMemory();
-        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retained: retention ? { js: retention.js.retained, css: retention.css.retained, state: retention.state } : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests: host ? signedAfter - signedBefore : null, resources, rendererPssMb: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
+        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retained: retention ? { js: retention.js.retained, css: retention.css.retained, state: retention.state } : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests: host ? signedAfter - signedBefore : null, resources, rendererPssMiB: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
         check(entry, load.usable, `${name} cold start ${index + 1}: no usable window`);
       }
     }
@@ -1113,10 +1113,10 @@ async function main() {
       const sorted = values.filter((value) => typeof value === "number").sort((a, b) => a - b);
       return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
     };
-    entry.medians = Object.fromEntries(Object.entries(entry.variants).map(([name, samples]) => [name, Object.fromEntries(["domReadyMs", "visibleMs", "firstContentfulPaintMs", "heapMb", "nodes", "requests", "rendererPssMb"].map((key) => [key, median(samples.map((sample) => sample[key]))]))]));
+    entry.medians = Object.fromEntries(Object.entries(entry.variants).map(([name, samples]) => [name, Object.fromEntries(["domReadyMs", "visibleMs", "firstContentfulPaintMs", "heapMb", "nodes", "requests", "rendererPssMiB"].map((key) => [key, median(samples.map((sample) => sample[key]))]))]));
     const retained = entry.medians["kiroshi-signed"];
     const without = entry.medians["kiroshi-signed-without-retention"];
-    entry.retentionCost = { heapMb: retained.heapMb - without.heapMb, rendererPssMb: retained.rendererPssMb - without.rendererPssMb, requests: retained.requests - without.requests, note: "Kiroshi with its retained list minus the same build with an empty list, served the same way; only index.html differs between them" };
+    entry.retentionCost = { heapMb: retained.heapMb - without.heapMb, rendererPssMiB: retained.rendererPssMiB - without.rendererPssMiB, requests: retained.requests - without.requests, note: "Kiroshi with its retained list minus the same build with an empty list, served the same way; only index.html differs between them" };
     results.measurements = { coldStarts: count, medians: entry.medians, retentionCost: entry.retentionCost, samples: entry.variants };
     return { medians: entry.medians, retentionCost: entry.retentionCost };
   });

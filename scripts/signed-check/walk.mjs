@@ -803,8 +803,8 @@ export function atUseSteps({ marker, fixtures }) {
       },
       check: ({ page }) => poll(async () => {
         const text = await page.evaluate(() => document.body.innerText.match(/Set up devices[\s\S]{0,120}|Device hub[^\n]*/u)?.[0]?.replace(/\s+/gu, " ") ?? null);
-        // The frames draw only around a running simulator or emulator.
-        if (text) return { ...result(true, `the Device panel shows: ${text}`), blocked: "the phone and tablet frames draw only around a running iOS Simulator or Android emulator of a matching device, which this Linux container cannot run" };
+        // The frames draw only around a running iOS Simulator; stock resolves no model for another platform.
+        if (text) return { ...result(true, `the Device panel shows: ${text}`), blocked: "the phone and tablet frames draw only around a running iOS Simulator of a matching device; stock v0.1.16 resolves no frame model for another platform, and this Linux container cannot run the simulator" };
         return result(false, "no Device panel");
       }, 10),
       after: ({ page }) => closeDialogs(page),

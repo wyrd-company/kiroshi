@@ -83,7 +83,7 @@ test("the report presents failures, exceptions, handovers and measurements", () 
       { part: "at-use", case: "first use", result: "pending-decision", pending: ["PDF preview failed during the outage"], coverage: [{ group: "PDF preview", status: "exercised", problems: [], steps: [{ step: "PDF preview", during: { worked: false, observed: "Setting up fake worker failed", requested: ["/assets/pdf.worker.min-AAAAAAAA.mjs"] }, afterReturn: { worked: true, observed: "shown", requested: ["/assets/pdf.worker.min-AAAAAAAA.mjs"] }, blocked: null }] }], exceptions: [{ step: "PDF preview", duringOutage: "Setting up fake worker failed", worksAfterReturn: true, recoveredBy: "reload" }] },
     ],
     loads: [{ index: 1, part: "first-selection", trigger: "picker", kind: "kiroshi", usable: true, domReadyMs: 5000, visibleMs: 5100 }],
-    measurements: { coldStarts: 5, medians: { bundled: { domReadyMs: 900, visibleMs: 1000, heapMb: 40.2, nodes: 1300, requests: 130, rendererPssMb: 180 } } },
+    measurements: { coldStarts: 5, medians: { bundled: { domReadyMs: 900, visibleMs: 1000, heapMb: 40.2, nodes: 1300, requests: 130, rendererPssMiB: 180 } } },
   });
   assert.equal(count, 1);
   assert.equal(total, 3);
@@ -92,7 +92,7 @@ test("the report presents failures, exceptions, handovers and measurements", () 
   assert.match(markdown, /\| PDF preview \| Setting up fake worker failed \| yes \| reload \|/u);
   assert.match(markdown, /\| PDF preview \| exercised \| PDF preview \| failed: Setting up fake worker failed \| pdf\.worker\.min-AAAAAAAA\.mjs \| worked: shown; loaded pdf\.worker\.min-AAAAAAAA\.mjs \|/u);
   assert.match(markdown, /\| same-version-restart \| 3000 ms \| 3100 ms \| 100 ms \| 1000 ms \| 1 \|/u);
-  assert.match(markdown, /\| bundled \| 900 ms \| 1000 ms \| — \| 40\.2 MB \| 1300 \| 130 \| 180 MB \|/u);
+  assert.match(markdown, /\| bundled \| 900 ms \| 1000 ms \| — \| 40\.2 MB \| 1300 \| 130 \| 180 MiB \|/u);
   assert.match(markdown, /\| 1 \| first-selection \| picker \| kiroshi \| yes \| 5000 ms \| 5100 ms \|/u);
 });
 
