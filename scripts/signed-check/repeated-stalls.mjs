@@ -210,7 +210,7 @@ class SessionDesktop extends Desktop {
 
   async quit() {
     await this.disconnect();
-    this.environment.log("desktop-quit", { detail: `${this.environment.label}: ${this.environment.desktopShell(this.quitCommand)}` });
+    this.environment.log("desktop-quit", { detail: `${this.environment.label}: ${this.quitCommand()}` });
   }
 }
 
@@ -515,7 +515,8 @@ echo started`);
       chromium: ctx.chromium,
       switches: ctx.switches,
       launchCommand: (switches) => `T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9224 ${switches.join(" ")} >>${home}/desktop.log 2>&1 & echo "launched $(date -u +%FT%T.%3NZ)"`,
-      quitCommand: `pkill -TERM -G 1002 -f /opt/t3code-desktop/ || true; for _ in $(seq 80); do pgrep -G 1002 -f /opt/t3code-desktop/ >/dev/null || break; sleep 0.25; done; echo "quit; processes left: $(pgrep -c -G 1002 -f /opt/t3code-desktop/ || true)"`,
+      // As the container's user in its own group, so the signal never reaches the shell that sends it.
+      quitCommand: () => run("docker", ["exec", environment.names.desktop, "bash", "-c", `pkill -TERM -G 1002 -f /opt/t3code-desktop/ || true; for _ in $(seq 80); do pgrep -G 1002 -f /opt/t3code-desktop/ >/dev/null || break; sleep 0.25; done; echo "quit; processes left: $(pgrep -c -G 1002 -f /opt/t3code-desktop/ || true)"`]),
     });
     return {
       desktop,
@@ -523,7 +524,7 @@ echo started`);
       describe: { placement: "the same container as session 1: its network namespace and source address 127.0.0.1, with its own home, display :98 and group 1002", home },
       async stop() {
         await desktop.quit();
-        run("docker", ["exec", "-u", SESSION2_USER, environment.names.desktop, "bash", "-c", "pkill -KILL -G 1002 || true"]);
+        run("docker", ["exec", environment.names.desktop, "bash", "-c", "pkill -KILL -G 1002 || true"]);
         await waitFor(() => run("docker", ["exec", environment.names.desktop, "bash", "-c", "pgrep -c -G 1002 || true"]) === "0", "Session 2's processes did not end", 15_000, 250);
       },
     };
@@ -541,7 +542,7 @@ echo started`);
     chromium: ctx.chromium,
     switches: ctx.switches,
     launchCommand: (switches) => `/harness/desktop.sh launch ${switches.join(" ")}`,
-    quitCommand: "/harness/desktop.sh kill",
+    quitCommand: () => env.desktopShell("/harness/desktop.sh kill"),
   });
   const address = networkAddress(environment, container);
   return {
