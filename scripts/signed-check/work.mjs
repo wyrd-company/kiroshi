@@ -114,7 +114,8 @@ export async function buildWork(desktop, label) {
   const inputFile = `/tmp/input-${label}.txt`;
   if ((await page.locator("textarea.t3-ghostty-input").count()) === 0) await page.keyboard.press("Control+j");
   await waitFor(() => terminalFocused(page), "The terminal did not open", 20_000);
-  const started = await runInTerminal(page, desktopFiles(environment), `(while true; do date +%s%N > ${loopFile}; sleep 1; done &) ; echo started-${label} > /tmp/started-${label}.txt`, `/tmp/started-${label}.txt`, `started-${label}`);
+  // The loop replaces the file whole each second, so a read never sees it half written.
+  const started = await runInTerminal(page, desktopFiles(environment), `(while true; do date +%s%N > ${loopFile}.next; mv ${loopFile}.next ${loopFile}; sleep 1; done &) ; echo started-${label} > /tmp/started-${label}.txt`, `/tmp/started-${label}.txt`, `started-${label}`);
   expect(started.ok, `The terminal did not start the loop: ${started.observed}`);
   await page.keyboard.press("Control+j");
   await sleep(500);
