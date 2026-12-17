@@ -425,11 +425,20 @@ function invocationStep(
       if (invocation.answered !== "accepted" || ended) violate(index, "invocation-open", `result for ${message.invocationId}, which is not running`);
       invocation.result = true;
       return;
-    case "cancel":
-      if (invocation.answered === "refused" || ended) violate(index, "invocation-open", `cancel for ${message.invocationId}, which is not running`);
-      if (invocation.withdrawn && message.reason !== "withdrawn") violate(index, "withdrawal", `cancel of ${message.invocationId} as ${message.reason}; a revision withdrew its plugin`);
+    case "cancel": {
+      // One eligibility rule, from the recorded state: a cancel stops an invocation that may still
+      // be running, or is the cancel a withdrawal owes an accepted invocation in whatever order its
+      // result arrived. Its reason is `withdrawn` exactly when a revision removed the plugin ID, so a
+      // re-pin alone never justifies one, and a caller's cancel stays valid during a re-pin.
+      const running = invocation.answered !== "refused" && !ended;
+      const owedByWithdrawal = invocation.withdrawn && invocation.answered === "accepted";
+      if (!running && !owedByWithdrawal) violate(index, "invocation-open", `cancel for ${message.invocationId}, which is not running`);
+      if ((message.reason === "withdrawn") !== invocation.withdrawn) {
+        violate(index, "withdrawal", invocation.withdrawn ? `cancel of ${message.invocationId} as ${message.reason}; a revision withdrew its plugin` : `cancel of ${message.invocationId} as withdrawn; no revision removed its plugin`);
+      }
       invocation.cancelled = true;
       return;
+    }
     case "terminated":
       if (!invocation.cancelled && !invocation.revoked && !invocation.serverLost) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
       if (invocation.terminated) violate(index, "cancel-terminated", `terminated ${message.invocationId} twice`);

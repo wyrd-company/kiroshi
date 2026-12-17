@@ -253,6 +253,18 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
+    name: "a caller may still cancel its call during a re-pin",
+    frames: [...reconciled, dispatch("inv-34"), a({ type: "dispatch_accepted", invocationId: "inv-34" }), c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), c({ type: "cancel", invocationId: "inv-34", reason: "cancelled" }), a({ type: "terminated", invocationId: "inv-34", progress: "in_worker" }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.1.0" }] })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a result that arrives before a withdrawal's cancel still leaves that cancel and the termination owed",
+    frames: [...reconciled, dispatch("inv-35"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-35" }), a({ type: "result", invocationId: "inv-35", outcome: { result: { files: 3 } } }), c({ type: "cancel", invocationId: "inv-35", reason: "withdrawn" }), a({ type: "terminated", invocationId: "inv-35", progress: "ended" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: [],
+  },
+  {
     name: "revocation ends every pairing the Agent holds",
     frames: [...reconciled, c({ type: "revoke" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
     complete: true,
@@ -456,6 +468,18 @@ export const transcripts: readonly TranscriptCase[] = [
     name: "no new dispatch of the old version once a re-pin is acknowledged",
     frames: [...reconciled, c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.1.0" }] }), dispatch("inv-50", { pluginId: "example.probe", version: "1.0.0" }, "env-a", 9), a({ type: "dispatch_refused", invocationId: "inv-50", reason: "not_assigned" })],
     violates: ["dispatch-ready"],
+  },
+  {
+    name: "a re-pin alone does not justify a withdrawn cancel",
+    frames: [...reconciled, dispatch("inv-51"), a({ type: "dispatch_accepted", invocationId: "inv-51" }), c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), c({ type: "cancel", invocationId: "inv-51", reason: "withdrawn" }), a({ type: "terminated", invocationId: "inv-51", progress: "in_worker" }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.1.0" }] })],
+    complete: true,
+    violates: ["withdrawal"],
+  },
+  {
+    name: "a result before a withdrawal's cancel does not discharge it",
+    frames: [...reconciled, dispatch("inv-52"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-52" }), a({ type: "result", invocationId: "inv-52", outcome: { result: { files: 3 } } }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: ["withdrawal"],
   },
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];
