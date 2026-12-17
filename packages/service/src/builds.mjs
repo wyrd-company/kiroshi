@@ -1,0 +1,119 @@
+// The builds a service serves, kept in its persistent state.
+//
+// Starting the service with a build copies that build into `<state>/builds/<id>/`, where `<id>` is
+// the SHA-256 of its file listing, and serves the copy, so files that change under the source
+// folder never reach a window. `<state>/builds/current.json` names the active build and the
+// known-good build: when a start activates a different build, the build it replaces becomes the
+// known-good build, which `--rollback` re-activates. A copy whose files no longer match its id
+// stops the start. See the release routine's promotion and rollback sections.
+import { createHash, randomBytes } from "node:crypto";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+
+const BUILDS = "builds";
+const CURRENT = "current.json";
+const BUILD_ID = /^[0-9a-f]{64}$/u;
+
+/** Every regular file below `root`, sorted, as `sha256  path` lines. Symbolic links are refused. */
+export function listing(root) {
+  const lines = [];
+  const walk = (directory) => {
+    for (const name of readdirSync(directory).sort()) {
+      const path = join(directory, name);
+      const info = lstatSync(path);
+      if (info.isSymbolicLink()) throw new Error(`${path} is a symbolic link. A build must hold only files and folders.`);
+      if (info.isDirectory()) walk(path);
+      else if (info.isFile()) lines.push(`${createHash("sha256").update(readFileSync(path)).digest("hex")}  ${relative(root, path).split(sep).join("/")}`);
+    }
+  };
+  walk(root);
+  lines.sort((a, b) => (a.slice(66) < b.slice(66) ? -1 : 1));
+  return `${lines.join("\n")}\n`;
+}
+
+export const buildId = (text) => createHash("sha256").update(text).digest("hex");
+
+function checkBuildFolder(dist) {
+  if (!existsSync(join(dist, "index.html"))) throw new Error(`${dist} has no index.html at its root. Pass the build folder, such as source/apps/web/dist.`);
+  if (existsSync(join(dist, "plugins")) || existsSync(join(dist, "kiroshi-config.json"))) {
+    throw new Error(`${dist} uses a path the service reserves: plugins/ or kiroshi-config.json.`);
+  }
+}
+
+const readCurrent = (state) => {
+  const file = join(state, BUILDS, CURRENT);
+  if (!existsSync(file)) return { active: null, knownGood: null };
+  const value = JSON.parse(readFileSync(file, "utf8"));
+  for (const name of ["active", "knownGood"]) {
+    if (value[name] !== null && !BUILD_ID.test(value[name] ?? "")) throw new Error(`${file} names an invalid ${name} build.`);
+  }
+  return { active: value.active, knownGood: value.knownGood };
+};
+
+const writeCurrent = (state, current) => {
+  const file = join(state, BUILDS, CURRENT);
+  const temporary = `${file}.${randomBytes(4).toString("hex")}`;
+  writeFileSync(temporary, `${JSON.stringify({ ...current, changedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, file);
+};
+
+/** Verifies a retained build against its id. Returns its folder and file count. */
+export function verifiedBuild(state, id) {
+  const folder = join(state, BUILDS, id);
+  if (!existsSync(folder)) throw new Error(`Build ${id} is not in ${join(state, BUILDS)}.`);
+  const text = listing(folder);
+  const actual = buildId(text);
+  if (actual !== id) throw new Error(`The retained build ${id} has changed on disk (its files now hash to ${actual}). Restore the state from a backup or start with --build again.`);
+  return { folder, files: text.split("\n").filter(Boolean).length };
+}
+
+function retain(state, dist) {
+  checkBuildFolder(dist);
+  const text = listing(dist);
+  const id = buildId(text);
+  const folder = join(state, BUILDS, id);
+  if (!existsSync(folder)) {
+    const temporary = join(state, BUILDS, `.incoming-${randomBytes(6).toString("hex")}`);
+    cpSync(dist, temporary, { recursive: true, verbatimSymlinks: true });
+    const copied = buildId(listing(temporary));
+    if (copied !== id) {
+      rmSync(temporary, { recursive: true, force: true });
+      throw new Error(`${dist} changed while it was copied. Start again once the build is complete.`);
+    }
+    renameSync(temporary, folder);
+  }
+  return id;
+}
+
+/**
+ * Chooses and verifies the build to serve. `build` installs a build folder and makes it active;
+ * `rollback` re-activates the known-good build; with neither, the active build serves again.
+ * Returns the active build's id, folder and file count, and the known-good id.
+ */
+export function selectBuild(state, { build, rollback = false }) {
+  if (build && rollback) throw new Error("Pass either --build or --rollback, not both.");
+  mkdirSync(join(state, BUILDS), { recursive: true, mode: 0o700 });
+  let current = readCurrent(state);
+  let change = null;
+  if (build) {
+    const id = retain(state, build);
+    if (id !== current.active) {
+      change = { kind: "activate", from: current.active, to: id };
+      current = { active: id, knownGood: current.active ?? current.knownGood };
+    }
+  } else if (rollback) {
+    if (!current.knownGood) throw new Error("There is no known-good build to roll back to.");
+    change = { kind: "rollback", from: current.active, to: current.knownGood };
+    current = { active: current.knownGood, knownGood: current.active };
+  } else if (!current.active) {
+    throw new Error("No build has been installed. Start the service with --build <folder> first.");
+  }
+  const { folder, files } = verifiedBuild(state, current.active);
+  if (current.knownGood) verifiedBuild(state, current.knownGood);
+  if (change) writeCurrent(state, current);
+  // Keep only the active and known-good builds.
+  for (const name of readdirSync(join(state, BUILDS))) {
+    if (name !== CURRENT && name !== current.active && name !== current.knownGood) rmSync(join(state, BUILDS, name), { recursive: true, force: true });
+  }
+  return { id: current.active, folder, files, knownGood: current.knownGood, change };
+}

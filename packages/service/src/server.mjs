@@ -1,0 +1,277 @@
+// The Kiroshi service's frontend server: serves one build as signed assets to unmodified T3 Code
+// Desktop, keeps the watch stream Desktop follows, and serves the credential-free configuration
+// asset the extension runtime reads.
+//
+// A request that carries Desktop's challenge header gets a response signed as the stock Vite
+// plugin signs it, so Desktop's signed proxy accepts it:
+// https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/web/vite/desktopFrontend.ts#L48-L163
+// https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/electron/FrontendServer.ts#L157-L210
+// The service never compresses or redirects, because Desktop verifies the exact bytes and refuses
+// redirects. Other requests get only the health check; the frontend is for Desktop.
+import { randomUUID, sign, createHash } from "node:crypto";
+import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { extname, join, resolve, sep } from "node:path";
+
+import { checkRequestOrigin } from "./origin.mjs";
+import { CHALLENGE, CHALLENGE_HEADER, frontendProof, HEARTBEAT_MS, isExcludedPath, KEY_HEADER, MAX_BYTES, PROOF_HEADER, WATCH_PATH } from "./protocol.mjs";
+
+export const CONFIG_PATH = "/kiroshi-config.json";
+export const PLUGIN_PREFIX = "/plugins/";
+
+// The types the bundled frontend gets for the same files, so module scripts, stylesheets and
+// WebAssembly are accepted by the window as they are from the bundle.
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml",
+  ".pdf": "application/pdf",
+  ".bcmap": "application/octet-stream",
+  ".pfb": "application/octet-stream",
+};
+
+const typeOf = (path) => TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** The configuration asset: where the extension runtime reaches the service. It holds no credential. */
+export function configurationAsset(origin) {
+  const websocket = new URL(origin.href);
+  websocket.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
+  return {
+    kind: "kiroshi-service-configuration",
+    version: 1,
+    origin: origin.origin,
+    http: new URL("/api", origin).href,
+    websocket: new URL("/ws", websocket).href,
+  };
+}
+
+/** Whether Desktop's folder serving would answer this request with index.html. */
+const isDocumentRequest = (headers) => (headers.accept ?? "").includes("text/html");
+
+/**
+ * Creates the server. Nothing listens until `listen()`.
+ *
+ * - `folder` is the verified build folder, `build` its id and `knownGood` the retained id.
+ * - `identity` is the signing identity from loadIdentity.
+ * - `origin` is the external origin from desktopOrigin.
+ * - `pluginBundles` is an optional folder of approved browser bundles, served below /plugins/.
+ * - `tls` is `{ cert, key }` for HTTPS, or null.
+ * - `log(event, fields)` records an event.
+ * - `heartbeatMs` is the watch heartbeat interval; Desktop drops a watch after three missed beats.
+ */
+export function createFrontendServer({ folder, build, knownGood = null, identity, origin, pluginBundles = null, tls = null, log = () => {}, heartbeatMs = HEARTBEAT_MS }) {
+  const instance = randomUUID();
+  const root = resolve(folder);
+  const bundles = pluginBundles ? resolve(pluginBundles) : null;
+  const configuration = Buffer.from(`${JSON.stringify(configurationAsset(origin), null, 2)}\n`);
+  const watches = new Set();
+  const held = new Set();
+  const staging = { holdWatches: false, stalled: false };
+  const requests = [];
+  const record = (entry) => {
+    requests.push({ at: new Date().toISOString(), ...entry });
+    if (requests.length > 5000) requests.splice(0, requests.length - 5000);
+  };
+
+  // Resolves a request path to a file below `base`, or null when it is outside, missing or not a file.
+  const fileBelow = (base, pathname) => {
+    const target = resolve(base, `.${pathname}`);
+    if (target !== base && !target.startsWith(base + sep)) return null;
+    try {
+      return statSync(target).isFile() ? target : null;
+    } catch {
+      return null;
+    }
+  };
+
+  async function asset(request, pathname) {
+    if (pathname === CONFIG_PATH) return { status: 200, type: "application/json; charset=utf-8", body: configuration, source: "configuration" };
+    if (pathname.startsWith(PLUGIN_PREFIX)) {
+      const file = bundles ? fileBelow(bundles, pathname.slice(PLUGIN_PREFIX.length - 1)) : null;
+      if (!file) return { status: 404, type: "text/plain; charset=utf-8", body: Buffer.from("Not found\n"), source: "plugin" };
+      return { status: 200, type: typeOf(file), body: await readFile(file), source: "plugin" };
+    }
+    let file = fileBelow(root, pathname);
+    if (!file && (extname(pathname) === "" || isDocumentRequest(request.headers))) file = join(root, "index.html");
+    if (!file) return { status: 404, type: "text/plain; charset=utf-8", body: Buffer.from("Not found\n"), source: "build" };
+    return { status: 200, type: typeOf(file), body: await readFile(file), source: file.endsWith(`${sep}index.html`) ? "document" : "build" };
+  }
+
+  function openWatch(request, response, challenge) {
+    response.writeHead(200, {
+      [CHALLENGE_HEADER]: instance,
+      [KEY_HEADER]: identity.publicKey,
+      [PROOF_HEADER]: sign(null, frontendProof(challenge, instance), identity.key).toString("base64url"),
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store, no-transform",
+    });
+    response.write(": connected\n\n");
+    const heartbeat = setInterval(() => {
+      if (!staging.stalled) response.write(": ping\n\n");
+    }, heartbeatMs);
+    const watch = { response, openedAt: Date.now() };
+    watches.add(watch);
+    log("watch-open", { open: watches.size });
+    response.on("close", () => {
+      clearInterval(heartbeat);
+      watches.delete(watch);
+      log("watch-close", { open: watches.size });
+    });
+  }
+
+  async function handle(request, response) {
+    const url = request.url ?? "/";
+    const pathname = url.split("?")[0];
+    const challenge = request.headers[CHALLENGE_HEADER];
+    const signed = typeof challenge === "string" && CHALLENGE.test(challenge);
+    // A local supervisor reaches the health check by any address; everything else must name the origin.
+    const health = !signed && request.method === "GET" && pathname === "/healthz";
+    const refused = checkRequestOrigin(request.headers, origin, { anyHost: health });
+    if (refused) {
+      log("request-refused", { method: request.method, url: request.url, ...refused });
+      record({ method: request.method, url: request.url, status: refused.status, refused: refused.reason });
+      response.writeHead(refused.status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end(`${refused.reason}\n`);
+      return;
+    }
+    if (!signed) {
+      if (health) {
+        response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        response.end(`${JSON.stringify({ status: "ok", fingerprint: identity.fingerprint, build, knownGood })}\n`);
+        return;
+      }
+      response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      response.end("This Kiroshi service serves its frontend to T3 Code Desktop. Choose View → Use Custom Frontend… in Desktop and enter this origin.\n");
+      return;
+    }
+    // As the stock plugin does: Desktop never asks for these, and an unsigned 404 tells it so.
+    if (request.method !== "GET" || isExcludedPath(pathname)) {
+      record({ method: request.method, url, status: 404, signed: false });
+      response.writeHead(404).end();
+      return;
+    }
+    if (url === WATCH_PATH) {
+      if (staging.holdWatches) {
+        const entry = { request, response, challenge };
+        held.add(entry);
+        log("watch-held", { held: held.size });
+        response.on("close", () => held.delete(entry));
+        return;
+      }
+      openWatch(request, response, challenge);
+      return;
+    }
+    let decoded;
+    try {
+      decoded = decodeURIComponent(pathname);
+    } catch {
+      decoded = null;
+    }
+    let result;
+    if (decoded === null || decoded.includes("\0")) result = { status: 400, type: "text/plain; charset=utf-8", body: Buffer.from("Bad request\n"), source: "invalid" };
+    else result = await asset(request, decoded);
+    if (result.body.length > MAX_BYTES) result = { status: 502, type: result.type, body: Buffer.alloc(0), source: result.source };
+    const digest = sha256(result.body);
+    const proof = sign(null, frontendProof(challenge, instance, url, result.status, result.type, digest), identity.key).toString("base64url");
+    record({ method: "GET", url, status: result.status, signed: true, source: result.source, bytes: result.body.length });
+    response.writeHead(result.status, {
+      "Content-Type": result.type,
+      "Content-Length": result.body.length,
+      "Cache-Control": "no-store",
+      [CHALLENGE_HEADER]: instance,
+      [PROOF_HEADER]: proof,
+    });
+    response.end(result.body);
+  }
+
+  const listener = (request, response) => {
+    handle(request, response).catch((error) => {
+      log("request-error", { url: request.url, message: error.message });
+      if (!response.headersSent) response.writeHead(500).end();
+      else response.destroy();
+    });
+  };
+  const server = tls ? createHttpsServer({ cert: tls.cert, key: tls.key }, listener) : createHttpServer(listener);
+  server.keepAliveTimeout = 5_000;
+
+  return {
+    instance,
+    server,
+    requests,
+    /** Binds the listener. */
+    listen(host, port) {
+      return new Promise((resolveListen, reject) => {
+        server.once("error", reject);
+        server.listen(port, host, () => {
+          server.off("error", reject);
+          const address = server.address();
+          log("listening", { host: address.address, port: address.port, instance, protocol: tls ? "https" : "http" });
+          resolveListen(address);
+        });
+      });
+    },
+    /** Staging: end every open watch stream while assets keep answering. */
+    endWatches() {
+      const count = watches.size;
+      for (const watch of [...watches]) watch.response.end();
+      log("watches-ended", { count });
+      return count;
+    },
+    /** Staging: leave new watch requests unanswered until releaseWatches. */
+    holdWatches() {
+      staging.holdWatches = true;
+      log("watches-holding", {});
+    },
+    /** Staging: answer the held watch requests and every later one. */
+    releaseWatches() {
+      staging.holdWatches = false;
+      const pending = [...held];
+      held.clear();
+      for (const entry of pending) if (!entry.response.destroyed) openWatch(entry.request, entry.response, entry.challenge);
+      log("watches-released", { answered: pending.length });
+      return pending.length;
+    },
+    /** Staging: stop or resume heartbeats on open watch streams, as a stalled connection would. */
+    stallWatches(stalled) {
+      staging.stalled = stalled;
+      log(stalled ? "watches-stalled" : "watches-resumed", { open: watches.size });
+    },
+    status() {
+      return { instance, build, knownGood, listening: server.listening, watches: { open: watches.size, held: held.size, stalled: staging.stalled, holding: staging.holdWatches }, signedRequests: requests.filter((entry) => entry.signed).length };
+    },
+    /** Stops listening and ends open watches. */
+    close() {
+      for (const watch of [...watches]) watch.response.end();
+      for (const entry of [...held]) entry.response.destroy();
+      server.closeIdleConnections?.();
+      return new Promise((done) => server.close(() => done()));
+    },
+  };
+}

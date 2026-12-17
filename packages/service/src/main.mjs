@@ -1,0 +1,141 @@
+// Starts the Kiroshi service from its runtime configuration: checks the origin, loads the signing
+// identity, selects and verifies the build, and then listens. With staging controls it also
+// answers a loopback control listener that the release routine's transition check uses to hold
+// each start and interval open.
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { resolve } from "node:path";
+
+import { selectBuild } from "./builds.mjs";
+import { loadIdentity, restrictDirectory } from "./identity.mjs";
+import { asksForFingerprint, desktopOrigin, isLoopbackHost } from "./origin.mjs";
+import { createFrontendServer } from "./server.mjs";
+
+export const DEFAULT_ORIGIN = "http://127.0.0.1:3780";
+
+/** An error in the configuration the operator gave. */
+export class ConfigurationError extends Error {}
+
+const parseAddress = (value, name) => {
+  const match = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/u.exec(value ?? "");
+  const port = Number(match?.[2]);
+  if (!match || port > 65535) throw new ConfigurationError(`${name} must be host:port, such as 127.0.0.1:3780, not ${JSON.stringify(value)}.`);
+  return { host: match[1].replace(/^\[|\]$/gu, ""), port };
+};
+
+/**
+ * Resolves the runtime configuration from options and environment variables. Every value is a
+ * path, address or flag; the service reads no secret from its configuration.
+ */
+export function resolveConfiguration(options, env = process.env) {
+  const pick = (name, variable) => options[name] ?? env[variable];
+  const state = pick("state", "KIROSHI_STATE");
+  if (!state) throw new ConfigurationError("Set --state or KIROSHI_STATE to the folder that keeps the signing key and builds.");
+  let origin;
+  try {
+    origin = desktopOrigin(pick("origin", "KIROSHI_ORIGIN") ?? DEFAULT_ORIGIN);
+  } catch (error) {
+    throw new ConfigurationError(`--origin: ${error.message}`);
+  }
+  const defaultPort = origin.port || (origin.protocol === "https:" ? "443" : "80");
+  const listen = parseAddress(pick("listen", "KIROSHI_LISTEN") ?? `${origin.hostname}:${defaultPort}`, "--listen");
+  const cert = pick("tls-cert", "KIROSHI_TLS_CERT");
+  const key = pick("tls-key", "KIROSHI_TLS_KEY");
+  if (Boolean(cert) !== Boolean(key)) throw new ConfigurationError("Pass both --tls-cert and --tls-key, or neither.");
+  const staging = options["staging-control"] ? parseAddress(options["staging-control"], "--staging-control") : null;
+  if (staging && !isLoopbackHost(staging.host)) throw new ConfigurationError("--staging-control must listen on a loopback address.");
+  if (options["hold-listen"] && !staging) throw new ConfigurationError("--hold-listen needs --staging-control, which releases it.");
+  return {
+    state: resolve(state),
+    build: pick("build", "KIROSHI_BUILD") ? resolve(pick("build", "KIROSHI_BUILD")) : null,
+    rollback: Boolean(options.rollback),
+    origin,
+    listen,
+    tls: cert ? { certFile: resolve(cert), keyFile: resolve(key) } : null,
+    pluginBundles: pick("plugin-bundles", "KIROSHI_PLUGIN_BUNDLES") ? resolve(pick("plugin-bundles", "KIROSHI_PLUGIN_BUNDLES")) : null,
+    staging,
+    holdListen: Boolean(options["hold-listen"]),
+  };
+}
+
+const readBody = (request) =>
+  new Promise((done) => {
+    request.resume();
+    request.on("end", done);
+  });
+
+function startControl(service, address, release, log) {
+  const routes = {
+    "GET /status": () => service.status(),
+    "GET /requests": () => service.requests,
+    "POST /listen": () => release(),
+    "POST /watches/end": () => ({ ended: service.endWatches() }),
+    "POST /watches/hold": () => service.holdWatches(),
+    "POST /watches/release": () => ({ answered: service.releaseWatches() }),
+    "POST /watches/stall": () => service.stallWatches(true),
+    "POST /watches/resume": () => service.stallWatches(false),
+  };
+  const control = createServer(async (request, response) => {
+    await readBody(request);
+    const route = routes[`${request.method} ${request.url}`];
+    if (!route) {
+      response.writeHead(404).end();
+      return;
+    }
+    try {
+      const value = (await route()) ?? { ok: true };
+      response.writeHead(200, { "Content-Type": "application/json" }).end(`${JSON.stringify(value)}\n`);
+    } catch (error) {
+      response.writeHead(409, { "Content-Type": "application/json" }).end(`${JSON.stringify({ error: error.message })}\n`);
+    }
+  });
+  return new Promise((done, reject) => {
+    control.once("error", reject);
+    control.listen(address.port, address.host, () => {
+      log("staging-control", { host: address.host, port: control.address().port });
+      done(control);
+    });
+  });
+}
+
+/**
+ * Starts the service. Resolves once it listens, or once the staging control listens when
+ * `holdListen` is set. Returns the running service, its identity and a `stop()` function.
+ */
+export async function startService(configuration, { log = () => {} } = {}) {
+  restrictDirectory(configuration.state);
+  const identity = loadIdentity(configuration.state);
+  const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback });
+  const tls = configuration.tls ? { cert: readFileSync(configuration.tls.certFile), key: readFileSync(configuration.tls.keyFile) } : null;
+  const service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log });
+  log("ready", {
+    origin: configuration.origin.origin,
+    fingerprint: identity.fingerprint,
+    approval: asksForFingerprint(configuration.origin) ? "Desktop asks the user to compare this fingerprint" : "loopback: Desktop trusts the origin without a fingerprint prompt",
+    build: selected.id,
+    files: selected.files,
+    knownGood: selected.knownGood,
+    change: selected.change,
+    instance: service.instance,
+  });
+  let control = null;
+  let listening = null;
+  const listen = () => {
+    listening ??= service.listen(configuration.listen.host, configuration.listen.port);
+    return listening.then((address) => ({ listening: true, port: address.port }));
+  };
+  if (configuration.staging) control = await startControl(service, configuration.staging, listen, log);
+  if (configuration.holdListen) log("holding", { reason: "waiting for POST /listen on the staging control" });
+  else await listen();
+  return {
+    service,
+    identity,
+    build: selected,
+    control,
+    listening: () => listening,
+    async stop() {
+      await service.close();
+      if (control) await new Promise((done) => control.close(() => done()));
+    },
+  };
+}

@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { makeBuild } from "./support/builds.mjs";
+
+const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
+const scratch = mkdtempSync(join(tmpdir(), "kiroshi-service-cli-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const freePort = () =>
+  new Promise((done) => {
+    const probe = createServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => done(port));
+    });
+  });
+const cli = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env: { PATH: process.env.PATH } });
+
+test("usage and configuration errors exit 2 with the reason", () => {
+  assert.equal(cli().status, 2);
+  assert.equal(cli("--help").status, 0);
+  const origin = cli("serve", "--state", join(scratch, "s"), "--origin", "https://example.com");
+  assert.equal(origin.status, 2);
+  assert.match(origin.stderr, /example.com is not a loopback, private network or .lan host/u);
+  assert.equal(cli("serve").status, 2);
+  assert.equal(cli("unknown", "--state", "x").status, 2);
+});
+
+test("startup failures exit 3 before anything listens", () => {
+  const missing = cli("serve", "--state", join(scratch, "empty"));
+  assert.equal(missing.status, 3);
+  assert.match(missing.stderr, /No build has been installed/u);
+  const noKey = cli("fingerprint", "--state", join(scratch, "none"));
+  assert.equal(noKey.status, 3);
+});
+
+test("serve logs the fingerprint and build, fingerprint and status read the same state, and SIGTERM stops cleanly", async () => {
+  const state = join(scratch, "state");
+  const build = makeBuild(join(scratch, "build"), "cli");
+  const origin = `http://127.0.0.1:${await freePort()}`;
+  const child = spawn(process.execPath, [bin, "serve", "--state", state, "--build", build, "--origin", origin], { env: { PATH: process.env.PATH } });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  await new Promise((done, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no listening event: ${output}`)), 10000);
+    child.stdout.on("data", () => {
+      if (output.includes('"event":"listening"')) {
+        clearTimeout(timer);
+        done();
+      }
+    });
+  });
+  const ready = JSON.parse(output.split("\n").find((line) => line.includes('"event":"ready"')));
+  assert.match(ready.fingerprint, /^([0-9a-f]{4} ){5}[0-9a-f]{4}$/u);
+  assert.equal(ready.origin, origin);
+  assert.match(ready.approval, /^loopback/u);
+  const fingerprint = cli("fingerprint", "--state", state);
+  assert.equal(fingerprint.status, 0);
+  assert.match(fingerprint.stdout, new RegExp(`fingerprint: ${ready.fingerprint}`, "u"));
+  const status = JSON.parse(cli("status", "--state", state).stdout);
+  assert.equal(status.builds.active, ready.build);
+  assert.doesNotMatch(output + fingerprint.stdout, /BEGIN PRIVATE KEY/u);
+  const exit = new Promise((done) => child.on("exit", (code) => done(code)));
+  child.kill("SIGTERM");
+  assert.equal(await exit, 0);
+  assert.match(output, /"event":"stopped"/u);
+});
