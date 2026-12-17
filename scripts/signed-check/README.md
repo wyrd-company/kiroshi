@@ -73,3 +73,25 @@ A DOM check passing is not the same as a usable window on screen: the report giv
 ## Clean up
 
 Without `--keep`, the check removes its containers and network when it ends. Remove the evidence directory and the images when no longer needed.
+
+## Capture sounds under Wayland
+
+SnapShots, whose two capture sounds are among the files fetched at use, need a Wayland session; under X11 the stock settings page says so and disables them, so the `at-use` part reports that group as blocked. [`wayland-capture.mjs`](wayland-capture.mjs) is a separate trial for it. Build its image on top of this folder's image:
+
+```sh
+docker build -f scripts/signed-check/wayland/Dockerfile --build-arg SIGNED_IMAGE=<signed-check image> \
+  -t <wayland image> scripts/signed-check/wayland
+node scripts/signed-check/wayland-capture.mjs --input release-inputs/v0.1.16.json \
+  --kiroshi <kiroshi> --image <wayland image> --out <evidence> [--prefix <name>] [--cdp-port <port>]
+```
+
+The image adds the sway compositor, the wlroots and GTK desktop portals, PipeWire and grim. [`wayland/start.sh`](wayland/start.sh) starts a disposable desktop: sway on its headless backend with one output and no input devices, and the portals, PipeWire and PulseAudio on the container's own session bus. The screen-capture portal shares that output without asking, because no one is at the display. Nothing reaches the host's display, capture or permissions. Desktop runs unmodified with `--ozone-platform=wayland` and a loopback service shares its network.
+
+| Part | What it does |
+| --- | --- |
+| `setup` | Records the session, the portal versions and the packages |
+| `bundled-reachability` | Completes the welcome, checks that Desktop offers portal capture, turns SnapShots on, records the stock setup, whose shortcut step needs a GlobalShortcuts portal this session lacks, restarts Desktop with SnapShots on, and plays both sounds from the **Snapshot sound** menu. Each must load its file, start its media player and show a PulseAudio stream |
+| `signed-first-use` | Writes the saved source Desktop writes when a user chooses the service, since this session has no native menu input, and starts Desktop on Kiroshi. With retention finished, stops the service and plays each sound for the first time in that document. Each must request its file and the window must keep its document; a sound that fails then goes to the operator |
+| `signed-recovery` | Starts the service, waits for Desktop to reload the window and for it to settle, and plays both sounds again, with the same checks as the bundled frontend |
+
+It takes about three minutes and writes `report.md` and `results.json` like the signed check. An actual capture is not part of it: in this session the stock command palette offered no capture command (searched for snapshot, Take, capture and window), and the capture shortcut needs the missing GlobalShortcuts portal. The settings menu's **Play** items call the same function a capture calls to play its sound.
