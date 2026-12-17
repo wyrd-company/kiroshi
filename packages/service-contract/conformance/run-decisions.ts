@@ -1,0 +1,194 @@
+// Conformance for the access decision and placement: every call fixture, the walkthrough's
+// effective assignment, owner changes, visibility and availability.
+import assert from "node:assert/strict";
+
+import { API_VERSION, pinnedRelease } from "../src/index.ts";
+import type {
+  ApiError,
+  AssignmentView,
+  Availability,
+  CallDecision,
+  CallDecisionOptions,
+  CallerModel,
+  ChangeActor,
+  ChangeOutcome,
+  ChangeRequest,
+  ControllerModel,
+  AgentModel,
+  BackendOutcome,
+  CallLedger,
+  CancelResult,
+  Identifier,
+  OperationDescriptor,
+  PairingModel,
+  ReadDecision,
+  ReadResource,
+  RecordedSession,
+  Admission,
+  Release,
+  ResolvedTarget,
+  SessionEvent,
+  SessionMarking,
+  Submission,
+} from "../src/index.ts";
+import { emptyLedger } from "../src/index.ts";
+import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
+import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
+import { callCases } from "./calls.ts";
+import { ana, settle } from "./world.ts";
+
+/** Registers a named check; `node:test`'s `test` fits. */
+export type Register = (name: string, check: () => void | Promise<void>) => void;
+
+export interface ConformanceOptions {
+  /** A JSON Schema 2020-12 validator, which result checks use for each operation's result schema. */
+  readonly validate: (schema: Readonly<Record<string, unknown>>, value: unknown) => boolean;
+}
+
+/** The decision and placement rules an implementation provides. */
+export interface DecisionRules {
+  decideCall(state: ControllerModel, caller: CallerModel, request: unknown, options: CallDecisionOptions): CallDecision;
+  admitCall(ledger: CallLedger, caller: CallerModel, decoded: unknown, options: Pick<CallDecisionOptions, "apiVersion">, now: number): Admission;
+  computeAssignment(state: ControllerModel): AssignmentView;
+  visibleAssignment(state: ControllerModel, userId: string, pairings: readonly PairingModel[]): AssignmentView;
+  availability(state: ControllerModel, enabled: readonly string[], pairings: readonly PairingModel[]): Availability;
+  applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest): ChangeOutcome;
+  authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
+  visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[];
+  visibleAgents(state: ControllerModel, caller: CallerModel): readonly AgentModel[];
+  visibleSessions(state: ControllerModel, caller: CallerModel, sessions: readonly RecordedSession[]): readonly RecordedSession[];
+  mayReadJob(state: ControllerModel, caller: CallerModel, instanceUserId: Identifier): boolean;
+  submitCall(ledger: CallLedger, key: string, callId: Identifier, now: number): Submission;
+  cancelCall(ledger: CallLedger, key: string, callId: Identifier, now: number): { readonly outcome: CancelResult["outcome"]; readonly ledger: CallLedger };
+  finishCall(ledger: CallLedger, key: string, callId: Identifier, now: number): CallLedger;
+  markSessionRevoked(sessions: readonly RecordedSession[], owners: readonly Identifier[], actor: { readonly userId: Identifier; readonly kind: CallerModel["kind"] }, request: { readonly environmentId: Identifier; readonly sessionId: Identifier }): SessionMarking;
+  recordSession(current: RecordedSession["state"] | undefined, event: SessionEvent): RecordedSession["state"];
+  releaseOutcome(call: { readonly callId: Identifier; readonly operation: OperationDescriptor; readonly target: ResolvedTarget }, outcome: BackendOutcome, validateResult: (operation: OperationDescriptor, result: unknown) => boolean): Release;
+}
+
+/** An error without its message, which is caller-safe prose rather than contract. */
+export function errorShape(error: ApiError): Readonly<Record<string, unknown>> {
+  const { message: _message, ...shape } = error;
+  return shape;
+}
+
+function decisionShape(decision: CallDecision): unknown {
+  return decision.outcome === "dispatch" ? { outcome: "dispatch", target: decision.target, plugin: decision.plugin } : { outcome: "error", error: errorShape(decision.error) };
+}
+
+/** Runs the call, placement and caller-scope fixtures against an implementation. */
+export function runDecisions(implementation: DecisionRules, register: Register, options: ConformanceOptions): void {
+  for (const entry of callCases) {
+    register(`call: ${entry.name}`, () => {
+      const decision = implementation.decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateInput: () => entry.inputValid ?? true });
+      assert.deepEqual(decisionShape(decision), entry.expect);
+    });
+  }
+
+  for (const step of walkthrough) {
+    register(`assignment: ${step.name}`, () => assert.deepEqual(table(implementation.computeAssignment(step.state)), step.expect));
+  }
+  for (const entry of [...changeCases, ...identityCases]) {
+    register(`change: ${entry.name}`, () => {
+      const outcome = implementation.applyChange(entry.state, { userId: entry.actor }, entry.request);
+      if (outcome.outcome === "error") assert.deepEqual({ error: errorShape(outcome.error) }, entry.expect);
+      else {
+        assert.deepEqual({ result: outcome.result }, entry.expect);
+        if (entry.after !== undefined) assert.deepEqual(table(implementation.computeAssignment(settle(outcome.state))), entry.after);
+        if (outcome.result.outcome !== "applied") assert.equal(outcome.state, entry.state, "a change that is not applied leaves the records as they were");
+      }
+    });
+  }
+  for (const entry of visibilityCases) {
+    register(`visibility: ${entry.name}`, () => {
+      const view = implementation.visibleAssignment(placementState, entry.userId, entry.pairings);
+      assert.deepEqual(Object.keys(table(view)), entry.expect);
+    });
+  }
+  for (const entry of availabilityCases) {
+    register(`availability: ${entry.name}`, () => {
+      const result = implementation.availability(placementState, entry.enabled, entry.pairings);
+      assert.deepEqual(Object.fromEntries(result.plugins.map((plugin) => [plugin.pluginId, plugin.targets.map((target) => (target.kind === "controller" ? "controller" : target.agentId))])), entry.expect);
+    });
+  }
+
+  for (const entry of pairingEnds) {
+    register(`change: ${entry.name}`, () => {
+      const outcome = implementation.applyChange(entry.state, { userId: "ana" }, entry.request);
+      assert.ok(outcome.outcome === "result" && outcome.result.outcome === "applied", JSON.stringify(outcome));
+      assert.deepEqual(outcome.state.pairings.map((pairing) => pairing.pairingId), entry.pairings);
+      assert.deepEqual(outcome.state.sessions, entry.sessions);
+      // The holder's later acknowledgement, such as at its next reconciliation, completes the record.
+      const later = implementation.recordSession(outcome.state.sessions[0]!.state, { kind: "ack", ack: { pairingId: "p", sessionId: outcome.state.sessions[0]!.sessionId, steps: ["stop_requests", "stop_renewal", "close_transports", "delete_credentials"] } });
+      assert.equal(later, "deleted");
+    });
+  }
+
+  for (const entry of markCases) {
+    register(`session mark: ${entry.name}`, () => {
+      const marking = implementation.markSessionRevoked(markSessions, viewCases.state.owners, entry.actor, entry.request);
+      if (marking.outcome === "recorded") {
+        assert.equal(marking.session.state, entry.expect);
+        assert.deepEqual(implementation.visibleSessions(viewCases.state, ana, marking.sessions).map((session) => session.sessionId).includes(entry.request.sessionId), false, "a session marked revoked leaves the list");
+      } else assert.equal("reason" in marking.error ? marking.error.reason : marking.error.code, entry.expect);
+    });
+  }
+
+  for (const entry of readCases) {
+    register(`read: ${entry.name}`, () => {
+      const decision = implementation.authorizeRead(viewCases.state, entry.caller, entry.resource);
+      assert.equal(decision.outcome === "allowed" ? decision.scope : decision.error.code === "unauthenticated" ? "unauthenticated" : "reason" in decision.error ? decision.error.reason : decision.error.code, entry.expect);
+    });
+  }
+  register("read: each caller sees only its own operations, Agents, sessions and job records", () => {
+    for (const { caller, expect } of viewCases.operations) assert.deepEqual(implementation.visibleOperations(viewCases.state, caller).map((operation) => operation.name), expect);
+    for (const { caller, expect } of viewCases.agents) assert.deepEqual(implementation.visibleAgents(viewCases.state, caller).map((agent) => agent.agentId), expect);
+    for (const { caller, sessions } of viewCases.sessions.expect) assert.deepEqual(implementation.visibleSessions(viewCases.state, caller, viewCases.sessions.records).map((session) => session.sessionId), sessions);
+    for (const { caller, instanceUser, expect } of viewCases.jobs) assert.equal(implementation.mayReadJob(viewCases.state, caller, instanceUser), expect);
+  });
+  register("change: an owner's thread session changes nothing", () => {
+    const outcome = implementation.applyChange(sessionChangeCase.state, sessionChangeCase.actor, { change: { kind: "policy.put", policy: "team", plugins: [] } });
+    assert.ok(outcome.outcome === "error");
+    assert.deepEqual(errorShape(outcome.error), sessionChangeCase.expect);
+  });
+
+  for (const entry of ledgerCases) {
+    register(`call ledger: ${entry.name}`, () => {
+      let ledger: CallLedger = emptyLedger;
+      for (const step of entry.steps) {
+        if (step.action === "finish") {
+          ledger = implementation.finishCall(ledger, step.caller, step.callId, step.at);
+        } else if (step.action === "cancel") {
+          const result = implementation.cancelCall(ledger, step.caller, step.callId, step.at);
+          ledger = result.ledger;
+          assert.equal(result.outcome, step.expect, `${step.caller} cancels ${step.callId} at ${step.at}`);
+        } else {
+          const result = implementation.submitCall(ledger, step.caller, step.callId, step.at);
+          ledger = result.ledger;
+          assert.equal(result.outcome === "admitted" ? "admitted" : "reason" in result.error ? result.error.reason : result.error.code, step.expect, `${step.caller} submits ${step.callId} at ${step.at}`);
+        }
+      }
+    });
+  }
+
+  for (const entry of admitCases) {
+    register(`call intake: ${entry.name}`, () => {
+      const admission = implementation.admitCall(emptyLedger, entry.caller, entry.body, { apiVersion: entry.apiVersion }, 0);
+      assert.equal(admission.outcome === "admitted" ? "admitted" : `${admission.error.code}/${"reason" in admission.error ? admission.error.reason : ""}`, entry.expect);
+      if (admission.outcome === "error") {
+        assert.deepEqual(admission.ledger, emptyLedger, "a refused request leaves the ledger as it was");
+        const later = implementation.admitCall(admission.ledger, entry.caller.authentication === "ok" ? entry.caller : { ...entry.caller, authentication: "ok" }, { callId: "c-admit", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} }, { apiVersion: "1.0" }, 1);
+        assert.equal(later.outcome, "admitted", "its call ID is still free");
+      }
+    });
+  }
+
+  for (const entry of releaseCases) {
+    register(`release: ${entry.name}`, () => {
+      const plugin = placementState.plugins.find((candidate) => entry.operation.startsWith(`${candidate.pluginId}/`))!;
+      const operation = pinnedRelease(plugin).operations.find((candidate) => candidate.name === entry.operation)!;
+      const release = implementation.releaseOutcome({ callId: "c-1", operation, target: { kind: "controller" } }, entry.outcome, (declared, value) => options.validate(declared.result, value));
+      assert.equal(release.outcome === "result" ? "result" : release.error.code, entry.expect);
+    });
+  }
+}
