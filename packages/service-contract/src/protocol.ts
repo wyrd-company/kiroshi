@@ -371,7 +371,9 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
  * One message of an invocation. The Agent terminates a worker when the Controller cancels it,
  * when the Agent is revoked, and on its own when its server is lost, and each of these leaves a
  * `terminated` owed; `terminated` without one of them is a violation. Once an invocation has a
- * result or has terminated, the Controller authorizes and resumes nothing more.
+ * result, has terminated, or was interrupted by a cancel, a revocation or a lost server, the
+ * Controller authorizes and resumes nothing more for it, even after the server returns. A host
+ * operation it authorized before the interruption may still report its outcome.
  */
 function invocationStep(
   index: number,
@@ -389,6 +391,8 @@ function invocationStep(
     case "host_perform":
       if (ended) violate(index, "invocation-open", `host_perform for ${message.invocationId}, which has ended`);
       if (invocation.cancelled) violate(index, "cancel-terminated", `host_perform after cancel of ${message.invocationId}`);
+      if (invocation.serverLost) violate(index, "server-loss", `host_perform for ${message.invocationId} after its server was lost`);
+      if (invocation.revoked) violate(index, "revoked", `host_perform for ${message.invocationId} after the Agent was revoked`);
       if (invocation.requests.get(message.requestId) !== "requested") violate(index, "host-sequence", `host_perform for ${message.requestId}, which is not an open request`);
       invocation.requests.set(message.requestId, "authorized");
       return;
@@ -400,6 +404,8 @@ function invocationStep(
       const state = invocation.requests.get(message.requestId);
       if (ended) violate(index, "invocation-open", `resume for ${message.invocationId}, which has ended`);
       if (invocation.cancelled) violate(index, "cancel-terminated", `resume after cancel of ${message.invocationId}`);
+      if (invocation.serverLost) violate(index, "server-loss", `resume of ${message.invocationId} after its server was lost, even if it returned`);
+      if (invocation.revoked) violate(index, "revoked", `resume of ${message.invocationId} after the Agent was revoked`);
       if (state !== "requested" && state !== "performed") violate(index, "host-sequence", `resume for ${message.requestId}, which is ${state ?? "unknown"}`);
       invocation.requests.set(message.requestId, "resumed");
       return;

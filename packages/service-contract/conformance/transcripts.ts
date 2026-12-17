@@ -78,6 +78,14 @@ const dispatch = (invocationId: string, plugin = { pluginId: "example.probe", ve
     deadlineAt: "2026-12-16T12:00:30Z",
   });
 
+/** A running invocation waiting on a host operation it requested as `req-<n>` for `inv-<n>`. */
+const hostWaiting = (invocationId: string): readonly Frame[] => [
+  ...reconciled,
+  dispatch(invocationId),
+  a({ type: "dispatch_accepted", invocationId }),
+  a({ type: "host_request", invocationId, requestId: invocationId.replace("inv", "req"), operation: "state.read", input: {} }),
+];
+
 const ran: readonly Frame[] = [
   ...reconciled,
   dispatch("inv-1"),
@@ -185,6 +193,12 @@ export const transcripts: readonly TranscriptCase[] = [
   {
     name: "a server that returns does not cancel the termination owed at its loss",
     frames: [...reconciled, dispatch("inv-24"), a({ type: "dispatch_accepted", invocationId: "inv-24" }), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } }), a({ type: "heartbeat", seq: 3, server: confirmed }), a({ type: "terminated", invocationId: "inv-24", progress: "in_worker" })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a host action authorized before the server was lost reports its outcome, and the worker is terminated, not resumed",
+    frames: [...hostWaiting("inv-25"), c({ type: "host_perform", invocationId: "inv-25", requestId: "req-25", authorization: {} }), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } }), a({ type: "host_outcome", invocationId: "inv-25", requestId: "req-25", outcome: { result: { files: 3 } } }), a({ type: "terminated", invocationId: "inv-25", progress: "waiting_host_operation" })],
     complete: true,
     violates: [],
   },
@@ -333,6 +347,24 @@ export const transcripts: readonly TranscriptCase[] = [
     name: "a worker cannot be reported terminated without a cancel, a revocation or a lost server",
     frames: [...reconciled, dispatch("inv-40"), a({ type: "dispatch_accepted", invocationId: "inv-40" }), a({ type: "terminated", invocationId: "inv-40", progress: "in_worker" })],
     violates: ["cancel-terminated"],
+  },
+  {
+    name: "no host authorization after the server is lost",
+    frames: [...hostWaiting("inv-41"), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } }), c({ type: "host_perform", invocationId: "inv-41", requestId: "req-41", authorization: {} }), a({ type: "terminated", invocationId: "inv-41", progress: "waiting_host_operation" })],
+    complete: true,
+    violates: ["server-loss"],
+  },
+  {
+    name: "no resume after the server is lost, even once it returns",
+    frames: [...hostWaiting("inv-42"), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } }), a({ type: "heartbeat", seq: 3, server: confirmed }), c({ type: "resume", invocationId: "inv-42", requestId: "req-42", outcome: { result: null } }), a({ type: "terminated", invocationId: "inv-42", progress: "waiting_host_operation" })],
+    complete: true,
+    violates: ["server-loss"],
+  },
+  {
+    name: "no resume after the Agent is revoked",
+    frames: [...hostWaiting("inv-43"), c({ type: "revoke" }), c({ type: "resume", invocationId: "inv-43", requestId: "req-43", outcome: { result: null } }), a({ type: "terminated", invocationId: "inv-43", progress: "waiting_host_operation" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
+    complete: true,
+    violates: ["revoked"],
   },
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];
