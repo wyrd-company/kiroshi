@@ -374,7 +374,7 @@ describe("the client's receive boundaries", () => {
       .call(call.operation, call)
       .then(() => "accepted", (error: unknown) => (error instanceof KiroshiError ? error.code : String(error)));
 
-  it("accept a reply valid in the declared version and refuse one with a member it does not define", async () => {
+  it("accept a reply valid in the declared version and refuse one with a member it does not define", { timeout: 5000 }, async () => {
     assert.equal(await answer(200, reply), "accepted");
     assert.equal(await answer(200, { ...reply, laterMember: true }), "invalid_reply");
     assert.equal(await answer(200, { ...reply, target: { kind: "controller", region: "eu" } }), "invalid_reply", "a nested member counts too");
@@ -402,7 +402,8 @@ describe("the client's receive boundaries", () => {
     return end.kind === "error" ? end.error.code : end.kind;
   }
 
-  it("accept a valid welcome and refuse a welcome or event with a member the version does not define", async () => {
+  // A client that read an unchecked message would wait forever for its subscription to end; the timeout makes that a failure.
+  it("accept a valid welcome and refuse a welcome or event with a member the version does not define", { timeout: 5000 }, async () => {
     const welcome = { type: "welcome", apiVersion: "1.0" };
     const event = { type: "event", subscriptionId: "sub-1", seq: 1, event: { topic: "availability", revision: 1, plugins: [] } };
     assert.equal(
