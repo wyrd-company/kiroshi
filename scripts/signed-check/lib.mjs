@@ -151,7 +151,8 @@ export class ServiceHost {
   }
 
   control(process, method, path) {
-    const script = `fetch("http://127.0.0.1:${process.control}${path}", { method: "${method}" }).then(async (r) => { process.stdout.write(await r.text()); process.exit(r.ok ? 0 : 1); }, (e) => { process.stdout.write(JSON.stringify({ error: e.message })); process.exit(1); })`;
+    // exitCode rather than exit(), which would cut a long answer off at the pipe's 64 KB buffer.
+    const script = `fetch("http://127.0.0.1:${process.control}${path}", { method: "${method}" }).then(async (r) => { process.stdout.write(await r.text()); process.exitCode = r.ok ? 0 : 1; }, (e) => { process.stdout.write(JSON.stringify({ error: e.message })); process.exitCode = 1; })`;
     const text = run("docker", ["exec", this.container, "node", "-e", script]);
     this.environment.log("service-control", { host: this.label, name: process.name, method, path, detail: `${process.name} ${method} ${path}` });
     return JSON.parse(text || "null");
