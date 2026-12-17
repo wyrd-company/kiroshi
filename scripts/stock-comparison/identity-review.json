@@ -1,0 +1,154 @@
+{
+  "about": "Every mention of T3 Code, or of T3 alone, that Kiroshi shows in the stock comparison, by its context as compare.mjs records it. Each has the reason from derivation/branding-review.json that allows it and where it comes from, or a question for the operator.",
+  "reasons": [
+    "hosted",
+    "notice",
+    "author",
+    "project",
+    "service",
+    "server",
+    "desktop"
+  ],
+  "contexts": [
+    {
+      "context": "<time> ¦ [T3 Code]",
+      "reason": "author",
+      "source": "apps/web/src/components/chat/TimelineAssistantRows.tsx: the heading over replies the server sends"
+    },
+    {
+      "context": "An agent investigates a [T3 Code] problem and helps file an issue",
+      "reason": "service",
+      "source": "apps/web/src/components/CommandPalette.tsx: T3 Code's triage of its own issues"
+    },
+    {
+      "context": "Sign in to [T3] Connect",
+      "reason": "service",
+      "source": "T3 Connect, the stock sign-in Kiroshi keeps unchanged"
+    },
+    {
+      "context": "[T3] Connect",
+      "reason": "service",
+      "source": "T3 Connect, Settings → Sharing & access"
+    },
+    {
+      "context": "ronment available to your other devices through [T3] Connect.",
+      "reason": "service",
+      "source": "T3 Connect, Settings → Sharing & access"
+    },
+    {
+      "context": "wser and sends messages you approve. Sign in to [T3] Connect to use guest links.",
+      "reason": "service",
+      "source": "T3 Connect guest links, Settings → Labs"
+    },
+    {
+      "context": "input or approval. Applies to this device while [T3 Code] is open.",
+      "reason": "desktop",
+      "source": "apps/web/src/components/settings/NotificationSettings.tsx: notifications while T3 Code Desktop is open"
+    },
+    {
+      "context": "Run agents on this computer. Turn off to use [T3 Code] only with remote environments.",
+      "reason": "server",
+      "source": "apps/web/src/components/settings/LocalEnvironmentSetting.tsx: Desktop's own local server"
+    },
+    {
+      "context": ", including the pseudonymous product usage data [T3 Code] collects.",
+      "reason": "project",
+      "source": "apps/web/src/components/settings/SettingsPanels.tsx: T3 Code's data handling"
+    },
+    {
+      "context": "ependencies, assets, and optional tools used by [T3 Code].",
+      "reason": "project",
+      "source": "apps/web/src/components/settings/SettingsPanels.tsx: the notices of T3 Code's dependencies"
+    },
+    {
+      "context": "files in the workflows folder of this server's [T3] home. Open them from the command palette. While",
+      "reason": "server",
+      "source": "the server's ~/.t3 folder, Settings → Labs"
+    },
+    {
+      "context": "Agents reach HTTP MCP servers through [T3 Code], which signs them in and keeps the sign-in out",
+      "reason": "service",
+      "source": "apps/web/src/components/settings/LabsSettingsPanel.tsx: T3 Code's MCP server"
+    },
+    {
+      "context": "in Devices. An alpha that may change or break. [T3 Code] never installs Simlock.",
+      "reason": "service",
+      "source": "apps/web/src/components/settings/LabsSettingsPanel.tsx: device previews"
+    },
+    {
+      "context": "Agents send no feedback to the [T3] team.",
+      "reason": "project",
+      "source": "the T3 Code project's team, Settings → Labs"
+    },
+    {
+      "context": "[T3] SYSTEM FOOTPRINT",
+      "reason": "desktop",
+      "source": "apps/web/src/components/settings/ResourceTelemetryDiagnostics.tsx: the resource use of T3 Code Desktop and its server"
+    },
+    {
+      "context": "These application-level counters identify known [T3] operations so process spikes can be correlated",
+      "reason": "desktop",
+      "source": "apps/web/src/components/settings/ResourceTelemetryDiagnostics.tsx: the operations of T3 Code Desktop and its server"
+    },
+    {
+      "context": "ss.spawn (systemd-inhibit '--what=sleep' '--who=[T3 Code]' '--why=Agents are working' '--mode=block' sh -",
+      "reason": "server",
+      "source": "a failure the local T3 Code server reported, shown in Settings → Diagnostics"
+    },
+    {
+      "context": "Open pull requests in [T3 Code]",
+      "reason": "desktop",
+      "source": "apps/web/src/components/settings/IntegrationsSettings.tsx: pull request links open in T3 Code Desktop"
+    },
+    {
+      "context": "Clicking a pull request link opens it in [T3 Code]. Turn off to open pull request links like any o",
+      "reason": "desktop",
+      "source": "apps/web/src/components/settings/IntegrationsSettings.tsx"
+    },
+    {
+      "context": "ur agents' own configs. Adding one copies it to [T3 Code] without changing their files.",
+      "reason": "service",
+      "source": "apps/web/src/components/settings/ToolsSettingsPanel.tsx: T3 Code's MCP server settings"
+    },
+    {
+      "context": "ees stay where they are. Leave empty to use the [T3] home folder.",
+      "reason": "server",
+      "source": "the server's ~/.t3 folder, Settings → Worktrees"
+    },
+    {
+      "context": "[T3 Code] reads these from each agent, system-wide. Pick",
+      "reason": "service",
+      "source": "apps/web/src/components/usage/UsageAccessDialog.tsx: usage the server reads"
+    },
+    {
+      "context": "[T3 Code] collects pseudonymous product usage data to imp",
+      "reason": "project",
+      "source": "apps/web/src/components/onboarding/WelcomePage.tsx: T3 Code's data handling"
+    },
+    {
+      "context": "[T3] Chat",
+      "reason": null,
+      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
+    },
+    {
+      "context": "Use [T3] Chat light mode",
+      "reason": null,
+      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
+    },
+    {
+      "context": "Use [T3] Chat dark mode",
+      "reason": null,
+      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
+    },
+    {
+      "context": "Use [T3] Chat theme",
+      "reason": null,
+      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
+    },
+    {
+      "context": "Duplicate [T3] Chat",
+      "reason": null,
+      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
+    }
+  ]
+}
