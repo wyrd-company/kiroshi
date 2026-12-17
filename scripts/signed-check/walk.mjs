@@ -698,8 +698,10 @@ export function atUseSteps({ marker, fixtures }) {
       check: async ({ page }) => {
         const started = await poll(async () => {
           if (await visible(page, 'button[aria-label="Stop voice input"]')) return result(true, "listening");
-          const text = await page.evaluate(() => document.body.innerText.match(/[^\n]*(?:Could not|Couldn't|Unable to|failed)[^\n]*/iu)?.[0] ?? null);
-          return result(false, text ?? "not listening");
+          // Notifications and the composer only: thread titles in the sidebar can name a failure too.
+          // The stock voice error pill is a status whose label holds the whole message.
+          const text = await page.evaluate(() => [...document.querySelectorAll('[data-slot=toast-portal], [role=alert], [role=status], [contenteditable=true]')].map((element) => element.getAttribute("aria-label") || element.innerText).join("\n").match(/[^\n]*(?:Could not|Couldn't|Unable to|failed|microphone)[^\n]*/iu)?.[0] ?? null);
+          return result(false, text ? `not listening: ${text}` : "not listening, with no message");
         }, 20);
         if (!started.ok) return started;
         await sleep(7000);
