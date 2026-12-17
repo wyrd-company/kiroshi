@@ -183,6 +183,16 @@ export default {
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.
     {
+      id: "identity/rose-theme-label",
+      purpose: "identity",
+      reason: "The inherited preset uses Rose while retaining its identifier and stock colors.",
+      kind: "edit",
+      file: "packages/shared/src/themePalettes.ts",
+      anchor: '  id: "t3-chat",\n  label: "T3 Chat",',
+      mode: "replace",
+      text: '  id: "t3-chat",\n  label: "Rose",',
+    },
+    {
       id: "identity/default-theme-label",
       purpose: "identity",
       reason: "The default theme uses Kiroshi's name while retaining its identifier and stock colors.",
