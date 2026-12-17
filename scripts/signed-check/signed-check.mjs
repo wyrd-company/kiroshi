@@ -1027,7 +1027,8 @@ async function main() {
     for (const record of entry.afterReturn) record.serviceRequests = servedBetween(record.startedMs, record.endedMs);
     // Ending the session completes the network log; Desktop then starts again without it.
     await desktop.quit();
-    const netLog = join(work, "netlog-at-use.json");
+    // `work` here is the part's route; the evidence folder's work/ is under `out`.
+    const netLog = join(out, "work", "netlog-at-use.json");
     run("docker", ["cp", `${environment.names.desktop}:${NET_LOG}`, netLog]);
     const fetches = readProxyFetches(netLog, LOOP_ORIGIN);
     for (const record of [...entry.firstUse, ...entry.afterReturn]) record.proxyRequests = proxyRequestsIn(fetches, record.startedMs, record.endedMs);
