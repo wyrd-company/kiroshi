@@ -261,7 +261,7 @@ export async function repeatedStalls(ctx, entry) {
   // A helper in session 1's network namespace that changes its packet filter.
   environment.names.netctl = `${environment.prefix}-netctl`;
   run("docker", ["run", "-d", "--name", environment.names.netctl, "--network", `container:${environment.names.desktop}`, "--cap-add", "NET_ADMIN", ctx.networkImage, "sleep", "infinity"]);
-  const filter = (rules) => environment.exec(environment.names.netctl, rules);
+  const filter = (rules) => run("docker", ["exec", environment.names.netctl, "sh", "-c", rules]);
   entry.networkHelper = { image: ctx.networkImage, iptables: filter("iptables -V"), capability: "NET_ADMIN in session 1's network namespace only" };
   entry.runs = [];
   try {
