@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { formatOperationName, parseOperationName } from "../src/index.ts";
+import { formatOperationName, isApiValue, parseOperationName } from "../src/index.ts";
 import { GENERATED_FILE, generate, readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent } = readSchemas();
@@ -53,6 +53,19 @@ describe("the schemas", () => {
     valid("BindingId", "server-tools:tag:build");
     rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "server" }, input: {} });
     rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {}, credentials: "x" });
+  });
+
+  it("never take a member named like an inherited property for a defined one", () => {
+    const request = { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} };
+    valid("CallRequest", request);
+    assert.equal(isApiValue("CallRequest", request), true);
+    for (const name of ["toString", "constructor", "hasOwnProperty", "valueOf", "__proto__"]) {
+      const extended = JSON.parse(`{${JSON.stringify(name)}:"metadata",${JSON.stringify(request).slice(1)}`) as unknown;
+      rejects("CallRequest", extended);
+      assert.equal(isApiValue("CallRequest", extended), false, name);
+      assert.equal(isApiValue("ServerWelcome", JSON.parse(`{${JSON.stringify(name)}:"metadata","type":"welcome","apiVersion":"1.0"}`)), false, name);
+    }
+    assert.throws(() => isApiValue("toString", {}), /unresolvable/, "a definition name is looked up among the schema's own definitions only");
   });
 
   it("hold the progress invariant of journal reports and the Agent's required members", () => {

@@ -379,6 +379,10 @@ describe("the client's receive boundaries", () => {
     assert.equal(await answer(200, { ...reply, laterMember: true }), "invalid_reply");
     assert.equal(await answer(200, { ...reply, target: { kind: "controller", region: "eu" } }), "invalid_reply", "a nested member counts too");
     assert.equal(await answer(200, null), "invalid_reply");
+    for (const name of ["toString", "constructor", "__proto__"]) {
+      const named = JSON.parse(`{${JSON.stringify(name)}:"metadata",${JSON.stringify(reply).slice(1)}`) as unknown;
+      assert.equal(await answer(200, named), "invalid_reply", `a member named ${name} is not one the version defines`);
+    }
     assert.equal(await answer(403, { error: { code: "denied", message: "No.", reason: "no_pairing" } }), "denied");
     assert.equal(await answer(403, { error: { code: "denied", message: "No.", reason: "no_pairing", hint: "pair first" } }), "invalid_reply");
     assert.equal(await answer(403, { error: { code: "denied", message: "No.", reason: "a later reason" } }), "invalid_reply", "a reason the version does not define");
@@ -412,6 +416,7 @@ describe("the client's receive boundaries", () => {
       "a valid exchange runs to its end",
     );
     assert.equal(await events((sent) => (sent.type === "hello" ? [{ ...welcome, laterMember: true }] : [])), "invalid_reply");
+    assert.equal(await events((sent) => (sent.type === "hello" ? [{ ...welcome, toString: "metadata" }] : [])), "invalid_reply", "a member named like an inherited property");
     assert.equal(await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, { ...event, laterMember: true }] : [])), "invalid_reply");
     assert.equal(await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, "not an object"] : [])), "invalid_reply");
   });

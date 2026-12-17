@@ -146,7 +146,7 @@ export function checkCallRequest(caller: CallerModel, request: unknown, options:
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
   const malformed: ApiError = { code: "invalid_input", message: message("malformed_request"), reason: "malformed_request" };
   if (typeof request !== "object" || request === null || Array.isArray(request)) return { outcome: "error", error: malformed };
-  if (!("target" in request)) return { outcome: "error", error: { code: "invalid_input", message: message("missing_target"), reason: "missing_target" } };
+  if (!Object.hasOwn(request, "target")) return { outcome: "error", error: { code: "invalid_input", message: message("missing_target"), reason: "missing_target" } };
   if (!(options.validateRequest ?? ((value) => isApiValue("CallRequest", value)))(request)) return { outcome: "error", error: malformed };
   return { outcome: "valid", request: request as CallRequest };
 }

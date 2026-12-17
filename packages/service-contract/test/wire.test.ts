@@ -58,12 +58,21 @@ const ajv = new Ajv2020({ strict: true, allErrors: true });
 ajv.addSchema(api);
 ajv.addSchema(agent);
 
-/** Broken and extended copies of a value: an extra member, and each member removed or replaced by another type. */
+/** Members named like what every object inherits, which a membership check through the prototype would take for defined ones. */
+const INHERITED_NAMES = ["toString", "constructor", "hasOwnProperty", "valueOf", "__proto__"] as const;
+
+/**
+ * Broken and extended copies of a value: an extra member, an extra member under each inherited
+ * name (decoded from JSON, so `__proto__` is an ordinary own member), and each member removed or
+ * replaced by another type.
+ */
 function variants(value: unknown): readonly unknown[] {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return [null, 7, "x", [value]];
   const record = value as Record<string, unknown>;
+  const withInherited = INHERITED_NAMES.map((name) => JSON.parse(`{${JSON.stringify(name)}:"metadata",${JSON.stringify(record).slice(1)}`) as unknown);
   return [
     { ...record, laterMember: true },
+    ...withInherited,
     ...Object.keys(record).flatMap((key) => {
       const { [key]: _removed, ...rest } = record;
       return [rest, { ...record, [key]: null }, { ...record, [key]: 7 }, { ...record, [key]: "x" }, { ...record, [key]: {} }];

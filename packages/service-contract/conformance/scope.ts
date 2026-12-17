@@ -228,6 +228,7 @@ export const admitCases: readonly AdmitCase[] = [
   { name: "an object without a target names the missing target", caller: ana, apiVersion: "1.0", body: { callId: "c-admit", operation: "example.notes/v1/summarize", input: {} }, expect: "invalid_input/missing_target" },
   { name: "a call ID of the wrong type is malformed", caller: ana, apiVersion: "1.0", body: { ...summarizeCall, callId: 7 }, expect: "invalid_input/malformed_request" },
   { name: "a member API 1.0 does not define is malformed under 1.0", caller: ana, apiVersion: "1.0", body: { ...summarizeCall, priority: "high" }, expect: "invalid_input/malformed_request" },
+  { name: "a member named like an inherited property is malformed under 1.0", caller: ana, apiVersion: "1.0", body: JSON.parse(`{"toString":"metadata",${JSON.stringify(summarizeCall).slice(1)}`) as unknown, expect: "invalid_input/malformed_request" },
   { name: "a JSON null body under API 1.1 is refused for its version", caller: ana, apiVersion: "1.1", body: null, expect: "unsupported_version/api" },
   { name: "the version is checked before the credential", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.1", body: null, expect: "unsupported_version/api" },
   { name: "the credential is checked before the body", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.0", body: null, expect: "unauthenticated/invalid" },

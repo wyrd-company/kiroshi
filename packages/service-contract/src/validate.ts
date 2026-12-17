@@ -38,6 +38,13 @@ const SUPPORTED = new Set([
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/**
+ * Whether an object has a member of its own. Membership is never read through the prototype, so a
+ * member named like `toString` or `constructor` is a member like any other, and a schema's
+ * `properties` never seem to define a name only `Object.prototype` has.
+ */
+const own = (object: object, name: string): boolean => Object.hasOwn(object, name);
+
 /** Throws when a schema uses a keyword this checker does not implement. */
 function audit(schema: unknown, path: string): void {
   if (typeof schema === "boolean") return;
@@ -65,7 +72,8 @@ function resolve(ref: string, base: string): { readonly schema: Schema; readonly
   const document = id === "" || id === undefined ? base : id;
   const root = documents.get(document);
   const name = /^\/\$defs\/([A-Za-z][A-Za-z0-9]*)$/.exec(pointer ?? "")?.[1];
-  const schema = name === undefined ? undefined : ((root?.$defs as Record<string, Schema> | undefined)?.[name]);
+  const definitions = root?.$defs as Record<string, Schema> | undefined;
+  const schema = name === undefined || definitions === undefined || !own(definitions, name) ? undefined : definitions[name];
   if (schema === undefined) throw new Error(`unresolvable $ref ${ref}`);
   return { schema, base: document };
 }
@@ -75,7 +83,7 @@ function equal(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, index) => equal(item, b[index]));
   if (isObject(a) && isObject(b)) {
     const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every((key) => key in b && equal(a[key], b[key]));
+    return keys.length === Object.keys(b).length && keys.every((key) => own(b, key) && equal(a[key], b[key]));
   }
   return false;
 }
@@ -114,7 +122,7 @@ function valid(schema: unknown, value: unknown, base: string): boolean {
     const types = Array.isArray(rules.type) ? (rules.type as string[]) : [rules.type as string];
     if (!types.some((type) => typeMatches(type, value))) return false;
   }
-  if ("const" in rules && !equal(rules.const, value)) return false;
+  if (own(rules, "const") && !equal(rules.const, value)) return false;
   if (rules.enum !== undefined && !(rules.enum as unknown[]).some((member) => equal(member, value))) return false;
   if (typeof value === "string") {
     const length = [...value].length;
@@ -137,9 +145,9 @@ function valid(schema: unknown, value: unknown, base: string): boolean {
   }
   if (isObject(value)) {
     const properties = (rules.properties ?? {}) as Record<string, unknown>;
-    for (const name of (rules.required ?? []) as string[]) if (!(name in value)) return false;
+    for (const name of (rules.required ?? []) as string[]) if (!own(value, name)) return false;
     for (const [name, member] of Object.entries(value)) {
-      if (name in properties) {
+      if (own(properties, name)) {
         if (!valid(properties[name], member, base)) return false;
       } else if (rules.additionalProperties !== undefined && !valid(rules.additionalProperties, member, base)) return false;
     }
