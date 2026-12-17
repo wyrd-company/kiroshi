@@ -95,7 +95,7 @@ Desktop does not close a watch stream it gave up on, so a stalled stream stays o
 
 ## Staging controls
 
-The release routine's transition check runs a staging service with `--staging-control 127.0.0.1:<port>`, a loopback listener that holds each start and interval open. `--hold-listen` starts the process, loads its key and build and then waits for `POST /listen`. `POST /watches/end` ends the open watch streams while assets keep answering; `/watches/hold` leaves new watch requests unanswered until `/watches/release`; `/watches/stall` stops heartbeats until `/watches/resume`. `GET /status` reports the instance, builds, watches and the totals of requests and signed requests since the process started; `GET /requests` lists the latest 5000 requests. Never enable them on a service people use.
+The release routine's transition check runs a staging service with `--staging-control 127.0.0.1:<port>`, a loopback listener that holds each start and interval open. `--hold-listen` starts the process, loads its key and build and then waits for `POST /listen`. `POST /watches/end` ends the open watch streams while assets keep answering; `/watches/hold` leaves new watch requests unanswered until `/watches/release`; `/watches/stall` stops heartbeats until `/watches/resume`, on every watch stream or, with `?watch=<id>`, on that one alone. `GET /watches` lists the open watch streams with their ids, the address and port each came from, when it opened and when it last sent a heartbeat. `GET /status` reports the instance, builds, watches and the totals of requests and signed requests since the process started; `GET /requests` lists the latest 5000 requests. Never enable them on a service people use.
 
 ## Check it
 

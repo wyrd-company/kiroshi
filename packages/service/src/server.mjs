@@ -99,6 +99,7 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   const watches = new Set();
   const held = new Set();
   const staging = { holdWatches: false, stalled: false };
+  let watchesOpened = 0;
   // The latest requests, for staging and tests, and totals since the process started, which a
   // measurement can difference between two reads however many requests came between them.
   const requests = [];
@@ -143,16 +144,20 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
       "Cache-Control": "no-store, no-transform",
     });
     response.write(": connected\n\n");
+    watchesOpened += 1;
+    const { remoteAddress, remotePort } = request.socket;
+    const watch = { id: `watch-${watchesOpened}`, response, remoteAddress, remotePort, openedAt: new Date().toISOString(), lastWriteAt: new Date().toISOString(), stalled: false };
     const heartbeat = setInterval(() => {
-      if (!staging.stalled) response.write(": ping\n\n");
+      if (staging.stalled || watch.stalled) return;
+      response.write(": ping\n\n");
+      watch.lastWriteAt = new Date().toISOString();
     }, heartbeatMs);
-    const watch = { response, openedAt: Date.now() };
     watches.add(watch);
-    log("watch-open", { open: watches.size });
+    log("watch-open", { open: watches.size, watch: watch.id, remoteAddress, remotePort });
     response.on("close", () => {
       clearInterval(heartbeat);
       watches.delete(watch);
-      log("watch-close", { open: watches.size });
+      log("watch-close", { open: watches.size, watch: watch.id });
     });
   }
 
@@ -267,10 +272,26 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
       log("watches-released", { answered: pending.length });
       return pending.length;
     },
-    /** Staging: stop or resume heartbeats on open watch streams, as a stalled connection would. */
-    stallWatches(stalled) {
-      staging.stalled = stalled;
-      log(stalled ? "watches-stalled" : "watches-resumed", { open: watches.size });
+    /**
+     * Staging: stop or resume heartbeats, as a stalled connection would: on every watch stream, or
+     * with `id` on that one only. Returns the number of watches it applied to.
+     */
+    stallWatches(stalled, id = null) {
+      if (id === null) {
+        staging.stalled = stalled;
+        if (!stalled) for (const watch of watches) watch.stalled = false;
+        log(stalled ? "watches-stalled" : "watches-resumed", { open: watches.size });
+        return watches.size;
+      }
+      const watch = [...watches].find((candidate) => candidate.id === id);
+      if (!watch) throw new Error(`No open watch ${id}`);
+      watch.stalled = stalled;
+      log(stalled ? "watches-stalled" : "watches-resumed", { open: watches.size, watch: id });
+      return 1;
+    },
+    /** Staging: the open watch streams, with the address each came from. */
+    watches() {
+      return [...watches].map(({ id, remoteAddress, remotePort, openedAt, lastWriteAt, stalled }) => ({ id, remoteAddress, remotePort, openedAt, lastWriteAt, stalled: stalled || staging.stalled }));
     },
     status() {
       return { instance, build, knownGood, listening: server.listening, watches: { open: watches.size, held: held.size, stalled: staging.stalled, holding: staging.holdWatches }, requests: totals.requests, signedRequests: totals.signedRequests };

@@ -263,6 +263,32 @@ test("staging controls hold the listener, end, hold and stall the watch while as
   }
 });
 
+test("staging lists the open watches and stalls one of them alone", async () => {
+  const service = await start({ build: one, staging: true });
+  try {
+    const first = await openWatch(service.origin);
+    const second = await openWatch(service.origin);
+    const listed = await new Promise((done, reject) => httpRequest(`${service.control}/watches`, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => done(JSON.parse(Buffer.concat(chunks).toString())));
+    }).on("error", reject).end());
+    assert.equal(listed.length, 2);
+    const ports = [first.stream.socket.localPort, second.stream.socket.localPort];
+    assert.deepEqual(listed.map((watch) => watch.remotePort), ports, "each watch names the client's port");
+    assert.ok(listed.every((watch) => watch.remoteAddress === "127.0.0.1" && !watch.stalled && /^watch-\d+$/u.test(watch.id)));
+    assert.deepEqual(await post(service.control, `/watches/stall?watch=${listed[0].id}`), { stalled: 1 });
+    assert.deepEqual(service.service.watches().map((watch) => watch.stalled), [true, false]);
+    assert.equal(service.service.status().watches.stalled, false, "the other watch keeps its heartbeat");
+    assert.deepEqual(await post(service.control, `/watches/resume?watch=${listed[0].id}`), { resumed: 1 });
+    assert.deepEqual(service.service.watches().map((watch) => watch.stalled), [false, false]);
+    first.close();
+    second.close();
+  } finally {
+    await service.stop();
+  }
+});
+
 test("a stalled watch sends no heartbeat until resumed", async () => {
   const { createFrontendServer } = await import("../src/server.mjs");
   const { loadIdentity } = await import("../src/identity.mjs");
@@ -285,6 +311,19 @@ test("a stalled watch sends no heartbeat until resumed", async () => {
     server.stallWatches(false);
     await sleep(120);
     assert.ok(chunks.length > before);
+    // One watch alone: the other keeps its heartbeat.
+    const other = await openWatch(origin.href);
+    const otherChunks = [];
+    other.stream.on("data", (chunk) => otherChunks.push(chunk.toString()));
+    server.stallWatches(true, server.watches()[0].id);
+    await sleep(20);
+    const stalledBefore = chunks.length;
+    const otherBefore = otherChunks.length;
+    await sleep(200);
+    assert.equal(chunks.length, stalledBefore, "no heartbeat on the stalled watch");
+    assert.ok(otherChunks.length >= otherBefore + 2, "the other watch keeps its heartbeat");
+    assert.throws(() => server.stallWatches(true, "watch-0"), /No open watch watch-0/u);
+    other.close();
     watch.close();
   } finally {
     await server.close();
