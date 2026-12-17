@@ -61,10 +61,10 @@ The frontend reads `/kiroshi-config.json`, signed like every asset:
 
 ```json
 { "kind": "kiroshi-service-configuration", "version": 1, "origin": "https://kiroshi.lan:8443",
-  "http": "https://kiroshi.lan:8443/api", "websocket": "wss://kiroshi.lan:8443/ws" }
+  "apiUrl": "https://kiroshi.lan:8443/api/", "eventsUrl": "wss://kiroshi.lan:8443/ws" }
 ```
 
-It names where the frontend reaches the service and nothing else. Desktop never forwards `/api`, `/ws` or the other [backend paths](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L2) as frontend assets, and the service answers them with an unsigned 404 there, as the stock development server does.
+It names where the frontend reaches the service and nothing else. `apiUrl` and `eventsUrl` are the options of the same names that the [Kiroshi client](../service-client/README.md) takes: the base the [service contract](../../docs/specifications/service-contract.yml)'s request paths are relative to, and the event WebSocket. Desktop never forwards `/api`, `/ws` or the other [backend paths](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L2) as frontend assets, and the service answers them with an unsigned 404 there, as the stock development server does.
 
 ## What the service accepts and refuses
 

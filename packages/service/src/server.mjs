@@ -60,16 +60,20 @@ const TYPES = {
 const typeOf = (path) => TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** The configuration asset: where the extension runtime reaches the service. It holds no credential. */
+/**
+ * The configuration asset: where the extension runtime reaches the service. It holds no
+ * credential. `apiUrl` and `eventsUrl` are the Kiroshi client's options of the same names, the API
+ * base that the service contract's paths are relative to and the event WebSocket.
+ */
 export function configurationAsset(origin) {
-  const websocket = new URL(origin.href);
-  websocket.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
+  const events = new URL(origin.href);
+  events.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
   return {
     kind: "kiroshi-service-configuration",
     version: 1,
     origin: origin.origin,
-    http: new URL("/api", origin).href,
-    websocket: new URL("/ws", websocket).href,
+    apiUrl: new URL("/api/", origin).href,
+    eventsUrl: new URL("/ws", events).href,
   };
 }
 

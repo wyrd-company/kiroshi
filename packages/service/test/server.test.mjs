@@ -100,8 +100,8 @@ test("the configuration asset is signed, names the endpoints and holds no creden
       kind: "kiroshi-service-configuration",
       version: 1,
       origin: service.origin,
-      http: `${service.origin}/api`,
-      websocket: `ws://127.0.0.1:${service.port}/ws`,
+      apiUrl: `${service.origin}/api/`,
+      eventsUrl: `ws://127.0.0.1:${service.port}/ws`,
     });
     assert.doesNotMatch(asset.body.toString(), /token|secret|password|bearer|cookie|BEGIN|key/iu);
     assert.ok(!asset.body.toString().includes(service.identity.publicKey));
@@ -304,7 +304,9 @@ test("HTTPS on a private host: Desktop accepts the watch and assets over TLS", a
     assert.equal(watch.fingerprint, service.identity.fingerprint);
     assert.equal((await fetchAsset(service.origin, "/assets/entry.js", watch.identity, { ca, address })).status, 200);
     const configuration = JSON.parse((await fetchAsset(service.origin, "/kiroshi-config.json", watch.identity, { ca, address })).body);
-    assert.equal(configuration.websocket, `wss://kiroshi.lan:${port}/ws`);
+    assert.equal(configuration.apiUrl, `https://kiroshi.lan:${port}/api/`);
+    assert.equal(configuration.eventsUrl, `wss://kiroshi.lan:${port}/ws`);
+    assert.equal(new URL("v1/calls", configuration.apiUrl).href, `https://kiroshi.lan:${port}/api/v1/calls`, "contract paths resolve below the API base");
     assert.equal(await openWatch(service.origin, { address }), null, "an untrusted certificate fails the connection");
     assert.equal(await openWatch(`https://127.0.0.1:${port}`, { ca }), null, "a certificate for another name fails the connection");
     watch.close();

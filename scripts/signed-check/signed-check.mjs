@@ -341,7 +341,7 @@ async function main() {
       return { status: response.status, type: response.headers.get("content-type"), text: await response.text() };
     });
     const configuration = JSON.parse(entry.configuration.text);
-    check(entry, configuration.origin === LOOP_ORIGIN && configuration.http === `${LOOP_ORIGIN}/api` && configuration.websocket === "ws://127.0.0.1:3780/ws", `Configuration ${entry.configuration.text}`);
+    check(entry, configuration.origin === LOOP_ORIGIN && configuration.apiUrl === `${LOOP_ORIGIN}/api/` && configuration.eventsUrl === "ws://127.0.0.1:3780/ws", `Configuration ${entry.configuration.text}`);
     check(entry, !/token|secret|password|bearer|cookie|key/iu.test(entry.configuration.text), "The configuration names a credential");
     entry.bundle = await page.evaluate(async () => {
       const module = await import("/plugins/synthetic/1.0.0/index.js");
