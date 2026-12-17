@@ -175,7 +175,7 @@
       "additionalProperties": false
     },
     "CancelResult": {
-      "description": "`POST /v1/calls/{callId}/cancel`. `cancelled` when the call was still running, `finished` when it had already ended and `unknown` when the caller has no such call.",
+      "description": "`POST /v1/calls/{callId}/cancel`, for the caller's own call. `cancelled` when the call was still running, `finished` when it had already ended, and `unknown` when the caller has made no call with that ID yet; a call with that ID that arrives later is then refused as `cancelled` without running.",
       "type": "object",
       "properties": {
         "callId": { "$ref": "#/$defs/Identifier" },
@@ -189,8 +189,8 @@
       "enum": ["invalid_input", "unauthenticated", "unsupported_version", "unknown_operation", "denied", "unavailable", "interrupted", "cancelled", "timeout", "backend_failed", "invalid_reply", "refused"]
     },
     "InvalidInputReason": {
-      "description": "Why a request is invalid. `missing_target`, `thread_context_missing` and `target_conflict` come from resolving the target.",
-      "enum": ["malformed_request", "missing_target", "thread_context_missing", "target_conflict", "input_schema"]
+      "description": "Why a request is invalid. `missing_target`, `thread_context_missing` and `target_conflict` come from resolving the target; `duplicate_call` names a call ID the caller already used.",
+      "enum": ["malformed_request", "missing_target", "thread_context_missing", "target_conflict", "input_schema", "duplicate_call"]
     },
     "AuthenticationReason": {
       "description": "Why the caller is not authenticated: no credential, an invalid, expired or revoked one, or a request from an origin the Controller does not allow.",
@@ -201,8 +201,8 @@
       "enum": ["api", "operation", "agent_protocol"]
     },
     "DenialReason": {
-      "description": "Which check of the caller failed.",
-      "enum": ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner"]
+      "description": "Which check of the caller failed. `outside_session_scope`: a thread session used for anything but its approved tools and its own thread's events.",
+      "enum": ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"]
     },
     "UnavailableReason": {
       "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears.",

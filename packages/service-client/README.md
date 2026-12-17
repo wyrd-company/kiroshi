@@ -28,11 +28,11 @@ try {
 }
 ```
 
-- `call(operation, { target, input, thread?, deadlineMs?, signal? })` calls an operation by its published name on the target the call names. Aborting `signal` asks the Controller to cancel the call, which then ends with the Controller's answer.
-- `operations()`, `availability()`, `assignment()`, `policies()`, `agents()`, `sessions()` and `jobRecords(instanceId)` read what the caller may see.
+- `call(operation, { target, input, thread?, deadlineMs?, signal?, callId? })` calls an operation by its published name on the target the call names. Aborting `signal` asks the Controller to cancel the call, which then ends with the Controller's answer. A signal already aborted sends nothing and fails at once with `cancelled`. An abort that overtakes the call's submission still stops it, because the Controller keeps the cancel and refuses the call when it arrives.
+- `operations()`, `availability()`, `assignment()`, `policies()`, `agents()`, `sessions()` and `jobRecords(instanceId)` read the caller's own part, as the [specification](../../docs/specifications/service-contract.yml) gives it for a service owner, a user and a thread session.
 - `change(request)` makes a service owner's change. A change that places a backend answers `confirmation_required` with what it exposes; send it again with `confirm` set to that list.
 - `subscribe({ topic, … }, { event, ended })` receives events over one WebSocket. Each subscription's events arrive in sequence, and it ends with the Controller's error, a detected gap, an unsubscribe or a closed connection.
-- Every failed request throws a `KiroshiError` carrying the contract's error: its `code`, `reason` and the HTTP `status`.
+- Every failed request throws a `KiroshiError` carrying the contract's error: its `code`, `reason` and the HTTP `status`, which is 0 for a call the client refused to send.
 
 ## Checks
 

@@ -2,7 +2,7 @@
 // effective assignment, owner changes, visibility and availability.
 import assert from "node:assert/strict";
 
-import { API_VERSION } from "../src/index.ts";
+import { API_VERSION, pinnedRelease } from "../src/index.ts";
 import type {
   ApiError,
   AssignmentView,
@@ -15,14 +15,33 @@ import type {
   ChangeOutcome,
   ChangeRequest,
   ControllerModel,
+  AgentModel,
+  BackendOutcome,
+  CallLedger,
+  CancelResult,
+  Identifier,
+  OperationDescriptor,
   PairingModel,
+  ReadDecision,
+  ReadResource,
+  RecordedSession,
+  Release,
+  ResolvedTarget,
+  Submission,
 } from "../src/index.ts";
+import { emptyLedger } from "../src/index.ts";
+import { ledgerCases, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { availabilityCases, changeCases, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
 import { settle } from "./world.ts";
 
 /** Registers a named check; `node:test`'s `test` fits. */
 export type Register = (name: string, check: () => void | Promise<void>) => void;
+
+export interface ConformanceOptions {
+  /** A JSON Schema 2020-12 validator, which result checks use for each operation's result schema. */
+  readonly validate: (schema: Readonly<Record<string, unknown>>, value: unknown) => boolean;
+}
 
 /** The decision and placement rules an implementation provides. */
 export interface DecisionRules {
@@ -31,6 +50,15 @@ export interface DecisionRules {
   visibleAssignment(state: ControllerModel, userId: string, pairings: readonly PairingModel[]): AssignmentView;
   availability(state: ControllerModel, enabled: readonly string[], pairings: readonly PairingModel[]): Availability;
   applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest): ChangeOutcome;
+  authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
+  visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[];
+  visibleAgents(state: ControllerModel, caller: CallerModel): readonly AgentModel[];
+  visibleSessions(state: ControllerModel, caller: CallerModel, sessions: readonly RecordedSession[]): readonly RecordedSession[];
+  mayReadJob(state: ControllerModel, caller: CallerModel, instanceUserId: Identifier): boolean;
+  submitCall(ledger: CallLedger, key: string, callId: Identifier, now: number): Submission;
+  cancelCall(ledger: CallLedger, key: string, callId: Identifier, now: number): { readonly outcome: CancelResult["outcome"]; readonly ledger: CallLedger };
+  finishCall(ledger: CallLedger, key: string, callId: Identifier, now: number): CallLedger;
+  releaseOutcome(call: { readonly callId: Identifier; readonly operation: OperationDescriptor; readonly target: ResolvedTarget }, outcome: BackendOutcome, validateResult: (operation: OperationDescriptor, result: unknown) => boolean): Release;
 }
 
 /** An error without its message, which is caller-safe prose rather than contract. */
@@ -43,8 +71,8 @@ function decisionShape(decision: CallDecision): unknown {
   return decision.outcome === "dispatch" ? { outcome: "dispatch", target: decision.target, plugin: decision.plugin } : { outcome: "error", error: errorShape(decision.error) };
 }
 
-/** Runs the call and placement fixtures against an implementation. */
-export function runDecisions(implementation: DecisionRules, register: Register): void {
+/** Runs the call, placement and caller-scope fixtures against an implementation. */
+export function runDecisions(implementation: DecisionRules, register: Register, options: ConformanceOptions): void {
   for (const entry of callCases) {
     register(`call: ${entry.name}`, () => {
       const decision = implementation.decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateInput: () => entry.inputValid ?? true });
@@ -76,6 +104,52 @@ export function runDecisions(implementation: DecisionRules, register: Register):
     register(`availability: ${entry.name}`, () => {
       const result = implementation.availability(placementState, entry.enabled, entry.pairings);
       assert.deepEqual(Object.fromEntries(result.plugins.map((plugin) => [plugin.pluginId, plugin.targets.map((target) => (target.kind === "controller" ? "controller" : target.agentId))])), entry.expect);
+    });
+  }
+
+  for (const entry of readCases) {
+    register(`read: ${entry.name}`, () => {
+      const decision = implementation.authorizeRead(viewCases.state, entry.caller, entry.resource);
+      assert.equal(decision.outcome === "allowed" ? decision.scope : decision.error.code === "unauthenticated" ? "unauthenticated" : "reason" in decision.error ? decision.error.reason : decision.error.code, entry.expect);
+    });
+  }
+  register("read: each caller sees only its own operations, Agents, sessions and job records", () => {
+    for (const { caller, expect } of viewCases.operations) assert.deepEqual(implementation.visibleOperations(viewCases.state, caller).map((operation) => operation.name), expect);
+    for (const { caller, expect } of viewCases.agents) assert.deepEqual(implementation.visibleAgents(viewCases.state, caller).map((agent) => agent.agentId), expect);
+    for (const { caller, sessions } of viewCases.sessions.expect) assert.deepEqual(implementation.visibleSessions(viewCases.state, caller, viewCases.sessions.records).map((session) => session.sessionId), sessions);
+    for (const { caller, instanceUser, expect } of viewCases.jobs) assert.equal(implementation.mayReadJob(viewCases.state, caller, instanceUser), expect);
+  });
+  register("change: an owner's thread session changes nothing", () => {
+    const outcome = implementation.applyChange(sessionChangeCase.state, sessionChangeCase.actor, { change: { kind: "policy.put", policy: "team", plugins: [] } });
+    assert.ok(outcome.outcome === "error");
+    assert.deepEqual(errorShape(outcome.error), sessionChangeCase.expect);
+  });
+
+  for (const entry of ledgerCases) {
+    register(`call ledger: ${entry.name}`, () => {
+      let ledger: CallLedger = emptyLedger;
+      for (const step of entry.steps) {
+        if (step.action === "finish") {
+          ledger = implementation.finishCall(ledger, step.caller, step.callId, step.at);
+        } else if (step.action === "cancel") {
+          const result = implementation.cancelCall(ledger, step.caller, step.callId, step.at);
+          ledger = result.ledger;
+          assert.equal(result.outcome, step.expect, `${step.caller} cancels ${step.callId} at ${step.at}`);
+        } else {
+          const result = implementation.submitCall(ledger, step.caller, step.callId, step.at);
+          ledger = result.ledger;
+          assert.equal(result.outcome === "admitted" ? "admitted" : "reason" in result.error ? result.error.reason : result.error.code, step.expect, `${step.caller} submits ${step.callId} at ${step.at}`);
+        }
+      }
+    });
+  }
+
+  for (const entry of releaseCases) {
+    register(`release: ${entry.name}`, () => {
+      const plugin = placementState.plugins.find((candidate) => entry.operation.startsWith(`${candidate.pluginId}/`))!;
+      const operation = pinnedRelease(plugin).operations.find((candidate) => candidate.name === entry.operation)!;
+      const release = implementation.releaseOutcome({ callId: "c-1", operation, target: { kind: "controller" } }, entry.outcome, (declared, value) => options.validate(declared.result, value));
+      assert.equal(release.outcome === "result" ? "result" : release.error.code, entry.expect);
     });
   }
 }

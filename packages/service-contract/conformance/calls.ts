@@ -31,7 +31,23 @@ const unavailable = (reason: string, environmentId?: string) => ({ outcome: "err
 const denied = (reason: string) => ({ outcome: "error", error: { code: "denied", reason } }) as const;
 const invalid = (reason: string) => ({ outcome: "error", error: { code: "invalid_input", reason } }) as const;
 
-const threadSession: CallerModel = { ...ana, kind: "thread-session", thread: { environmentId: "env-a", threadId: "thread-1" }, tools: ["inspect"] };
+export const threadSession: CallerModel = { ...ana, kind: "thread-session", sessionId: "tsession-1", thread: { environmentId: "env-a", threadId: "thread-1" }, tools: [{ pluginId: "example.probe", tool: "inspect" }] };
+
+/** `bound` with `example.probe`'s inspect operation registered as the tool `inspect-tool`, or with no tool at all. */
+const retooled = (tool: { readonly name: string; readonly target: "controller" | "thread-server" } | undefined): ControllerModel => ({
+  ...bound,
+  plugins: bound.plugins.map((plugin) =>
+    plugin.pluginId !== "example.probe"
+      ? plugin
+      : {
+          ...plugin,
+          releases: plugin.releases.map((release) => ({
+            ...release,
+            operations: release.operations.map(({ tool: _tool, ...operation }) => (tool === undefined ? operation : { ...operation, tool })),
+          })),
+        },
+  ),
+});
 const removedTag = change(bound, { kind: "agent.tags", agentId: "agent-b", tags: [] });
 
 export const callCases: readonly CallCase[] = [
@@ -102,6 +118,36 @@ export const callCases: readonly CallCase[] = [
   // The caller. A binding never grants access.
   { name: "a plugin disabled in the caller's configuration is denied", state: bound, caller: { ...ana, enabled: ["example.notes"] }, request: probe({ kind: "server", environmentId: "env-a" }), expect: denied("plugin_disabled") },
   { name: "a thread session may call only its approved tools", state: bound, caller: { ...threadSession, tools: [] }, request: probe({ kind: "thread-server" }), expect: denied("tool_not_approved") },
+  {
+    name: "a thread session calls a tool by the name the operation registered for it",
+    state: retooled({ name: "inspect-tool", target: "thread-server" }),
+    caller: { ...threadSession, tools: [{ pluginId: "example.probe", tool: "inspect-tool" }] },
+    request: bare(probe({ kind: "thread-server" })),
+    expect: probeOn(agentA),
+  },
+  {
+    name: "approving the operation's own name does not approve a tool registered under another name",
+    state: retooled({ name: "inspect-tool", target: "thread-server" }),
+    caller: threadSession,
+    request: bare(probe({ kind: "thread-server" })),
+    expect: denied("tool_not_approved"),
+  },
+  { name: "an operation that declares no tool cannot be called by a thread session", state: retooled(undefined), caller: threadSession, request: bare(probe({ kind: "thread-server" })), expect: denied("tool_not_approved") },
+  {
+    name: "a tool of the same name from another plugin is not approved",
+    state: bound,
+    caller: { ...threadSession, tools: [{ pluginId: "example.notes", tool: "inspect" }] },
+    request: bare(probe({ kind: "thread-server" })),
+    expect: denied("tool_not_approved"),
+  },
+  { name: "a thread session addresses only the target its tool declares", state: bound, caller: threadSession, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: invalid("target_conflict") },
+  {
+    name: "a tool that addresses the Controller cannot be pointed at a server",
+    state: retooled({ name: "inspect", target: "controller" }),
+    caller: threadSession,
+    request: bare(probe({ kind: "thread-server" })),
+    expect: invalid("target_conflict"),
+  },
   { name: "a caller whose grant was revoked is denied", state: bound, caller: { ...ben, grants: { "example.notes": ["state.read"] } }, request: probe({ kind: "server", environmentId: "env-b" }, { thread: { environmentId: "env-b", threadId: "thread-9" } }), expect: denied("grant_missing") },
   { name: "Ben has no pairing with env-a, so his call there is denied", state: bound, caller: ben, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: denied("no_pairing") },
   {

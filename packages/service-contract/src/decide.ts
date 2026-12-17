@@ -4,7 +4,7 @@
 //   1. the API version the caller declared                    unsupported_version (api)
 //   2. the caller's credential                                 unauthenticated
 //   3. the operation's published name                          unknown_operation, unsupported_version (operation)
-//   4. the target the call names                               invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
+//   4. the target the call names, and a thread session's tool    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
 //   5. the caller: enabled, tool, grants, pairing, thread      denied
 //   6. the target: assigned, compatible, reach, ready, active  unavailable
 //   7. the input against the operation's input schema          invalid_input (input_schema)
@@ -62,6 +62,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   grant_missing: "Your grants do not cover this operation.",
   no_pairing: "You have not paired this server through its Agent.",
   thread_context_required: "This operation needs a verified thread context.",
+  outside_session_scope: "A thread session reaches only its approved tools and its own thread's events.",
 };
 
 const message = (key: string): string => MESSAGES[key] ?? `Unavailable: ${key.replaceAll("_", " ")}.`;
@@ -135,13 +136,18 @@ export function decideCall(state: ControllerModel, caller: CallerModel, request:
   const { plugin, operation } = found;
 
   const { thread, conflict } = verifiedThread(caller, request.thread);
-  const resolution = resolveTarget(state, request.target, thread, conflict);
+  // A thread session calls a registered tool, whose declaration fixes the target it addresses.
+  const toolConflict = caller.kind === "thread-session" && operation.tool !== undefined && request.target !== undefined && request.target.kind !== operation.tool.target;
+  const resolution = resolveTarget(state, request.target, thread, conflict || toolConflict);
   if (resolution.outcome === "error") return fail(resolution.error);
   const { target, named, agent } = resolution;
 
   if (!caller.enabled.includes(plugin.pluginId)) return fail({ code: "denied", message: message("plugin_disabled"), reason: "plugin_disabled" });
-  if (caller.kind === "thread-session" && !(caller.tools ?? []).includes(parseOperationName(operation.name)!.operation)) {
-    return fail({ code: "denied", message: message("tool_not_approved"), reason: "tool_not_approved" });
+  if (caller.kind === "thread-session") {
+    const tool = operation.tool;
+    if (tool === undefined || !(caller.tools ?? []).some((grant) => grant.pluginId === plugin.pluginId && grant.tool === tool.name)) {
+      return fail({ code: "denied", message: message("tool_not_approved"), reason: "tool_not_approved" });
+    }
   }
   const granted = caller.grants[plugin.pluginId] ?? [];
   if (!operation.access.every((access) => granted.includes(access))) return fail({ code: "denied", message: message("grant_missing"), reason: "grant_missing" });
@@ -167,6 +173,11 @@ export type SubscriptionDecision = { readonly outcome: "subscribed" } | { readon
  */
 export function decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability): SubscriptionDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
+  if (caller.kind === "thread-session") {
+    const own = caller.thread;
+    const inside = request.topic === "thread" && own !== undefined && request.environmentId === own.environmentId && request.threadId === own.threadId;
+    if (!inside) return { outcome: "error", error: { code: "denied", message: message("outside_session_scope"), reason: "outside_session_scope" } };
+  }
   if (request.topic === "availability") return { outcome: "subscribed" };
   const pairing = caller.pairings.find((candidate) => candidate.environmentId === request.environmentId);
   if (pairing === undefined) return { outcome: "error", error: { code: "denied", message: message("no_pairing"), reason: "no_pairing" } };

@@ -15,8 +15,9 @@ import { bound, withAgent } from "@wyrd-company/kiroshi-service-contract/conform
 let fake: FakeController;
 const clients: KiroshiClient[] = [];
 
+let next = 0;
+
 function client(session: string, overrides: Partial<ClientOptions> = {}): KiroshiClient {
-  let next = 0;
   const made = createClient({
     apiUrl: fake.apiUrl,
     eventsUrl: fake.eventsUrl,
@@ -104,11 +105,67 @@ describe("the client", () => {
   it("cancels a call when its signal aborts, and the call ends with the Controller's answer", async () => {
     const controller = new AbortController();
     const pending = client("session-ana").call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "slow" }, signal: controller.signal, callId: "call-slow" });
-    await until(() => fake.held.has("call-slow"), "the Controller to hold the call");
+    await until(() => fake.held.has("user:ana call-slow"), "the Controller to hold the call");
     controller.abort();
     const error = await rejection(pending);
-    assert.deepEqual([error.code, fake.cancelled.at(-1)], ["cancelled", "call-slow"]);
-    assert.deepEqual(await client("session-ana").cancel("call-slow"), { callId: "call-slow", outcome: "unknown" });
+    assert.deepEqual([error.code, fake.cancelled.at(-1)], ["cancelled", "user:ana call-slow"]);
+    assert.deepEqual(await client("session-ana").cancel("call-slow"), { callId: "call-slow", outcome: "finished" }, "the Controller remembers a call that ended");
+  });
+
+  it("sends nothing for a call whose signal was already aborted", async () => {
+    const seen: string[] = [];
+    const made = client("session-ana", { fetch: async (url, init) => (seen.push(new URL(String(url)).pathname), fetch(url, init)) });
+    const error = await rejection(made.call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "release" }, signal: AbortSignal.abort(), callId: "pre-aborted" }));
+    assert.deepEqual([error.code, error.status, seen, fake.ran.filter((entry) => entry.endsWith(" pre-aborted"))], ["cancelled", 0, [], []]);
+  });
+
+  it("keeps callers' calls apart even when they choose the same call ID", async () => {
+    const pending = rejection(client("session-ana").call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "slow" }, callId: "same-id" }));
+    await until(() => fake.held.has("user:ana same-id"), "the Controller to hold Ana's call");
+    assert.deepEqual(await client("session-ben").cancel("same-id"), { callId: "same-id", outcome: "unknown" }, "Ben has no call with Ana's ID");
+    assert.ok(fake.held.has("user:ana same-id"), "Ben's cancel left Ana's call running");
+    const ben = await rejection(client("session-ben").call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "ben" }, callId: "same-id" }));
+    assert.equal(ben.code, "cancelled", "Ben's early cancel of that ID stops only his own call with it");
+    assert.ok(fake.held.has("user:ana same-id"), "Ana's call is still running");
+    assert.deepEqual(await client("session-ana").cancel("same-id"), { callId: "same-id", outcome: "cancelled" });
+    assert.equal((await pending).code, "cancelled");
+    const duplicate = await rejection(client("session-ana").call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "again" }, callId: "same-id" }));
+    assert.deepEqual([duplicate.code, duplicate.reason], ["invalid_input", "duplicate_call"]);
+  });
+
+  it("reports an invalid reply instead of a result its operation does not declare", async () => {
+    const error = await rejection(client("session-ana").call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "malformed" }, callId: "malformed" }));
+    assert.deepEqual([error.status, error.code], [502, "invalid_reply"]);
+    assert.deepEqual(fake.ran.filter((entry) => entry.endsWith(" malformed")), ["user:ana malformed"], "the backend ran and its malformed result was withheld");
+  });
+
+  it("reads only what each caller may see", async () => {
+    const ben = client("session-ben");
+    const policies = await rejection(ben.policies());
+    assert.deepEqual([policies.status, policies.code, policies.reason], [403, "denied", "not_owner"]);
+    assert.deepEqual((await ben.agents()).agents.map((agent) => agent.agentId), ["agent-b"]);
+    assert.deepEqual((await ben.sessions()).sessions.map((session) => session.sessionId), ["session-old"]);
+    assert.deepEqual((await client("session-ana").sessions()).sessions.map((session) => session.sessionId), ["session-old", "session-ana-old"]);
+    assert.deepEqual(await ben.jobRecords("job-ben"), { records: [] });
+    assert.equal((await rejection(ben.jobRecords("job-ana"))).reason, "not_owner");
+    const thread = client("session-thread");
+    assert.deepEqual((await thread.operations()).operations.map((operation) => operation.name), ["example.probe/v1/inspect"]);
+    for (const read of [() => thread.agents(), () => thread.sessions(), () => thread.policies(), () => thread.assignment(), () => thread.availability(), () => thread.jobRecords("job-ana")]) {
+      const error = await rejection(read());
+      assert.deepEqual([error.code, error.reason], ["denied", "outside_session_scope"]);
+    }
+    const change = await rejection(thread.change({ change: { kind: "policy.put", policy: "team", plugins: [] } }));
+    assert.deepEqual([change.code, change.reason], ["denied", "outside_session_scope"], "an owner's thread session changes nothing");
+  });
+
+  it("limits a thread session's events to its own thread", async () => {
+    const thread = client("session-thread");
+    const own = thread.subscribe({ topic: "thread", environmentId: "env-a", threadId: "thread-1" }, { event: () => {} });
+    await own.ready;
+    for (const request of [{ topic: "thread", environmentId: "env-a", threadId: "thread-2" }, { topic: "thread", environmentId: "env-a" }, { topic: "availability" }] as const) {
+      const end = await thread.subscribe(request, { event: () => assert.fail("no event") }).ended;
+      assert.deepEqual(end.kind === "error" && [end.error.code, "reason" in end.error && end.error.reason], ["denied", "outside_session_scope"]);
+    }
   });
 
   it("reads where plugins are active for each caller, and what each may see", async () => {
@@ -120,9 +177,29 @@ describe("the client", () => {
     const all = (await client("session-ana").assignment()).targets.map(({ target }) => (target.kind === "controller" ? "controller" : target.agentId));
     assert.deepEqual(all, ["controller", "agent-a", "agent-b"]);
     assert.deepEqual((await ben.operations()).operations.map((operation) => operation.name), ["example.notes/v1/summarize", "example.probe/v1/inspect"]);
-    assert.equal((await ben.policies()).bindings.length, 3);
-    assert.equal((await ben.agents()).agents.length, 2);
+    assert.equal((await client("session-ana").policies()).bindings.length, 3);
+    assert.equal((await client("session-ana").agents()).agents.length, 2);
     assert.equal((await ben.sessions()).sessions[0]?.state, "deletion_unconfirmed");
+  });
+
+  it("sends each availability subscriber its own view when a change moves its plugins", async () => {
+    const received: Record<string, [number, string[]][]> = { ana: [], ben: [] };
+    const subscribe = (who: "ana" | "ben") =>
+      client(`session-${who}`).subscribe({ topic: "availability" }, {
+        event: (event, seq) => {
+          const notes = event.topic === "availability" ? event.plugins.find((plugin) => plugin.pluginId === "example.notes")?.targets ?? [] : [];
+          received[who]!.push([seq, notes.map((target) => (target.kind === "controller" ? "controller" : target.agentId))]);
+        },
+      });
+    const subscriptions = [subscribe("ana"), subscribe("ben")];
+    await Promise.all(subscriptions.map((subscription) => subscription.ready));
+    const ana = client("session-ana");
+    const change = { kind: "policy.put", policy: "server-tools", plugins: ["example.probe", "example.notes"] } as const;
+    const first = await ana.change({ change });
+    assert.ok(first.outcome === "confirmation_required");
+    await ana.change({ change, confirm: first.exposure });
+    await until(() => received.ana!.length === 1 && received.ben!.length === 1, `both views, got ${JSON.stringify(received)} with violations ${JSON.stringify(fake.violations)}`);
+    assert.deepEqual(received, { ana: [[1, ["controller", "agent-a", "agent-b"]]], ben: [[1, ["controller", "agent-b"]]] });
   });
 
   it("makes an owner change through confirmation, and a user cannot", async () => {
@@ -173,6 +250,27 @@ describe("the client", () => {
     fake.raw({ type: "event", subscriptionId: subscription.subscriptionId, seq: 1, event });
     fake.raw({ type: "event", subscriptionId: subscription.subscriptionId, seq: 3, event });
     assert.deepEqual(await subscription.ended, { kind: "gap", expected: 2, received: 3 });
+  });
+});
+
+describe("an abort while the call is being sent", () => {
+  let slow: FakeController;
+  before(async () => {
+    slow = await startFakeController({ admitDelayMs: 300 });
+  });
+  after(async () => {
+    await slow.close();
+  });
+
+  it("stops the call before it runs, even when the cancel arrives first", async () => {
+    const controller = new AbortController();
+    const made = createClient({ apiUrl: slow.apiUrl, eventsUrl: slow.eventsUrl, session: () => "session-ana" });
+    const pending = made.call("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "race" }, signal: controller.signal, callId: "racing" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    controller.abort();
+    const error = await rejection(pending);
+    assert.deepEqual([error.code, slow.cancelled, slow.ran], ["cancelled", ["user:ana racing"], []]);
+    assert.deepEqual(slow.violations, []);
   });
 });
 

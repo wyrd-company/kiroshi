@@ -6,7 +6,7 @@
 // dangling is refused with the names involved.
 import { assignedPlugins, bindingId, computeAssignment, failedRequirement, targetKey, targetsOf } from "./assignment.ts";
 import type { AgentModel, ControllerModel, InstalledPlugin } from "./model.ts";
-import type { ApiError, AssignmentChange, ChangeRequest, ChangeResult, ExposureItem, Identifier, Placement, Reach, RefusalReason, ResolvedTarget, Store } from "./schema.generated.ts";
+import type { ApiError, AssignmentChange, CallerKind, ChangeRequest, ChangeResult, ExposureItem, Identifier, Placement, Reach, RefusalReason, ResolvedTarget, Store } from "./schema.generated.ts";
 
 export type ChangeOutcome =
   | { readonly outcome: "result"; readonly result: ChangeResult; readonly state: ControllerModel }
@@ -161,10 +161,13 @@ function approve(state: ControllerModel, agentId: string): ControllerModel | Cha
 
 export interface ChangeActor {
   readonly userId: Identifier;
+  /** How the actor authenticated. A thread session changes nothing, whoever its user is. */
+  readonly kind?: CallerKind;
 }
 
 /** Applies a change for an actor, or answers why it does not apply yet. */
 export function applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest): ChangeOutcome {
+  if (actor.kind === "thread-session") return { outcome: "error", error: { code: "denied", message: "A thread session reaches only its approved tools and its own thread's events.", reason: "outside_session_scope" } };
   if (!state.owners.includes(actor.userId)) return { outcome: "error", error: { code: "denied", message: "Only a service owner can change placement.", reason: "not_owner" } };
   const edited = edit(state, request.change);
   if (edited === "unchanged") return { outcome: "result", result: { outcome: "unchanged", revision: state.revision }, state };

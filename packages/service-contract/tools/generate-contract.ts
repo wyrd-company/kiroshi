@@ -65,6 +65,7 @@ const LIMIT_CONSTANTS: readonly (readonly [name: string, file: "api" | "agent", 
   ["QUALIFIED_OPERATION_NAME_PATTERN", "api", "/$defs/QualifiedOperationName/pattern", "`<plugin ID>/v<major>/<operation name>`."],
   ["NAME_PATTERN", "api", "/$defs/Name/pattern", "A policy name, Agent tag or Agent ID."],
   ["BINDING_ID_PATTERN", "api", "/$defs/BindingId/pattern", "A binding ID."],
+  ["PLUGIN_ERROR_CODE_PATTERN", "api", "/$defs/PluginErrorCode/pattern", "A plugin's own error code, `<plugin ID>/<code>`."],
   ["PACKAGE_VERSION_PATTERN", "api", "/$defs/PackageVersion/pattern", "A semantic version."],
 ];
 

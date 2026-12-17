@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { AGENT_PROTOCOL_VERSION, checkTranscript, completeDeletion, emptyRouter } from "../src/index.ts";
 import type {
   AgentMessage,
+  AvailabilitySubscription,
+  EventMessage,
   CallerModel,
   ConnectionChange,
   ControllerModel,
@@ -52,6 +54,7 @@ import {
   subscriptions,
 } from "./lifecycle.ts";
 import { transcripts } from "./transcripts.ts";
+import { availabilityEventCase } from "./scope.ts";
 import { errorShape } from "./run-decisions.ts";
 import type { Register } from "./run-decisions.ts";
 import { pairings } from "./world.ts";
@@ -70,6 +73,8 @@ export interface LifecycleRules {
   recoverRecord(record: JobRecord, target: NamedTarget): JobRecord;
   deliverThreadEvent(subscriptions: readonly ThreadSubscription[], pairing: PairingModel, event: ThreadEvent): Delivery;
   endSubscriptions(subscriptions: readonly ThreadSubscription[], pairings: readonly PairingModel[], loss: SourceLoss): { readonly ended: readonly SubscriptionEnded[]; readonly subscriptions: readonly ThreadSubscription[] };
+  openAvailability(state: ControllerModel, subscriptionId: string, enabled: readonly string[], pairings: readonly PairingModel[]): AvailabilitySubscription;
+  deliverAvailability(state: ControllerModel, subscriptions: readonly AvailabilitySubscription[]): { readonly messages: readonly EventMessage[]; readonly subscriptions: readonly AvailabilitySubscription[] };
   connectAgent(router: Router, agentId: string, connectionId: string): ConnectionChange;
   disconnectAgent(router: Router, connectionId: string): ConnectionChange;
   dispatchTo(router: Router, agentId: string, invocationId: string): { readonly router: Router; readonly connectionId: string } | { readonly refused: "agent_disconnected" };
@@ -215,6 +220,21 @@ export function runLifecycle(implementation: LifecycleRules, register: Register)
       assert.equal(result.subscriptions.length + result.ended.length, subscriptions.length);
     });
   }
+
+  register("events: each availability subscriber receives its own view, in its own sequence, only when it changes", () => {
+    let open = availabilityEventCase.subscribers.map(({ subscriptionId, caller }) => implementation.openAvailability(availabilityEventCase.state, subscriptionId, caller.enabled, caller.pairings));
+    for (const step of availabilityEventCase.changes) {
+      const result = implementation.deliverAvailability(step.state, open);
+      open = [...result.subscriptions];
+      const seen = result.messages.map((message) => {
+        assert.equal(message.event.topic, "availability");
+        const plugins = message.event.topic === "availability" ? message.event.plugins : [];
+        const notes = plugins.find((plugin) => plugin.pluginId === "example.notes")?.targets.map((target) => (target.kind === "controller" ? "controller" : target.agentId));
+        return { subscriptionId: message.subscriptionId, seq: message.seq, notes };
+      });
+      assert.deepEqual(seen, step.expect, step.name);
+    }
+  });
 
   register("routing: a dispatch goes only on the Agent's live connection, and results only come back on it", () => {
     const { agentId, first, second, invocationId } = routing;

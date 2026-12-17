@@ -4,7 +4,7 @@
 // credential appears in it.
 import * as reference from "../src/index.ts";
 import { runDecisions } from "./run-decisions.ts";
-import type { DecisionRules, Register } from "./run-decisions.ts";
+import type { ConformanceOptions, DecisionRules, Register } from "./run-decisions.ts";
 import { runLifecycle } from "./run-lifecycle.ts";
 import type { LifecycleRules } from "./run-lifecycle.ts";
 
@@ -13,8 +13,9 @@ export * from "./calls.ts";
 export * from "./assignment.ts";
 export * from "./transcripts.ts";
 export * from "./lifecycle.ts";
+export * from "./scope.ts";
 export { errorShape, runDecisions } from "./run-decisions.ts";
-export type { DecisionRules, Register } from "./run-decisions.ts";
+export type { ConformanceOptions, DecisionRules, Register } from "./run-decisions.ts";
 export { runLifecycle } from "./run-lifecycle.ts";
 export type { LifecycleRules } from "./run-lifecycle.ts";
 
@@ -25,7 +26,7 @@ export type ContractImplementation = DecisionRules & LifecycleRules;
 export const referenceImplementation: ContractImplementation = reference;
 
 /** Runs every fixture against an implementation. */
-export function runConformance(implementation: ContractImplementation, register: Register): void {
-  runDecisions(implementation, register);
+export function runConformance(implementation: ContractImplementation, register: Register, options: ConformanceOptions): void {
+  runDecisions(implementation, register, options);
   runLifecycle(implementation, register);
 }

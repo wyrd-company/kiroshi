@@ -102,7 +102,7 @@ export interface CallResult {
   readonly result: JsonValue;
 }
 
-/** `POST /v1/calls/{callId}/cancel`. `cancelled` when the call was still running, `finished` when it had already ended and `unknown` when the caller has no such call. */
+/** `POST /v1/calls/{callId}/cancel`, for the caller's own call. `cancelled` when the call was still running, `finished` when it had already ended, and `unknown` when the caller has made no call with that ID yet; a call with that ID that arrives later is then refused as `cancelled` without running. */
 export interface CancelResult {
   readonly callId: Identifier;
   readonly outcome: "cancelled" | "finished" | "unknown";
@@ -112,8 +112,8 @@ export interface CancelResult {
 export const ERROR_CODES = ["invalid_input", "unauthenticated", "unsupported_version", "unknown_operation", "denied", "unavailable", "interrupted", "cancelled", "timeout", "backend_failed", "invalid_reply", "refused"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
-/** Why a request is invalid. `missing_target`, `thread_context_missing` and `target_conflict` come from resolving the target. */
-export const INVALID_INPUT_REASONS = ["malformed_request", "missing_target", "thread_context_missing", "target_conflict", "input_schema"] as const;
+/** Why a request is invalid. `missing_target`, `thread_context_missing` and `target_conflict` come from resolving the target; `duplicate_call` names a call ID the caller already used. */
+export const INVALID_INPUT_REASONS = ["malformed_request", "missing_target", "thread_context_missing", "target_conflict", "input_schema", "duplicate_call"] as const;
 export type InvalidInputReason = (typeof INVALID_INPUT_REASONS)[number];
 
 /** Why the caller is not authenticated: no credential, an invalid, expired or revoked one, or a request from an origin the Controller does not allow. */
@@ -124,8 +124,8 @@ export type AuthenticationReason = (typeof AUTHENTICATION_REASONS)[number];
 export const VERSION_REASONS = ["api", "operation", "agent_protocol"] as const;
 export type VersionReason = (typeof VERSION_REASONS)[number];
 
-/** Which check of the caller failed. */
-export const DENIAL_REASONS = ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner"] as const;
+/** Which check of the caller failed. `outside_session_scope`: a thread session used for anything but its approved tools and its own thread's events. */
+export const DENIAL_REASONS = ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"] as const;
 export type DenialReason = (typeof DENIAL_REASONS)[number];
 
 /** Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. */
@@ -1050,5 +1050,7 @@ export const QUALIFIED_OPERATION_NAME_PATTERN = new RegExp("^[a-z0-9]+(?:[.-][a-
 export const NAME_PATTERN = new RegExp("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "u");
 /** A binding ID. */
 export const BINDING_ID_PATTERN = new RegExp("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:controller|(?:agent|tag):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)$", "u");
+/** A plugin's own error code, `<plugin ID>/<code>`. */
+export const PLUGIN_ERROR_CODE_PATTERN = new RegExp("^[a-z0-9]+(?:[.-][a-z0-9]+)*/[a-z][a-z0-9_]*$", "u");
 /** A semantic version. */
 export const PACKAGE_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$", "u");

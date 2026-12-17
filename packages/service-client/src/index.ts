@@ -79,7 +79,11 @@ export interface CallOptions {
   /** The active thread, for a frontend caller. A thread session needs none. */
   readonly thread?: ThreadRef;
   readonly deadlineMs?: number;
-  /** Aborting asks the Controller to cancel the call; the call then ends with the Controller's answer. */
+  /**
+   * Aborting asks the Controller to cancel the call, and the call then ends with the Controller's
+   * answer. A signal already aborted sends nothing. An abort while the call is being sent still
+   * stops it: the Controller keeps a cancel that arrives first and refuses the call when it arrives.
+   */
   readonly signal?: AbortSignal;
   readonly callId?: Identifier;
 }
@@ -226,6 +230,7 @@ export function createClient(options: ClientOptions): KiroshiClient {
 
   const client: KiroshiClient = {
     async call<Result>(operation: QualifiedOperationName, call: CallOptions) {
+      if (call.signal?.aborted === true) throw new KiroshiError({ code: "cancelled", message: "The call was cancelled before it was sent." }, 0);
       const callId = call.callId ?? id();
       const body: CallRequest = {
         callId,
@@ -239,7 +244,6 @@ export function createClient(options: ClientOptions): KiroshiClient {
         void client.cancel(callId).catch(() => {});
       };
       call.signal?.addEventListener("abort", onAbort, { once: true });
-      if (call.signal?.aborted === true) onAbort();
       try {
         return await request<CallResult & { readonly result: Result }>("POST", "v1/calls", body);
       } finally {

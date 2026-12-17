@@ -83,10 +83,18 @@ export interface PairingModel {
   readonly holder: "controller" | Name;
 }
 
+/** A tool a thread session is approved for: one plugin's registered MCP tool, by the name its operation declares. */
+export interface ToolGrant {
+  readonly pluginId: PluginId;
+  readonly tool: OperationName;
+}
+
 /** An authenticated (or not) caller, with what the Controller knows of it when it decides a call. */
 export interface CallerModel {
   readonly kind: CallerKind;
   readonly userId: Identifier;
+  /** A thread session's own ID. Calls are keyed by it, so a thread session cannot reach its user's other calls. */
+  readonly sessionId?: Identifier;
   /** `ok`, or why the credential was not accepted. */
   readonly authentication: "ok" | AuthenticationReason;
   /** Plugins enabled in the caller's effective configuration. */
@@ -96,6 +104,6 @@ export interface CallerModel {
   readonly pairings: readonly PairingModel[];
   /** A thread session's approved thread. */
   readonly thread?: ThreadRef;
-  /** A thread session's approved tools, by operation name. */
-  readonly tools?: readonly OperationName[];
+  /** A thread session's approved tools. */
+  readonly tools?: readonly ToolGrant[];
 }
