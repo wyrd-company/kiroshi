@@ -8,7 +8,8 @@ import { crc32 } from "node:zlib";
 
 import { tiff, writeProject, writeReplayMath, zip } from "./fixtures.mjs";
 import { summarize } from "./summary.mjs";
-import { atUseCoverage } from "./walk.mjs";
+import { proxyFetches } from "./netlog.mjs";
+import { atUseCoverage, proxyRequestsIn } from "./walk.mjs";
 
 const passed = (part) => ({ part, case: part, result: "passed" });
 
@@ -56,23 +57,59 @@ test("at-use coverage counts a group only when its own step requested its files,
   assert.deepEqual(coverage["PDF preview"].steps[0].during.requested, ["/assets/pdf.worker.min-AAAAAAAA.mjs"]);
   assert.equal(coverage["diff rendering"].status, "failed");
   assert.match(coverage["diff rendering"].problems.join("\n"), /first requested by "markdown"/u);
-  assert.match(coverage["diff rendering"].notes.join("\n"), /diff: no request for the group's files was visible during the outage/u);
+  assert.match(coverage["diff rendering"].unproven.join("\n"), /diff: no request for the group's files was seen during the outage/u);
   assert.equal(coverage["device previews"].status, "blocked");
   assert.equal(coverage["voice input"].status, "failed", "a group no step covers fails");
 });
 
-test("at-use coverage takes a fetch only the service saw when the same step made it after the return", () => {
-  const inventory = { "voice input": ["assets/pcmWorklet-CCCCCCCC.js"], "image attachments": ["assets/heic-to-DDDDDDDD.js"] };
-  const steps = [{ id: "voice", covers: [{ group: "voice input", files: "pcmWorklet" }] }, { id: "heic", covers: [{ group: "image attachments", files: "heic-to" }] }];
-  const outage = [{ id: "voice", ok: false, observed: "not listening", requests: [] }, { id: "heic", ok: false, observed: "could not be read", requests: [] }];
-  const afterReturn = [
-    { id: "voice", ok: true, observed: "transcribed", requests: [], serviceRequests: [{ path: "/assets/pcmWorklet-CCCCCCCC.js", status: 200, failure: null, answered: true }] },
-    { id: "heic", ok: true, observed: "shown", requests: [] },
-  ];
-  const coverage = Object.fromEntries(atUseCoverage({ inventory, steps, outage, afterReturn, afterReturnLoad: [{ path: "/assets/heic-to-DDDDDDDD.js", status: 200, failure: null, answered: true }] }).map((group) => [group.group, group]));
-  assert.equal(coverage["voice input"].status, "exercised");
-  assert.match(coverage["voice input"].notes[0], /no request for the group's files was visible during the outage, where the step failed/u);
-  assert.equal(coverage["image attachments"].status, "failed", "a file the document loaded on its own does not show the step needs it");
+test("at-use outage proof comes only from a request during the outage, by the window or in Desktop's network log", () => {
+  const inventory = { "voice input": ["assets/pcmWorklet-CCCCCCCC.js"] };
+  const steps = [{ id: "voice", covers: [{ group: "voice input", files: "pcmWorklet" }] }];
+  const afterReturn = [{ id: "voice", ok: true, observed: "transcribed", requests: [], serviceRequests: [{ path: "/assets/pcmWorklet-CCCCCCCC.js", status: 200, failure: null, answered: true }] }];
+  const voiceOf = (outage) => atUseCoverage({ inventory, steps, outage, afterReturn })[0];
+  // A fetch after the return, even by the same step, does not show the outage's first use.
+  const unseen = voiceOf([{ id: "voice", ok: false, observed: "not listening", requests: [] }]);
+  assert.equal(unseen.status, "unproven");
+  assert.match(unseen.unproven[0], /a request after the service returned does not show the outage's/u);
+  // Desktop's network log shows the refused fetch in the step's time.
+  const logged = voiceOf([{ id: "voice", ok: false, observed: "not listening", requests: [], proxyRequests: proxyRequestsIn([{ path: "/assets/pcmWorklet-CCCCCCCC.js", startMs: 1500, endMs: 1501, netError: "ERR_CONNECTION_REFUSED", status: null }], 1000, 2000) }]);
+  assert.equal(logged.status, "exercised");
+  assert.deepEqual(logged.steps[0].during.seenBy, ["Desktop's network log"]);
+  // A fetch outside the step's time is not the step's.
+  assert.equal(voiceOf([{ id: "voice", ok: false, requests: [], proxyRequests: proxyRequestsIn([{ path: "/assets/pcmWorklet-CCCCCCCC.js", startMs: 2500, endMs: 2501, netError: "ERR_CONNECTION_REFUSED", status: null }], 1000, 2000) }]).status, "unproven");
+  // A step with no outage record at all fails.
+  assert.equal(voiceOf([]).status, "failed");
+});
+
+test("run 7's voice input and PNG paste, replayed: no outage request was seen, so neither group is proven, as the reviewer's control shows", () => {
+  const saved = JSON.parse(readFileSync(new URL("./test-data/run7-at-use-voice-png.json", import.meta.url), "utf8"));
+  const coverageOf = (outage) => Object.fromEntries(atUseCoverage({ inventory: saved.inventory, steps: saved.steps, outage, afterReturn: saved.afterReturn, afterReturnLoad: saved.afterReturnLoad }).map((group) => [group.group, group]));
+  const real = coverageOf(saved.outage);
+  assert.equal(real["voice input"].status, "unproven");
+  assert.equal(real["app styles, image attachments and diff rendering"].status, "unproven", "the PNG paste's compression worker had no outage request");
+  assert.equal(real["image attachments"].status, "exercised", "the HEIC paste's outage request was seen");
+  // The reviewer's control: the voice step's outage observation removed entirely.
+  const removed = coverageOf(saved.outage.filter((record) => !/voice input/u.test(record.id)));
+  assert.equal(removed["voice input"].status, "failed");
+  assert.match(removed["voice input"].problems.join("\n"), /did not run during the outage/u);
+});
+
+test("Desktop's network log yields each fetch from the service with its time and outcome", () => {
+  const log = { constants: { logEventTypes: { REQUEST_ALIVE: 1, URL_REQUEST_START_JOB: 2, HTTP_TRANSACTION_READ_RESPONSE_HEADERS: 3 }, logEventPhase: { PHASE_BEGIN: 1, PHASE_END: 2, PHASE_NONE: 0 }, netError: { ERR_CONNECTION_REFUSED: -102 }, timeTickOffset: "1700000000000" }, events: [
+    { type: 1, phase: 1, time: "10", source: { id: 7 } },
+    { type: 2, phase: 1, time: "11", source: { id: 7 }, params: { url: "http://127.0.0.1:3780/assets/pcmWorklet-ClyX_HQW.js", method: "GET" } },
+    { type: 1, phase: 2, time: "13", source: { id: 7 }, params: { net_error: -102 } },
+    { type: 2, phase: 1, time: "20", source: { id: 8 }, params: { url: "http://127.0.0.1:3780/assets/index.js", method: "GET" } },
+    { type: 3, phase: 0, time: "21", source: { id: 8 }, params: { headers: ["HTTP/1.1 200 OK", "content-type: text/javascript"] } },
+    { type: 1, phase: 2, time: "22", source: { id: 8 } },
+    { type: 2, phase: 1, time: "30", source: { id: 9 }, params: { url: "https://elsewhere.example/x.js", method: "GET" } },
+  ] };
+  // A log still being written has no closing brackets.
+  const text = JSON.stringify(log).replace(/\]\}$/u, "");
+  assert.deepEqual(proxyFetches(text, "http://127.0.0.1:3780"), [
+    { path: "/assets/pcmWorklet-ClyX_HQW.js", startMs: 1700000000011, endMs: 1700000000013, netError: "ERR_CONNECTION_REFUSED", status: null },
+    { path: "/assets/index.js", startMs: 1700000000020, endMs: 1700000000022, netError: null, status: 200 },
+  ]);
 });
 
 test("the report presents failures, exceptions, handovers and measurements", () => {
@@ -169,7 +206,7 @@ test("the math transcript changes only the stock showcase's metadata and final r
 // test-data/ holds those runs' published results.json trimmed by test-data/trim.mjs to the fields
 // decisions.mjs reads, with the values as recorded.
 
-const { assess, DECISIONS } = await import("./decisions.mjs");
+const { assess, chronologyOf, DECISIONS } = await import("./decisions.mjs");
 const savedRun = () => {
   const run = JSON.parse(readFileSync(new URL("./test-data/run7-a3f1b3d.json", import.meta.url), "utf8"));
   // As reassess.mjs does: observed failures, errors and skips stand, everything else is settled again.
@@ -183,16 +220,18 @@ const keysOf = (items) => items.map((item) => item.key);
 const report = (run) => summarize({ ...run, provenance: null, measurements: null });
 const runResult = (run) => report(run).result;
 
-test("run 7 under the recorded decisions: three checks deferred, handover reloads accepted, other judgments pending", () => {
+test("run 7 under the recorded decisions: three checks deferred, ordered handover reloads accepted, missing proof blocked", () => {
   const run = assess(savedRun(), { wayland: savedTrial() });
-  assert.equal(runResult(run), "pending-decision");
+  assert.equal(runResult(run), "blocked");
   const signIn = partOf(run, "sign-in");
   assert.equal(signIn.result, "deferred");
   assert.deepEqual(signIn.deferred.map((item) => [item.key, item.decision]), [["sign-in-completion", "operator-2026-12-17-final-acceptance"]]);
   const atUse = partOf(run, "at-use");
-  assert.equal(atUse.result, "pending-decision");
+  assert.equal(atUse.result, "blocked");
   assert.deepEqual(keysOf(atUse.deferred).sort(), ["ios-device-frames", "mcp-signed-in-images"]);
-  assert.deepEqual(atUse.blocked, [], "the capture-sounds trial covers the capture sounds");
+  // Run 7 saw no outage request for voice input's worklet or the PNG paste's worker; the capture
+  // sounds are covered by the trial.
+  assert.deepEqual(keysOf(atUse.blocked).sort(), ["at-use-outage-proof:app styles, image attachments and diff rendering", "at-use-outage-proof:voice input"]);
   assert.ok(keysOf(atUse.pending).includes("first-use-exception:capture sounds"));
   assert.ok(keysOf(atUse.pending).includes("linux-speech-switch"));
   assert.equal(atUse.pending.filter((item) => item.key.startsWith("first-use-exception:")).length, 16, "14 features and the two capture sounds");
@@ -201,7 +240,14 @@ test("run 7 under the recorded decisions: three checks deferred, handover reload
   assert.ok(promotion.accepted.some((item) => item.key === "handover-reload-before-acceptance" && item.decision === "operator-2026-12-17-handover"));
   assert.ok(promotion.accepted.some((item) => item.key === "handover-reload-no-listener" && item.decision === "operator-2026-12-15-fresh-document"));
   assert.equal(promotion.accepted.filter((item) => item.key === "handover-single-reload").length, 8);
-  for (const name of ["same-version-restart", "failed-promotion", "repeated-loads", "fresh-loads"]) assert.equal(partOf(run, name).result, "passed", name);
+  for (const name of ["same-version-restart", "fresh-loads"]) assert.equal(partOf(run, name).result, "passed", name);
+  // Run 7 saved no release, watch or document times for these handovers, so their order cannot be
+  // shown and no decision applies.
+  for (const name of ["failed-promotion", "repeated-loads"]) {
+    assert.equal(partOf(run, name).result, "blocked", name);
+    assert.ok(partOf(run, name).blocked.every((item) => item.key === "handover-chronology"));
+    assert.deepEqual(partOf(run, name).accepted, []);
+  }
   assert.ok(partOf(run, "fresh-loads").accepted.some((item) => item.key === "crash-landing" && item.decision === "epic-2026-12-17-crash-landing"));
   // Outside the 2026-12-17 handover decision: watch reconnects, a changed key and the memory cost.
   assert.deepEqual(keysOf(partOf(run, "watch-reconnect").pending), ["watch-reconnect-reload", "watch-reconnect-reload"]);
@@ -216,11 +262,11 @@ test("run 7 under the recorded decisions: three checks deferred, handover reload
 test("without the capture-sounds trial the capture sounds block, and at final acceptance nothing is deferred", () => {
   const plain = assess(savedRun());
   assert.equal(runResult(plain), "blocked");
-  assert.deepEqual(keysOf(partOf(plain, "at-use").blocked), ["capture-sounds-x11"]);
+  assert.ok(keysOf(partOf(plain, "at-use").blocked).includes("capture-sounds-x11"));
   const final = assess(savedRun(), { wayland: savedTrial(), finalAcceptance: true });
   assert.equal(runResult(final), "blocked");
   assert.equal(partOf(final, "sign-in").result, "blocked");
-  assert.deepEqual(keysOf(partOf(final, "at-use").blocked).sort(), ["ios-device-frames", "mcp-signed-in-images"]);
+  assert.deepEqual(keysOf(partOf(final, "at-use").blocked).filter((key) => !key.startsWith("at-use-outage-proof:")).sort(), ["ios-device-frames", "mcp-signed-in-images"]);
   assert.ok(final.parts.every((part) => (part.deferred ?? []).length === 0));
 });
 
@@ -251,7 +297,7 @@ test("negative controls: broken conditions fail, and a new gap or another build 
   voice.steps[0].blocked = "no microphone";
   run = assess(run, { wayland: savedTrial() });
   assert.equal(partOf(run, "at-use").result, "failed");
-  assert.deepEqual(keysOf(partOf(run, "at-use").blocked), ["at-use-missing:voice input"]);
+  assert.ok(keysOf(partOf(run, "at-use").blocked).includes("at-use-missing:voice input"));
   // A deferred group whose coverage failed is a failure, not a deferral.
   run = savedRun();
   const mcp = partOf(run, "at-use").coverage.find((group) => group.group === "Use in another app (MCP) dialog");
@@ -263,10 +309,10 @@ test("negative controls: broken conditions fail, and a new gap or another build 
   // A capture-sounds trial of another build, or one whose recovery failed, does not cover them.
   const other = savedTrial();
   other.provenance.build.listingSha256 = "0".repeat(64);
-  assert.deepEqual(keysOf(partOf(assess(savedRun(), { wayland: other }), "at-use").blocked), ["capture-sounds-x11"]);
+  assert.ok(keysOf(partOf(assess(savedRun(), { wayland: other }), "at-use").blocked).includes("capture-sounds-x11"));
   const unrecovered = savedTrial();
   unrecovered.parts.find((part) => part.part === "signed-recovery").result = "failed";
-  assert.deepEqual(keysOf(partOf(assess(savedRun(), { wayland: unrecovered }), "at-use").blocked), ["capture-sounds-x11"]);
+  assert.ok(keysOf(partOf(assess(savedRun(), { wayland: unrecovered }), "at-use").blocked).includes("capture-sounds-x11"));
 });
 
 test("a run whose only shortfall is deferred evidence is deferred, not passed", () => {
@@ -275,4 +321,48 @@ test("a run whose only shortfall is deferred evidence is deferred, not passed", 
   assert.equal(partOf(run, "sign-in").result, "deferred");
   assert.equal(summarize(run).result, "deferred");
   assert.equal(DECISIONS.find((decision) => decision.effect === "defer").keys.length, 3, "exactly the three checks the operator moved");
+});
+
+test("a handover is settled only in order: release, then watch acceptance, then the replacement's document", () => {
+  const restartOf = (run) => partOf(run, "same-version-restart");
+  // Run 7's restart, as saved: watch 153 ms after the release, document 7.6 ms after that.
+  assert.equal(chronologyOf(restartOf(savedRun()).handover), true);
+  // The reviewer's early-watch control at 18cdce0, with only the staging watch hold skipped: the
+  // watch was accepted 2,258 ms before the release and the replacement's document began 2,252 ms
+  // before it, while every gate the check had then still held.
+  const early = savedRun();
+  const record = restartOf(early).handover;
+  record.timeline["watch released"] = "2026-12-17T15:31:24.809Z";
+  record.watchAcceptedAfterReleaseMs = -2258;
+  record.load.state.timeOrigin = 1797521482557.4;
+  record.summary.watchAcceptedAfterReleaseMs = -2258;
+  assert.equal(chronologyOf(record), false);
+  const settled = restartOf(assess(early));
+  assert.equal(settled.result, "failed");
+  assert.deepEqual(keysOf(settled.violations), ["handover-chronology"]);
+  assert.deepEqual(settled.accepted, [], "no decision applies to a handover out of order");
+  // A document that starts before the watch was accepted, even after the release, is out of order.
+  const late = savedRun();
+  restartOf(late).handover.load.state.timeOrigin = Date.parse(restartOf(late).handover.timeline["watch released"]) + 100;
+  assert.equal(restartOf(assess(late)).result, "failed");
+  // A record made since the order was gated says so itself.
+  assert.equal(chronologyOf({ gates: { order: true }, chronology: { inOrder: false } }), false);
+  assert.equal(chronologyOf({ summary: { chronology: { inOrder: true } } }), true);
+  // Without the times, the order cannot be shown: missing evidence, and no decision applies.
+  const bare = savedRun();
+  delete restartOf(bare).handover.load;
+  const unknown = restartOf(assess(bare));
+  assert.equal(unknown.result, "blocked");
+  assert.deepEqual(keysOf(unknown.blocked), ["handover-chronology"]);
+  assert.deepEqual(unknown.accepted, []);
+});
+
+test("renderer memory reads in MiB from either field name, in the table and the retention delta", () => {
+  const measurements = (field) => ({ coldStarts: 5, medians: { "kiroshi-signed": { domReadyMs: 2101, visibleMs: 2218, heapMb: 117.6, nodes: 2942, requests: 796, [field]: 352.77 }, "kiroshi-signed-without-retention": { domReadyMs: 2145, visibleMs: 2253, heapMb: 91.3, nodes: 2269, requests: 143, [field]: 275.84 } }, retentionCost: { heapMb: 26.3, [field]: 76.93, requests: 653 } });
+  for (const field of ["rendererPssMb", "rendererPssMiB"]) {
+    const { markdown } = summarize({ parts: [passed("measurements")], measurements: measurements(field) });
+    assert.match(markdown, /\| kiroshi-signed \| 2101 ms \| 2218 ms \| — \| 117\.6 MB \| 2942 \| 796 \| 353 MiB \|/u, field);
+    assert.match(markdown, /26\.3 MB JS heap, 77 MiB renderer PSS, 653 signed requests/u, field);
+    assert.doesNotMatch(markdown, /undefined/u, field);
+  }
 });

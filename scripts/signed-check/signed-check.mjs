@@ -31,7 +31,8 @@ import { PNG, writeCertificates, writeProject, writeReplayMath } from "./fixture
 import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
 import { assess } from "./decisions.mjs";
-import { atUseCoverage, atUseSteps, chooseOption, deepText, go, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
+import { readProxyFetches } from "./netlog.mjs";
+import { atUseCoverage, atUseSteps, chooseOption, deepText, go, proxyRequestsIn, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "./work.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -200,6 +201,8 @@ let stockProcess;
 // hold for a Desktop started with it, not for a default install.
 const SPEECH_SWITCHES = ["--enable-speech-dispatcher"];
 const LOOP_ORIGIN = "http://127.0.0.1:3780";
+// Where the first-use part's Desktop session writes Chromium's network log, in the container.
+const NET_LOG = "/tmp/netlog-at-use.json";
 const LAN_ORIGIN = "https://kiroshi.lan:8443";
 const STOCK_ORIGIN = "http://127.0.0.1:3785";
 // The Kiroshi build with an empty retained list, the measurements' baseline for what retention costs.
@@ -987,17 +990,19 @@ async function main() {
     // Before the document the steps run in: the settings the features need, the speech model and
     // a finished reply with a formula. None of these uses a feature's at-use files.
     entry.preparation = await prepareFirstUse();
-    // A fresh document in which no feature has been used yet.
-    const previous = await documentNow();
-    let since = Date.now();
-    desktop.keys("ctrl+shift+r");
-    await recordLoad(entry.part, "fresh document for first use", since, "kiroshi", undefined, previous);
+    // A fresh Desktop session, and so a document in which no feature has been used yet, with
+    // Chromium's network log: Desktop fetches each asset from the service itself, so the log shows
+    // every first use's fetch during the outage, also those the window's DevTools never see.
+    await desktop.quit();
+    let since = await desktop.launch([...SPEECH_SWITCHES, `--log-net-log=${NET_LOG}`]);
+    await recordLoad(entry.part, "Desktop start with the network log, for first use", since, "kiroshi");
     await desktop.waitRetention();
     const work = { route: (await desktop.state()).hash };
     const reply = entry.preparation.reply;
     const marker = await desktop.mark();
     const before = await desktop.state();
     await loop.stop(loopProcess);
+    const outageStarted = Date.now();
     const context = { desktop, environment, page: page(), work, reply };
     const steps = atUseSteps({ marker, fixtures });
     entry.firstUse = await walk(context, steps, { tag: "at-use" });
@@ -1020,7 +1025,16 @@ async function main() {
     const served = loop.control(loopProcess, "GET", "/requests").filter((request) => request.signed).map((request) => ({ ms: Date.parse(request.at), path: request.url.replace(/[?#].*$/u, ""), status: request.status, failure: null, answered: request.status < 400 }));
     const servedBetween = (from, to) => served.filter((request) => request.ms >= from && request.ms <= to).map(({ ms: _ms, ...request }) => request);
     for (const record of entry.afterReturn) record.serviceRequests = servedBetween(record.startedMs, record.endedMs);
-    entry.afterReturnLoad = [...requestsSince(desktop, since, walkStarted), ...servedBetween(since, walkStarted)];
+    // Ending the session completes the network log; Desktop then starts again without it.
+    await desktop.quit();
+    const netLog = join(work, "netlog-at-use.json");
+    run("docker", ["cp", `${environment.names.desktop}:${NET_LOG}`, netLog]);
+    const fetches = readProxyFetches(netLog, LOOP_ORIGIN);
+    for (const record of [...entry.firstUse, ...entry.afterReturn]) record.proxyRequests = proxyRequestsIn(fetches, record.startedMs, record.endedMs);
+    entry.networkLog = { switch: `--log-net-log=${NET_LOG}`, fetches: fetches.length, refusedDuringOutage: fetches.filter((fetch) => fetch.netError && fetch.startMs >= outageStarted && fetch.startMs < since).length, note: "the raw log stays in work/ and is not published; the steps' records hold the fetches in their time" };
+    const restarted = await desktop.launch();
+    await recordLoad(entry.part, "Desktop start after first use, without the network log", restarted, "kiroshi");
+    entry.afterReturnLoad = [...requestsSince(desktop, since, walkStarted), ...servedBetween(since, walkStarted), ...proxyRequestsIn(fetches, since, walkStarted)];
     entry.coverage = atUseCoverage({ inventory: atUseInventory(), steps, outage: entry.firstUse, afterReturn: entry.afterReturn, afterReturnLoad: entry.afterReturnLoad });
     // A blocked group, and each exception below that worked after the return, is settled at the
     // end by decisions.mjs.
@@ -1045,7 +1059,7 @@ async function main() {
         await desktop.waitRetention();
         const outcome = await handover(entry, { work, replacement, quick: true });
         const menu = await desktop.peekViewMenu(`repeat-${cycle}-${kind}-view-menu`).catch(() => null);
-        entry.cycles.push({ cycle, kind, usableMs: outcome.load.domReadyMs, visibleMs: outcome.load.visibleMs, work: outcome.workCheck, nativeRecoveryMenu: menu, codeCache: codeCache() });
+        entry.cycles.push({ cycle, kind, usableMs: outcome.load.domReadyMs, visibleMs: outcome.load.visibleMs, work: outcome.workCheck, summary: outcome.summary, nativeRecoveryMenu: menu, codeCache: codeCache() });
         check(entry, outcome.load.usable, `Cycle ${cycle} ${kind}: no usable window`);
       }
     }
@@ -1185,6 +1199,20 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   record.visibleAfterReleaseMs = load.visibleMs ?? null;
   const reloads = new Set(desktop.since(stopped, "load").map((event) => event.at)).size;
   record.documentsLoaded = reloads;
+  // The prescribed order: the replacement is released, then accepts Desktop's watch, then Desktop
+  // loads the replacement's document. Before the release only a Reload probe's unavailable page
+  // may load. The document's start and the service's log share the host's clock; 1 ms covers the
+  // log's whole milliseconds.
+  const watchAcceptedAt = watchAccepted ? Date.parse(watchAccepted.at) : null;
+  const replacementDocumentAt = load.state?.timeOrigin ?? null;
+  const documentsBeforeRelease = new Set(desktop.since(stopped, "load").filter((event) => event.ms < released).map((event) => event.at)).size;
+  record.chronology = {
+    releasedAt: new Date(released).toISOString(),
+    watchAcceptedAt: watchAccepted?.at ?? null,
+    replacementDocumentAt: replacementDocumentAt === null ? null : new Date(replacementDocumentAt).toISOString(),
+    documentsBeforeRelease,
+    inOrder: watchAcceptedAt !== null && watchAcceptedAt >= released && replacementDocumentAt !== null && replacementDocumentAt >= watchAcceptedAt - 1 && documentsBeforeRelease === (probe === "reload" ? 1 : 0),
+  };
   loopProcess = next;
   const workCheck = await checkWork(desktop, work, { navigate: true });
   record.workCheck = workCheck.items;
@@ -1196,6 +1224,7 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   const expectedDocuments = probe === "reload" ? 2 : 1;
   const gates = {
     watchAccepted: check(entry, record.watchAcceptedAfterReleaseMs !== null, `${label}: the replacement never accepted Desktop's watch after its release`),
+    order: check(entry, record.chronology.inOrder, `${label}: release, watch acceptance and the replacement's document were out of order: ${JSON.stringify(record.chronology)}`),
     windowShowsBuild: check(entry, load.usable, `${label}: the window did not show the build`),
     documents: check(entry, reloads === expectedDocuments, `${label}: ${reloads} document loads instead of ${expectedDocuments}`),
     work: check(entry, workCheck.passed, `${label}: work lost ${JSON.stringify(workCheck.items)}`),
@@ -1209,7 +1238,7 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   }
   record.gates = gates;
   record.passed = Object.values(gates).every(Boolean);
-  record.summary = { noListenerMs: record.noListenerMs, secondIntervalMs: record.secondIntervalMs, watchAcceptedAfterReleaseMs: record.watchAcceptedAfterReleaseMs, windowShowsBuildAfterReleaseMs: record.windowShowsBuildAfterReleaseMs, documentsLoaded: reloads, expectedDocuments, probe: record.probe ? { unavailable: record.probe.unavailable ?? record.probe.intermediate?.unavailable ?? null, sameDocument: record.probe.sameDocument ?? null, view: record.probe.view?.observed ?? null } : null, gates, work: workCheck.passed };
+  record.summary = { noListenerMs: record.noListenerMs, secondIntervalMs: record.secondIntervalMs, watchAcceptedAfterReleaseMs: record.watchAcceptedAfterReleaseMs, windowShowsBuildAfterReleaseMs: record.windowShowsBuildAfterReleaseMs, documentsLoaded: reloads, expectedDocuments, probe: record.probe ? { unavailable: record.probe.unavailable ?? record.probe.intermediate?.unavailable ?? null, sameDocument: record.probe.sameDocument ?? null, view: record.probe.view?.observed ?? null } : null, gates, chronology: record.chronology, work: workCheck.passed };
   void quick;
   return record;
 }

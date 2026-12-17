@@ -818,12 +818,15 @@ export function atUseSteps({ marker, fixtures }) {
  * outage and after the service returned, and its status: exercised, blocked or failed.
  */
 export function atUseCoverage({ inventory, steps, outage, afterReturn, afterReturnLoad = [] }) {
+  // Every request a step made: those the window's DevTools saw, those Desktop's network log saw it
+  // fetch from the service, and, after the return, those the service logged.
+  const requestsOf = (record, { service = false } = {}) => [...(record?.requests ?? []), ...(record?.proxyRequests ?? []), ...(service ? (record?.serviceRequests ?? []) : [])];
   const firstRequest = new Map();
-  for (const record of outage) for (const request of record.requests) if (!firstRequest.has(request.path)) firstRequest.set(request.path, record.id);
+  for (const record of outage) for (const request of requestsOf(record)) if (!firstRequest.has(request.path)) firstRequest.set(request.path, record.id);
   return Object.entries(inventory).map(([group, files]) => {
     const paths = new Set(files.map((file) => `/${file}`));
     const covering = steps.flatMap((step) => (step.covers ?? []).filter((item) => item.group === group).map((item) => ({ step, pattern: new RegExp(item.files, "u") })));
-    const record = { group, files: files.length, steps: [], status: "exercised", problems: [], notes: [] };
+    const record = { group, files: files.length, steps: [], status: "exercised", problems: [], unproven: [] };
     if (covering.length === 0) {
       record.status = "failed";
       record.problems.push("no step covers this group");
@@ -832,27 +835,21 @@ export function atUseCoverage({ inventory, steps, outage, afterReturn, afterRetu
       const during = outage.find((item) => item.id === step.id);
       const after = afterReturn.find((item) => item.id === step.id);
       const pick = (requests) => requests.filter((request) => paths.has(request.path) && pattern.test(request.path));
-      const outageRequests = pick(during?.requests ?? []);
+      // Outage proof comes only from requests made during the outage by this step.
+      const outageRequests = pick(requestsOf(during));
       // After the service returned, a file counts once the new document loaded it, while loading
-      // or in any step up to this one: an earlier step may have needed it first. The service's own
-      // log counts too, since the window's DevTools do not see every fetch, such as an audio
-      // worklet's.
+      // or in any step up to this one: an earlier step may have needed it first.
       const upTo = afterReturn.findIndex((item) => item.id === step.id);
       const answered = (request) => request.answered;
-      const returnRequests = pick([...afterReturnLoad, ...afterReturn.slice(0, upTo + 1).flatMap((item) => [...item.requests, ...(item.serviceRequests ?? [])])]).filter(answered);
-      const ownReturn = pick([...(after?.requests ?? []), ...(after?.serviceRequests ?? [])]).filter(answered);
-      const entry = { step: step.id, during: { worked: during?.ok ?? null, observed: during?.observed ?? null, requested: [...new Set(outageRequests.map((request) => request.path))], answered: outageRequests.some(answered) }, afterReturn: { worked: after?.ok ?? null, observed: after?.observed ?? null, requested: [...new Set(returnRequests.map((request) => request.path))] }, blocked: during?.blocked ?? null };
+      const returnRequests = pick([...afterReturnLoad, ...afterReturn.slice(0, upTo + 1).flatMap((item) => requestsOf(item, { service: true }))]).filter(answered);
+      const entry = { step: step.id, during: { worked: during?.ok ?? null, observed: during?.observed ?? null, requested: [...new Set(outageRequests.map((request) => request.path))], answered: outageRequests.some(answered), seenBy: [...new Set(outageRequests.map((request) => request.seenBy ?? "window"))] }, afterReturn: { worked: after?.ok ?? null, observed: after?.observed ?? null, requested: [...new Set(returnRequests.map((request) => request.path))] }, blocked: during?.blocked ?? null };
       record.steps.push(entry);
       if (entry.blocked) {
         if (record.status === "exercised") record.status = "blocked";
         continue;
       }
-      if (entry.during.requested.length === 0) {
-        // No request the window could see. The step still counts when, after the service returned,
-        // the same step fetched the group's files itself: its first use needs them.
-        if (ownReturn.length > 0) record.notes.push(`${step.id}: no request for the group's files was visible during the outage, where the step ${during?.ok ? "worked" : "failed"}; after the service returned the step itself fetched ${[...new Set(ownReturn.map((request) => request.path.split("/").pop()))].join(", ")}`);
-        else record.problems.push(`${step.id} requested none of the group's files during the outage`);
-      }
+      if (!during) record.problems.push(`${step.id} did not run during the outage`);
+      else if (entry.during.requested.length === 0) record.unproven.push(`${step.id}: no request for the group's files was seen during the outage, by the window or in Desktop's network log; a request after the service returned does not show the outage's`);
       if (!entry.afterReturn.worked) record.problems.push(`${step.id} did not work after the service returned: ${entry.afterReturn.observed}`);
       if (entry.afterReturn.requested.length === 0) record.problems.push(`${step.id} loaded none of the group's files after the service returned`);
     }
@@ -861,8 +858,14 @@ export function atUseCoverage({ inventory, steps, outage, afterReturn, afterRetu
       if (first && !covering.some(({ step }) => step.id === first)) record.problems.push(`${path} was first requested by "${first}", which does not cover this group`);
     }
     if (record.problems.length) record.status = "failed";
+    else if (record.unproven.length && record.status === "exercised") record.status = "unproven";
     return record;
   });
+}
+
+/** Desktop's fetches from the service in a step's time, from its network log, as requests. */
+export function proxyRequestsIn(fetches, from, to) {
+  return fetches.filter((fetch) => fetch.startMs >= from && fetch.startMs <= to).map((fetch) => ({ path: fetch.path, status: fetch.status, failure: fetch.netError, answered: !fetch.netError && fetch.status !== null && fetch.status < 400, seenBy: "Desktop's network log" }));
 }
 
 /**

@@ -8,6 +8,8 @@
 
 const cell = (value) => String(value ?? "—").replaceAll("|", "\\|").replaceAll("\n", " ");
 const ms = (value) => (typeof value === "number" ? `${Math.round(value)} ms` : "—");
+// Renderer PSS is in MiB. Runs before 6a141d2 named the field rendererPssMb.
+const pss = (values) => values?.rendererPssMiB ?? values?.rendererPssMb ?? null;
 const ORDER = ["failed", "blocked", "pending-decision", "deferred", "passed"];
 
 export function summarize(results) {
@@ -57,17 +59,18 @@ export function summarize(results) {
   }
   const handovers = parts.flatMap((part) => (part.handover ? [{ part: part.part, ...part.handover }] : []).concat((part.trials ?? []).flatMap((trial) => (trial.promotion ? [{ part: `${part.part} ${trial.probe} ${trial.interval}`, ...trial.promotion }, { part: `rollback after ${trial.probe} ${trial.interval}`, ...trial.rollback }] : []))));
   if (handovers.length) {
-    lines.push("## Signed handovers", "", "| Handover | No listener | Second interval | Watch accepted after release | DOM check passed after release | Documents | Probe | Work kept |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.probe === "reload" ? (handover.probe.intermediate?.unavailable ? "unavailable page, then the replacement" : `intermediate ${JSON.stringify(handover.probe.intermediate)}`) : handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? `same document; ${handover.probe.view?.ok ? "view checked" : `view failed: ${handover.probe.view?.observed}`}` : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
+    lines.push("## Signed handovers", "", "| Handover | No listener | Second interval | Watch accepted after release | DOM check passed after release | Documents | In order | Probe | Work kept |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${handover.chronology ? (handover.chronology.inOrder ? "yes" : "no") : "not recorded"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.probe === "reload" ? (handover.probe.intermediate?.unavailable ? "unavailable page, then the replacement" : `intermediate ${JSON.stringify(handover.probe.intermediate)}`) : handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? `same document; ${handover.probe.view?.ok ? "view checked" : `view failed: ${handover.probe.view?.observed}`}` : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
     lines.push("");
   }
   const atUse = parts.find((part) => part.part === "at-use");
   if (atUse?.coverage) {
     lines.push("## Features that fetch assets at use", "", "Each group of the build's inventory, the step that is its first use, the group's files that step requested while the service was stopped, and what happened then and after the service returned.", "", "| Group | Status | Step | During the outage | Files requested | After the service returned |", "| --- | --- | --- | --- | --- | --- |");
     for (const group of atUse.coverage) {
-      for (const step of group.steps.length ? group.steps : [{ step: "none", during: {}, afterReturn: {} }]) lines.push(`| ${cell(group.group)} | ${group.status}${group.problems.length ? `: ${cell(group.problems.join("; "))}` : ""} | ${cell(step.step)} | ${cell(step.blocked ? `blocked: ${step.blocked}` : `${step.during.worked ? "worked" : "failed"}: ${step.during.observed}`)} | ${cell(step.during.requested?.map((path) => path.split("/").pop()).join(", ") || "none")} | ${cell(step.blocked ? "—" : `${step.afterReturn.worked ? "worked" : "failed"}: ${step.afterReturn.observed}; loaded ${step.afterReturn.requested?.map((path) => path.split("/").pop()).join(", ") || "none"}`)} |`);
+      for (const step of group.steps.length ? group.steps : [{ step: "none", during: {}, afterReturn: {} }]) lines.push(`| ${cell(group.group)} | ${group.status}${group.problems.length ? `: ${cell(group.problems.join("; "))}` : ""} | ${cell(step.step)} | ${cell(step.blocked ? `blocked: ${step.blocked}` : `${step.during.worked ? "worked" : "failed"}: ${step.during.observed}`)} | ${cell(`${step.during.requested?.map((path) => path.split("/").pop()).join(", ") || "none"}${step.during.seenBy?.length ? ` (seen by ${step.during.seenBy.join(" and ")})` : ""}`)} | ${cell(step.blocked ? "—" : `${step.afterReturn.worked ? "worked" : "failed"}: ${step.afterReturn.observed}; loaded ${step.afterReturn.requested?.map((path) => path.split("/").pop()).join(", ") || "none"}`)} |`);
     }
-    const notes = atUse.coverage.flatMap((group) => (group.notes ?? []).map((note) => `${group.group}: ${note}`));
+    // Groups without a request during the outage, and notes of runs saved before that rule.
+    const notes = atUse.coverage.flatMap((group) => [...(group.unproven ?? []), ...(group.notes ?? [])].map((note) => `${group.group}: ${note}`));
     if (notes.length) lines.push("", ...notes.map((note) => `- ${cell(note)}`));
     lines.push("");
     if (atUse.exceptions?.length) {
@@ -86,10 +89,10 @@ export function summarize(results) {
   }
   if (results.measurements) {
     lines.push(`## Startup and memory (medians of ${results.measurements.coldStarts} cold starts each)`, "", "| Variant | DOM ready | Visible | First contentful paint | JS heap | DOM nodes | Requests | Renderer PSS |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const [name, median] of Object.entries(results.measurements.medians)) lines.push(`| ${name} | ${ms(median.domReadyMs)} | ${ms(median.visibleMs)} | ${ms(median.firstContentfulPaintMs)} | ${median.heapMb?.toFixed(1) ?? "—"} MB | ${median.nodes ?? "—"} | ${median.requests ?? "—"} | ${median.rendererPssMiB?.toFixed(0) ?? "—"} MiB |`);
+    for (const [name, median] of Object.entries(results.measurements.medians)) lines.push(`| ${name} | ${ms(median.domReadyMs)} | ${ms(median.visibleMs)} | ${ms(median.firstContentfulPaintMs)} | ${median.heapMb?.toFixed(1) ?? "—"} MB | ${median.nodes ?? "—"} | ${median.requests ?? "—"} | ${pss(median)?.toFixed(0) ?? "—"} MiB |`);
     lines.push("", "Requests are the signed requests the variant's service answered from just before Desktop launched until five seconds after the window was usable and retention, if any, had finished. The bundled frontend uses no service.");
     const cost = results.measurements.retentionCost;
-    if (cost) lines.push("", `What retention adds, as medians of Kiroshi with its retained list minus the same build with an empty one: ${cost.heapMb?.toFixed(1)} MB JS heap, ${cost.rendererPssMiB?.toFixed(0)} MiB renderer PSS, ${cost.requests} signed requests.`);
+    if (cost) lines.push("", `What retention adds, as medians of Kiroshi with its retained list minus the same build with an empty one: ${cost.heapMb?.toFixed(1)} MB JS heap, ${pss(cost)?.toFixed(0) ?? "—"} MiB renderer PSS, ${cost.requests} signed requests.`);
     lines.push("");
   }
   if (results.notes?.length) lines.push("## Notes", "", ...results.notes.map((note) => `- ${cell(note.split("\n")[0])}`), "");

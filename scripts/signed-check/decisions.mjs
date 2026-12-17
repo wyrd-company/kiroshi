@@ -58,6 +58,24 @@ const GROUP_KEYS = {
   "notification and capture sounds": { key: "capture-sounds-x11", missing: "capture and its two sounds need a Wayland session; this check's desktop is X11" },
 };
 
+/**
+ * Whether a handover happened in the prescribed order: the replacement released, then Desktop's
+ * watch accepted, then the replacement's document loaded. A record made since the order was gated
+ * says so itself; an older one is checked from its release time, its watch acceptance relative to
+ * the release and its document's start, with 1 ms for the log's whole milliseconds. Null when the
+ * record holds too little to tell.
+ */
+export function chronologyOf(record) {
+  const summary = record?.summary ?? record;
+  const recorded = record?.chronology ?? summary?.chronology;
+  if (recorded) return recorded.inOrder === true;
+  const released = Date.parse(record?.timeline?.["watch released"] ?? "");
+  const watch = record?.watchAcceptedAfterReleaseMs ?? summary?.watchAcceptedAfterReleaseMs;
+  const document = record?.load?.state?.timeOrigin;
+  if (!Number.isFinite(released) || typeof watch !== "number" || typeof document !== "number") return null;
+  return watch >= 0 && document >= released + watch - 1;
+}
+
 const allTrue = (gates) => Boolean(gates) && Object.values(gates).every(Boolean);
 const workKept = (items, except = []) => Boolean(items) && Object.entries(items).every(([item, value]) => except.includes(item) || value === "pass");
 const pssOf = (median) => median?.rendererPssMiB ?? median?.rendererPssMb ?? null;
@@ -92,10 +110,23 @@ export function itemsFor(part, results, { wayland = null } = {}) {
   const items = [];
   const raise = (key, need, message) => items.push({ key, need, message });
   const handover = (label, record) => {
-    if (!record) return;
+    if (!record) {
+      raise("handover-chronology", "evidence", `${label}: no handover record was saved, so its order cannot be shown and no decision applies`);
+      return;
+    }
     const gates = record.gates ?? record.summary?.gates;
     if (!allTrue(gates)) {
       raise("handover-sequence", "violation", `${label}: the recorded sequence did not hold: ${JSON.stringify(gates ?? null)}`);
+      return;
+    }
+    // No decision applies before the order is shown: release, watch acceptance, then the document.
+    const order = chronologyOf(record);
+    if (order === false) {
+      raise("handover-chronology", "violation", `${label}: release, watch acceptance and the replacement's document were out of order: ${JSON.stringify(record.chronology ?? record.summary?.chronology ?? { watchAcceptedAfterReleaseMs: record.watchAcceptedAfterReleaseMs ?? record.summary?.watchAcceptedAfterReleaseMs, documentAt: record.load?.state?.timeOrigin ?? null })}`);
+      return;
+    }
+    if (order === null) {
+      raise("handover-chronology", "evidence", `${label}: the saved record lacks the release, watch acceptance and document times that show their order, so no decision applies`);
       return;
     }
     const summary = record.summary ?? record;
@@ -144,12 +175,15 @@ export function itemsFor(part, results, { wayland = null } = {}) {
       for (const trial of part.trials ?? []) handover(`${trial.name} after the failed start`, trial);
       break;
     case "repeated-loads":
-      // handover() adds a failure to the part for any gate that does not hold.
-      if (!part.failures?.length && !part.error) for (const cycle of part.cycles ?? []) raise("handover-single-reload", "judgment", `cycle ${cycle.cycle} ${cycle.kind}: Desktop reloaded the window once by itself with the work intact`);
+      for (const cycle of part.cycles ?? []) handover(`cycle ${cycle.cycle} ${cycle.kind}`, cycle.summary ?? null);
       break;
     case "at-use": {
       for (const group of part.coverage ?? []) {
         if (group.status === "failed") raise(`at-use-coverage:${group.group}`, "violation", `${group.group}: ${(group.problems ?? []).join("; ")}`);
+        // First use is shown only by a request during the outage. A run saved before this rule
+        // counted a fetch after the return; its steps' outage requests are checked again here.
+        const unproven = (group.steps ?? []).filter((step) => !step.blocked && step.during && (step.during.requested ?? []).length === 0);
+        if (group.status !== "failed" && unproven.length) raise(`at-use-outage-proof:${group.group}`, "evidence", `${group.group}: ${unproven.map((step) => `${step.step} ${step.during.worked ? "worked" : "failed"} during the outage, but no request for the group's files was seen then, by the window${step.during.seenBy ? " or in Desktop's network log" : ""}`).join("; ")}`);
         if (group.status !== "blocked") continue;
         const named = GROUP_KEYS[group.group];
         const key = named?.key ?? `at-use-missing:${group.group}`;
