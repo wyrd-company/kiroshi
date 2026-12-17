@@ -646,6 +646,15 @@ export const STEPS = [
           entry.lines = entry.lines.slice(0, cut + 1);
           const firstFailure = entry.controls.findIndex((control) => /Show full error|Copy trace ID/u.test(control));
           if (firstFailure >= 0) entry.controls = entry.controls.slice(0, firstFailure);
+          // Resource History lists the process samples the server took, which it takes only when
+          // the machine is busy enough: the same window shows samples in one run and "No process
+          // resource samples" in another. Its heading is compared; its contents are recorded.
+          const history = entry.lines.indexOf("Resource History");
+          const traces = entry.lines.indexOf("Trace Diagnostics");
+          if (history >= 0 && traces > history) {
+            entry._resourceHistory = entry.lines.slice(history + 1, traces);
+            entry.lines = [...entry.lines.slice(0, history + 1), ...entry.lines.slice(traces)];
+          }
         }
         step.facts.settings[name] = VOLATILE.has(target) ? volatileView(entry, context.hostname) : entry;
       }
