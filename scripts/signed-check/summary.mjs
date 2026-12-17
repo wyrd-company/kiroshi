@@ -76,10 +76,10 @@ export function summarize(results) {
     const log = run.networkLog;
     if (log) {
       const connected = log.watches.filter((watch) => watch.socket !== null && watch.socket !== undefined);
-      const kept = connected.filter((watch) => watch.keptAfterNext).length;
+      const kept = connected.map((watch) => watch.keptAfterNextMs).filter((value) => typeof value === "number").sort((a, b) => a - b);
       const slow = log.others.filter((request) => request.ms === null || request.ms > 25_000);
       const waited = [...log.watches, ...log.others].filter((request) => request.stalledOnPool && request.streamMs > 5000);
-      lines.push("", `Session 1's network log (\`${log.switch}\`): ${log.watches.length} watch requests, ${connected.length} of them with a connection, ${kept} still open when Desktop's next watch got its connection; ${log.others.length} other requests to the service, ${slow.length} of them unfinished or longer than 25 s; ${waited.length} requests waited more than 5 s for a connection because the host's six were in use.`);
+      lines.push("", `Session 1's network log (\`${log.switch}\`): ${log.watches.length} watch requests, ${connected.length} of them with a connection; Desktop's network stack kept each watch it gave up open for a median ${ms(kept[Math.floor(kept.length / 2)])}, at most ${ms(kept.at(-1))}, after its next watch got a connection; ${log.others.length} other requests to the service, ${slow.length} of them unfinished or longer than 25 s; ${waited.length} requests waited more than 5 s for a connection because the host's six were in use.`);
     }
     lines.push("");
   }

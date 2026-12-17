@@ -143,12 +143,12 @@ export function watchRequests(text, origin) {
     };
   });
   // Desktop follows one watch at a time, so a watch still open when the next one got its
-  // connection is one Desktop gave up and Chromium kept.
+  // connection is one Desktop gave up; keptAfterNextMs is how long Chromium kept it after that.
   const watches = described.filter((request) => request.path === WATCH_PATH);
   const connected = watches.filter((watch) => watch.socket !== null);
   for (const [index, watch] of connected.entries()) {
     const next = connected[index + 1];
-    watch.keptAfterNext = next ? watch.endMs === null || watch.endMs > next.startMs : null;
+    watch.keptAfterNextMs = next ? Math.max(0, (watch.endMs ?? loggedUntilMs) - next.startMs) : null;
   }
   return {
     loggedUntilMs,
