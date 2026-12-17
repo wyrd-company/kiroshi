@@ -2,10 +2,14 @@ version: '3'
 
 tasks:
   check:
-    desc: Check documentation, scripts, the Kiroshi change set and the frontend extension package
+    desc: Check documentation, scripts, the Kiroshi change set, the frontend extension package, the service contract and the Kiroshi client
     cmds:
       - node scripts/check-docs.mjs
       - node --test scripts/
       - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.16.json
       - pnpm --dir packages/frontend-extensions install --frozen-lockfile
       - pnpm --dir packages/frontend-extensions run check
+      - pnpm --dir packages/service-contract install --frozen-lockfile
+      - pnpm --dir packages/service-contract run check
+      - pnpm --dir packages/service-client install --frozen-lockfile
+      - pnpm --dir packages/service-client run check
