@@ -22,6 +22,9 @@ import {
   walkthrough,
   readCases,
   viewCases,
+  identityCases,
+  markCases,
+  markSessions,
   releaseCases,
   availabilityEventCase,
 } from "../conformance/index.ts";
@@ -37,6 +40,7 @@ import {
   recoverRecord,
   transitionRecord,
   releaseOutcome,
+  markSessionRevoked,
   submitCall,
   cancelCall,
   emptyLedger,
@@ -91,7 +95,7 @@ describe("decision values", () => {
   });
 
   it("validate every change request and its result or refusal", () => {
-    for (const entry of changeCases) {
+    for (const entry of [...changeCases, ...identityCases]) {
       apiValue("ChangeRequest", entry.request);
       const outcome = applyChange(entry.state, { userId: entry.actor }, entry.request);
       if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
@@ -114,6 +118,14 @@ describe("caller scope values", () => {
     for (const entry of readCases) {
       const decision = authorizeRead(viewCases.state, entry.caller, entry.resource);
       if (decision.outcome === "error") apiValue("ErrorResponse", { error: decision.error });
+    }
+    for (const entry of markCases) {
+      apiValue("SessionMark", entry.request);
+      const marking = markSessionRevoked(markSessions, viewCases.state.owners, entry.actor, entry.request);
+      if (marking.outcome === "recorded") {
+        apiValue("RecordedSession", marking.session);
+        apiValue("SessionList", { sessions: marking.sessions });
+      } else apiValue("ErrorResponse", { error: marking.error });
     }
     for (const entry of releaseCases) {
       const plugin = placementState.plugins.find((candidate) => entry.operation.startsWith(`${candidate.pluginId}/`))!;

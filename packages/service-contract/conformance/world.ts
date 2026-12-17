@@ -84,6 +84,12 @@ export const agent = (agentId: string, environmentId: string, platform: string, 
   ...overrides,
 });
 
+export const pairings: readonly PairingModel[] = [
+  { pairingId: "pair-ana-a", userId: "ana", environmentId: "env-a", sessionId: "session-ana-a", holder: "agent-a" },
+  { pairingId: "pair-ana-b", userId: "ana", environmentId: "env-b", sessionId: "session-ana-b", holder: "agent-b" },
+  { pairingId: "pair-ben-b", userId: "ben", environmentId: "env-b", sessionId: "session-ben-b", holder: "agent-b" },
+];
+
 /** Both plugins installed and trusted, both Agents approved and confirmed, nothing bound. */
 export const installed: ControllerModel = {
   revision: 1,
@@ -94,13 +100,10 @@ export const installed: ControllerModel = {
   policies: [],
   bindings: [],
   agents: [agent("agent-a", "env-a", "linux"), agent("agent-b", "env-b", "darwin")],
+  pairings,
+  sessions: [],
 };
 
-export const pairings: readonly PairingModel[] = [
-  { pairingId: "pair-ana-a", userId: "ana", environmentId: "env-a", holder: "agent-a" },
-  { pairingId: "pair-ana-b", userId: "ana", environmentId: "env-b", holder: "agent-b" },
-  { pairingId: "pair-ben-b", userId: "ben", environmentId: "env-b", holder: "agent-b" },
-];
 
 const allGrants = { "example.notes": ["state.read"], "example.probe": ["thread.read"] };
 

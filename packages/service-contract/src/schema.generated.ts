@@ -137,7 +137,7 @@ export const INTERRUPTION_REASONS = ["access_revoked", "withdrawn", "agent_revok
 export type InterruptionReason = (typeof INTERRUPTION_REASONS)[number];
 
 /** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. */
-export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation"] as const;
+export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session"] as const;
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 export interface InvalidInputError {
@@ -563,6 +563,13 @@ export interface AgentRevoke {
   readonly agentId: Name;
 }
 
+/** Approves the server identity an approved Agent reports after its server changed. Its plugins then run for the new server, the pairings it held for the old server end, and their sessions are recorded. */
+export interface AgentIdentity {
+  readonly kind: "agent.identity";
+  readonly agentId: Name;
+  readonly environmentId: Identifier;
+}
+
 /** Confirms the role stores a target's operating system account can now read. */
 export interface ReachConfirm {
   readonly kind: "reach.confirm";
@@ -571,7 +578,7 @@ export interface ReachConfirm {
 }
 
 /** A change only a service owner can make. Every applied change is a new revision. */
-export type AssignmentChange = PolicyPut | PolicyDelete | BindingCreate | BindingRemove | AgentTags | PluginPin | PluginRemove | AgentApprove | AgentRevoke | ReachConfirm;
+export type AssignmentChange = PolicyPut | PolicyDelete | BindingCreate | BindingRemove | AgentTags | PluginPin | PluginRemove | AgentApprove | AgentRevoke | AgentIdentity | ReachConfirm;
 
 /** What a placed backend's code can reach: host operations alone (WebAssembly), or everything the target's operating system account can read, including these role stores (JavaScript). */
 export type Reach = {
@@ -620,6 +627,12 @@ export interface RecordedSession {
   readonly state: SessionState;
   /** The last known access token expiry. Not the server's deadline for the session. */
   readonly tokenExpiry?: Timestamp;
+}
+
+/** `POST /v1/sessions/mark-revoked`: records that the server's owner revoked a session or found it gone from the stock session list, which Kiroshi cannot verify. A service owner, or the user whose session it was, records it, and the answer is the recorded session. */
+export interface SessionMark {
+  readonly environmentId: Identifier;
+  readonly sessionId: Identifier;
 }
 
 /** `GET /v1/sessions`: every recorded session of an ended pairing that is not `marked_revoked`. */

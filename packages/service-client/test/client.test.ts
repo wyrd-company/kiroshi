@@ -8,7 +8,7 @@ import { WebSocket } from "ws";
 
 import { createClient, KiroshiError } from "../src/index.ts";
 import type { ClientOptions, Event, KiroshiClient } from "../src/index.ts";
-import { startFakeController } from "./support/fake-controller.ts";
+import { START, startFakeController } from "./support/fake-controller.ts";
 import type { FakeController } from "./support/fake-controller.ts";
 import { bound, withAgent } from "@wyrd-company/kiroshi-service-contract/conformance";
 
@@ -55,7 +55,7 @@ describe("the client", () => {
     fake = await startFakeController();
   });
   afterEach(() => {
-    fake.state = bound;
+    fake.state = START;
     for (const made of clients.splice(0)) made.close();
     assert.deepEqual(fake.violations.splice(0), [], "every value either side sent conforms to the published schemas");
   });
@@ -156,6 +156,34 @@ describe("the client", () => {
     }
     const change = await rejection(thread.change({ change: { kind: "policy.put", policy: "team", plugins: [] } }));
     assert.deepEqual([change.code, change.reason], ["denied", "outside_session_scope"], "an owner's thread session changes nothing");
+  });
+
+  it("records a session marked revoked for its owner or a service owner, and lists it no more", async () => {
+    const ben = client("session-ben");
+    const refused = await rejection(ben.markSessionRevoked({ environmentId: "env-a", sessionId: "session-ana-old" }));
+    assert.deepEqual([refused.code, refused.reason], ["denied", "not_owner"]);
+    const unknown = await rejection(ben.markSessionRevoked({ environmentId: "env-b", sessionId: "session-none" }));
+    assert.deepEqual([unknown.code, unknown.reason], ["refused", "unknown_session"]);
+    const marked = await ben.markSessionRevoked({ environmentId: "env-b", sessionId: "session-old" });
+    assert.equal(marked.state, "marked_revoked");
+    assert.deepEqual((await ben.sessions()).sessions, []);
+    const thread = await rejection(client("session-thread").markSessionRevoked({ environmentId: "env-a", sessionId: "session-ana-old" }));
+    assert.deepEqual([thread.code, thread.reason], ["denied", "outside_session_scope"]);
+  });
+
+  it("approves a changed server identity only from a service owner, after confirmation", async () => {
+    fake.state = { ...START, agents: START.agents.map((agent) => (agent.agentId === "agent-a" ? { ...agent, serverState: "changed", observedServer: { environmentId: "env-a2", label: "Server env-a2", platform: "linux" } } : agent)) };
+    const change = { kind: "agent.identity", agentId: "agent-a", environmentId: "env-a2" } as const;
+    const denied = await rejection(client("session-ben").change({ change }));
+    assert.deepEqual([denied.code, denied.reason], ["denied", "not_owner"]);
+    const ana = client("session-ana");
+    const first = await ana.change({ change });
+    assert.ok(first.outcome === "confirmation_required");
+    assert.deepEqual(first.exposure.map((item) => item.target), [{ kind: "agent", agentId: "agent-a", environmentId: "env-a2" }]);
+    assert.equal((await ana.change({ change, confirm: first.exposure })).outcome, "applied");
+    const agentA = (await ana.agents()).agents.find((agent) => agent.agentId === "agent-a");
+    assert.deepEqual([agentA?.server.environmentId, agentA?.ready], ["env-a2", false]);
+    assert.ok((await ana.sessions()).sessions.some((session) => session.sessionId === "session-ana-a" && session.state === "deletion_unconfirmed"), "the old server's session is recorded");
   });
 
   it("limits a thread session's events to its own thread", async () => {

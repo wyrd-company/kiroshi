@@ -33,9 +33,11 @@ const runnable = (placement: Placement): boolean => placement.status === "active
  */
 export function exposure(before: ControllerModel, after: ControllerModel): readonly ExposureItem[] {
   const items: ExposureItem[] = [];
-  const old = new Map(computeAssignment(before).targets.map((entry) => [targetKey(entry.target), entry.plugins.filter(runnable)]));
+  // A target is keyed with its server, so plugins an Agent runs for a newly approved server are listed again.
+  const place = (target: ResolvedTarget): string => (target.kind === "controller" ? "controller" : `${target.agentId}@${target.environmentId}`);
+  const old = new Map(computeAssignment(before).targets.map((entry) => [place(entry.target), entry.plugins.filter(runnable)]));
   for (const entry of computeAssignment(after).targets) {
-    const previous = old.get(targetKey(entry.target)) ?? [];
+    const previous = old.get(place(entry.target)) ?? [];
     for (const placement of entry.plugins.filter(runnable)) {
       if (previous.some((was) => was.pluginId === placement.pluginId && was.version === placement.version)) continue;
       const plugin = after.plugins.find((candidate) => candidate.pluginId === placement.pluginId)!;
@@ -107,8 +109,10 @@ function edit(state: ControllerModel, change: AssignmentChange): ControllerModel
       const agent = agentOf(state, change.agentId);
       if (agent === undefined) return refuse("unknown_agent", [change.agentId], "No such Agent.");
       if (agent.state === "revoked") return "unchanged";
-      return withAgent(state, change.agentId, (current) => ({ ...current, state: "revoked", connected: false, reconciled: false }));
+      return endPairingsHeldBy(withAgent(state, change.agentId, (current) => ({ ...current, state: "revoked", connected: false, reconciled: false })), change.agentId);
     }
+    case "agent.identity":
+      return approveIdentity(state, change.agentId, change.environmentId);
     case "reach.confirm": {
       if (change.target.kind === "agent" && agentOf(state, change.target.agentId) === undefined) return refuse("unknown_agent", [change.target.agentId], "No such Agent.");
       const key = targetKey(change.target);
@@ -146,7 +150,7 @@ function approve(state: ControllerModel, agentId: string): ControllerModel | Cha
   const previous = state.agents.find((candidate) => candidate.state === "approved" && candidate.server.environmentId === agent.server.environmentId);
   let next: ControllerModel = withAgent(state, agentId, (current) => ({ ...current, state: "approved", tags: previous ? [...new Set([...current.tags, ...previous.tags])] : current.tags }));
   if (previous !== undefined) {
-    next = withAgent(next, previous.agentId, (current) => ({ ...current, state: "revoked", tags: [], connected: false, reconciled: false }));
+    next = endPairingsHeldBy(withAgent(next, previous.agentId, (current) => ({ ...current, state: "revoked", tags: [], connected: false, reconciled: false })), previous.agentId);
     next = {
       ...next,
       bindings: next.bindings.map((binding) =>
@@ -157,6 +161,37 @@ function approve(state: ControllerModel, agentId: string): ControllerModel | Cha
     };
   }
   return next;
+}
+
+/**
+ * Ends every pairing an Agent holds and records each one's stock session as
+ * `deletion_unconfirmed` until the holder acknowledges deleting it, which a revoked, replaced or
+ * re-identified Agent does only at its next reconciliation, if ever.
+ */
+function endPairingsHeldBy(state: ControllerModel, agentId: string): ControllerModel {
+  const ended = state.pairings.filter((pairing) => pairing.holder === agentId);
+  if (ended.length === 0) return state;
+  return {
+    ...state,
+    pairings: state.pairings.filter((pairing) => pairing.holder !== agentId),
+    sessions: [...state.sessions, ...ended.map((pairing) => ({ userId: pairing.userId, environmentId: pairing.environmentId, sessionId: pairing.sessionId, state: "deletion_unconfirmed" as const }))],
+  };
+}
+
+/**
+ * Approves the identity an approved Agent reports after its server changed. The Agent then runs
+ * its plugins for the new server, so the change lists them for confirmation; its pairings with
+ * the old server end, and it is unconfirmed until a pairing through it confirms the new one.
+ */
+function approveIdentity(state: ControllerModel, agentId: string, environmentId: string): ControllerModel | ChangeOutcome {
+  const agent = agentOf(state, agentId);
+  if (agent === undefined || agent.state !== "approved") return refuse("unknown_agent", [agentId], "No such approved Agent.");
+  if (agent.serverState !== "changed" || agent.observedServer?.environmentId !== environmentId) return refuse("identity_unreported", [agentId], "The Agent has not reported that server identity.");
+  const holder = state.agents.find((candidate) => candidate.state === "approved" && candidate.agentId !== agentId && candidate.server.environmentId === environmentId);
+  if (holder !== undefined) return refuse("identity_in_use", [holder.agentId], "Another Agent is approved for that server.");
+  const observed = agent.observedServer;
+  const { observedServer: _observed, ...rest } = agent;
+  return endPairingsHeldBy({ ...state, agents: state.agents.map((candidate) => (candidate.agentId === agentId ? { ...rest, server: observed, serverState: "unconfirmed" } : candidate)) }, agentId);
 }
 
 export interface ChangeActor {

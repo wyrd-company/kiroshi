@@ -16,6 +16,7 @@ import type {
   PackageVersion,
   PluginVersion,
   Policy,
+  RecordedSession,
   Revision,
   Runtime,
   RuntimeRequirements,
@@ -57,6 +58,8 @@ export interface AgentModel extends TargetFacts {
   /** Whether the Agent acknowledged the current revision since its connection opened. */
   readonly reconciled: boolean;
   readonly serverState: ServerState;
+  /** The identity the Agent's authenticated server connection reported when it differed from the approved one. */
+  readonly observedServer?: ServerIdentity;
   /** The revision the Agent last acknowledged. */
   readonly acknowledgedRevision?: Revision;
 }
@@ -72,6 +75,10 @@ export interface ControllerModel {
   readonly policies: readonly Policy[];
   readonly bindings: readonly Binding[];
   readonly agents: readonly AgentModel[];
+  /** Every live pairing, by user, server and holder. */
+  readonly pairings: readonly PairingModel[];
+  /** The stock sessions of ended pairings, with what Kiroshi knows of each. */
+  readonly sessions: readonly RecordedSession[];
 }
 
 /** A pairing as the Controller records it: one user, one server and one holder. */
@@ -79,6 +86,8 @@ export interface PairingModel {
   readonly pairingId: Identifier;
   readonly userId: Identifier;
   readonly environmentId: Identifier;
+  /** The stock client session's ID, which the holder read at pairing. */
+  readonly sessionId: Identifier;
   /** `controller`, or the ID of the Agent that holds the pairing's session. */
   readonly holder: "controller" | Name;
 }

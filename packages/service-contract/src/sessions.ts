@@ -2,7 +2,7 @@
 // connection, what its server's state is, how it ends a pairing, and the state the Controller
 // records for an ended pairing's stock session.
 import { DELETION_STEPS } from "./schema.generated.ts";
-import type { DeletionAck, Identifier, ServerObservation, SessionState } from "./schema.generated.ts";
+import type { ApiError, CallerKind, DeletionAck, Identifier, RecordedSession, ServerObservation, SessionMark, SessionState } from "./schema.generated.ts";
 
 /** What happened to a request or connection the holder made with a pairing's session. */
 export type ServerFailure =
@@ -113,4 +113,24 @@ export function recordSession(current: SessionState | undefined, event: SessionE
     case "no_ack":
       return current === "deleted" ? "deleted" : "deletion_unconfirmed";
   }
+}
+
+export type SessionMarking = { readonly outcome: "recorded"; readonly session: RecordedSession; readonly sessions: readonly RecordedSession[] } | { readonly outcome: "error"; readonly error: ApiError };
+
+/**
+ * Records that a server's owner revoked a recorded session or found it gone from the stock list.
+ * A service owner, or the user whose session it was, records it; a thread session cannot.
+ */
+export function markSessionRevoked(
+  sessions: readonly RecordedSession[],
+  owners: readonly Identifier[],
+  actor: { readonly userId: Identifier; readonly kind: CallerKind },
+  request: SessionMark,
+): SessionMarking {
+  if (actor.kind === "thread-session") return { outcome: "error", error: { code: "denied", message: "A thread session reaches only its approved tools and its own thread's events.", reason: "outside_session_scope" } };
+  const session = sessions.find((candidate) => candidate.environmentId === request.environmentId && candidate.sessionId === request.sessionId);
+  if (session === undefined) return { outcome: "error", error: { code: "refused", message: "No ended pairing recorded that session.", reason: "unknown_session", names: [request.sessionId] } };
+  if (!owners.includes(actor.userId) && session.userId !== actor.userId) return { outcome: "error", error: { code: "denied", message: "Only a service owner or the session's user records it.", reason: "not_owner" } };
+  const marked: RecordedSession = { ...session, state: recordSession(session.state, { kind: "marked_revoked" }) };
+  return { outcome: "recorded", session: marked, sessions: sessions.map((candidate) => (candidate === session ? marked : candidate)) };
 }

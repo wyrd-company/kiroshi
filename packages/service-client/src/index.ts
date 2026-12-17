@@ -21,7 +21,9 @@ import type {
   OperationList,
   PolicyList,
   QualifiedOperationName,
+  RecordedSession,
   ServerMessage,
+  SessionMark,
   SessionList,
   Target,
   ThreadRef,
@@ -124,6 +126,8 @@ export interface KiroshiClient {
   agents(): Promise<AgentList>;
   sessions(): Promise<SessionList>;
   jobRecords(instanceId: Identifier): Promise<JobHistory>;
+  /** Records that the server's owner revoked an ended pairing's session, or found it gone. */
+  markSessionRevoked(request: SessionMark): Promise<RecordedSession>;
   /** Makes an owner change. A change that places a backend answers `confirmation_required`; send it again with `confirm`. */
   change(request: ChangeRequest): Promise<ChangeResult>;
   subscribe(request: SubscriptionRequest, handlers: SubscriptionHandlers): Subscription;
@@ -258,6 +262,7 @@ export function createClient(options: ClientOptions): KiroshiClient {
     agents: () => request<AgentList>("GET", "v1/agents"),
     sessions: () => request<SessionList>("GET", "v1/sessions"),
     jobRecords: (instanceId) => request<JobHistory>("GET", `v1/jobs/${encodeURIComponent(instanceId)}/records`),
+    markSessionRevoked: (body) => request<RecordedSession>("POST", "v1/sessions/mark-revoked", body),
     change: (body) => request<ChangeResult>("POST", "v1/changes", body),
 
     subscribe(subscription, handlers) {

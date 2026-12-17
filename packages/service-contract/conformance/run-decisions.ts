@@ -27,13 +27,15 @@ import type {
   RecordedSession,
   Release,
   ResolvedTarget,
+  SessionEvent,
+  SessionMarking,
   Submission,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
-import { ledgerCases, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
-import { availabilityCases, changeCases, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
+import { ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
+import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
-import { settle } from "./world.ts";
+import { ana, settle } from "./world.ts";
 
 /** Registers a named check; `node:test`'s `test` fits. */
 export type Register = (name: string, check: () => void | Promise<void>) => void;
@@ -58,6 +60,8 @@ export interface DecisionRules {
   submitCall(ledger: CallLedger, key: string, callId: Identifier, now: number): Submission;
   cancelCall(ledger: CallLedger, key: string, callId: Identifier, now: number): { readonly outcome: CancelResult["outcome"]; readonly ledger: CallLedger };
   finishCall(ledger: CallLedger, key: string, callId: Identifier, now: number): CallLedger;
+  markSessionRevoked(sessions: readonly RecordedSession[], owners: readonly Identifier[], actor: { readonly userId: Identifier; readonly kind: CallerModel["kind"] }, request: { readonly environmentId: Identifier; readonly sessionId: Identifier }): SessionMarking;
+  recordSession(current: RecordedSession["state"] | undefined, event: SessionEvent): RecordedSession["state"];
   releaseOutcome(call: { readonly callId: Identifier; readonly operation: OperationDescriptor; readonly target: ResolvedTarget }, outcome: BackendOutcome, validateResult: (operation: OperationDescriptor, result: unknown) => boolean): Release;
 }
 
@@ -83,7 +87,7 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   for (const step of walkthrough) {
     register(`assignment: ${step.name}`, () => assert.deepEqual(table(implementation.computeAssignment(step.state)), step.expect));
   }
-  for (const entry of changeCases) {
+  for (const entry of [...changeCases, ...identityCases]) {
     register(`change: ${entry.name}`, () => {
       const outcome = implementation.applyChange(entry.state, { userId: entry.actor }, entry.request);
       if (outcome.outcome === "error") assert.deepEqual({ error: errorShape(outcome.error) }, entry.expect);
@@ -104,6 +108,28 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
     register(`availability: ${entry.name}`, () => {
       const result = implementation.availability(placementState, entry.enabled, entry.pairings);
       assert.deepEqual(Object.fromEntries(result.plugins.map((plugin) => [plugin.pluginId, plugin.targets.map((target) => (target.kind === "controller" ? "controller" : target.agentId))])), entry.expect);
+    });
+  }
+
+  for (const entry of pairingEnds) {
+    register(`change: ${entry.name}`, () => {
+      const outcome = implementation.applyChange(entry.state, { userId: "ana" }, entry.request);
+      assert.ok(outcome.outcome === "result" && outcome.result.outcome === "applied", JSON.stringify(outcome));
+      assert.deepEqual(outcome.state.pairings.map((pairing) => pairing.pairingId), entry.pairings);
+      assert.deepEqual(outcome.state.sessions, entry.sessions);
+      // The holder's later acknowledgement, such as at its next reconciliation, completes the record.
+      const later = implementation.recordSession(outcome.state.sessions[0]!.state, { kind: "ack", ack: { pairingId: "p", sessionId: outcome.state.sessions[0]!.sessionId, steps: ["stop_requests", "stop_renewal", "close_transports", "delete_credentials"] } });
+      assert.equal(later, "deleted");
+    });
+  }
+
+  for (const entry of markCases) {
+    register(`session mark: ${entry.name}`, () => {
+      const marking = implementation.markSessionRevoked(markSessions, viewCases.state.owners, entry.actor, entry.request);
+      if (marking.outcome === "recorded") {
+        assert.equal(marking.session.state, entry.expect);
+        assert.deepEqual(implementation.visibleSessions(viewCases.state, ana, marking.sessions).map((session) => session.sessionId).includes(entry.request.sessionId), false, "a session marked revoked leaves the list");
+      } else assert.equal("reason" in marking.error ? marking.error.reason : marking.error.code, entry.expect);
     });
   }
 

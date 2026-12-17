@@ -18,6 +18,8 @@
     { "$ref": "#/$defs/ChangeRequest" },
     { "$ref": "#/$defs/ChangeResult" },
     { "$ref": "#/$defs/SessionList" },
+    { "$ref": "#/$defs/SessionMark" },
+    { "$ref": "#/$defs/RecordedSession" },
     { "$ref": "#/$defs/JobHistory" }
   ],
   "$defs": {
@@ -214,7 +216,7 @@
     },
     "RefusalReason": {
       "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved.",
-      "enum": ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation"]
+      "enum": ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session"]
     },
     "InvalidInputError": {
       "type": "object",
@@ -747,6 +749,13 @@
       "required": ["kind", "agentId"],
       "additionalProperties": false
     },
+    "AgentIdentity": {
+      "description": "Approves the server identity an approved Agent reports after its server changed. Its plugins then run for the new server, the pairings it held for the old server end, and their sessions are recorded.",
+      "type": "object",
+      "properties": { "kind": { "const": "agent.identity" }, "agentId": { "$ref": "#/$defs/Name" }, "environmentId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["kind", "agentId", "environmentId"],
+      "additionalProperties": false
+    },
     "ReachConfirm": {
       "description": "Confirms the role stores a target's operating system account can now read.",
       "type": "object",
@@ -766,6 +775,7 @@
         { "$ref": "#/$defs/PluginRemove" },
         { "$ref": "#/$defs/AgentApprove" },
         { "$ref": "#/$defs/AgentRevoke" },
+        { "$ref": "#/$defs/AgentIdentity" },
         { "$ref": "#/$defs/ReachConfirm" }
       ]
     },
@@ -843,6 +853,13 @@
         "tokenExpiry": { "$ref": "#/$defs/Timestamp", "description": "The last known access token expiry. Not the server's deadline for the session." }
       },
       "required": ["userId", "environmentId", "sessionId", "state"],
+      "additionalProperties": false
+    },
+    "SessionMark": {
+      "description": "`POST /v1/sessions/mark-revoked`: records that the server's owner revoked a session or found it gone from the stock session list, which Kiroshi cannot verify. A service owner, or the user whose session it was, records it, and the answer is the recorded session.",
+      "type": "object",
+      "properties": { "environmentId": { "$ref": "#/$defs/Identifier" }, "sessionId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["environmentId", "sessionId"],
       "additionalProperties": false
     },
     "SessionList": {

@@ -27,6 +27,7 @@ import {
   emptyLedger,
   endSubscriptions,
   finishCall,
+  markSessionRevoked,
   mayReadJob,
   openAvailability,
   releaseOutcome,
@@ -47,8 +48,8 @@ import type {
   ControllerModel,
   OperationDescriptor,
   ReadResource,
-  RecordedSession,
   ServerMessage,
+  SessionMark,
   SourceLoss,
   ThreadEvent,
   ThreadSubscription,
@@ -115,11 +116,14 @@ export const SESSIONS: Readonly<Record<string, CallerModel>> = {
 /** Job instances the fake knows, with the user who enabled each. */
 const JOBS: Readonly<Record<string, string>> = { "job-ben": "ben", "job-ana": "ana" };
 
-/** Recorded sessions of ended pairings. */
-const RECORDED: readonly RecordedSession[] = [
-  { userId: "ben", environmentId: "env-b", sessionId: "session-old", state: "deletion_unconfirmed", tokenExpiry: "2026-12-16T13:00:00Z" },
-  { userId: "ana", environmentId: "env-a", sessionId: "session-ana-old", state: "deleted" },
-];
+/** The world the fake starts from: the walkthrough's bound state, with two recorded sessions of ended pairings. */
+export const START: ControllerModel = {
+  ...bound,
+  sessions: [
+    { userId: "ben", environmentId: "env-b", sessionId: "session-old", state: "deletion_unconfirmed", tokenExpiry: "2026-12-16T13:00:00Z" },
+    { userId: "ana", environmentId: "env-a", sessionId: "session-ana-old", state: "deleted" },
+  ],
+};
 
 function agentRecords(state: ControllerModel, caller: CallerModel): readonly AgentRecord[] {
   return visibleAgents(state, caller).map((agent) => {
@@ -183,7 +187,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
     cancelled,
     ran,
     held,
-    state: bound,
+    state: START,
     emit(pairingId, event) {
       const pairing = pairings.find((candidate) => candidate.pairingId === pairingId)!;
       const result = deliverThreadEvent(threads, pairing, event);
@@ -291,6 +295,15 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
       check("ChangeResult", outcome.result, "fake sent");
       return reply(response, 200, outcome.result);
     }
+    if (request.method === "POST" && path === "/api/v1/sessions/mark-revoked") {
+      const mark = await body(request);
+      check("SessionMark", mark, "client sent");
+      const marking = markSessionRevoked(state.sessions, state.owners, caller, mark as SessionMark);
+      if (marking.outcome === "error") return fail(response, marking.error);
+      fake.state = { ...state, sessions: marking.sessions };
+      check("RecordedSession", marking.session, "fake sent");
+      return reply(response, 200, marking.session);
+    }
     if (request.method === "GET") {
       switch (path) {
         case "/api/v1/operations":
@@ -304,7 +317,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
         case "/api/v1/agents":
           return read(response, caller, "agents", "AgentList", () => ({ revision: state.revision, agents: agentRecords(state, caller) }));
         case "/api/v1/sessions":
-          return read(response, caller, "sessions", "SessionList", () => ({ sessions: visibleSessions(state, caller, RECORDED) }));
+          return read(response, caller, "sessions", "SessionList", () => ({ sessions: visibleSessions(state, caller, state.sessions) }));
       }
       const job = /^\/api\/v1\/jobs\/([^/]+)\/records$/.exec(path);
       const instanceUser = job ? JOBS[decodeURIComponent(job[1]!)] : undefined;

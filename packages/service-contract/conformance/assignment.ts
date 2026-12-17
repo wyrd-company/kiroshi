@@ -201,6 +201,58 @@ export const changeCases: readonly ChangeCase[] = [
   },
 ];
 
+/** `agent-a`'s server now reports `env-a2`: an owner approves the new identity explicitly. */
+export const changedServer: ControllerModel = withAgent(bound, "agent-a", { serverState: "changed", observedServer: { environmentId: "env-a2", label: "Server env-a2", platform: "linux" } });
+
+export const identityCases: readonly ChangeCase[] = [
+  {
+    name: "approving a changed server identity lists what the Agent will run for the new server",
+    state: changedServer,
+    actor: "ana",
+    request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-a2" } },
+    expect: { result: { outcome: "confirmation_required", revision: bound.revision, exposure: [wasmOn("agent-a", "env-a2")] } },
+  },
+  {
+    name: "once confirmed the Agent serves the new server, unconfirmed until a pairing through it",
+    state: changedServer,
+    actor: "ana",
+    request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-a2" }, confirm: [wasmOn("agent-a", "env-a2")] },
+    expect: { result: { outcome: "applied", revision: bound.revision + 1 } },
+    after: { controller: { "example.notes": `active (${team})` }, "agent-a": { "example.probe": `inactive server_unconfirmed (${tagBuild}; ${directA})` }, "agent-b": { "example.probe": `active (${tagBuild})` } },
+  },
+  { name: "an identity the Agent has not reported cannot be approved", state: changedServer, actor: "ana", request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-x" } }, expect: refused("identity_unreported", ["agent-a"]) },
+  { name: "an Agent whose server did not change has no identity to approve", state: bound, actor: "ana", request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-a" } }, expect: refused("identity_unreported", ["agent-a"]) },
+  {
+    name: "an identity another Agent is approved for is refused",
+    state: withAgent(bound, "agent-a", { serverState: "changed", observedServer: { environmentId: "env-b", label: "Server env-b", platform: "darwin" } }),
+    actor: "ana",
+    request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-b" } },
+    expect: refused("identity_in_use", ["agent-b"]),
+  },
+  { name: "a user who is not a service owner cannot approve an identity", state: changedServer, actor: "ben", request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-a2" } }, expect: { error: { code: "denied", reason: "not_owner" } } },
+];
+
+/** What ends when an owner approves a changed identity or revokes an Agent: the pairings it held, each session recorded until the holder acknowledges deleting it. */
+export const pairingEnds = [
+  {
+    name: "approving a changed identity ends the pairings held for the old server",
+    state: changedServer,
+    request: { change: { kind: "agent.identity", agentId: "agent-a", environmentId: "env-a2" }, confirm: [wasmOn("agent-a", "env-a2")] } as ChangeRequest,
+    pairings: ["pair-ana-b", "pair-ben-b"],
+    sessions: [{ userId: "ana", environmentId: "env-a", sessionId: "session-ana-a", state: "deletion_unconfirmed" }],
+  },
+  {
+    name: "revoking an Agent ends every pairing it held",
+    state: bound,
+    request: { change: { kind: "agent.revoke", agentId: "agent-b" } } as ChangeRequest,
+    pairings: ["pair-ana-a"],
+    sessions: [
+      { userId: "ana", environmentId: "env-b", sessionId: "session-ana-b", state: "deletion_unconfirmed" },
+      { userId: "ben", environmentId: "env-b", sessionId: "session-ben-b", state: "deletion_unconfirmed" },
+    ],
+  },
+] as const;
+
 export interface VisibilityCase {
   readonly name: string;
   readonly userId: string;

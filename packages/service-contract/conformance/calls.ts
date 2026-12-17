@@ -153,7 +153,7 @@ export const callCases: readonly CallCase[] = [
   {
     name: "a pairing the Controller holds does not serve an Agent target",
     state: bound,
-    caller: { ...ana, pairings: [{ pairingId: "pair-direct", userId: "ana", environmentId: "env-a", holder: "controller" }] },
+    caller: { ...ana, pairings: [{ pairingId: "pair-direct", userId: "ana", environmentId: "env-a", sessionId: "session-direct", holder: "controller" }] },
     request: probe({ kind: "server", environmentId: "env-a" }),
     expect: denied("no_pairing"),
   },

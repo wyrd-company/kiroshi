@@ -184,3 +184,26 @@ export const availabilityEventCase = {
     },
   ],
 } as const;
+
+export interface MarkCase {
+  readonly name: string;
+  readonly actor: { readonly userId: string; readonly kind: "user" | "thread-session" };
+  readonly request: { readonly environmentId: string; readonly sessionId: string };
+  /** The recorded state, or the error reason. */
+  readonly expect: string;
+}
+
+/** Sessions of ended pairings: Ana's on env-a and Ben's on env-b, both unconfirmed. */
+export const markSessions: readonly RecordedSession[] = [
+  { userId: "ana", environmentId: "env-a", sessionId: "session-ana-a", state: "deletion_unconfirmed" },
+  { userId: "ben", environmentId: "env-b", sessionId: "session-ben-b", state: "deletion_unconfirmed", tokenExpiry: "2026-12-16T13:00:00Z" },
+];
+
+export const markCases: readonly MarkCase[] = [
+  { name: "a service owner records any session marked revoked", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ben-b" }, expect: "marked_revoked" },
+  { name: "a user records their own session marked revoked", actor: { userId: "ben", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ben-b" }, expect: "marked_revoked" },
+  { name: "a user cannot mark another user's session", actor: { userId: "ben", kind: "user" }, request: { environmentId: "env-a", sessionId: "session-ana-a" }, expect: "not_owner" },
+  { name: "a thread session cannot mark a session", actor: { userId: "ana", kind: "thread-session" }, request: { environmentId: "env-a", sessionId: "session-ana-a" }, expect: "outside_session_scope" },
+  { name: "a session no ended pairing recorded is refused", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-a", sessionId: "session-unknown" }, expect: "unknown_session" },
+  { name: "a session is matched by its server as well as its ID", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ana-a" }, expect: "unknown_session" },
+];
