@@ -233,10 +233,14 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         revision = message.revision;
         assignment = message.assignment;
         sent.set(message.revision, message.assignment);
-        // A running invocation of a plugin the revision withdrew must be cancelled.
+        // A revision that removes a plugin ID withdraws every invocation of it still running or still
+        // awaiting its answer, which can cross the revision. An acceptance must then be cancelled as
+        // `withdrawn`; a refusal owes nothing. A new pinned version keeps the plugin assigned, so work
+        // already started finishes on the version it started with.
         for (const invocation of invocations.values()) {
           const running = invocation.answered === "accepted" && !invocation.result && !invocation.terminated;
-          if (running && !message.assignment.some((plugin) => key(plugin) === key(invocation.plugin))) invocation.withdrawn = true;
+          const outstanding = running || invocation.answered === "none";
+          if (outstanding && !message.assignment.some((plugin) => plugin.pluginId === invocation.plugin.pluginId)) invocation.withdrawn = true;
         }
         return;
       case "assignment_ack":
@@ -361,7 +365,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (invocation.answered === "none") violate(end, "dispatch-answer", `${invocationId} was never answered`);
       // A result that crossed the cancel does not stop the worker; only `terminated` does.
       if (invocation.cancelled && !invocation.terminated) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
-      if (invocation.withdrawn && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
+      if (invocation.withdrawn && invocation.answered === "accepted" && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
       if (invocation.revoked && invocation.answered === "accepted" && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
       if (invocation.serverLost && !invocation.terminated) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
     }
@@ -375,9 +379,9 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
  * One message of an invocation. The Agent terminates a worker when the Controller cancels it,
  * when the Agent is revoked, and on its own when its server is lost, and each of these leaves a
  * `terminated` owed; `terminated` without one of them is a violation. Once an invocation has a
- * result, has terminated, or was interrupted by a cancel, a revocation or a lost server, the
- * Controller authorizes and resumes nothing more for it, even after the server returns. A host
- * operation it authorized before the interruption may still report its outcome.
+ * result, has terminated, or was interrupted by a cancel, a revocation, a withdrawal or a lost
+ * server, the Controller authorizes and resumes nothing more for it, even after the server returns.
+ * A host operation it authorized before the interruption may still report its outcome.
  */
 function invocationStep(
   index: number,
@@ -397,6 +401,7 @@ function invocationStep(
       if (invocation.cancelled) violate(index, "cancel-terminated", `host_perform after cancel of ${message.invocationId}`);
       if (invocation.serverLost) violate(index, "server-loss", `host_perform for ${message.invocationId} after its server was lost`);
       if (invocation.revoked) violate(index, "revoked", `host_perform for ${message.invocationId} after the Agent was revoked`);
+      if (invocation.withdrawn) violate(index, "withdrawal", `host_perform for ${message.invocationId} after a revision withdrew its plugin`);
       if (invocation.requests.get(message.requestId) !== "requested") violate(index, "host-sequence", `host_perform for ${message.requestId}, which is not an open request`);
       invocation.requests.set(message.requestId, "authorized");
       return;
@@ -410,6 +415,7 @@ function invocationStep(
       if (invocation.cancelled) violate(index, "cancel-terminated", `resume after cancel of ${message.invocationId}`);
       if (invocation.serverLost) violate(index, "server-loss", `resume of ${message.invocationId} after its server was lost, even if it returned`);
       if (invocation.revoked) violate(index, "revoked", `resume of ${message.invocationId} after the Agent was revoked`);
+      if (invocation.withdrawn) violate(index, "withdrawal", `resume of ${message.invocationId} after a revision withdrew its plugin`);
       if (state !== "requested" && state !== "performed") violate(index, "host-sequence", `resume for ${message.requestId}, which is ${state ?? "unknown"}`);
       invocation.requests.set(message.requestId, "resumed");
       return;

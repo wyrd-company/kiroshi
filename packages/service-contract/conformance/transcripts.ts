@@ -23,6 +23,8 @@ const integrity = (letter: string): string => `sha512-${letter.repeat(86)}==`;
 const probe: AssignedPlugin = { pluginId: "example.probe", version: "1.0.0", runtime: "wasm", reachConfirmed: true, packages: [{ name: "example-probe", version: "1.0.0", integrity: integrity("P") }] };
 const notes: AssignedPlugin = { pluginId: "example.notes", version: "1.0.0", runtime: "javascript", reachConfirmed: true, packages: [{ name: "example-notes", version: "1.0.0", integrity: integrity("N") }] };
 const notesUnconfirmed: AssignedPlugin = { ...notes, reachConfirmed: false };
+/** `example.probe` re-pinned to 1.1.0: still assigned, at a new version. */
+const probeRepinned: AssignedPlugin = { ...probe, version: "1.1.0", packages: [{ name: "example-probe", version: "1.1.0", integrity: integrity("Q") }] };
 const deleted = (pairingId: string, sessionId: string): DeletionAck => ({ pairingId, sessionId, steps: [...DELETION_STEPS] });
 const confirmed = { state: "confirmed", environmentId: "env-a" } as const;
 
@@ -215,6 +217,42 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
+    name: "a dispatch accepted after a withdrawal crossed it is cancelled as withdrawn and terminated",
+    frames: [...reconciled, dispatch("inv-28"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-28" }), c({ type: "cancel", invocationId: "inv-28", reason: "withdrawn" }), a({ type: "terminated", invocationId: "inv-28", progress: "in_worker" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a result crossing a withdrawal's cancel leaves the termination reported",
+    frames: [...reconciled, dispatch("inv-29"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-29" }), c({ type: "cancel", invocationId: "inv-29", reason: "withdrawn" }), a({ type: "result", invocationId: "inv-29", outcome: { result: { files: 3 } } }), a({ type: "terminated", invocationId: "inv-29", progress: "ended" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a dispatch refused after a withdrawal crossed it owes neither a cancel nor a termination",
+    frames: [...reconciled, dispatch("inv-30"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "assignment_ack", revision: 9, active: [] }), a({ type: "dispatch_refused", invocationId: "inv-30", reason: "not_assigned" })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a host operation authorized before a withdrawal still reports its outcome",
+    frames: [...hostWaiting("inv-31"), c({ type: "host_perform", invocationId: "inv-31", requestId: "req-31", authorization: {} }), c({ type: "assignment", revision: 9, assignment: [] }), c({ type: "cancel", invocationId: "inv-31", reason: "withdrawn" }), a({ type: "host_outcome", invocationId: "inv-31", requestId: "req-31", outcome: { result: null } }), a({ type: "terminated", invocationId: "inv-31", progress: "waiting_host_operation" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a re-pin lets a running invocation finish on the version it started with",
+    frames: [...reconciled, dispatch("inv-32"), a({ type: "dispatch_accepted", invocationId: "inv-32" }), c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), a({ type: "result", invocationId: "inv-32", outcome: { result: { files: 3 } } }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.1.0" }] })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a re-pin lets a dispatch it crossed finish on the version it started with",
+    frames: [...reconciled, dispatch("inv-33"), c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), a({ type: "dispatch_accepted", invocationId: "inv-33" }), a({ type: "result", invocationId: "inv-33", outcome: { result: { files: 3 } } }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.1.0" }] })],
+    complete: true,
+    violates: [],
+  },
+  {
     name: "revocation ends every pairing the Agent holds",
     frames: [...reconciled, c({ type: "revoke" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
     complete: true,
@@ -389,6 +427,35 @@ export const transcripts: readonly TranscriptCase[] = [
     frames: [...reconciled, dispatch("inv-45"), c({ type: "revoke" }), a({ type: "dispatch_accepted", invocationId: "inv-45" }), a({ type: "host_request", invocationId: "inv-45", requestId: "req-45", operation: "state.read", input: {} }), c({ type: "resume", invocationId: "inv-45", requestId: "req-45", outcome: { result: null } }), a({ type: "terminated", invocationId: "inv-45", progress: "waiting_host_operation" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
     complete: true,
     violates: ["revoked"],
+  },
+  {
+    name: "a dispatch accepted after a withdrawal crossed it must be cancelled",
+    frames: [...reconciled, dispatch("inv-46"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-46" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: ["withdrawal"],
+  },
+  {
+    name: "a dispatch accepted after a withdrawal crossed it is cancelled as withdrawn, not as cancelled",
+    frames: [...reconciled, dispatch("inv-47"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-47" }), c({ type: "cancel", invocationId: "inv-47", reason: "cancelled" }), a({ type: "terminated", invocationId: "inv-47", progress: "in_worker" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: ["withdrawal"],
+  },
+  {
+    name: "no host authorization after a withdrawal, even before its cancel",
+    frames: [...hostWaiting("inv-48"), c({ type: "assignment", revision: 9, assignment: [] }), c({ type: "host_perform", invocationId: "inv-48", requestId: "req-48", authorization: {} }), c({ type: "cancel", invocationId: "inv-48", reason: "withdrawn" }), a({ type: "terminated", invocationId: "inv-48", progress: "waiting_host_operation" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: ["withdrawal"],
+  },
+  {
+    name: "no resume after a withdrawal, even before its cancel",
+    frames: [...reconciled, dispatch("inv-49"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-49" }), a({ type: "host_request", invocationId: "inv-49", requestId: "req-49", operation: "state.read", input: {} }), c({ type: "resume", invocationId: "inv-49", requestId: "req-49", outcome: { result: null } }), c({ type: "cancel", invocationId: "inv-49", reason: "withdrawn" }), a({ type: "terminated", invocationId: "inv-49", progress: "waiting_host_operation" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: ["withdrawal"],
+  },
+  {
+    name: "no new dispatch of the old version once a re-pin is acknowledged",
+    frames: [...reconciled, c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.1.0" }] }), dispatch("inv-50", { pluginId: "example.probe", version: "1.0.0" }, "env-a", 9), a({ type: "dispatch_refused", invocationId: "inv-50", reason: "not_assigned" })],
+    violates: ["dispatch-ready"],
   },
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];
