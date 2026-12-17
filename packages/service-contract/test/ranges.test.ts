@@ -1,0 +1,59 @@
+// The version range grammar runtime requirements use, against npm's results for the same ranges.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { acceptsVersion, parseRange, satisfiesRange } from "../src/index.ts";
+
+// [version, range, npm's answer], from `semver.satisfies` for release versions.
+const CASES: readonly (readonly [string, string, boolean])[] = [
+  ["26.14.0", ">=26", true],
+  ["25.9.9", ">=26", false],
+  ["26.14.0", "26", true],
+  ["27.0.0", "26", false],
+  ["26.14.0", "26.x", true],
+  ["26.14.0", "^26.1.0", true],
+  ["27.0.0", "^26.1.0", false],
+  ["0.1.9", "^0.1.2", true],
+  ["0.2.0", "^0.1.2", false],
+  ["0.0.3", "^0.0.3", true],
+  ["0.0.4", "^0.0.3", false],
+  ["0.0.9", "^0.0", true],
+  ["0.1.0", "^0.0", false],
+  ["1.2.9", "~1.2.3", true],
+  ["1.3.0", "~1.2.3", false],
+  ["1.9.0", "~1", true],
+  ["2.0.0", "~1", false],
+  ["1.0.0", ">=1.0.0 <2.0.0", true],
+  ["2.0.0", ">=1.0.0 <2.0.0", false],
+  ["1.5.0", ">1.4", true],
+  ["1.4.9", ">1.4", false],
+  ["1.4.9", "<=1.4", true],
+  ["1.5.0", "<=1.4", false],
+  ["3.1.0", "1.x || >=3", true],
+  ["2.1.0", "1.x || >=3", false],
+  ["5.0.0", "*", true],
+  ["5.0.0", "", true],
+  ["1.2.3", "=1.2.3", true],
+  ["1.2.4", "1.2.3", false],
+];
+
+describe("version ranges", () => {
+  it("agree with npm on release versions", () => {
+    for (const [version, range, expected] of CASES) assert.equal(satisfiesRange(version, range), expected, `${version} in ${JSON.stringify(range)}`);
+  });
+
+  it("reject forms outside the grammar instead of guessing", () => {
+    for (const range of ["1.2.3 - 2.0.0", ">=1.0.0-beta", "latest", "^1.2.3.4", "1.x.3"]) assert.equal(parseRange(range), undefined, range);
+    assert.throws(() => satisfiesRange("1.0.0-beta.1", ">=1"));
+  });
+});
+
+describe("contract versions", () => {
+  it("accept the same major version up to the implemented minor", () => {
+    assert.equal(acceptsVersion("1.2", "1.0"), true);
+    assert.equal(acceptsVersion("1.2", "1.2"), true);
+    assert.equal(acceptsVersion("1.2", "1.3"), false);
+    assert.equal(acceptsVersion("1.2", "2.0"), false);
+    assert.equal(acceptsVersion("1.2", "1"), false);
+  });
+});

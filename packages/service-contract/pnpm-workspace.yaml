@@ -1,0 +1,2 @@
+# This package installs on its own until the repository has a root pnpm workspace.
+minimumReleaseAge: 4320

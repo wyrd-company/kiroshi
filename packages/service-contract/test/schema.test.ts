@@ -1,0 +1,67 @@
+// Checks the JSON Schemas that define the contract's values: that both are valid JSON Schema
+// 2020-12 documents, that the generated types match them, and that the patterns accept and
+// reject what they must.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+import { formatOperationName, parseOperationName } from "../src/index.ts";
+import { GENERATED_FILE, generate, readSchemas } from "../tools/generate-contract.ts";
+
+const { api, agent } = readSchemas();
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+ajv.addSchema(api);
+ajv.addSchema(agent);
+
+const valid = (definition: string, value: unknown): void => {
+  const validate = ajv.getSchema(`${api.$id}#/$defs/${definition}`);
+  assert.ok(validate?.(value), `${definition} must accept ${JSON.stringify(value)}: ${JSON.stringify(validate?.errors)}`);
+};
+const rejects = (definition: string, value: unknown): void => {
+  const validate = ajv.getSchema(`${api.$id}#/$defs/${definition}`);
+  assert.ok(validate && !validate(value), `${definition} must reject ${JSON.stringify(value)}`);
+};
+
+describe("the schemas", () => {
+  it("compile as strict JSON Schema 2020-12 and the generated types match them", () => {
+    assert.ok(ajv.getSchema(api.$id!) && ajv.getSchema(agent.$id!));
+    assert.equal(readFileSync(GENERATED_FILE, "utf8"), generate(api, agent));
+  });
+
+  it("accept exactly one root definition for each API value", () => {
+    const root = ajv.getSchema(api.$id!)!;
+    const values = [
+      { callId: "call-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} },
+      { error: { code: "denied", message: "No.", reason: "grant_missing" } },
+      { type: "hello", apiVersion: "1.0", session: "s" },
+      { callId: "call-1", outcome: "cancelled" },
+      { outcome: "applied", revision: 3 },
+    ];
+    for (const value of values) assert.ok(root(value), JSON.stringify(root.errors));
+  });
+
+  it("tell a plugin's error codes from Kiroshi's and keep names in their forms", () => {
+    valid("ApiError", { code: "example.notes/quota_exceeded", message: "Quota exceeded." });
+    rejects("ApiError", { code: "quota_exceeded", message: "An unqualified code is not a plugin's." });
+    rejects("ApiError", { code: "unavailable", message: "No reason.", target: { kind: "controller" } });
+    rejects("ApiError", { code: "unavailable", message: "Unknown reason.", reason: "busy", target: { kind: "controller" } });
+    rejects("QualifiedOperationName", "example.notes/summarize");
+    rejects("QualifiedOperationName", "Example.notes/v1/summarize");
+    rejects("BindingId", "team:everyone");
+    valid("BindingId", "server-tools:tag:build");
+    rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "server" }, input: {} });
+    rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {}, credentials: "x" });
+  });
+});
+
+describe("qualified operation names", () => {
+  it("round-trip and reject other forms", () => {
+    assert.deepEqual(parseOperationName("example.notes/v1/summarize"), { pluginId: "example.notes", major: 1, operation: "summarize" });
+    assert.equal(formatOperationName({ pluginId: "acme-tools.issues", major: 12, operation: "link-task" }), "acme-tools.issues/v12/link-task");
+    assert.equal(parseOperationName("example.notes/v01/summarize"), undefined);
+    assert.equal(parseOperationName("example.notes/v1/Summarize"), undefined);
+    assert.throws(() => formatOperationName({ pluginId: "Example", major: 1, operation: "x" }));
+  });
+});
