@@ -3,7 +3,7 @@
 // cannot: which message may follow which, and what each side owes the other. A conformance
 // transcript passes with no violations, and an implementation records its own connections and
 // checks them the same way.
-import { acceptsVersion } from "./versions.ts";
+import { negotiateVersion } from "./versions.ts";
 import { completeDeletion } from "./sessions.ts";
 import type { AgentMessage, AssignedPlugin, ControllerMessage, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
 
@@ -125,14 +125,15 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       return;
     }
     if (phase === "versioned") {
-      const supported = options.controllerVersions.some((version) => acceptsVersion(version, hello));
+      const agreed = negotiateVersion(options.controllerVersions, hello);
       if (frame.from !== "controller" || (message.type !== "welcome" && message.type !== "version_mismatch")) {
         violate(index, "version-answer", `${frame.from} ${message.type} before the Controller answered hello`);
       } else if (message.type === "welcome") {
-        if (!supported) violate(index, "version-answer", `welcome for unsupported version ${hello}`);
+        if (agreed === undefined) violate(index, "version-answer", `welcome for ${hello}, which shares no version with ${options.controllerVersions.join(", ")}`);
+        else if (message.protocol !== agreed) violate(index, "version-answer", `welcome names ${message.protocol}; the versions both sides speak settle on ${agreed}`);
         phase = "welcomed";
       } else {
-        if (supported) violate(index, "version-answer", `version_mismatch for supported version ${hello}`);
+        if (agreed !== undefined) violate(index, "version-answer", `version_mismatch although both sides speak ${agreed}`);
         if (message.received !== hello) violate(index, "version-answer", `version_mismatch names ${message.received}, not ${hello}`);
         phase = "closed";
         closedBy = "version_mismatch";

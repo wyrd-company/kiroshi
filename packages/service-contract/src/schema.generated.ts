@@ -766,13 +766,13 @@ export interface PairingGrant {
   readonly userId: Identifier;
 }
 
-/** Agent, first message: the protocol version it speaks. */
+/** Agent, first message: the latest protocol version it speaks. It also speaks every earlier minor version of that major version. */
 export interface Hello {
   readonly type: "hello";
   readonly protocol: ApiVersion;
 }
 
-/** Controller: accepts the version and challenges the Agent. */
+/** Controller: names the protocol version both sides speak on this connection, the earlier of the Agent's and its own of the same major version, and challenges the Agent. */
 export interface Welcome {
   readonly type: "welcome";
   readonly protocol: ApiVersion;

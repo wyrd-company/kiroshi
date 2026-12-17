@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { acceptsVersion, parseRange, satisfiesRange } from "../src/index.ts";
+import { acceptsVersion, negotiateVersion, parseRange, satisfiesRange } from "../src/index.ts";
 
 // [version, range, npm's answer], from `semver.satisfies` for release versions.
 const CASES: readonly (readonly [string, string, boolean])[] = [
@@ -55,5 +55,16 @@ describe("contract versions", () => {
     assert.equal(acceptsVersion("1.2", "1.3"), false);
     assert.equal(acceptsVersion("1.2", "2.0"), false);
     assert.equal(acceptsVersion("1.2", "1"), false);
+  });
+});
+
+describe("version negotiation", () => {
+  it("settles on the earlier minor version of a shared major version", () => {
+    assert.equal(negotiateVersion(["1.1"], "1.0"), "1.0", "a newer Controller speaks an older peer's version");
+    assert.equal(negotiateVersion(["1.0"], "1.3"), "1.0", "an older Controller speaks its own version to a newer peer");
+    assert.equal(negotiateVersion(["1.0"], "1.0"), "1.0");
+    assert.equal(negotiateVersion(["1.2", "2.1"], "2.4"), "2.1");
+    assert.equal(negotiateVersion(["1.0"], "2.0"), undefined, "no shared major version");
+    assert.equal(negotiateVersion(["1.0"], "one"), undefined);
   });
 });

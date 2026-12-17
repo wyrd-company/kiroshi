@@ -89,7 +89,7 @@ export interface LifecycleRules {
 export function runLifecycle(implementation: LifecycleRules, register: Register): void {
   for (const entry of transcripts) {
     register(`transcript: ${entry.name}`, () => {
-      const violations = checkTranscript(entry.frames, { controllerVersions: [AGENT_PROTOCOL_VERSION], ...(entry.complete && { complete: true }) });
+      const violations = checkTranscript(entry.frames, { controllerVersions: entry.controllerVersions ?? [AGENT_PROTOCOL_VERSION], ...(entry.complete && { complete: true }) });
       assert.deepEqual(violations.map((violation) => violation.rule), entry.violates, JSON.stringify(violations));
     });
   }

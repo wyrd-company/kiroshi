@@ -10,6 +10,8 @@ export interface TranscriptCase {
   readonly frames: readonly Frame[];
   /** The transcript runs to the end of the connection. */
   readonly complete?: boolean;
+  /** The Agent protocol versions the Controller supports, when not this contract's own. */
+  readonly controllerVersions?: readonly string[];
   /** The rules it breaks, in order. Empty for a valid transcript. */
   readonly violates: readonly TranscriptRule[];
 }
@@ -193,6 +195,24 @@ export const transcripts: readonly TranscriptCase[] = [
   },
 
   // Each of these breaks the rules it lists.
+  {
+    name: "a newer Controller speaks the older Agent's version",
+    frames: [a({ type: "hello", protocol: "1.0" }), c({ type: "welcome", protocol: "1.0", challenge: "Y2hhbGxlbmdl" })],
+    controllerVersions: ["1.1"],
+    violates: [],
+  },
+  {
+    name: "a newer Agent speaks the older Controller's version",
+    frames: [a({ type: "hello", protocol: "1.3" }), c({ type: "welcome", protocol: "1.0", challenge: "Y2hhbGxlbmdl" })],
+    violates: [],
+  },
+  {
+    name: "a newer Controller must not answer an older Agent in its own version",
+    frames: [a({ type: "hello", protocol: "1.0" }), c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" })],
+    controllerVersions: ["1.1"],
+    violates: ["version-answer"],
+  },
+  { name: "a later minor version of the same major version is not a mismatch", frames: [a({ type: "hello", protocol: "1.3" }), c({ type: "version_mismatch", received: "1.3", supported: ["1.0"] })], violates: ["version-answer"] },
   { name: "the Controller welcomes an unsupported version", frames: [a({ type: "hello", protocol: "2.0" }), c({ type: "welcome", protocol: "2.0", challenge: "Y2hhbGxlbmdl" })], violates: ["version-answer"] },
   { name: "nothing follows a version mismatch", frames: [a({ type: "hello", protocol: "2.0" }), c({ type: "version_mismatch", received: "2.0", supported: ["1.0"] }), a({ type: "hello", protocol: "1.0" })], violates: ["closed"] },
   { name: "the Agent must report before anything else", frames: [...open, a({ type: "heartbeat", seq: 1, server: confirmed }), a({ type: "assignment_ack", revision: 1, active: [] })], violates: ["report-first"] },

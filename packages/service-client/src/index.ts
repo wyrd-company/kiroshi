@@ -197,6 +197,14 @@ export function createClient(options: ClientOptions): KiroshiClient {
       }
       switch (message.type) {
         case "welcome":
+          // The Controller answers in the version this client declared, or the connection is not usable.
+          if (message.apiVersion !== API_VERSION) {
+            const error: ApiError = { code: "unsupported_version", message: `The Controller answered in API version ${message.apiVersion}.`, reason: "api", supported: [message.apiVersion] };
+            refuse();
+            for (const subscriptionId of [...live.keys()]) end(subscriptionId, { kind: "error", error });
+            ws.close(1002, "unsupported version");
+            return;
+          }
           welcome();
           return;
         case "error":

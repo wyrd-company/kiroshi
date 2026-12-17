@@ -302,6 +302,45 @@ describe("an abort while the call is being sent", () => {
   });
 });
 
+describe("the client against a Controller of a later minor version", () => {
+  let newer: FakeController;
+  before(async () => {
+    newer = await startFakeController({ implements: "1.1" });
+  });
+  after(async () => {
+    await newer.close();
+  });
+
+  it("is answered in its own version on HTTP and on the event connection", async () => {
+    const made = createClient({ apiUrl: newer.apiUrl, eventsUrl: newer.eventsUrl, session: () => "session-ana", webSocket: (url) => new WebSocket(url) as never });
+    const result = await made.call<{ summary: string }>("example.notes/v1/summarize", { target: { kind: "controller" }, input: { topic: "older" } });
+    assert.equal(result.result.summary, "Notes on older.");
+    const subscription = made.subscribe({ topic: "availability" }, { event: () => {} });
+    await subscription.ready;
+    subscription.unsubscribe();
+    assert.deepEqual(await subscription.ended, { kind: "unsubscribed" });
+    made.close();
+    assert.deepEqual(newer.violations, [], "every value either side sent is valid in the declared version 1.0");
+  });
+});
+
+describe("the client against a Controller that answers in another version", () => {
+  let wrong: FakeController;
+  before(async () => {
+    wrong = await startFakeController({ implements: "1.1", welcomeVersion: "1.1" });
+  });
+  after(async () => {
+    await wrong.close();
+  });
+
+  it("refuses the connection instead of reading messages it may not understand", async () => {
+    const made = createClient({ apiUrl: wrong.apiUrl, eventsUrl: wrong.eventsUrl, session: () => "session-ana", webSocket: (url) => new WebSocket(url) as never });
+    const end = await made.subscribe({ topic: "availability" }, { event: () => {} }).ended;
+    assert.deepEqual(end.kind === "error" && [end.error.code, "reason" in end.error && end.error.reason], ["unsupported_version", "api"]);
+    made.close();
+  });
+});
+
 describe("the client against a Controller of another API version", () => {
   let other: FakeController;
   before(async () => {

@@ -104,6 +104,8 @@ export interface FakeOptions {
   readonly implements?: string;
   /** Holds every call this long before admitting it, so a cancel can arrive first. */
   readonly admitDelayMs?: number;
+  /** Welcomes every caller in this version instead of the one it declared, as a nonconforming Controller would. */
+  readonly welcomeVersion?: string;
 }
 
 /** Sessions the fake accepts: Ana is a service owner, Ben a user, and one thread session of Ana's approved for `inspect` on thread-1. */
@@ -351,7 +353,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
           socket.close();
           return;
         }
-        send(socket, { type: "welcome", apiVersion: message.apiVersion });
+        send(socket, { type: "welcome", apiVersion: options.welcomeVersion ?? message.apiVersion });
         return;
       }
       if (caller === undefined) return socket.close();

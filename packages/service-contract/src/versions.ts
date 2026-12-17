@@ -28,3 +28,19 @@ export function acceptsVersion(implemented: string, declared: string): boolean {
   const theirs = parse(declared);
   return mine !== undefined && theirs !== undefined && mine[0] === theirs[0] && theirs[1] <= mine[1];
 }
+
+/**
+ * The version two peers speak on one connection: the earlier of the offered version and the
+ * implementation's own of the same major version, or undefined when no version shares the
+ * offered major version. A peer of a later minor version also speaks every earlier one, so both
+ * sides validate strictly against the version they settled on and send nothing it does not define.
+ */
+export function negotiateVersion(supported: readonly string[], offered: string): string | undefined {
+  const theirs = parse(offered);
+  if (theirs === undefined) return undefined;
+  const candidates = supported
+    .map(parse)
+    .filter((mine): mine is readonly [number, number] => mine !== undefined && mine[0] === theirs[0])
+    .map((mine) => Math.min(mine[1], theirs[1]));
+  return candidates.length === 0 ? undefined : `${theirs[0]}.${Math.max(...candidates)}`;
+}
