@@ -442,6 +442,8 @@ function invocationStep(
     case "terminated":
       if (!invocation.cancelled && !invocation.revoked && !invocation.serverLost) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
       if (invocation.terminated) violate(index, "cancel-terminated", `terminated ${message.invocationId} twice`);
+      // A result already recorded means the worker had ended when the cancel reached it.
+      if (invocation.cancelled && invocation.result && message.progress !== "ended") violate(index, "cancel-terminated", `terminated ${message.invocationId} as ${message.progress} after its result; the progress is ended`);
       invocation.terminated = true;
       return;
     default:

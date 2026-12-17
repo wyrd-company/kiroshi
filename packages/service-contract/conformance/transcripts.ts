@@ -481,5 +481,17 @@ export const transcripts: readonly TranscriptCase[] = [
     complete: true,
     violates: ["withdrawal"],
   },
+  {
+    name: "a worker whose result crossed the cancel is reported terminated as ended",
+    frames: [...reconciled, dispatch("inv-53"), a({ type: "dispatch_accepted", invocationId: "inv-53" }), c({ type: "cancel", invocationId: "inv-53", reason: "cancelled" }), a({ type: "result", invocationId: "inv-53", outcome: { result: { files: 3 } } }), a({ type: "terminated", invocationId: "inv-53", progress: "in_worker" })],
+    complete: true,
+    violates: ["cancel-terminated"],
+  },
+  {
+    name: "a worker whose result arrived before a withdrawal's cancel is reported terminated as ended",
+    frames: [...reconciled, dispatch("inv-54"), c({ type: "assignment", revision: 9, assignment: [] }), a({ type: "dispatch_accepted", invocationId: "inv-54" }), a({ type: "result", invocationId: "inv-54", outcome: { result: { files: 3 } } }), c({ type: "cancel", invocationId: "inv-54", reason: "withdrawn" }), a({ type: "terminated", invocationId: "inv-54", progress: "in_worker" }), a({ type: "assignment_ack", revision: 9, active: [] })],
+    complete: true,
+    violates: ["cancel-terminated"],
+  },
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];
