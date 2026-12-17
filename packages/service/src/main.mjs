@@ -120,8 +120,14 @@ export async function startService(configuration, { log = () => {} } = {}) {
   });
   let control = null;
   let listening = null;
+  // The state records the new build only once the listener is bound, so a start that fails leaves
+  // the builds a restart or rollback serves as they were.
   const listen = () => {
-    listening ??= service.listen(configuration.listen.host, configuration.listen.port);
+    listening ??= service.listen(configuration.listen.host, configuration.listen.port).then((address) => {
+      const recorded = selected.activate();
+      log("activated", { build: recorded.active, knownGood: recorded.knownGood, change: selected.change });
+      return address;
+    });
     return listening.then((address) => ({ listening: true, port: address.port }));
   };
   if (configuration.staging) control = await startControl(service, configuration.staging, listen, log);

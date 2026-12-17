@@ -49,6 +49,7 @@ test("installing, restarting, promoting and rolling back keep the active and kno
     assert.throws(() => selectBuild(state, { rollback: true }), /no known-good build/u);
 
     const first = selectBuild(state, { build: one });
+    first.activate();
     assert.equal(first.id, oneId);
     assert.equal(first.knownGood, null);
     assert.equal(first.files, 3);
@@ -61,6 +62,7 @@ test("installing, restarting, promoting and rolling back keep the active and kno
     assert.equal(selectBuild(state, { build: one }).change, null, "the same build again changes nothing");
 
     const promoted = selectBuild(state, { build: two });
+    promoted.activate();
     assert.equal(promoted.id, twoId);
     assert.equal(promoted.knownGood, oneId);
     assert.deepEqual(promoted.change, { kind: "activate", from: oneId, to: twoId });
@@ -70,6 +72,7 @@ test("installing, restarting, promoting and rolling back keep the active and kno
     assert.equal(selectBuild(state, {}).id, twoId);
 
     const rolledBack = selectBuild(state, { rollback: true });
+    rolledBack.activate();
     assert.equal(rolledBack.id, oneId);
     assert.equal(rolledBack.knownGood, twoId);
     assert.deepEqual(rolledBack.change, { kind: "rollback", from: twoId, to: oneId });
@@ -80,9 +83,41 @@ test("installing, restarting, promoting and rolling back keep the active and kno
     // A third build drops the oldest.
     const three = makeBuild(join(work, "three"), "three");
     const third = selectBuild(state, { build: three });
+    third.activate();
     assert.equal(third.knownGood, oneId);
     assert.deepEqual(readdirSync(join(state, "builds")).sort(), [buildId(listing(three)), "current.json", oneId].sort());
     assert.throws(() => selectBuild(state, { build: one, rollback: true }), /either --build or --rollback/u);
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("a start that never activates leaves the active and known-good builds and their folders as they were", () => {
+  const state = scratch();
+  const work = scratch();
+  try {
+    const one = makeBuild(join(work, "one"), "one");
+    const two = makeBuild(join(work, "two"), "two");
+    const three = makeBuild(join(work, "three"), "three");
+    selectBuild(state, { build: one }).activate();
+    selectBuild(state, { build: two }).activate();
+    const before = readFileSync(join(state, "builds", "current.json"), "utf8");
+    // A promotion that stops before it listens, and a rollback that does.
+    const staged = selectBuild(state, { build: three });
+    assert.equal(staged.id, buildId(listing(three)));
+    selectBuild(state, { rollback: true });
+    assert.equal(readFileSync(join(state, "builds", "current.json"), "utf8"), before, "nothing recorded without activation");
+    assert.ok(readdirSync(join(state, "builds")).includes(buildId(listing(one))), "the rollback target stays");
+    assert.equal(selectBuild(state, {}).id, buildId(listing(two)), "a plain restart serves the build that was active");
+    const rollback = selectBuild(state, { rollback: true });
+    assert.equal(rollback.id, buildId(listing(one)), "rollback still reaches the previous build");
+    rollback.activate();
+    assert.deepEqual(readdirSync(join(state, "builds")).sort(), [buildId(listing(one)), buildId(listing(two)), "current.json"].sort(), "the staged candidate is dropped at the next activation");
+    // A start that activates after another one changed the state refuses to overwrite it.
+    const stale = selectBuild(state, { build: three });
+    selectBuild(state, { rollback: true }).activate();
+    assert.throws(() => stale.activate(), /changed while this start was waiting/u);
   } finally {
     rmSync(state, { recursive: true, force: true });
     rmSync(work, { recursive: true, force: true });
@@ -94,6 +129,7 @@ test("a retained build changed on disk stops the start", () => {
   const work = scratch();
   try {
     const selected = selectBuild(state, { build: makeBuild(join(work, "one"), "one") });
+    selected.activate();
     writeFileSync(join(selected.folder, "assets", "entry.js"), "globalThis.marker = 'tampered';\n");
     assert.throws(() => selectBuild(state, {}), /has changed on disk/u);
   } finally {

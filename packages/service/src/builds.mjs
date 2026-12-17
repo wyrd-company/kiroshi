@@ -86,34 +86,49 @@ function retain(state, dist) {
 }
 
 /**
- * Chooses and verifies the build to serve. `build` installs a build folder and makes it active;
- * `rollback` re-activates the known-good build; with neither, the active build serves again.
- * Returns the active build's id, folder and file count, and the known-good id.
+ * Chooses and verifies the build to serve, without changing which build the state names as
+ * active or known-good. `build` stages a build folder in the state; `rollback` picks the
+ * known-good build; with neither, the active build serves again. Returns the chosen build's id,
+ * folder and file count, the known-good id it would leave, the change, and `activate()`, which
+ * records the change and keeps only those two builds. The service calls `activate()` only once it
+ * listens, so a start that fails, such as on a port still in use, leaves the active and known-good
+ * builds and their folders as they were.
  */
 export function selectBuild(state, { build, rollback = false }) {
   if (build && rollback) throw new Error("Pass either --build or --rollback, not both.");
   mkdirSync(join(state, BUILDS), { recursive: true, mode: 0o700 });
-  let current = readCurrent(state);
+  const before = readCurrent(state);
+  let next = before;
   let change = null;
   if (build) {
     const id = retain(state, build);
-    if (id !== current.active) {
-      change = { kind: "activate", from: current.active, to: id };
-      current = { active: id, knownGood: current.active ?? current.knownGood };
+    if (id !== before.active) {
+      change = { kind: "activate", from: before.active, to: id };
+      next = { active: id, knownGood: before.active ?? before.knownGood };
     }
   } else if (rollback) {
-    if (!current.knownGood) throw new Error("There is no known-good build to roll back to.");
-    change = { kind: "rollback", from: current.active, to: current.knownGood };
-    current = { active: current.knownGood, knownGood: current.active };
-  } else if (!current.active) {
+    if (!before.knownGood) throw new Error("There is no known-good build to roll back to.");
+    change = { kind: "rollback", from: before.active, to: before.knownGood };
+    next = { active: before.knownGood, knownGood: before.active };
+  } else if (!before.active) {
     throw new Error("No build has been installed. Start the service with --build <folder> first.");
   }
-  const { folder, files } = verifiedBuild(state, current.active);
-  if (current.knownGood) verifiedBuild(state, current.knownGood);
-  if (change) writeCurrent(state, current);
-  // Keep only the active and known-good builds.
-  for (const name of readdirSync(join(state, BUILDS))) {
-    if (name !== CURRENT && name !== current.active && name !== current.knownGood) rmSync(join(state, BUILDS, name), { recursive: true, force: true });
-  }
-  return { id: current.active, folder, files, knownGood: current.knownGood, change };
+  const { folder, files } = verifiedBuild(state, next.active);
+  if (next.knownGood) verifiedBuild(state, next.knownGood);
+  const activate = () => {
+    if (change) {
+      // Another start may have changed the state since this one read it; refuse to overwrite it.
+      const now = readCurrent(state);
+      if (now.active !== before.active || now.knownGood !== before.knownGood) {
+        throw new Error(`${join(state, BUILDS, CURRENT)} changed while this start was waiting to listen. Start again.`);
+      }
+      writeCurrent(state, next);
+    }
+    // Keep only the active and known-good builds.
+    for (const name of readdirSync(join(state, BUILDS))) {
+      if (name !== CURRENT && name !== next.active && name !== next.knownGood && !name.startsWith(".incoming-")) rmSync(join(state, BUILDS, name), { recursive: true, force: true });
+    }
+    return { active: next.active, knownGood: next.knownGood };
+  };
+  return { id: next.active, folder, files, knownGood: next.knownGood, change, activate };
 }

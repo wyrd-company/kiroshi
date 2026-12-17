@@ -71,3 +71,48 @@ test("serve logs the fingerprint and build, fingerprint and status read the same
   assert.equal(await exit, 0);
   assert.match(output, /"event":"stopped"/u);
 });
+
+test("a promotion that fails to listen changes nothing a restart or rollback serves", async () => {
+  const state = join(scratch, "promotion-state");
+  const builds = ["a", "b", "c"].map((name) => makeBuild(join(scratch, `promotion-${name}`), name));
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const serve = (...args) =>
+    new Promise((done) => {
+      const child = spawn(process.execPath, [bin, "serve", "--state", state, "--origin", origin, ...args], { env: { PATH: process.env.PATH } });
+      let output = "";
+      let error = "";
+      child.stdout.on("data", (chunk) => (output += chunk));
+      child.stderr.on("data", (chunk) => (error += chunk));
+      const finish = (code) => done({ code, output, error, child });
+      child.on("exit", finish);
+      child.stdout.on("data", () => {
+        if (output.includes('"event":"activated"')) {
+          child.removeListener("exit", finish);
+          done({ code: null, output, error, child });
+        }
+      });
+    });
+  const stop = (child) => new Promise((done) => (child.once("exit", done), child.kill("SIGTERM")));
+  const served = async () => (await (await fetch(`${origin}/healthz`)).json()).build;
+  const status = () => JSON.parse(cli("status", "--state", state).stdout).builds;
+
+  await stop((await serve("--build", builds[0])).child);
+  const b = await serve("--build", builds[1]);
+  const before = status();
+  const bId = await served();
+  // The replacement starts while the current process still holds the port, as a promotion does.
+  const failed = await serve("--build", builds[2]);
+  assert.equal(failed.code, 3);
+  assert.match(failed.error, /EADDRINUSE/u);
+  assert.deepEqual({ active: status().active, knownGood: status().knownGood }, { active: before.active, knownGood: before.knownGood }, "the failed start recorded nothing");
+  assert.equal(await served(), bId, "the running process kept serving");
+  await stop(b.child);
+  const restart = await serve();
+  assert.equal(await served(), bId, "a plain restart serves the build that was active");
+  await stop(restart.child);
+  const rollback = await serve("--rollback");
+  assert.equal(await served(), before.knownGood, "rollback reaches the build that was known-good");
+  assert.match(rollback.output, /"event":"activated"/u);
+  await stop(rollback.child);
+});
