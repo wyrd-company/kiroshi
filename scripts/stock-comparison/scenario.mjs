@@ -13,7 +13,7 @@ import { sleep, waitFor } from "../signed-check/lib.mjs";
 import { go, keys, PAGE_VIEWS, SETTINGS_VIEWS } from "../signed-check/walk.mjs";
 import { closeDialogs, desktopFiles, newThread } from "../signed-check/work.mjs";
 import { surface, split } from "./surface.mjs";
-import { brandOccurrences, normalizeText, NOTICE } from "./verdict.mjs";
+import { brandOccurrences, normalizeText, NOTICE, volatileView } from "./verdict.mjs";
 
 const REPLAY_MODELS = ["Showcase", "Plan and reads", "Write approval", "Question", "Multi turn", "Command output", "Heavy turn", "Long stream"];
 export const PROJECT = "/home/t3/project";
@@ -30,7 +30,7 @@ const TITLES = {
 const DRAFT = "Unsent draft that must survive";
 const FEEDBACK = "Synthetic line feedback: rename farewell";
 // Settings and pages whose numbers change from one moment to the next: resource use, storage sizes
-// and usage. Their digits are masked before comparing; their words, controls and layout are not.
+// and usage. Their lines with numbers are recorded but not compared; see volatileView.
 const VOLATILE = new Set(["diagnostics", "maintenance", "usage"]);
 
 // ---- Helpers ----
@@ -45,8 +45,6 @@ const backendThreads = (context, project = PROJECT) => {
 };
 const backendThread = (context, title, project) => backendThreads(context, project).find((thread) => thread.title === title) ?? null;
 const routeOf = (thread) => `#/${new URL(thread.link).pathname.split("/").slice(-2).join("/")}`;
-/** Masks the digits of a volatile view, after naming the arm's host, whose name has digits. */
-const mask = (value, host) => JSON.parse(JSON.stringify(value).split(host).join("<local-host>").replace(/\d/gu, "#"));
 
 async function pickModel(page, model) {
   await waitFor(async () => {
@@ -649,7 +647,7 @@ export const STEPS = [
           const firstFailure = entry.controls.findIndex((control) => /Show full error|Copy trace ID/u.test(control));
           if (firstFailure >= 0) entry.controls = entry.controls.slice(0, firstFailure);
         }
-        step.facts.settings[name] = VOLATILE.has(target) ? mask(entry, context.hostname) : entry;
+        step.facts.settings[name] = VOLATILE.has(target) ? volatileView(entry, context.hostname) : entry;
       }
       await closeDialogs(page);
       step.facts.pages = {};
@@ -660,7 +658,7 @@ export const STEPS = [
         await sleep(600);
         const facts = await read(context, step, `page ${name}`, { regions: ["main", "dialog"], controlsIn: spec.root });
         const entry = { route: facts.route, lines: [...lines(facts, "main"), ...lines(facts, "dialog")], controls: facts.controls };
-        step.facts.pages[name] = VOLATILE.has(name) ? mask(entry, context.hostname) : entry;
+        step.facts.pages[name] = VOLATILE.has(name) ? volatileView(entry, context.hostname) : entry;
       }
       await closeDialogs(page);
       await go(page, context.state.routes.question);

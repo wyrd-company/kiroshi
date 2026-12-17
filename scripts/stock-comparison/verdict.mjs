@@ -24,7 +24,7 @@ export function normalizeText(text, { hosts = [] } = {}) {
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, "<id>")
     .replace(/\bt3-[0-9a-f]{8}-[0-9a-f]{16}\b/gu, "t3-<worktree>")
     .replace(/\bt3\/[0-9a-f]{8}\b/gu, "t3/<worktree>")
-    .replace(/\b\d{1,2}:\d{2}(:\d{2})?\s?(AM|PM)\b/gu, "<time>")
+    .replace(/(?<!\d)\d{1,2}:\d{2}(:\d{2})?\s?(AM|PM)\b/gu, "<time>")
     .replace(/\b(\d+h\s?)?(\d+m\s?)?\d+(\.\d+)?s\b/gu, "<elapsed>")
     .replace(/\b\d+h\s?\d+m\b|\b\d+m\b(?= ago)/gu, "<elapsed>")
     .replace(/\b(\d+|a|an) (second|minute|hour|day)s? ago\b/gu, "<ago>")
@@ -34,6 +34,18 @@ export function normalizeText(text, { hosts = [] } = {}) {
     .replace(/[ \t]+/gu, " ")
     .replace(/\s*\n\s*/gu, "\n")
     .trim();
+}
+
+/**
+ * A view whose numbers change from one moment to the next, such as Settings → Diagnostics' resource
+ * monitor or the usage page: its lines without numbers and its controls are compared; the lines
+ * with numbers are kept under `_values`, which is not compared, with their digits masked.
+ */
+export function volatileView(entry, host) {
+  const named = (line) => (host ? line.split(host).join("<local-host>") : line);
+  const masked = (line) => named(line).replace(/\d+(?:[.,]\d+)*/gu, "#");
+  const lines = entry.lines.map(named);
+  return { ...entry, lines: lines.filter((line) => !/\d/u.test(line)), controls: entry.controls.map(masked), _values: lines.filter((line) => /\d/u.test(line)).map(masked) };
 }
 
 // Kiroshi's identity, which parity sets aside and the identity audit records. In the bundled
@@ -142,6 +154,7 @@ export function identityAudit(steps, review) {
   const unknownReasons = review.contexts.filter((entry) => (entry.reason || !entry.question) && !review.reasons.includes(entry.reason));
   return {
     surfaces: steps.filter((step) => step.kiroshi?.frontend === "kiroshi").reduce((count, step) => count + (step.kiroshi.identity?.length ?? 0), 0),
+    withoutNotice: steps.filter((step) => step.kiroshi?.frontend === "kiroshi").flatMap((step) => (step.kiroshi.identity ?? []).filter((surface) => !surface.notice).map((surface) => `${step.id} (${surface.surface})`)),
     mentions: [...distinct.values()],
     notices: rows.filter((row) => row.kind === "notice"),
     unreviewed,
@@ -206,7 +219,9 @@ export function reportMarkdown(results, settled) {
   for (const row of settled.identity.notices) byNotice.set(row.notice, [...(byNotice.get(row.notice) ?? []), `${row.step} (${row.surface})`]);
   for (const [notice, where] of byNotice) lines.push(`| ${cell(notice)} | ${where.length} surfaces: ${cell(where.join(", "))} |`);
   const surfacesRead = settled.identity.surfaces;
-  if (surfacesRead) lines.push("", `Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.`);
+  if (surfacesRead) lines.push("", `Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.${settled.identity.withoutNotice.length ? ` Without one: ${settled.identity.withoutNotice.join(", ")}.` : ""}`);
+  lines.push("", "## Document loads", "", "Each new document the scenario loaded, from the trigger until the window passed the usable check and until it visibly showed the sidebar's text.", "", "| Arm | Step | DOM ready | Visible |", "| --- | --- | --- | --- |");
+  for (const load of results.loads ?? []) lines.push(`| ${load.arm} | \`${load.step}\` | ${load.domReadyMs ?? "not usable"} ms | ${load.visibleMs ?? "?"} ms |`);
   // Surfaces that took noticeably longer to settle in one arm: not a parity failure, but visible.
   const slow = [];
   for (const step of results.steps ?? []) {

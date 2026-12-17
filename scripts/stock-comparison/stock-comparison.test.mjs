@@ -6,7 +6,7 @@ import { test } from "node:test";
 import changeSet from "../../derivation/change-set.mjs";
 import { CHANGED_SURFACES, EVIDENCE, surfaceOf } from "./changed-surfaces.mjs";
 import { STEPS } from "./scenario.mjs";
-import { brandOccurrences, comparable, differences, identityAudit, normalizeText, NOTICE, settle } from "./verdict.mjs";
+import { brandOccurrences, comparable, differences, identityAudit, normalizeText, NOTICE, settle, volatileView } from "./verdict.mjs";
 
 const REVIEW = { reasons: ["author", "desktop"], contexts: [{ context: "<time> ¦ [T3 Code]", reason: "author" }] };
 
@@ -20,6 +20,9 @@ test("normalizing removes what differs between any two runs", () => {
   const text = "Thread 6aa062be-3d27-4a52-9345-61e6a6bc90a3 at 7:10 PM, Worked for 5.2s on 950ab83fb76e, worktree t3-95573319-2a7ca4a9aa18be04 on t3/95573319, 3 minutes ago";
   assert.equal(normalizeText(text, { hosts: ["950ab83fb76e"] }), "Thread <id> at <time>, Worked for <elapsed> on <local-host>, worktree t3-<worktree> on t3/<worktree>, <ago>");
   assert.equal(normalizeText("Working for 2m 40s"), "Working for <elapsed>");
+  // A clock time glued to the word before it, as the snooze menu shows "In 1 hour8:41 PM".
+  assert.equal(normalizeText("In 1 hour8:41 PM"), "In 1 hour<time>");
+  assert.equal(normalizeText("now\n2m\nSettle"), "<ago>\n<ago>\nSettle");
   // Text that only looks like a number stays.
   assert.equal(normalizeText("12 passed, clamp(12, 0, 10)"), "12 passed, clamp(12, 0, 10)");
 });
@@ -28,6 +31,16 @@ test("the app's name and Kiroshi's notice row are set aside for parity", () => {
   const bundled = { title: "T3 Code (Beta)", lines: ["Legal", "Open source licenses"], heading: "Welcome to T3 Code" };
   const kiroshi = { title: "Kiroshi (Beta)", lines: ["Legal", "Kiroshi", NOTICE, "Open source licenses"], heading: "Welcome to Kiroshi" };
   assert.deepEqual(differences(comparable(bundled), comparable(kiroshi)), []);
+});
+
+test("a volatile view compares its words and controls, not its numbers", () => {
+  const a = volatileView({ lines: ["Resource monitor", "Server 12.5% 312 MB", "host-a"], controls: ["button: Collapse 1 row"] }, "host-a");
+  const b = volatileView({ lines: ["Resource monitor", "Server 3.1% 98.2 MB", "host-b"], controls: ["button: Collapse 12 rows"] }, "host-b");
+  assert.deepEqual(differences(comparable(a), comparable(b)), [{ path: "controls[0]", bundled: "button: Collapse # row", kiroshi: "button: Collapse # rows" }]);
+  assert.deepEqual(a._values, ["Server #% # MB"]);
+  // A word that changes still shows.
+  const c = volatileView({ lines: ["Resource monitor", "Kiroshi tools"], controls: [] });
+  assert.equal(differences(comparable({ ...a, controls: [] }), comparable({ ...c })).length, 1);
 });
 
 test("any other difference is a mismatch, with its path", () => {

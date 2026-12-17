@@ -168,7 +168,7 @@ async function runArm(arm, chromium, cdpPort) {
   const observed = {};
   for (const step of STEPS) {
     const required = step.id === "bundled-setup" || step.id === "switch-frontend";
-    const entry = { checks: [], facts: {}, identity: [], timing: [], startedAt: now() };
+    const entry = { id: step.id, checks: [], facts: {}, identity: [], timing: [], startedAt: now() };
     observed[step.id] = entry;
     if (stepFilter && !required && !stepFilter.test(step.id)) {
       entry.skipped = "not selected by --steps";
