@@ -225,8 +225,8 @@ const check = (entry, condition, message) => {
 };
 
 /** One line of a part's observed sequence, with its time. */
-const step = (entry, list, desktop, observed) => {
-  const line = { at: now(), desktop, observed };
+const step = (entry, list, desktop, observed, at = now()) => {
+  const line = { at, desktop, observed };
   list.push(line);
   environment.log("sequence", { detail: `${entry.part}: ${desktop}: ${observed}` });
   return line;
@@ -528,7 +528,8 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     releasedAt: new Date(released).toISOString(),
     watchAcceptedAt: watchAccepted?.at ?? null,
     documents: Object.fromEntries(watching.map(({ side }) => [side, { documentAt: record.desktops[side].load.timeOrigin === null ? null : new Date(record.desktops[side].load.timeOrigin).toISOString(), documentsBeforeRelease: record.desktops[side].documentsBeforeRelease, inOrder: record.desktops[side].inOrder }])),
-    inOrder: watching.length > 0 && watching.every(({ side }) => record.desktops[side].inOrder),
+    // With no Desktop following the service there is no order to show.
+    inOrder: watching.length ? watching.every(({ side }) => record.desktops[side].inOrder) : null,
   };
   const gates = {};
   const each = (sides_, test) => sides_.every(({ side }) => test(record.desktops[side]));
@@ -560,10 +561,10 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
   record.workCheck = first?.workKept.items ?? null;
   record.summary = { noListenerMs: record.noListenerMs, secondIntervalMs: record.secondIntervalMs, watchAcceptedAfterReleaseMs: record.watchAcceptedAfterReleaseMs, windowShowsBuildAfterReleaseMs: record.windowShowsBuildAfterReleaseMs, documentsLoaded: record.documentsLoaded, expectedDocuments: first?.expectedDocuments ?? 0, probe: record.probe ? { probe: record.probe.probe, interval: record.probe.interval, unavailable: record.probe.unavailable ?? record.probe.intermediate?.unavailable ?? null, sameDocument: record.probe.sameDocument ?? null, view: record.probe.view?.observed ?? null } : null, gates, chronology: record.chronology, work: Object.values(record.desktops).every((desk) => desk.workKept?.passed !== false), desktops: Object.fromEntries(Object.entries(record.desktops).map(([side, desk]) => [side, desk.landing.startsWith("none") ? { landing: desk.landing, untouched: desk.untouched } : { landing: desk.landing, domReadyMs: desk.load.domReadyMs, visibleMs: desk.load.visibleMs, documents: desk.documentsLoaded, inOrder: desk.inOrder }])) };
   const probeText = record.probe ? `; ${probe} probe in interval ${interval}: ${probe === "reload" ? (record.probe.intermediate.unavailable ? "Desktop's unavailable page" : JSON.stringify(record.probe.intermediate)) : record.probe.view.ok && record.probe.sameDocument ? `${record.probe.target} shown in the same document` : record.probe.view.observed}` : "";
-  step(entry, sequence, "service", `${label}: the ${servedRole} build's process replaced the old one under the same key; no listener for ${seconds(record.noListenerMs)}, its watch path held ${seconds(record.secondIntervalMs)}${probeText}; released, first watch accepted ${seconds(record.watchAcceptedAfterReleaseMs)} later, ${watchOpens.length} accepted in all`);
+  step(entry, sequence, "service", `${label}: the ${servedRole} build's process replaced the old one under the same key; no listener for ${seconds(record.noListenerMs)}, its watch path held ${seconds(record.secondIntervalMs)}${probeText}; released, ${watchAccepted ? `first watch accepted ${seconds(record.watchAcceptedAfterReleaseMs)} later, ${watchOpens.length} accepted in all` : "no watch accepted"}`, record.timeline["watch released"]);
   for (const { side } of watching) {
     const desk = record.desktops[side];
-    step(entry, sequence, side, `${label}: ${desk.documentsLoaded} new document${desk.documentsLoaded === 1 ? "" : "s"}; ${desk.landing === "kiroshi" ? `the ${servedRole} build started` : `the ${servedRole} build's mismatch page (built for ${desk.page?.builtFor}, installed ${desk.page?.installed})`}, DOM check ${seconds(desk.load.domReadyMs)} and visible ${seconds(desk.load.visibleMs)} after the release; ${desk.inOrder ? "in order" : "out of order"}; work ${desk.workKept.passed ? `intact (${Object.keys(desk.workKept.items).join(", ")})` : JSON.stringify(desk.workKept.items)}`);
+    step(entry, sequence, side, `${label}: ${desk.documentsLoaded} new document${desk.documentsLoaded === 1 ? "" : "s"}; ${desk.landing === "kiroshi" ? `the ${servedRole} build started` : `the ${servedRole} build's mismatch page (built for ${desk.page?.builtFor}, installed ${desk.page?.installed})`}, DOM check ${seconds(desk.load.domReadyMs)} and visible ${seconds(desk.load.visibleMs)} after the release; ${desk.inOrder ? "in order" : "out of order"}; work ${desk.workKept.passed ? `intact (${Object.keys(desk.workKept.items).join(", ")})` : JSON.stringify(desk.workKept.items)}`, desk.load.at);
   }
   for (const { side } of idle) {
     const desk = record.desktops[side];
