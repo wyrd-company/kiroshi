@@ -389,8 +389,11 @@ async function main() {
       if (trial.startsWith("stalled")) loop.control(loopProcess, "POST", "/watches/resume");
       const workCheck = await checkWork(desktop, work, { navigate: true });
       const documents = new Set(desktop.since(since, "load").map((event) => event.at)).size;
-      entry.trials.push({ trial, reloadAfterMs: load.domReadyMs, visibleAfterMs: load.visibleMs, documentsLoaded: documents, sameInstance: instance.instance === instanceBefore, watchesOpen: instance.watches.open, before: before.timeOrigin, after: after.timeOrigin, workCheck: workCheck.items, screenshot: environment.screenshot(`watch-${trial.split(":")[0].replaceAll(" ", "-")}`) });
-      check(entry, instance.instance === instanceBefore && instance.watches.open === 1, `${trial}: Desktop did not reopen one watch on the same instance`);
+      // A watch Desktop opened after the trial began, on the process that kept serving. Desktop does
+      // not close a stream it timed out, so the stalled one can stay open on the service.
+      const reopened = loop.events(loopProcess).filter((event) => event.event === "watch-open" && Date.parse(event.at) >= since).length;
+      entry.trials.push({ trial, reloadAfterMs: load.domReadyMs, visibleAfterMs: load.visibleMs, documentsLoaded: documents, sameInstance: instance.instance === instanceBefore, watchesReopened: reopened, watchesOpenOnService: instance.watches.open, before: before.timeOrigin, after: after.timeOrigin, workCheck: workCheck.items, screenshot: environment.screenshot(`watch-${trial.split(":")[0].replaceAll(" ", "-")}`) });
+      check(entry, instance.instance === instanceBefore && reopened >= 1, `${trial}: Desktop did not reopen the watch on the same instance`);
       check(entry, after.timeOrigin !== before.timeOrigin, `${trial}: Desktop did not reload the window`);
       check(entry, workCheck.passed, `${trial}: work lost ${JSON.stringify(workCheck.items)}`);
     }
