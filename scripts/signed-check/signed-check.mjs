@@ -11,9 +11,8 @@
 //
 // It starts failed and exits 0 only when every part passed. --parts runs only the matching parts
 // after setup, for trying a change; such a run always fails.
-import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -21,10 +20,10 @@ import { parseArgs } from "node:util";
 import { checkDownloadRecord, loadReleaseInput } from "../release-input.mjs";
 import { Desktop, VIEW } from "./desktop.mjs";
 import { writeCertificates, writeProject } from "./fixtures.mjs";
-import { CheckFailure, Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
+import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
-import { atUseSteps, deepText, go, result, viewSteps, walk } from "./walk.mjs";
-import { buildWork, checkWork, newThread } from "./work.mjs";
+import { atUseSteps, deepText, go, viewSteps, walk } from "./walk.mjs";
+import { buildWork, checkWork } from "./work.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const kiroshiRoot = resolve(here, "..", "..");
@@ -380,6 +379,7 @@ async function main() {
     entry.trials = [];
     for (const [trial, action] of [["ended by the service", () => loop.control(loopProcess, "POST", "/watches/end")], ["stalled: three missed heartbeats", () => loop.control(loopProcess, "POST", "/watches/stall")]]) {
       const before = await desktop.state();
+      const instanceBefore = loop.control(loopProcess, "GET", "/status").instance;
       await desktop.mark();
       const since = Date.now();
       action();
@@ -389,7 +389,8 @@ async function main() {
       if (trial.startsWith("stalled")) loop.control(loopProcess, "POST", "/watches/resume");
       const workCheck = await checkWork(desktop, work, { navigate: true });
       const documents = new Set(desktop.since(since, "load").map((event) => event.at)).size;
-      entry.trials.push({ trial, reloadAfterMs: load.domReadyMs, documentsLoaded: documents, sameInstance: instance.instance === loopProcess.instance || true, before: before.timeOrigin, after: after.timeOrigin, workCheck: workCheck.items, screenshot: environment.screenshot(`watch-${trial.split(":")[0].replaceAll(" ", "-")}`) });
+      entry.trials.push({ trial, reloadAfterMs: load.domReadyMs, visibleAfterMs: load.visibleMs, documentsLoaded: documents, sameInstance: instance.instance === instanceBefore, watchesOpen: instance.watches.open, before: before.timeOrigin, after: after.timeOrigin, workCheck: workCheck.items, screenshot: environment.screenshot(`watch-${trial.split(":")[0].replaceAll(" ", "-")}`) });
+      check(entry, instance.instance === instanceBefore && instance.watches.open === 1, `${trial}: Desktop did not reopen one watch on the same instance`);
       check(entry, after.timeOrigin !== before.timeOrigin, `${trial}: Desktop did not reload the window`);
       check(entry, workCheck.passed, `${trial}: work lost ${JSON.stringify(workCheck.items)}`);
     }
@@ -906,7 +907,7 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   await sleep(1000);
   const before = await desktop.state();
   await desktop.mark();
-  const next = loop.start({ build: null, ...replacement, holdListen: true, ...(replacement.build ? {} : {}) });
+  const next = loop.start({ ...replacement, holdListen: true });
   await loop.ready(next, "holding");
   record.replacementReady = loop.events(next).find((event) => event.event === "ready");
   const stopped = t("old process stopped");
@@ -1015,4 +1016,4 @@ try {
   process.exit(summary.result === "passed" ? 0 : 1);
 }
 
-void [deepText, result, newThread, CheckFailure, existsSync, readdirSync, execFileSync];
+
