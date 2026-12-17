@@ -42,7 +42,12 @@ export function summarize(results) {
   if (atUse?.exceptions) {
     lines.push("## Features that fetch assets at use: exceptions for the operator", "", "| Feature | During the outage | Works after the service returned | How |", "| --- | --- | --- | --- |");
     for (const exception of atUse.exceptions) lines.push(`| ${cell(exception.step)} | ${cell(exception.duringOutage)} | ${exception.worksAfterReturn ? "yes" : "no"} | ${cell(exception.recoveredBy)} |`);
-    lines.push("", `Worked during the outage: ${(atUse.firstUse ?? []).filter((record) => record.ok).map((record) => record.id).join("; ") || "none"}.`, "");
+    lines.push("", `Worked during the outage: ${(atUse.firstUse ?? []).filter((record) => record.ok && !record.unreachable).map((record) => record.id).join("; ") || "none"}.`, "");
+    if (atUse.notExercised?.length) {
+      lines.push("Not exercised here, for the operator: their assets fetched at use load only with something this check cannot provide.", "", "| Feature | What the window showed | Why not exercised |", "| --- | --- | --- |");
+      for (const item of atUse.notExercised) lines.push(`| ${cell(item.step)} | ${cell(item.observed)} | ${cell(item.reason)} |`);
+      lines.push("");
+    }
   }
   if (results.measurements) {
     lines.push(`## Startup and memory (medians of ${results.measurements.coldStarts} cold starts each)`, "", "| Variant | DOM ready | Visible | First contentful paint | JS heap | DOM nodes | Requests | Renderer PSS |", "| --- | --- | --- | --- | --- | --- | --- | --- |");

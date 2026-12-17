@@ -6,8 +6,8 @@
 // AT_USE_STEPS each use, for the first time in the document, a feature the build report lists as
 // fetching assets at use, and say which assets may fail in it and what the user then sees.
 import { openNewTerminal, runInTerminal } from "../outage-check/terminal.mjs";
-import { desktopFiles, newThread, terminalTakesInput } from "./work.mjs";
-import { sleep } from "./lib.mjs";
+import { closeDialogs, desktopFiles, newThread, terminalTakesInput } from "./work.mjs";
+import { distinctColours, sleep } from "./lib.mjs";
 
 export const result = (ok, observed) => ({ ok: Boolean(ok), observed });
 
@@ -21,19 +21,7 @@ export const deepText = (page) =>
 const visible = (page, selector) => page.evaluate((target) => [...document.querySelectorAll(target)].some((element) => element.getClientRects().length > 0), selector);
 const errorText = async (page) => (/(Unable to load[^\n]{0,80}|Setting up fake worker failed[^\n]{0,80}|[^\n]{0,40}unavailable[^\n]{0,60}|could not[^\n]{0,60}|failed to[^\n]{0,60}|Something went wrong\.)/iu.exec(await deepText(page)) ?? [null])[0];
 
-/**
- * Presses a shortcut with nothing focused. Escape closes an open dialog first; it is never pressed
- * otherwise, because in a thread with a running turn it stops the turn.
- */
-export async function closeDialogs(page) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const open = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]')].some((element) => element.getClientRects().length > 0 && !element.closest("[data-slot=toast-portal]")));
-    if (!open) return;
-    await page.keyboard.press("Escape");
-    await sleep(300);
-  }
-}
-
+/** Presses a shortcut with nothing focused, after closing any open dialog. */
 export async function keys(page, combo) {
   await closeDialogs(page);
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
@@ -71,17 +59,14 @@ const filePanel = (name, test) => async ({ page }) =>
     return result(ok, ok ? `${name} opened with its content` : (await errorText(page)) ?? (open ? "content missing" : "tab missing"));
   });
 
-async function renderedColours(page, locator) {
-  const png = (await locator.screenshot()).toString("base64");
-  return page.evaluate(async (data) => {
-    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
-    context.drawImage(image, 0, 0);
-    const pixels = context.getImageData(0, 0, image.width, image.height).data;
-    const colours = new Set();
-    for (let index = 0; index < pixels.length; index += 4) colours.add((pixels[index] << 16) | (pixels[index + 1] << 8) | pixels[index + 2]);
-    return colours.size;
-  }, png);
+/**
+ * Counts the colours an element shows on screen, from the display. The window sits at the
+ * screen's origin, so its page coordinates are screen coordinates.
+ */
+async function renderedColours(context, locator) {
+  const box = await locator.boundingBox();
+  if (!box || box.width < 4 || box.height < 4) return 0;
+  return distinctColours(context.environment.region(Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)));
 }
 
 const SETTINGS = ["general", "appearance", "chat", "threads", "connections", "projects", "providers", "keybindings", "archived", "about", "access", "beta", "browser", "devices", "diagnostics", "diffs", "integrations", "labs", "maintenance", "scheduled-tasks", "secrets", "snap-shot", "source-control", "storage", "tools", "voice", "worktrees"];
@@ -266,12 +251,14 @@ export function atUseSteps({ marker }) {
       id: "terminal font preview: Settings → Appearance",
       feature: "terminal",
       action: ({ page }) => go(page, "#/settings/appearance"),
-      check: ({ page }) =>
+      check: (context) =>
         poll(async () => {
-          const preview = page.getByLabel("Terminal font preview", { exact: true }).first();
+          const preview = context.page.getByLabel("Terminal font preview", { exact: true }).first();
           if (!(await preview.isVisible().catch(() => false))) return result(false, "no terminal font preview");
-          const colours = await renderedColours(page, preview).catch(() => 0);
-          return result(colours >= 500, `the terminal font preview shows ${colours} colours`);
+          await preview.scrollIntoViewIfNeeded().catch(() => {});
+          // Drawn, the preview shows hundreds of colours; without the engine it is nearly blank.
+          const colours = await renderedColours(context, preview).catch(() => 0);
+          return result(colours >= 200, `the terminal font preview shows ${colours} colours`);
         }, 10),
       recover: async ({ page }) => {
         await go(page, "#/settings/general");
@@ -365,10 +352,13 @@ export function atUseSteps({ marker }) {
       check: ({ page }) => poll(async () => {
         const state = await page.evaluate(() => {
           const dialog = [...document.querySelectorAll('[role="dialog"]')].find((element) => /in another app/iu.test(element.innerText));
-          return { text: dialog?.innerText.slice(0, 80) ?? null, images: dialog ? [...dialog.querySelectorAll("img")].map((image) => ({ src: image.getAttribute("src"), loaded: image.complete && image.naturalWidth > 0 })) : [] };
+          return { text: dialog?.innerText.replace(/\s+/gu, " ").slice(0, 160) ?? null, signIn: Boolean(dialog && /Sign in to T3 Connect/u.test(dialog.innerText)), images: dialog ? [...dialog.querySelectorAll("img")].map((image) => image.complete && image.naturalWidth > 0) : [] };
         });
-        const ok = state.text !== null && state.images.length > 0 && state.images.every((image) => image.loaded);
-        return result(ok, state.text === null ? "no dialog" : `dialog with ${state.images.filter((image) => image.loaded).length} of ${state.images.length} images loaded`);
+        if (state.text === null) return result(false, "no dialog");
+        // Signed out of T3 Connect, the dialog shows only its sign-in step; the app images it
+        // fetches at use appear after sign-in, which needs an account this check does not have.
+        if (state.signIn && state.images.length === 0) return { ...result(true, `the dialog shows its T3 Connect sign-in step: ${state.text}`), unreachable: "the dialog's app images appear only after T3 Connect sign-in, which needs a real account" };
+        return result(state.images.length > 0 && state.images.every(Boolean), `dialog with ${state.images.filter(Boolean).length} of ${state.images.length} images loaded`);
       }),
       after: ({ page }) => closeDialogs(page),
       atUse: [atUse(/\/assets\/[\w.-]+\.(?:png|svg|webp)$/u, /images loaded/u)],
@@ -376,17 +366,20 @@ export function atUseSteps({ marker }) {
     {
       id: "read aloud: a finished reply",
       feature: "read aloud",
-      action: async ({ page, work }) => {
+      action: async ({ page, reply }) => {
         await closeDialogs(page);
-        await go(page, work.route);
-        await sleep(1500);
-        await page.locator('button[aria-label="Read aloud"]').first().click({ timeout: 10_000 });
+        await go(page, reply.route);
+        await sleep(2000);
+        await page.locator('button[aria-label="Read aloud"]:visible').last().click({ timeout: 10_000 });
       },
       check: ({ page }) => poll(async () => {
-        const state = await page.evaluate(() => ({ bar: Boolean(document.querySelector('[role="toolbar"][aria-label="Read aloud"]')), text: document.body.innerText.match(/Could not read aloud[^\n]*|Reading aloud[^\n]*|Preparing[^\n]*|Downloading[^\n]*/u)?.[0] ?? null }));
+        const state = await page.evaluate(() => ({ bar: Boolean(document.querySelector('[role="toolbar"][aria-label="Read aloud"]')), text: document.body.innerText.match(/Could not read aloud[^\n]*|Downloading[^\n]*|Preparing[^\n]*|Pause[^\n]*/u)?.[0] ?? null }));
         return result(state.bar && !/Could not/u.test(state.text ?? ""), state.text ?? (state.bar ? "the read aloud bar is open" : "no read aloud bar"));
       }, 20),
-      after: ({ page }) => closeDialogs(page),
+      after: async ({ page }) => {
+        const stop = page.locator('[role="toolbar"][aria-label="Read aloud"] button[aria-label^="Stop"], [role="toolbar"][aria-label="Read aloud"] button[aria-label^="Close"]');
+        if (await stop.count()) await stop.first().click().catch(() => {});
+      },
       atUse: [atUse(/\/assets\/[\w.-]+\.(?:json|bin|onnx|wasm|js)$/u, /Could not read aloud/u)],
     },
     {
@@ -399,31 +392,70 @@ export function atUseSteps({ marker }) {
         await page.locator('button[aria-label="Start voice input"]').first().click({ timeout: 10_000 });
       },
       check: ({ page }) => poll(async () => {
-        const text = await page.evaluate(() => document.body.innerText.match(/[^\n]*(?:microphone|Microphone|voice|Voice|Listening|Recording)[^\n]*/u)?.[0] ?? null);
+        const text = await page.evaluate(() => document.body.innerText.match(/[^\n]*(?:microphone|Microphone|Downloading model[^\n]*|Listening|Could not[^\n]*voice)[^\n]*/u)?.[0] ?? null);
         const listening = await visible(page, 'button[aria-label="Stop voice input"]');
-        return result(listening, text ?? (listening ? "listening" : "no voice input state"));
+        if (listening) return result(true, "listening");
+        // The container has no microphone, and the speech model downloads from outside the service.
+        if (text && /Downloading model|microphone/iu.test(text)) return { ...result(true, text), unreachable: "voice input needs a microphone and a speech model downloaded from outside the service; the container has no microphone" };
+        return result(false, text ?? "no voice input state");
       }, 10),
       after: async ({ page }) => {
-        const stop = page.locator('button[aria-label="Stop voice input"]');
-        if (await stop.count()) await stop.first().click().catch(() => {});
+        for (const label of ["Stop voice input", "Cancel voice input"]) {
+          const button = page.locator(`button[aria-label="${label}"]`);
+          if (await button.count()) await button.first().click().catch(() => {});
+        }
+        const cancel = page.locator('button[aria-label^="Cancel"]:visible');
+        if (await cancel.count()) await cancel.first().click().catch(() => {});
         await closeDialogs(page);
       },
       atUse: [atUse(/\/assets\/[\w.-]+\.js$/u, /microphone|voice/iu)],
     },
     {
-      id: "notification sound: choose a mode with sound",
+      id: "notification sound: Sound only, then a turn finishes",
       feature: "notification and capture sounds",
-      action: ({ page }) => go(page, "#/settings/general"),
-      check: async ({ page, desktop }) => {
-        const before = Date.now();
-        const option = page.getByText(/sound/iu).first();
-        if (!(await option.isVisible().catch(() => false))) return result(false, "no sound option in General");
-        await option.click();
-        await sleep(2500);
-        const audio = desktop.since(before).filter((event) => /\.(?:mp3|wav|ogg)$/u.test(event.url ?? ""));
-        return result(audio.length === 0, audio.length ? `sound requests failed: ${audio.map((event) => event.url.split("/").pop()).join(", ")}` : "chose a sound mode");
+      action: async (context) => {
+        const { page, environment } = context;
+        await closeDialogs(page);
+        await go(page, "#/settings/general");
+        await page.locator('[aria-label="Thread notifications"]').first().click({ timeout: 10_000 });
+        await sleep(600);
+        await page.locator('[role="option"]', { hasText: "Sound only" }).first().click({ timeout: 10_000 });
+        await sleep(600);
+        await closeDialogs(page);
+        context.soundSince = Date.now();
+        environment.desktopShell(`timeout 240 /opt/t3-server/t3 thread start /home/t3/project 'Synthetic sound ${marker}' --title 'Synthetic sound ${marker}' --provider devReplay --model showcase --wait >/dev/null 2>&1 || true`);
+        await sleep(3000);
       },
-      atUse: [atUse(/\.(?:mp3|wav|ogg)$/u, /sound requests failed/u)],
+      check: async ({ desktop, soundSince }) => {
+        const audio = desktop.since(soundSince).filter((event) => /\.(?:mp3|wav|ogg)(?:\?|$)/u.test(event.url ?? ""));
+        const failed = audio.filter((event) => event.kind.startsWith("failed"));
+        if (failed.length) return result(false, `the sound for the finished turn failed to load: ${[...new Set(failed.map((event) => event.url.split("/").pop()))].join(", ")}`);
+        return result(true, "the finished turn played its sound or requested none");
+      },
+      atUse: [atUse(/\.(?:mp3|wav|ogg)$/u, /sound for the finished turn failed/u)],
+    },
+    {
+      id: "device previews: the Device panel",
+      feature: "device previews (phone and tablet frames)",
+      action: async ({ page }) => {
+        await closeDialogs(page);
+        await go(page, "#/");
+        await sleep(1500);
+        if ((await page.locator('button[aria-label="Add panel surface"]:visible').count()) === 0) await page.locator('button[aria-label="Toggle right panel"]').first().click();
+        await sleep(800);
+        await page.locator('button[aria-label="Add panel surface"]:visible').first().click({ timeout: 10_000 });
+        await sleep(600);
+        await page.locator('[role="menuitem"]', { hasText: "Device" }).first().click({ timeout: 10_000 });
+        await sleep(2000);
+      },
+      check: ({ page }) => poll(async () => {
+        const text = await page.evaluate(() => document.body.innerText.match(/Set up devices[\s\S]{0,120}|Device hub[^\n]*/u)?.[0]?.replace(/\s+/gu, " ") ?? null);
+        // The frames draw only around a running simulator or emulator, which needs the device hub.
+        if (text) return { ...result(true, `the Device panel shows: ${text}`), unreachable: "the phone and tablet frames draw only around a running simulator or emulator, which this container cannot run" };
+        return result(false, "no Device panel");
+      }, 10),
+      after: ({ page }) => closeDialogs(page),
+      atUse: [atUse(/\/assets\/[\w.-]+\.(?:glb|gltf)$/u)],
     },
   ];
 }
@@ -454,7 +486,7 @@ export async function walk(context, steps, { tag }) {
     }
     const shot = environment.screenshot(`${tag}-${String(index + 1).padStart(2, "0")}`);
     const failures = desktop.since(started).filter((event) => event.kind === "failed-response" || event.kind === "failed-request").map(({ url, status, failure, document }) => ({ path: url.replace("t3code://app", ""), status: status ?? null, failure: failure ?? null, document }));
-    records.push({ id: step.id, view: step.view ?? null, feature: step.feature ?? null, ok: outcome.ok, observed: outcome.observed, timeOrigin: state?.timeOrigin ?? null, marker: state?.marker ?? null, unavailable: state?.unavailable ?? null, hash: state?.hash ?? null, failures, atUse: step.atUse ?? [], screenshot: shot, ms: Date.now() - started });
+    records.push({ id: step.id, view: step.view ?? null, feature: step.feature ?? null, ok: outcome.ok, observed: outcome.observed, unreachable: outcome.unreachable ?? null, timeOrigin: state?.timeOrigin ?? null, marker: state?.marker ?? null, unavailable: state?.unavailable ?? null, hash: state?.hash ?? null, failures, atUse: step.atUse ?? [], screenshot: shot, ms: Date.now() - started });
     try {
       await step.after?.(context);
     } catch {}

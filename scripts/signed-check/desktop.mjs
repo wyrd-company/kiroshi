@@ -243,6 +243,8 @@ export class Desktop {
       result.pickerError = this.environment.screenshot(`${shot}-picker-refused`);
       this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" windowactivate --sync key Escape 2>/dev/null || true');
       await sleep(800);
+      if (this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0) this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" windowclose 2>/dev/null || true');
+      await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length === 0, "The picker did not close", 10_000);
     }
     return result;
   }

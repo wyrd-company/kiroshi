@@ -46,6 +46,20 @@ async function compose(page, text) {
  * Starts a new thread in the synthetic project. With more than one project, New thread first asks
  * which one, with the current project selected.
  */
+/**
+ * Closes open dialogs, menus and notifications. Escape is pressed only while one is open; in a
+ * thread with a running turn it would stop the turn.
+ */
+export async function closeDialogs(page) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const open = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]')].some((element) => element.getClientRects().length > 0 && !element.closest("[data-slot=toast-portal]")));
+    if (!open) break;
+    await page.keyboard.press("Escape");
+    await sleep(300);
+  }
+  for (const dismiss of await page.locator('button[aria-label="Dismiss notification"]:visible').all()) await dismiss.click().catch(() => {});
+}
+
 export async function newThread(page, project = "project") {
   const before = await page.evaluate(() => location.hash);
   await page.locator('button[aria-label="New thread"]').first().click();
@@ -71,6 +85,7 @@ const backendThread = (environment, title) => environment.backendThreads().find(
  */
 export async function buildWork(desktop, label) {
   const { environment, page } = desktop;
+  await closeDialogs(page);
   const approvalTitle = `Synthetic approval ${label}`;
   const streamTitle = `Synthetic stream ${label}`;
   await newThread(page);

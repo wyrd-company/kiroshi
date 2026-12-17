@@ -640,6 +640,12 @@ async function main() {
   });
 
   await part("identity-change", "an untrusted identity at the saved address", async (entry) => {
+    if (desktop.savedSource()?.server !== LAN_ORIGIN) {
+      const previous = await documentNow();
+      const since = Date.now();
+      await desktop.choose(LAN_ORIGIN, { shot: "identity-select-lan" });
+      await recordLoad(entry.part, "select the private service", since, "kiroshi", undefined, previous);
+    }
     await desktop.waitRetention();
     const before = await desktop.state();
     await desktop.mark();
@@ -749,10 +755,16 @@ async function main() {
     await recordLoad(entry.part, "fresh document for first use", since, "kiroshi", undefined, previous);
     await desktop.waitRetention();
     const work = { route: (await desktop.state()).hash };
+    // A finished reply for read aloud, made through the backend before the outage.
+    environment.desktopShell("timeout 300 /opt/t3-server/t3 thread start /home/t3/project 'Synthetic reply' --title 'Synthetic reply' --provider devReplay --model showcase --wait >/dev/null 2>&1 || true");
+    const replyThread = environment.backendThreads().find((thread) => thread.title === "Synthetic reply");
+    expect(replyThread, "The finished reply was not made");
+    const reply = { route: `#/${new URL(replyThread.link).pathname.split("/").slice(-2).join("/")}`, status: replyThread.status };
+    entry.reply = reply;
     const marker = await desktop.mark();
     const before = await desktop.state();
     await loop.stop(loopProcess);
-    const context = { desktop, environment, page: desktop.page, work };
+    const context = { desktop, environment, page: desktop.page, work, reply };
     const steps = atUseSteps({ marker });
     entry.firstUse = await walk(context, steps, { tag: "at-use" });
     const after = await desktop.state();
@@ -764,6 +776,7 @@ async function main() {
     entry.recovery = await automaticRecovery(entry, since, "service returned after first use", before.timeOrigin);
     await desktop.waitRetention();
     const failed = steps.filter((step) => !entry.firstUse.find((record) => record.id === step.id).ok);
+    entry.notExercised = entry.firstUse.filter((record) => record.unreachable).map(({ feature, id, observed, unreachable, failures, screenshot }) => ({ feature, step: id, observed, reason: unreachable, failedRequests: failures, screenshot }));
     entry.afterReturn = await walk({ ...context, page: desktop.page }, failed.map((step) => ({ ...step, action: async (ctx) => {
       await step.recover?.(ctx).catch?.(() => {});
       await step.action(ctx);
@@ -773,7 +786,7 @@ async function main() {
       return { feature: record.feature, step: record.id, duringOutage: record.observed, failedRequests: record.failures, worksAfterReturn: again?.ok ?? null, afterReturn: again?.observed ?? null, recoveredBy: again?.ok ? "Desktop reloaded the window when the service returned; the feature then worked when opened again" : "not recovered", screenshot: record.screenshot };
     });
     for (const exception of entry.exceptions) check(entry, exception.worksAfterReturn, `${exception.step} did not work after the service returned: ${exception.afterReturn}`);
-    return { features: entry.firstUse.length, workedDuringOutage: entry.firstUse.filter((record) => record.ok).map((record) => record.id), exceptions: entry.exceptions.map(({ step, duringOutage, worksAfterReturn }) => ({ step, duringOutage, worksAfterReturn })) };
+    return { features: entry.firstUse.length, workedDuringOutage: entry.firstUse.filter((record) => record.ok && !record.unreachable).map((record) => record.id), exceptions: entry.exceptions.map(({ step, duringOutage, worksAfterReturn }) => ({ step, duringOutage, worksAfterReturn })), notExercised: entry.notExercised.map(({ step, reason }) => ({ step, reason })) };
   });
 
   await part("repeated-loads", "repeated signed restarts and promotions in one profile with the code cache kept", async (entry) => {
@@ -817,9 +830,14 @@ async function main() {
           const { metrics: values } = await session.send("Performance.getMetrics");
           return Object.fromEntries(values.filter(({ name: key }) => ["JSHeapUsedSize", "Nodes", "Documents"].includes(key)).map(({ name: key, value }) => [key, value]));
         });
-        const requests = await desktop.evaluate(() => performance.getEntriesByType("resource").filter((resource) => resource.name.startsWith("t3code://app")).length);
+        const resources = await desktop.evaluate(() => performance.getEntriesByType("resource").length);
+        // Desktop's protocol requests do not appear in resource timing; the signing service counts them.
+        const host = name === "kiroshi-signed" ? [loop, loopProcess] : name === "stock-signed" ? [stockHost, stockProcess] : null;
+        const signed = host ? host[0].control(host[1], "GET", "/status").signedRequests : null;
+        const requests = signed === null ? null : signed - (entry.lastSigned?.[name] ?? 0);
+        entry.lastSigned = { ...entry.lastSigned, [name]: signed };
         const memory = desktop.rendererMemory();
-        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retentionMs: load.retention ? null : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests, rendererPssMb: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
+        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retentionMs: load.retention ? null : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests, resources, rendererPssMb: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
         check(entry, load.usable, `${name} cold start ${index + 1}: no usable window`);
       }
     }
