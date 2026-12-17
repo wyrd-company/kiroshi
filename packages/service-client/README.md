@@ -33,6 +33,7 @@ try {
 - `markSessionRevoked({ environmentId, sessionId })` records that the server's owner revoked an ended pairing's stock session, or found it gone.
 - `change(request)` makes a service owner's change. A change that places a backend answers `confirmation_required` with what it exposes; send it again with `confirm` set to that list.
 - `subscribe({ topic, … }, { event, ended })` receives events over one WebSocket. Each subscription's events arrive in sequence, and it ends with the Controller's error, a detected gap, an unsubscribe or a closed connection.
+- Every answer and event is checked against the published schema of the version the client declared before it is returned or read. One that does not match, such as one with a member that version does not define, fails with `invalid_reply`; such an event message ends the event connection and its subscriptions.
 - Every failed request throws a `KiroshiError` carrying the contract's error: its `code`, `reason` and the HTTP `status`, which is 0 for a call the client refused to send.
 
 ## Checks

@@ -365,6 +365,57 @@ describe("a request body of a later version", () => {
   });
 });
 
+describe("the client's receive boundaries", () => {
+  const call = { callId: "boundary", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" } } as const;
+  const reply = { callId: "boundary", operation: "example.notes/v1/summarize", target: { kind: "controller" }, result: { summary: "Notes." } };
+  const over = (status: number, body: unknown) => createClient({ apiUrl: "http://unused.test/", eventsUrl: "ws://unused.test/", session: () => "s", fetch: async () => Response.json(body, { status }) });
+  const answer = (status: number, body: unknown) =>
+    over(status, body)
+      .call(call.operation, call)
+      .then(() => "accepted", (error: unknown) => (error instanceof KiroshiError ? error.code : String(error)));
+
+  it("accept a reply valid in the declared version and refuse one with a member it does not define", async () => {
+    assert.equal(await answer(200, reply), "accepted");
+    assert.equal(await answer(200, { ...reply, laterMember: true }), "invalid_reply");
+    assert.equal(await answer(200, { ...reply, target: { kind: "controller", region: "eu" } }), "invalid_reply", "a nested member counts too");
+    assert.equal(await answer(200, null), "invalid_reply");
+    assert.equal(await answer(403, { error: { code: "denied", message: "No.", reason: "no_pairing" } }), "denied");
+    assert.equal(await answer(403, { error: { code: "denied", message: "No.", reason: "no_pairing", hint: "pair first" } }), "invalid_reply");
+    assert.equal(await answer(403, { error: { code: "denied", message: "No.", reason: "a later reason" } }), "invalid_reply", "a reason the version does not define");
+  });
+
+  /** Drives the client's event connection through an in-memory socket that answers with the given messages. */
+  async function events(answers: (sent: { type: string; subscriptionId?: string }) => readonly unknown[]): Promise<string> {
+    const listeners = new Map<string, (event?: { data: unknown }) => void>();
+    const deliver = (type: string, data?: unknown): void => listeners.get(type)?.(data === undefined ? undefined : { data: JSON.stringify(data) });
+    const socket = {
+      addEventListener: (type: string, listener: (event?: { data: unknown }) => void) => void listeners.set(type, listener),
+      send: (data: string) => {
+        for (const message of answers(JSON.parse(data) as { type: string; subscriptionId?: string })) queueMicrotask(() => deliver("message", message));
+      },
+      close: () => deliver("close"),
+    };
+    const made = createClient({ apiUrl: "http://unused.test/", eventsUrl: "ws://unused.test/", session: () => "s", webSocket: () => socket as never, id: () => "sub-1" });
+    const subscription = made.subscribe({ topic: "availability" }, { event: () => {} });
+    queueMicrotask(() => deliver("open"));
+    const end = await subscription.ended;
+    return end.kind === "error" ? end.error.code : end.kind;
+  }
+
+  it("accept a valid welcome and refuse a welcome or event with a member the version does not define", async () => {
+    const welcome = { type: "welcome", apiVersion: "1.0" };
+    const event = { type: "event", subscriptionId: "sub-1", seq: 1, event: { topic: "availability", revision: 1, plugins: [] } };
+    assert.equal(
+      await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, { type: "subscription_ended", subscriptionId: "sub-1" }] : [])),
+      "unsubscribed",
+      "a valid exchange runs to its end",
+    );
+    assert.equal(await events((sent) => (sent.type === "hello" ? [{ ...welcome, laterMember: true }] : [])), "invalid_reply");
+    assert.equal(await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, { ...event, laterMember: true }] : [])), "invalid_reply");
+    assert.equal(await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, "not an object"] : [])), "invalid_reply");
+  });
+});
+
 describe("call bodies the Controller cannot read", () => {
   let controller: FakeController;
   before(async () => {

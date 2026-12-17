@@ -3,7 +3,7 @@
 // messages all come from `@wyrd-company/kiroshi-service-contract`, and it needs nothing from the
 // stock T3 Code web app. It runs wherever `fetch` and `WebSocket` exist: a browser, Desktop's
 // renderer or Node.js.
-import { API_VERSION, API_VERSION_HEADER } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import type {
   AgentList,
   ApiError,
@@ -135,14 +135,17 @@ export interface KiroshiClient {
   close(): void;
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
-
 export function createClient(options: ClientOptions): KiroshiClient {
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const openSocket = options.webSocket ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
   const id = options.id ?? (() => crypto.randomUUID());
 
-  async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  /**
+   * Sends one request and returns its answer only when the answer matches the published schema of
+   * the version this client declared: `definition` on success, `ErrorResponse` on failure.
+   * Anything else, including a member that version does not define, is `invalid_reply`.
+   */
+  async function request<T>(method: "GET" | "POST", path: string, definition: string, body?: unknown): Promise<T> {
     const response = await doFetch(new URL(path, options.apiUrl), {
       method,
       headers: {
@@ -158,9 +161,9 @@ export function createClient(options: ClientOptions): KiroshiClient {
     } catch {
       payload = undefined;
     }
-    if (response.ok && payload !== undefined) return payload as T;
-    if (isObject(payload) && isObject(payload.error) && typeof payload.error.code === "string") throw new KiroshiError(payload.error as unknown as ApiError, response.status);
-    throw new KiroshiError({ code: "invalid_reply", message: `The Controller answered ${response.status} without a contract error.` }, response.status);
+    if (response.ok && isApiValue(definition, payload)) return payload as T;
+    if (!response.ok && isApiValue("ErrorResponse", payload)) throw new KiroshiError((payload as { readonly error: ApiError }).error, response.status);
+    throw new KiroshiError({ code: "invalid_reply", message: `The Controller's ${response.status} answer does not match API ${API_VERSION}.` }, response.status);
   }
 
   let socket: { readonly ws: WebSocketLike; readonly welcomed: Promise<void> } | undefined;
@@ -189,12 +192,21 @@ export function createClient(options: ClientOptions): KiroshiClient {
       void Promise.resolve(options.session()).then((session) => send({ type: "hello", apiVersion: API_VERSION, session }));
     });
     ws.addEventListener("message", ({ data }) => {
-      let message: ServerMessage;
+      let decoded: unknown;
       try {
-        message = JSON.parse(String(data)) as ServerMessage;
+        decoded = JSON.parse(String(data));
       } catch {
+        decoded = undefined;
+      }
+      // A message outside the declared version's schema ends the connection: nothing in it is read.
+      if (!isApiValue("ServerMessage", decoded)) {
+        const error: ApiError = { code: "invalid_reply", message: `The Controller sent a message that does not match API ${API_VERSION}.` };
+        refuse();
+        for (const subscriptionId of [...live.keys()]) end(subscriptionId, { kind: "error", error });
+        ws.close(1002, "invalid message");
         return;
       }
+      const message = decoded as ServerMessage;
       switch (message.type) {
         case "welcome":
           // The Controller answers in the version this client declared, or the connection is not usable.
@@ -257,21 +269,21 @@ export function createClient(options: ClientOptions): KiroshiClient {
       };
       call.signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        return await request<CallResult & { readonly result: Result }>("POST", "v1/calls", body);
+        return await request<CallResult & { readonly result: Result }>("POST", "v1/calls", "CallResult", body);
       } finally {
         call.signal?.removeEventListener("abort", onAbort);
       }
     },
-    cancel: (callId) => request<CancelResult>("POST", `v1/calls/${encodeURIComponent(callId)}/cancel`, {}),
-    operations: () => request<OperationList>("GET", "v1/operations"),
-    availability: () => request<Availability>("GET", "v1/availability"),
-    assignment: () => request<AssignmentView>("GET", "v1/assignment"),
-    policies: () => request<PolicyList>("GET", "v1/policies"),
-    agents: () => request<AgentList>("GET", "v1/agents"),
-    sessions: () => request<SessionList>("GET", "v1/sessions"),
-    jobRecords: (instanceId) => request<JobHistory>("GET", `v1/jobs/${encodeURIComponent(instanceId)}/records`),
-    markSessionRevoked: (body) => request<RecordedSession>("POST", "v1/sessions/mark-revoked", body),
-    change: (body) => request<ChangeResult>("POST", "v1/changes", body),
+    cancel: (callId) => request<CancelResult>("POST", `v1/calls/${encodeURIComponent(callId)}/cancel`, "CancelResult", {}),
+    operations: () => request<OperationList>("GET", "v1/operations", "OperationList"),
+    availability: () => request<Availability>("GET", "v1/availability", "Availability"),
+    assignment: () => request<AssignmentView>("GET", "v1/assignment", "AssignmentView"),
+    policies: () => request<PolicyList>("GET", "v1/policies", "PolicyList"),
+    agents: () => request<AgentList>("GET", "v1/agents", "AgentList"),
+    sessions: () => request<SessionList>("GET", "v1/sessions", "SessionList"),
+    jobRecords: (instanceId) => request<JobHistory>("GET", `v1/jobs/${encodeURIComponent(instanceId)}/records`, "JobHistory"),
+    markSessionRevoked: (body) => request<RecordedSession>("POST", "v1/sessions/mark-revoked", "RecordedSession", body),
+    change: (body) => request<ChangeResult>("POST", "v1/changes", "ChangeResult", body),
 
     subscribe(subscription, handlers) {
       const subscriptionId = id();
