@@ -13,7 +13,7 @@ import { sleep, waitFor } from "../signed-check/lib.mjs";
 import { go, keys, PAGE_VIEWS, SETTINGS_VIEWS } from "../signed-check/walk.mjs";
 import { closeDialogs, desktopFiles, newThread } from "../signed-check/work.mjs";
 import { surface, split } from "./surface.mjs";
-import { brandOccurrences, normalizeText, NOTICE, volatileView } from "./verdict.mjs";
+import { brandOccurrences, diagnosticsView, normalizeText, NOTICE, volatileView } from "./verdict.mjs";
 
 const REPLAY_MODELS = ["Showcase", "Plan and reads", "Write approval", "Question", "Multi turn", "Command output", "Heavy turn", "Long stream"];
 export const PROJECT = "/home/t3/project";
@@ -29,9 +29,10 @@ const TITLES = {
 };
 const DRAFT = "Unsent draft that must survive";
 const FEEDBACK = "Synthetic line feedback: rename farewell";
-// Settings and pages whose numbers change from one moment to the next: resource use, storage sizes
-// and usage. Their lines with numbers are recorded but not compared; see volatileView.
-const VOLATILE = new Set(["diagnostics", "maintenance", "usage"]);
+// Settings and pages whose numbers change from one moment to the next: storage sizes and usage.
+// Their lines with numbers are recorded but not compared; see volatileView. Settings → Diagnostics,
+// a live view of the machine, is compared by its structure; see diagnosticsView.
+const VOLATILE = new Set(["maintenance", "usage"]);
 
 // ---- Helpers ----
 
@@ -639,22 +640,8 @@ export const STEPS = [
         const entry = { route: facts.route, lines: lines(facts, "dialog"), controls: facts.controls };
         if (!entry.lines.join("\n").includes(SETTINGS_VIEWS[target].text)) missing.push(name);
         if (target === "diagnostics") {
-          // The resource monitor and the server's own trace failures, such as a missing gh or
-          // tailscale, change with timing; the failures are recorded by kind and not compared.
-          const cut = entry.lines.indexOf("Latest Failures");
-          entry._failures = [...new Set(entry.lines.slice(cut + 1).filter((line) => /^[A-Za-z]+Error:/u.test(line)).map((line) => line.split(":")[0]))].sort();
-          entry.lines = entry.lines.slice(0, cut + 1);
-          const firstFailure = entry.controls.findIndex((control) => /Show full error|Copy trace ID/u.test(control));
-          if (firstFailure >= 0) entry.controls = entry.controls.slice(0, firstFailure);
-          // Resource History lists the process samples the server took, which it takes only when
-          // the machine is busy enough: the same window shows samples in one run and "No process
-          // resource samples" in another. Its heading is compared; its contents are recorded.
-          const history = entry.lines.indexOf("Resource History");
-          const traces = entry.lines.indexOf("Trace Diagnostics");
-          if (history >= 0 && traces > history) {
-            entry._resourceHistory = entry.lines.slice(history + 1, traces);
-            entry.lines = [...entry.lines.slice(0, history + 1), ...entry.lines.slice(traces)];
-          }
+          step.facts.settings[name] = diagnosticsView(entry);
+          continue;
         }
         step.facts.settings[name] = VOLATILE.has(target) ? volatileView(entry, context.hostname) : entry;
       }

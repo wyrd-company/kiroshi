@@ -48,6 +48,22 @@ export function volatileView(entry, host) {
   return { ...entry, lines: lines.filter((line) => !/\d/u.test(line)), controls: entry.controls.map(masked), _values: lines.filter((line) => /\d/u.test(line)).map(masked) };
 }
 
+// The sections of Settings → Diagnostics, in the order the stock page shows them.
+export const DIAGNOSTICS_SECTIONS = ["Resource monitor", "Resource History", "Trace Diagnostics", "Latest Failures"];
+
+/**
+ * Settings → Diagnostics is a live view of the machine: its processes, the samples the server took
+ * when the machine was busy, and the server's own trace failures, with a control per process. The
+ * same window lists different processes and samples from one moment to the next, so the view is
+ * compared by what the page says before its first section and which sections it shows, in order;
+ * its other lines and its controls are recorded under `_lines` and `_controls`.
+ */
+export function diagnosticsView(entry) {
+  const start = entry.lines.indexOf(DIAGNOSTICS_SECTIONS[0]);
+  const lead = start >= 0 ? entry.lines.slice(0, start) : entry.lines;
+  return { route: entry.route, lead, sections: entry.lines.filter((line) => DIAGNOSTICS_SECTIONS.includes(line)), _lines: start >= 0 ? entry.lines.slice(start) : [], _controls: entry.controls };
+}
+
 // Kiroshi's identity, which parity sets aside and the identity audit records. In the bundled
 // frontend the sidebar draws the T3 wordmark beside "Code"; Kiroshi draws its mark beside
 // "Kiroshi unofficial". Everywhere else the app's name is "T3 Code" or "Kiroshi", with the same

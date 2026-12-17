@@ -6,7 +6,7 @@ import { test } from "node:test";
 import changeSet from "../../derivation/change-set.mjs";
 import { CHANGED_SURFACES, EVIDENCE, surfaceOf } from "./changed-surfaces.mjs";
 import { STEPS } from "./scenario.mjs";
-import { brandOccurrences, comparable, differences, identityAudit, normalizeText, NOTICE, settle, volatileView } from "./verdict.mjs";
+import { brandOccurrences, comparable, diagnosticsView, differences, identityAudit, normalizeText, NOTICE, settle, volatileView } from "./verdict.mjs";
 
 const REVIEW = { reasons: ["author", "desktop"], contexts: [{ context: "<time> ¦ [T3 Code]", reason: "author" }] };
 
@@ -41,6 +41,17 @@ test("a volatile view compares its words and controls, not its numbers", () => {
   // A word that changes still shows.
   const c = volatileView({ lines: ["Resource monitor", "Kiroshi tools"], controls: [] });
   assert.equal(differences(comparable({ ...a, controls: [] }), comparable({ ...c })).length, 1);
+});
+
+test("Settings → Diagnostics compares its structure, not the machine's processes", () => {
+  const page = (lead, rows) => ({ route: "#/settings/diagnostics", lines: ["Diagnostics", lead, "Resource monitor", ...rows, "Resource History", "Trace Diagnostics", "Latest Failures"], controls: rows.map((row) => `button: Send SIGINT to ${row}`) });
+  const bundled = diagnosticsView(page("Live native counters", ["bash", "bash", "node-MainThread"]));
+  const kiroshi = diagnosticsView(page("Live native counters", ["No process resource samples found for this window."]));
+  assert.deepEqual(differences(comparable(bundled), comparable(kiroshi)), []);
+  // A section that is missing, or different text before the first section, is still a mismatch.
+  const missing = diagnosticsView({ ...page("Live native counters", []), lines: ["Diagnostics", "Live native counters", "Resource monitor", "Trace Diagnostics", "Latest Failures"] });
+  assert.equal(differences(comparable(bundled), comparable(missing))[0].path, "sections[1]");
+  assert.equal(differences(comparable(bundled), comparable(diagnosticsView(page("Kiroshi counters", []))))[0].path, "lead[1]");
 });
 
 test("any other difference is a mismatch, with its path", () => {
