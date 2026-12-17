@@ -156,7 +156,7 @@ function provenance() {
 /** Starts Desktop on the Wayland session, as desktop.sh does on X11, and attaches to its window. */
 async function launch(label) {
   const since = Date.now();
-  environment.log("desktop-launch", { detail: `${label}: ${environment.desktopShell(`[ "$(pgrep -c -f /opt/t3code-desktop/ || true)" = 0 ] || exit 1; cd /home/t3; T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9222 ${SWITCHES.join(" ")} >>/tmp/desktop.log 2>&1 & echo launched`)} ${SWITCHES.join(" ")}` });
+  environment.log("desktop-launch", { detail: `${label}: ${environment.desktopShell(`[ "$(pgrep -c -f "[/]opt/t3code-desktop/" || true)" = 0 ] || exit 1; cd /home/t3; T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9222 ${SWITCHES.join(" ")} >>/tmp/desktop.log 2>&1 & echo launched`)} ${SWITCHES.join(" ")}` });
   await desktop.connect(60_000);
   return since;
 }
@@ -164,8 +164,9 @@ async function launch(label) {
 /** Ends Desktop with SIGTERM, as the session ending does; this session has no window controls to click. */
 async function quit() {
   await desktop.disconnect();
-  environment.desktopShell("pkill -TERM -f /opt/t3code-desktop/ || true");
-  await waitFor(() => environment.desktopShell("pgrep -c -f /opt/t3code-desktop/ || true") === "0", "Desktop did not end", 30_000, 250);
+  // The bracket keeps the pattern from matching this shell's own command line.
+  environment.desktopShell("pkill -TERM -f '[/]opt/t3code-desktop/' || true");
+  await waitFor(() => environment.desktopShell("pgrep -c -f '[/]opt/t3code-desktop/' || true") === "0", "Desktop did not end", 30_000, 250);
   environment.log("desktop-quit", { detail: "SIGTERM" });
 }
 
@@ -325,11 +326,13 @@ try {
   results.notes.push(`Stopped: ${error.stack}`);
 } finally {
   results.finishedAt = now();
-  const summary = summarize(results);
+  // The signed check's summary, without its provenance block, which names that check's builds.
+  const summary = summarize({ ...results, provenance: null });
   results.result = summary.result;
   results.summary = summary;
   save();
-  writeFileSync(join(out, "report.md"), summary.markdown.replace("# Signed Desktop check:", "# Capture-sounds trial on Wayland:"));
+  const head = results.provenance ? [`- Kiroshi revision: \`${results.provenance.kiroshiRevision}\`; build at \`${results.provenance.build.revision}\`, listing \`${results.provenance.build.listingSha256}\``, `- Image: ${results.provenance.image.name} \`${results.provenance.image.id}\`; Desktop sha256 \`${results.provenance.image.desktopSha256}\`; switches \`${results.provenance.desktopSwitches.join(" ")}\``, ...(results.provenance.session ? [`- Session: ${results.provenance.session.environment.join(", ")}; portal versions ${results.provenance.session.portals.join(", ")}; ${results.provenance.session.software.join(", ")}`, `- Scope: ${results.provenance.session.scope}`] : []), ""].join("\n") : "";
+  writeFileSync(join(out, "report.md"), summary.markdown.replace(/^# Signed Desktop check: (\S+)\n\n/u, (_, result) => `# Capture-sounds trial on Wayland: ${result}\n\n${head}\n`));
   await desktop?.disconnect();
   process.stdout.write(`${summary.result}: ${summary.passed}/${summary.total} parts\n`);
   if (!options.keep) {
