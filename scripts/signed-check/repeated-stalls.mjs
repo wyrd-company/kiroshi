@@ -533,7 +533,11 @@ echo started`);
       async stop() {
         await desktop.quit();
         run("docker", ["exec", environment.names.desktop, "bash", "-c", "pkill -KILL -G 1002 || true"]);
-        await waitFor(() => run("docker", ["exec", environment.names.desktop, "bash", "-c", "pgrep -c -G 1002 || true"]) === "0", "Session 2's processes did not end", 15_000, 250);
+        // The container's first process does not reap, so ended processes stay as zombies.
+        const live = () => run("docker", ["exec", environment.names.desktop, "bash", "-c", "ps -G 1002 -o stat=,args= | grep -v '^Z' || true"]);
+        await waitFor(() => live() === "", "Session 2's processes did not end", 15_000, 250).catch((error) => {
+          throw new Error(`${error.message}: ${live()}`);
+        });
       },
     };
   }
