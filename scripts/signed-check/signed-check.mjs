@@ -1223,10 +1223,17 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
  */
 async function signInOffer(tag) {
   const page = desktop.page;
-  await page.keyboard.press("Escape").catch(() => {});
-  await go(page, "#/settings/access");
-  await sleep(1500);
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click({ timeout: 10_000 });
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true }).first();
+  // Through the root route, so a Settings view an earlier Escape is still closing cannot swallow it.
+  await waitFor(async () => {
+    if (await signIn.isVisible().catch(() => false)) return true;
+    await go(page, "#/");
+    await sleep(800);
+    await go(page, "#/settings/access");
+    await sleep(1500);
+    return signIn.isVisible().catch(() => false);
+  }, "Settings → Sharing & access did not show Sign in", 30_000, 500);
+  await signIn.click({ timeout: 10_000 });
   const modal = await waitFor(
     () =>
       page.evaluate(() => {
