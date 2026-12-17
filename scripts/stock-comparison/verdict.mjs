@@ -207,6 +207,8 @@ export function reportMarkdown(results, settled) {
   for (const [notice, where] of byNotice) lines.push(`| ${cell(notice)} | ${where.length} surfaces: ${cell(where.join(", "))} |`);
   const surfacesRead = settled.identity.surfaces;
   if (surfacesRead) lines.push("", `Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.`);
+  lines.push("", "## Side by side", "", "Each arm's screen at the end of each step, for reading the two frontends together. A screenshot shows what was on screen; the facts above are what was compared.", "", "| Step | Bundled | Kiroshi |", "| --- | --- | --- |");
+  for (const step of results.steps ?? []) lines.push(`| \`${step.id}\` | ${step.bundled?.screenshot ? `[bundled](bundled/${step.bundled.screenshot})` : "none"} | ${step.kiroshi?.screenshot ? `[Kiroshi](kiroshi/${step.kiroshi.screenshot})` : "none"} |`);
   lines.push("", "## Not covered here", "");
   for (const gap of settled.gaps) lines.push(`- ${gap}`);
   if (results.notes?.length) lines.push("", "## Notes", "", ...results.notes.map((note) => `- ${note}`));
