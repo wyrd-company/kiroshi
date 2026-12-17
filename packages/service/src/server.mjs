@@ -15,6 +15,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { extname, join, resolve, sep } from "node:path";
 
+import { connectionKey, readSendQueues } from "./delivery.mjs";
 import { checkRequestOrigin } from "./origin.mjs";
 import { CHALLENGE, CHALLENGE_HEADER, frontendProof, HEARTBEAT_MS, isExcludedPath, KEY_HEADER, MAX_BYTES, PROOF_HEADER, WATCH_PATH } from "./protocol.mjs";
 
@@ -90,8 +91,10 @@ const isDocumentRequest = (headers) => (headers.accept ?? "").includes("text/htm
  * - `tls` is `{ cert, key }` for HTTPS, or null.
  * - `log(event, fields)` records an event.
  * - `heartbeatMs` is the watch heartbeat interval; Desktop drops a watch after three missed beats.
+ * - `sendQueues(localPorts)` resolves to the bytes each connection on those local ports wrote and
+ *   its peer has not acknowledged, by connectionKey, or null where the system does not tell.
  */
-export function createFrontendServer({ folder, build, knownGood = null, identity, origin, pluginBundles = null, tls = null, log = () => {}, heartbeatMs = HEARTBEAT_MS }) {
+export function createFrontendServer({ folder, build, knownGood = null, identity, origin, pluginBundles = null, tls = null, log = () => {}, heartbeatMs = HEARTBEAT_MS, sendQueues = readSendQueues }) {
   const instance = randomUUID();
   const root = resolve(folder);
   const bundles = pluginBundles ? resolve(pluginBundles) : null;
@@ -135,6 +138,65 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     return { status: 200, type: typeOf(file), body: await readFile(file), source: file.endsWith(`${sep}index.html`) ? "document" : "build" };
   }
 
+  // Desktop gives up a watch that delivered no byte for three heartbeat intervals and opens a new
+  // one, but never closes the one it gave up: Electron cancels only the reader, so Chromium keeps
+  // the request and one of the six connections it allows a host. Five such watches leave Desktop
+  // no connection to load the window or open another watch. The service ends a watch Desktop gave
+  // up: one through which nothing reached Desktop for more than two heartbeat intervals, because
+  // the service sent nothing or the peer acknowledged none of it, once a newer watch from the same
+  // address opened after those two intervals, as Desktop's own reconnect does after three. A watch
+  // Desktop follows gets a byte every interval and is never ended; a silent watch with no such
+  // newer one, such as one whose computer slept, is kept. Times are monotonic, as Desktop's are.
+  const silentAfter = 2 * heartbeatMs;
+  const clock = () => performance.now();
+  let sampler = null;
+  let sampling = false;
+
+  function endGivenUp() {
+    for (const watch of [...watches]) {
+      if (watch.silentFrom === null || watch.ending) continue;
+      const newer = [...watches].find((other) => other !== watch && other.remoteAddress === watch.remoteAddress && other.opened > watch.silentFrom + silentAfter);
+      if (!newer) continue;
+      log("watch-given-up", { watch: watch.id, newer: newer.id, silentMs: Math.round(clock() - watch.silentFrom), remoteAddress: watch.remoteAddress, remotePort: watch.remotePort });
+      watch.ending = true;
+      watch.response.destroy();
+    }
+  }
+
+  // Records when each watch's bytes reached Desktop: confirmed when the kernel's send queue is
+  // empty after a write, or assumed at the write where the system does not tell.
+  async function sample() {
+    if (sampling) return;
+    sampling = true;
+    let queues = null;
+    try {
+      if ([...watches].some((watch) => watch.pending)) queues = await sendQueues(new Set([...watches].map((watch) => watch.localPort)));
+    } catch {
+      queues = null;
+    } finally {
+      sampling = false;
+    }
+    const now = clock();
+    for (const watch of watches) {
+      if (watch.pending) {
+        const queued = queues?.get(connectionKey(watch.localPort, watch.remoteAddress, watch.remotePort));
+        if (queued === 0) watch.deliveredBy = now;
+        else if (queued === undefined) watch.deliveredBy = watch.wrote;
+        if (queued === 0 || queued === undefined) watch.pending = false;
+      }
+      if (now - watch.deliveredBy > silentAfter) {
+        watch.silentFrom ??= watch.deliveredBy;
+        watch.recovered = null;
+      } else if (watch.silentFrom !== null) {
+        // Delivering again: it stays given up for one more interval, in which Desktop's newer
+        // watch would arrive, and otherwise counts as followed again.
+        watch.recovered ??= now;
+        if (now - watch.recovered >= heartbeatMs) Object.assign(watch, { silentFrom: null, recovered: null });
+      }
+    }
+    endGivenUp();
+  }
+
   function openWatch(request, response, challenge) {
     response.writeHead(200, {
       [CHALLENGE_HEADER]: instance,
@@ -145,12 +207,13 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     });
     response.write(": connected\n\n");
     watchesOpened += 1;
-    const { remoteAddress, remotePort } = request.socket;
-    const watch = { id: `watch-${watchesOpened}`, response, remoteAddress, remotePort, openedAt: new Date().toISOString(), lastWriteAt: new Date().toISOString(), stalled: false };
+    const { remoteAddress, remotePort, localPort } = request.socket;
+    const opened = clock();
+    const watch = { id: `watch-${watchesOpened}`, response, remoteAddress, remotePort, localPort, openedAt: new Date().toISOString(), lastWriteAt: new Date().toISOString(), stalled: false, opened, wrote: opened, pending: true, deliveredBy: opened, silentFrom: null, recovered: null };
     const heartbeat = setInterval(() => {
       if (staging.stalled || watch.stalled) return;
       response.write(": ping\n\n");
-      watch.lastWriteAt = new Date().toISOString();
+      Object.assign(watch, { lastWriteAt: new Date().toISOString(), wrote: clock(), pending: true });
     }, heartbeatMs);
     watches.add(watch);
     log("watch-open", { open: watches.size, watch: watch.id, remoteAddress, remotePort });
@@ -158,7 +221,16 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
       clearInterval(heartbeat);
       watches.delete(watch);
       log("watch-close", { open: watches.size, watch: watch.id });
+      if (watches.size === 0) {
+        clearInterval(sampler);
+        sampler = null;
+      }
     });
+    if (sampler === null) {
+      sampler = setInterval(sample, Math.min(5000, heartbeatMs / 3));
+      sampler.unref();
+    }
+    endGivenUp();
   }
 
   async function handle(request, response) {

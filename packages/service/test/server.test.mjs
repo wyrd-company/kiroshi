@@ -311,24 +311,185 @@ test("a stalled watch sends no heartbeat until resumed", async () => {
     server.stallWatches(false);
     await sleep(120);
     assert.ok(chunks.length > before);
-    // One watch alone: the other keeps its heartbeat.
-    const other = await openWatch(origin.href);
-    const otherChunks = [];
+    watch.close();
+    // One watch alone, on two new watches: the other keeps its heartbeat.
+    const [one, other] = [await openWatch(origin.href), await openWatch(origin.href)];
+    const [oneChunks, otherChunks] = [[], []];
+    one.stream.on("data", (chunk) => oneChunks.push(chunk.toString()));
     other.stream.on("data", (chunk) => otherChunks.push(chunk.toString()));
-    server.stallWatches(true, server.watches()[0].id);
+    server.stallWatches(true, server.watches().find((listed) => listed.remotePort === one.stream.socket.localPort).id);
     await sleep(20);
-    const stalledBefore = chunks.length;
+    const stalledBefore = oneChunks.length;
     const otherBefore = otherChunks.length;
     await sleep(200);
-    assert.equal(chunks.length, stalledBefore, "no heartbeat on the stalled watch");
+    assert.equal(oneChunks.length, stalledBefore, "no heartbeat on the stalled watch");
     assert.ok(otherChunks.length >= otherBefore + 2, "the other watch keeps its heartbeat");
     assert.throws(() => server.stallWatches(true, "watch-0"), /No open watch watch-0/u);
+    one.close();
     other.close();
-    watch.close();
   } finally {
     await server.close();
   }
 });
+
+async function watchServer(options = {}) {
+  const { createFrontendServer } = await import("../src/server.mjs");
+  const { loadIdentity } = await import("../src/identity.mjs");
+  const { desktopOrigin } = await import("../src/origin.mjs");
+  const port = await freePort();
+  const origin = desktopOrigin(`http://127.0.0.1:${port}`);
+  const events = [];
+  const server = createFrontendServer({ folder: one, build: "test", identity: loadIdentity(join(scratch, "given-up")), origin, heartbeatMs: 50, log: (event, fields) => events.push({ event, ...fields }), ...options });
+  await server.listen("127.0.0.1", port);
+  // Each watch as Desktop holds it: open while its stream has not ended.
+  const watch = async (from) => {
+    const opened = await openWatch(origin.href, { localAddress: from });
+    const state = { ...opened, ended: false, beats: 0 };
+    opened.stream.on("data", (chunk) => {
+      if (chunk.toString() === ": ping\n\n") state.beats += 1;
+    });
+    opened.stream.on("close", () => {
+      state.ended = true;
+    });
+    return state;
+  };
+  const idOf = (state) => server.watches().find((listed) => listed.remotePort === state.stream.socket.localPort)?.id;
+  return { server, watch, idOf, events };
+}
+
+test("the service ends a watch Desktop gave up, once Desktop opens a newer one, and no other", async () => {
+  const { server, watch, idOf, events } = await watchServer();
+  try {
+    const stalled = await watch();
+    const other = await watch();
+    server.stallWatches(true, idOf(stalled));
+    await sleep(300);
+    assert.equal(stalled.ended, false, "a silent watch stays open while no newer watch shows that Desktop gave it up");
+    const reopened = await watch();
+    await sleep(60);
+    assert.equal(stalled.ended, true, "Desktop's newer watch from the same address ends the one it gave up");
+    assert.ok(events.some((event) => event.event === "watch-given-up" && event.newer === idOf(reopened)));
+    // A watch from the same address that opened before two silent intervals is not Desktop's
+    // reconnect, which comes after three: the silent watch stays until one that is.
+    server.stallWatches(true, idOf(reopened));
+    const early = await watch();
+    await sleep(250);
+    assert.equal(reopened.ended, false, "a watch opened early in the silence does not end it");
+    const late = await watch();
+    await sleep(60);
+    assert.equal(reopened.ended, true);
+    const beats = other.beats;
+    await sleep(120);
+    assert.ok(other.beats > beats && !other.ended && !early.ended && !late.ended, "the watches Desktop follows keep their heartbeat and stay open");
+    assert.deepEqual(server.watches().map((listed) => listed.id), [idOf(other), idOf(early), idOf(late)]);
+    for (const state of [other, early, late]) state.close();
+  } finally {
+    await server.close();
+  }
+});
+
+test("a newer watch from another address does not end a silent one", { skip: process.platform !== "linux" && "binds 127.0.0.2, which Linux routes on loopback" }, async () => {
+  const { server, watch, idOf } = await watchServer();
+  try {
+    const stalled = await watch();
+    server.stallWatches(true, idOf(stalled));
+    await sleep(300);
+    const elsewhere = await watch("127.0.0.2");
+    await sleep(60);
+    assert.equal(stalled.ended, false, "another computer's watch says nothing about this one");
+    assert.equal(server.watches().find((listed) => listed.id === idOf(elsewhere)).remoteAddress, "127.0.0.2");
+    const reconnect = await watch();
+    await sleep(60);
+    assert.equal(stalled.ended, true);
+    elsewhere.close();
+    reconnect.close();
+  } finally {
+    await server.close();
+  }
+});
+
+test("a watch whose heartbeats the peer has not acknowledged counts as silent, and one that recovered for an interval as followed", async () => {
+  const { connectionKey } = await import("../src/delivery.mjs");
+  const blocked = new Set();
+  let server;
+  const sendQueues = async (localPorts) => new Map(server.watches().map((listed) => [connectionKey([...localPorts][0], listed.remoteAddress, listed.remotePort), blocked.has(listed.remotePort) ? 9 : 0]));
+  ({ server } = await watchServer({ sendQueues }));
+  server.port = server.server.address().port;
+  const { watch, idOf } = { watch: async () => {
+    const { openWatch: open } = await import("./support/desktop.mjs");
+    const opened = await open(`http://127.0.0.1:${server.port}`);
+    const state = { ...opened, ended: false };
+    opened.stream.resume();
+    opened.stream.on("close", () => {
+      state.ended = true;
+    });
+    return state;
+  }, idOf: null };
+  try {
+    const lost = await watch();
+    const other = await watch();
+    blocked.add(lost.stream.socket.localPort);
+    await sleep(300);
+    assert.equal(lost.ended, false, "kept while no newer watch arrived, as for a computer asleep");
+    const reconnect = await watch();
+    await sleep(60);
+    assert.equal(lost.ended, true, "the newer watch ends the one whose bytes never arrived");
+    // Delivery resumed just before Desktop's newer watch: still the watch it gave up.
+    blocked.add(reconnect.stream.socket.localPort);
+    await sleep(250);
+    blocked.delete(reconnect.stream.socket.localPort);
+    await sleep(20);
+    const late = await watch();
+    await sleep(60);
+    assert.equal(reconnect.ended, true);
+    // Delivery resumed and stayed for an interval with no newer watch: followed again.
+    blocked.add(late.stream.socket.localPort);
+    await sleep(250);
+    blocked.delete(late.stream.socket.localPort);
+    await sleep(150);
+    const unrelated = await watch();
+    await sleep(100);
+    assert.equal(late.ended, false, "a watch that recovered and was not replaced counts as followed");
+    assert.ok(!other.ended && !unrelated.ended);
+    for (const state of [other, late, unrelated]) state.close();
+  } finally {
+    await server.close();
+  }
+});
+
+test("the kernel's send queue shows bytes the peer has not acknowledged", { skip: process.platform !== "linux" && "the send queue is read from Linux's /proc" }, async () => {
+  const { createServer: createTcpServer, connect } = await import("node:net");
+  const { connectionKey, readSendQueues } = await import("../src/delivery.mjs");
+  const sockets = [];
+  const server = createTcpServer((socket) => sockets.push(socket));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  const reading = connect(port, "127.0.0.1");
+  const stuck = connect(port, "127.0.0.1");
+  await waitUntil(() => sockets.length === 2);
+  try {
+    stuck.pause();
+    const [toReading, toStuck] = [reading, stuck].map((client) => sockets.find((socket) => socket.remotePort === client.localPort));
+    toReading.write("x");
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (let index = 0; index < 64 && toStuck.write(chunk); index += 1);
+    await sleep(200);
+    const queues = await readSendQueues(new Set([port]));
+    assert.equal(queues.get(connectionKey(port, toReading.remoteAddress, toReading.remotePort)), 0, "a peer that reads acknowledges everything");
+    assert.ok(queues.get(connectionKey(port, toStuck.remoteAddress, toStuck.remotePort)) > 0, "a peer that stopped reading leaves bytes unacknowledged");
+  } finally {
+    for (const socket of [...sockets, reading, stuck]) socket.destroy();
+    await new Promise((done) => server.close(done));
+  }
+});
+
+async function waitUntil(predicate, timeout = 2000) {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeout) throw new Error("timed out");
+    await sleep(10);
+  }
+}
 
 test("HTTPS on a private host: Desktop accepts the watch and assets over TLS", async () => {
   // openssl is part of the CI runner image and the workspace; the live check also covers HTTPS.

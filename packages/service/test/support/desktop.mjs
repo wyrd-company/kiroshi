@@ -14,14 +14,15 @@ import { CHALLENGE_HEADER, fingerprint, frontendProof, KEY_HEADER, KEY_TYPE, MAX
 
 /**
  * One GET without following redirects. Resolves to status, headers and the body as a stream or
- * bytes. `address` connects to that IP instead of resolving the origin's host name.
+ * bytes. `address` connects to that IP instead of resolving the origin's host name; `localAddress`
+ * connects from that address, as another computer would.
  */
-export function get(origin, path, headers, { ca, stream = false, address } = {}) {
+export function get(origin, path, headers, { ca, stream = false, address, localAddress } = {}) {
   const url = new URL(path, origin);
   const send = url.protocol === "https:" ? httpsRequest : httpRequest;
   const lookup = address ? (_host, options, done) => (options?.all ? done(null, [{ address, family: 4 }]) : done(null, address, 4)) : undefined;
   return new Promise((resolve, reject) => {
-    const outgoing = send(url, { method: "GET", headers, ca, lookup, agent: false }, (response) => {
+    const outgoing = send(url, { method: "GET", headers, ca, lookup, localAddress, agent: false }, (response) => {
       if (stream) {
         resolve({ status: response.statusCode, headers: response.headers, response });
         return;
@@ -41,9 +42,9 @@ export function get(origin, path, headers, { ca, stream = false, address } = {})
  * Desktop would refuse the source, or to the identity it would adopt, the selection it would save
  * and the open stream.
  */
-export async function openWatch(origin, { publicKey, ca, address } = {}) {
+export async function openWatch(origin, { publicKey, ca, address, localAddress } = {}) {
   const challenge = randomBytes(16).toString("hex");
-  const answer = await get(origin, WATCH_PATH, { [CHALLENGE_HEADER]: challenge }, { ca, address, stream: true }).catch(() => null);
+  const answer = await get(origin, WATCH_PATH, { [CHALLENGE_HEADER]: challenge }, { ca, address, localAddress, stream: true }).catch(() => null);
   if (!answer) return null;
   const refuse = () => {
     answer.response.destroy();
