@@ -14,6 +14,8 @@ export class Desktop {
     this.browser = null;
     this.page = null;
     this.events = [];
+    // Keys the X server still held after one of this driver's own native key presses, released.
+    this.releasedKeys = [];
     this.documents = [];
     this.launchedAt = null;
   }
@@ -210,6 +212,7 @@ export class Desktop {
     this.environment.desktopShell(`xdotool mousemove 229 ${127 + row * 29} click 1`);
     this.environment.log("view-menu", { row, detail: Object.keys(VIEW).find((key) => VIEW[key] === row) });
     await sleep(500);
+    this.releaseHeldKeys(`View menu row ${row}`);
     return evidence;
   }
 
@@ -220,12 +223,46 @@ export class Desktop {
     // Two presses close the menu and leave the menu bar; a third would reach the page.
     this.environment.desktopShell("xdotool key Escape; sleep 0.2; xdotool key Escape");
     await sleep(400);
+    this.releaseHeldKeys("closing the View menu");
     return evidence;
   }
 
   keys(combo) {
     this.environment.xdo(`xdotool key ${combo}`);
     this.environment.log("key", { detail: combo });
+    this.releaseHeldKeys(`key ${combo}`);
+  }
+
+  /** The keys the X server holds down, by keysym name, from its keymap. */
+  heldKeys() {
+    const script = `python3 - <<'PY'
+import ctypes, ctypes.util
+x = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11"))
+x.XOpenDisplay.restype = ctypes.c_void_p
+display = ctypes.c_void_p(x.XOpenDisplay(b":99"))
+keys = (ctypes.c_ubyte * 32)()
+x.XQueryKeymap(display, keys)
+x.XKeysymToString.restype = ctypes.c_char_p
+x.XKeycodeToKeysym.restype = ctypes.c_ulong
+names = [x.XKeysymToString(x.XKeycodeToKeysym(display, i * 8 + b, 0)) for i in range(32) for b in range(8) if keys[i] >> b & 1]
+print(" ".join(name.decode() for name in names if name))
+PY`;
+    return this.environment.desktopShell(script).split(/\s+/u).filter(Boolean);
+  }
+
+  /**
+   * Releases any key the X server still holds after this driver's native input and records it.
+   * A key left down auto-repeats into whatever window has focus: a held Escape closes every menu
+   * and dialog the window opens and reaches the terminal as a Meta prefix.
+   */
+  releaseHeldKeys(after) {
+    const held = this.heldKeys();
+    if (held.length === 0) return [];
+    this.environment.desktopShell(`xdotool keyup ${held.join(" ")}`);
+    const entry = { at: now(), after, keys: held, releasedNow: this.heldKeys().length === 0 };
+    this.releasedKeys.push(entry);
+    this.environment.log("held-keys-released", { detail: `${held.join(" ")} after ${after}` });
+    return held;
   }
 
   /** The name of the active window that is not the main window, such as a dialog, or null. */
@@ -272,16 +309,17 @@ export class Desktop {
       await sleep(1500);
       if (decision === "cancel" && this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0) {
         result.pickerAfterCancel = this.environment.screenshot(`${shot}-picker-after-cancel`);
-        this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowactivate --sync key Escape 2>/dev/null || true');
+        this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowactivate --sync 2>/dev/null && xdotool key Escape || true');
       }
     } else if (pickerOpen) {
       // The picker stayed open: it shows why it refused the value.
       result.pickerError = this.environment.screenshot(`${shot}-picker-refused`);
-      this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowactivate --sync key Escape 2>/dev/null || true');
+      this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowactivate --sync 2>/dev/null && xdotool key Escape || true');
       await sleep(800);
       if (this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0) this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowclose 2>/dev/null || true');
       await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length === 0, "The picker did not close", 10_000);
     }
+    this.releaseHeldKeys(`View → Use Custom Frontend… ${origin}`);
     return result;
   }
 
@@ -297,6 +335,7 @@ export class Desktop {
     this.environment.log("desktop-launch", { detail: `${this.environment.desktopShell(`/harness/desktop.sh launch ${switches.join(" ")}`)} ${switches.join(" ")}`.trim() });
     await this.connect(60_000);
     this.placeWindow();
+    this.releaseHeldKeys("Desktop start");
     return this.launchedAt;
   }
 

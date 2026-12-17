@@ -1315,6 +1315,11 @@ try {
   results.notes.push(`Stopped: ${error.stack}`);
 } finally {
   results.finishedAt = now();
+  // Keys the driver's own native input left held, which it released; none is expected.
+  if (desktop?.releasedKeys?.length) {
+    results.inputDriver = { releasedKeys: desktop.releasedKeys };
+    for (const release of desktop.releasedKeys) results.notes.push(`The input driver released ${release.keys.join(" ")}, left held after ${release.after} at ${release.at}.`);
+  }
   // Settle each part against the recorded decisions, with the capture-sounds trial when given.
   let wayland = null;
   if (options["wayland-evidence"]) {
