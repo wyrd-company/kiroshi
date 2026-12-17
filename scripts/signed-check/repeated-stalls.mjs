@@ -290,6 +290,8 @@ export async function repeatedStalls(ctx, entry) {
   } finally {
     run("docker", ["rm", "-f", environment.names.netctl]);
   }
+  // A run narrowed by --stall-origins, as a reviewer's replay of one origin is, cannot pass.
+  for (const origin of Object.keys(ctx.targets)) if (!ctx.origins.includes(origin)) ctx.fail(entry, `${origin}: not run (--stall-origins ${ctx.origins.join(",")}); the part needs every origin`);
   return entry.runs.map((record) => ({ origin: record.origin, stalls: record.cycles.length, session1WatchesAfterFirst: record.cycles[0]?.service?.session1Watches ?? null, session1WatchesAfterLast: record.cycles.at(-1)?.service?.session1Watches ?? null, failedStalls: record.cycles.filter((cycle) => cycle.failures?.length).map((cycle) => cycle.index) }));
 }
 
