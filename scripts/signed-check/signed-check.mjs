@@ -24,7 +24,7 @@ import { Desktop, VIEW } from "./desktop.mjs";
 import { PNG, writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs";
 import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
-import { atUseCoverage, atUseSteps, deepText, go, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
+import { atUseCoverage, atUseSteps, chooseOption, deepText, go, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "./work.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -244,7 +244,7 @@ async function ensureLoop(entry) {
 async function crashLanding(work, shot) {
   const state = await desktop.state().catch(() => null);
   const hash = state?.hash ?? null;
-  const kind = hash === null ? "no window" : hash === work.route ? "the route before the crash" : /^#\/draft\//u.test(hash) ? "a new draft" : hash === "#/" ? "the root route" : `another route`;
+  const kind = hash === null ? "no window" : hash === work.route ? "the route it showed before" : /^#\/draft\//u.test(hash) ? "a new draft" : hash === "#/" ? "the root route" : `another route`;
   return { hash, kind, composer: state?.composer ?? null, screenshot: environment.screenshot(shot) };
 }
 
@@ -270,21 +270,12 @@ function atUseInventory() {
  */
 async function prepareFirstUse() {
   const page = desktop.page;
-  const choose = async (label, option) => {
-    const field = page.locator(`[aria-label="${label}"]`).first();
-    await field.waitFor({ timeout: 15_000 });
-    if ((await field.innerText()).includes(option)) return;
-    await field.click();
-    await sleep(600);
-    await page.locator('[role="option"]', { hasText: option }).first().click({ timeout: 10_000 });
-    await sleep(600);
-  };
   await go(page, "#/settings/appearance");
   const math = page.locator('[role=switch][aria-label="Render math"]').first();
   await math.waitFor({ timeout: 15_000 });
   if ((await math.getAttribute("aria-checked")) !== "true") await math.click();
   await go(page, "#/settings/voice");
-  await choose("Read-aloud provider", "System voices");
+  await chooseOption(page, page.locator('[aria-label="Read-aloud provider"]').first(), "System voices");
   // The stock speech model downloads on the server, with no account, licence prompt or key.
   const model = page.locator('[role="dialog"][aria-label="Settings"] [role="region"]:visible').first();
   const started = Date.now();

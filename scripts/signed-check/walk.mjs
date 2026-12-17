@@ -454,6 +454,25 @@ const retryPreview = (query) => async ({ page }) => {
   if (await retry.count()) await retry.first().click();
 };
 
+/**
+ * Chooses an option in a stock select by keyboard, as a user can: focus, open, type the option's
+ * name, Enter. A list near the bottom of the window can open past its edge, where it cannot be
+ * clicked.
+ */
+export async function chooseOption(page, field, option) {
+  await field.waitFor({ timeout: 15_000 });
+  if ((await field.innerText()).includes(option)) return;
+  await field.focus();
+  await page.keyboard.press("Enter");
+  await sleep(500);
+  await page.keyboard.type(option, { delay: 40 });
+  await sleep(300);
+  await page.keyboard.press("Enter");
+  await sleep(800);
+  const shown = (await field.innerText()).trim();
+  if (!shown.includes(option)) throw new Error(`Choosing ${option} left the select on ${shown}`);
+}
+
 /** Requests the window made since `since`, and before `until`, other than for documents, with their outcome. */
 export const requestsSince = (desktop, since, until = Infinity) =>
   desktop
@@ -699,12 +718,7 @@ export function atUseSteps({ marker, fixtures }) {
         const mode = page.locator('[aria-label="Thread notifications"]').first();
         await mode.waitFor({ timeout: 15_000 });
         context.audio.modeBefore = (await mode.innerText()).trim();
-        if (!context.audio.modeBefore.includes("Sound only")) {
-          await mode.click();
-          await sleep(600);
-          await page.locator('[role="option"]', { hasText: "Sound only" }).first().click({ timeout: 10_000 });
-          await sleep(1000);
-        }
+        await chooseOption(page, mode, "Sound only");
         await closeDialogs(page);
         environment.desktopShell(`timeout 240 /opt/t3-server/t3 thread start /home/t3/project 'Synthetic sound ${marker}' --title 'Synthetic sound ${marker}' --provider devReplay --model showcase --wait >/dev/null 2>&1 || true`);
       },
