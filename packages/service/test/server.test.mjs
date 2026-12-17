@@ -80,8 +80,10 @@ test("Desktop accepts the watch and every asset, and the fingerprint matches the
     assert.equal(style.type, "text/css; charset=utf-8");
     const missing = await fetchAsset(service.origin, "/assets/missing.js", watch.identity);
     assert.equal(missing.status, 404, "a missing chunk is a verified 404, which the page sees as a failed import");
-    const outside = await fetchAsset(service.origin, "/assets/..%2f..%2fidentity/signing-key.pem", watch.identity);
+    // From <state>/builds/<id>/assets, three steps up reach <state>, which holds the private key.
+    const outside = await fetchAsset(service.origin, "/assets/..%2f..%2f..%2fidentity%2fsigning-key.pem", watch.identity);
     assert.equal(outside.status, 404, "the signing key is never served");
+    assert.ok(readFileSync(join(service.state, "identity", "signing-key.pem")).length > 0, "the path names the real key");
     assert.equal((await fetchAsset(service.origin, "/%00", watch.identity)).status, 400);
     watch.close();
   } finally {
