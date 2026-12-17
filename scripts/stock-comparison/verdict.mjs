@@ -207,6 +207,16 @@ export function reportMarkdown(results, settled) {
   for (const [notice, where] of byNotice) lines.push(`| ${cell(notice)} | ${where.length} surfaces: ${cell(where.join(", "))} |`);
   const surfacesRead = settled.identity.surfaces;
   if (surfacesRead) lines.push("", `Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.`);
+  // Surfaces that took noticeably longer to settle in one arm: not a parity failure, but visible.
+  const slow = [];
+  for (const step of results.steps ?? []) {
+    const bundledTimes = new Map((step.bundled?.timing ?? []).map((item) => [item.surface, item]));
+    for (const item of step.kiroshi?.timing ?? []) {
+      const other = bundledTimes.get(item.surface);
+      if (other && (Math.abs(item.settledMs - other.settledMs) >= 2000 || item.settled !== other.settled)) slow.push(`| \`${step.id}\` | ${cell(item.surface)} | ${other.settledMs} ms${other.settled ? "" : ", unsettled"} | ${item.settledMs} ms${item.settled ? "" : ", unsettled"} |`);
+    }
+  }
+  lines.push("", "## Time to settle", "", "Each read waits until two reads 700 ms apart agree, up to 8 seconds. Surfaces whose time differed by 2 seconds or more between the arms, or that settled in only one:", "", ...(slow.length ? ["| Step | Surface | Bundled | Kiroshi |", "| --- | --- | --- | --- |", ...slow] : ["None."]));
   lines.push("", "## Side by side", "", "Each arm's screen at the end of each step, for reading the two frontends together. A screenshot shows what was on screen; the facts above are what was compared.", "", "| Step | Bundled | Kiroshi |", "| --- | --- | --- |");
   for (const step of results.steps ?? []) lines.push(`| \`${step.id}\` | ${step.bundled?.screenshot ? `[bundled](bundled/${step.bundled.screenshot})` : "none"} | ${step.kiroshi?.screenshot ? `[Kiroshi](kiroshi/${step.kiroshi.screenshot})` : "none"} |`);
   lines.push("", "## Not covered here", "");

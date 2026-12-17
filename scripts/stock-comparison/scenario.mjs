@@ -13,7 +13,7 @@ import { sleep, waitFor } from "../signed-check/lib.mjs";
 import { go, keys, PAGE_VIEWS, SETTINGS_VIEWS } from "../signed-check/walk.mjs";
 import { closeDialogs, desktopFiles, newThread } from "../signed-check/work.mjs";
 import { surface, split } from "./surface.mjs";
-import { brandOccurrences, NOTICE } from "./verdict.mjs";
+import { brandOccurrences, normalizeText, NOTICE } from "./verdict.mjs";
 
 const REPLAY_MODELS = ["Showcase", "Plan and reads", "Write approval", "Question", "Multi turn", "Command output", "Heavy turn", "Long stream"];
 export const PROJECT = "/home/t3/project";
@@ -128,9 +128,24 @@ async function openThread(context, title) {
   return routeOf(thread);
 }
 
-/** Reads a surface into the step's facts and identity records. */
+/**
+ * Reads a surface into the step's facts and identity records once it has settled: two reads 700 ms
+ * apart that agree, apart from what differs between runs, within 8 seconds. How long that took is
+ * recorded for each arm, so a surface that settles later in one frontend shows in the report.
+ */
 async function read(context, step, surfaceName, options = {}) {
-  const raw = await surface(context.page, { notice: NOTICE, ...options });
+  const started = Date.now();
+  const key = (raw) => normalizeText(JSON.stringify(raw), { hosts: [context.hostname] });
+  let raw = await surface(context.page, { notice: NOTICE, ...options });
+  let settled = false;
+  while (Date.now() - started < 8000) {
+    await sleep(700);
+    const next = await surface(context.page, { notice: NOTICE, ...options });
+    settled = key(next) === key(raw);
+    raw = next;
+    if (settled) break;
+  }
+  step.timing.push({ surface: surfaceName, settledMs: Date.now() - started, settled });
   const { facts, identity } = split(raw, { surfaceName, occurrences: brandOccurrences });
   step.identity.push(identity);
   return facts;
@@ -535,6 +550,7 @@ export const STEPS = [
       await page.getByText(`Create new ref "${branch}"`).first().click({ timeout: 10_000 });
       const current = await waitFor(() => (context.environment.desktopShell(`git -C ${REMOTE_PROJECT} branch --show-current`) === branch ? branch : null), "The branch was not created and checked out", 20_000).catch(() => context.environment.desktopShell(`git -C ${REMOTE_PROJECT} branch --show-current`));
       check(step, "the paired project is on the new branch", current === branch, current);
+      await sleep(1500);
       step.facts.branchButtons = await page.evaluate((label) => [...document.querySelectorAll(`button[aria-label="${label}"]`)].filter((button) => button.getClientRects().length).map((button) => ({ within: button.closest("[data-slot]")?.getAttribute("data-slot") ?? button.closest("main, aside, [role=dialog]")?.tagName ?? "page", box: (({ x, y, width, height }) => [x, y, width, height].map(Math.round))(button.getBoundingClientRect()) })), `Branch: ${branch}`);
       if ((await page.locator("textarea.t3-ghostty-input").count()) === 0) await page.keyboard.press("Control+j");
       const ran = await runInTerminal(page, desktopFiles(context.environment), "pwd > /tmp/compare-remote-pwd.txt", "/tmp/compare-remote-pwd.txt", REMOTE_PROJECT);
