@@ -318,11 +318,22 @@ async function main() {
     const load = await desktop.waitUsable(since, { kind: "kiroshi", timeout: 120_000, after: before.timeOrigin });
     results.loads.push({ index: results.loads.length + 1, part: entry.part, trigger: "service returned", at: now(), kind: "kiroshi", usable: load.usable, domReadyMs: load.domReadyMs ?? null, visibleMs: load.visibleMs ?? null });
     check(entry, load.usable, "Desktop did not return the window to Kiroshi by itself");
+    // The window is settled once its document has not changed for five seconds.
+    let settled = null;
+    await waitFor(async () => {
+      const first = (await desktop.state().catch(() => null))?.timeOrigin ?? null;
+      await sleep(5000);
+      const second = await desktop.state().catch(() => null);
+      settled = second;
+      return first !== null && second?.timeOrigin === first && second.kiroshi !== null && !second.unavailable;
+    }, "The window did not settle on Kiroshi after the service returned", 90_000, 0);
+    entry.documentsSinceReturn = new Set(desktop.since(since, "load").map((event) => event.at)).size;
+    entry.settledOn = { hash: settled?.hash ?? null, timeOrigin: settled?.timeOrigin ?? null };
     await desktop.waitRetention();
     const sounds = await playSounds("kiroshi-recovered-sounds");
     entry.sounds = sounds;
     for (const sound of sounds.played) check(entry, sound.answered && sound.playEvent && sound.pulseAudioStreams > 0, `${sound.sound} after the service returned: ${JSON.stringify(sound)}`);
-    return sounds.played.map(({ sound, answered, playEvent, pulseAudioStreams }) => ({ sound, answered, playEvent, pulseAudioStreams }));
+    return { documentsSinceReturn: entry.documentsSinceReturn, sounds: sounds.played.map(({ sound, answered, playEvent, pulseAudioStreams }) => ({ sound, answered, playEvent, pulseAudioStreams })) };
   });
 }
 
