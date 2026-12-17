@@ -32,7 +32,7 @@ It takes about two hours, including the stock speech model's one download of abo
 
 The check first ties the run to its inputs: the Kiroshi revision, each build's report, listing and release input, the verified downloads and the image. A build made at another revision counts only when every path a build reads has the same tree at both revisions, and the report says which. Then it starts, on one Docker network named for the run:
 
-- a Desktop container with a fresh profile, a virtual display, the synthetic project, a second unmodified server that Desktop pairs as a remote environment, a page for the browser preview, the stock `Replay (dev)` agent, so turns and approvals need no account, and an unchanged copy of that agent playing a synthetic transcript whose reply has a formula, for read aloud's math speech;
+- a Desktop container with a fresh profile, a virtual display, the synthetic project, a second unmodified server that Desktop pairs as a remote environment, a page for the browser preview, the stock `Replay (dev)` agent, so turns and approvals need no account, and an unchanged copy of that agent playing a synthetic transcript whose reply has a formula, for read aloud's math speech, registered only after Desktop's first run, which would otherwise count it as a ready agent and start differently;
 - a loopback service host that shares Desktop's network namespace, serving `http://127.0.0.1:3780`, with the staging controls the transition check uses;
 - a private HTTPS service host reached as `https://kiroshi.lan:8443`, with a certificate from a synthetic authority that only the disposable profile trusts.
 

@@ -84,18 +84,17 @@ mkdir -p /home/t3/preview
 printf '<!doctype html><title>Synthetic preview</title><h1 id="synthetic-preview">Synthetic preview page</h1>\n' >/home/t3/preview/index.html
 /opt/node/bin/node -e 'const fs = require("node:fs"); require("node:http").createServer((q, r) => { fs.appendFileSync("/home/t3/preview/requests.log", `${q.url}\n`); r.end(fs.readFileSync("/home/t3/preview/index.html")); }).listen(8000, "127.0.0.1")' &
 
-# The stock Replay agent for Desktop's own server, so turns and approvals need no account. A second
-# instance runs an unchanged copy of the agent beside a synthetic transcript whose reply has a
-# formula, for read aloud's math speech.
+# The stock Replay agent for Desktop's own server, so turns and approvals need no account. An
+# unchanged copy of the agent beside a synthetic transcript whose reply has a formula, for read
+# aloud's math speech, waits in /home/t3/replay-math; the check registers it after Desktop's first
+# run, which counts any other ready agent and would then start differently.
 mkdir -p /home/t3/.t3/userdata /home/t3/replay-math/dev-replay
 cp /work/t3code/apps/server/scripts/dev-replay-agent.ts /home/t3/replay-math/
 cp /fixtures/replay-math/dev-replay/showcase_transcript.ndjson /home/t3/replay-math/dev-replay/
 if [ ! -f /home/t3/.t3/userdata/settings.json ]; then
   cat >/home/t3/.t3/userdata/settings.json <<JSON
 {"providerInstances": {"devReplay": {"displayName": "Replay (dev)", "driver": "acpRegistry",
-  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}},
-  "devReplayMath": {"displayName": "Replay math (synthetic)", "driver": "acpRegistry",
-  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/home/t3/replay-math/dev-replay-agent.ts"]}}}}
+  "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}}}}
 JSON
 fi
 echo "signed-check container ready"

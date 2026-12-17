@@ -294,6 +294,19 @@ async function prepareFirstUse() {
   const speechModel = { shown: ready.replace(/\s+/gu, " "), downloadMs: Date.now() - started, file: environment.desktopShell("ls -l /home/t3/.t3/userdata/speech/models/ | tail -n +2") };
   await page.keyboard.press("Escape").catch(() => {});
   // The reply read aloud reads: made through the backend, as a user's earlier turn would be.
+  // The copy of the Replay agent with the synthetic transcript, registered now rather than at the
+  // container's start: Desktop's first run counts every ready agent other than the stock Replay
+  // instance, and would start differently with it. The server picks up its settings file live.
+  environment.desktopShell(`cat >/tmp/add-replay-math.mjs <<'SCRIPT'
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+const file = "/home/t3/.t3/userdata/settings.json";
+const settings = JSON.parse(readFileSync(file, "utf8"));
+settings.providerInstances.devReplayMath = { displayName: "Replay math (synthetic)", driver: "acpRegistry", config: { source: "local", commandPath: "/opt/node/bin/node", commandArgs: ["/home/t3/replay-math/dev-replay-agent.ts"] } };
+writeFileSync(\`\${file}.next\`, JSON.stringify(settings, null, 2));
+renameSync(\`\${file}.next\`, file);
+SCRIPT
+/opt/node/bin/node /tmp/add-replay-math.mjs`);
+  await sleep(3000);
   // The server lists a provider's models only once it has run the agent; until then it offers
   // "default", which the agent plays as its first scenario, the showcase.
   environment.desktopShell("for model in showcase default showcase; do timeout 300 /opt/t3-server/t3 thread start /home/t3/project 'Synthetic math reply' --title 'Synthetic math reply' --provider devReplayMath --model $model --wait >/tmp/math-reply.log 2>&1 && break; sleep 3; done; true");
