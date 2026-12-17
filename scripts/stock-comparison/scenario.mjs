@@ -83,16 +83,10 @@ async function send(page, text) {
 }
 
 /** Starts a thread in the synthetic project with a Replay scenario and waits for the backend. */
-async function startThread(context, { title, model, permissions, worktree = false, until }) {
+async function startThread(context, { title, model, permissions, until }) {
   const page = context.page;
   await closeDialogs(page);
   await newThread(page);
-  if (worktree) {
-    await page.locator('button[aria-label="Workspace"]').first().click();
-    await sleep(600);
-    await page.getByRole("option", { name: "New worktree" }).first().click();
-    await sleep(600);
-  }
   await pickModel(page, model);
   await setPermissions(page, permissions);
   await send(page, title);
@@ -104,7 +98,7 @@ async function startThread(context, { title, model, permissions, worktree = fals
 
 /**
  * Opens a thread from the sidebar, as a user does: its row, or after expanding the shelf that holds
- * it. Returns how it was reached.
+ * it. Returns its route.
  */
 async function openThread(context, title) {
   const page = context.page;
