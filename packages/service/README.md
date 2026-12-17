@@ -55,7 +55,7 @@ Each option has an environment variable; an option wins over its variable.
 | `--tls-cert`, `--tls-key` | `KIROSHI_TLS_CERT`, `KIROSHI_TLS_KEY` | PEM files for HTTPS. |
 | `--plugin-bundles` | `KIROSHI_PLUGIN_BUNDLES` | A folder of approved plugin browser bundles, served signed below `/plugins/`. |
 
-No option carries a secret. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again.
+No option carries a secret. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again. Desktop never adopts a new identity on its own. An open window keeps the page it loaded, **View → Reload** shows Desktop's unavailable page only after about 30 seconds, and choosing the service again in the same session can fail, because Desktop holds its connections to the rejected service open. Restart Desktop, choose the service again and approve the new fingerprint, or choose **View → Restore Bundled Frontend**.
 
 The frontend reads `/kiroshi-config.json`, signed like every asset:
 
