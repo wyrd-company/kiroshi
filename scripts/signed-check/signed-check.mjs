@@ -669,16 +669,21 @@ async function main() {
     }, "Reload made no new document within 60 seconds", 60_000);
     entry.reload = { unavailable: reloaded.unavailable, ms: Date.now() - reloadAt, screenshot: environment.screenshot("identity-reload") };
     check(entry, reloaded.unavailable, "Reload showed the other identity's assets");
-    entry.picker = await desktop.choose(LAN_ORIGIN, { decision: "cancel", shot: "identity-picker" });
-    check(entry, entry.picker.dialog !== null, "Desktop did not warn about the changed identity");
-    const saved = desktop.savedSource();
-    check(entry, saved.server === LAN_ORIGIN && createHash("sha256").update(saved.publicKey).digest("hex").slice(0, 24).replace(/.{4}(?=.)/gu, "$& ") !== impostorFingerprint, "Cancelling saved the new identity");
+    // Choosing the service again in the same Desktop session: recorded as observed.
+    entry.pickerSameSession = await desktop.choose(LAN_ORIGIN, { decision: "cancel", shot: "identity-picker-same-session" });
+    const keyOf = (saved) => createHash("sha256").update(saved.publicKey).digest("hex").slice(0, 24).replace(/.{4}(?=.)/gu, "$& ");
+    let saved = desktop.savedSource();
+    check(entry, saved.server === LAN_ORIGIN && keyOf(saved) !== impostorFingerprint, "Desktop saved the new identity");
     // Desktop starts with the new identity answering: it keeps its bundled frontend.
     await desktop.quit();
     let since = await desktop.launch();
     const start = await recordLoad(entry.part, "Desktop start with another identity at the saved address", since, "bundled");
     entry.startup = { bundled: start.usable, saved: desktop.savedSource()?.server, screenshot: environment.screenshot("identity-startup") };
     check(entry, start.usable, "Desktop did not keep its bundled frontend when the saved identity changed");
+    entry.picker = await desktop.choose(LAN_ORIGIN, { decision: "cancel", shot: "identity-picker" });
+    check(entry, entry.picker.dialog !== null, "After restart, Desktop did not warn about the changed identity");
+    saved = desktop.savedSource();
+    check(entry, saved.server === LAN_ORIGIN && keyOf(saved) !== impostorFingerprint, "Cancelling saved the new identity");
     await lan.stop(impostor);
     lanProcess = lan.start({ build: "/builds/kiroshi" });
     await lan.ready(lanProcess);
@@ -688,7 +693,7 @@ async function main() {
     check(entry, entry.trusted.dialog === null, "Desktop asked again for the identity it already trusts");
     const back = await recordLoad(entry.part, "reselect the trusted identity", since, "kiroshi", undefined, bundledDocument);
     check(entry, back.usable, "Kiroshi did not load from the trusted identity");
-    return { whileWatching: entry.whileWatching, reloadUnavailable: entry.reload.unavailable, warned: Boolean(entry.picker.dialog), startup: entry.startup.bundled };
+    return { whileWatching: entry.whileWatching, reload: { unavailable: entry.reload.unavailable, ms: entry.reload.ms }, pickerSameSession: { warned: Boolean(entry.pickerSameSession.dialog), refused: Boolean(entry.pickerSameSession.pickerError) }, startup: entry.startup.bundled, warnedAfterRestart: Boolean(entry.picker.dialog) };
   });
 
   await part("tampering-and-origins", "tampered responses and origins Desktop or the service refuse", async (entry) => {

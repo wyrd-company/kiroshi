@@ -213,13 +213,19 @@ export class Desktop {
     return { id, name: this.environment.desktopShell(`xdotool getwindowname ${id} 2>/dev/null || true`) };
   }
 
+  /** Whether Desktop's picker window is open. Its title is exactly "Custom frontend"; the main
+   * window's title can start with the same words on the unavailable page. */
+  pickerOpen() {
+    return this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0;
+  }
+
   /**
    * Chooses a frontend through View → Use Custom Frontend…. `decision` answers Desktop's trust
    * dialog when it appears: "trust" or "cancel". Returns what the picker and dialog showed.
    */
   async choose(origin, { decision = "trust", shot }) {
     await this.viewMenu(VIEW.customFrontend);
-    await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0, "The custom frontend picker did not open", 10_000);
+    await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0, "The custom frontend picker did not open", 10_000);
     const prefilled = this.environment.screenshot(`${shot}-picker`);
     this.environment.desktopShell(`xdotool key ctrl+a; xdotool type --delay 15 '${origin}'`);
     this.environment.log("picker-entered", { detail: origin });
@@ -227,24 +233,24 @@ export class Desktop {
     await sleep(2500);
     const result = { origin, prefilled, dialog: null, pickerError: null };
     const dialog = this.activeDialog();
-    const pickerOpen = this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0;
+    const pickerOpen = this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0;
     if (dialog && dialog.name !== "Custom frontend") {
       result.dialog = { screenshot: this.environment.screenshot(`${shot}-trust-dialog`), decision };
       // Desktop's dialog focuses Cancel; Tab moves to Trust and Use.
       this.environment.desktopShell(decision === "trust" ? `xdotool windowactivate --sync ${dialog.id}; xdotool key Tab Return` : `xdotool windowactivate --sync ${dialog.id}; xdotool key Escape`);
       this.environment.log("trust-dialog", { detail: decision });
       await sleep(1500);
-      if (decision === "cancel" && this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0) {
+      if (decision === "cancel" && this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0) {
         result.pickerAfterCancel = this.environment.screenshot(`${shot}-picker-after-cancel`);
-        this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" windowactivate --sync key Escape 2>/dev/null || true');
+        this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowactivate --sync key Escape 2>/dev/null || true');
       }
     } else if (pickerOpen) {
       // The picker stayed open: it shows why it refused the value.
       result.pickerError = this.environment.screenshot(`${shot}-picker-refused`);
-      this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" windowactivate --sync key Escape 2>/dev/null || true');
+      this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowactivate --sync key Escape 2>/dev/null || true');
       await sleep(800);
-      if (this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length > 0) this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" windowclose 2>/dev/null || true');
-      await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "Custom frontend" || true').length === 0, "The picker did not close", 10_000);
+      if (this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0) this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" windowclose 2>/dev/null || true');
+      await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length === 0, "The picker did not close", 10_000);
     }
     return result;
   }
