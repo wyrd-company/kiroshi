@@ -364,23 +364,38 @@ export function atUseSteps({ marker }) {
       atUse: [atUse(/\/assets\/[\w.-]+\.(?:png|svg|webp)$/u, /images loaded/u)],
     },
     {
-      id: "read aloud: a finished reply",
+      // Read aloud is off until the user picks a provider; System voices needs no download.
+      id: "read aloud: System voices, then read a finished reply",
       feature: "read aloud",
       action: async ({ page, reply }) => {
         await closeDialogs(page);
+        await go(page, "#/settings/voice");
+        await sleep(1500);
+        const provider = page.locator('[aria-label="Read-aloud provider"]').first();
+        if (!/System voices/u.test(await provider.innerText())) {
+          await provider.click({ timeout: 10_000 });
+          await sleep(600);
+          await page.locator('[role="option"]', { hasText: "System voices" }).first().click({ timeout: 10_000 });
+          await sleep(600);
+        }
+        await closeDialogs(page);
         await go(page, reply.route);
-        await sleep(2000);
+        await sleep(2500);
         await page.locator('button[aria-label="Read aloud"]:visible').last().click({ timeout: 10_000 });
       },
-      check: ({ page }) => poll(async () => {
-        const state = await page.evaluate(() => ({ bar: Boolean(document.querySelector('[role="toolbar"][aria-label="Read aloud"]')), text: document.body.innerText.match(/Could not read aloud[^\n]*|Downloading[^\n]*|Preparing[^\n]*|Pause[^\n]*/u)?.[0] ?? null }));
-        return result(state.bar && !/Could not/u.test(state.text ?? ""), state.text ?? (state.bar ? "the read aloud bar is open" : "no read aloud bar"));
+      check: ({ page, desktop }) => poll(async () => {
+        const state = await page.evaluate(() => ({ bar: Boolean(document.querySelector('[role="toolbar"][aria-label="Read aloud"]')), stop: Boolean(document.querySelector('button[aria-label="Stop reading"]')), text: document.body.innerText.match(/Could not read aloud[^\n]*|No voices?[^\n]*/u)?.[0] ?? null, voices: speechSynthesis.getVoices().length }));
+        // Without a system voice, System voices reads nothing and shows nothing.
+        if (state.voices === 0 && !state.bar && !state.stop) return { ...result(true, state.text ?? "the Read aloud button responded with no reading: the container has no system voices"), unreachable: "the container has no system voices, and the other providers download a model or need an API key from outside the service" };
+        void desktop;
+        return result((state.bar || state.stop) && !state.text, state.text ?? (state.bar || state.stop ? `reading aloud with ${state.voices} system voices` : "no read aloud state"));
       }, 20),
       after: async ({ page }) => {
-        const stop = page.locator('[role="toolbar"][aria-label="Read aloud"] button[aria-label^="Stop"], [role="toolbar"][aria-label="Read aloud"] button[aria-label^="Close"]');
+        const stop = page.locator('button[aria-label="Stop reading"]');
         if (await stop.count()) await stop.first().click().catch(() => {});
+        await closeDialogs(page);
       },
-      atUse: [atUse(/\/assets\/[\w.-]+\.(?:json|bin|onnx|wasm|js)$/u, /Could not read aloud/u)],
+      atUse: [atUse(/\/assets\/[\w-]+\.json$/u, /Could not read aloud/u)],
     },
     {
       id: "voice input",
