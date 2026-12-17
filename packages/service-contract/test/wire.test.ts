@@ -69,8 +69,9 @@ const withMessage = (error: Readonly<Record<string, unknown>>): ApiError => ({ m
 describe("decision values", () => {
   it("validate every call request, decision and error in the call fixtures", () => {
     for (const entry of callCases) {
-      if (entry.request.target !== undefined) apiValue("CallRequest", entry.request);
-      const decision = decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateInput: () => entry.inputValid ?? true });
+      if (entry.malformed === true) assert.equal(ajv.getSchema(`${api.$id}#/$defs/CallRequest`)!(entry.request), false, `${entry.name}: the 1.0 schema rejects this request, so the version check must come first`);
+      else if (entry.request.target !== undefined) apiValue("CallRequest", entry.request);
+      const decision = decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateRequest: (request) => ajv.getSchema(`${api.$id}#/$defs/CallRequest`)!(request) === true, validateInput: () => entry.inputValid ?? true });
       if (decision.outcome === "error") {
         apiValue("ApiError", decision.error);
         apiValue("ErrorResponse", { error: decision.error });

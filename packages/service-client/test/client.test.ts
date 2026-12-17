@@ -341,6 +341,30 @@ describe("the client against a Controller that answers in another version", () =
   });
 });
 
+describe("a request body of a later version", () => {
+  let current: FakeController;
+  before(async () => {
+    current = await startFakeController();
+  });
+  after(async () => {
+    await current.close();
+  });
+
+  it("is refused for its version before its body is validated", async () => {
+    const send = (version: string) =>
+      fetch(new URL("v1/calls", current.apiUrl), {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer session-ana", "Kiroshi-Api-Version": version },
+        body: JSON.stringify({ callId: `later-${version}`, operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" }, priority: "high" }),
+      }).then(async (response) => [response.status, ((await response.json()) as { error: { code: string; reason: string } }).error] as const);
+    const [laterStatus, later] = await send("1.1");
+    assert.deepEqual([laterStatus, later.code, later.reason], [400, "unsupported_version", "api"]);
+    const [currentStatus, malformed] = await send("1.0");
+    assert.deepEqual([currentStatus, malformed.code, malformed.reason], [400, "invalid_input", "malformed_request"]);
+    assert.deepEqual(current.ran, [], "neither request ran");
+  });
+});
+
 describe("the client against a Controller of another API version", () => {
   let other: FakeController;
   before(async () => {

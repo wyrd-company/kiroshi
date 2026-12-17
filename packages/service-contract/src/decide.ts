@@ -3,13 +3,16 @@
 //
 //   1. the API version the caller declared                    unsupported_version (api)
 //   2. the caller's credential                                 unauthenticated
-//   3. the operation's published name                          unknown_operation, unsupported_version (operation)
-//   4. the target the call names, and a thread session's tool    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
-//   5. the caller: enabled, tool, grants, pairing, thread      denied
-//   6. the target: assigned, compatible, reach, ready, active  unavailable
-//   7. the input against the operation's input schema          invalid_input (input_schema)
+//   3. the request against the declared version's schema       invalid_input (missing_target, malformed_request)
+//   4. the operation's published name                          unknown_operation, unsupported_version (operation)
+//   5. the target the call names, and a thread session's tool    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
+//   6. the caller: enabled, tool, grants, pairing, thread      denied
+//   7. the target: assigned, compatible, reach, ready, active  unavailable
+//   8. the input against the operation's input schema          invalid_input (input_schema)
 //
-// Steps 4 to 6 are the use conditions of the plugin policies design. A call that passes every
+// The version comes first, so a request of a version the Controller does not speak is refused for
+// its version, never for members only that version defines. Steps 5 to 7 are the use conditions of
+// the plugin policies design. A call that passes every
 // step is dispatched to exactly the target it resolved, never anywhere else.
 import { acceptsVersion, API_VERSION } from "./versions.ts";
 import { parseOperationName } from "./names.ts";
@@ -34,6 +37,11 @@ export type CallInput = Omit<CallRequest, "target"> & { readonly target?: Target
 export interface CallDecisionOptions {
   /** The API version the caller declared. */
   readonly apiVersion: string;
+  /**
+   * Validates the request against the `CallRequest` schema of the declared version, which is a
+   * version the Controller speaks by then. Implementations use a JSON Schema 2020-12 validator.
+   */
+  readonly validateRequest?: (request: unknown) => boolean;
   /** Validates input against the operation's input schema. Implementations use a JSON Schema 2020-12 validator. */
   readonly validateInput?: (operation: OperationDescriptor, input: unknown) => boolean;
 }
@@ -54,6 +62,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   operation: "This major version of the operation is not installed.",
   unknown_operation: "No installed plugin publishes this operation.",
   missing_target: "The call names no target.",
+  malformed_request: "The request does not match the declared API version's schema.",
   thread_context_missing: "The call addresses the thread's server without a verified thread context.",
   target_conflict: "The call's server differs from the server of its thread.",
   input_schema: "The input does not match the operation's input schema.",
@@ -130,6 +139,10 @@ function findOperation(state: ControllerModel, name: string): { readonly plugin:
 export function decideCall(state: ControllerModel, caller: CallerModel, request: CallInput, options: CallDecisionOptions): CallDecision {
   if (!acceptsVersion(API_VERSION, options.apiVersion)) return fail({ code: "unsupported_version", message: message("api"), reason: "api", supported: [API_VERSION] });
   if (caller.authentication !== "ok") return fail({ code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication });
+  if (options.validateRequest !== undefined) {
+    if (request.target === undefined) return fail({ code: "invalid_input", message: message("missing_target"), reason: "missing_target" });
+    if (!options.validateRequest(request)) return fail({ code: "invalid_input", message: message("malformed_request"), reason: "malformed_request" });
+  }
 
   const found = findOperation(state, request.operation);
   if ("code" in found) return fail(found);

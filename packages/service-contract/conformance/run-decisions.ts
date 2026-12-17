@@ -43,6 +43,8 @@ export type Register = (name: string, check: () => void | Promise<void>) => void
 export interface ConformanceOptions {
   /** A JSON Schema 2020-12 validator, which result checks use for each operation's result schema. */
   readonly validate: (schema: Readonly<Record<string, unknown>>, value: unknown) => boolean;
+  /** Validates a request against the API's `CallRequest` schema for the version this contract defines. */
+  readonly validateRequest: (request: unknown) => boolean;
 }
 
 /** The decision and placement rules an implementation provides. */
@@ -79,7 +81,7 @@ function decisionShape(decision: CallDecision): unknown {
 export function runDecisions(implementation: DecisionRules, register: Register, options: ConformanceOptions): void {
   for (const entry of callCases) {
     register(`call: ${entry.name}`, () => {
-      const decision = implementation.decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateInput: () => entry.inputValid ?? true });
+      const decision = implementation.decideCall(entry.state, entry.caller, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION, validateRequest: options.validateRequest, validateInput: () => entry.inputValid ?? true });
       assert.deepEqual(decisionShape(decision), entry.expect);
     });
   }

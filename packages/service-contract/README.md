@@ -31,10 +31,13 @@ An implementation runs the conformance suite with its own rules, which must give
 import { test } from "node:test";
 import { runConformance } from "@wyrd-company/kiroshi-service-contract/conformance";
 
-runConformance(serviceRules, test, { validate: (schema, value) => ajv.validate(schema, value) });
+runConformance(serviceRules, test, {
+  validate: (schema, value) => ajv.validate(schema, value),
+  validateRequest: (request) => callRequestSchema(request) === true,
+});
 ```
 
-`serviceRules` implements `ContractImplementation`: the access decision, reads, call IDs and result release, assignment, changes, the holder's session rules, worker start and recovery, job records, event delivery and routing. `runConformance` also takes a JSON Schema 2020-12 validator, which result checks use for each operation's result schema. The Agent protocol transcripts are exported too: an implementation replays them, producing one side's messages from the other's, and checks its own recorded connections with `checkTranscript`. Later work adds its cases to these fixtures, and every implementation runs them.
+`serviceRules` implements `ContractImplementation`: the access decision, reads, call IDs and result release, assignment, changes, the holder's session rules, worker start and recovery, job records, event delivery and routing. `runConformance` also takes a JSON Schema 2020-12 validator, which result checks use for each operation's result schema, and a validator for the `CallRequest` schema of API 1.0, which the call fixtures use to show that the declared version is checked before the request's shape. The Agent protocol transcripts are exported too: an implementation replays them, producing one side's messages from the other's, and checks its own recorded connections with `checkTranscript`. Later work adds its cases to these fixtures, and every implementation runs them.
 
 The package exports TypeScript source with erasable syntax only, so Node.js runs it directly from a linked checkout and a bundler compiles it with the code that uses it.
 

@@ -237,7 +237,12 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
     ledger = admitted.ledger;
     if (admitted.outcome === "error") return fail(response, admitted.error);
     const state = fake.state;
-    const decision = decideCall(state, caller, sent as never, { apiVersion: declared, validateInput: (operation, value) => ajv.validate(operation.input, value) });
+    // The declared version was checked before the body was read; the body is validated against that version's schema.
+    const decision = decideCall(state, caller, sent as never, {
+      apiVersion: declared,
+      validateRequest: (value) => ajv.getSchema(`${api.$id}#/$defs/CallRequest`)!(value) === true,
+      validateInput: (operation, value) => ajv.validate(operation.input, value),
+    });
     if (decision.outcome === "error") {
       ledger = finishCall(ledger, key, input.callId, Date.now());
       return fail(response, decision.error);
