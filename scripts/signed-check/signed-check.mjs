@@ -1147,8 +1147,8 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   };
   await go(desktop.page, work.route);
   await sleep(1000);
+  const marker = await desktop.mark();
   const before = await desktop.state();
-  await desktop.mark();
   const next = loop.start({ ...replacement, holdListen: true });
   await loop.ready(next, "holding");
   record.replacementReady = loop.events(next).find((event) => event.event === "ready");
@@ -1166,7 +1166,7 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
       await go(desktop.page, target);
       const view = await viewShows(target, SETTINGS_VIEWS[name])({ page: desktop.page });
       const state = await desktop.state();
-      record.probe = { probe, interval, target, sameDocument: state.timeOrigin === before.timeOrigin && state.marker === before.marker, unavailable: state.unavailable, view, ms: Date.now() - start, screenshot: environment.screenshot(shot) };
+      record.probe = { probe, interval, target, sameDocument: state.timeOrigin === before.timeOrigin && state.marker === marker, unavailable: state.unavailable, view, ms: Date.now() - start, screenshot: environment.screenshot(shot) };
       await go(desktop.page, work.route);
     } else if (probe === "reload") {
       await desktop.viewMenu(VIEW.reload);

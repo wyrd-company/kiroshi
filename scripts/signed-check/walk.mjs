@@ -240,7 +240,9 @@ export const SETTINGS_VIEWS = {
   integrations: { redirect: "browser" },
   labs: settings("Labs", "Boring sidebar", control.list("Agent feedback")),
   maintenance: settings("Maintenance", "Provider update checks", control.list("Background activity profile")),
-  "scheduled-tasks": settings("Scheduled tasks", "No scheduled tasks yet", control.dialog("New task", "New task")),
+  // With one environment the empty list says "No scheduled tasks yet", with several "No scheduled
+  // tasks"; the examples show in both.
+  "scheduled-tasks": settings("Scheduled tasks", "Start from an example", control.dialog("New task", "New task")),
   secrets: { redirect: "general" },
   // Under X11 the stock view disables capture and says why; the Wayland trial covers capture.
   "snap-shot": settings("SnapShots", "SnapShots require a Wayland session", control.disabled("Enable snapshots")),
