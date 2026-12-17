@@ -491,7 +491,7 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     const after = reloadProbe ? (record.probe.intermediate.timeOrigin ?? before[side].timeOrigin) : before[side].timeOrigin;
     const kind = release[servedRole].version === s.version ? "kiroshi" : "mismatch";
     const outcome = await land(entry, s, kind, released, after, `${label}, after the release`);
-    record.desktops[side] = { landing: kind, reloadProbe, load: outcome.load, page: outcome.page ?? null };
+    record.desktops[side] = { landing: kind, reloadProbe, load: outcome.load, page: outcome.page ?? null, screenshot: s.environment.screenshot(`${side}-${entry.part}-${label.split(" ")[0]}-${record.timeline["watch released"].slice(11, 19).replaceAll(":", "")}-landed`) };
   }
   // A Desktop without a watcher gets nothing: give the release as long to reach it as a reload takes.
   if (idle.length || !watching.length) await sleep(watching.length ? 3000 : 8000);
