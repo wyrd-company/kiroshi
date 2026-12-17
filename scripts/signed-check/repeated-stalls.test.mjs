@@ -78,13 +78,14 @@ test("the network log shows which watch requests stayed open and how long the ot
   assert.equal(log.others[0].streamMs, 29_990, "it waited for a connection until Desktop's deadline cancelled it");
   assert.equal(log.watches[0].socket, 70);
   assert.equal(log.watches[0].socketInUseAtEnd, true, "the first watch still holds its connection");
+  assert.equal(log.watches[0].keptAfterNext, null, "no later watch got a connection");
   assert.equal(log.loggedUntilMs, 31_060);
 });
 
 test("the report lists each stall, and each recovered stall's reload awaits the watch reconnect judgment", () => {
   const cycles = Array.from({ length: STALLS }, (_, index) => healthy(index + 1));
   cycles[4] = healthy(5, { session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } });
-  const run = { origin: "loopback", cycles, limits, session2: { placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null, socketInUseAtEnd: true }, { endMs: 5 }], others: [{ ms: 12 }, { ms: null, stalledOnPool: true, streamMs: 30_000 }] } };
+  const run = { origin: "loopback", cycles, limits, session2: { placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null, socket: 1, keptAfterNext: true }, { endMs: 5, socket: 2, keptAfterNext: null }], others: [{ ms: 12 }, { ms: null, stalledOnPool: true, streamMs: 30_000 }] } };
   const results = assess({ parts: [{ part: "repeated-stalls", result: "passed", runs: [run] }] });
   const part = results.parts[0];
   assert.equal(part.result, "pending-decision");
@@ -93,6 +94,6 @@ test("the report lists each stall, and each recovered stall's reload awaits the 
   const { markdown } = summarize(results);
   assert.match(markdown, /## Repeated watch stalls: loopback/u);
   assert.match(markdown, /\| 5 \| heartbeat \| 45100 ms \| unavailable \|/u);
-  assert.match(markdown, /2 watch requests, 1 still open and 1 still holding their connection when the log ended; 2 other requests to the service, 1 of them unfinished or longer than 25 s; 1 requests waited more than 5 s for a connection/u);
+  assert.match(markdown, /2 watch requests, 2 of them with a connection, 1 still open when Desktop's next watch got its connection; 2 other requests to the service, 1 of them unfinished or longer than 25 s; 1 requests waited more than 5 s for a connection/u);
   assert.equal(assess({ parts: [{ part: "repeated-stalls", result: "failed", failures: ["x"], runs: [run] }] }).parts[0].result, "failed", "a failed stall fails the part whatever is pending");
 });

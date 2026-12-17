@@ -142,9 +142,17 @@ export function watchRequests(text, origin) {
       socketInUseAtEnd: socket === null ? null : socketInUse.get(socket) != null && jobs.includes(socketInUse.get(socket).job),
     };
   });
+  // Desktop follows one watch at a time, so a watch still open when the next one got its
+  // connection is one Desktop gave up and Chromium kept.
+  const watches = described.filter((request) => request.path === WATCH_PATH);
+  const connected = watches.filter((watch) => watch.socket !== null);
+  for (const [index, watch] of connected.entries()) {
+    const next = connected[index + 1];
+    watch.keptAfterNext = next ? watch.endMs === null || watch.endMs > next.startMs : null;
+  }
   return {
     loggedUntilMs,
-    watches: described.filter((request) => request.path === WATCH_PATH),
+    watches,
     others: described.filter((request) => request.path !== WATCH_PATH).map((request) => ({ ...request, ms: request.endMs === null ? null : request.endMs - request.startMs })),
   };
 }
