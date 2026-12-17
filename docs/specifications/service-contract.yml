@@ -152,7 +152,7 @@ description: |
   - The caller cancels, or the deadline passes: the Controller sends `cancel`, accepts from then on only that invocation's `terminated`, and discards a `result` that crosses the cancel, which never reaches the caller. The Agent answers `terminated` even when its result crossed, with progress `ended`.
   - A revision withdraws the plugin: the Controller sends `cancel` with reason `withdrawn` for each of its running invocations on that Agent, then as for a cancel.
   - The Agent is revoked: the Agent terminates every worker still running and reports `terminated` for each, without a `cancel`, then ends every pairing.
-  - The Agent's server is lost: the Agent terminates every worker on its own and reports `terminated` for each; the Controller has already ended them as `interrupted` with `server_lost`.
+  - The Agent's server is lost: every worker running when an Agent heartbeat first reports its server no longer confirmed owes a `terminated`, even if the server returns, and the Agent terminates each on its own and reports it; the Controller has already ended them as `interrupted` with `server_lost`.
   - The connection is lost: both sides end its invocations, and the Agent reports them in its next `report`.
 
    The Agent forwards `event` messages only through pairings it holds. The Controller asks for a pairing with `pair` and the Agent answers `paired` with the identity its new session's authenticated connection reported, or `pairing_failed`; it ends one with `end_pairing`, answered by `pairing_ended`. `session_rejected` reports a definitive stock rejection. `revoke` tells the Agent to end every pairing it holds before the Controller removes its key. `protocol_error` reports a message out of order and closes the connection.

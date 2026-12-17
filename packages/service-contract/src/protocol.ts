@@ -41,6 +41,7 @@ export const TRANSCRIPT_RULES = [
   "host-sequence",
   "cancel-terminated",
   "withdrawal",
+  "server-loss",
   "event-pairing",
   "pairing",
   "end-pairing",
@@ -63,6 +64,8 @@ type Invocation = {
   withdrawn: boolean;
   /** The Agent was revoked while the invocation ran, so the Agent owes a `terminated`. */
   revoked: boolean;
+  /** The Agent's server was lost while the invocation ran, so the Agent owes a `terminated`. */
+  serverLost: boolean;
 };
 
 const key = (plugin: PluginVersion): string => `${plugin.pluginId}@${plugin.version}`;
@@ -114,7 +117,15 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (phase !== "authenticated" && phase !== "reported" && phase !== "reconciling" && phase !== "reconciled") violate(index, "heartbeat", "heartbeat before authentication");
       if (message.seq !== heartbeats[frame.from] + 1) violate(index, "heartbeat", `${frame.from} heartbeat ${message.seq} after ${heartbeats[frame.from]}`);
       heartbeats[frame.from] = message.seq;
-      if (frame.from === "agent" && frame.message.type === "heartbeat") server = frame.message.server;
+      if (frame.from === "agent" && frame.message.type === "heartbeat") {
+        const next = frame.message.server;
+        const confirmed = (observation: ServerObservation): boolean => observation.state === "confirmed" && observation.environmentId === environmentId;
+        // Losing the server obliges the Agent to report the termination of every worker running then.
+        if (confirmed(server) && !confirmed(next)) {
+          for (const invocation of invocations.values()) if (invocation.answered === "accepted" && !invocation.result && !invocation.terminated) invocation.serverLost = true;
+        }
+        server = next;
+      }
       return;
     }
 
@@ -255,7 +266,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         else if (current === undefined || !acked) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)}, which is not assigned in both the latest and the acknowledged revision`);
         else if (!current.reachConfirmed) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} while its reach is unconfirmed`);
         else if (!active.has(key(message.plugin))) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} before the Agent reported it active`);
-        invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, revoked: false });
+        invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, revoked: false, serverLost: false });
         return;
       }
       case "dispatch_accepted":
@@ -292,7 +303,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
           violate(index, "invocation-open", `${message.type} for unknown invocation ${message.invocationId}`);
           return;
         }
-        invocationStep(index, invocation, message, server.state === "confirmed" && !revoked, violate);
+        invocationStep(index, invocation, message, violate);
         return;
       }
       case "event":
@@ -348,6 +359,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (invocation.cancelled && !invocation.terminated) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
       if (invocation.withdrawn && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
       if (invocation.revoked && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
+      if (invocation.serverLost && !invocation.terminated) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
     }
     if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);
     for (const pairingId of ending) violate(end, "end-pairing", `${pairingId} was never ended`);
@@ -357,15 +369,14 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
 
 /**
  * One message of an invocation. The Agent terminates a worker when the Controller cancels it,
- * when the Agent is revoked, and on its own when its server is lost, so `terminated` without a
- * cancel is allowed only after a revocation or while the Agent's server is not confirmed. Once an
- * invocation has a result or has terminated, the Controller authorizes and resumes nothing more.
+ * when the Agent is revoked, and on its own when its server is lost, and each of these leaves a
+ * `terminated` owed; `terminated` without one of them is a violation. Once an invocation has a
+ * result or has terminated, the Controller authorizes and resumes nothing more.
  */
 function invocationStep(
   index: number,
   invocation: Invocation,
   message: Extract<AgentMessage | ControllerMessage, { readonly invocationId: string }>,
-  serverConfirmed: boolean,
   violate: (index: number, rule: TranscriptRule, detail: string) => void,
 ): void {
   const ended = invocation.result || invocation.terminated;
@@ -404,7 +415,7 @@ function invocationStep(
       invocation.cancelled = true;
       return;
     case "terminated":
-      if (!invocation.cancelled && !invocation.revoked && serverConfirmed) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
+      if (!invocation.cancelled && !invocation.revoked && !invocation.serverLost) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
       if (invocation.terminated) violate(index, "cancel-terminated", `terminated ${message.invocationId} twice`);
       invocation.terminated = true;
       return;

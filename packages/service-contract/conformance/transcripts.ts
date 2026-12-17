@@ -183,6 +183,12 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
+    name: "a server that returns does not cancel the termination owed at its loss",
+    frames: [...reconciled, dispatch("inv-24"), a({ type: "dispatch_accepted", invocationId: "inv-24" }), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } }), a({ type: "heartbeat", seq: 3, server: confirmed }), a({ type: "terminated", invocationId: "inv-24", progress: "in_worker" })],
+    complete: true,
+    violates: [],
+  },
+  {
     name: "revocation ends every pairing the Agent holds",
     frames: [...reconciled, c({ type: "revoke" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })],
     complete: true,
@@ -304,6 +310,29 @@ export const transcripts: readonly TranscriptCase[] = [
     frames: [...reconciled, dispatch("inv-36"), a({ type: "dispatch_accepted", invocationId: "inv-36" }), c({ type: "assignment", revision: 9, assignment: [] }), c({ type: "cancel", invocationId: "inv-36", reason: "cancelled" }), a({ type: "terminated", invocationId: "inv-36", progress: "in_worker" })],
     complete: true,
     violates: ["withdrawal"],
+  },
+  {
+    name: "a lost server leaves each running worker's termination owed",
+    frames: [...reconciled, dispatch("inv-37"), a({ type: "dispatch_accepted", invocationId: "inv-37" }), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } })],
+    complete: true,
+    violates: ["server-loss"],
+  },
+  {
+    name: "a server's return does not discharge the termination owed",
+    frames: [...reconciled, dispatch("inv-38"), a({ type: "dispatch_accepted", invocationId: "inv-38" }), a({ type: "heartbeat", seq: 2, server: { state: "changed", environmentId: "env-x" } }), a({ type: "heartbeat", seq: 3, server: confirmed })],
+    complete: true,
+    violates: ["server-loss"],
+  },
+  {
+    name: "a worker that finished before the loss owes no termination",
+    frames: [...reconciled, dispatch("inv-39"), a({ type: "dispatch_accepted", invocationId: "inv-39" }), a({ type: "result", invocationId: "inv-39", outcome: { result: { files: 3 } } }), a({ type: "heartbeat", seq: 2, server: { state: "unavailable" } })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a worker cannot be reported terminated without a cancel, a revocation or a lost server",
+    frames: [...reconciled, dispatch("inv-40"), a({ type: "dispatch_accepted", invocationId: "inv-40" }), a({ type: "terminated", invocationId: "inv-40", progress: "in_worker" })],
+    violates: ["cancel-terminated"],
   },
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];
