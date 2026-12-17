@@ -76,8 +76,10 @@ export function summarize(results) {
     const log = run.networkLog;
     if (log) {
       const open = log.watches.filter((watch) => watch.endMs === null).length;
+      const held = log.watches.filter((watch) => watch.socketInUseAtEnd).length;
       const slow = log.others.filter((request) => request.ms === null || request.ms > 25_000);
-      lines.push("", `Session 1's network log (\`${log.switch}\`): ${log.watches.length} watch requests, ${open} still open when the log ended; ${log.others.length} other requests to the service, ${slow.length} of them unfinished or longer than 25 s.`);
+      const waited = [...log.watches, ...log.others].filter((request) => request.stalledOnPool && request.streamMs > 5000);
+      lines.push("", `Session 1's network log (\`${log.switch}\`): ${log.watches.length} watch requests, ${open} still open and ${held} still holding their connection when the log ended; ${log.others.length} other requests to the service, ${slow.length} of them unfinished or longer than 25 s; ${waited.length} requests waited more than 5 s for a connection because the host's six were in use.`);
     }
     lines.push("");
   }

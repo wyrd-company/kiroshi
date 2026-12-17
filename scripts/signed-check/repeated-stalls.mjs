@@ -76,9 +76,10 @@ export function runFailures(record) {
 }
 
 /**
- * From Chromium's network log of a session: each watch request to `origin`, with when it started and
- * ended (null while still open when the log ended), and the other requests to the origin with how
- * long each took. Times are Unix milliseconds.
+ * From Chromium's network log of a session: each request to `origin` with when it started and
+ * ended (null while still open when the log ended), how long it waited for a connection, whether
+ * Chromium's socket pool held it back because the host already had its six connections in use, and
+ * for a watch whether its connection was still in use when the log ended. Times are Unix ms.
  */
 export function watchRequests(text, origin) {
   const trimmed = text.trimEnd().replace(/,$/u, "");
@@ -95,28 +96,56 @@ export function watchRequests(text, origin) {
   const errors = Object.fromEntries(Object.entries(log.constants.netError ?? {}).map(([name, value]) => [value, name]));
   const offset = Number(log.constants.timeTickOffset);
   const requests = new Map();
+  // URL request -> stream job controller -> stream jobs -> socket, as the log links them.
+  const controllerOf = new Map();
+  const jobsOf = new Map();
+  const socketOf = new Map();
+  const stalledJobs = new Set();
+  const socketInUse = new Map();
   let loggedUntilMs = 0;
   for (const event of log.events ?? []) {
     const at = Number(event.time) + offset;
     loggedUntilMs = Math.max(loggedUntilMs, at);
     const type = types[event.type];
     const id = event.source?.id;
+    const dependency = event.params?.source_dependency?.id;
+    if (type === "HTTP_STREAM_JOB_CONTROLLER_BOUND" && requests.has(id)) controllerOf.set(id, dependency);
+    else if (type === "HTTP_STREAM_REQUEST_STARTED_JOB") jobsOf.set(id, [...(jobsOf.get(id) ?? []), dependency]);
+    else if (type === "SOCKET_POOL_BOUND_TO_SOCKET") socketOf.set(id, dependency);
+    else if (type === "SOCKET_POOL_STALLED_MAX_SOCKETS_PER_GROUP" || type === "SOCKET_POOL_STALLED_MAX_SOCKETS") stalledJobs.add(id);
+    else if (type === "SOCKET_IN_USE") socketInUse.set(id, event.phase === phases.PHASE_BEGIN ? { job: dependency, since: at } : null);
     if (type === "URL_REQUEST_START_JOB" && event.params?.url?.startsWith(origin) && !requests.has(id)) {
       const url = new URL(event.params.url);
-      requests.set(id, { path: url.pathname + url.search, startMs: at, endMs: null, netError: null });
+      requests.set(id, { path: url.pathname + url.search, startMs: at, endMs: null, netError: null, streamFrom: null, streamMs: null });
     }
     const request = requests.get(id);
     if (!request) continue;
+    if (type === "HTTP_STREAM_REQUEST") {
+      if (event.phase === phases.PHASE_BEGIN) request.streamFrom = at;
+      else if (event.phase === phases.PHASE_END && request.streamFrom !== null) request.streamMs = at - request.streamFrom;
+    }
     if (type === "REQUEST_ALIVE" && event.phase === phases.PHASE_END) {
       request.endMs = at;
       if (event.params?.net_error) request.netError = errors[event.params.net_error] ?? `net error ${event.params.net_error}`;
     }
   }
-  const all = [...requests.values()];
+  const described = [...requests].map(([id, request]) => {
+    const jobs = jobsOf.get(controllerOf.get(id)) ?? [];
+    const socket = jobs.map((job) => socketOf.get(job)).find((value) => value !== undefined) ?? null;
+    const { streamFrom, ...rest } = request;
+    return {
+      ...rest,
+      // Still waiting for a connection when the request ended or the log ended.
+      streamMs: request.streamMs ?? (streamFrom === null ? null : (request.endMs ?? loggedUntilMs) - streamFrom),
+      stalledOnPool: jobs.some((job) => stalledJobs.has(job)),
+      socket,
+      socketInUseAtEnd: socket === null ? null : socketInUse.get(socket) != null && jobs.includes(socketInUse.get(socket).job),
+    };
+  });
   return {
     loggedUntilMs,
-    watches: all.filter((request) => request.path === WATCH_PATH),
-    others: all.filter((request) => request.path !== WATCH_PATH).map((request) => ({ ...request, ms: request.endMs === null ? null : request.endMs - request.startMs })),
+    watches: described.filter((request) => request.path === WATCH_PATH),
+    others: described.filter((request) => request.path !== WATCH_PATH).map((request) => ({ ...request, ms: request.endMs === null ? null : request.endMs - request.startMs })),
   };
 }
 

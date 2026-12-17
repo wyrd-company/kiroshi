@@ -49,14 +49,24 @@ test("a run needs every stall, both kinds, and no more of the stalled session's 
 });
 
 test("the network log shows which watch requests stayed open and how long the others took", () => {
-  const types = { URL_REQUEST_START_JOB: 1, REQUEST_ALIVE: 2 };
+  const types = { URL_REQUEST_START_JOB: 1, REQUEST_ALIVE: 2, HTTP_STREAM_JOB_CONTROLLER_BOUND: 3, HTTP_STREAM_REQUEST_STARTED_JOB: 4, SOCKET_POOL_BOUND_TO_SOCKET: 5, SOCKET_POOL_STALLED_MAX_SOCKETS_PER_GROUP: 6, SOCKET_IN_USE: 7, HTTP_STREAM_REQUEST: 8 };
   const constants = { logEventTypes: types, logEventPhase: { PHASE_BEGIN: 1, PHASE_END: 2, PHASE_NONE: 0 }, netError: { ERR_ABORTED: -3 }, timeTickOffset: "1000" };
   const events = [
     { type: 2, phase: 1, time: "0", source: { id: 1 } },
     { type: 1, time: "1", source: { id: 1 }, params: { url: "http://127.0.0.1:3780/@t3code/desktop-frontend" } },
     { type: 1, time: "2", source: { id: 2 }, params: { url: "http://127.0.0.1:3780/@t3code/desktop-frontend" } },
     { type: 2, phase: 2, time: "50", source: { id: 2 }, params: { net_error: -3 } },
+    // The first watch's request, its job controller, job and connection, still in use.
+    { type: 3, time: "1", source: { id: 1 }, params: { source_dependency: { id: 50 } } },
+    { type: 4, time: "1", source: { id: 50 }, params: { source_dependency: { id: 60 } } },
+    { type: 5, time: "1", source: { id: 60 }, params: { source_dependency: { id: 70 } } },
+    { type: 7, phase: 1, time: "1", source: { id: 70 }, params: { source_dependency: { id: 60 } } },
+    // A probe held back by the pool until Desktop's deadline.
     { type: 1, time: "60", source: { id: 3 }, params: { url: "http://127.0.0.1:3780/kiroshi-config.json?repeated-stall=x" } },
+    { type: 8, phase: 1, time: "70", source: { id: 3 } },
+    { type: 3, time: "70", source: { id: 3 }, params: { source_dependency: { id: 51 } } },
+    { type: 4, time: "70", source: { id: 51 }, params: { source_dependency: { id: 61 } } },
+    { type: 6, time: "70", source: { id: 61 } },
     { type: 2, phase: 2, time: "30060", source: { id: 3 } },
     { type: 1, time: "70", source: { id: 4 }, params: { url: "https://kiroshi.lan:8443/index.html" } },
   ];
@@ -64,14 +74,17 @@ test("the network log shows which watch requests stayed open and how long the ot
   const text = JSON.stringify({ constants, events }).replace(/\]\}$/u, ",");
   const log = watchRequests(text, "http://127.0.0.1:3780");
   assert.deepEqual(log.watches.map(({ startMs, endMs, netError }) => ({ startMs, endMs, netError })), [{ startMs: 1001, endMs: null, netError: null }, { startMs: 1002, endMs: 1050, netError: "ERR_ABORTED" }]);
-  assert.deepEqual(log.others, [{ path: "/kiroshi-config.json?repeated-stall=x", startMs: 1060, endMs: 31_060, netError: null, ms: 30_000 }]);
+  assert.deepEqual(log.others.map(({ path, startMs, endMs, ms, stalledOnPool }) => ({ path, startMs, endMs, ms, stalledOnPool })), [{ path: "/kiroshi-config.json?repeated-stall=x", startMs: 1060, endMs: 31_060, ms: 30_000, stalledOnPool: true }]);
+  assert.equal(log.others[0].streamMs, 29_990, "it waited for a connection until Desktop's deadline cancelled it");
+  assert.equal(log.watches[0].socket, 70);
+  assert.equal(log.watches[0].socketInUseAtEnd, true, "the first watch still holds its connection");
   assert.equal(log.loggedUntilMs, 31_060);
 });
 
 test("the report lists each stall, and each recovered stall's reload awaits the watch reconnect judgment", () => {
   const cycles = Array.from({ length: STALLS }, (_, index) => healthy(index + 1));
   cycles[4] = healthy(5, { session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } });
-  const run = { origin: "loopback", cycles, limits, session2: { placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null }, { endMs: 5 }], others: [{ ms: 12 }, { ms: null }] } };
+  const run = { origin: "loopback", cycles, limits, session2: { placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null, socketInUseAtEnd: true }, { endMs: 5 }], others: [{ ms: 12 }, { ms: null, stalledOnPool: true, streamMs: 30_000 }] } };
   const results = assess({ parts: [{ part: "repeated-stalls", result: "passed", runs: [run] }] });
   const part = results.parts[0];
   assert.equal(part.result, "pending-decision");
@@ -80,6 +93,6 @@ test("the report lists each stall, and each recovered stall's reload awaits the 
   const { markdown } = summarize(results);
   assert.match(markdown, /## Repeated watch stalls: loopback/u);
   assert.match(markdown, /\| 5 \| heartbeat \| 45100 ms \| unavailable \|/u);
-  assert.match(markdown, /2 watch requests, 1 still open when the log ended; 2 other requests to the service, 1 of them unfinished or longer than 25 s/u);
+  assert.match(markdown, /2 watch requests, 1 still open and 1 still holding their connection when the log ended; 2 other requests to the service, 1 of them unfinished or longer than 25 s; 1 requests waited more than 5 s for a connection/u);
   assert.equal(assess({ parts: [{ part: "repeated-stalls", result: "failed", failures: ["x"], runs: [run] }] }).parts[0].result, "failed", "a failed stall fails the part whatever is pending");
 });
