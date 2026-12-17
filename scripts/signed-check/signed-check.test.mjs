@@ -29,7 +29,7 @@ test("missing evidence and pending decisions keep a run from passing, below fail
   const { markdown } = summarize({ parts: [passed("setup"), pendingPart, blocked] });
   assert.match(markdown, /## Blocked: evidence this check could not get[\s\S]*\| sign-in \| needs a test account \|/u);
   assert.match(markdown, /## Pending operator decisions[\s\S]*\| at-use \| PDF preview failed during the outage \|/u);
-  assert.match(markdown, /Parts: 0 failed, 1 blocked, 1 pending-decision, 1 passed\./u);
+  assert.match(markdown, /Parts: 0 failed, 1 blocked, 1 pending-decision, 0 deferred, 1 passed\./u);
 });
 
 test("at-use coverage counts a group only when its own step requested its files, during the outage and after", () => {
@@ -163,4 +163,116 @@ test("the math transcript changes only the stock showcase's metadata and final r
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- Decisions, on the saved results of run 7 and the capture-sounds trial at a3f1b3d ----
+// test-data/ holds those runs' published results.json trimmed by test-data/trim.mjs to the fields
+// decisions.mjs reads, with the values as recorded.
+
+const { assess, DECISIONS } = await import("./decisions.mjs");
+const savedRun = () => {
+  const run = JSON.parse(readFileSync(new URL("./test-data/run7-a3f1b3d.json", import.meta.url), "utf8"));
+  // As reassess.mjs does: observed failures, errors and skips stand, everything else is settled again.
+  for (const part of run.parts) if (part.result !== "skipped") part.result = part.failures?.length || part.error ? "failed" : "passed";
+  return run;
+};
+const savedTrial = () => JSON.parse(readFileSync(new URL("./test-data/wayland-a3f1b3d.json", import.meta.url), "utf8"));
+const partOf = (run, name) => run.parts.find((part) => part.part === name);
+const keysOf = (items) => items.map((item) => item.key);
+// The trimmed runs keep only part of the provenance and measurements, which these reports skip.
+const report = (run) => summarize({ ...run, provenance: null, measurements: null });
+const runResult = (run) => report(run).result;
+
+test("run 7 under the recorded decisions: three checks deferred, handover reloads accepted, other judgments pending", () => {
+  const run = assess(savedRun(), { wayland: savedTrial() });
+  assert.equal(runResult(run), "pending-decision");
+  const signIn = partOf(run, "sign-in");
+  assert.equal(signIn.result, "deferred");
+  assert.deepEqual(signIn.deferred.map((item) => [item.key, item.decision]), [["sign-in-completion", "operator-2026-12-17-final-acceptance"]]);
+  const atUse = partOf(run, "at-use");
+  assert.equal(atUse.result, "pending-decision");
+  assert.deepEqual(keysOf(atUse.deferred).sort(), ["ios-device-frames", "mcp-signed-in-images"]);
+  assert.deepEqual(atUse.blocked, [], "the capture-sounds trial covers the capture sounds");
+  assert.ok(keysOf(atUse.pending).includes("first-use-exception:capture sounds"));
+  assert.ok(keysOf(atUse.pending).includes("linux-speech-switch"));
+  assert.equal(atUse.pending.filter((item) => item.key.startsWith("first-use-exception:")).length, 16, "14 features and the two capture sounds");
+  const promotion = partOf(run, "same-version-promotion");
+  assert.equal(promotion.result, "passed");
+  assert.ok(promotion.accepted.some((item) => item.key === "handover-reload-before-acceptance" && item.decision === "operator-2026-12-17-handover"));
+  assert.ok(promotion.accepted.some((item) => item.key === "handover-reload-no-listener" && item.decision === "operator-2026-12-15-fresh-document"));
+  assert.equal(promotion.accepted.filter((item) => item.key === "handover-single-reload").length, 8);
+  for (const name of ["same-version-restart", "failed-promotion", "repeated-loads", "fresh-loads"]) assert.equal(partOf(run, name).result, "passed", name);
+  assert.ok(partOf(run, "fresh-loads").accepted.some((item) => item.key === "crash-landing" && item.decision === "epic-2026-12-17-crash-landing"));
+  // Outside the 2026-12-17 handover decision: watch reconnects, a changed key and the memory cost.
+  assert.deepEqual(keysOf(partOf(run, "watch-reconnect").pending), ["watch-reconnect-reload", "watch-reconnect-reload"]);
+  assert.deepEqual(keysOf(partOf(run, "private-https").pending), ["watch-reconnect-reload"]);
+  assert.deepEqual(keysOf(partOf(run, "identity-change").pending), ["changed-key-recovery"]);
+  assert.deepEqual(keysOf(partOf(run, "measurements").pending), ["retention-memory-cost"]);
+  const { markdown } = report(run);
+  assert.match(markdown, /## Deferred to final acceptance[\s\S]*\| sign-in \| Completing stock T3 Connect sign-in/u);
+  assert.match(markdown, /## Accepted under recorded decisions[\s\S]*operator-2026-12-17-handover/u);
+});
+
+test("without the capture-sounds trial the capture sounds block, and at final acceptance nothing is deferred", () => {
+  const plain = assess(savedRun());
+  assert.equal(runResult(plain), "blocked");
+  assert.deepEqual(keysOf(partOf(plain, "at-use").blocked), ["capture-sounds-x11"]);
+  const final = assess(savedRun(), { wayland: savedTrial(), finalAcceptance: true });
+  assert.equal(runResult(final), "blocked");
+  assert.equal(partOf(final, "sign-in").result, "blocked");
+  assert.deepEqual(keysOf(partOf(final, "at-use").blocked).sort(), ["ios-device-frames", "mcp-signed-in-images"]);
+  assert.ok(final.parts.every((part) => (part.deferred ?? []).length === 0));
+});
+
+test("negative controls: broken conditions fail, and a new gap or another build is not covered", () => {
+  // A handover whose recorded sequence did not hold is a failure, never an accepted reload.
+  let run = savedRun();
+  partOf(run, "same-version-promotion").trials[3].promotion.gates.work = false;
+  run = assess(run, { wayland: savedTrial() });
+  assert.equal(partOf(run, "same-version-promotion").result, "failed");
+  assert.ok(!partOf(run, "same-version-promotion").accepted.some((item) => item.key === "handover-reload-before-acceptance"));
+  // A second document on an ordinary restart breaks the single-reload condition.
+  run = savedRun();
+  partOf(run, "same-version-restart").handover.gates.documents = false;
+  assert.equal(partOf(assess(run), "same-version-restart").result, "failed");
+  // Lost work after a watch reconnect fails; the handover decision does not reach it.
+  run = savedRun();
+  partOf(run, "watch-reconnect").trials[0].workCheck.draft = "fail: composer holds \"\"";
+  assert.equal(partOf(assess(run), "watch-reconnect").result, "failed");
+  // A fresh load that did not recover by itself fails.
+  run = savedRun();
+  partOf(run, "fresh-loads").trials[0].recovery.automatic = false;
+  assert.equal(partOf(assess(run), "fresh-loads").result, "failed");
+  // A feature that stays broken after the return fails, and a newly missing group blocks.
+  run = savedRun();
+  partOf(run, "at-use").exceptions[0].worksAfterReturn = false;
+  const voice = partOf(run, "at-use").coverage.find((group) => group.group === "voice input");
+  voice.status = "blocked";
+  voice.steps[0].blocked = "no microphone";
+  run = assess(run, { wayland: savedTrial() });
+  assert.equal(partOf(run, "at-use").result, "failed");
+  assert.deepEqual(keysOf(partOf(run, "at-use").blocked), ["at-use-missing:voice input"]);
+  // A deferred group whose coverage failed is a failure, not a deferral.
+  run = savedRun();
+  const mcp = partOf(run, "at-use").coverage.find((group) => group.group === "Use in another app (MCP) dialog");
+  mcp.status = "failed";
+  mcp.problems = ["the dialog did not open"];
+  run = assess(run, { wayland: savedTrial() });
+  assert.equal(partOf(run, "at-use").result, "failed");
+  assert.ok(!keysOf(partOf(run, "at-use").deferred).includes("mcp-signed-in-images"));
+  // A capture-sounds trial of another build, or one whose recovery failed, does not cover them.
+  const other = savedTrial();
+  other.provenance.build.listingSha256 = "0".repeat(64);
+  assert.deepEqual(keysOf(partOf(assess(savedRun(), { wayland: other }), "at-use").blocked), ["capture-sounds-x11"]);
+  const unrecovered = savedTrial();
+  unrecovered.parts.find((part) => part.part === "signed-recovery").result = "failed";
+  assert.deepEqual(keysOf(partOf(assess(savedRun(), { wayland: unrecovered }), "at-use").blocked), ["capture-sounds-x11"]);
+});
+
+test("a run whose only shortfall is deferred evidence is deferred, not passed", () => {
+  const run = { parts: [passed("setup"), { part: "sign-in", case: "sign-in", result: "passed", kiroshi: { modal: { heading: ["Sign in to T3 Code"] } } }] };
+  assess(run);
+  assert.equal(partOf(run, "sign-in").result, "deferred");
+  assert.equal(summarize(run).result, "deferred");
+  assert.equal(DECISIONS.find((decision) => decision.effect === "defer").keys.length, 3, "exactly the three checks the operator moved");
 });

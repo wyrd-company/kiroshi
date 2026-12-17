@@ -25,10 +25,13 @@ docker build --build-arg DESKTOP_IMAGE=<desktop-check image> -t <signed-check im
 ```sh
 node scripts/signed-check/signed-check.mjs --input release-inputs/v0.1.16.json \
   --kiroshi <kiroshi> --stock <stock> --candidate <candidate> --downloads <downloads> \
-  --image <signed-check image> --out <evidence> [--prefix <name>] [--cdp-port <port>] [--cold-starts 5]
+  --image <signed-check image> --out <evidence> [--prefix <name>] [--cdp-port <port>] [--cold-starts 5] \
+  [--wayland-evidence <capture-sounds trial>/results.json] [--final-acceptance]
 ```
 
-It takes about two hours, including the stock speech model's one download of about 700 MB, which needs no account, licence prompt or key. Each part ends `passed`, `failed`, `blocked` when evidence it needs cannot be had here, or `pending-decision` when an outcome awaits the operator. The run's result is the worst of its parts in that order, and it exits 0 only when every part passed. `--parts <regex>` runs only the matching parts after setup, to try a change; such a run always fails. `--keep` leaves the containers running for inspection.
+It takes about two hours, including the stock speech model's one download of about 700 MB, which needs no account, licence prompt or key. Each part ends `passed`, `failed`, `blocked` when evidence it needs cannot be had here and no decision covers it, `pending-decision` when an outcome awaits the operator, or `deferred` when an operator decision moved its evidence to final acceptance. The run's result is the worst of its parts in that order. It exits 0 only when every part passed, 3 when the only shortfall is deferred evidence, and 1 otherwise.
+
+[`decisions.mjs`](decisions.mjs) records the operator's decisions and the epic's rulings the check applies, each with the items it covers, and settles every part at the end of the run from what the part recorded. A part's own failures always stand. An item a decision accepts is raised only after the decision's conditions held, such as automatic recovery with the work intact; a recorded observation that breaks those conditions fails the part. Missing evidence or an outcome no decision names stays blocked or pending, so a new gap is never allowed silently. `--final-acceptance`, for the run on the exact integrated candidate, applies no deferral. `--wayland-evidence` gives the capture-sounds trial's results for the same build listing, which cover the capture sounds this X11 desktop cannot reach; without it, or for another build, they block. `--parts <regex>` runs only the matching parts after setup, to try a change; such a run always fails. `--keep` leaves the containers running for inspection.
 
 The check first ties the run to its inputs: the Kiroshi revision, each build's report, listing and release input, the verified downloads and the image. A build made at another revision counts only when every path a build reads has the same tree at both revisions, and the report says which. Then it starts, on one Docker network named for the run:
 
@@ -69,6 +72,17 @@ Wherever a part has a loaded window, retention has finished and the window holds
 `<evidence>/report.md` is the summary: the inputs, each part's result and failures, the missing evidence and the decisions pending apart from failures, every document load with the time to the DOM check and to the first frame that shows the sidebar's text, each signed handover's intervals and probe, where each fresh document landed, each at-use group with its step, files and outcome, the feature exceptions for the operator and the startup, memory and request medians. `<evidence>/results.json` holds every observation, `actions.jsonl` every action with its time, `shots/` the screenshots named there, and `work/logs-*` each service process's own log.
 
 A DOM check passing is not the same as a usable window on screen: the report gives both times for every load. A screenshot is evidence of what was shown, never by itself of a view working.
+
+## Settle a saved run again
+
+[`reassess.mjs`](reassess.mjs) settles a saved run's `results.json` against the decisions recorded now, without running anything or changing the run's files, and writes the settled results and a report to a new folder. It takes the same `--wayland-evidence` and `--final-acceptance` options:
+
+```sh
+node scripts/signed-check/reassess.mjs --results <evidence>/results.json --out <new dir> \
+  [--wayland-evidence <capture-sounds trial>/results.json] [--final-acceptance]
+```
+
+The regression tests run the decisions on [saved results](test-data/) of run 7 and its capture-sounds trial, trimmed by `test-data/trim.mjs` to the fields the decisions read, with negative controls.
 
 ## Clean up
 

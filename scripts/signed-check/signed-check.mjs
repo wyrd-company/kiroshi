@@ -8,11 +8,17 @@
 //     --kiroshi <kiroshi build dir> --stock <stock reference dir> --candidate <candidate build dir> \
 //     --downloads <verified downloads dir> --image <signed-check image> --out <evidence dir> \
 //     [--prefix <name>] [--cdp-port <port>] [--cold-starts 5] [--parts <regex>]
+//     [--wayland-evidence <capture-sounds trial results.json>] [--final-acceptance]
 //
-// Each part ends passed, failed, blocked (evidence it needs could not be had here) or
-// pending-decision (an outcome the operator has to judge). The run's result is the worst of its
-// parts in that order, and it exits 0 only when every part passed. --parts runs only the matching
-// parts after setup, for trying a change; such a run always fails.
+// Each part ends passed, failed, blocked (evidence it needs could not be had here),
+// pending-decision (an outcome the operator has to judge) or deferred (evidence an operator
+// decision moved to final acceptance). decisions.mjs records the decisions and settles each part
+// against them. The run's result is the worst of its parts in that order. It exits 0 only when
+// every part passed, 3 when the only shortfall is deferred evidence, and 1 otherwise.
+// --final-acceptance applies no deferral, for the run on the exact integrated candidate.
+// --wayland-evidence gives the capture-sounds trial's results for the same build, which cover the
+// capture sounds this X11 desktop cannot reach. --parts runs only the matching parts after setup,
+// for trying a change; such a run always fails.
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -24,6 +30,7 @@ import { Desktop, VIEW } from "./desktop.mjs";
 import { PNG, writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs";
 import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
+import { assess } from "./decisions.mjs";
 import { atUseCoverage, atUseSteps, chooseOption, deepText, go, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "./work.mjs";
 
@@ -42,6 +49,8 @@ const { values: options } = parseArgs({
     "cdp-port": { type: "string", default: "19611" },
     "cold-starts": { type: "string", default: "5" },
     parts: { type: "string" },
+    "wayland-evidence": { type: "string" },
+    "final-acceptance": { type: "boolean" },
     node: { type: "string", default: dirname(dirname(process.execPath)) },
     "service-image": { type: "string", default: "node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5" },
     keep: { type: "boolean" },
@@ -140,7 +149,8 @@ async function part(name, caseName, body, { required = false } = {}) {
   }
   try {
     const observed = await body(entry);
-    entry.result = entry.failures?.length ? "failed" : entry.blocked?.length ? "blocked" : entry.pending?.length ? "pending-decision" : "passed";
+    // Provisional: assess() settles what each part observed against the decisions at the end.
+    entry.result = entry.failures?.length ? "failed" : "passed";
     entry.observed = observed ?? entry.observed ?? null;
   } catch (error) {
     entry.result = "failed";
@@ -166,18 +176,6 @@ const fail = (entry, message) => {
 const check = (entry, condition, message) => {
   if (!condition) fail(entry, message);
   return condition;
-};
-/** Records required evidence this check could not get; the part cannot pass while it is missing. */
-const block = (entry, message) => {
-  entry.blocked ??= [];
-  entry.blocked.push(message);
-  process.stderr.write(`   BLOCKED ${message}\n`);
-};
-/** Records an outcome the operator has to judge; the part cannot pass until they decide. */
-const pending = (entry, message) => {
-  entry.pending ??= [];
-  entry.pending.push(message);
-  process.stderr.write(`   PENDING ${message}\n`);
 };
 
 // Every new document the window loads, with how long it took to be usable.
@@ -522,8 +520,8 @@ async function main() {
     check(entry, entry.kiroshi.modal !== null, "Kiroshi did not open the stock sign-in");
     for (const key of ["heading", "providers", "fields"]) check(entry, same(key), `The sign-in ${key} differ: Kiroshi ${JSON.stringify(entry.kiroshi.modal?.[key])}, bundled ${JSON.stringify(bundledSignIn?.modal?.[key])}`);
     check(entry, entry.kiroshi.origin === bundledSignIn?.origin, `The sign-in opened from ${entry.kiroshi.origin}, bundled from ${bundledSignIn?.origin}`);
-    // Nothing is submitted. Completing sign-in needs a T3 Connect test account.
-    block(entry, "Completing T3 Connect sign-in through Kiroshi needs a T3 Connect test account, which this check does not have. Both frontends reached the same sign-in step from the same origin; that does not show sign-in succeeds.");
+    // Nothing is submitted. Completing sign-in needs a T3 Connect account; decisions.mjs reports
+    // it as missing evidence, which the operator moved to final acceptance.
     return { kiroshi: entry.kiroshi.modal, bundled: bundledSignIn?.modal, origin: entry.kiroshi.origin };
   });
 
@@ -1024,20 +1022,16 @@ async function main() {
     for (const record of entry.afterReturn) record.serviceRequests = servedBetween(record.startedMs, record.endedMs);
     entry.afterReturnLoad = [...requestsSince(desktop, since, walkStarted), ...servedBetween(since, walkStarted)];
     entry.coverage = atUseCoverage({ inventory: atUseInventory(), steps, outage: entry.firstUse, afterReturn: entry.afterReturn, afterReturnLoad: entry.afterReturnLoad });
-    for (const group of entry.coverage) {
-      if (group.status === "failed") fail(entry, `${group.group}: ${group.problems.join("; ")}`);
-      if (group.status === "blocked") block(entry, `${group.group}: ${group.steps.filter((step) => step.blocked).map((step) => step.blocked).join("; ")}`);
-    }
+    // A blocked group, and each exception below that worked after the return, is settled at the
+    // end by decisions.mjs.
+    for (const group of entry.coverage) if (group.status === "failed") fail(entry, `${group.group}: ${group.problems.join("; ")}`);
     // A feature that failed while the service was stopped and worked after it returned is an
     // exception the operator decides on.
     entry.exceptions = entry.firstUse.filter((record) => !record.ok && !record.blocked).map((record) => {
       const again = entry.afterReturn.find((item) => item.id === record.id);
       return { step: record.id, duringOutage: record.observed, failedRequests: record.failures, worksAfterReturn: again?.ok ?? null, afterReturn: again?.observed ?? null, recoveredBy: again?.ok ? "Desktop reloaded the window when the service returned; the feature then worked when used again" : "not recovered", screenshot: record.screenshot };
     });
-    for (const exception of entry.exceptions) {
-      if (exception.worksAfterReturn) pending(entry, `${exception.step}: during the outage "${exception.duringOutage}"; worked after the service returned`);
-      else fail(entry, `${exception.step} did not work after the service returned: ${exception.afterReturn}`);
-    }
+    for (const exception of entry.exceptions) if (!exception.worksAfterReturn) fail(entry, `${exception.step} did not work after the service returned: ${exception.afterReturn}`);
     for (const record of entry.afterReturn.filter((item) => !item.blocked)) check(entry, record.ok, `${record.id} after the service returned: ${record.observed}`);
     return { groups: entry.coverage.map(({ group, status }) => ({ group, status })), workedDuringOutage: entry.firstUse.filter((record) => record.ok && !record.blocked).map((record) => record.id), exceptions: entry.exceptions.map(({ step, duringOutage, worksAfterReturn }) => ({ step, duringOutage, worksAfterReturn })), blocked: entry.firstUse.filter((record) => record.blocked).map(({ id, blocked }) => ({ step: id, reason: blocked })) };
   });
@@ -1209,10 +1203,9 @@ async function handover(entry, { work, replacement, probe = null, interval = nul
   if (probe === "navigate") gates.probe = check(entry, record.probe.sameDocument && !record.probe.unavailable && record.probe.view.ok, `${label}: ${JSON.stringify({ sameDocument: record.probe.sameDocument, unavailable: record.probe.unavailable, view: record.probe.view })}`);
   if (probe === "reload") {
     gates.probe = check(entry, record.probe.intermediate.unavailable === true, `${label}: the document between the old and the replacement was ${JSON.stringify(record.probe.intermediate)}, not Desktop's unavailable page`);
-    // With no listener, a fresh document request is the outage the earlier ruling covers. With the
-    // replacement answering while Desktop still expects the old instance, the unavailable page
-    // and its recovery are for the operator to judge.
-    if (interval === 2) pending(entry, `${label}: while the replacement answered but Desktop still expected the old instance, Reload showed Desktop's unavailable page, and the window recovered on its own ${record.windowShowsBuildAfterReleaseMs === null ? "(time not recorded)" : `${Math.round(record.windowShowsBuildAfterReleaseMs)} ms after the release`}. The outage ruling covers only the interval with no listener; this interval awaits the operator's decision.`);
+    // A Reload with no listener falls under the operator's 2026-12-15 ruling, and one while the
+    // replacement answers but before Desktop accepts it under their 2026-12-17 decision, both only
+    // with this sequence held; decisions.mjs records which applies.
   }
   record.gates = gates;
   record.passed = Object.values(gates).every(Boolean);
@@ -1292,6 +1285,16 @@ try {
   results.notes.push(`Stopped: ${error.stack}`);
 } finally {
   results.finishedAt = now();
+  // Settle each part against the recorded decisions, with the capture-sounds trial when given.
+  let wayland = null;
+  if (options["wayland-evidence"]) {
+    try {
+      wayland = JSON.parse(readFileSync(resolve(options["wayland-evidence"]), "utf8"));
+    } catch (error) {
+      results.notes.push(`The capture-sounds trial's results could not be read: ${error.message}`);
+    }
+  }
+  assess(results, { finalAcceptance: Boolean(options["final-acceptance"]), wayland });
   const summary = summarize(results);
   results.result = summary.result;
   results.summary = summary;
@@ -1309,7 +1312,7 @@ try {
       run("docker", ["network", "rm", environment.names.network]);
     } catch {}
   }
-  process.exit(summary.result === "passed" ? 0 : 1);
+  process.exit(summary.result === "passed" ? 0 : summary.result === "deferred" ? 3 : 1);
 }
 
 

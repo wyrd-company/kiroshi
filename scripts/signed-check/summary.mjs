@@ -1,18 +1,20 @@
 // Decides the signed check's result from its parts and writes the report. Each part is passed,
-// failed, blocked (evidence it needs could not be had here) or pending-decision (an outcome the
-// operator has to judge). The run's result is the worst of its parts in that order; it passes only
-// when every part ran and passed and no part filter narrowed the run. Missing evidence, decisions
-// and feature exceptions are listed apart from failures, with the startup and memory figures.
+// failed, blocked (evidence it needs could not be had here), pending-decision (an outcome the
+// operator has to judge) or deferred (evidence an operator decision moved to final acceptance),
+// as decisions.mjs settled it. The run's result is the worst of its parts in that order; it passes
+// only when every part ran and passed and no part filter narrowed the run. Missing evidence,
+// deferred evidence, pending and accepted judgments and feature exceptions are listed apart from
+// failures, with the startup and memory figures.
 
 const cell = (value) => String(value ?? "—").replaceAll("|", "\\|").replaceAll("\n", " ");
 const ms = (value) => (typeof value === "number" ? `${Math.round(value)} ms` : "—");
-const ORDER = ["failed", "blocked", "pending-decision", "passed"];
+const ORDER = ["failed", "blocked", "pending-decision", "deferred", "passed"];
 
 export function summarize(results) {
   const parts = results.parts ?? [];
   const counts = Object.fromEntries([...ORDER, "skipped"].map((name) => [name, parts.filter((part) => part.result === name).length]));
   const passed = counts.passed;
-  const result = parts.length === 0 || results.partsFilter || counts.skipped || counts.failed ? "failed" : counts.blocked ? "blocked" : counts["pending-decision"] ? "pending-decision" : "passed";
+  const result = parts.length === 0 || results.partsFilter || counts.skipped || counts.failed ? "failed" : counts.blocked ? "blocked" : counts["pending-decision"] ? "pending-decision" : counts.deferred ? "deferred" : "passed";
   const lines = [];
   lines.push(`# Signed Desktop check: ${result}`, "");
   const provenance = results.provenance;
@@ -30,17 +32,23 @@ export function summarize(results) {
   if (results.partsFilter) lines.push(`Parts filter \`${results.partsFilter}\`: this run cannot pass.`, "");
   lines.push(`Parts: ${ORDER.map((name) => `${counts[name]} ${name}`).join(", ")}${counts.skipped ? `, ${counts.skipped} skipped` : ""}.`, "");
   lines.push("## Parts", "", "| Part | Case | Result | Unavailable page | Failures |", "| --- | --- | --- | --- | --- |");
-  for (const part of parts) lines.push(`| ${cell(part.part)} | ${cell(part.case)} | ${part.result} | ${part.unavailablePageAppeared ? "yes" : "no"} | ${cell([...(part.failures ?? []), ...(part.error ? [part.error.split("\n")[0]] : [])].join("; ") || "none")} |`);
+  for (const part of parts) lines.push(`| ${cell(part.part)} | ${cell(part.case)} | ${part.result} | ${part.unavailablePageAppeared ? "yes" : "no"} | ${cell([...(part.failures ?? []), ...(part.violations ?? []).map((item) => item.message), ...(part.error ? [part.error.split("\n")[0]] : [])].join("; ") || "none")} |`);
   lines.push("");
-  const listed = (key, title, intro) => {
-    const items = parts.flatMap((part) => (part[key] ?? []).map((message) => ({ part: part.part, message })));
+  if (results.assessment) {
+    lines.push(`Settled against the recorded decisions${results.assessment.finalAcceptance ? " for final acceptance, where no deferral applies" : ""}: ${results.assessment.decisions.map((decision) => `\`${decision.id}\` (${decision.effect}, ${decision.by})`).join(", ")}.${results.assessment.wayland ? ` Capture sounds: the trial at \`${results.assessment.wayland.revision}\`, ${results.assessment.wayland.result}.` : ""}`, "");
+  }
+  // Items are `{ key, message, decision }`; a report made before decisions.mjs holds strings.
+  const listed = (key, title, intro, decided = false) => {
+    const items = parts.flatMap((part) => (part[key] ?? []).map((item) => ({ part: part.part, ...(typeof item === "string" ? { message: item } : item) })));
     if (!items.length) return;
-    lines.push(`## ${title}`, "", intro, "", "| Part | What |", "| --- | --- |");
-    for (const item of items) lines.push(`| ${cell(item.part)} | ${cell(item.message)} |`);
+    lines.push(`## ${title}`, "", intro, "", decided ? "| Part | What | Decision |" : "| Part | What |", decided ? "| --- | --- | --- |" : "| --- | --- |");
+    for (const item of items) lines.push(`| ${cell(item.part)} | ${cell(item.message)} |${decided ? ` ${cell(item.decision)} |` : ""}`);
     lines.push("");
   };
-  listed("blocked", "Blocked: evidence this check could not get", "Each item keeps its part from passing until the evidence is had another way.");
-  listed("pending", "Pending operator decisions", "Each item is an observed outcome no ruling covers yet; its part passes only once the operator accepts it.");
+  listed("blocked", "Blocked: evidence this check could not get", "No decision covers these; each keeps its part from passing until the evidence is had.");
+  listed("deferred", "Deferred to final acceptance", "An operator decision moved this evidence to final acceptance on the exact integrated candidate. It is not established here and stays open until exercised there.", true);
+  listed("pending", "Pending operator decisions", "Each item is an observed outcome no decision covers; its part passes only once the operator decides.");
+  listed("accepted", "Accepted under recorded decisions", "Each item happened only after the decision's conditions held, such as automatic recovery with the work intact.", true);
   const loads = results.loads ?? [];
   if (loads.length) {
     lines.push("## Every document load", "", "Time from the trigger to the DOM check and to the first frame whose sidebar shows text.", "", "| # | Part | Trigger | Kind | Usable | DOM ready | Visible |", "| --- | --- | --- | --- | --- | --- | --- |");
