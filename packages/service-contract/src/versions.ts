@@ -19,9 +19,10 @@ function parse(version: string): readonly [major: number, minor: number] | undef
 }
 
 /**
- * Whether an implementation of `implemented` accepts a peer that declares `declared`: the same
- * major version and a minor version no later than its own. A minor version only adds optional
- * members, messages and reasons a peer may ignore, so an earlier peer still works.
+ * Whether an implementation of `implemented` accepts a caller that declares `declared`: the same
+ * major version and a minor version no later than its own. An implementation of a later minor
+ * version also speaks every earlier one, so it answers the caller in the declared version and
+ * sends nothing that version does not define; nothing relies on a peer ignoring what it does not know.
  */
 export function acceptsVersion(implemented: string, declared: string): boolean {
   const mine = parse(implemented);
