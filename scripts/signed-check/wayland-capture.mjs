@@ -153,10 +153,17 @@ function provenance() {
   };
 }
 
+// A script on standard input, so its text, which names Desktop's path, is not in the shell's
+// command line, where pgrep and pkill would match it.
+const session = (script) => run("docker", ["exec", "-i", environment.names.desktop, "bash", "-s"], { input: `. /tmp/session.env\n${script}\n` });
+const desktopProcesses = () => Number(session("pgrep -c -f /opt/t3code-desktop/ || true"));
+
 /** Starts Desktop on the Wayland session, as desktop.sh does on X11, and attaches to its window. */
 async function launch(label) {
+  expect(desktopProcesses() === 0, "Desktop is already running");
   const since = Date.now();
-  environment.log("desktop-launch", { detail: `${label}: ${environment.desktopShell(`[ "$(pgrep -c -f "[/]opt/t3code-desktop/" || true)" = 0 ] || exit 1; cd /home/t3; T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9222 ${SWITCHES.join(" ")} >>/tmp/desktop.log 2>&1 & echo launched`)} ${SWITCHES.join(" ")}` });
+  session(`cd /home/t3; T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=9222 ${SWITCHES.join(" ")} >>/tmp/desktop.log 2>&1 &`);
+  environment.log("desktop-launch", { detail: `${label}: ${SWITCHES.join(" ")}` });
   await desktop.connect(60_000);
   return since;
 }
@@ -164,9 +171,8 @@ async function launch(label) {
 /** Ends Desktop with SIGTERM, as the session ending does; this session has no window controls to click. */
 async function quit() {
   await desktop.disconnect();
-  // The bracket keeps the pattern from matching this shell's own command line.
-  environment.desktopShell("pkill -TERM -f '[/]opt/t3code-desktop/' || true");
-  await waitFor(() => environment.desktopShell("pgrep -c -f '[/]opt/t3code-desktop/' || true") === "0", "Desktop did not end", 30_000, 250);
+  session("pkill -TERM -f /opt/t3code-desktop/ || true");
+  await waitFor(() => desktopProcesses() === 0, "Desktop did not end", 30_000, 250);
   environment.log("desktop-quit", { detail: "SIGTERM" });
 }
 
