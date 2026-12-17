@@ -201,6 +201,20 @@ async function startLoop(extra = {}) {
   return process;
 }
 
+/**
+ * Puts the window on Kiroshi from the loopback service, as a part that needs it starts, whatever
+ * an earlier part left. Records the selection when one is needed.
+ */
+async function ensureLoop(entry) {
+  if (!loop.alive(loopProcess)) loopProcess = await startLoop();
+  const state = await desktop.state().catch(() => null);
+  if (desktop.savedSource()?.server === LOOP_ORIGIN && state?.kiroshi && !state.unavailable) return;
+  const since = Date.now();
+  await desktop.choose(LOOP_ORIGIN, { shot: `${entry.part}-select-loop` });
+  await recordLoad(entry.part, "select the loopback service for this part", since, "kiroshi", undefined, state?.timeOrigin ?? null);
+  entry.startedFrom = { saved: "other", reselected: LOOP_ORIGIN };
+}
+
 /** The window's current document, so a later wait counts only a new one. */
 const documentNow = async () => (await desktop.state().catch(() => null))?.timeOrigin ?? null;
 
@@ -360,6 +374,7 @@ async function main() {
   });
 
   await part("watch-reconnect", "watch-reconnect (stream ended by the service, then stalled)", async (entry) => {
+    await ensureLoop(entry);
     const work = await buildWork(desktop, "watch");
     entry.work = work;
     entry.trials = [];
@@ -383,6 +398,7 @@ async function main() {
   });
 
   await part("service-outage", "service-outage: navigation and use while the service process is stopped", async (entry) => {
+    await ensureLoop(entry);
     const work = await buildWork(desktop, "outage");
     entry.work = work;
     const marker = await desktop.mark();
@@ -414,6 +430,7 @@ async function main() {
   });
 
   await part("fresh-loads", "service-outage: fresh document requests while the service is stopped", async (entry) => {
+    await ensureLoop(entry);
     const work = await buildWork(desktop, "fresh");
     entry.work = work;
     entry.trials = [];
@@ -460,6 +477,7 @@ async function main() {
   });
 
   await part("bundled-recovery", "Restore Bundled Frontend and Use bundled frontend during the outage", async (entry) => {
+    await ensureLoop(entry);
     const work = await buildWork(desktop, "restore");
     entry.work = work;
     entry.paths = [];
@@ -518,6 +536,7 @@ async function main() {
   });
 
   await part("same-version-restart", "same-version-restart with both signed-handover intervals held open", async (entry) => {
+    await ensureLoop(entry);
     await desktop.waitRetention();
     const work = await buildWork(desktop, "restart");
     entry.work = work;
@@ -526,6 +545,7 @@ async function main() {
   });
 
   await part("same-version-promotion", "same-version-promotion with both handover probes in both intervals, each followed by rollback", async (entry) => {
+    await ensureLoop(entry);
     entry.trials = [];
     const known = listingOf(builds.kiroshi).get("index.html");
     const candidate = listingOf(builds.candidate).get("index.html");
@@ -557,6 +577,7 @@ async function main() {
   });
 
   await part("desktop-start", "desktop-start with the service up and with it down", async (entry) => {
+    await ensureLoop(entry);
     entry.trials = [];
     // Up.
     await desktop.quit();
@@ -753,6 +774,7 @@ async function main() {
   });
 
   await part("at-use", "service-outage: first use of each feature that fetches assets at use", async (entry) => {
+    await ensureLoop(entry);
     // A fresh document in which no feature has been used yet.
     const previous = await documentNow();
     let since = Date.now();
@@ -795,6 +817,7 @@ async function main() {
   });
 
   await part("repeated-loads", "repeated signed restarts and promotions in one profile with the code cache kept", async (entry) => {
+    await ensureLoop(entry);
     entry.cycles = [];
     const work = await buildWork(desktop, "repeat");
     for (let cycle = 1; cycle <= 3; cycle += 1) {

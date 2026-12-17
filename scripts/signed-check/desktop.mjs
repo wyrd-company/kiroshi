@@ -224,8 +224,15 @@ export class Desktop {
    * dialog when it appears: "trust" or "cancel". Returns what the picker and dialog showed.
    */
   async choose(origin, { decision = "trust", shot }) {
-    await this.viewMenu(VIEW.customFrontend);
-    await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --name "^Custom frontend$" || true').length > 0, "The custom frontend picker did not open", 10_000);
+    // Right after a start the menu bar can miss the first Alt; open the menu again if needed.
+    for (let attempt = 1; ; attempt += 1) {
+      await this.viewMenu(VIEW.customFrontend);
+      const opened = await waitFor(() => this.pickerOpen(), "The custom frontend picker did not open", 6000).then(() => true, () => false);
+      if (opened) break;
+      if (attempt === 3) throw new CheckFailure("The custom frontend picker did not open after three tries of View → Use Custom Frontend…");
+      this.environment.log("picker-retry", { detail: `attempt ${attempt}` });
+      await sleep(1500);
+    }
     const prefilled = this.environment.screenshot(`${shot}-picker`);
     this.environment.desktopShell(`xdotool key ctrl+a; xdotool type --delay 15 '${origin}'`);
     this.environment.log("picker-entered", { detail: origin });
