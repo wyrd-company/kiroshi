@@ -1,0 +1,160 @@
+$schema: https://refinery.systems/ontology/specification
+title: Kiroshi service contract
+relationships:
+  assumes:
+    - agent-confirms-its-server
+    - combined-and-split-decide-access-alike
+    - one-package-serves-widget-operation-and-tool
+  mitigates:
+    - request-reaches-the-wrong-server
+    - reconnecting-restores-revoked-access
+    - stale-binding-runs-a-withdrawn-plugin
+    - revoked-work-keeps-running
+    - scheduled-work-runs-twice-or-not-at-all
+description: |
+  The service contract is the versioned interface every caller uses to reach the [Kiroshi Controller](../terms/kiroshi-controller.yml) (the frontend's extension runtime, independent clients, the MCP server, jobs and plugins calling other plugins) and the protocol between the Controller and each [Kiroshi Agent](../terms/kiroshi-agent.yml). It carries the decisions of the [service roles](../technical-designs/service-roles.yml) and [plugin policies](../technical-designs/plugin-policies.yml) designs: where each operation runs, how a call names its [target](../terms/target.yml), what a caller receives when the target cannot run it, [policies](../terms/policy.yml), Agent tags and [bindings](../terms/binding.yml), the effective plugins on each target with the bindings that explain them, and who may change them. It specifies no federation between Controllers: each Agent belongs to one Controller.
+
+  Two JSON Schema 2020-12 documents define every value. [service-contract.api.schema.v1.json](service-contract.api.schema.v1.json) defines the API between a caller and the Controller, and [service-contract.agent.schema.v1.json](service-contract.agent.schema.v1.json) defines the messages between the Controller and an Agent. The [service contract package](../../packages/service-contract/README.md) generates its types from them and holds the reference rules for what the schemas cannot express (the order of the access decision, placement, the order of Agent messages, pairing sessions, worker journals, job records and event delivery) with the conformance fixtures every implementation runs. The [Kiroshi client](../../packages/service-client/README.md) is the independent TypeScript client, and it depends on the contract package alone.
+
+  ## Versions
+
+  The API and the Agent protocol are versioned separately, each as `MAJOR.MINOR`. This definition is API `1.0` and Agent protocol `1.0`, and its host operations implement backend contract `1.0`. An implementation of `1.N` accepts a peer that declares `1.M` when `M` is at most `N`, and refuses any other version before it does anything else. A minor version adds only optional members, new messages and new reasons, which a peer of an earlier minor version may ignore. Any other change is a new major version.
+
+  A caller declares its API version in the `Kiroshi-Api-Version` header of every HTTP request and in the hello on the event WebSocket. The Controller refuses an unsupported version with `unsupported_version`, reason `api`, listing the versions it supports. An Agent declares its protocol version in its first message, and the Controller refuses an unsupported one with `version_mismatch`, after which both sides close the connection and report the mismatch; **Agents** shows it as the Agent's `protocolMismatch`.
+
+  ## Names
+
+  Every caller calls an operation by one published name: `<plugin ID>/v<major>/<operation name>`, such as `example.notes/v1/summarize`. The plugin ID has the frontend extension contract's form; the operation name is a lowercase letter followed by lowercase letters and digits in runs joined by single `-`. A frontend contribution, an independent client, another plugin through `plugin.invoke`, a job and an MCP tool all name the same operation the same way and meet the same access decision. A plugin keeps an operation's changes within its major version backward compatible, and a call naming a major version the installed plugin does not publish fails with `unsupported_version`, reason `operation`, listing the qualified names it does publish.
+
+  ## Endpoints
+
+  The Controller serves the API and the event WebSocket from the endpoints in its signed configuration asset. Every HTTP request carries `Kiroshi-Api-Version` and `Authorization: Bearer <credential>`, where the credential is a Kiroshi session or an approved thread session; how they are issued is outside this contract. Paths are relative to the API endpoint, and bodies are JSON.
+
+  | Request | Body | Answer |
+  | --- | --- | --- |
+  | `POST v1/calls` | `CallRequest` | `CallResult` |
+  | `POST v1/calls/{callId}/cancel` | `{}` | `CancelResult` |
+  | `GET v1/operations` | | `OperationList`: the operations of installed plugins |
+  | `GET v1/availability` | | `Availability`: where each plugin enabled for the caller is active for them |
+  | `GET v1/assignment` | | `AssignmentView`: the effective assignment of every target the caller may see |
+  | `GET v1/policies` | | `PolicyList`: every policy and binding |
+  | `GET v1/agents` | | `AgentList` |
+  | `GET v1/sessions` | | `SessionList`: the stock sessions of ended pairings that are not `marked_revoked` |
+  | `GET v1/jobs/{instanceId}/records` | | `JobHistory` |
+  | `POST v1/changes` | `ChangeRequest` | `ChangeResult` |
+
+  A failed request answers an `ErrorResponse`. The body carries the contract; the status only summarizes it.
+
+  | Code | Status | Meaning |
+  | --- | --- | --- |
+  | `invalid_input` | 400 | The request is malformed, names no target, names `thread-server` without a verified thread context, names a server other than its thread's, or its input fails the operation's input schema. |
+  | `unsupported_version` | 400 | The API version, or the operation's major version, is not supported. |
+  | `unauthenticated` | 401 | The credential is missing, invalid, expired or revoked, or the origin is not allowed. |
+  | `denied` | 403 | A check of the caller failed. |
+  | `unknown_operation` | 404 | No installed plugin publishes the operation. |
+  | `refused` | 409 | An owner change would leave a working target broken or an explanation dangling. |
+  | `cancelled` | 409 | The caller cancelled the call. |
+  | `unavailable` | 503 | The target cannot run the call now. Nothing ran. |
+  | `interrupted` | 502 | The invocation stopped before its result. |
+  | `backend_failed`, `invalid_reply` | 502 | The backend threw or trapped, or replied outside the backend contract. |
+  | `timeout` | 504 | The deadline passed. |
+  | `<plugin ID>/<code>` | 422 | An error the plugin defines. |
+
+  Every error has a caller-safe `message`. An error with a reason carries it in `reason`; `unavailable` and `interrupted` also name the target as `controller` or as a server by environment ID; `refused` names the policies, bindings, targets or Agents involved. The Controller withholds raw exceptions, stack traces and credentials.
+
+  ## Targets
+
+  Every call names its target. `{ kind: "controller" }` addresses the Controller. `{ kind: "server", environmentId }` addresses the Agent approved for that server. `{ kind: "thread-server" }` addresses the Agent of the server in the call's verified thread context: a thread session's own thread, or the thread the frontend names in `thread` when the caller holds a pairing with that thread's server. An MCP tool declares whether it addresses `controller` or `thread-server`, so its target comes from the approved session and never from model input. A result names where the call ran: the Controller, or `{ kind: "agent", agentId, environmentId }`. A call runs on exactly the target it resolved to, never anywhere else.
+
+  ## The access decision
+
+  The Controller decides every call before anything is dispatched, in this order, and stops at the first failure:
+
+  | Step | Checks | Fails with |
+  | --- | --- | --- |
+  | 1 | The declared API version | `unsupported_version` (`api`) |
+  | 2 | The credential | `unauthenticated` (`missing`, `invalid`, `expired`, `revoked`, `origin`) |
+  | 3 | The operation's published name | `unknown_operation`, `unsupported_version` (`operation`) |
+  | 4 | The target: present, consistent with the thread context, and a server with an approved Agent | `invalid_input` (`missing_target`, `thread_context_missing`, `target_conflict`), `unavailable` (`no_agent`, `agent_pending`, `agent_revoked`) |
+  | 5 | The caller: the plugin is enabled in their effective configuration, a thread session's approved tools include the operation, their grants cover its access, they hold a pairing with the target Agent's server that the Agent itself holds, and an operation that needs a thread has a verified thread context | `denied` (`plugin_disabled`, `tool_not_approved`, `grant_missing`, `no_pairing`, `thread_context_required`) |
+  | 6 | The target: the plugin is assigned there at the current revision, compatible with it, its reach is confirmed, the Agent is ready, and the target reports the pinned version active | `unavailable` (`not_assigned`, `incompatible`, `exposure_unconfirmed`, `agent_disconnected`, `reconciling`, `server_unavailable`, `server_unconfirmed`, `server_changed`) |
+  | 7 | The input against the operation's input schema | `invalid_input` (`input_schema`) |
+
+  Steps 4 to 6 are the use conditions of the plugin policies design. A binding never grants a caller access, and step 6 never runs before step 5, so a caller without access learns nothing about placement or input. Within step 6 an Agent is checked in the order disconnected, not yet reconciled since it connected, then its server's state; the plugin-level `reconciling` follows, for a target that has not yet reported a new pin active. An `unavailable` call ran nowhere, and the caller can retry once its reason clears. The Controller rechecks the caller's access and the plugin's assignment before each host operation, before resuming an invocation and before releasing its result. A nested `plugin.invoke` call is decided the same way, keeps the original caller and deadline, and `thread-server` there means the server of the original call's thread context.
+
+  ## Calls and cancellation
+
+  A `CallRequest` names a `callId` the caller chose, the operation, the target, the input and, from a frontend, the active `thread`. It may shorten the operation's deadline with `deadlineMs`. The Controller answers when the invocation ends: a `CallResult` validated against the operation's result schema, or an error. `POST v1/calls/{callId}/cancel` asks the Controller to cancel a running call and answers `cancelled`, `finished` when the call had already ended, or `unknown`; the call itself then ends with `cancelled`. Cancellation, the deadline and every interruption terminate the worker at once, discard late replies and resume nothing.
+
+  An invocation that loses its authority or its target ends `interrupted` with the reason the service roles design gives: `access_revoked`, `withdrawn`, `agent_revoked`, `server_lost`, `connection_lost` or `controller_restart`. Effects the worker completed remain, and a later report of how far it got is added to its record without changing its outcome.
+
+  ## Events
+
+  The event WebSocket carries `ClientMessage` and `ServerMessage` values, one JSON object per text frame. The caller's first message is a `hello` with its API version and credential, and the Controller answers `welcome`, or an `error` and closes. A caller subscribes to `thread` events of one server, or one thread on it, or to `availability`, the targets where its plugins are active. The Controller answers `subscribed`, or `subscription_ended` with the error that refuses it: a thread subscription needs the caller's own pairing with the server (`denied`, `no_pairing`) and a ready holder (`unavailable` with the holder's reason).
+
+  A thread event reaches only the subscriptions of the user whose pairing observed it, for that server and, when the subscription names one, that thread. Events an Agent observes arrive on its Controller connection and are delivered the same way as the Controller's own. Each subscription numbers its events from 1 without gaps, and the client ends a subscription that skips a number. When access or the source is lost, the Controller ends each affected subscription with an `interrupted` error: `access_revoked` when the user's pairing ends, `connection_lost`, `server_lost` or `agent_revoked` when the holder is lost. A subscriber resubscribes and reads current state once the reason clears; events missed in between are not replayed.
+
+  ## Policies, bindings and placement
+
+  A policy is a named set of installed plugins. A binding assigns one policy to one selector, `controller`, `agent` with an Agent ID or `tag` with a tag name, and its ID is `<policy>:controller`, `<policy>:agent:<agent ID>` or `<policy>:tag:<tag>`, so creating a binding that exists changes nothing. Policy names, tags and Agent IDs are lowercase names. The effective assignment of a target is the union of the plugins in the policies of every binding that applies to it, and `GET v1/assignment` lists each assigned plugin once per target with its pinned version, its status and every binding that explains it. An inactive plugin names its reason: `incompatible` with the `requirement` the target fails, `exposure_unconfirmed`, an Agent's readiness reason, or `reconciling` while the target has not reported the pinned version active.
+
+  A plugin's runtime requirements are checked in this order: its host API range, its backend contract version, its `engines.node` range, its `os` and `cpu` lists (with `!` excluding an entry, as npm does), then its required capabilities, of which `server-host` only an Agent provides. Ranges use a subset of npm's grammar for release versions: sets of comparators (`<`, `<=`, `>`, `>=`, `=`, `^`, `~`, or none) on full or partial versions, with `x` and `*` wildcards, joined by spaces and `||`. Prerelease tags and hyphen ranges are outside the grammar and are invalid in a requirement.
+
+  A service owner changes placement with `POST v1/changes`; anyone else is `denied` with `not_owner`. Each applied change is one new revision.
+
+  | Change | Refused when |
+  | --- | --- |
+  | `policy.put`: create a policy or replace its plugins | a plugin is not installed (`unknown_plugin`) |
+  | `policy.delete` | it has bindings (`policy_in_use`, naming them) or does not exist (`unknown_policy`) |
+  | `binding.create` | the policy or Agent does not exist (`unknown_policy`, `unknown_agent`) |
+  | `binding.remove` | the binding does not exist (`unknown_binding`) |
+  | `agent.tags`: replace an Agent's tags | the Agent does not exist (`unknown_agent`) |
+  | `plugin.pin`: pin another trusted version | the version is not installed (`unknown_version`), an assigned Agent never reported a runtime (`runtime_unknown`), or the version is incompatible with any target where the plugin is assigned, connected or not (`incompatible_upgrade`, naming them), which keeps the working pin |
+  | `plugin.remove` | a policy includes it (`plugin_in_policy`, naming them) |
+  | `agent.approve` | the Agent is not pending (`agent_not_pending`); approving a second Agent for a server replaces the first, revoking it and moving its tags and direct bindings in the same revision |
+  | `agent.revoke`, `reach.confirm` | the Agent does not exist (`unknown_agent`) |
+
+  A change that would place a backend where it does not run (newly assigned and not incompatible there, or assigned with a new pinned version) answers `confirmation_required` with its exposure: each plugin and target with its runtime and what its code can reach there, host operations alone for WebAssembly, or the role stores the target's account can read for JavaScript. The owner sends the same change again with `confirm` equal to that list; a different list is refused with `stale_confirmation`, and a change that places nothing commits at once. A change that would change nothing answers `unchanged`. Withdrawals need no confirmation.
+
+  A service owner sees every target. Any other user sees the Controller and the Agents whose servers they have paired through them, and `GET v1/availability` gives each plugin enabled for them the targets where it is active and usable by them.
+
+  ## The Agent protocol
+
+  An Agent opens one WebSocket to the Agent endpoint on the Controller's origin and keeps it open. Each message is one JSON object in one text frame, valid against `AgentMessage` or `ControllerMessage`. The connection runs in this order, and the reference checker `checkTranscript` reports every message out of it:
+
+  1. The Agent sends `hello` with its protocol version. The Controller answers `welcome` with a challenge, or `version_mismatch` and closes.
+  2. The Agent sends `enroll` with a single-use code, its public key, its signature of the challenge, a challenge of its own, its server's public descriptor and its runtime; the Controller answers `enrolled`, with the pending Agent's ID, its key fingerprint, the Controller's identity key and the Controller's signature of the Agent's challenge, or `enrollment_refused`, and closes. Or the Agent sends `authenticate` with its ID, its signature and a challenge, and the Controller answers `authenticated` with its signature, or `authentication_failed` and closes. A revoked Agent's key is refused.
+  3. The Agent sends `report`: its runtime, the role stores its account can read, its server observation, what it has installed, the journal and termination reports it has not delivered and the deletion acknowledgements it owes.
+  4. The Controller records those reports and sends `reconcile`: what it acknowledged, the Agent's ID and approved server identity, its whole effective assignment at the current revision (each plugin with its pinned version, runtime, packages and whether its reach is confirmed), the pairings it may hold and those it must end. The Agent may fetch packages with `package_request` and `package_chunk`, and checks each integrity hash.
+  5. The Agent ends the pairings it was told to end, confirms its server, installs or removes packages and sends `reconciled` for that revision with what it has active and the deletions. The Controller marks the Agent ready only after this and while its server is confirmed.
+
+  Afterwards either side sends `heartbeat`, numbered from 1, and the Agent's carries its server observation; three missed heartbeats or a closed connection is a lost connection. The Controller sends `assignment` with the whole assignment whenever a revision changes the Agent's own, and the Agent answers `assignment_ack`. The Controller sends `dispatch` only to a ready Agent, only for its approved server, at the current revision, for a plugin whose reach is confirmed and that the Agent reported active. The Agent answers `dispatch_accepted`, or `dispatch_refused` with `wrong_server`, `not_assigned` or `server_not_confirmed`. A running invocation's `host_request` is answered by `resume` when the Controller performs it, or by `host_perform`, authorizing the Agent to perform that one request from its server's host, after which the Agent sends `host_outcome` and the Controller rechecks before it sends `resume`. The invocation ends with `result`, or with `terminated` after a `cancel` or after the Agent's server is lost. The Agent forwards `event` messages only through pairings it holds. The Controller asks for a pairing with `pair` and the Agent answers `paired` with the identity its new session's authenticated connection reported, or `pairing_failed`; it ends one with `end_pairing`, answered by `pairing_ended`. `session_rejected` reports a definitive stock rejection. `revoke` tells the Agent to end every pairing it holds before the Controller removes its key. `protocol_error` reports a message out of order and closes the connection.
+
+  The Controller accepts an invocation's messages only on the live connection it dispatched that invocation on, from the Agent it dispatched it to, and an event only through a pairing the sending Agent holds; it discards anything else and logs the reason. A newer authenticated connection from the same Agent replaces the older one, and invocations dispatched on the older one end `interrupted` with `connection_lost`.
+
+  Keys are Ed25519. A public key or signature is unpadded base64url of its raw bytes, and a fingerprint is `SHA256:` followed by the unpadded base64url SHA-256 of the raw public key. Each side signs the UTF-8 bytes of `kiroshi-agent-protocol/1\n<role>\n<challenge>`, where the role is `agent` for the Agent's signature of the Controller's challenge and `controller` for the Controller's signature of the Agent's.
+
+  ## Pairing sessions
+
+  A holder, the Controller or an Agent, treats a pairing's session as definitively rejected only when an authenticated request with it receives a completed 401 response whose body is the stock `auth_invalid` error naming `session_expired` or `session_revoked` ([reasons](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/contracts/src/environmentHttp.ts#L150-L166), [error](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/contracts/src/environmentHttp.ts#L214-L227)). The stock server [closes an RPC connection](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/ws.ts#L4898-L4906) when it invalidates its session without saying why, so a closed connection, a timeout, a network failure, a server error, a 401 that names no cause and a proof-of-possession failure all leave the session held: the server is `unavailable` until a connection confirms it again, and the holder learns any rejection from its next authenticated request. After a definitive rejection the holder ends the pairing and reports `session_rejected`; an Agent holding no other session is `unconfirmed`.
+
+  A holder ends a pairing in one order: it stops making requests with the session, stops renewing it, closes every connection it authenticated with the session, including the RPC connection, deletes the token, renewal material and proof key, and only then acknowledges, listing those four steps in that order. The Controller records an ended pairing's session in one of three states: `deleted` for an acknowledgement with the four steps in order, `deletion_unconfirmed` when the holder could not acknowledge (disconnected, revoked, replaced after losing its state, failed or silent past a bounded wait) or acknowledged anything else, and `marked_revoked` when the server's owner records revoking the session or finding it gone. A later complete acknowledgement moves `deletion_unconfirmed` to `deleted`, and `marked_revoked` stays. `GET v1/sessions` lists every session not `marked_revoked`, with its last known token expiry, which is not the server's deadline.
+
+  ## Worker journal
+
+  An owner, the Controller or an Agent, starts a worker in one order: it creates the lifeline, spawns the bootstrap, waits for the bootstrap to report its watchdog armed with its process ID and start time, commits a journal entry `starting`, commits it `running`, and only then sends the plugin module and the invocation. An entry still `starting` is therefore positive evidence that no plugin code was sent. A restarted owner reads its journal before it starts any worker or accepts any work. It terminates each worker whose process ID and start time both match an open entry, leaves a reused process ID alone, and reports each open entry: `not_loaded` with progress `not_started` for a `starting` entry, otherwise `terminated_at_restart` or `ended_before_restart` with progress `unknown`. Reports stay with their entries until their recipient acknowledges them, so an owner that crashes again before delivery recovers the same entries and reports a worker it already terminated as `ended_before_restart`, with progress still `unknown`. An Agent delivers its reports in `report` and deletes them once `reconcile` acknowledges them.
+
+  ## Job records
+
+  A job declares its scope, `shared` or `user`, and its target kind, `controller`, `server` or `assigned-agents`. Each target of each occurrence has a record, written `pending` with its revision before any is dispatched. Just before dispatch the Controller checks the use conditions with current access: a record whose user's pairing or grant has gone since the due time ends `denied`, one whose target is not ready ends `unavailable`, and otherwise it is marked `dispatching` and sent once. It becomes `running` when the target accepts it and ends `completed`, `failed` with its error, `interrupted` with its reason, or `unavailable` when the target refuses it. No record is sent twice. On restart the Controller gives each open record an outcome before it dispatches anything new: `pending` becomes `missed` with `controller_restart`, and `dispatching` or `running` becomes `interrupted` with `controller_restart`. A later journal or termination report is added to a record without changing its outcome.
+
+  ## Conformance
+
+  The contract package's conformance suite holds synthetic fixtures for each rule above: every target form, denial and unavailability, the plugin policies walkthrough's assignment table, owner changes with their confirmations and refusals, visibility and availability, Agent protocol transcripts, pairing sessions, worker journals across two crashes, job records, event delivery and routing. `runConformance` runs every fixture against an implementation of the rules, and an implementation replays the transcripts and checks its own recorded connections with `checkTranscript`. Work that implements a part of the service adds its cases to the fixtures, and every implementation runs them.
+
+  ## Independent client
+
+  The Kiroshi client implements this API for TypeScript callers. It depends on the contract package alone, reaches it only through the contract's exported entry, and needs no module of the stock T3 Code web app, so a program outside Kiroshi uses it the way the extension runtime does.
+format: json-schema
+validation-criteria: >-
+  Validate every API value against `service-contract.api.schema.v1.json` and every Agent protocol message against `service-contract.agent.schema.v1.json`, both JSON Schema 2020-12 documents. In `packages/service-contract`, run `pnpm install --frozen-lockfile` and `pnpm check`: `pnpm check:generated` fails when the generated types differ from the schemas, `pnpm check:boundaries` fails when the rules depend on anything outside their own sources, and `pnpm test` validates every wire value in the conformance fixtures and every value the rules produce against the schemas, checks the range grammar against npm's results and runs the conformance suite against the reference rules. Then, in `packages/service-client`, run `pnpm install --frozen-lockfile` and `pnpm check`, which runs the client against a fake Controller that decides with the reference rules and validates every value either side sends, and checks that the client reaches nothing but its own sources and the contract's entry. An implementation of the service conforms when `runConformance` passes against its rules, it replays the Agent protocol transcripts, and `checkTranscript` reports no violation on its recorded connections.
