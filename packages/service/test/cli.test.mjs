@@ -72,14 +72,20 @@ test("serve logs the fingerprint and build, fingerprint and status read the same
   assert.match(output, /"event":"stopped"/u);
 });
 
-test("a promotion that fails to listen changes nothing a restart or rollback serves", async () => {
+test("a promotion that fails to listen changes nothing a restart or rollback serves", async (t) => {
   const state = join(scratch, "promotion-state");
   const builds = ["a", "b", "c"].map((name) => makeBuild(join(scratch, `promotion-${name}`), name));
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
+  // Every process this test starts is stopped at its end, even when an assertion fails first.
+  const children = new Set();
+  t.after(() => {
+    for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
+  });
   const serve = (...args) =>
     new Promise((done) => {
       const child = spawn(process.execPath, [bin, "serve", "--state", state, "--origin", origin, ...args], { env: { PATH: process.env.PATH } });
+      children.add(child);
       let output = "";
       let error = "";
       child.stdout.on("data", (chunk) => (output += chunk));
