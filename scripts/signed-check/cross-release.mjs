@@ -323,15 +323,18 @@ async function sideState(side) {
   return { frontend, build: digest ? (roleOfDigest(digest) ?? digest) : null, saved: saved?.server ?? null, hash: state.hash ?? null };
 }
 
-/** The Desktop's version through its bridge, and how it was started, read from its process. */
+/**
+ * The Desktop's version and update state through its bridge, and its main process's command line.
+ * Desktop reports the T3CODE_DISABLE_AUTO_UPDATE setting itself; Chromium rewrites the process's
+ * own environment block, so /proc does not show it.
+ */
 async function desktopFacts(side) {
   const update = await side.desktop.evaluate(async () => {
     const state = await window.desktopBridge?.getUpdateState?.();
-    return state ? { currentVersion: state.currentVersion ?? null, status: state.status ?? null, channel: state.channel ?? null } : null;
+    return state ? { currentVersion: state.currentVersion ?? null, enabled: state.enabled ?? null, status: state.status ?? null, channel: state.channel ?? null, message: state.message ?? null } : null;
   });
-  const process = (file) => side.environment.desktopShell(`pid=$(pgrep -o -f /opt/t3code-desktop/); tr '\\0' '${file === "environ" ? "\\n" : " "}' < /proc/$pid/${file}`);
-  const autoUpdate = process("environ").split("\n").find((line) => line.startsWith("T3CODE_DISABLE_AUTO_UPDATE=")) ?? null;
-  return { update, command: process("cmdline").trim(), autoUpdate };
+  const command = side.environment.desktopShell("pid=$(pgrep -o -f /opt/t3code-desktop/t3code); tr '\\0' ' ' < /proc/$pid/cmdline").trim();
+  return { update, command, autoUpdate: update?.enabled === false && update.status === "disabled" && /T3CODE_DISABLE_AUTO_UPDATE/u.test(update.message ?? "") ? "off: T3CODE_DISABLE_AUTO_UPDATE=1" : `not off: ${JSON.stringify(update)}` };
 }
 
 /** Desktop's welcome as a new user meets it: skip sign-in and agents, and add the synthetic project. */
@@ -615,7 +618,7 @@ async function main() {
       const facts = await desktopFacts(side);
       entry.desktops[side.side] = { container: side.environment.names.desktop, image: side.image, release: side.version, ...facts, screenshot: side.environment.screenshot(`${side.side}-bundled-start`) };
       expect(facts.update?.currentVersion === side.version, `The ${side.side} Desktop reports ${facts.update?.currentVersion}, not ${side.version}`);
-      expect(facts.autoUpdate === "T3CODE_DISABLE_AUTO_UPDATE=1", `The ${side.side} Desktop runs without T3CODE_DISABLE_AUTO_UPDATE=1`);
+      expect(facts.autoUpdate.startsWith("off"), `The ${side.side} Desktop's automatic updates are ${facts.autoUpdate}`);
     }
     results.provenance.desktops = entry.desktops;
     return { staging: entry.staging, desktops: Object.fromEntries(Object.entries(entry.desktops).map(([side, facts]) => [side, { release: facts.release, update: facts.update, autoUpdate: facts.autoUpdate }])) };

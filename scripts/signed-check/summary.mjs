@@ -25,7 +25,7 @@ function releaseLines(provenance) {
     lines.push(`  - Upstream CI for the release commit: ${release.upstreamCi.status}${release.upstreamCi.accepted.length ? `; accepted: ${release.upstreamCi.accepted.map((entry) => `${entry.name} (${entry.conclusion}, ${entry.url}): ${entry.reason}`).join("; ")}` : ""}`);
   }
   if (provenance.staging) lines.push(`- Staging service: ${provenance.staging.origin}, fingerprint \`${provenance.staging.fingerprint}\`, ${provenance.staging.state}; published ports ${JSON.stringify(provenance.staging.publishedPorts)}; networks ${provenance.staging.networks.join(", ")}`);
-  for (const [side, desktop] of Object.entries(provenance.desktops ?? {})) lines.push(`- ${side} Desktop: ${desktop.update?.currentVersion} as its bridge reports it, started with \`${desktop.autoUpdate}\` and \`${desktop.command}\`, in a new profile in ${desktop.container}`);
+  for (const [side, desktop] of Object.entries(provenance.desktops ?? {})) lines.push(`- ${side} Desktop: ${desktop.update?.currentVersion} as its bridge reports it, automatic updates ${desktop.autoUpdate} as Desktop reports them, started as \`${desktop.command}\` in a new profile in ${desktop.container}`);
   lines.push(`- Service image ${provenance.serviceImage}; Node.js ${provenance.node.runtime}; Docker ${provenance.docker}`);
   return lines;
 }
