@@ -563,8 +563,9 @@ export function atUseSteps({ marker, fixtures }) {
     },
     { id: "large text file preview: CSV table", covers: [cover("large text file preview", /largeText\.worker/u)], ...fileStep("table.csv", "table.csv", (page, text) => text.includes("alpha") && text.includes("beta")), recover: retryPreview("table.csv") },
     {
+      // Desktop shows EPUB with the Office viewer; epub-preview.html is the mobile apps' page.
       id: "EPUB preview",
-      covers: [cover("EPUB preview document", /epub-preview/u)],
+      covers: [cover("Office document preview", /officePreview\.worker/u)],
       ...fileStep("book.epub", "book.epub", async (page) => {
         for (const frame of page.frames()) {
           const text = await frame.evaluate(() => document.body?.innerText ?? "").catch(() => "");

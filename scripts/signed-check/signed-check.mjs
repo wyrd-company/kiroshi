@@ -250,15 +250,15 @@ async function crashLanding(work, shot) {
 
 /**
  * The files the Kiroshi build fetches only at use, by feature group, from its build report, with
- * three groups the report lists apart: the open-source notices, the EPUB preview's own document
- * and the stylesheet's fonts for other scripts.
+ * two groups the report lists apart: the open-source notices and the stylesheet's fonts for other
+ * scripts. The build's epub-preview.html is the mobile apps' EPUB page; Desktop shows EPUB with the
+ * Office viewer and never loads it.
  */
 function atUseInventory() {
   const retention = JSON.parse(readFileSync(join(builds.kiroshi, "report.json"), "utf8")).retention;
   const groups = {};
   for (const item of retention.atUse) for (const feature of item.features) (groups[feature] ??= []).push(item.file);
   groups["open-source notices"] = retention.unlisted.filter((item) => item.file === "third-party-licenses.json").map((item) => item.file);
-  groups["EPUB preview document"] = ["epub-preview.html", ...retention.entries.filter((item) => item.document === "epub-preview.html").map((item) => item.file)];
   groups["stylesheet fonts for other scripts"] = retention.stylesheetReferences.map((item) => item.file).filter((file) => !/latin/u.test(file));
   return groups;
 }
