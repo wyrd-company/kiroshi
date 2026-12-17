@@ -225,6 +225,8 @@ export function runLifecycle(implementation: LifecycleRules, register: Register)
     const result: AgentMessage = { type: "result", invocationId, outcome: { result: {} } };
     assert.deepEqual(implementation.routeFromAgent(dispatched.router, agentId, first, result, pairings), { accept: true });
     assert.deepEqual(implementation.routeFromAgent(dispatched.router, "agent-b", first, result, pairings), { accept: false, reason: "not_live" });
+    const other = implementation.connectAgent(dispatched.router, "agent-b", "conn-b").router;
+    assert.deepEqual(implementation.routeFromAgent(other, "agent-b", "conn-b", result, pairings), { accept: false, reason: "other_connection" }, "another Agent cannot report an invocation it was not sent");
     const replaced = implementation.connectAgent(dispatched.router, agentId, second);
     assert.deepEqual(replaced.interrupted, [invocationId], "a newer connection interrupts invocations on the older one");
     assert.deepEqual(implementation.routeFromAgent(replaced.router, agentId, first, result, pairings), { accept: false, reason: "not_live" });

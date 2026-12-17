@@ -187,6 +187,11 @@ export const transcripts: readonly TranscriptCase[] = [
     frames: [...reconciled, c({ type: "end_pairing", pairingId: "pair-ana-a" }), a({ type: "pairing_ended", deletion: { pairingId: "pair-ana-a", sessionId: "session-a", steps: ["stop_requests", "stop_renewal", "delete_credentials", "close_transports"] } })],
     violates: ["end-pairing"],
   },
+  {
+    name: "a stopped server is not ready even when the observation names the approved identity",
+    frames: [...reconciled, a({ type: "heartbeat", seq: 2, server: { state: "unavailable", environmentId: "env-a" } }), dispatch("inv-13"), a({ type: "dispatch_refused", invocationId: "inv-13", reason: "server_not_confirmed" })],
+    violates: ["dispatch-ready"],
+  },
   { name: "no dispatch before the server is confirmed", frames: [...unconfirmedOpen, dispatch("inv-7"), a({ type: "dispatch_refused", invocationId: "inv-7", reason: "server_not_confirmed" })], violates: ["dispatch-ready"] },
   {
     name: "no dispatch of a plugin a revision withdrew",
