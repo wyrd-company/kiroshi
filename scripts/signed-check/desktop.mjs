@@ -174,13 +174,33 @@ export class Desktop {
     this.environment.xdo("xdotool windowmove $W 0 0 windowsize $W 1440 900");
   }
 
+  /** Whether Desktop's application menu is open: its top-level list opens at the window's left edge. */
+  menuOpen() {
+    const text = this.environment.desktopShell('for w in $(xdotool search --onlyvisible --name "" 2>/dev/null); do xdotool getwindowgeometry "$w" 2>/dev/null | tr "\\n" " "; echo; done');
+    return /Position: 0,52 /u.test(text);
+  }
+
+  /**
+   * Opens View in the application menu, as a user does with Alt and a click. Right after Desktop
+   * starts the menu bar can ignore Alt until F10 and Escape reset it, so each try checks that the
+   * menu opened.
+   */
+  async openViewMenu() {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      this.environment.xdo("xdotool keydown Alt_L; sleep 0.3; xdotool keyup Alt_L");
+      await sleep(700);
+      this.environment.desktopShell("xdotool mousemove 36 127 click 1");
+      await sleep(700);
+      if (this.menuOpen()) return;
+      this.environment.log("menu-retry", { detail: `attempt ${attempt}` });
+      this.environment.xdo("xdotool key F10; sleep 0.5; xdotool key Escape; sleep 0.3");
+    }
+    throw new CheckFailure("Desktop's View menu did not open");
+  }
+
   /** Opens View in the application menu and activates a row. */
   async viewMenu(row, shot) {
-    // A held Alt shows the menu bar; a bare tap can be missed after Desktop restarts.
-    this.environment.xdo("xdotool keydown Alt_L; sleep 0.3; xdotool keyup Alt_L");
-    await sleep(700);
-    this.environment.desktopShell("xdotool mousemove 36 127 click 1");
-    await sleep(700);
+    await this.openViewMenu();
     const evidence = shot ? this.environment.screenshot(shot) : undefined;
     this.environment.desktopShell(`xdotool mousemove 229 ${127 + row * 29} click 1`);
     this.environment.log("view-menu", { row, detail: Object.keys(VIEW).find((key) => VIEW[key] === row) });
@@ -190,11 +210,7 @@ export class Desktop {
 
   /** Opens View, takes a screenshot of the menu and closes it without choosing anything. */
   async peekViewMenu(shot) {
-    // A held Alt shows the menu bar; a bare tap can be missed after Desktop restarts.
-    this.environment.xdo("xdotool keydown Alt_L; sleep 0.3; xdotool keyup Alt_L");
-    await sleep(700);
-    this.environment.desktopShell("xdotool mousemove 36 127 click 1");
-    await sleep(700);
+    await this.openViewMenu();
     const evidence = this.environment.screenshot(shot);
     // Two presses close the menu and leave the menu bar; a third would reach the page.
     this.environment.desktopShell("xdotool key Escape; sleep 0.2; xdotool key Escape");
