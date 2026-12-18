@@ -152,9 +152,11 @@ Desktop starts with its DevTools port and Chromium's network log (`--log-net-log
 
 The service logs how many watches it answered, not whose. Desktop opens its watch with Electron's `net.fetch`, so each Desktop's own network log names its own watch requests: when each started, when its response arrived and when it ended. When the run ends, both Desktops quit, which completes their logs, and every choice of the service, handover and restore is checked against them:
 
-- A Desktop that follows the service must accept exactly one watch of its own in that window, and its own new document must begin after that watch was accepted. A Desktop that does not follow must accept none.
-- Afterwards each Desktop must hold the watches the case expects. After a handover, that is one for each Desktop that follows. After **Restore Bundled Frontend**, it is none on that Desktop. After a choice of the service, it is one on the Desktop that chose.
+- A Desktop that follows the service must accept exactly one watch of its own in that window, and its own new document must begin after that watch was accepted. A Desktop that does not follow must neither ask for a watch nor accept one.
+- Afterwards each Desktop must follow with the watches the case expects. After a handover, that is one for each Desktop that follows. After **Restore Bundled Frontend**, it is none on that Desktop, and no Desktop may ask for a watch. After a choice of the service, it is one on the Desktop that chose.
 - The service's count of accepted and open watches must equal the two Desktops' sums.
+
+**Restore Bundled Frontend** stops Desktop's watcher, but stock Desktop leaves that watcher's stream open until the serving process ends it. In the first runs that stream stayed open for several seconds, until the next handover stopped the process. Desktop asked for no further watch and loaded no document when it ended. The check counts such a stream as held and left open at that Desktop's restore, not as following, and the report lists it.
 
 A missing, misattributed or late watch fails the part, and no decision applies to that handover. The same rules settle the run on reassessment, where a saved run without each Desktop's own watches blocks. Every new document needs its DOM check time and visible frame time, including each Desktop's first start on its bundled frontend and the unavailable page each native **Reload** probe meets. A document no frame showed fails its part, and each Desktop's documents in each part, counted from its window's load events, must all be recorded.
 
