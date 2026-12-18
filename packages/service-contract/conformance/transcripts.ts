@@ -130,6 +130,51 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
+    name: "a spent or expired enrollment code is refused and closes the connection",
+    frames: [
+      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
+      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", code: "enroll-spent", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "code_used" }),
+    ],
+    violates: [],
+  },
+  {
+    name: "nothing follows an enrollment refusal",
+    frames: [
+      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
+      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", code: "enroll-expired", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "code_expired" }),
+      a({ type: "authenticate", agentId: "agent-a", signature: "c2lnbmF0dXJlLWE", challenge: "Y2hhbGxlbmdlLWM" }),
+    ],
+    violates: ["closed"],
+  },
+  {
+    name: "a pending or substituted Agent identity is refused before reconciliation",
+    frames: [...open.slice(0, 3), c({ type: "authentication_failed", reason: "pending" })],
+    violates: [],
+  },
+  {
+    name: "a substituted Agent key fails authentication and nothing follows",
+    frames: [...open.slice(0, 3), c({ type: "authentication_failed", reason: "bad_signature" }), a({ type: "report", runtime: runtime("linux", "x64"), reach: ["agent"], server: { state: "unconfirmed" }, installed: [], journal: [], terminated: [], deletions: [] })],
+    violates: ["closed"],
+  },
+  {
+    name: "reconnection after server identity approval ends old pairings and reconfirms the new server via first pairing",
+    frames: [
+      ...open,
+      a({ type: "report", runtime: runtime("linux", "x64"), reach: ["agent"], server: { state: "changed", environmentId: "env-a-new" }, installed: [], journal: [], terminated: [], deletions: [] }),
+      c({ type: "reconcile", revision: 9, agentId: "agent-a", environmentId: "env-a-new", assignment: [], pairings: [], endPairings: ["pair-ana-a"], acknowledged: { journal: [], terminated: [], deletions: [] } }),
+      a({ type: "reconciled", revision: 9, active: [], server: { state: "unconfirmed" }, deletions: [deleted("pair-ana-a", "session-a")] }),
+      c({ type: "pair", pairingId: "pair-ana-a-new", userId: "ana", pairingToken: "pairing-token" }),
+      a({ type: "paired", pairingId: "pair-ana-a-new", environmentId: "env-a-new", sessionId: "session-a-new" }),
+      a({ type: "heartbeat", seq: 1, server: { state: "confirmed", environmentId: "env-a-new" } }),
+    ],
+    complete: true,
+    violates: [],
+  },
+  {
     name: "a version mismatch closes the connection before anything else",
     frames: [a({ type: "hello", protocol: "2.0" }), c({ type: "version_mismatch", received: "2.0", supported: [AGENT_PROTOCOL_VERSION] })],
     violates: [],
