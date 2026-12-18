@@ -10,6 +10,8 @@
 import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
+import { createAgentRoutes } from "./agent-routes.mjs";
+import { AgentApiError } from "./agents.mjs";
 import { PairingError } from "./pairings.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
 import { SignInError } from "./signin.mjs";
@@ -81,13 +83,21 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, log = () => {} }) {
+export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, log = () => {} }) {
   const authenticate = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
     const verified = accounts.verify(match ? match[1] : "");
     if (!verified.ok) throw unauthenticated(verified.reason);
     return verified;
+  };
+
+  const contractCaller = (request) => {
+    const declared = request.headers[VERSION_HEADER];
+    if (typeof declared !== "string" || !acceptsVersion(API_VERSION, declared)) {
+      throw new RequestError(400, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
+    }
+    return authenticate(request);
   };
 
   const routes = [
@@ -129,15 +139,8 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       if (marking.outcome === "error") throw new RequestError(marking.error.code === "denied" ? 403 : 409, marking.error);
       return [200, recordedSession(marking.session)];
     }],
+    ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
   ];
-
-  const contractCaller = (request) => {
-    const declared = request.headers[VERSION_HEADER];
-    if (typeof declared !== "string" || !acceptsVersion(API_VERSION, declared)) {
-      throw new RequestError(400, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
-    }
-    return authenticate(request);
-  };
 
   // Every API answer is logged with its route, status and the caller's Origin header, never a body.
   const send = (response, status, body, cors, request, extraHeaders = {}) => {
@@ -244,7 +247,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       const cors = { "Access-Control-Allow-Origin": request.headers.origin ?? DESKTOP_APP_ORIGIN, Vary: "Origin" };
       if (request.method === "OPTIONS") {
         const privateNetwork = request.headers["access-control-request-private-network"] === "true" ? { "Access-Control-Allow-Private-Network": "true" } : {};
-        response.writeHead(204, { ...cors, ...privateNetwork, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
+        response.writeHead(204, { ...cors, ...privateNetwork, "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
         log("api-request", { method: "OPTIONS", path: url.pathname, origin: request.headers.origin ?? null, status: 204 });
         return;
       }
@@ -256,7 +259,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
           const [status, body] = await route(request, match.slice(1));
           send(response, status, body, cors, request);
         } catch (error) {
-          if (error instanceof RequestError) send(response, error.status, { error: error.error }, cors, request);
+          if (error instanceof RequestError || error instanceof AgentApiError) send(response, error.status, { error: error.error }, cors, request);
           else if (error instanceof SignInError) {
             const extra = error.retryAfter !== undefined ? { "Retry-After": String(error.retryAfter), "Access-Control-Expose-Headers": "Retry-After" } : {};
             send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request, extra);
