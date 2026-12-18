@@ -1,22 +1,19 @@
 // Kiroshi sign-in: OpenID Connect's authorization code flow with PKCE, in the system browser,
 // gated by explicit user confirmation over same-origin POST.
 //
-// No GET callback may mint or deliver a session. On a personal loopback Controller, `begin` issues
-// an attempt bound to the initiating client's secret and a human-enterable confirmation code. The
-// browser signs in at the provider and returns to GET /oauth/callback, which exchanges the code
-// with PKCE, verifies the ID token and renders a protected confirmation page identifying the
-// account and service with a warning about unsolicited links. Only after the user explicitly enters
+// No GET callback may mint or deliver a session. On both personal loopback and shared Controllers,
+// `begin` issues an attempt bound to the initiating client's secret and a human-enterable
+// confirmation code. The browser signs in at the provider and returns to GET /oauth/callback,
+// which exchanges the code with PKCE, verifies the ID token and renders a protected confirmation
+// page identifying the account and service and warning the user to enter only the code shown in
+// their own Desktop window and cancel unsolicited requests. Only after the user explicitly enters
 // the code and submits a same-origin POST (within a short expiry and bounded retries, single use)
-// may the initiating client's poll with its secret mint and receive the session once.
-//
-// For shared Controllers, the code-transfer direction is pending a design choice; sign-in fails
-// closed there with no speculative UX and no GET session minting. Attempts live only in memory, so
-// a restart ends sign-ins in flight and nothing about them reaches disk.
+// may the initiating client's poll with its secret mint and receive the session once. Attempts
+// live only in memory, so a restart ends sign-ins in flight and nothing about them reaches disk.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import * as oidc from "openid-client";
 
-import { isLoopbackHost } from "../origin.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
 
 export { CALLBACK_PATH };
@@ -86,7 +83,6 @@ export function createSignIn({
   discover = discoverProvider,
 }) {
   const serviceOrigin = origin instanceof URL ? origin : new URL(origin);
-  const personalLoopback = isLoopbackHost(serviceOrigin.hostname);
   const attempts = new Map();
   const byState = new Map();
   const byConfirmToken = new Map();
@@ -159,18 +155,8 @@ export function createSignIn({
   });
 
   return {
-    personalLoopback,
-
     /** Starts an attempt. Returns its ID, authorization URL, poll secret and confirmation code. */
     async begin(remoteAddress) {
-      if (!personalLoopback) {
-        throw new SignInError(
-          501,
-          "sign_in_confirmation_pending",
-          "Shared Controller sign-in confirmation is pending a design choice on code-transfer direction. No session can be issued until that is finalized.",
-          "shared_confirmation_pending",
-        );
-      }
       prune();
       const now = clock();
       const peer = normalizePeer(remoteAddress);
@@ -258,14 +244,6 @@ export function createSignIn({
      * page descriptor (`kind: "confirm"`) or a terminal status page.
      */
     async callback(search) {
-      if (!personalLoopback) {
-        return {
-          status: 501,
-          kind: "message",
-          title: "Sign-in confirmation pending",
-          message: "Shared Controller sign-in confirmation is not enabled yet. No session was issued.",
-        };
-      }
       prune();
       const params = new URLSearchParams(search);
       const attempt = byState.get(params.get("state") ?? "");
@@ -312,14 +290,6 @@ export function createSignIn({
      * client's poll can mint and receive the session once.
      */
     confirm({ token, code, action = "confirm" }) {
-      if (!personalLoopback) {
-        return {
-          status: 501,
-          kind: "message",
-          title: "Sign-in confirmation pending",
-          message: "Shared Controller sign-in confirmation is not enabled yet. No session was issued.",
-        };
-      }
       prune();
       const tokenDigest = typeof token === "string" && token.length > 0 ? digestHex(token) : null;
       const attempt = tokenDigest ? byConfirmToken.get(tokenDigest) : null;

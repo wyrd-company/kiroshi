@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -89,7 +91,8 @@ test("a user signs in with PKCE and explicit POST confirmation and receives the 
     assert.match(landedPage, /alice@example\.invalid/u);
     assert.match(landedPage, /alice-subject/u);
     assert.ok(landedPage.includes(service.origin), "confirmation page identifies the service");
-    assert.match(landedPage, /unsolicited|someone else sent you this link/iu, "confirmation page warns about unsolicited links");
+    assert.match(landedPage, /your own Desktop window/iu, "confirmation page instructs user to use only their own Desktop's code");
+    assert.match(landedPage, /unsolicited/iu, "confirmation page warns to cancel unsolicited requests");
     assert.equal(landedRes.headers.get("referrer-policy"), "no-referrer");
     assert.equal(landedRes.headers.get("x-frame-options"), "DENY");
     assert.match(landedRes.headers.get("content-security-policy") ?? "", /form-action 'self'/u);
@@ -500,7 +503,7 @@ test("sign-in bounds outstanding attempts and start rate per direct peer with 5 
   assert.ok(r1.attemptId && r2.attemptId);
 });
 
-test("confirmation enforces bounded retries, token rotation, cancel, short expiry, and shared Controllers fail closed pending direction choice", async () => {
+test("confirmation enforces bounded retries, token rotation, cancel, short expiry, and shared HTTPS Controllers use the same explicit POST confirmation flow", async () => {
   const service = await start();
   try {
     // 1. Wrong confirmation codes rotate the single-use token and fail the attempt after MAX_CONFIRM_TRIES.
@@ -579,19 +582,90 @@ test("confirmation enforces bounded retries, token rotation, cancel, short expir
   );
   assert.equal(signedInCount, 0, "expired confirmation never mints a session");
 
-  // 4. Shared Controller fails closed on sign-in until Bob decides the shared code-transfer direction.
-  const sharedModel = createSignIn({
-    oidc: { issuer: provider.issuer, clientId: "kiroshi-shared", redirectUri: "https://kiroshi.lan:8443/oauth/callback", insecure: true },
-    origin: new URL("https://kiroshi.lan:8443"),
-    accounts: fakeAccounts,
-    clock: () => now,
-    discover: discoverProvider,
+  // 4. Shared HTTPS Controller uses the exact same code-in-browser POST confirmation flow with confidential client.
+  const tlsDir = join(scratch, "shared-tls");
+  mkdirSync(tlsDir, { recursive: true });
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=kiroshi.lan", "-addext", "subjectAltName=DNS:kiroshi.lan", "-keyout", join(tlsDir, "key.pem"), "-out", join(tlsDir, "cert.pem")], { stdio: "ignore" });
+  const secretFile = join(tlsDir, "secret");
+  writeFileSync(secretFile, "synthetic-client-secret\n", { mode: 0o600 });
+  const sharedPort = await freePort();
+  const sharedOrigin = `https://kiroshi.lan:${sharedPort}`;
+  provider.clients["kiroshi-shared"].redirectUris.push(`${sharedOrigin}/oauth/callback`);
+  const ca = readFileSync(join(tlsDir, "cert.pem"));
+  const shared = await startSignedIn({
+    scratch,
+    provider,
+    port: sharedPort,
+    options: {
+      origin: sharedOrigin,
+      listen: `127.0.0.1:${sharedPort}`,
+      "tls-cert": join(tlsDir, "cert.pem"),
+      "tls-key": join(tlsDir, "key.pem"),
+      "oidc-client-id": "kiroshi-shared",
+      "oidc-client-secret-file": secretFile,
+    },
   });
-  await assert.rejects(
-    sharedModel.begin("10.0.0.5"),
-    (error) => error instanceof SignInError && error.status === 501 && error.code === "sign_in_confirmation_pending",
-  );
-  assert.equal((await sharedModel.callback("?code=x&state=y")).status, 501);
-  assert.equal(sharedModel.confirm({ token: "t", code: "AAAA-BBBB" }).status, 501);
-  assert.equal(signedInCount, 0);
+  const httpsReq = (url, { method = "GET", headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const payload = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+      const req = httpsRequest(
+        new URL(url),
+        {
+          method,
+          ca,
+          lookup: (_h, opts, done) => (opts?.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4)),
+          agent: false,
+          headers: { ...(payload && typeof body !== "string" ? { "Content-Type": "application/json" } : {}), ...headers },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => {
+            const text = Buffer.concat(chunks).toString("utf8");
+            let json = null;
+            try {
+              json = JSON.parse(text);
+            } catch {}
+            resolve({ status: res.statusCode, headers: res.headers, text, body: json });
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(payload);
+    });
+  try {
+    const started = await httpsReq(`${sharedOrigin}/api/auth/sign-in`, { method: "POST", headers: { Origin: APP } });
+    assert.equal(started.status, 201);
+    assert.equal(started.body.confirmation.mode, "enter_code_in_browser");
+    const cbUrl = await provider.authorize(started.body.authorizationUrl);
+    const landed = await httpsReq(cbUrl);
+    assert.equal(landed.status, 200);
+    assert.match(landed.text, /Confirm Kiroshi sign-in/u);
+    assert.ok(landed.text.includes(sharedOrigin), "shared confirmation page identifies the shared service origin");
+    assert.match(landed.text, /your own Desktop window/iu);
+    assert.match(landed.text, /unsolicited/iu);
+    assert.equal(landed.headers["referrer-policy"], "no-referrer");
+    assert.equal(landed.headers["x-frame-options"], "DENY");
+    // GET callback on shared Controller never mints a session.
+    const pending = await httpsReq(`${sharedOrigin}/api/auth/sign-in/${started.body.attemptId}`, { method: "POST", headers: { Origin: APP }, body: { secret: started.body.secret } });
+    assert.deepEqual([pending.status, pending.body.status], [200, "pending"]);
+    assert.ok(!readdirSync(join(shared.state, "controller")).includes("sessions.json"));
+    // Cross-origin POST refused; same-origin POST confirms and poll mints session once.
+    const token = extractConfirmToken(landed.text);
+    const crossPost = await httpsReq(`${sharedOrigin}/oauth/callback`, { method: "POST", headers: { Origin: "https://attacker.example", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token, code: started.body.confirmation.code, action: "confirm" }).toString() });
+    assert.equal(crossPost.status, 403);
+    const confirmed = await httpsReq(`${sharedOrigin}/oauth/callback`, { method: "POST", headers: { Origin: "null", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token, code: started.body.confirmation.code, action: "confirm" }).toString() });
+    assert.equal(confirmed.status, 200);
+    assert.match(confirmed.text, /Signed in to Kiroshi/u);
+    const done = await httpsReq(`${sharedOrigin}/api/auth/sign-in/${started.body.attemptId}`, { method: "POST", headers: { Origin: APP }, body: { secret: started.body.secret } });
+    assert.deepEqual([done.status, done.body.status], [200, "signed_in"]);
+    assert.equal(provider.state.tokenRequests.at(-1).authenticated, true, "shared Controller used confidential client credentials");
+    const replayPoll = await httpsReq(`${sharedOrigin}/api/auth/sign-in/${started.body.attemptId}`, { method: "POST", headers: { Origin: APP }, body: { secret: started.body.secret } });
+    assert.equal(replayPoll.status, 404);
+    const sessionCheck = await httpsReq(`${sharedOrigin}/api/auth/session`, { headers: { Authorization: `Bearer ${done.body.session}` } });
+    assert.equal(sessionCheck.status, 200);
+    assert.equal(sessionCheck.headers["access-control-allow-origin"], APP);
+  } finally {
+    await shared.stop();
+  }
 });
