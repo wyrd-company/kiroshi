@@ -941,6 +941,7 @@ async function main() {
         https: { host: lan, origin: LAN_ORIGIN, get process() { return lanProcess; }, set process(value) { lanProcess = value; } },
       },
       buildWork, checkWork, fail, save,
+      loads: results.loads,
       addLoad: (row) => {
         results.loads.push({ index: results.loads.length + 1, at: now(), ...row });
         save();

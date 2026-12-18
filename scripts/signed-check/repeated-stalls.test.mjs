@@ -9,8 +9,29 @@ const limits = { reloadMs: 1600, probeMs: 20, session2ProbeMs: 25, automaticMs: 
 const intact = { passed: true, items: { route: "pass", draft: "pass", turn: "pass", approval: "pass", terminalCommand: "pass" } };
 const route = "#/project/thread-1";
 const landed = { hash: route, expected: route, matches: true };
-// A usable document as the part records it: landing, both timings and its load row.
-const shownDocument = (fields) => ({ outcome: "usable", domReadyMs: fields.afterWatchMs ?? fields.ms, visibleMs: (fields.afterWatchMs ?? fields.ms) + 60, landing: landed, load: 7, ...fields });
+// The check's document loads; each fixture document below gets its own row, as the part adds them.
+let loads = [];
+let rows = 0;
+const row = (fields) => {
+  rows += 1;
+  const index = rows;
+  loads.push({ index, part: "repeated-stalls", trigger: `document ${index}`, kind: "kiroshi", usable: true, timeOrigin: 1_000 + index, ...fields });
+  return index;
+};
+// A usable reload as the part records it: landing, both timings, its document and its load row.
+const shownDocument = (fields) => {
+  const domReadyMs = fields.afterWatchMs ?? fields.ms;
+  const document = { outcome: "usable", domReadyMs, visibleMs: domReadyMs + 60, landing: landed, ...fields };
+  if (!("load" in fields)) {
+    document.load = row({ domReadyMs: document.domReadyMs, visibleMs: document.visibleMs });
+    document.timeOrigin = 1_000 + document.load;
+  }
+  return document;
+};
+const startDocument = (domReadyMs) => {
+  const load = row({ domReadyMs, visibleMs: domReadyMs + 100 });
+  return { usable: true, domReadyMs, visibleMs: domReadyMs + 100, timeOrigin: 1_000 + load, load };
+};
 const healthy = (index, overrides = {}) => ({
   origin: "loopback",
   index,
@@ -20,10 +41,22 @@ const healthy = (index, overrides = {}) => ({
   service: { sameInstance: true, controlsOk: true, session1Watches: 1, ...overrides.service },
   trust: { unchanged: true, dialog: null, ...overrides.trust },
 });
+// A complete run: starts, restart, healthy Reloads and twelve stalls, each with its own load row.
+const completeRun = (origin = "loopback") => {
+  loads = [];
+  return {
+    origin,
+    session1: { start: startDocument(2000), end: startDocument(2100) },
+    session2: { start: startDocument(5600) },
+    baseline: { session1: [{ reload: shownDocument({ ms: 850 }) }, { reload: shownDocument({ ms: 870 }) }] },
+    cycles: Array.from({ length: STALLS }, (_, index) => healthy(index + 1)),
+  };
+};
 
 test("a stall passes only when both sessions recovered within the baseline's bounds", () => {
-  assert.deepEqual(cycleFailures(healthy(1), limits), []);
-  const failures = (overrides) => cycleFailures(healthy(5, overrides), limits);
+  loads = [];
+  assert.deepEqual(cycleFailures(healthy(1), limits, loads), []);
+  const failures = (overrides) => cycleFailures(healthy(5, overrides), limits, loads);
   assert.match(failures({ session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } }).join(), /automatic reload ended: unavailable/u);
   assert.match(failures({ session1: { reconnect: { watch: null, waitedMs: 85_000 } } }).join(), /no new watch within 85 s/u);
   assert.match(failures({ session1: { reload: { outcome: "unavailable", ms: 30_290 } } }).join(), /native Reload ended: unavailable after 30290 ms/u);
@@ -44,12 +77,12 @@ test("a stall passes only when both sessions recovered within the baseline's bou
 });
 
 test("a run needs every stall, both kinds, and no more of the stalled session's watches at the end than after the first stall", () => {
-  const cycles = Array.from({ length: STALLS }, (_, index) => healthy(index + 1));
-  assert.deepEqual(runFailures({ origin: "https", cycles }), []);
-  assert.match(runFailures({ origin: "https", cycles: cycles.slice(0, 5) }).join(), /5 stalls instead of 12/u);
-  assert.match(runFailures({ origin: "https", cycles: cycles.filter((cycle) => cycle.kind === "heartbeat") }).join(), /no network stall/u);
-  const growing = cycles.map((cycle, index) => ({ ...cycle, service: { ...cycle.service, session1Watches: index + 2 } }));
-  assert.match(runFailures({ origin: "loopback", cycles: growing }).join(), /held 13 watches for session 1 after the last stall, 2 after the first/u);
+  const run = completeRun("https");
+  assert.deepEqual(runFailures(run, loads), []);
+  assert.match(runFailures({ ...run, cycles: run.cycles.slice(0, 5) }, loads).join(), /5 stalls instead of 12/u);
+  assert.match(runFailures({ ...run, cycles: run.cycles.filter((cycle) => cycle.kind === "heartbeat") }, loads).join(), /no network stall/u);
+  const growing = run.cycles.map((cycle, index) => ({ ...cycle, service: { ...cycle.service, session1Watches: index + 2 } }));
+  assert.match(runFailures({ ...run, cycles: growing }, loads).join(), /held 13 watches for session 1 after the last stall, 2 after the first/u);
 });
 
 test("the network log shows which watch requests stayed open and how long the others took", () => {
@@ -87,10 +120,12 @@ test("the network log shows which watch requests stayed open and how long the ot
 });
 
 test("the report lists each stall, and each recovered stall's reload awaits the watch reconnect judgment", () => {
+  loads = [];
   const cycles = Array.from({ length: STALLS }, (_, index) => healthy(index + 1));
   cycles[4] = healthy(5, { session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } });
   const run = { origin: "loopback", cycles, limits, session2: { placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null, socket: 1, keptAfterNextMs: 300_000 }, { endMs: 5, socket: 2, keptAfterNextMs: null }], others: [{ ms: 12 }, { ms: null, stalledOnPool: true, streamMs: 30_000 }] } };
-  const results = assess({ parts: [{ part: "repeated-stalls", result: "passed", runs: [run] }] });
+  Object.assign(run, { session1: { start: startDocument(2000), end: startDocument(2100) }, session2: { ...run.session2, start: startDocument(5600) }, baseline: { session1: [{ reload: shownDocument({ ms: 850 }) }] } });
+  const results = assess({ loads, parts: [{ part: "repeated-stalls", result: "passed", runs: [run] }] });
   const part = results.parts[0];
   assert.equal(part.result, "pending-decision");
   assert.deepEqual(part.pending.map((item) => item.key), ["watch-reconnect-reload"]);
@@ -99,48 +134,90 @@ test("the report lists each stall, and each recovered stall's reload awaits the 
   assert.match(markdown, /## Repeated watch stalls: loopback/u);
   assert.match(markdown, /\| 5 \| heartbeat \| 45100 ms \| unavailable \|/u);
   assert.match(markdown, /2 watch requests, 2 of them with a connection; Desktop's network stack kept each watch it gave up open for a median 300000 ms, at most 300000 ms, after its next watch got a connection; 2 other requests to the service, 1 of them unfinished or longer than 25 s; 1 requests waited more than 5 s for a connection/u);
-  assert.equal(assess({ parts: [{ part: "repeated-stalls", result: "failed", failures: ["x"], runs: [run] }] }).parts[0].result, "failed", "a failed stall fails the part whatever is pending");
+  assert.equal(assess({ loads, parts: [{ part: "repeated-stalls", result: "failed", failures: ["x"], runs: [run] }] }).parts[0].result, "failed", "a failed stall fails the part whatever is pending");
 });
 
-test("negative controls: a reload that lands elsewhere fails even with the work intact, and one without its timings or load row fails", () => {
-  const failures = (overrides) => cycleFailures(healthy(3, overrides), limits).join("\n");
+test("negative controls, live: a reload that lands elsewhere fails even with the work intact, and every document needs its own load row with both times", () => {
+  loads = [];
+  const failures = (overrides) => cycleFailures(healthy(3, overrides), limits, loads).join("\n");
   const elsewhere = { hash: "#/", expected: route, matches: false };
   // The work check navigates back to the route afterwards and passes; the landing still fails.
   assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, landing: elsewhere }), work: intact } }), /the automatic reload: landed on "#\/", not the route it showed before, "#\/project\/thread-1"/u);
   assert.match(failures({ session1: { reload: shownDocument({ ms: 900, landing: elsewhere }), work: intact } }), /native Reload: landed on "#\/"/u);
-  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, landing: null }) } }), /no landing was recorded before anything navigated/u);
-  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, visibleMs: null }) } }), /the automatic reload: no visible frame was recorded/u);
-  assert.match(failures({ session1: { reload: shownDocument({ ms: 900, visibleMs: null }) } }), /native Reload: no visible frame was recorded/u);
-  assert.match(failures({ session1: { reload: { outcome: "usable", ms: 900, landing: landed, visibleMs: 950, load: 3 } } }), /native Reload: no DOM check time was recorded/u);
-  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, load: undefined }) } }), /the automatic reload: no row among the document loads/u);
-  // A run fails on a healthy Reload or a start without its timings.
-  const cycles = Array.from({ length: STALLS }, (_, index) => healthy(index + 1));
-  const record = { origin: "https", cycles, baseline: { session1: [{ reload: shownDocument({ ms: 800 }) }, { reload: shownDocument({ ms: 820, visibleMs: null }) }] }, session1: { start: { domReadyMs: 2000, visibleMs: 2100, load: 1 } }, session2: { start: { domReadyMs: 3000, visibleMs: null, load: 2 } } };
-  const run = runFailures(record).join("\n");
-  assert.match(run, /healthy native Reload 2: no visible frame was recorded/u);
-  assert.match(run, /session 2's start lacks its DOM check time, visible frame or load row/u);
-  assert.doesNotMatch(run, /healthy native Reload 1|session 1's start/u);
+  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, landing: null }) } }), /the automatic reload: no record of its landing before navigation/u);
+  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, visibleMs: null }) } }), /the automatic reload: no record of its visible frame/u);
+  assert.match(failures({ session1: { reload: shownDocument({ ms: 900, visibleMs: null }) } }), /native Reload: no record of its visible frame/u);
+  assert.match(failures({ session1: { reload: { outcome: "usable", ms: 900, domReadyMs: null, landing: landed, visibleMs: 950, load: row({ domReadyMs: 900, visibleMs: 950 }) } } }), /native Reload: no record of its DOM check time/u);
+  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, load: undefined }) } }), /the automatic reload: no record of its load row/u);
+  // The record keeps its reference, but the row is gone, is another document's or lacks a time.
+  const kept = shownDocument({ afterWatchMs: 900 });
+  loads.splice(loads.findIndex((candidate) => candidate.index === kept.load), 1);
+  assert.match(failures({ session1: { automatic: kept } }), new RegExp(`the automatic reload: no record of its load row ${kept.load}, which is not among the document loads`, "u"));
+  const other = shownDocument({ afterWatchMs: 900 });
+  assert.match(failures({ session1: { automatic: { ...other, timeOrigin: 42 } } }), new RegExp(`its own load row: row ${other.load} is another document's`, "u"));
+  const blank = shownDocument({ afterWatchMs: 900 });
+  loads.find((candidate) => candidate.index === blank.load).visibleMs = null;
+  assert.match(failures({ session1: { automatic: blank } }), new RegExp(`the visible frame in load row ${blank.load}`, "u"));
+  // A run fails on a start, the restart, the selection or a healthy Reload without its evidence.
+  const fail = (edit) => {
+    const run = completeRun("https");
+    edit(run);
+    return runFailures(run, loads).join("\n");
+  };
+  assert.match(fail((run) => { run.baseline.session1[1].reload.visibleMs = null; }), /https: healthy native Reload 2: no record of its visible frame/u);
+  assert.match(fail((run) => { run.session2.start.visibleMs = null; loads.find((candidate) => candidate.index === run.session2.start.load).visibleMs = null; }), /https: session 2's start: no record of its visible frame, the visible frame in load row/u);
+  assert.match(fail((run) => { run.session1.end.visibleMs = null; }), /https: session 1's restart at the end: no record of its visible frame/u);
+  assert.match(fail((run) => { delete run.session1.start; }), /https: session 1's start: no record of the document itself/u);
+  assert.match(fail((run) => { delete run.session1.end; }), /https: session 1's restart at the end: no record of the document itself/u);
+  assert.match(fail((run) => { run.selection = { dialog: null }; }), /https: the selection of the service: no record of the document itself/u);
+  // A selection recorded as at 040b83b, by its row alone, is checked against that row.
+  assert.deepEqual(fail((run) => { run.selection = { dialog: null, load: row({ domReadyMs: 1900, visibleMs: 2000 }) }; }), "");
+  assert.match(fail((run) => { run.selection = { dialog: null, load: row({ domReadyMs: 1900, visibleMs: null }) }; }), /https: the selection of the service: no record of the visible frame in load row/u);
+  assert.match(fail((run) => { loads = loads.filter((candidate) => candidate.index !== run.baseline.session1[0].reload.load); }), /https: healthy native Reload 1: no record of its load row \d+, which is not among the document loads/u);
+  const clean = completeRun("https");
+  assert.deepEqual(runFailures(clean, loads), [], "a complete run has nothing missing");
 });
 
-test("settling again: a saved run without landings, visible frames or load rows is blocked, and a landing elsewhere fails", () => {
-  // As runs saved before these were recorded: DOM times only, no landing, no visible frame.
-  const old = (index) => ({ ...healthy(index), session1: { ...healthy(index).session1, automatic: { outcome: "usable", afterWatchMs: 900 }, reload: { outcome: "usable", ms: 880 } } });
-  const saved = { part: "repeated-stalls", result: "passed", runs: [{ origin: "loopback", cycles: Array.from({ length: STALLS }, (_, index) => old(index + 1)), baseline: { session1: [{ reload: { outcome: "usable", ms: 850 } }] } }] };
-  const settled = assess({ parts: [structuredClone(saved)] }).parts[0];
-  assert.equal(settled.result, "blocked", "missing evidence is never settled as pending or passed");
-  assert.ok(settled.blocked.some((item) => item.key === "repeated-stalls-evidence" && /stall 1 automatic reload has no record of its landing before navigation, its visible frame, its load row$/u.test(item.message)));
-  assert.ok(settled.blocked.some((item) => /healthy native Reload 1 has no record/u.test(item.message)));
-  // Runs before the change timed the DOM check under other names; a record without any is missing it too.
-  saved.runs[0].cycles[0].session1.reload = { outcome: "usable" };
-  assert.ok(assess({ parts: [structuredClone(saved)] }).parts[0].blocked.some((item) => /stall 1 native Reload has no record of its landing before navigation, its DOM check time/u.test(item.message)));
-  // With complete records it settles on the reconnect judgment alone.
-  const complete = { part: "repeated-stalls", result: "passed", runs: [{ origin: "loopback", cycles: Array.from({ length: STALLS }, (_, index) => healthy(index + 1)), baseline: { session1: [{ reload: shownDocument({ ms: 850 }) }] } }] };
-  const fine = assess({ parts: [complete] }).parts[0];
-  assert.equal(fine.result, "pending-decision");
-  assert.deepEqual(fine.blocked, []);
+test("negative controls, settled again: a saved run without its evidence or with dangling rows is blocked, and a landing elsewhere fails", () => {
+  const settle = (edit) => {
+    const run = completeRun("loopback");
+    const results = { loads, parts: [{ part: "repeated-stalls", result: "passed", runs: [run] }] };
+    edit(results, run);
+    return assess(structuredClone(results)).parts[0];
+  };
+  const intact = settle(() => {});
+  assert.equal(intact.result, "pending-decision");
+  assert.deepEqual(intact.blocked, []);
+  assert.deepEqual(intact.pending.map((item) => item.key), ["watch-reconnect-reload"]);
+  // As runs saved before rows were recorded: DOM times only, no landing, no visible frame, no row.
+  const old = settle((results, run) => {
+    for (const cycle of run.cycles) {
+      cycle.session1.automatic = { outcome: "usable", afterWatchMs: 900 };
+      cycle.session1.reload = { outcome: "usable", ms: 880 };
+    }
+    run.baseline.session1 = [{ reload: { outcome: "usable", ms: 850 } }];
+    delete run.session1;
+    delete run.session2;
+    results.loads = [];
+  });
+  assert.equal(old.result, "blocked", "missing evidence is never settled as pending or passed");
+  assert.ok(old.blocked.some((item) => item.key === "repeated-stalls-evidence" && /loopback: stall 1 automatic reload has no record of its landing before navigation, its visible frame, its load row$/u.test(item.message)));
+  assert.ok(old.blocked.some((item) => /loopback: session 1's start has no record of the document itself/u.test(item.message)));
+  // The reviewer's controls: a row removed while its reference remains, a start without its times.
+  const removed = settle((results, run) => { results.loads = results.loads.filter((candidate) => candidate.index !== run.cycles[0].session1.automatic.load); });
+  assert.equal(removed.result, "blocked");
+  assert.ok(removed.blocked.some((item) => /stall 1 automatic reload has no record of its load row \d+, which is not among the document loads/u.test(item.message)));
+  const baseline = settle((results, run) => { results.loads = results.loads.filter((candidate) => candidate.index !== run.baseline.session1[0].reload.load); });
+  assert.ok(baseline.blocked.some((item) => /healthy native Reload 1 has no record of its load row/u.test(item.message)));
+  const start = settle((results, run) => { run.session2.start.visibleMs = null; results.loads.find((candidate) => candidate.index === run.session2.start.load).visibleMs = null; });
+  assert.equal(start.result, "blocked");
+  assert.ok(start.blocked.some((item) => /session 2's start has no record of its visible frame, the visible frame in load row/u.test(item.message)));
+  const restart = settle((results, run) => { results.loads.find((candidate) => candidate.index === run.session1.end.load).visibleMs = null; });
+  assert.ok(restart.blocked.some((item) => /session 1's restart at the end has no record of the visible frame in load row/u.test(item.message)));
+  const wrongRow = settle((results, run) => { run.cycles[2].session1.reload.load = run.cycles[3].session1.reload.load; });
+  assert.ok(wrongRow.blocked.some((item) => /stall 3 native Reload has no record of its own load row: row \d+ is another document's/u.test(item.message)));
   // A landing elsewhere is a violation however the part was saved.
-  complete.runs[0].cycles[4].session1.automatic.landing = { hash: "#/", expected: route, matches: false };
-  const wrong = assess({ parts: [complete] }).parts[0];
+  const wrong = settle((results, run) => { run.cycles[4].session1.automatic.landing = { hash: "#/", expected: route, matches: false }; });
   assert.equal(wrong.result, "failed");
   assert.ok(wrong.violations.some((item) => item.key === "repeated-stalls-landing" && /stall 5 automatic reload landed on "#\/"/u.test(item.message)));
 });
