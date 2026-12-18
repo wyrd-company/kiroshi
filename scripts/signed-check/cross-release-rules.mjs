@@ -271,6 +271,9 @@ export function crossReleaseFindings(results) {
   }
   const origin = staging?.origin ?? null;
   const fingerprint = staging?.fingerprint ?? null;
+  // What each transition is judged against. Without it nothing can be judged, so the parts block.
+  const unknown = [...ROLES.filter((role) => !version[role] || !listing[role]).map((role) => `the ${role} release's version and build listing`), ...(!origin || !fingerprint ? ["the staging service's origin and fingerprint"] : [])];
+  if (unknown.length) for (const name of [MISMATCH, PROMOTION, ROLLBACK]) if (named(name).length) findings[name].missing.push(`what its transitions are judged against: ${unknown.join(" and ")}`);
 
   // ---- The trial matrix, held to the prescribed list, not to the arrays the run saved ----
   const trialsOf = (name) => {
@@ -641,9 +644,9 @@ export function crossReleaseFindings(results) {
       }
     }
     // The case's own observations, once all of them are recorded.
-    if (!absent.length && !unseen.length) problems.push(...(transition.record === "choice" ? choiceProblems : transition.record === "restore" ? restoreProblems : handoverProblems)(transition, record));
+    if (!absent.length && !unseen.length && !unknown.length) problems.push(...(transition.record === "choice" ? choiceProblems : transition.record === "restore" ? restoreProblems : handoverProblems)(transition, record));
     if (problems.length) found.violations.push(`${transition.label}: ${problems.join("; ")}`);
-    else if (transition.handover && !absent.length && !unread.length && !unseen.length) found.settle.push({ label: transition.label, record, probe: transition.probe ? { probe: transition.probe.probe, interval: transition.probe.interval } : null });
+    else if (transition.handover && !absent.length && !unread.length && !unseen.length && !unknown.length) found.settle.push({ label: transition.label, record, probe: transition.probe ? { probe: transition.probe.probe, interval: transition.probe.interval } : null });
   }
 
   // ---- The start and end states ----
@@ -660,6 +663,7 @@ export function crossReleaseFindings(results) {
       for (const [key, want] of Object.entries(expected)) {
         const got = value[side]?.[key];
         const wanted = want === ORIGIN ? origin : want;
+        if (wanted === null && want === ORIGIN) continue;
         if (got === undefined) found.missing.push(`${state.label}: the ${side} Desktop's ${key}`);
         else if (got !== wanted) found.violations.push(`${state.label}: the ${side} Desktop's ${key} is ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`);
       }

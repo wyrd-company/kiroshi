@@ -558,7 +558,14 @@ test("missing proof blocks and a contradiction fails; a removed rollback part le
   }
   assert.equal(resultOf("missing-desktop-only")["cross-version-rollback"].result, "failed");
   assert.equal(resultOf("duplicate-setup-part").setup.result, "failed");
-  assert.equal(resultOf("missing-setup-part").setup.result, "blocked");
+  parts = resultOf("missing-setup-part");
+  assert.deepEqual(CROSS_PART_NAMES.map((name) => `${name} ${parts[name].result}`), CROSS_PART_NAMES.map((name) => `${name} blocked`), "without the staging service the choices cannot be judged: missing proof, not a contradiction");
+  assert.deepEqual(CROSS_PART_NAMES.flatMap((name) => parts[name].accepted), []);
+  assert.equal(parts.setup.result, "blocked");
+  const run = syntheticRun();
+  delete run.provenance.releases.candidate;
+  parts = Object.fromEntries(settle(run).parts.map((part) => [part.part, part]));
+  assert.deepEqual(["provenance", ...CROSS_PART_NAMES].map((name) => `${name} ${parts[name].result}`), ["provenance", ...CROSS_PART_NAMES].map((name) => `${name} blocked`), "without the candidate's release nothing it serves can be judged");
   assert.equal(resultOf("missing-provenance-part").provenance.result, "blocked");
   assert.equal(resultOf("wrong-kind-row")["cross-version-promotion"].result, "failed");
 });
