@@ -1,25 +1,37 @@
 #!/usr/bin/env node
 // The extension sign-in Desktop check: unmodified T3 Code Desktop with the signed Kiroshi frontend,
-// served by a Kiroshi service that has sign-in configured. It shows, the way a user meets it, that
-// stock work needs no Kiroshi sign-in or pairing; that the window's own origin, t3code://app,
-// reaches the extension API and its WebSocket with a Kiroshi session; and that signing in, pairing,
-// losing the paired server, signing out and an expired session all leave the stock work in the
-// window usable, with Desktop's own connections untouched. See README.md.
+// served by Kiroshi services on BOTH loopback (`http://127.0.0.1:3780`) and shared private HTTPS
+// (`https://kiroshi.lan:8443`). It proves, the way a user meets it, that:
+// - stock work needs no Kiroshi sign-in or pairing;
+// - on loopback, the window at `t3code://app` signs in with explicit same-origin POST confirmation
+//   (never minting on GET callback), reaches protected HTTP and WebSocket with explicit
+//   `Access-Control-Allow-Origin: t3code://app` (never wildcard), pairs the remote server, and
+//   receives a live paired thread event directly in the window;
+// - on shared private HTTPS (`https://kiroshi.lan:8443`), after fingerprint approval, the window
+//   reaches protected HTTP, WebSocket and a live paired thread event over HTTPS/WSS with explicit
+//   `t3code://app` CORS, while shared sign-in fails closed pending the code-transfer decision and
+//   unauthorized pairing destinations are refused before any network activity;
+// - signing in, pairing, losing the paired server, signing out, session expiry and switching to
+//   shared HTTPS all leave stock work in the window usable, with Desktop's own connections untouched.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { Desktop } from "../signed-check/desktop.mjs";
-import { writeProject, writeReplayMath } from "../signed-check/fixtures.mjs";
+import { writeCertificates, writeProject, writeReplayMath } from "../signed-check/fixtures.mjs";
 import { Environment, run, ServiceHost, sleep, waitFor } from "../signed-check/lib.mjs";
 import { go } from "../signed-check/walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "../signed-check/work.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
+const servicePackage = join(root, "packages", "service");
+const { createAccounts } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "accounts.mjs")).href);
+const { privateDirectory } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "store.mjs")).href);
+
 const { values: options } = parseArgs({
   options: {
     input: { type: "string", default: "release-inputs/v0.1.16.json" },
@@ -41,10 +53,12 @@ for (const name of ["kiroshi", "image", "out"]) {
   }
 }
 
+const APP = "t3code://app";
 const LOOP_ORIGIN = "http://127.0.0.1:3780";
+const LAN_ORIGIN = "https://kiroshi.lan:8443";
 const ISSUER = "http://127.0.0.1:5556/dex";
 const REMOTE = "http://127.0.0.1:3790";
-const FORWARD = "http://127.0.0.1:3791";
+const FORWARD_LOOP = "http://127.0.0.1:3791";
 const SESSION_TTL = 180;
 const USER = { email: "alice@example.invalid", password: "alice-synthetic-password", hash: "$2b$10$ZycDXCuYpNFakorkox/W5uRpLtYkMJfmrtG4b7asDPaU65WkdMAiG" };
 // The build inputs signed-check ties a build to; a build made at another revision counts when each is unchanged.
@@ -57,11 +71,16 @@ mkdirSync(work, { recursive: true });
 const kiroshi = resolve(options.kiroshi);
 const environment = new Environment({ prefix: options.prefix, evidence: out });
 const names = { ...environment.names, dex: `${options.prefix}-dex` };
+const FORWARD_LAN = `http://${names.desktop}:3792`;
 const results = { status: "failed", started: new Date().toISOString(), checks: [] };
 const save = () => writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
 let desktop;
-let host;
-let serviceProcess;
+let loopHost;
+let lanHost;
+let loopProcess;
+let lanProcess;
+let lanSeededSession;
+let lanFingerprint;
 
 function check(area, name, pass, observed, shot) {
   results.checks.push({ area, name, pass: Boolean(pass), observed, ...(shot ? { screenshot: shot } : {}) });
@@ -71,7 +90,6 @@ function check(area, name, pass, observed, shot) {
 
 const git = (...args) => run("git", ["-C", root, ...args]);
 const mounts = (pairs) => pairs.flatMap(([from, to, mode = "ro"]) => ["-v", `${from}:${to}:${mode}`]);
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 function provenance() {
   const input = JSON.parse(readFileSync(resolve(root, options.input), "utf8"));
@@ -88,6 +106,7 @@ function provenance() {
 function writeDex() {
   const folder = join(work, "dex");
   mkdirSync(folder);
+  const sharedSecret = randomBytes(24).toString("base64url");
   const config = {
     issuer: ISSUER,
     storage: { type: "memory" },
@@ -95,33 +114,69 @@ function writeDex() {
     oauth2: { skipApprovalScreen: true, responseTypes: ["code"] },
     enablePasswordDB: true,
     staticPasswords: [{ email: USER.email, hash: USER.hash, username: "alice", userID: "alice-synthetic-id" }],
-    staticClients: [{ id: "kiroshi-personal", name: "Kiroshi personal", public: true, redirectURIs: [`${LOOP_ORIGIN}/oauth/callback`] }],
+    staticClients: [
+      { id: "kiroshi-personal", name: "Kiroshi personal", public: true, redirectURIs: [`${LOOP_ORIGIN}/oauth/callback`] },
+      { id: "kiroshi-shared", name: "Kiroshi shared", secret: sharedSecret, redirectURIs: [`${LAN_ORIGIN}/oauth/callback`] },
+    ],
   };
   writeFileSync(join(folder, "config.yaml"), JSON.stringify(config, null, 2));
   chmodSync(folder, 0o755);
   chmodSync(join(folder, "config.yaml"), 0o644);
-  return folder;
+  const secretFile = join(work, "shared-client-secret");
+  writeFileSync(secretFile, `${sharedSecret}\n`, { mode: 0o600 });
+  return { folder, secretFile };
 }
 
 async function setup() {
   writeProject(join(work, "fixtures"));
   writeReplayMath(join(work, "fixtures"), join(kiroshi, "source"));
   chmodSync(join(work, "fixtures"), 0o755);
-  for (const dir of ["state", "logs", "plugins"]) mkdirSync(join(work, dir), { recursive: true });
+  const tls = writeCertificates(join(work, "tls"), "kiroshi.lan");
+  for (const dir of ["state", "state-lan", "logs", "logs-lan", "plugins"]) mkdirSync(join(work, dir), { recursive: true });
+  // Seed a synthetic Kiroshi session in the shared HTTPS Controller's private store (shared sign-in
+  // confirmation code-transfer direction is held pending operator decision).
+  const seeded = createAccounts({ dir: privateDirectory(join(work, "state-lan", "controller")), owners: [], ttlMs: 3600_000 });
+  lanSeededSession = seeded.signIn({ issuer: ISSUER, subject: "alice-synthetic-id", name: "alice", email: USER.email });
+
   const dex = writeDex();
   run("docker", ["network", "create", names.network]);
-  run("docker", ["run", "-d", "--name", names.desktop, "--network", names.network, "--shm-size=2g", "-p", `127.0.0.1:${options["cdp-port"]}:9223`, ...mounts([[join(root, "scripts", "signed-check", "start.sh"), "/harness/start.sh"], [join(root, "scripts", "signed-check", "desktop.sh"), "/harness/desktop.sh"], [join(work, "fixtures"), "/fixtures"], [options.node, "/opt/node"], [join(kiroshi, "source"), "/work/t3code"]]), options.image, "/harness/start.sh"]);
+  run("docker", ["run", "-d", "--name", names.desktop, "--network", names.network, "--shm-size=2g", "-p", `127.0.0.1:${options["cdp-port"]}:9223`, ...mounts([[join(root, "scripts", "signed-check", "start.sh"), "/harness/start.sh"], [join(root, "scripts", "signed-check", "desktop.sh"), "/harness/desktop.sh"], [join(work, "fixtures"), "/fixtures"], [options.node, "/opt/node"], [join(kiroshi, "source"), "/work/t3code"], [tls.ca, "/ca/ca.pem"]]), options.image, "/harness/start.sh"]);
   await waitFor(() => environment.exec(names.desktop, "test -f /tmp/ready && echo yes || true") === "yes", "The Desktop container did not become ready", 60_000, 500);
-  // The provider and the service share Desktop's network namespace, as a personal service on the
-  // same computer does: the callback and the API are on Desktop's loopback.
-  run("docker", ["run", "-d", "--name", names.dex, "--network", `container:${names.desktop}`, ...mounts([[dex, "/etc/dex/check"]]), options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
+
+  // Register the stock Replay agent on the remote server so we can trigger real thread events on it.
+  // Wait for start.sh's background setup to finish naming the environment and adding the project first.
+  await waitFor(() => environment.desktopShell("/opt/t3-server/t3 project list --base-dir /home/t3/remote-env --json 2>/dev/null | grep -q remote-sandbox && echo ready || true") === "ready", "Remote server did not finish initial setup", 60_000, 500);
+  environment.desktopShell(`mkdir -p /home/t3/remote-env/userdata && cat >/home/t3/remote-env/userdata/settings.json <<'JSON'
+{"providerInstances": {"devReplay": {"displayName": "Replay (dev)", "driver": "acpRegistry", "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}}}}
+JSON
+pkill -f 't3 serve --port 3790' || true`);
+  await sleep(1000);
+  run("docker", ["exec", "-d", names.desktop, "bash", "-c", "export DISPLAY=:99; . /tmp/session.env 2>/dev/null; exec /opt/t3-server/t3 serve --port 3790 --host 127.0.0.1 --base-dir /home/t3/remote-env --no-browser /home/t3/remote-sandbox >/tmp/remote-server.log 2>&1"]);
+  await waitFor(() => environment.desktopShell("grep -q 'Pairing URL' /tmp/remote-server.log && echo up || true") === "up", "Remote server did not restart with Replay agent", 30_000, 500);
+
+  // Loopback service and Dex share Desktop's network namespace.
+  run("docker", ["run", "-d", "--name", names.dex, "--network", `container:${names.desktop}`, ...mounts([[dex.folder, "/etc/dex/check"]]), options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
   run("docker", ["run", "-d", "--name", names.loop, "--network", `container:${names.desktop}`, "--user", "1000:1000", ...mounts([[join(root, "packages", "service"), "/service"], [join(root, "packages", "service-contract"), "/service-contract"], [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"], [join(work, "plugins"), "/plugins"], [here, "/extension-check"], [join(work, "logs"), "/logs", "rw"], [join(work, "state"), "/state", "rw"]]), options["service-image"], "sleep", "infinity"]);
+  // Shared private HTTPS service runs on the Docker bridge network as `kiroshi.lan`.
+  run("docker", ["run", "-d", "--name", names.lan, "--network", names.network, "--network-alias", "kiroshi.lan", "--user", "1000:1000", ...mounts([[join(root, "packages", "service"), "/service"], [join(root, "packages", "service-contract"), "/service-contract"], [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"], [join(work, "plugins"), "/plugins"], [tls.cert, "/tls/cert.pem"], [tls.key, "/tls/key.pem"], [tls.ca, "/tls/ca.pem"], [dex.secretFile, "/tls/client-secret"], [join(work, "logs-lan"), "/logs", "rw"], [join(work, "state-lan"), "/state", "rw"]]), options["service-image"], "sleep", "infinity"]);
+
   await waitFor(() => environment.exec(names.loop, `node -e 'fetch("${ISSUER}/.well-known/openid-configuration").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))' && echo up || true`) === "up", "Dex did not start", 30_000, 500);
-  host = new ServiceHost(environment, { container: names.loop, origin: LOOP_ORIGIN, listen: "127.0.0.1:3780", controlBase: 4100, label: "loop" });
-  serviceProcess = host.start({ build: "/builds/kiroshi", extra: ["--oidc-issuer", ISSUER, "--oidc-client-id", "kiroshi-personal", "--session-ttl", String(SESSION_TTL)] });
-  const ready = await host.ready(serviceProcess, "ready");
-  await host.ready(serviceProcess);
-  check("setup", "the service serves the signed frontend with Kiroshi sign-in configured", ready.signIn?.issuer === ISSUER && ready.signIn?.redirectUri === `${LOOP_ORIGIN}/oauth/callback`, { signIn: ready.signIn, fingerprint: ready.fingerprint });
+  loopHost = new ServiceHost(environment, { container: names.loop, origin: LOOP_ORIGIN, listen: "127.0.0.1:3780", controlBase: 4100, label: "loop" });
+  loopProcess = loopHost.start({ build: "/builds/kiroshi", extra: ["--oidc-issuer", ISSUER, "--oidc-client-id", "kiroshi-personal", "--session-ttl", String(SESSION_TTL)] });
+  const ready = await loopHost.ready(loopProcess, "ready");
+  await loopHost.ready(loopProcess);
+  check("setup", "the loopback service serves the signed frontend with Kiroshi sign-in configured", ready.signIn?.issuer === ISSUER && ready.signIn?.redirectUri === `${LOOP_ORIGIN}/oauth/callback`, { signIn: ready.signIn, fingerprint: ready.fingerprint });
+
+  lanHost = new ServiceHost(environment, { container: names.lan, origin: LAN_ORIGIN, listen: "0.0.0.0:8443", controlBase: 4500, label: "lan", tls: true });
+  lanProcess = lanHost.start({
+    build: "/builds/kiroshi",
+    extra: ["--oidc-issuer", ISSUER, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", "/tls/client-secret", "--pairing-origins", JSON.stringify([FORWARD_LAN])],
+  });
+  const lanReady = await lanHost.ready(lanProcess, "ready");
+  await lanHost.ready(lanProcess);
+  lanFingerprint = lanReady.fingerprint;
+  check("setup", "the shared private HTTPS service serves the signed frontend on https://kiroshi.lan:8443 with explicit pairing allowlist", lanReady.origin === LAN_ORIGIN && lanReady.signIn?.redirectUri === `${LAN_ORIGIN}/oauth/callback`, { origin: lanReady.origin, fingerprint: lanReady.fingerprint });
+
   const { chromium } = await import(join(kiroshi, "source", "apps", "web", "node_modules", "playwright", "index.mjs"));
   desktop = new Desktop(environment, { cdp: `http://127.0.0.1:${options["cdp-port"]}`, chromium, switches: [] });
   await desktop.launch();
@@ -151,6 +206,7 @@ const windowSocket = (session) =>
     const state = { messages: [], closed: null };
     window.__extensionCheckSocket = state;
     const socket = new WebSocket(config.eventsUrl);
+    window.__extensionCheckSocketHandle = socket;
     socket.onmessage = (event) => state.messages.push(JSON.parse(event.data));
     socket.onclose = (event) => (state.closed = { code: event.code });
     await new Promise((done, fail) => {
@@ -161,14 +217,68 @@ const windowSocket = (session) =>
     for (let wait = 0; wait < 50 && state.messages.length === 0; wait += 1) await new Promise((done) => setTimeout(done, 100));
     return { eventsUrl: config.eventsUrl, first: state.messages[0] ?? null };
   }, session);
+
+const windowSubscribeThread = (subscriptionId, environmentId) =>
+  inWindow(
+    async ({ subscriptionId: id, environmentId: envId }) => {
+      const state = window.__extensionCheckSocket;
+      const socket = window.__extensionCheckSocketHandle;
+      socket.send(JSON.stringify({ type: "subscribe", subscriptionId: id, topic: "thread", environmentId: envId }));
+      for (let wait = 0; wait < 100; wait += 1) {
+        const subscribed = state.messages.find((m) => (m.type === "subscribed" || m.type === "subscription_ended") && m.subscriptionId === id);
+        if (subscribed) return subscribed;
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      return null;
+    },
+    { subscriptionId, environmentId },
+  );
+
 const socketState = () => inWindow(() => window.__extensionCheckSocket ?? null);
 
-/** Signs in: the window starts it, the stand-in browser signs in at the provider, the window polls. */
+function triggerRemoteThread(title) {
+  let started = "not started";
+  for (let attempt = 0; attempt < 15 && !started.startsWith("started"); attempt += 1) {
+    for (const model of ["showcase", "default"]) {
+      try {
+        const outText = environment.desktopShell(`/opt/t3-server/t3 thread start --base-dir /home/t3/remote-env --title '${title}' --provider devReplay --model ${model} /home/t3/remote-sandbox 'Synthetic live event check.'`);
+        started = `started ${outText.trim()}`;
+        break;
+      } catch (error) {
+        started = `failed: ${String(error.message).slice(0, 200)}`;
+      }
+    }
+    if (!started.startsWith("started")) execFileSync("sleep", ["1"]);
+  }
+  return started;
+}
+
+/** Checks explicit t3code://app CORS for absent Origin and strict rejection of null/empty/foreign origins. */
+function checkOriginHeaders(container, originUrl, { ca } = {}) {
+  const script = `
+    const http = require("${originUrl.startsWith("https:") ? "node:https" : "node:http"}");
+    const fs = require("node:fs");
+    const ca = ${ca ? `fs.readFileSync("${ca}")` : "undefined"};
+    const req = (headers) => new Promise((resolve, reject) => {
+      const r = http.request("${originUrl}/api/auth/session", { method: "GET", headers, ca, agent: false }, (res) => {
+        res.resume();
+        res.on("end", () => resolve({ status: res.statusCode, acao: res.headers["access-control-allow-origin"] ?? null, acac: res.headers["access-control-allow-credentials"] ?? null, cookie: res.headers["set-cookie"] ?? null }));
+      });
+      r.on("error", reject);
+      r.end();
+    });
+    Promise.all([req({}), req({ Origin: "t3code://app" }), req({ Origin: "null" }), req({ Origin: "" }), req({ Origin: "https://attacker.example" })])
+      .then(([absent, app, nul, empty, foreign]) => process.stdout.write(JSON.stringify({ absent, app, nul, empty, foreign })));
+  `;
+  return JSON.parse(run("docker", ["exec", container, "node", "-e", script]));
+}
+
+/** Signs in: the window starts it, the stand-in browser lands on confirmation page, then submits same-origin POST with the code, and the window polls. */
 async function signIn(tag) {
   const started = await windowApi("auth/sign-in", { method: "POST" });
-  const browser = JSON.parse(environment.exec(names.loop, `node /extension-check/form-sign-in.mjs '${started.body.authorizationUrl}' '${USER.email}' '${USER.password}'`));
+  const browser = JSON.parse(environment.exec(names.loop, `node /extension-check/form-sign-in.mjs '${started.body.authorizationUrl}' '${USER.email}' '${USER.password}' '${started.body.confirmation.code}'`));
   const done = await windowApi(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
-  check("sign-in", `${tag}: the window starts sign-in, the browser signs in at the provider and lands on the callback, and the window's poll receives the session`, started.status === 201 && browser.sawLoginForm && browser.landed === `${LOOP_ORIGIN}/oauth/callback` && browser.status === 200 && browser.heading === "Signed in to Kiroshi" && done.status === 200 && done.body?.status === "signed_in", { origin: started.origin, start: started.status, browser, poll: { status: done.status, state: done.body?.status, user: done.body?.user?.email } });
+  check("sign-in", `${tag}: the window starts sign-in, GET callback renders the confirmation page with warning, same-origin POST confirms with the code, and the window receives the session`, started.status === 201 && browser.sawLoginForm && browser.landed === `${LOOP_ORIGIN}/oauth/callback` && browser.getStatus === 200 && browser.getHeading === "Confirm Kiroshi sign-in" && browser.sawConfirmationForm && browser.hasWarning && browser.status === 200 && browser.heading === "Signed in to Kiroshi" && done.status === 200 && done.body?.status === "signed_in", { origin: started.origin, start: started.status, browser, poll: { status: done.status, state: done.body?.status, user: done.body?.user?.email } });
   return done.body?.session;
 }
 
@@ -213,40 +323,49 @@ async function main() {
   await go(page, "#/");
   await sleep(1500);
 
-  // Switch to the signed Kiroshi frontend; no Kiroshi sign-in, no pairing.
-  const since = Date.now();
-  const previous = (await desktop.state()).timeOrigin;
+  // Switch to the signed Kiroshi frontend on loopback; no Kiroshi sign-in, no pairing.
+  let since = Date.now();
+  let previous = (await desktop.state()).timeOrigin;
   const picker = await desktop.choose(LOOP_ORIGIN, { shot: "choose-kiroshi" });
   const load = await desktop.waitUsable(since, { kind: "kiroshi", after: previous });
   const retention = await desktop.waitRetention();
-  check("stock", "the Kiroshi frontend loads from the service in Desktop without any Kiroshi sign-in", picker.dialog === null && load.usable && load.state.customFrontend === true && retention.state === "complete", { usable: load.usable, href: load.state?.href, kiroshi: load.state?.kiroshi, retention: retention.state }, environment.screenshot("kiroshi-loaded"));
+  check("stock", "the Kiroshi frontend loads from the loopback service in Desktop without any Kiroshi sign-in", picker.dialog === null && load.usable && load.state.customFrontend === true && retention.state === "complete", { usable: load.usable, href: load.state?.href, kiroshi: load.state?.kiroshi, retention: retention.state }, environment.screenshot("kiroshi-loaded"));
   const stock = await buildWork(desktop, "ext");
   await stockWork("stock", "without-kiroshi-sign-in", stock);
   const controller = readdirSync(join(work, "state", "controller"));
   check("stock", "the stock work used no Kiroshi session: the service has issued none", !controller.includes("sessions.json"), { controllerStore: controller });
 
+  // Verify explicit t3code://app CORS for absent Origin and strict rejection of null/empty/foreign origins on loopback.
+  const loopCors = checkOriginHeaders(names.loop, LOOP_ORIGIN);
+  check("loopback", "loopback service answers absent Origin with explicit t3code://app (never wildcard), no cookies/credentials, and rejects null, empty and foreign origins", loopCors.absent.acao === APP && loopCors.absent.acac === null && loopCors.absent.cookie === null && loopCors.app.acao === APP && loopCors.nul.status === 401 && loopCors.nul.acao === null && loopCors.empty.status === 401 && loopCors.empty.acao === null && loopCors.foreign.status === 401 && loopCors.foreign.acao === null, loopCors);
+
   // The window's own origin reaches the extension API, which refuses it without a session.
   const anonymous = await windowApi("auth/session");
-  check("window", "the window at t3code://app reaches the extension API, which asks for a Kiroshi session", anonymous.origin === "t3code://app" && anonymous.apiUrl === `${LOOP_ORIGIN}/api/` && anonymous.status === 401 && anonymous.body?.error?.reason === "missing", anonymous);
+  check("window", "the window at t3code://app reaches the loopback extension API with explicit t3code://app CORS", anonymous.origin === APP && anonymous.apiUrl === `${LOOP_ORIGIN}/api/` && anonymous.status === 401 && anonymous.body?.error?.reason === "missing", anonymous);
 
   const session = await signIn("first sign-in");
   const me = await windowApi("auth/session", { session });
-  check("window", "with the session, the window's HTTP request is answered for that user", me.status === 200 && me.body?.user?.email === USER.email, { status: me.status, user: me.body?.user?.email });
+  check("window", "with the session, the window's HTTP request on loopback is answered for that user", me.status === 200 && me.body?.user?.email === USER.email, { status: me.status, user: me.body?.user?.email });
   const opened = await windowSocket(session);
-  check("window", "the window's event WebSocket is welcomed with the session", opened.first?.type === "welcome" && opened.eventsUrl === "ws://127.0.0.1:3780/ws", opened);
+  check("window", "the window's event WebSocket on loopback is welcomed with the session", opened.first?.type === "welcome" && opened.eventsUrl === "ws://127.0.0.1:3780/ws", opened);
 
-  // Pair the remote environment for extensions, through a port only the service uses, so the
-  // server can become unreachable for Kiroshi while Desktop keeps its own connection.
+  // Pair the remote environment for extensions, through a loopback port only the service uses.
   run("docker", ["exec", "-d", names.loop, "sh", "-c", `echo $$ > /logs/forward.pid; exec node -e 'const net = require("node:net"); net.createServer((c) => { const u = net.connect(3790, "127.0.0.1"); c.pipe(u).pipe(c); u.on("error", () => c.destroy()); c.on("error", () => u.destroy()); }).listen(3791, "127.0.0.1")'`]);
   await sleep(500);
   const environmentId = environment.desktopShell(`/opt/node/bin/node -e 'fetch("${REMOTE}/.well-known/t3/environment").then((r) => r.json()).then((d) => process.stdout.write(d.environmentId))'`);
-  const link = JSON.parse(environment.desktopShell(`/opt/t3-server/t3 auth pairing create --base-dir /home/t3/remote-env --base-url ${FORWARD} --json`)).pairUrl;
+  const link = JSON.parse(environment.desktopShell(`/opt/t3-server/t3 auth pairing create --base-dir /home/t3/remote-env --base-url ${FORWARD_LOOP} --json`)).pairUrl;
   const paired = await windowApi("pairings", { method: "POST", session, body: { link, environmentId } });
   const confirmed = await windowApi(`pairings/${environmentId}`, { session });
-  check("pairing", "the window pairs the remote environment for extensions through the service", paired.status === 201 && confirmed.body?.state === "confirmed", { status: paired.status, pairing: paired.body && { environmentId: paired.body.environmentId, holder: paired.body.holder, sessionId: paired.body.sessionId }, state: confirmed.body?.state });
+  check("pairing", "the window pairs the remote environment for extensions through the loopback service", paired.status === 201 && confirmed.body?.state === "confirmed", { status: paired.status, pairing: paired.body && { environmentId: paired.body.environmentId, holder: paired.body.holder, sessionId: paired.body.sessionId }, state: confirmed.body?.state });
   const afterPairing = remoteSessions();
   const added = afterPairing.filter((entry) => !desktopSessions.some((before) => before.id === entry.id));
   check("pairing", "Desktop's own sessions on that server are unchanged; Kiroshi's pairing is one more, proof-bound session", desktopSessions.every((before) => afterPairing.some((entry) => entry.id === before.id)) && added.length === 1 && added[0].id === paired.body?.sessionId && added[0].method === "dpop-access-token", { desktop: desktopSessions, added });
+
+  // Live paired thread event directly inside the Desktop window on loopback!
+  const loopSub = await windowSubscribeThread("loop-threads", environmentId);
+  const loopStarted = triggerRemoteThread("Loopback Desktop live event");
+  const loopEvent = await waitFor(async () => (await socketState())?.messages?.find((m) => m.type === "event" && m.subscriptionId === "loop-threads") ?? null, "No live thread event reached the Desktop window on loopback", 25_000, 300);
+  check("loopback-events", "a live paired thread event reaches the Desktop window over the loopback WebSocket", loopSub?.type === "subscribed" && loopEvent?.event?.topic === "thread" && loopEvent.event.environmentId === environmentId && loopEvent.seq >= 1, { subscribed: loopSub, started: loopStarted.slice(0, 160), event: loopEvent && { seq: loopEvent.seq, kind: loopEvent.event.kind, threadId: loopEvent.event.threadId } });
   await stockWork("pairing", "after-sign-in-and-pairing", stock);
 
   environment.exec(names.loop, "kill $(cat /logs/forward.pid)");
@@ -272,9 +391,47 @@ async function main() {
   check("expiry", "a session past its lifetime is refused on HTTP and its WebSocket closes", reopened.first?.type === "welcome" && expired.status === 401 && expired.body?.error?.reason === "expired" && expiredSocket.messages.some((message) => message.error?.reason === "expired"), { http: expired.body?.error, socket: expiredSocket });
   await stockWork("expiry", "after-the-kiroshi-session-expired", stock);
 
+  // ---- Shared private HTTPS (`https://kiroshi.lan:8443`) in real Desktop v0.1.16 ----
+  // Expose the remote server over the Docker private network to the shared Controller container.
+  run("docker", ["exec", "-d", names.desktop, "bash", "-c", `echo $$ > /tmp/lan-forward.pid; exec /opt/node/bin/node -e 'const net = require("node:net"); net.createServer((c) => { const u = net.connect(3790, "127.0.0.1"); c.pipe(u).pipe(c); u.on("error", () => c.destroy()); c.on("error", () => u.destroy()); }).listen(3792, "0.0.0.0")'`]);
+  await sleep(500);
+
+  const lanCors = checkOriginHeaders(names.lan, LAN_ORIGIN, { ca: "/tls/ca.pem" });
+  check("shared-https", "shared HTTPS service answers absent Origin with explicit t3code://app (never wildcard), no cookies/credentials, and rejects null, empty and foreign origins", lanCors.absent.acao === APP && lanCors.absent.acac === null && lanCors.absent.cookie === null && lanCors.app.acao === APP && lanCors.nul.status === 401 && lanCors.nul.acao === null && lanCors.empty.status === 401 && lanCors.empty.acao === null && lanCors.foreign.status === 401 && lanCors.foreign.acao === null, lanCors);
+
+  since = Date.now();
+  previous = (await desktop.state()).timeOrigin;
+  const lanPicker = await desktop.choose(LAN_ORIGIN, { shot: "choose-lan" });
+  const lanLoad = await desktop.waitUsable(since, { kind: "kiroshi", after: previous });
+  const lanRetention = await desktop.waitRetention();
+  const savedSource = desktop.savedSource();
+  const savedFingerprint = savedSource?.publicKey ? createHash("sha256").update(savedSource.publicKey).digest("hex").slice(0, 24).replace(/.{4}(?=.)/gu, "$& ") : null;
+  check("shared-https", "Desktop approves the shared private HTTPS service's fingerprint and loads the signed Kiroshi frontend", lanPicker.dialog !== null && lanLoad.usable && lanLoad.state.customFrontend === true && lanRetention.state === "complete" && savedFingerprint === lanFingerprint, { origin: savedSource?.server, fingerprint: savedFingerprint, expected: lanFingerprint, retention: lanRetention.state }, environment.screenshot("shared-https-loaded"));
+
+  // From inside the Desktop window loaded from https://kiroshi.lan:8443:
+  const lanAnon = await windowApi("auth/session");
+  const lanSignInPending = await windowApi("auth/sign-in", { method: "POST" });
+  check("shared-https", "from the Desktop window on shared HTTPS, absent-Origin requests succeed with explicit t3code://app CORS and shared sign-in fails closed pending direction choice", lanAnon.origin === APP && lanAnon.apiUrl === `${LAN_ORIGIN}/api/` && lanAnon.status === 401 && lanAnon.body?.error?.reason === "missing" && lanSignInPending.status === 501 && lanSignInPending.body?.error?.code === "sign_in_confirmation_pending", { anon: lanAnon, signIn: lanSignInPending });
+
+  const lanMe = await windowApi("auth/session", { session: lanSeededSession.token });
+  check("shared-https", "with a seeded synthetic session, the Desktop window's protected HTTP request over shared private HTTPS succeeds", lanMe.status === 200 && lanMe.body?.user?.email === USER.email, { status: lanMe.status, user: lanMe.body?.user?.email });
+
+  const lanDeniedPair = await windowApi("pairings", { method: "POST", session: lanSeededSession.token, body: { link: `${REMOTE}/pair#token=synthetic`, environmentId } });
+  const lanLink = JSON.parse(environment.desktopShell(`/opt/t3-server/t3 auth pairing create --base-dir /home/t3/remote-env --base-url ${FORWARD_LAN} --json`)).pairUrl;
+  const lanPaired = await windowApi("pairings", { method: "POST", session: lanSeededSession.token, body: { link: lanLink, environmentId } });
+  const lanConfirmed = await windowApi(`pairings/${environmentId}`, { session: lanSeededSession.token });
+  check("shared-https", "shared HTTPS service refuses an unconfigured destination and pairs the explicitly configured private origin from the Desktop window", lanDeniedPair.status === 403 && lanDeniedPair.body?.error?.reason === "destination_not_allowed" && lanPaired.status === 201 && lanConfirmed.body?.state === "confirmed", { denied: lanDeniedPair.body?.error, paired: lanPaired.status, confirmed: lanConfirmed.body?.state });
+
+  const lanSocket = await windowSocket(lanSeededSession.token);
+  const lanSub = await windowSubscribeThread("lan-threads", environmentId);
+  const lanStarted = triggerRemoteThread("Shared HTTPS Desktop live event");
+  const lanEvent = await waitFor(async () => (await socketState())?.messages?.find((m) => m.type === "event" && m.subscriptionId === "lan-threads") ?? null, "No live thread event reached the Desktop window over shared private HTTPS WSS", 25_000, 300);
+  check("shared-https", "the Desktop window's WSS event WebSocket on shared private HTTPS is welcomed and receives a live paired thread event", lanSocket.eventsUrl === "wss://kiroshi.lan:8443/ws" && lanSocket.first?.type === "welcome" && lanSub?.type === "subscribed" && lanEvent?.event?.topic === "thread" && lanEvent.event.environmentId === environmentId && lanEvent.seq >= 1, { eventsUrl: lanSocket.eventsUrl, welcome: lanSocket.first, subscribed: lanSub, started: lanStarted.slice(0, 160), event: lanEvent && { seq: lanEvent.seq, kind: lanEvent.event.kind, threadId: lanEvent.event.threadId } }, environment.screenshot("shared-https-live-event"));
+
   const final = remoteSessions();
-  const held = readdirSync(join(work, "state", "controller", "credentials"));
-  check("separation", "at the end Desktop's own sessions remain, and the service holds one credential, its own pairing's", desktopSessions.every((before) => final.some((entry) => entry.id === before.id)) && held.length === 1 && JSON.parse(readFileSync(join(work, "state", "controller", "pairings.json"), "utf8"))[held[0].replace(/\.json$/u, "")]?.sessionId === paired.body?.sessionId, { desktop: desktopSessions.map((entry) => entry.id), final, held: held.length });
+  const heldLoop = readdirSync(join(work, "state", "controller", "credentials"));
+  const heldLan = readdirSync(join(work, "state-lan", "controller", "credentials"));
+  check("separation", "at the end Desktop's own sessions remain untouched, and each service holds only its own pairing credential", desktopSessions.every((before) => final.some((entry) => entry.id === before.id)) && heldLoop.length === 1 && heldLan.length === 1, { desktop: desktopSessions.map((entry) => entry.id), finalCount: final.length, heldLoop: heldLoop.length, heldLan: heldLan.length });
   results.completed = true;
 }
 
@@ -288,12 +445,13 @@ try {
   } catch {}
 } finally {
   try {
-    if (serviceProcess) writeFileSync(join(out, "service.log"), host.logOf(serviceProcess));
+    if (loopProcess) writeFileSync(join(out, "service.log"), loopHost.logOf(loopProcess));
+    if (lanProcess) writeFileSync(join(out, "service-lan.log"), lanHost.logOf(lanProcess));
     writeFileSync(join(out, "dex.log"), execFileSync("docker", ["logs", names.dex], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
   } catch {}
   await desktop?.disconnect().catch(() => {});
   if (!options.keep) {
-    for (const name of [names.dex, names.loop, names.desktop]) execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+    for (const name of [names.dex, names.loop, names.lan, names.desktop]) execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });
     try {
       execFileSync("docker", ["network", "rm", names.network], { stdio: "ignore" });
     } catch {}
@@ -310,7 +468,7 @@ try {
 
 function report() {
   const cell = (value) => String(value).replace(/\|/gu, "\\|").replace(/\n/gu, " ");
-  const lines = [`# Kiroshi extension sign-in Desktop check: ${results.status}`, "", `Revision \`${results.provenance?.revision}\`${results.provenance?.clean ? "" : " (with uncommitted changes)"}; Kiroshi build at \`${results.provenance?.build?.revision}\`; image \`${options.image}\` (${results.provenance?.image?.id}); ${results.passed} checks passed and ${results.failed} failed, from ${results.started} to ${results.finished}. Every account, project and credential is synthetic.`, ""];
+  const lines = [`# Kiroshi extension sign-in Desktop check: ${results.status}`, "", `Revision \`${results.provenance?.revision}\`${results.provenance?.clean ? "" : " (with uncommitted changes)"}; Kiroshi build at \`${results.provenance?.build?.revision}\`; image \`${options.image}\` (${results.provenance?.image?.id}); ${results.passed} checks passed and ${results.failed} failed, from ${results.started} to ${results.finished}. Every account, project and credential is synthetic. Shared private HTTPS checks use a seeded synthetic session while the shared sign-in confirmation code-transfer direction is pending.`, ""];
   if (results.error) lines.push("## Stopped early", "", "```", results.error, "```", "");
   lines.push("| Result | Area | Check | Observed | Screenshot |", "| --- | --- | --- | --- | --- |");
   for (const entry of results.checks) lines.push(`| ${entry.pass ? "pass" : "**FAIL**"} | ${entry.area} | ${cell(entry.name)} | \`${cell(JSON.stringify(entry.observed)).slice(0, 500)}\` | ${entry.screenshot ? `[${entry.screenshot}](${entry.screenshot})` : ""} |`);

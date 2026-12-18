@@ -25,6 +25,8 @@ const requireService = createRequire(join(servicePackage, "package.json"));
 const WebSocket = requireService("ws");
 // The stock client the service itself uses, from the service package's frozen install.
 const { T3Client } = await import(pathToFileURL(join(servicePackage, "node_modules", "@wyrd-company", "t3code-lib", "dist", "index.js")).href);
+const { createAccounts } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "accounts.mjs")).href);
+const { privateDirectory } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "store.mjs")).href);
 
 const { values: options } = parseArgs({
   options: {
@@ -133,7 +135,7 @@ function request(url, { method = "GET", headers = {}, body, ca, address } = {}) 
 
 // The Kiroshi API as the extension runtime calls it: from Desktop's app origin unless told otherwise.
 const api = (service) => (path, { method = "GET", session, body, origin = APP, headers = {} } = {}) =>
-  request(new URL(`/api/${path}`, service.origin), { method, body, ca: service.ca, address: service.address, headers: { ...(origin ? { Origin: origin } : {}), ...(session ? { Authorization: `Bearer ${session}` } : {}), ...headers } });
+  request(new URL(`/api/${path}`, service.origin), { method, body, ca: service.ca, address: service.address, headers: { ...(origin !== null && origin !== undefined ? { Origin: origin } : {}), ...(session ? { Authorization: `Bearer ${session}` } : {}), ...headers } });
 
 /** Opens the event WebSocket and returns its messages and a waiter. */
 function openEvents(service, { origin = APP } = {}) {
@@ -141,7 +143,7 @@ function openEvents(service, { origin = APP } = {}) {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const lookup = service.address ? (_host, opts, done) => (opts?.all ? done(null, [{ address: service.address, family: 4 }]) : done(null, service.address, 4)) : undefined;
   return new Promise((resolveSocket) => {
-    const socket = new WebSocket(url, { headers: origin ? { Origin: origin } : {}, ca: service.ca, lookup });
+    const socket = new WebSocket(url, { headers: origin !== null && origin !== undefined ? { Origin: origin } : {}, ca: service.ca, lookup });
     const messages = [];
     let closed = null;
     socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
@@ -295,8 +297,8 @@ function makeBuild() {
   return folder;
 }
 
-async function startKiroshi(name, { port, origin, listen, extra = [], ca, address }) {
-  const state = join(work, `${name}-state`);
+async function startKiroshi(name, { port, origin, listen, extra = [], ca, address, state: customState }) {
+  const state = customState ?? join(work, `${name}-state`);
   const process = start(`kiroshi-${name}`, "node", [join(servicePackage, "bin", "kiroshi-service.mjs"), "serve", "--state", state, "--build", join(work, "build"), "--origin", origin, "--listen", listen ?? `127.0.0.1:${port}`, "--oidc-issuer", issuer, ...extra]);
   await waitFor(`Kiroshi ${name}`, () => process.text().includes('"event":"activated"'), 30_000);
   return { name, origin, state, process, ca, address };
@@ -350,20 +352,29 @@ async function loginAtDex(user) {
   await page.evaluate(`(() => { document.querySelector('#login').value = ${JSON.stringify(user.email)}; document.querySelector('#password').value = ${JSON.stringify(user.password)}; document.querySelector('form').submit(); return true; })()`);
 }
 
-/** Signs in through the system browser the way the frontend would ask a user to. */
+/** Signs in through the system browser with explicit same-origin POST confirmation. */
 async function browserSignIn(service, user, shot) {
   const started = await api(service)("auth/sign-in", { method: "POST" });
   const authorization = new URL(started.body.authorizationUrl);
   await page.navigate(started.body.authorizationUrl);
   if (shot) await page.screenshot(join(out, "screenshots", `${shot}-provider-login.png`));
   await loginAtDex(user);
-  await page.waitFor("location.pathname === '/oauth/callback' && document.readyState === 'complete' && document.querySelector('h1')");
+  await page.waitFor("location.pathname === '/oauth/callback' && document.readyState === 'complete' && document.querySelector('form input[name=\"code\"]')");
   const callbackUrl = await page.url();
-  const heading = await page.evaluate("document.querySelector('h1').textContent");
-  const status = page.documents.findLast((document) => document.url === callbackUrl)?.status;
+  const getHeading = await page.evaluate("document.querySelector('h1')?.textContent");
+  const getBodyText = await page.evaluate("document.body.innerText");
+  const getStatus = page.documents.findLast((document) => document.url === callbackUrl)?.status;
+  if (shot) await page.screenshot(join(out, "screenshots", `${shot}-confirm.png`));
+  // Verify GET callback never mints or delivers a session before explicit POST confirmation.
+  const beforeConfirm = await api(service)(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
+  // Submit the confirmation code in the browser over same-origin POST.
+  await page.evaluate(`(() => { document.querySelector('#code').value = ${JSON.stringify(started.body.confirmation.code)}; document.querySelector('button[value="confirm"]').click(); return true; })()`);
+  await page.waitFor("location.pathname === '/oauth/callback' && document.readyState === 'complete' && !document.querySelector('form') && document.querySelector('h1')?.textContent === 'Signed in to Kiroshi'");
+  const heading = await page.evaluate("document.querySelector('h1')?.textContent");
+  const status = page.documents.findLast((document) => document.url.split('?')[0] === `${new URL(callbackUrl).origin}/oauth/callback`)?.status;
   if (shot) await page.screenshot(join(out, "screenshots", `${shot}-callback.png`));
   const done = await api(service)(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
-  return { started: started.body, authorization, callbackUrl, heading, status, done };
+  return { started: started.body, authorization, callbackUrl, getStatus, getHeading, getBodyText, beforeConfirm, heading, status, done };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -374,9 +385,10 @@ async function signInChecks(service, { area, callback, user = USERS.alice }) {
   check(area, "without a Kiroshi session the API answers unauthenticated (missing)", before.status === 401 && before.body?.error?.reason === "missing", before.body);
   const signed = await browserSignIn(service, user, area);
   const params = signed.authorization.searchParams;
-  check(area, "the authorization request uses PKCE S256, state and nonce and names this mode's callback", params.get("code_challenge_method") === "S256" && /^[\w-]{43}$/u.test(params.get("code_challenge") ?? "") && params.get("state") && params.get("nonce") && params.get("redirect_uri") === callback && !signed.authorization.href.includes(signed.started.secret), { redirect_uri: params.get("redirect_uri"), code_challenge_method: params.get("code_challenge_method"), scope: params.get("scope") });
-  check(area, "the provider returned the browser to the callback, which signed the user in", signed.status === 200 && signed.heading === "Signed in to Kiroshi" && signed.callbackUrl.startsWith(callback), { status: signed.status, heading: signed.heading, callback: signed.callbackUrl.split("?")[0] });
-  check(area, "the poll with the attempt's secret received the session", signed.done.status === 200 && signed.done.body.status === "signed_in" && signed.done.body.user.email === user.email && signed.done.body.user.issuer === issuer, { status: signed.done.status, user: signed.done.body?.user });
+  check(area, "the authorization request uses PKCE S256, state and nonce and names this mode's callback", params.get("code_challenge_method") === "S256" && /^[\w-]{43}$/u.test(params.get("code_challenge") ?? "") && params.get("state") && params.get("nonce") && params.get("redirect_uri") === callback && !signed.authorization.href.includes(signed.started.secret) && !signed.authorization.href.includes(signed.started.confirmation.code.replace("-", "")), { redirect_uri: params.get("redirect_uri"), code_challenge_method: params.get("code_challenge_method"), scope: params.get("scope") });
+  check(area, "GET callback shows the protected confirmation page (account, service, warning) without minting a session", signed.getStatus === 200 && signed.getHeading === "Confirm Kiroshi sign-in" && signed.getBodyText.includes(user.email) && signed.getBodyText.includes(service.origin) && /someone else sent you this link/iu.test(signed.getBodyText) && signed.beforeConfirm.status === 200 && signed.beforeConfirm.body?.status === "pending", { getStatus: signed.getStatus, getHeading: signed.getHeading, beforeConfirm: signed.beforeConfirm.body });
+  check(area, "explicit same-origin POST confirmation completes the sign-in in the browser", signed.status === 200 && signed.heading === "Signed in to Kiroshi" && signed.callbackUrl.startsWith(callback), { status: signed.status, heading: signed.heading, callback: signed.callbackUrl.split("?")[0] });
+  check(area, "the poll with the attempt's secret received the session after POST confirmation", signed.done.status === 200 && signed.done.body.status === "signed_in" && signed.done.body.user.email === user.email && signed.done.body.user.issuer === issuer, { status: signed.done.status, user: signed.done.body?.user });
   const again = await api(service)(`auth/sign-in/${signed.started.attemptId}`, { method: "POST", body: { secret: signed.started.secret } });
   check(area, "the completion secret works once", again.status === 404 && again.body.error.code === "unknown_sign_in", { status: again.status, error: again.body?.error });
   await page.navigate(signed.callbackUrl);
@@ -387,16 +399,20 @@ async function signInChecks(service, { area, callback, user = USERS.alice }) {
 
   const session = signed.done.body.session;
   const fromApp = await api(service)("auth/session", { session });
-  check(area, "the session is accepted on HTTP from Desktop's app origin, with CORS for it", fromApp.status === 200 && fromApp.headers["access-control-allow-origin"] === APP && fromApp.body.user.userId === signed.done.body.user.userId, { status: fromApp.status, cors: fromApp.headers["access-control-allow-origin"] });
-  const foreign = await api(service)("auth/session", { session, origin: FOREIGN });
-  check(area, "the same session from another page origin is refused", foreign.status === 401 && foreign.body.error.reason === "origin" && !foreign.headers["access-control-allow-origin"], { status: foreign.status, error: foreign.body?.error });
+  const absentOrigin = await api(service)("auth/session", { session, origin: null });
+  check(area, "the session is accepted on HTTP from t3code://app and absent Origin, both answered with explicit t3code://app CORS (never wildcard) and no cookies", fromApp.status === 200 && fromApp.headers["access-control-allow-origin"] === APP && absentOrigin.status === 200 && absentOrigin.headers["access-control-allow-origin"] === APP && !absentOrigin.headers["access-control-allow-credentials"] && !absentOrigin.headers["set-cookie"] && fromApp.body.user.userId === signed.done.body.user.userId, { fromApp: fromApp.headers["access-control-allow-origin"], absentOrigin: absentOrigin.headers["access-control-allow-origin"] });
+  const badOrigins = [];
+  for (const bad of [FOREIGN, "null", ""]) {
+    const httpBad = await api(service)("auth/session", { session, origin: bad });
+    const wsBad = await openEvents(service, { origin: bad });
+    badOrigins.push({ origin: bad, http: httpBad.status, reason: httpBad.body?.error?.reason, cors: httpBad.headers["access-control-allow-origin"] ?? null, ws: wsBad.refused });
+  }
+  check(area, "foreign, null and empty origins are refused on HTTP and before the WebSocket upgrade", badOrigins.every((entry) => entry.http === 401 && entry.reason === "origin" && entry.cors === null && entry.ws === 403), badOrigins);
   const events = await openEvents(service);
   events.send({ type: "hello", apiVersion: "1.0", session });
   const welcome = await events.next((message) => message.type === "welcome");
   check(area, "the event WebSocket welcomes the session", welcome?.apiVersion === "1.0", welcome);
   events.socket?.close();
-  const refused = await openEvents(service, { origin: FOREIGN });
-  check(area, "the event WebSocket refuses another page origin before upgrading", refused.refused === 403, refused);
   return { session, user: signed.done.body.user };
 }
 
@@ -453,6 +469,10 @@ async function pairingChecks(loopback, serverA, serverB, stock, alice, bob, spen
   const asAlice = (path, opts = {}) => api(loopback)(path, { session: alice.session, ...opts });
   const asBob = (path, opts = {}) => api(loopback)(path, { session: bob.session, ...opts });
   const V1 = { "Kiroshi-Api-Version": "1.0" };
+
+  const selfDenied = await asAlice("pairings", { method: "POST", body: { link: `${loopback.origin}/pair#token=synthetic`, environmentId: A } });
+  const unconfiguredDenied = await asAlice("pairings", { method: "POST", body: { link: "http://10.0.0.11:3773/pair#token=synthetic", environmentId: A } });
+  check(area, "personal loopback Controller refuses pairing with self or an unconfigured private origin before any network call", selfDenied.status === 403 && selfDenied.body?.error?.reason === "destination_self" && unconfiguredDenied.status === 403 && unconfiguredDenied.body?.error?.reason === "destination_not_allowed", { self: selfDenied.body?.error, unconfigured: unconfiguredDenied.body?.error });
 
   const linkB = pairingLink(serverB);
   const sessionsOnB = stockSessions(serverB).length;
@@ -633,9 +653,32 @@ async function main() {
   check("forwarded", "the container's service listened on its own interface and completed the sign-in it received through the forwarded port", forwardedLogs.includes('"host":"0.0.0.0","port":3780') && forwardedLogs.includes('"event":"sign-in-completed"'), { listening: /"event":"listening"[^\n]*/u.exec(forwardedLogs)?.[0] });
 
   const shared = await startKiroshi("shared", { port: ports.shared, origin: `https://kiroshi.lan:${ports.shared}`, extra: ["--tls-cert", tls.cert, "--tls-key", tls.key, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", dex.secretFile], ca: tls.ca, address: "127.0.0.1" });
-  await signInChecks(shared, { area: "shared", callback: `https://kiroshi.lan:${ports.shared}/oauth/callback` });
+  const sharedStart = await api(shared)("auth/sign-in", { method: "POST" });
+  const sharedGetCb = await request(`${shared.origin}/oauth/callback?code=x&state=y`, { ca: shared.ca, address: shared.address });
+  check("shared", "shared Controller fails closed on sign-in initiation and GET callback pending code-transfer direction decision", sharedStart.status === 501 && sharedStart.body?.error?.code === "sign_in_confirmation_pending" && sharedGetCb.status === 501, { start: sharedStart.body?.error, callbackStatus: sharedGetCb.status });
   const plain = await request(`http://127.0.0.1:${ports.shared}/api/auth/session`, {}).catch((error) => ({ error: error.code ?? error.message }));
   check("shared", "the shared service answers only over HTTPS", plain.error !== undefined || plain.status >= 400, plain);
+
+  // Seed a synthetic Kiroshi session directly in the shared Controller's private store (held pending
+  // shared sign-in confirmation direction) to verify shared HTTPS CORS, origin checks, WS and fail-closed pairing policy.
+  await stopChild(shared.process);
+  const seededAccounts = createAccounts({ dir: privateDirectory(join(shared.state, "controller")), owners: [], ttlMs: 3600_000 });
+  const seeded = seededAccounts.signIn({ issuer, subject: "alice-synthetic-id", name: "alice", email: USERS.alice.email });
+  const sharedRestarted = await startKiroshi("shared-seeded", { port: ports.shared, origin: `https://kiroshi.lan:${ports.shared}`, extra: ["--tls-cert", tls.cert, "--tls-key", tls.key, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", dex.secretFile], ca: tls.ca, address: "127.0.0.1", state: shared.state });
+  const sharedAbsent = await api(sharedRestarted)("auth/session", { session: seeded.token, origin: null });
+  const sharedBad = [];
+  for (const bad of [FOREIGN, "null", ""]) {
+    const h = await api(sharedRestarted)("auth/session", { session: seeded.token, origin: bad });
+    const w = await openEvents(sharedRestarted, { origin: bad });
+    sharedBad.push({ origin: bad, http: h.status, ws: w.refused });
+  }
+  const sharedWs = await openEvents(sharedRestarted);
+  sharedWs.send({ type: "hello", apiVersion: "1.0", session: seeded.token });
+  const sharedWelcome = await sharedWs.next((message) => message.type === "welcome");
+  sharedWs.socket?.close();
+  const sharedDefaultPair = await api(sharedRestarted)("pairings", { method: "POST", session: seeded.token, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
+  check("shared", "shared HTTPS service answers absent Origin with explicit t3code://app, rejects null/empty/foreign origins, welcomes WSS and fails closed on pairing destinations by default (seeded synthetic session)", sharedAbsent.status === 200 && sharedAbsent.headers["access-control-allow-origin"] === APP && !sharedAbsent.headers["access-control-allow-credentials"] && sharedBad.every((e) => e.http === 401 && e.ws === 403) && sharedWelcome?.apiVersion === "1.0" && sharedDefaultPair.status === 403 && sharedDefaultPair.body?.error?.reason === "destination_not_allowed", { cors: sharedAbsent.headers["access-control-allow-origin"], bad: sharedBad, welcome: sharedWelcome, defaultPair: sharedDefaultPair.body?.error });
+  await stopChild(sharedRestarted.process);
 
   await pkceControls(loopback);
 

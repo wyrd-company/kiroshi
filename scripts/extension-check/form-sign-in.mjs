@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Plays the system browser inside the Desktop check's network namespace: follows the provider's
-// redirects with a cookie jar, submits its login form and stops at the page it lands on, which is
-// the Kiroshi service's callback. The live check signs in with a real browser; this stand-in lets
-// the Desktop check reach the provider and the callback where Desktop runs.
+// redirects with a cookie jar, submits its login form, lands on the Kiroshi confirmation page, and
+// when given the confirmation code from the initiating client, submits the same-origin POST form.
+// The live check signs in with real Chrome; this stand-in lets the Desktop check reach the provider
+// and the callback inside Desktop's network namespace.
 //
-//   node form-sign-in.mjs <authorization URL> <email> <password>
-const [authorizationUrl, login, password] = process.argv.slice(2);
+//   node form-sign-in.mjs <authorization URL> <email> <password> [confirmationCode]
+const [authorizationUrl, login, password, confirmationCode] = process.argv.slice(2);
 const jar = new Map();
 
 async function go(start, init = {}) {
@@ -32,4 +33,31 @@ const form = await go(authorizationUrl);
 const action = /<form[^>]*action="([^"]*)"/u.exec(form.text)?.[1]?.replaceAll("&amp;", "&") || form.url;
 const landed = await go(new URL(action, form.url).href, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ login, password }).toString() });
 const where = new URL(landed.url);
-process.stdout.write(`${JSON.stringify({ landed: `${where.origin}${where.pathname}`, status: landed.status, heading: /<h1>([^<]*)<\/h1>/u.exec(landed.text)?.[1] ?? null, sawLoginForm: /name="password"/u.test(form.text) })}\n`);
+const token = /name="token" value="([^"]+)"/u.exec(landed.text)?.[1] ?? null;
+const result = {
+  landed: `${where.origin}${where.pathname}`,
+  getStatus: landed.status,
+  getHeading: /<h1>([^<]*)<\/h1>/u.exec(landed.text)?.[1] ?? null,
+  sawLoginForm: /name="password"/u.test(form.text),
+  sawConfirmationForm: Boolean(token && /name="code"/u.test(landed.text)),
+  hasWarning: /someone else sent you this link/iu.test(landed.text),
+};
+
+if (confirmationCode && token) {
+  const confirmed = await go(`${where.origin}${where.pathname}`, {
+    method: "POST",
+    headers: {
+      Origin: where.origin,
+      "Sec-Fetch-Site": "same-origin",
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ token, code: confirmationCode, action: "confirm" }).toString(),
+  });
+  result.status = confirmed.status;
+  result.heading = /<h1>([^<]*)<\/h1>/u.exec(confirmed.text)?.[1] ?? null;
+} else {
+  result.status = landed.status;
+  result.heading = result.getHeading;
+}
+
+process.stdout.write(`${JSON.stringify(result)}\n`);
