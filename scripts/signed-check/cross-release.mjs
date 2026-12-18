@@ -411,14 +411,14 @@ async function completeWelcome(side) {
  * shows and trusts it. Records where the window lands, the saved key and, with `work`, that the
  * route, draft, turn, approval and terminal command continued.
  */
-async function chooseService(entry, side, work, trigger, sequence, { others = {}, step } = {}) {
+async function chooseService(entry, side, work, trigger, sequence, { others = {}, documentStep } = {}) {
   const { desktop } = side;
   const servedVersion = release[activeRole].version;
   const kind = servedVersion === side.version ? "kiroshi" : "mismatch";
   const before = await desktop.state();
   const since = Date.now();
   const picker = await desktop.choose(ORIGIN, { shot: shotName(side.side, `${entry.part}-choose`) });
-  const landing = await land(entry, side, kind, since, before.timeOrigin, trigger, step);
+  const landing = await land(entry, side, kind, since, before.timeOrigin, trigger, documentStep);
   const saved = desktop.savedSource();
   const fingerprint = saved?.publicKey ? fingerprintOf(createHash, saved.publicKey) : null;
   const serviceFingerprint = service.events(serviceProcess).find((event) => event.event === "ready").fingerprint;
@@ -457,14 +457,14 @@ async function chooseService(entry, side, work, trigger, sequence, { others = {}
 }
 
 /** The user presses the mismatch page's Restore Bundled Frontend. */
-async function restoreFromMismatch(entry, side, work, trigger, sequence, { expected, step }) {
+async function restoreFromMismatch(entry, side, work, trigger, sequence, { expected, documentStep }) {
   const { desktop } = side;
   const before = await desktop.state();
   const page = await mismatchFacts(desktop);
   const since = Date.now();
   side.restoredAtMs = since;
   await desktop.page.getByRole("button", { name: "Restore Bundled Frontend" }).click();
-  const landing = await land(entry, side, "bundled", since, before.timeOrigin, trigger, step);
+  const landing = await land(entry, side, "bundled", since, before.timeOrigin, trigger, documentStep);
   const saved = desktop.savedSource()?.server ?? null;
   const state = await desktop.state();
   const workCheck = work ? await checkWork(desktop, work, { navigate: true }) : null;
@@ -710,8 +710,8 @@ async function main() {
     const work = await buildWork(side.desktop, "mismatch");
     entry.work = work;
     step(entry, entry.sequence, "newer", `start: the bundled frontend with no saved source, holding a pending approval, a running turn, an unsent draft and a terminal command on ${work.route}; the service serves the ${activeRole} build (${release[activeRole].version})`);
-    entry.selection = await chooseService(entry, side, work, "first selection of a service serving another release", entry.sequence, { others: { older: 0 }, step: "selection" });
-    entry.restore = await restoreFromMismatch(entry, side, work, "restore from the mismatch page", entry.sequence, { expected: { older: 0, newer: 0 }, step: "restore" });
+    entry.selection = await chooseService(entry, side, work, "first selection of a service serving another release", entry.sequence, { others: { older: 0 }, documentStep: "selection" });
+    entry.restore = await restoreFromMismatch(entry, side, work, "restore from the mismatch page", entry.sequence, { expected: { older: 0, newer: 0 }, documentStep: "restore" });
     // The end: no saved source and no watcher. A restart of the service under the same key reaches
     // no Desktop, as neither follows it.
     entry.handover = await crossHandover(entry, { label: "restart to show no Desktop follows the service", replacement: {}, watching: [], idle: [{ side: "newer", work }, { side: "older" }], sequence: entry.sequence });
@@ -739,7 +739,7 @@ async function main() {
       if ((await sideState(newerSide)).frontend !== "bundled" || newerSide.desktop.savedSource() !== null) throw new Error(`Trial ${trial.label}: the newer Desktop is not on its bundled frontend with no saved source`);
       const olderState = await sideState(older);
       if (olderState.frontend !== "kiroshi" || olderState.build !== "known-good" || olderState.saved !== ORIGIN) {
-        trial.olderSelection = await chooseService(entry, older, null, "first selection of the service serving the known-good build", trial.sequence, { others: { newer: 0 }, step: "first selection" });
+        trial.olderSelection = await chooseService(entry, older, null, "first selection of the service serving the known-good build", trial.sequence, { others: { newer: 0 }, documentStep: "first selection" });
         entry.selections.push(trial.olderSelection);
       }
       await older.desktop.waitRetention();
@@ -749,9 +749,9 @@ async function main() {
       trial.start = { older: await sideState(older), newer: await sideState(newerSide), served: activeRole };
       step(entry, trial.sequence, "start", `the service serves the known-good build; the older Desktop runs it (${trial.start.older.frontend}, saved ${trial.start.older.saved}), the newer Desktop its bundled frontend (saved ${trial.start.newer.saved}); each holds its own pending approval, running turn, unsent draft and terminal command`);
       trial.promotion = await crossHandover(entry, { label: "promotion", replacement: { build: BUILD_PATHS.candidate }, watching: [{ side: "older", work: olderWork }], idle: [{ side: "newer", work: newerWork }], probe, interval, sequence: trial.sequence, steps: { older: `${key}: promotion`, probe: `${key}: reload probe` } });
-      if (!variant) trial.olderRestore = await restoreFromMismatch(entry, older, olderWork, "the older Desktop's user restores the bundled frontend", trial.sequence, { expected: { older: 0, newer: 0 }, step: `${key}: older restores` });
+      if (!variant) trial.olderRestore = await restoreFromMismatch(entry, older, olderWork, "the older Desktop's user restores the bundled frontend", trial.sequence, { expected: { older: 0, newer: 0 }, documentStep: `${key}: older restores` });
       // In the variant the older Desktop still watches from its mismatch page.
-      trial.newerReturn = await chooseService(entry, newerSide, newerWork, "the newer Desktop's user chooses the service again", trial.sequence, { others: { older: variant ? 1 : 0 }, step: `${key}: newer chooses` });
+      trial.newerReturn = await chooseService(entry, newerSide, newerWork, "the newer Desktop's user chooses the service again", trial.sequence, { others: { older: variant ? 1 : 0 }, documentStep: `${key}: newer chooses` });
       trial.endState = { older: await sideState(older), newer: await sideState(newerSide) };
       const olderEnd = variant ? trial.endState.older.frontend === "mismatch page" && trial.endState.older.saved === ORIGIN : trial.endState.older.frontend === "bundled" && trial.endState.older.saved === null;
       check(entry, olderEnd && trial.endState.newer.frontend === "kiroshi" && trial.endState.newer.build === "candidate" && trial.endState.newer.saved === ORIGIN, `Promotion ${trial.label}: the end state is ${JSON.stringify(trial.endState)}`);
@@ -759,8 +759,8 @@ async function main() {
       // The cross-version rollback from that end. In the variant the older Desktop still watches
       // from its mismatch page and starts the known-good build by itself.
       trial.rollback = await crossHandover(entry, { label: "rollback", replacement: { rollback: true }, watching: variant ? [{ side: "newer", work: newerWork }, { side: "older", work: olderWork }] : [{ side: "newer", work: newerWork }], idle: variant ? [] : [{ side: "older", work: olderWork }], sequence: trial.sequence, steps: { newer: `${key}: rollback`, older: `${key}: rollback` } });
-      trial.newerRestore = await restoreFromMismatch(entry, newerSide, newerWork, "the newer Desktop's user restores the bundled frontend", trial.sequence, { expected: { older: variant ? 1 : 0, newer: 0 }, step: `${key}: newer restores` });
-      if (!variant) trial.olderReturn = await chooseService(entry, older, olderWork, "the older Desktop's user chooses the service again", trial.sequence, { others: { newer: 0 }, step: `${key}: older chooses` });
+      trial.newerRestore = await restoreFromMismatch(entry, newerSide, newerWork, "the newer Desktop's user restores the bundled frontend", trial.sequence, { expected: { older: variant ? 1 : 0, newer: 0 }, documentStep: `${key}: newer restores` });
+      if (!variant) trial.olderReturn = await chooseService(entry, older, olderWork, "the older Desktop's user chooses the service again", trial.sequence, { others: { newer: 0 }, documentStep: `${key}: older chooses` });
       trial.rollbackEndState = { older: await sideState(older), newer: await sideState(newerSide) };
       check(entry, trial.rollbackEndState.newer.frontend === "bundled" && trial.rollbackEndState.newer.saved === null && trial.rollbackEndState.older.frontend === "kiroshi" && trial.rollbackEndState.older.build === "known-good" && trial.rollbackEndState.older.saved === ORIGIN, `Rollback after ${trial.label}: the end state is ${JSON.stringify(trial.rollbackEndState)}`);
       step(entry, trial.sequence, "end", `rollback after ${trial.label}: the newer Desktop on ${trial.rollbackEndState.newer.frontend} (saved ${trial.rollbackEndState.newer.saved}), the older Desktop on the ${trial.rollbackEndState.older.build} build (saved ${trial.rollbackEndState.older.saved})`);
