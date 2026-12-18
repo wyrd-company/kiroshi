@@ -847,6 +847,15 @@ const RULES = [
   ["another trial's work in a choice", (run) => (trialOf(run, "cross-version-promotion", "navigate-2").newerReturn.workRoute = "/#/project/newer-navigate-1"), "cross-version-promotion", /navigate-2: the newer Desktop chooses the service: newer: it checked the work at/u],
   ["other work in a restore", (run) => (partOf(run, "version-mismatch").restore.workRoute = "/#/project/another"), "version-mismatch", /Restore Bundled Frontend: newer: it checked the work at \/#\/project\/another/u],
   ["a part without the work it built", (run) => delete partOf(run, "version-mismatch").work, "version-mismatch", /the route of the newer Desktop's work its trial or part built/u],
+  ["lost work beside missing proof at the final restart", (run) => {
+    const desk = partOf(run, "cross-version-rollback").handover.desktops.newer;
+    delete desk.routeBefore;
+    desk.work.draft = "fail: composer was empty";
+  }, "cross-version-rollback", /the end-state restart: newer: work observed lost: draft "fail: composer was empty"/u],
+  ["lost work beside missing proof at a Restore", (run) => bothCopies(run, "variant", "newerRestore").forEach((record) => {
+    delete record.workRoute;
+    record.work.approval = "fail: approval was lost";
+  }), "cross-version-rollback", /variant: the newer Desktop's Restore Bundled Frontend: newer: work observed lost: approval/u],
   // The boundaries of each interval, exactly.
   ["a first-interval probe before the old process ended", (run) => (promotionOf(run, "navigate-1").probe.startedMs = promotionOf(run, "navigate-1").timelineMs.ended - 1), "cross-version-promotion", /navigate-1: .*outside interval 1/u],
   ["a first-interval probe after the replacement listened", (run) => (promotionOf(run, "reload-1").probe.endedMs = promotionOf(run, "reload-1").timelineMs.listening + 1), "cross-version-promotion", /reload-1: .*outside interval 1/u],
@@ -861,6 +870,7 @@ test("each rule finds the alteration aimed at it, in both modes, and the part ta
       alter(run);
       const part = partOf(settle(run, finalAcceptance), partName);
       assert.ok(["failed", "blocked"].includes(part.result), `${name}: ${part.result}`);
+      if (/^lost work/u.test(name)) assert.equal(part.result, "failed", `${name}: lost work fails even beside missing proof`);
       assert.match([...part.violations, ...part.blocked].map((item) => item.message).join("\n"), message, `${name}: ${JSON.stringify([...part.violations, ...part.blocked].map((item) => item.message))}`);
       assert.deepEqual(part.accepted, [], `${name}: a decision applied`);
     }

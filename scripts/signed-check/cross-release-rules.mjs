@@ -419,6 +419,14 @@ export function crossReleaseFindings(results) {
     const work = named(transition.part)[0]?.work;
     return (transition.part === MISMATCH ? work?.route : work?.[side]) ?? null;
   };
+  // The work items a record observed as anything but a pass, among those the case checks there.
+  const lostWork = (transition, record) => workSides(transition).flatMap((side) => {
+    const step = transition.record === "restore" ? transition.document : transition.documents[side];
+    const keys = documentKind(side, step) === "mismatch" ? MISMATCH_WORK : WORK;
+    const items = transition.record === "handover" ? record.desktops?.[side]?.work : record.work;
+    const lost = keys.filter((key) => typeof items?.[key] === "string" && items[key] !== "pass").map((key) => `${key} ${JSON.stringify(items[key])}`);
+    return lost.length ? [`${side}: work observed lost: ${lost.join(", ")}`] : [];
+  });
   const sameWork = (problems, who, checked, transition, side) => {
     const route = workRouteOf(transition, side);
     if (checked !== route) problems.push(`${who}: it checked the work at ${checked}, not the ${transition.carried?.[side] ? `${transition.carried[side]} trial's work it carries` : "work its trial or part built"}, at ${route}`);
@@ -669,8 +677,10 @@ export function crossReleaseFindings(results) {
         }
       }
     }
-    // The case's own observations, once all of them are recorded.
+    // The case's own observations, once all of them are recorded. Work observed as lost fails even
+    // when other proof is missing.
     if (!absent.length && !unseen.length && !unknown.length) problems.push(...(transition.record === "choice" ? choiceProblems : transition.record === "restore" ? restoreProblems : handoverProblems)(transition, record));
+    else problems.push(...lostWork(transition, record));
     if (problems.length) found.violations.push(`${transition.label}: ${problems.join("; ")}`);
     else if (transition.handover && !absent.length && !unread.length && !unseen.length && !unknown.length) found.settle.push({ label: transition.label, record, probe: transition.probe ? { probe: transition.probe.probe, interval: transition.probe.interval } : null });
   }
