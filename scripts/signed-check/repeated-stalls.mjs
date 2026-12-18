@@ -10,7 +10,7 @@
 // https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/app/DesktopCustomFrontend.ts#L118-L138
 // Session 1 runs with Chromium's network log, which shows which of Desktop's requests to the
 // service stay open and how long the others took.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -269,6 +269,129 @@ cat >${home}/.t3/userdata/settings.json <<'JSON'
 JSON
 ${saveSourceScript(home, saved)}`;
 
+// A diagnostic sampler run while a run lasts: every 200 ms, the host's CPU use and CPU pressure,
+// which /proc shows for the whole host, and the CPU time each group of the processes it can see
+// used. Inside a Desktop container the groups are by session and Desktop process type; on the host
+// running the check, which sees every container's processes, by process type or command alone. It
+// reads /proc only and writes one JSON line per interval to the file it is given.
+const SAMPLER = `
+const fs = require("node:fs");
+const out = process.argv[1];
+const host = process.argv[2] === "host";
+const labels = new Map();
+const label = (pid) => {
+  if (labels.has(pid)) return labels.get(pid);
+  let value = "other";
+  try {
+    const args = fs.readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\\0").filter(Boolean);
+    const gid = /Gid:\\s+(\\d+)/.exec(fs.readFileSync("/proc/" + pid + "/status", "utf8"))?.[1];
+    const text = args.join(" ");
+    const session = host ? "host" : gid === "1002" ? "session 2" : "session 1";
+    if (text.includes("/opt/t3code-desktop/")) {
+      const type = /--type=([\\w-]+)/.exec(text)?.[1];
+      const sub = /--utility-sub-type=([\\w.]+)/.exec(text)?.[1];
+      value = session + " " + (type ? type + (sub ? " " + sub.split(".").at(-1) : "") : "browser");
+    } else if (text.includes("kiroshi-service")) value = "service " + (/--origin (\\S+)/.exec(text)?.[1] ?? "");
+    else value = session + " " + (args[0] ?? "?").split("/").at(-1) + (args[1] ? " " + args[1].split("/").at(-1) : "");
+  } catch {}
+  labels.set(pid, value);
+  return value;
+};
+const read = () => {
+  const cpu = fs.readFileSync("/proc/stat", "utf8").split("\\n")[0].trim().split(/\\s+/).slice(1).map(Number);
+  const pressure = Number(/some [^\\n]*total=(\\d+)/.exec(fs.readFileSync("/proc/pressure/cpu", "utf8"))?.[1] ?? Number.NaN);
+  const ticks = {};
+  for (const pid of fs.readdirSync("/proc").filter((name) => /^\\d+$/.test(name))) {
+    try {
+      const stat = fs.readFileSync("/proc/" + pid + "/stat", "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      ticks[pid] = Number(fields[11]) + Number(fields[12]);
+    } catch {}
+  }
+  return { t: Date.now(), busy: cpu[0] + cpu[1] + cpu[2] + cpu[5] + cpu[6] + cpu[7], total: cpu.reduce((sum, value) => sum + value, 0), pressure, ticks };
+};
+let previous = read();
+setInterval(() => {
+  const now = read();
+  const groups = {};
+  for (const [pid, value] of Object.entries(now.ticks)) {
+    const used = value - (previous.ticks[pid] ?? value);
+    if (used > 0) groups[label(pid)] = (groups[label(pid)] ?? 0) + used * 10;
+  }
+  fs.appendFileSync(out, JSON.stringify({ from: previous.t, to: now.t, hostBusyPct: Math.round(1000 * (now.busy - previous.busy) / Math.max(1, now.total - previous.total)) / 10, cpuPressureMs: (now.pressure - previous.pressure) / 1000, groupsCpuMs: groups }) + "\\n");
+  previous = now;
+}, 200);
+`;
+
+/** Starts the sampler on the host running the check; returns how to stop it and read its file. */
+function startHostSampler(file) {
+  const child = spawn(process.execPath, ["-e", SAMPLER, file, "host"], { detached: true, stdio: "ignore" });
+  child.unref();
+  return {
+    stop() {
+      try {
+        process.kill(child.pid);
+      } catch {}
+      try {
+        return readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+/** Starts the sampler in a container, as its own user; returns how to stop it and fetch its file. */
+function startSampler(environment, container, name, nodePath) {
+  const file = `/tmp/cpu-sampler-${name}.jsonl`;
+  run("docker", ["exec", "-d", container, nodePath, "-e", SAMPLER, file]);
+  return {
+    file,
+    stop(copyTo) {
+      // The service image has no pkill; the same Node.js ends the sampler, sparing itself.
+      run("docker", ["exec", container, nodePath, "-e", `const fs = require("node:fs"); for (const pid of fs.readdirSync("/proc").filter((name) => /^\\d+$/.test(name) && Number(name) !== process.pid)) { try { if (fs.readFileSync("/proc/" + pid + "/cmdline", "utf8").includes(process.argv[1])) process.kill(Number(pid)); } catch {} }`, file]);
+      try {
+        run("docker", ["cp", `${container}:${file}`, copyTo]);
+        return readFileSync(copyTo, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+/**
+ * For each probe sample, what the diagnostics show around it: when the service answered it, how
+ * long Desktop's network stack took for it, and the CPU the host and each process group used in
+ * the sampler intervals that overlap it. Diagnostic only; no criterion reads it.
+ */
+export function probeContext(samples, { serviceTimes = new Map(), networkRequests = [], cpu = {} }) {
+  return samples.map((sample) => {
+    const request = networkRequests.find((candidate) => candidate.path.includes(`repeated-stall=${encodeURIComponent(sample.tag)}`));
+    const from = sample.startedAtMs;
+    const to = sample.endedAtMs;
+    const around = (rows) => (rows ?? []).filter((row) => typeof from === "number" && row.to >= from - 100 && row.from <= to + 100);
+    const top = (rows) => {
+      const groups = {};
+      for (const row of rows) for (const [group, ms] of Object.entries(row.groupsCpuMs)) groups[group] = (groups[group] ?? 0) + ms;
+      return Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([group, ms]) => `${group} ${ms} ms`);
+    };
+    const host = around(cpu.host);
+    return {
+      tag: sample.tag,
+      ms: sample.ms,
+      at: typeof from === "number" ? new Date(from).toISOString() : null,
+      serviceAnsweredAfterMs: serviceTimes.has(sample.tag) && typeof from === "number" ? Date.parse(serviceTimes.get(sample.tag)) - from : null,
+      networkStackMs: request?.ms ?? null,
+      networkStackStartAfterMs: request && typeof from === "number" ? Math.round(request.startMs - from) : null,
+      resource: sample.resource ?? null,
+      hostBusyPct: host.length ? Math.max(...host.map((row) => row.hostBusyPct)) : null,
+      cpuPressureMs: host.length ? Math.round(host.reduce((sum, row) => sum + row.cpuPressureMs, 0)) : null,
+      cpu: Object.fromEntries(Object.entries(cpu).map(([name, rows]) => [name, top(around(rows))])),
+    };
+  });
+}
+
 const networkAddress = (environment, container) => run("docker", ["inspect", "-f", `{{(index .NetworkSettings.Networks "${environment.names.network}").IPAddress}}`, container]);
 
 /**
@@ -318,6 +441,23 @@ async function originRun(ctx, entry, record, filter) {
   const serviceAddress = origin === "loopback" ? "127.0.0.1" : networkAddress(environment, host.container);
   const markRule = `OUTPUT -p tcp --syn -d ${serviceAddress} --dport ${new URL(target.origin).port} -m owner --gid-owner ${SESSION1_GID} -j CONNMARK --set-mark ${MARK}`;
   filter(`iptables -t mangle -A ${markRule}`);
+  // Diagnostics for probe timings: CPU samplers in session 1's container, the service's and on the
+  // host running the check. No criterion reads them.
+  const samplers = {
+    desktop: startSampler(environment, environment.names.desktop, `desktop-${origin}`, "/opt/node/bin/node"),
+    service: startSampler(environment, host.container, `service-${origin}`, "node"),
+    host: startHostSampler(join(ctx.work, `cpu-host-${origin}.jsonl`)),
+  };
+  const serviceTimes = new Map();
+  const answered = (service, tags) => {
+    // When the service answered each probe request, from its own list of recent requests.
+    try {
+      for (const request of host.control(service, "GET", "/requests")) {
+        const tag = /repeated-stall=([^&]+)/u.exec(request.url ?? "")?.[1];
+        if (tag && tags.some((candidate) => encodeURIComponent(candidate) === tag)) serviceTimes.set(decodeURIComponent(tag), request.at);
+      }
+    } catch {}
+  };
   record.network = { markRule, block: `iptables -I OUTPUT -m connmark --mark ${MARK} -j DROP; iptables -I INPUT -m connmark --mark ${MARK} -j DROP`, blockMs: BLOCK_MS };
   let session2 = null;
   let relaunched = false;
@@ -357,7 +497,9 @@ async function originRun(ctx, entry, record, filter) {
     session2 = await startSession2(ctx, origin, saved1);
     record.session2 = { ...session2.describe };
     const before2 = new Set(host.control(service, "GET", "/watches").map((watch) => watch.id));
-    since = await session2.desktop.launch(ctx.switches);
+    record.session2.switches = [...ctx.switches, `--log-net-log=${session2.netLog}`];
+    if (origin === "https") session2.sampler = startSampler(environment, environment.names.desktop2, "second-https", "/opt/node/bin/node");
+    since = await session2.desktop.launch(record.session2.switches);
     await welcome(session2.desktop);
     const start2 = await session2.desktop.waitUsable(since, { kind: "kiroshi", timeout: 60_000 });
     // Timed from Desktop's start, through the first-run welcome the check completes.
@@ -398,6 +540,7 @@ async function originRun(ctx, entry, record, filter) {
       expect(probe1.status === 200 && reload1.outcome === "usable" && reload1.landing?.matches && typeof reload1.visibleMs === "number" && probe2.status === 200, `Healthy baseline ${index} failed: ${JSON.stringify({ probe1, reload1, probe2 })}`);
       if (index === 1) await sleep(50_000);
     }
+    answered(service, [...baseline.session1, ...baseline.session2].flatMap((sample) => sample.probe.samples.map((probeSample) => probeSample.tag)));
     baseline.controls = await controls();
     baseline.watches = host.control(service, "GET", "/watches");
     record.baseline = baseline;
@@ -477,6 +620,7 @@ async function originRun(ctx, entry, record, filter) {
         newWatches: origin === "loopback" ? null : events.filter((event) => event.remoteAddress?.endsWith(session2.address)).length,
       };
       cycle.session2.probe = await probe(session2.desktop, `stall-${index}-second`);
+      answered(service, [...cycle.session1.probe.samples, ...cycle.session2.probe.samples].map((sample) => sample.tag));
       cycle.session2.work = await ctx.checkWork(session2.desktop, work2, { navigate: true });
       const status = host.control(service, "GET", "/status");
       const controlsAfter = await controls();
@@ -506,7 +650,9 @@ async function originRun(ctx, entry, record, filter) {
     }
     record.watchesAtEnd = host.control(service, "GET", "/watches");
   } finally {
-    if (session2) await session2.stop().catch((error) => ctx.fail(entry, `${origin}: stopping session 2: ${error.message}`));
+    const secondNetLog = join(ctx.work, `netlog-repeated-stalls-${origin}-second.json`);
+    if (session2) await session2.stop(secondNetLog, join(ctx.work, `cpu-second-${origin}.jsonl`)).catch((error) => ctx.fail(entry, `${origin}: stopping session 2: ${error.message}`));
+    const cpu = { desktop: samplers.desktop.stop(join(ctx.work, `cpu-desktop-${origin}.jsonl`)), service: samplers.service.stop(join(ctx.work, `cpu-service-${origin}.jsonl`)), host: samplers.host.stop(), second: session2?.samplerRows ?? [] };
     filter(`iptables -D OUTPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -D INPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -t mangle -D ${markRule}`);
     if (target.process) record.serviceEvents = host.events(target.process).filter((event) => /^watch/u.test(event.event));
     // Session 1's network log stays in work/ and is not published; the record keeps what it shows.
@@ -520,6 +666,20 @@ async function originRun(ctx, entry, record, filter) {
       } catch (error) {
         record.networkLogError = error.message;
       }
+      try {
+        const second = watchRequests(readFileSync(secondNetLog, "utf8"), target.origin);
+        record.session2 ??= {};
+        record.session2.networkLog = { switch: `--log-net-log=${session2?.netLog}`, file: `work/netlog-repeated-stalls-${origin}-second.json`, watches: second.watches, probeRequests: second.others.filter((request) => request.path.includes("repeated-stall=")) };
+      } catch (error) {
+        record.session2 ??= {};
+        record.session2.networkLogError = error.message;
+      }
+      const samplesOf = (key) => [...(record.baseline?.[key] ?? []).map((sample) => sample.probe), ...record.cycles.map((cycle) => cycle[key]?.probe)].flatMap((probe) => probe?.samples ?? []);
+      record.probeDiagnostics = {
+        note: "diagnostic only: when the service answered each probe, how long Desktop's network stack took, and the CPU used around it",
+        session1: probeContext(samplesOf("session1"), { serviceTimes, networkRequests: record.networkLog?.others ?? [], cpu: { host: cpu.host, desktop: cpu.desktop, service: cpu.service } }),
+        session2: probeContext(samplesOf("session2"), { serviceTimes, networkRequests: record.session2?.networkLog?.probeRequests ?? [], cpu: { host: cpu.host, desktop: origin === "https" ? cpu.second : cpu.desktop, service: cpu.service } }),
+      };
       const since = await desktop.launch();
       const restart = await desktop.waitUsable(since, { kind: "kiroshi", timeout: 90_000 });
       record.session1 ??= {};
@@ -554,8 +714,10 @@ echo started`);
       desktop,
       address: "127.0.0.1",
       describe: { placement: "the same container as session 1: its network namespace and source address 127.0.0.1, with its own home, display :98 and group 1002", home },
-      async stop() {
+      netLog: `${home}/netlog-second-loopback.json`,
+      async stop(copyNetLogTo) {
         await desktop.quit();
+        if (copyNetLogTo) run("docker", ["cp", `${environment.names.desktop}:${home}/netlog-second-loopback.json`, copyNetLogTo]);
         run("docker", ["exec", environment.names.desktop, "bash", "-c", "pkill -KILL -G 1002 || true"]);
         // The container's first process does not reap, so ended processes stay as zombies.
         const live = () => run("docker", ["exec", environment.names.desktop, "bash", "-c", "ps -G 1002 -o stat=,args= | grep -v '^Z' || true"]);
@@ -585,8 +747,12 @@ echo started`);
     desktop,
     address,
     describe: { placement: `a second container on the run's network, source address ${address}; session 1 connects from its own container's address`, container },
-    async stop() {
+    netLog: "/tmp/netlog-second-https.json",
+    sampler: null,
+    async stop(copyNetLogTo, copySamplerTo) {
       await desktop.quit();
+      if (copyNetLogTo) run("docker", ["cp", `${container}:/tmp/netlog-second-https.json`, copyNetLogTo]);
+      this.samplerRows = this.sampler?.stop(copySamplerTo) ?? [];
       run("docker", ["rm", "-f", container]);
     },
   };
@@ -595,16 +761,24 @@ echo started`);
 /** Reads the signed configuration through Desktop, tagged, timed in the window. */
 async function signedProbe(desktop, tag) {
   try {
-    return await desktop.evaluate(async (url) => {
+    const sample = await desktop.evaluate(async (url) => {
       const started = performance.now();
+      // When it ran, and the window's own timing of the request, for diagnosis.
+      const times = (ended) => {
+        const entry = performance.getEntriesByName(new URL(url, location.href).href).at(-1);
+        return { startedAtMs: performance.timeOrigin + started, endedAtMs: performance.timeOrigin + ended, resource: entry ? { startTime: entry.startTime - started, fetchStart: entry.fetchStart - started, responseStart: entry.responseStart - started, responseEnd: entry.responseEnd - started, duration: entry.duration } : null };
+      };
       try {
         const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(36_000) });
         const body = await response.text();
-        return { status: response.status, ms: Math.round(performance.now() - started), origin: response.ok ? JSON.parse(body).origin : null };
+        const ended = performance.now();
+        return { status: response.status, ms: Math.round(ended - started), origin: response.ok ? JSON.parse(body).origin : null, ...times(ended) };
       } catch (error) {
-        return { error: error.name, ms: Math.round(performance.now() - started) };
+        const ended = performance.now();
+        return { error: error.name, ms: Math.round(ended - started), ...times(ended) };
       }
     }, `/kiroshi-config.json?repeated-stall=${encodeURIComponent(tag)}`, 39_000);
+    return { tag, ...sample };
   } catch (error) {
     return { error: String(error.message).split("\n")[0] };
   }

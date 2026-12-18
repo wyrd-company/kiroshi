@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { assess } from "./decisions.mjs";
-import { cycleFailures, nextDocument, runFailures, STALLS, watchRequests } from "./repeated-stalls.mjs";
+import { cycleFailures, nextDocument, probeContext, runFailures, STALLS, watchRequests } from "./repeated-stalls.mjs";
 import { summarize } from "./summary.mjs";
 
 const limits = { reloadMs: 1600, probeMs: 20, session2ProbeMs: 25, automaticMs: 1200 };
@@ -250,4 +250,14 @@ test("the landing is read as soon as the window is usable, before anything else 
   const unavailable = await nextDocument({ async state() { return { timeOrigin: 3, unavailable: true }; }, async appReady() { return false; } }, { before: 2, since: Date.now(), timeout: 1000, expectedRoute: route });
   assert.equal(unavailable.outcome, "unavailable");
   assert.equal(unavailable.landing, null);
+});
+
+test("diagnostics place each probe sample among the service's answer, Desktop's network stack and the CPU used around it", () => {
+  const samples = [{ tag: "loopback-stall-8-second-1", ms: 21, startedAtMs: 10_000, endedAtMs: 10_021, resource: null }];
+  const [context] = probeContext(samples, {
+    serviceTimes: new Map([["loopback-stall-8-second-1", new Date(10_015).toISOString()]]),
+    networkRequests: [{ path: "/kiroshi-config.json?repeated-stall=loopback-stall-8-second-1", startMs: 10_012, ms: 4 }],
+    cpu: { host: [{ from: 9_900, to: 10_100, hostBusyPct: 92, cpuPressureMs: 40, groupsCpuMs: { "host renderer": 150, "host node": 30 } }, { from: 20_000, to: 20_200, hostBusyPct: 5, cpuPressureMs: 0, groupsCpuMs: { idle: 1 } }] },
+  });
+  assert.deepEqual(context, { tag: "loopback-stall-8-second-1", ms: 21, at: new Date(10_000).toISOString(), serviceAnsweredAfterMs: 15, networkStackMs: 4, networkStackStartAfterMs: 12, resource: null, hostBusyPct: 92, cpuPressureMs: 40, cpu: { host: ["host renderer 150 ms", "host node 30 ms"] } });
 });
