@@ -13,13 +13,15 @@ const USAGE = `Usage:
                         [--listen <host:port>] [--tls-cert <pem> --tls-key <pem>]
                         [--plugin-bundles <dir>] [--staging-control <host:port> [--hold-listen]]
                         [--oidc-issuer <url> --oidc-client-id <id> [--oidc-client-secret-file <file>]
-                         [--oidc-redirect-uri <url>] [--owners <json array>] [--session-ttl <seconds>]]
+                         [--oidc-redirect-uri <url>] [--owners <json array>]
+                         [--pairing-origins <json array>] [--session-ttl <seconds>]]
   kiroshi-service fingerprint --state <dir>
   kiroshi-service status --state <dir>
 
 Environment: KIROSHI_STATE, KIROSHI_BUILD, KIROSHI_ORIGIN, KIROSHI_LISTEN, KIROSHI_TLS_CERT,
 KIROSHI_TLS_KEY, KIROSHI_PLUGIN_BUNDLES, KIROSHI_OIDC_ISSUER, KIROSHI_OIDC_CLIENT_ID,
-KIROSHI_OIDC_CLIENT_SECRET_FILE, KIROSHI_OIDC_REDIRECT_URI, KIROSHI_OWNERS, KIROSHI_SESSION_TTL.
+KIROSHI_OIDC_CLIENT_SECRET_FILE, KIROSHI_OIDC_REDIRECT_URI, KIROSHI_OWNERS,
+KIROSHI_PAIRING_ORIGINS, KIROSHI_SESSION_TTL.
 Options override them.
 `;
 
@@ -49,6 +51,7 @@ try {
       "oidc-client-secret-file": { type: "string" },
       "oidc-redirect-uri": { type: "string" },
       owners: { type: "string" },
+      "pairing-origins": { type: "string" },
       "session-ttl": { type: "string" },
       help: { type: "boolean", short: "h" },
     },

@@ -17,9 +17,11 @@ import { classifyServerFailure, endPairing, markSessionRevoked, recordSession } 
 import { createDpopProof, fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 
 import { deleteRecord, privateDirectory, readRecord, writeRecord } from "./store.mjs";
+import { createSafeFetch, createSafeWebSocket, DestinationError, readSafe401Classification } from "./transport.mjs";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const PROBE_MS = 5_000;
+const REFUSAL_MAX_BYTES = 16 * 1024;
 export const CLIENT_LABEL = "Kiroshi";
 
 /** A pairing failure: its HTTP status, a stable code, a caller-safe message and any details. */
@@ -39,7 +41,7 @@ export class PairingError extends Error {
 export function parsePairingLink(link) {
   const url = typeof link === "string" ? URL.parse(link) : null;
   const token = url ? new URLSearchParams(url.hash.slice(1)).get("token") : null;
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || !url.pathname.endsWith("/pair") || !token || url.username || url.password) {
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || !url.pathname.endsWith("/pair") || !token || url.username || url.password || url.port === "0") {
     throw new PairingError(400, "invalid_input", "Give the pairing link the T3 Code server issued, such as http://host:3773/pair#token=….", { reason: "malformed_request" });
   }
   const base = new URL(url.href);
@@ -57,51 +59,70 @@ export function classify(error) {
 }
 
 /**
- * Repeats an authenticated request outside the library and returns the server's own answer when
- * it fails. @wyrd-company/t3code-lib 0.11.0 redacts every error member whose name mentions a
- * credential, which hides the stock `credentialFailureReason` that tells a revoked or expired
- * session from any other refusal, so the holder reads it from the response itself.
+ * Repeats an authenticated request outside the library ONLY after a 401, using the same restricted
+ * transport, and extracts only the safe enumerated stock fields (`code` and
+ * `credentialFailureReason`) with no raw body kept. @wyrd-company/t3code-lib 0.11.0 redacts every
+ * error member whose name mentions a credential, hiding `session_revoked` and `session_expired`.
+ * Any transient failure or non-401 response returns null so the caller preserves transient handling.
  */
-async function serverRefusal(serverUrl, store, signal) {
+async function server401Classification(serverUrl, store, signal, safeFetch) {
   const { accessToken, dpopKey } = await store.load();
   if (!accessToken) return null;
   const url = new URL("/api/auth/websocket-ticket", `${serverUrl}/`);
   const headers = dpopKey ? { Authorization: `DPoP ${accessToken}`, DPoP: createDpopProof({ key: dpopKey, method: "POST", url, accessToken }) } : { Authorization: `Bearer ${accessToken}` };
-  const response = await fetch(url, { method: "POST", headers, signal });
-  if (response.ok) return null;
-  return Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, body: await response.json().catch(() => undefined) });
+  let response;
+  try {
+    response = await safeFetch(url, { method: "POST", headers, signal });
+  } catch {
+    return null;
+  }
+  if (response.status !== 401) return null;
+  const classified = await readSafe401Classification(response).catch(() => null);
+  if (!classified) return null;
+  return Object.assign(new Error("HTTP 401"), { status: 401, body: classified });
 }
 
-/** The connector to stock T3 Code servers through @wyrd-company/t3code-lib. Tests replace it. */
-export const libraryConnector = {
-  async descriptor(serverUrl, signal) {
-    const client = T3Client.create({ baseUrl: serverUrl });
-    try {
-      return await client.auth.descriptor(signal);
-    } finally {
-      await client.close();
-    }
-  },
-  open({ serverUrl, store, label }) {
-    const client = T3Client.create({ baseUrl: serverUrl, credentials: store, renewPairingSessions: true, clientLabel: label, openTimeoutMs: PROBE_MS });
-    return {
-      exchange: (token, dpopKey) => client.auth.exchangePairingToken(token, { dpopKey, clientLabel: label, clientDeviceType: "bot" }),
-      environmentId: async (signal) => (await client.server.getConfig(signal)).environment.environmentId,
-      session: (signal) => client.auth.sessionState(signal),
-      // An authenticated request, which also lets the library renew a token that is due.
-      async authenticate(signal) {
-        try {
-          return await client.auth.websocketTicket(signal);
-        } catch (error) {
-          if (typeof error.status !== "number") throw error;
-          throw (await serverRefusal(serverUrl, store, signal)) ?? error;
-        }
-      },
-      watchThreads: (signal) => threadEvents(client.shell.watch({ signal })),
-      close: () => client.close(),
-    };
-  },
-};
+/**
+ * Builds the connector to stock T3 Code servers through `@wyrd-company/t3code-lib`, enforcing the
+ * destination policy consistently across descriptor reads, pairing exchanges, authenticated HTTP,
+ * automatic renewals, WebSocket upgrades and 401 classification probes.
+ */
+export function createLibraryConnector(policy) {
+  const safeFetch = createSafeFetch(policy);
+  const safeRefusalFetch = createSafeFetch(policy, { maxResponseBytes: REFUSAL_MAX_BYTES });
+  const SafeWebSocket = createSafeWebSocket(policy);
+  return {
+    async descriptor(serverUrl, signal) {
+      policy.authorizeUrl(serverUrl);
+      const client = T3Client.create({ baseUrl: serverUrl, fetch: safeFetch, webSocket: SafeWebSocket });
+      try {
+        return await client.auth.descriptor(signal);
+      } finally {
+        await client.close();
+      }
+    },
+    open({ serverUrl, store, label }) {
+      policy.authorizeUrl(serverUrl);
+      const client = T3Client.create({ baseUrl: serverUrl, credentials: store, renewPairingSessions: true, clientLabel: label, openTimeoutMs: PROBE_MS, fetch: safeFetch, webSocket: SafeWebSocket });
+      return {
+        exchange: (token, dpopKey) => client.auth.exchangePairingToken(token, { dpopKey, clientLabel: label, clientDeviceType: "bot" }),
+        environmentId: async (signal) => (await client.server.getConfig(signal)).environment.environmentId,
+        session: (signal) => client.auth.sessionState(signal),
+        // An authenticated request, which also lets the library renew a token that is due.
+        async authenticate(signal) {
+          try {
+            return await client.auth.websocketTicket(signal);
+          } catch (error) {
+            if (error?.status !== 401) throw error;
+            throw (await server401Classification(serverUrl, store, signal, safeRefusalFetch)) ?? error;
+          }
+        },
+        watchThreads: (signal) => threadEvents(client.shell.watch({ signal })),
+        close: () => client.close(),
+      };
+    },
+  };
+}
 
 /**
  * The thread items of a stock shell stream, as `{ threadId, kind, data }` with plain JSON data,
@@ -146,9 +167,10 @@ function holderStore(file, committed) {
 
 /**
  * - `dir` is the Controller store folder.
- * - `connector` reaches T3 Code servers; the default uses @wyrd-company/t3code-lib.
+ * - `policy` authorizes direct pairing destinations before any network activity.
+ * - `connector` reaches T3 Code servers; the default uses `@wyrd-company/t3code-lib` with `policy`.
  */
-export function createPairings({ dir, connector = libraryConnector, log = () => {}, clock = Date.now }) {
+export function createPairings({ dir, policy, connector = createLibraryConnector(policy), log = () => {}, clock = Date.now }) {
   const recordsFile = join(dir, "pairings.json");
   const endedFile = join(dir, "ended-sessions.json");
   const credentials = privateDirectory(join(dir, "credentials"));
@@ -158,6 +180,19 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
   const making = new Set();
   const now = () => new Date(clock()).toISOString();
   const credentialFile = (pairingId) => join(credentials, `${pairingId}.json`);
+
+  const authorizeDestination = (serverUrl, user) => {
+    if (!policy) return;
+    try {
+      policy.authorizeUrl(serverUrl);
+    } catch (error) {
+      if (error instanceof DestinationError) {
+        log("pairing-destination-refused", { user: user?.userId, serverUrl, reason: error.reason });
+        throw new PairingError(403, "denied", error.message, { reason: error.reason });
+      }
+      throw error;
+    }
+  };
 
   const find = (user, environmentId) => Object.values(records).find((record) => record.userId === user.userId && record.environmentId === environmentId);
   const view = (record) => ({ environmentId: record.environmentId, label: record.label, serverUrl: record.serverUrl, holder: "controller", sessionId: record.sessionId, tokenExpiry: record.tokenExpiry ?? null, pairedAt: record.pairedAt });
@@ -288,6 +323,7 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
       if (typeof environmentId !== "string" || !IDENTIFIER.test(environmentId)) {
         throw new PairingError(400, "invalid_input", "Name the environment ID of the server you mean to pair.", { reason: "malformed_request" });
       }
+      authorizeDestination(serverUrl, user);
       // A pairing in the making counts too, so two requests at once cannot both pair.
       const key = `${user.userId}\n${environmentId}`;
       if (find(user, environmentId) || making.has(key)) throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
@@ -307,6 +343,7 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
     async status(user, environmentId) {
       const record = find(user, environmentId);
       if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
+      authorizeDestination(record.serverUrl, user);
       const holder = holderFor(record);
       try {
         await use(holder, (signal) => holder.connection.authenticate(signal));
@@ -339,6 +376,7 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
     async *watch(user, environmentId, signal) {
       const record = find(user, environmentId);
       if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
+      authorizeDestination(record.serverUrl, user);
       const holder = holderFor(record);
       if (holder.ending) return;
       const ended = new AbortController();
@@ -356,7 +394,9 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
       const record = find(user, environmentId);
       if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
       forget(record);
-      return end(holderFor(record), record, "removed");
+      const existing = live.get(record.pairingId);
+      const holder = existing ?? { store: holderStore(credentialFile(record.pairingId), true), connection: { close: async () => {} }, inFlight: new Set(), ending: false };
+      return end(holder, record, "removed");
     },
 
     /** The recorded sessions of ended pairings that are not `marked_revoked`: every one for a service owner, the user's own otherwise. */

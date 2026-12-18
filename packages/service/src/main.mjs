@@ -112,18 +112,29 @@ function startControl(service, address, release, log) {
  * `connector` and `discover` replace the extension component's T3 Code and identity provider
  * clients in tests.
  */
-export async function startService(configuration, { log = () => {}, connector, discover } = {}) {
+export async function startService(configuration, { log = () => {}, connector, discover, resolver } = {}) {
   restrictDirectory(configuration.state);
   const identity = loadIdentity(configuration.state);
   const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback });
   const tls = configuration.tls ? { cert: readFileSync(configuration.tls.certFile), key: readFileSync(configuration.tls.keyFile) } : null;
   // The extension component and its packages load only when sign-in is configured.
+  let service = null;
   let extensions = null;
   if (configuration.signIn) {
     const { createExtensions } = await import("./extensions/index.mjs");
-    extensions = createExtensions({ state: configuration.state, origin: configuration.origin, settings: configuration.signIn, log, connector, discover });
+    extensions = createExtensions({
+      state: configuration.state,
+      origin: configuration.origin,
+      listen: configuration.listen,
+      boundAddress: () => service?.server?.address?.() ?? null,
+      settings: configuration.signIn,
+      log,
+      connector,
+      discover,
+      resolver,
+    });
   }
-  const service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
+  service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
   log("ready", {
     origin: configuration.origin.origin,
     fingerprint: identity.fingerprint,

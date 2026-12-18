@@ -2,6 +2,7 @@
 // dependency, so the service starts without its extension component's packages when sign-in is
 // not configured.
 import { isLoopbackHost } from "../origin.mjs";
+import { parsePairingOrigin } from "./pairing-policy.mjs";
 
 /** Where the identity provider returns the browser. Desktop never forwards /oauth as a frontend asset. */
 export const CALLBACK_PATH = "/oauth/callback";
@@ -12,6 +13,7 @@ const OIDC_OPTIONS = [
   ["oidc-client-secret-file", "KIROSHI_OIDC_CLIENT_SECRET_FILE"],
   ["oidc-redirect-uri", "KIROSHI_OIDC_REDIRECT_URI"],
   ["owners", "KIROSHI_OWNERS"],
+  ["pairing-origins", "KIROSHI_PAIRING_ORIGINS"],
   ["session-ttl", "KIROSHI_SESSION_TTL"],
 ];
 export const EXTENSION_OPTIONS = OIDC_OPTIONS.map(([option]) => option);
@@ -61,6 +63,24 @@ export function resolveSignIn(pick, origin) {
       throw new Error(`--owners must be a JSON array of the service owners' subjects at the issuer, such as '["user-1"]', not ${JSON.stringify(ownersText)}.`);
     }
   }
+  let pairingOrigins = [];
+  const pairingOriginsText = pick("pairing-origins", "KIROSHI_PAIRING_ORIGINS");
+  if (pairingOriginsText !== undefined) {
+    let parsed;
+    try {
+      parsed = JSON.parse(pairingOriginsText);
+    } catch {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`--pairing-origins must be a JSON array of bare http or https origins, such as '["https://t3.example.lan:3773"]', not ${JSON.stringify(pairingOriginsText)}.`);
+    }
+    try {
+      pairingOrigins = [...new Set(parsed.map((entry) => parsePairingOrigin(entry, origin)))];
+    } catch (error) {
+      throw new Error(`--pairing-origins: ${error.message}`);
+    }
+  }
   const ttlText = pick("session-ttl", "KIROSHI_SESSION_TTL") ?? String(DEFAULT_SESSION_TTL_SECONDS);
   const ttl = Number(ttlText);
   if (!/^\d+$/u.test(ttlText) || ttl < 1 || ttl > 30 * 24 * 60 * 60) throw new Error(`--session-ttl must be a whole number of seconds from 1 to 2592000, not ${JSON.stringify(ttlText)}.`);
@@ -70,6 +90,7 @@ export function resolveSignIn(pick, origin) {
     // The issuer and redirect URI stay as given: the provider compares them as strings.
     oidc: { issuer: issuerText, clientId, clientSecretFile: secretFile ?? null, redirectUri: redirectText, insecure: issuer.protocol === "http:" },
     owners,
+    pairingOrigins,
     sessionTtlMs: ttl * 1000,
   };
 }

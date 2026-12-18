@@ -26,10 +26,20 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-async function start({ fake, state, owners } = {}) {
+async function start({ fake, state, owners, pairingOrigins = [SERVER_A, SERVER_B] } = {}) {
   const port = await freePort();
   provider.clients["kiroshi-personal"].redirectUris.push(`http://127.0.0.1:${port}/oauth/callback`);
-  return startSignedIn({ scratch, provider, port, connector: fake.connector, options: { ...(state ? { state } : {}), ...(owners ? { owners: JSON.stringify(owners) } : {}) } });
+  return startSignedIn({
+    scratch,
+    provider,
+    port,
+    connector: fake.connector,
+    options: {
+      ...(state ? { state } : {}),
+      ...(owners ? { owners: JSON.stringify(owners) } : {}),
+      ...(pairingOrigins !== undefined ? { "pairing-origins": JSON.stringify(pairingOrigins) } : {}),
+    },
+  });
 }
 async function as(service, user) {
   provider.state.user = user;

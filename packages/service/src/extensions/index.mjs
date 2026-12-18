@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { createAccounts } from "./accounts.mjs";
 import { createApi } from "./api.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
+import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
 import { checkPrivate, privateDirectory } from "./store.mjs";
@@ -28,18 +29,20 @@ function readSecret(file) {
  * - `settings` comes from resolveSignIn.
  * - `connector` and `discover` replace the T3 Code and identity provider clients in tests.
  */
-export function createExtensions({ state, origin, settings, log = () => {}, connector, discover }) {
+export function createExtensions({ state, origin, listen = null, boundAddress = () => null, settings, log = () => {}, connector, discover, resolver }) {
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
   const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
   const accounts = createAccounts({ dir, owners: settings.owners, ttlMs: settings.sessionTtlMs });
-  const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, accounts, log, ...(discover ? { discover } : {}) });
-  const pairings = createPairings({ dir, log, ...(connector ? { connector } : {}) });
+  const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
+  const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
+  const pairings = createPairings({ dir, policy: pairingPolicy, log, ...(connector ? { connector } : {}) });
   const api = createApi({ origin, callbackHost: new URL(settings.oidc.redirectUri).host, accounts, signIn, pairings, log });
   const events = createEvents({ origin, accounts, pairings, log });
 
   return {
     accounts,
     pairings,
+    pairingPolicy,
     handles: (pathname) => api.handles(pathname) || events.handles(pathname),
     handle(request, response) {
       const pathname = (request.url ?? "/").split("?")[0];
