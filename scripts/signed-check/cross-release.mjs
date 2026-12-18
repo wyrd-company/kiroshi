@@ -29,7 +29,7 @@ import { Desktop, VIEW } from "./desktop.mjs";
 import { writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs";
 import { buildInputTrees, distinctColours, Environment, expect, gitIn, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
-import { trialKey } from "./cross-release-rules.mjs";
+import { TIMELINE, trialKey } from "./cross-release-rules.mjs";
 import { readProxyFetches } from "./netlog.mjs";
 import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, watchProblems, watchRequests, watchState, workItems } from "./transitions.mjs";
 import { go, SETTINGS_VIEWS, viewShows } from "./walk.mjs";
@@ -241,6 +241,8 @@ let shots = 0;
 const shotName = (side, what) => `${String((shots += 1)).padStart(3, "0")}-${side}-${what}`;
 
 const seconds = (ms) => (typeof ms === "number" ? `${(ms / 1000).toFixed(2)} s` : "an unrecorded time");
+/** A window address as the Desktop's own load events record it: the path after Desktop's app origin. */
+const pathOf = (href) => (typeof href === "string" ? href.replace("t3code://app", "") : null);
 
 async function indexDigest(desktop) {
   return desktop.evaluate(async () => {
@@ -360,7 +362,8 @@ async function waitDocument(side, since, after, facts, timeout = 120_000) {
 async function land(entry, side, kind, since, after, trigger, documentStep) {
   const outcome = PAGES[kind] ? await waitDocument(side, since, after, PAGES[kind]) : await side.desktop.waitUsable(since, { kind, timeout: 120_000, after });
   // `documentStep` names the prescribed document this load is, as cross-release-rules.mjs lists them.
-  const load = { index: results.loads.length + 1, part: entry.part, desktop: side.side, step: documentStep, trigger: `${side.side}: ${trigger}`, at: now(), kind: kind === "welcome" ? "bundled" : kind, usable: outcome.usable, domReadyMs: outcome.domReadyMs ?? null, visibleMs: outcome.visibleMs ?? null, firstContentfulPaintMs: outcome.firstContentfulPaint ?? null, retention: outcome.retention?.state ?? null, timeOrigin: outcome.state?.timeOrigin ?? null, title: outcome.state?.title ?? null, unavailable: outcome.state?.unavailable ?? null };
+  // `path` is the window's address in the document, which its own load event also records.
+  const load = { index: results.loads.length + 1, part: entry.part, desktop: side.side, step: documentStep, trigger: `${side.side}: ${trigger}`, at: now(), kind: kind === "welcome" ? "bundled" : kind, usable: outcome.usable, domReadyMs: outcome.domReadyMs ?? null, visibleMs: outcome.visibleMs ?? null, firstContentfulPaintMs: outcome.firstContentfulPaint ?? null, retention: outcome.retention?.state ?? null, timeOrigin: outcome.state?.timeOrigin ?? null, path: pathOf(outcome.state?.href), title: outcome.state?.title ?? null, unavailable: outcome.state?.unavailable ?? null };
   results.loads.push(load);
   save();
   if (outcome.usable) check(entry, typeof load.visibleMs === "number", `${load.trigger}: the DOM check passed after ${seconds(load.domReadyMs)}, but no frame showed the ${kind} page within 10 s`);
@@ -426,7 +429,7 @@ async function chooseService(entry, side, work, trigger, sequence, { others = {}
   const digest = landing.usable ? await indexDigest(desktop).catch(() => null) : null;
   const workCheck = work ? await checkWork(desktop, work, { navigate: kind === "kiroshi" }) : null;
   const kept = workCheck ? workItems(workCheck.items, kind === "mismatch" ? MISMATCH_WORK : undefined) : null;
-  const record = { trigger, kind, served: activeRole, picker, fingerprintPrompt: picker.dialog !== null, savedFingerprint: fingerprint, serviceFingerprint, load: landing.load, page: landing.page ?? null, retention: retention?.state ?? null, servedBuild: roleOfDigest(digest) ?? digest, work: workCheck?.items ?? null, screenshot: side.environment.screenshot(shotName(side.side, `${entry.part}-chosen`)) };
+  const record = { trigger, kind, served: activeRole, picker, fingerprintPrompt: picker.dialog !== null, savedFingerprint: fingerprint, savedServer: saved?.server ?? null, serviceFingerprint, load: landing.load, page: landing.page ?? null, retention: retention?.state ?? null, servedBuild: roleOfDigest(digest) ?? digest, work: workCheck?.items ?? null, screenshot: side.environment.screenshot(shotName(side.side, `${entry.part}-chosen`)) };
   const label = `${side.side}: ${trigger}`;
   const gates = {
     fingerprintPrompt: check(entry, record.fingerprintPrompt, `${label}: Desktop did not ask to compare the service's fingerprint`),
@@ -494,10 +497,13 @@ let probeTargets = 0;
  */
 async function crossHandover(entry, { label, replacement, watching = [], idle = [], probe = null, interval = null, sequence, steps = {} }) {
   const servedRole = replacement.build ? ROLES.find((role) => BUILD_PATHS[role] === replacement.build) : replacement.rollback ? ROLES.find((role) => role !== activeRole) : activeRole;
-  const record = { label, replacement, served: servedRole, probe: null, interval, timeline: {}, desktops: {} };
-  const t = (name) => {
-    record.timeline[name] = now();
-    return Date.now();
+  const record = { label, replacement, served: servedRole, probe: null, interval, timeline: {}, timelineMs: {}, desktops: {} };
+  // Each moment once, as a time and in host milliseconds: the intervals' boundaries.
+  const t = (key) => {
+    const ms = Date.now();
+    record.timeline[TIMELINE[key]] = new Date(ms).toISOString();
+    record.timelineMs[key] = ms;
+    return ms;
   };
   const before = {};
   for (const { side, work } of [...watching, ...idle]) {
@@ -513,8 +519,9 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
   const next = service.start({ ...replacement, holdListen: true });
   await service.ready(next, "holding");
   record.replacementReady = service.events(next).find((event) => event.event === "ready");
-  const stopped = t("old process stopped");
+  const stopped = t("stopped");
   await service.stop(serviceProcess);
+  t("ended");
   const prober = watching[0] ? sides[watching[0].side] : null;
   const probeRun = async () => {
     const { desktop } = prober;
@@ -528,24 +535,26 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
       await go(desktop.page, target);
       const view = await viewShows(target, SETTINGS_VIEWS[name])({ page: desktop.page });
       const state = await desktop.state();
-      record.probe = { probe, interval, desktop: prober.side, target, sameDocument: state.timeOrigin === before[prober.side].timeOrigin && state.marker === before[prober.side].marker, unavailable: state.unavailable, view, ms: Date.now() - start, screenshot: prober.environment.screenshot(shot) };
+      record.probe = { probe, interval, desktop: prober.side, action: `in-app navigation to ${target}`, target, startedMs: start, endedMs: null, before: { timeOrigin: before[prober.side].timeOrigin, marker: before[prober.side].marker }, after: { timeOrigin: state.timeOrigin, marker: state.marker, unavailable: state.unavailable }, sameDocument: state.timeOrigin === before[prober.side].timeOrigin && state.marker === before[prober.side].marker, unavailable: state.unavailable, view, ms: Date.now() - start, screenshot: prober.environment.screenshot(shot) };
       await go(desktop.page, watching[0].work.route);
     } else {
       await desktop.viewMenu(VIEW.reload);
       // The new document is Desktop's unavailable page: timed like every other document.
       const shown = await land(entry, prober, "unavailable", start, before[prober.side].timeOrigin, `${label}: native Reload in interval ${interval}`, steps.probe);
-      record.probe = { probe, interval, desktop: prober.side, intermediate: { unavailable: shown.usable ? (shown.state?.unavailable ?? null) : null, title: shown.state?.title ?? null, timeOrigin: shown.load.timeOrigin, heading: shown.page?.heading ?? null, buttons: shown.page?.buttons ?? null, error: shown.usable ? null : "Desktop's unavailable page did not appear within 120 s", load: shown.load }, ms: Date.now() - start, screenshot: prober.environment.screenshot(shot) };
+      record.probe = { probe, interval, desktop: prober.side, action: "View → Reload", startedMs: start, endedMs: null, intermediate: { unavailable: shown.usable ? (shown.state?.unavailable ?? null) : null, title: shown.state?.title ?? null, timeOrigin: shown.load.timeOrigin, heading: shown.page?.heading ?? null, buttons: shown.page?.buttons ?? null, error: shown.usable ? null : "Desktop's unavailable page did not appear within 120 s", load: shown.load }, ms: Date.now() - start, screenshot: prober.environment.screenshot(shot) };
     }
+    record.probe.endedMs = Date.now();
   };
   if (probe && interval === 1) await probeRun();
   else await sleep(3000);
   service.control(next, "POST", "/watches/hold");
-  const listening = t("replacement listening");
+  const listening = t("listening");
   service.control(next, "POST", "/listen");
+  t("answering");
   if (probe && interval === 2) await probeRun();
   else await sleep(3000);
   record.heldAtRelease = service.control(next, "GET", "/status").watches.held;
-  const released = t("watch released");
+  const released = t("released");
   service.control(next, "POST", "/watches/release");
   serviceProcess = next;
   activeRole = servedRole;
@@ -585,7 +594,7 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     const state = await s.desktop.state();
     const documents = new Set(s.desktop.since(stopped, "load").map((event) => event.at)).size;
     const workCheck = work ? await checkWork(s.desktop, work, { navigate: true }) : null;
-    record.desktops[side] = { landing: "none: no watcher", untouched: state.timeOrigin === before[side].timeOrigin && state.marker === before[side].marker && !state.unavailable, customFrontend: state.customFrontend, documentsLoaded: documents, saved: s.desktop.savedSource()?.server ?? null, work: workCheck?.items ?? null, workKept: workCheck ? workItems(workCheck.items) : { items: {}, passed: true } };
+    record.desktops[side] = { landing: "none: no watcher", before: { timeOrigin: before[side].timeOrigin, marker: before[side].marker }, after: { timeOrigin: state.timeOrigin, marker: state.marker, unavailable: state.unavailable }, untouched: state.timeOrigin === before[side].timeOrigin && state.marker === before[side].marker && !state.unavailable, customFrontend: state.customFrontend, documentsLoaded: documents, saved: s.desktop.savedSource()?.server ?? null, work: workCheck?.items ?? null, workKept: workCheck ? workItems(workCheck.items) : { items: {}, passed: true } };
   }
   record.statusAfter = service.control(next, "GET", "/status").watches;
   const settled = Date.now();
