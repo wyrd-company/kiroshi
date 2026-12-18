@@ -186,7 +186,8 @@ test("requests from other pages and hosts are refused on HTTP and on the WebSock
     const own = await service.api("auth/session", { session, origin: service.origin });
     assert.equal(own.status, 200, "the service's own origin may call");
     const none = await service.api("auth/session", { session, origin: null });
-    assert.equal(none.status, 200, "a program with no page may call");
+    assert.equal(none.status, 200, "a caller with no Origin header may call");
+    assert.equal(none.headers.get("access-control-allow-origin"), "*", "Desktop's window can send no Origin header, as the stock server's CORS layer allows for");
     const rebound = await get(service.origin, "/api/auth/session", { Host: "rebound.example:80", Authorization: `Bearer ${session}` });
     assert.equal(rebound.status, 421, "a request for another host name is refused");
 
@@ -194,6 +195,11 @@ test("requests from other pages and hosts are refused on HTTP and on the WebSock
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-origin"), APP);
     assert.match(preflight.headers.get("access-control-allow-headers"), /Authorization/u);
+    const originless = await fetch(`${service.origin}/api/auth/session`, { method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization", "Access-Control-Request-Private-Network": "true" } });
+    assert.equal(originless.headers.get("access-control-allow-origin"), "*");
+    assert.equal(originless.headers.get("access-control-allow-private-network"), "true", "a private network preflight is answered");
+    const foreignPreflight = await fetch(`${service.origin}/api/auth/session`, { method: "OPTIONS", headers: { Origin: "https://attacker.example", "Access-Control-Request-Method": "GET", "Access-Control-Request-Private-Network": "true" } });
+    assert.deepEqual([foreignPreflight.status, foreignPreflight.headers.get("access-control-allow-origin"), foreignPreflight.headers.get("access-control-allow-private-network")], [401, null, null], "another page's preflight gets no CORS or private network grant");
 
     await assert.rejects(openEvents(service, { origin: "https://attacker.example" }), (error) => error.status === 403);
     await assert.rejects(openEvents(service, { host: "rebound.example" }), (error) => error.status === 421);

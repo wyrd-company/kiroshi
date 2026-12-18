@@ -126,9 +126,11 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
     return authenticate(request);
   };
 
-  const send = (response, status, body, cors) => {
+  // Every API answer is logged with its route, status and the caller's Origin header, never a body.
+  const send = (response, status, body, cors, request) => {
     response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors });
     response.end(`${JSON.stringify(body)}\n`);
+    if (request) log("api-request", { method: request.method, path: request.url.split("?")[0], origin: request.headers.origin ?? null, status });
   };
 
   async function callback(request, response, search) {
@@ -167,12 +169,18 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
       }
       if (!allowedCaller(request.headers, origin)) {
         log("request-refused", { method: request.method, url: url.pathname, reason: `origin ${request.headers.origin}` });
-        send(response, 401, { error: unauthenticated("origin").error }, {});
+        send(response, 401, { error: unauthenticated("origin").error }, {}, request);
         return;
       }
-      const cors = request.headers.origin ? { "Access-Control-Allow-Origin": request.headers.origin, Vary: "Origin" } : {};
+      // Desktop's window calls from t3code://app, and its requests can carry that origin or none at
+      // all, which the stock server's own CORS layer answers with a wildcard too. A web page's
+      // cross-origin request always names its origin, which the check above has already refused,
+      // so the wildcard reaches only callers without a page. No response sets a cookie.
+      const cors = { "Access-Control-Allow-Origin": request.headers.origin ?? "*", Vary: "Origin" };
       if (request.method === "OPTIONS") {
-        response.writeHead(204, { ...cors, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
+        const privateNetwork = request.headers["access-control-request-private-network"] === "true" ? { "Access-Control-Allow-Private-Network": "true" } : {};
+        response.writeHead(204, { ...cors, ...privateNetwork, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
+        log("api-request", { method: "OPTIONS", path: url.pathname, origin: request.headers.origin ?? null, status: 204 });
         return;
       }
       const path = url.pathname.slice(API_PREFIX.length);
@@ -181,19 +189,19 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
         if (!match || method !== request.method) continue;
         try {
           const [status, body] = await route(request, match.slice(1));
-          send(response, status, body, cors);
+          send(response, status, body, cors, request);
         } catch (error) {
-          if (error instanceof RequestError) send(response, error.status, { error: error.error }, cors);
-          else if (error instanceof SignInError) send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors);
-          else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors);
+          if (error instanceof RequestError) send(response, error.status, { error: error.error }, cors, request);
+          else if (error instanceof SignInError) send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request);
+          else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else {
             log("request-error", { url: url.pathname, message: error.message });
-            send(response, 500, { error: { code: "internal", message: "The Kiroshi service failed to answer. Stock T3 Code work is unaffected." } }, cors);
+            send(response, 500, { error: { code: "internal", message: "The Kiroshi service failed to answer. Stock T3 Code work is unaffected." } }, cors, request);
           }
         }
         return;
       }
-      send(response, 404, { error: { code: "not_found", message: "This Kiroshi service has no such route." } }, cors);
+      send(response, 404, { error: { code: "not_found", message: "This Kiroshi service has no such route." } }, cors, request);
     },
   };
 }

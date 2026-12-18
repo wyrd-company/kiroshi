@@ -116,7 +116,7 @@ An attempt lasts ten minutes and lives only in memory, so a restart ends the sig
 
 ### Routes
 
-Paths are relative to the `apiUrl` of the [configuration asset](#configuration), `/api/`. Each request must name the origin's host and come from Desktop's `t3code://app`, the service's own origin or no page at all; `t3code://app` gets CORS headers. Each route marked *session* needs `Authorization: Bearer <Kiroshi session>` and otherwise answers 401 `unauthenticated` with the reason `missing`, `invalid`, `expired`, `revoked` or, for another page origin, `origin`. The `v1/` routes are the [service contract](../../docs/specifications/service-contract.yml)'s and also need `Kiroshi-Api-Version: 1.0`; the others are this service's own and outside the contract.
+Paths are relative to the `apiUrl` of the [configuration asset](#configuration), `/api/`. Each request must name the origin's host and come from Desktop's `t3code://app`, the service's own origin or no page at all. Each gets CORS headers for its origin, or `*` for a request with no `Origin` header, which Desktop's window can send as the stock server's own CORS layer allows for; a web page's cross-origin request always names its origin. The service also answers a private network preflight from those callers. Each route marked *session* needs `Authorization: Bearer <Kiroshi session>` and otherwise answers 401 `unauthenticated` with the reason `missing`, `invalid`, `expired`, `revoked` or, for another page origin, `origin`. The `v1/` routes are the [service contract](../../docs/specifications/service-contract.yml)'s and also need `Kiroshi-Api-Version: 1.0`; the others are this service's own and outside the contract.
 
 | Request | Needs | Answer |
 | --- | --- | --- |
