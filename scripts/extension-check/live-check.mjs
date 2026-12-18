@@ -555,15 +555,51 @@ async function failureChecks(loopback, serverA, serverB, stock, alice, bob, pair
   const asAlice = (path, opts = {}) => api(loopback)(path, { session: alice.session, ...opts });
   const V1 = { "Kiroshi-Api-Version": "1.0" };
 
+  // Open established active subscriptions to BOTH real stock servers before stopping serverA.
+  const aliceEvents = await openEvents(loopback);
+  aliceEvents.send({ type: "hello", apiVersion: "1.0", session: alice.session });
+  await aliceEvents.next((message) => message.type === "welcome");
+  aliceEvents.send({ type: "subscribe", subscriptionId: "outage-a", topic: "thread", environmentId: serverA.environmentId });
+  aliceEvents.send({ type: "subscribe", subscriptionId: "outage-b", topic: "thread", environmentId: serverB.environmentId });
+  const subA = await aliceEvents.next((message) => message.type === "subscribed" && message.subscriptionId === "outage-a");
+  const subB = await aliceEvents.next((message) => message.type === "subscribed" && message.subscriptionId === "outage-b");
+  check(area, "established thread subscriptions on both paired stock servers are live before outage", Boolean(subA) && Boolean(subB), { subA, subB });
+
   await stopChild(serverA.process);
+  const interrupted = await aliceEvents.next((message) => message.type === "subscription_ended" && message.subscriptionId === "outage-a", 10_000);
+  check(area, "stopping the paired stock server ends its active subscription with interrupted/server_lost while keeping the WebSocket and other subscription live", interrupted?.error?.code === "interrupted" && interrupted?.error?.reason === "server_lost" && !aliceEvents.closed() && !aliceEvents.messages.some((message) => message.type === "subscription_ended" && message.subscriptionId === "outage-b"), { interrupted, closed: aliceEvents.closed() });
+
   const down = await asAlice(`pairings/${serverA.environmentId}`);
   const otherStock = await stockActions(serverB, stock.B);
   const otherPairing = await asAlice(`pairings/${serverB.environmentId}`);
   check(area, "an unreachable paired server leaves the pairing held and reports it unavailable", down.status === 200 && down.body.state === "unavailable" && down.body.reason === "server_unavailable", down.body);
   check(area, "while it is down, stock actions on the other server and the other pairing keep working", otherStock.ok && otherPairing.body.state === "confirmed", { stock: otherStock, pairing: otherPairing.body?.state });
+
+  aliceEvents.send({ type: "subscribe", subscriptionId: "outage-a-down", topic: "thread", environmentId: serverA.environmentId });
+  const downResub = await aliceEvents.next((message) => message.type === "subscription_ended" && message.subscriptionId === "outage-a-down", 10_000);
+  check(area, "resubscribing while the paired stock server is down reports server_unavailable", downResub?.error?.code === "unavailable" && downResub?.error?.reason === "server_unavailable", downResub);
+
   await serverA.start();
   const back = await asAlice(`pairings/${serverA.environmentId}`);
   check(area, "once the server returns, the same held session is confirmed again", back.body.state === "confirmed" && back.body.sessionId === pairings.aliceA.body.sessionId, back.body);
+
+  aliceEvents.send({ type: "subscribe", subscriptionId: "outage-a-back", topic: "thread", environmentId: serverA.environmentId });
+  const resubscribed = await aliceEvents.next((message) => message.type === "subscribed" && message.subscriptionId === "outage-a-back", 15_000);
+  let restartedThread = "not started";
+  for (let attempt = 0; attempt < 20 && !restartedThread.startsWith("started"); attempt += 1) {
+    for (const model of ["showcase", "default"]) {
+      try {
+        restartedThread = `started ${t3(["thread", "start", "--base-dir", serverA.base, "--title", "Synthetic post-outage thread", "--provider", "devReplay", "--model", model, serverA.project, "Post-outage message."]).trim()}`;
+        break;
+      } catch (error) {
+        restartedThread = `failed: ${String(error.stderr ?? error.message).slice(0, 300)}`;
+      }
+    }
+    if (!restartedThread.startsWith("started")) await sleep(1_000);
+  }
+  const backEvent = await aliceEvents.next((message) => message.type === "event" && message.subscriptionId === "outage-a-back", 20_000);
+  check(area, "after the stock server returns, a fresh resubscription confirms the environment and delivers live events while the unrelated subscription stayed open", Boolean(resubscribed) && backEvent?.event?.topic === "thread" && backEvent.event.environmentId === serverA.environmentId && backEvent.seq === 1 && !aliceEvents.messages.some((message) => message.type === "subscription_ended" && message.subscriptionId === "outage-b"), { resubscribed, started: restartedThread.slice(0, 200), event: backEvent && { seq: backEvent.seq, kind: backEvent.event.kind, threadId: backEvent.event.threadId } });
+  aliceEvents.socket.close();
 
   revokeStock(serverA, pairings.aliceA.body.sessionId);
   const rejected = await asAlice(`pairings/${serverA.environmentId}`);
