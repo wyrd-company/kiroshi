@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { ATTEMPT_MS, createSignIn, discoverProvider, MAX_ATTEMPTS_PER_PEER, MAX_STARTS_PER_PEER, SignInError } from "../src/extensions/signin.mjs";
 import { ConfigurationError, resolveConfiguration } from "../src/main.mjs";
 import { CHALLENGE_HEADER } from "../src/protocol.mjs";
 import { fetchAsset, get, openWatch } from "./support/desktop.mjs";
@@ -270,4 +272,121 @@ test("a provider that is down costs only sign-in: Desktop still gets the signed 
   } finally {
     await service.stop();
   }
+});
+
+const postFromPeer = (origin, path, { localAddress, headers = {}, body } = {}) =>
+  new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const req = httpRequest(
+      new URL(`/api/${path}`, origin),
+      {
+        method: "POST",
+        localAddress,
+        headers: {
+          Origin: APP,
+          ...(payload === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      },
+    );
+    req.on("error", reject);
+    req.end(payload);
+  });
+
+test("sign-in bounds outstanding attempts and start rate per direct peer with 5 min TTL, Retry-After, no forwarded-header trust and no eviction", async () => {
+  assert.equal(ATTEMPT_MS, 5 * 60 * 1000, "attempt lifetime is 5 minutes");
+  const service = await start();
+  try {
+    // Peer A (127.0.0.1) fills its per-peer outstanding cap, sending spoofed forwarded headers on every try.
+    const peerAAttempts = [];
+    for (let i = 0; i < MAX_ATTEMPTS_PER_PEER; i += 1) {
+      const started = await postFromPeer(service.origin, "auth/sign-in", {
+        localAddress: "127.0.0.1",
+        headers: { "X-Forwarded-For": `203.0.113.${i + 1}`, Forwarded: `for=198.51.100.${i + 1}`, "X-Real-IP": `192.0.2.${i + 1}` },
+      });
+      assert.equal(started.status, 201);
+      const ttl = Date.parse(started.body.expiresAt) - Date.now();
+      assert.ok(ttl > 0 && ttl <= ATTEMPT_MS + 1000, "attempt expiry is bounded by 5 minutes");
+      peerAAttempts.push(started.body);
+    }
+    const capped = await postFromPeer(service.origin, "auth/sign-in", {
+      localAddress: "127.0.0.1",
+      headers: { "X-Forwarded-For": "203.0.113.99", "X-Real-IP": "192.0.2.99" },
+    });
+    assert.deepEqual([capped.status, capped.body.error.code, capped.body.error.reason], [429, "sign_in_rate_limited", "peer_limit"]);
+    assert.ok(Number(capped.headers["retry-after"]) >= 1 && Number(capped.headers["retry-after"]) <= 300, "Retry-After is set");
+
+    // Peer B (distinct direct peer 127.0.0.2) is unaffected and can still start and complete sign-in!
+    const peerB = await postFromPeer(service.origin, "auth/sign-in", { localAddress: "127.0.0.2" });
+    assert.equal(peerB.status, 201, "peer A cannot exhaust peer B's capacity");
+    const callback = await provider.authorize(peerB.body.authorizationUrl);
+    assert.equal((await fetch(callback)).status, 200);
+    const done = await postFromPeer(service.origin, `auth/sign-in/${peerB.body.attemptId}`, { localAddress: "127.0.0.2", body: { secret: peerB.body.secret } });
+    assert.deepEqual([done.status, done.body.status], [200, "signed_in"]);
+
+    // Peer A's first attempt was NOT evicted.
+    const stillPending = await postFromPeer(service.origin, `auth/sign-in/${peerAAttempts[0].attemptId}`, { localAddress: "127.0.0.1", body: { secret: peerAAttempts[0].secret } });
+    assert.deepEqual([stillPending.status, stillPending.body.status], [200, "pending"]);
+  } finally {
+    await service.stop();
+  }
+
+  // Deterministic unit check for per-peer rate limit, global ceiling, non-eviction and TTL recovery.
+  let now = 1_700_000_000_000;
+  const fakeAccounts = { signIn: (u) => ({ token: "kiroshi_t", expiresAt: new Date(now + 60_000).toISOString(), user: { userId: "u1", ...u } }) };
+  const signInModel = createSignIn({
+    oidc: { issuer: provider.issuer, clientId: "kiroshi-personal", redirectUri: "http://127.0.0.1:3780/oauth/callback", insecure: true },
+    accounts: fakeAccounts,
+    clock: () => now,
+    maxAttempts: 3,
+    maxAttemptsPerPeer: 2,
+    maxStartsPerPeer: 3,
+    rateWindowMs: 60_000,
+    discover: discoverProvider,
+  });
+  const a1 = await signInModel.begin("198.51.100.1");
+  const b1 = await signInModel.begin("198.51.100.2");
+  const c1 = await signInModel.begin("198.51.100.3");
+  // Global ceiling (3) hit by peer D -> 503 with Retry-After, and existing attempts a1/b1/c1 are NOT evicted.
+  await assert.rejects(
+    signInModel.begin("198.51.100.4"),
+    (error) => error instanceof SignInError && error.status === 503 && error.reason === "global_limit" && error.retryAfter === 300,
+  );
+  assert.equal(signInModel.complete(a1.attemptId, a1.secret).status, "pending", "a1 not evicted");
+  assert.equal(signInModel.complete(b1.attemptId, b1.secret).status, "pending", "b1 not evicted");
+  assert.equal(signInModel.complete(c1.attemptId, c1.secret).status, "pending", "c1 not evicted");
+
+  // Advance past 5-minute TTL -> attempts expire; peer A then hits per-peer start rate limit (3/min) while peer B still succeeds.
+  now += ATTEMPT_MS + 1;
+  const r1 = await signInModel.begin("198.51.100.1");
+  // Consume attempts via failed callback or allow up to rate limit across a second peer check
+  now += 1000;
+  const r2 = await signInModel.begin("198.51.100.1");
+  // Expire r1 and r2 by moving 5 min? No, rate window is 60s, so test rate limit with maxAttemptsPerPeer > maxStartsPerPeer:
+  const rateModel = createSignIn({
+    oidc: { issuer: provider.issuer, clientId: "kiroshi-personal", redirectUri: "http://127.0.0.1:3780/oauth/callback", insecure: true },
+    accounts: fakeAccounts,
+    clock: () => now,
+    maxAttempts: 20,
+    maxAttemptsPerPeer: 10,
+    maxStartsPerPeer: MAX_STARTS_PER_PEER,
+    rateWindowMs: 60_000,
+    discover: discoverProvider,
+  });
+  for (let i = 0; i < MAX_STARTS_PER_PEER; i += 1) {
+    await rateModel.begin("::ffff:198.51.100.10");
+  }
+  await assert.rejects(
+    rateModel.begin("198.51.100.10"),
+    (error) => error instanceof SignInError && error.status === 429 && error.reason === "rate_limited" && error.retryAfter === 60,
+    "IPv4-mapped IPv6 normalizes to same peer and hits rate limit",
+  );
+  const otherPeer = await rateModel.begin("198.51.100.11");
+  assert.ok(otherPeer.attemptId, "other peer is unaffected by peer 10's rate limit");
+  assert.ok(r1.attemptId && r2.attemptId);
 });

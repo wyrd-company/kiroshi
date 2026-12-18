@@ -79,7 +79,8 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
   };
 
   const routes = [
-    ["POST", /^auth\/sign-in$/u, async () => [201, await signIn.begin()]],
+    // Identify callers strictly by direct peer socket address; never trust forwarded headers.
+    ["POST", /^auth\/sign-in$/u, async (request) => [201, await signIn.begin(request.socket?.remoteAddress)]],
     ["POST", /^auth\/sign-in\/([A-Za-z0-9-]{1,64})$/u, async (request, [attemptId]) => {
       const body = await readJson(request);
       return [200, signIn.complete(attemptId, body?.secret)];
@@ -127,8 +128,8 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
   };
 
   // Every API answer is logged with its route, status and the caller's Origin header, never a body.
-  const send = (response, status, body, cors, request) => {
-    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors });
+  const send = (response, status, body, cors, request, extraHeaders = {}) => {
+    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors, ...extraHeaders });
     response.end(`${JSON.stringify(body)}\n`);
     if (request) log("api-request", { method: request.method, path: request.url.split("?")[0], origin: request.headers.origin ?? null, status });
   };
@@ -192,8 +193,10 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
           send(response, status, body, cors, request);
         } catch (error) {
           if (error instanceof RequestError) send(response, error.status, { error: error.error }, cors, request);
-          else if (error instanceof SignInError) send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request);
-          else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
+          else if (error instanceof SignInError) {
+            const extra = error.retryAfter !== undefined ? { "Retry-After": String(error.retryAfter), "Access-Control-Expose-Headers": "Retry-After" } : {};
+            send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request, extra);
+          } else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else {
             log("request-error", { url: url.pathname, message: error.message });
             send(response, 500, { error: { code: "internal", message: "The Kiroshi service failed to answer. Stock T3 Code work is unaffected." } }, cors, request);

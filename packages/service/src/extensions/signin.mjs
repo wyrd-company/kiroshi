@@ -15,18 +15,32 @@ import { CALLBACK_PATH } from "./config.mjs";
 
 export { CALLBACK_PATH };
 export const SCOPES = "openid profile email";
-const ATTEMPT_MS = 10 * 60 * 1000;
-const MAX_ATTEMPTS = 256;
+export const ATTEMPT_MS = 5 * 60 * 1000;
+export const MAX_ATTEMPTS = 256;
+export const MAX_ATTEMPTS_PER_PEER = 4;
+export const RATE_WINDOW_MS = 60 * 1000;
+export const MAX_STARTS_PER_PEER = 10;
+const MAX_TRACKED_PEERS = 4096;
 
 const digest = (value) => createHash("sha256").update(value).digest();
 
+/** Normalizes a direct socket address (never a forwarded header) for per-peer accounting. */
+export function normalizePeer(address) {
+  if (typeof address !== "string") return "unknown";
+  const trimmed = address.trim().toLowerCase();
+  if (!trimmed) return "unknown";
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(trimmed);
+  return mapped ? mapped[1] : trimmed;
+}
+
 /** An error a sign-in route answers with: its status, a stable code and a caller-safe message. */
 export class SignInError extends Error {
-  constructor(status, code, message, reason) {
+  constructor(status, code, message, reason, { retryAfter } = {}) {
     super(message);
     this.status = status;
     this.code = code;
     this.reason = reason;
+    if (retryAfter !== undefined) this.retryAfter = retryAfter;
   }
 }
 
@@ -35,9 +49,21 @@ export class SignInError extends Error {
  * - `accounts` opens a session for the issuer and subject the provider confirms.
  * - `discover(oidc)` returns the provider's configuration; tests may replace it.
  */
-export function createSignIn({ oidc: settings, accounts, log = () => {}, clock = Date.now, attemptMs = ATTEMPT_MS, discover = discoverProvider }) {
+export function createSignIn({
+  oidc: settings,
+  accounts,
+  log = () => {},
+  clock = Date.now,
+  attemptMs = ATTEMPT_MS,
+  maxAttempts = MAX_ATTEMPTS,
+  maxAttemptsPerPeer = MAX_ATTEMPTS_PER_PEER,
+  maxStartsPerPeer = MAX_STARTS_PER_PEER,
+  rateWindowMs = RATE_WINDOW_MS,
+  discover = discoverProvider,
+}) {
   const attempts = new Map();
   const byState = new Map();
+  const peerStarts = new Map();
   let provider = null;
 
   // Discovery waits for the first sign-in, so a provider that is down at startup costs the service
@@ -57,13 +83,52 @@ export function createSignIn({ oidc: settings, accounts, log = () => {}, clock =
   const prune = () => {
     const now = clock();
     for (const attempt of attempts.values()) if (attempt.expiresAt <= now) forget(attempt);
+    const cutoff = now - rateWindowMs;
+    for (const [peer, timestamps] of peerStarts) {
+      const kept = timestamps.filter((at) => at > cutoff);
+      if (kept.length === 0) peerStarts.delete(peer);
+      else if (kept.length !== timestamps.length) peerStarts.set(peer, kept);
+    }
   };
 
   return {
     /** Starts an attempt. Returns its ID, the authorization URL to open and the secret to poll with. */
-    async begin() {
+    async begin(remoteAddress) {
       prune();
-      if (attempts.size >= MAX_ATTEMPTS) throw new SignInError(503, "sign_in_busy", "Too many sign-ins are in progress. Try again in a few minutes.");
+      const now = clock();
+      const peer = normalizePeer(remoteAddress);
+      const history = peerStarts.get(peer) ?? [];
+      if (history.length >= maxStartsPerPeer) {
+        const retryAfter = Math.max(1, Math.ceil((history[0] + rateWindowMs - now) / 1000));
+        log("sign-in-rate-limited", { reason: "rate_limited", retryAfter });
+        throw new SignInError(429, "sign_in_rate_limited", "Too many sign-in attempts from this address. Wait before trying again.", "rate_limited", { retryAfter });
+      }
+      let peerCount = 0;
+      let earliestPeerExpiry = Infinity;
+      let earliestGlobalExpiry = Infinity;
+      for (const existing of attempts.values()) {
+        if (existing.expiresAt < earliestGlobalExpiry) earliestGlobalExpiry = existing.expiresAt;
+        if (existing.peer === peer) {
+          peerCount += 1;
+          if (existing.expiresAt < earliestPeerExpiry) earliestPeerExpiry = existing.expiresAt;
+        }
+      }
+      if (peerCount >= maxAttemptsPerPeer) {
+        const retryAfter = Math.max(1, Math.ceil((earliestPeerExpiry - now) / 1000));
+        log("sign-in-rate-limited", { reason: "peer_limit", retryAfter });
+        throw new SignInError(429, "sign_in_rate_limited", "Too many sign-ins are already in progress from this address. Finish or wait for one to expire.", "peer_limit", { retryAfter });
+      }
+      if (attempts.size >= maxAttempts) {
+        const retryAfter = Math.max(1, Math.ceil((earliestGlobalExpiry - now) / 1000));
+        log("sign-in-rate-limited", { reason: "global_limit", retryAfter });
+        throw new SignInError(503, "sign_in_busy", "Too many sign-ins are in progress. Try again in a few minutes.", "global_limit", { retryAfter });
+      }
+      if (!peerStarts.has(peer) && peerStarts.size >= MAX_TRACKED_PEERS) {
+        const oldestKey = peerStarts.keys().next().value;
+        if (oldestKey !== undefined) peerStarts.delete(oldestKey);
+      }
+      peerStarts.set(peer, [...history, now]);
+
       let config;
       try {
         config = await configuration();
@@ -75,6 +140,7 @@ export function createSignIn({ oidc: settings, accounts, log = () => {}, clock =
       const secret = randomBytes(32).toString("base64url");
       const attempt = {
         id: randomUUID(),
+        peer,
         secret: digest(secret),
         state: oidc.randomState(),
         nonce: oidc.randomNonce(),
