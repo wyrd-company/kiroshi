@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 
+import actualChangeSet from "../derivation/change-set.mjs";
+
 import { ChangeSetError, formatDiagnostic, IntegrationError, planChangeSet, undoWrites, validateChangeSet, writePlan } from "./change-set.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "change-set-test-"));
@@ -296,4 +298,15 @@ describe("planning and applying", () => {
     assert.equal(existsSync(join(dir, "made")), false);
     assert.equal(readFileSync(stuck, "utf8"), "changed");
   });
+});
+
+
+test("the derived inherited theme retains its identifier and uses Rose", () => {
+  const path = "packages/shared/src/themePalettes.ts";
+  const checkout = fixture({ [path]: 'export const theme = {\n  id: "t3-chat",\n  label: "T3 Chat",\n  colors: {}\n};\n' });
+  const changes = actualChangeSet.changes.filter((change) => change.file === path);
+  const plan = planChangeSet({ schema: 1, changes }, { checkout, kiroshiRoot: kiroshi() });
+  assert.deepEqual(plan.diagnostics, []);
+  writePlan(plan, checkout);
+  assert.match(readFileSync(join(checkout, path), "utf8"), /id: "t3-chat",\n  label: "Rose",/u);
 });
