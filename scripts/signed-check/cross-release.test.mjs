@@ -278,7 +278,20 @@ const CONTROLS = {
   "missing-unavailable-2-row": (run) => run.loads.splice(rowIndex(run, "older", "reload-2: reload probe"), 1),
   "missing-restore-row": (run) => run.loads.splice(rowIndex(run, "newer", "restore"), 1),
   "missing-final-restart-row": (run) => run.loads.splice(rowIndex(run, "older", "end restart"), 1),
-  "duplicate-row": (run) => run.loads.push({ ...run.loads[rowIndex(run, "newer", "selection")], index: run.loads.length + 1 }),
+  // A second row for one document, with the saved count raised to match, so only the duplicate shows.
+  "duplicate-row": (run) => {
+    run.loads.push({ ...run.loads[rowIndex(run, "newer", "selection")], index: run.loads.length + 1 });
+    partOf(run, "version-mismatch").documentCounts.newer.recorded += 1;
+  },
+  // A document the Desktop loaded that no row records, with the saved count raised to match.
+  "unrecorded-document": (run) => {
+    const part = partOf(run, "version-mismatch");
+    run.documentEvents.newer.push({ ms: Date.parse(part.finishedAt) - 1, at: part.finishedAt, path: "/" });
+    part.documentCounts.newer.loaded += 1;
+  },
+  "adjusted-document-counts-only": (run) => (partOf(run, "version-mismatch").documentCounts.newer.loaded += 1),
+  "missing-desktop-only": (run) => variantEvidenceOf(run).forEach((evidence) => delete evidence.desktops.older),
+  "duplicate-setup-part": (run) => run.parts.push(structuredClone(partOf(run, "setup"))),
   "wrong-kind-row": (run) => (run.loads[rowIndex(run, "older", "navigate-2: promotion")].kind = "kiroshi"),
   "missing-dom-time": (run) => (run.loads[rowIndex(run, "older", "reload-1: reload probe")].domReadyMs = null),
   "missing-visible-time": (run) => (run.loads[rowIndex(run, "older", "reload-2: reload probe")].visibleMs = null),
@@ -360,6 +373,13 @@ test("missing proof blocks and a contradiction fails; a removed rollback part le
   assert.equal(parts["cross-version-rollback"].result, "failed", "counts adjusted to the deleted Desktop do not hide its own requests");
   assert.match(parts["cross-version-rollback"].violations.map((item) => item.message).join("\n"), /the saved record has no older Desktop/u);
   assert.equal(resultOf("request-after-restore")["cross-version-promotion"].result, "failed");
+  assert.equal(resultOf("substituted-trial")["cross-version-promotion"].result, "failed", "a trial the matrix does not prescribe is a contradiction");
+  for (const name of ["duplicate-row", "unrecorded-document", "adjusted-document-counts-only", "missing-restore-desktop", "late-watch", "missing-unavailable-reference"]) {
+    const part = Object.values(resultOf(name)).find((item) => item.result === "failed");
+    assert.ok(part, `${name} fails its part`);
+  }
+  assert.equal(resultOf("missing-desktop-only")["cross-version-rollback"].result, "failed");
+  assert.equal(resultOf("duplicate-setup-part").setup.result, "failed");
 });
 
 test("the cross-release report names both releases, the accepted upstream CI failure with its reason, the staging service and each sequence", () => {
