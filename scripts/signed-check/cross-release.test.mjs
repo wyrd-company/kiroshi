@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { TRIALS } from "./cross-release-rules.mjs";
@@ -416,3 +417,21 @@ test("the cross-release report names both releases, the accepted upstream CI fai
   assert.match(markdown, /## Each Desktop's own watches[\s\S]*\| cross-version-promotion \| variant: rollback \| older \| yes \| 130 ms \| 10 ms \| 1, following 1 of 1 \| 2 \/ 2 \| none \|/u, "each Desktop's own watch in the variant's rollback");
   assert.match(markdown, /\| cross-version-promotion \| variant: newer restores \| older, newer \| — \| — \| — \| older 1, following 1 of 1, asked for 0; newer 1 \(1 left open at its restore\), following 0 of 0, asked for 0 \| — \/ 2 \| none \|/u);
 });
+
+/** Parameters of cross-release.mjs's functions that reuse the name of one of its top-level functions. */
+export function shadowedParameters(source) {
+  const topLevel = new Set([...source.matchAll(/^(?:async\s+)?function\s+(\w+)|^const\s+(\w+)\s*=\s*(?:async\s*)?\(/gmu)].map((match) => match[1] ?? match[2]));
+  const found = [];
+  for (const match of source.matchAll(/(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)/gu)) {
+    const names = match[2].replace(/=\s*[^,}]+/gu, "").match(/[A-Za-z_$][\w$]*/gu) ?? [];
+    for (const name of names) if (topLevel.has(name)) found.push(`${match[1]}(${name})`);
+  }
+  return found;
+}
+
+test("no function of the live run takes a parameter that hides one of its own functions", () => {
+  // At 1308285 chooseService's `step` option hid the sequence recorder, and the live run stopped.
+  assert.deepEqual(shadowedParameters(readFileSync(new URL("./cross-release.mjs", import.meta.url), "utf8")), []);
+  assert.deepEqual(shadowedParameters("const step = (a) => a;\nasync function chooseService(entry, { others = {}, step } = {}) {}\n"), ["chooseService(step)"]);
+});
+

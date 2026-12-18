@@ -357,10 +357,10 @@ async function waitDocument(side, since, after, facts, timeout = 120_000) {
  * welcome, a bundled document at Desktop's welcome. A document whose DOM check passed but that no
  * frame showed fails the part, as every new document needs both times.
  */
-async function land(entry, side, kind, since, after, trigger, step) {
+async function land(entry, side, kind, since, after, trigger, documentStep) {
   const outcome = PAGES[kind] ? await waitDocument(side, since, after, PAGES[kind]) : await side.desktop.waitUsable(since, { kind, timeout: 120_000, after });
-  // `step` names the prescribed document this load is, as cross-release-rules.mjs lists them.
-  const load = { index: results.loads.length + 1, part: entry.part, desktop: side.side, step, trigger: `${side.side}: ${trigger}`, at: now(), kind: kind === "welcome" ? "bundled" : kind, usable: outcome.usable, domReadyMs: outcome.domReadyMs ?? null, visibleMs: outcome.visibleMs ?? null, firstContentfulPaintMs: outcome.firstContentfulPaint ?? null, retention: outcome.retention?.state ?? null, timeOrigin: outcome.state?.timeOrigin ?? null, title: outcome.state?.title ?? null, unavailable: outcome.state?.unavailable ?? null };
+  // `documentStep` names the prescribed document this load is, as cross-release-rules.mjs lists them.
+  const load = { index: results.loads.length + 1, part: entry.part, desktop: side.side, step: documentStep, trigger: `${side.side}: ${trigger}`, at: now(), kind: kind === "welcome" ? "bundled" : kind, usable: outcome.usable, domReadyMs: outcome.domReadyMs ?? null, visibleMs: outcome.visibleMs ?? null, firstContentfulPaintMs: outcome.firstContentfulPaint ?? null, retention: outcome.retention?.state ?? null, timeOrigin: outcome.state?.timeOrigin ?? null, title: outcome.state?.title ?? null, unavailable: outcome.state?.unavailable ?? null };
   results.loads.push(load);
   save();
   if (outcome.usable) check(entry, typeof load.visibleMs === "number", `${load.trigger}: the DOM check passed after ${seconds(load.domReadyMs)}, but no frame showed the ${kind} page within 10 s`);
