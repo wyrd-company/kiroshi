@@ -65,17 +65,37 @@ export const watchesHeldAt = (watches, atMs) => watches.filter((watch) => answer
 export const watchesAcceptedIn = (watches, fromMs, toMs) => watches.filter((watch) => answered(watch) && watch.headersMs >= fromMs && watch.headersMs <= toMs).map(({ startMs, headersMs }) => ({ startMs, headersMs }));
 
 /**
+ * A Desktop's watches over a window, from its network log: those it accepted in the window, how many
+ * watch requests it started in it, and at the window's end how many it held and how many of those
+ * it had accepted before its last Restore Bundled Frontend (`restoredAtMs`). Restore stops Desktop's
+ * watcher, but stock Desktop leaves that watcher's stream open until the serving process ends it; such
+ * a lingering stream is held but followed by nothing.
+ */
+export function watchState(watches, { fromMs, toMs, restoredAtMs = null }) {
+  return {
+    accepted: watchesAcceptedIn(watches, fromMs, toMs),
+    requested: watches.filter((watch) => watch.startMs >= fromMs && watch.startMs <= toMs).length,
+    held: watchesHeldAt(watches, toMs),
+    lingering: restoredAtMs === null ? 0 : watches.filter((watch) => answered(watch) && watch.headersMs < restoredAtMs && (watch.endMs === null || watch.endMs > toMs)).length,
+  };
+}
+
+const counted = (desk) => Array.isArray(desk?.accepted) && ["requested", "held", "lingering"].every((key) => typeof desk[key] === "number");
+
+/**
  * What one transition's watch evidence fails to show. The evidence covers the window from the
  * release, or the user's choice of the service, to the moment the transition settled:
  *
  *   { fromMs, toMs, service: { accepted, open }, desktops: { <side>: { follows, documentMs,
- *     expectedHeld, accepted: [{ startMs, headersMs }], held } } }
+ *     expectedHeld, restoredAtMs, accepted: [{ startMs, headersMs }], requested, held, lingering } } }
  *
  * A Desktop that follows the service must have accepted exactly one watch of its own in the window,
  * and its new document must start after that watch was accepted (1 ms covers the logs' whole
- * milliseconds). A Desktop that does not follow must accept none. At the end each Desktop must hold
- * the watches the case expects, and the service's counts must equal the Desktops' sums, so no
- * watch is missing, attributed to the wrong Desktop or late. Empty when all of it holds.
+ * milliseconds). A Desktop that does not follow must neither ask for a watch nor accept one. At the
+ * end each Desktop must hold the watches the case expects it to follow, `expectedHeld`, besides any
+ * stream it left open at its last Restore Bundled Frontend, and the service's counts must equal the
+ * Desktops' sums, so no watch is missing, attributed to the wrong Desktop or late. Empty when all
+ * of it holds.
  */
 export function watchProblems(evidence) {
   if (!evidence?.desktops || typeof evidence.fromMs !== "number") return ["no watch evidence was recorded"];
@@ -83,7 +103,7 @@ export function watchProblems(evidence) {
   let accepted = 0;
   let held = 0;
   for (const [side, desk] of Object.entries(evidence.desktops)) {
-    if (!Array.isArray(desk.accepted) || typeof desk.held !== "number") {
+    if (!counted(desk)) {
       problems.push(`${side}: its network log was not read, so its own watches are unknown`);
       continue;
     }
@@ -98,8 +118,12 @@ export function watchProblems(evidence) {
         if (typeof desk.documentMs !== "number") problems.push(`${side}: no new document was recorded`);
         else if (desk.documentMs < own.headersMs - 1) problems.push(`${side}: its document started ${(own.headersMs - desk.documentMs).toFixed(1)} ms before its own watch was accepted`);
       }
-    } else if (desk.accepted.length) problems.push(`${side}: accepted ${desk.accepted.length} watch${desk.accepted.length === 1 ? "" : "es"} though it does not follow the service`);
-    if (desk.held !== desk.expectedHeld) problems.push(`${side}: holds ${desk.held} watch${desk.held === 1 ? "" : "es"} afterwards, not ${desk.expectedHeld}`);
+    } else {
+      if (desk.accepted.length) problems.push(`${side}: accepted ${desk.accepted.length} watch${desk.accepted.length === 1 ? "" : "es"} though it does not follow the service`);
+      if (desk.requested) problems.push(`${side}: asked for ${desk.requested} watch${desk.requested === 1 ? "" : "es"} though it does not follow the service`);
+    }
+    const following = desk.held - desk.lingering;
+    if (following !== desk.expectedHeld) problems.push(`${side}: follows with ${following} watch${following === 1 ? "" : "es"} afterwards, not ${desk.expectedHeld}`);
   }
   if (evidence.service?.accepted !== accepted) problems.push(`the service accepted ${evidence.service?.accepted} watches and the Desktops ${accepted}`);
   if (evidence.service?.open !== held) problems.push(`the service holds ${evidence.service?.open} open watches and the Desktops ${held}`);
@@ -107,24 +131,27 @@ export function watchProblems(evidence) {
 }
 
 /**
- * What a watch checkpoint fails to show: each Desktop holds the watches the case expects at that
- * moment, such as none after Restore Bundled Frontend and one after choosing the service again,
- * and the service holds as many open watches as the Desktops together.
+ * What a watch checkpoint fails to show: from Restore Bundled Frontend (`fromMs`) to the checkpoint,
+ * no Desktop asked for a watch, each follows with the watches the case expects, such as none on
+ * the Desktop that restored, besides any stream it left open, and the service holds as many open
+ * watches as the Desktops together.
  *
- *   { label, atMs, expected: { <side>: n }, held: { <side>: n }, serviceOpen }
+ *   { label, fromMs, atMs, expected: { <side>: n }, held: { <side>: n }, lingering: { <side>: n },
+ *     requested: { <side>: n }, serviceOpen }
  */
 export function checkpointProblems(checkpoint) {
   if (!checkpoint?.expected) return ["no checkpoint was recorded"];
   const problems = [];
   let held = 0;
   for (const [side, expected] of Object.entries(checkpoint.expected)) {
-    const actual = checkpoint.held?.[side];
-    if (typeof actual !== "number") {
+    const [actual, lingering, requested] = [checkpoint.held?.[side], checkpoint.lingering?.[side], checkpoint.requested?.[side]];
+    if (![actual, lingering, requested].every((value) => typeof value === "number")) {
       problems.push(`${side}: its network log was not read, so its watches are unknown`);
       continue;
     }
     held += actual;
-    if (actual !== expected) problems.push(`${side} holds ${actual} watch${actual === 1 ? "" : "es"}, not ${expected}`);
+    if (requested) problems.push(`${side} asked for ${requested} watch${requested === 1 ? "" : "es"} after the restore`);
+    if (actual - lingering !== expected) problems.push(`${side} follows with ${actual - lingering} watch${actual - lingering === 1 ? "" : "es"}, not ${expected}`);
   }
   if (checkpoint.serviceOpen !== held) problems.push(`the service holds ${checkpoint.serviceOpen} open watches and the Desktops ${held}`);
   return problems;

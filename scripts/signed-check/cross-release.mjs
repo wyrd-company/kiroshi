@@ -30,7 +30,7 @@ import { writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs
 import { buildInputTrees, distinctColours, Environment, expect, gitIn, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
 import { readProxyFetches } from "./netlog.mjs";
-import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, watchesAcceptedIn, watchesHeldAt, watchProblems, watchRequests, workItems } from "./transitions.mjs";
+import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, watchProblems, watchRequests, watchState, workItems } from "./transitions.mjs";
 import { go, SETTINGS_VIEWS, viewShows } from "./walk.mjs";
 import { buildWork, checkWork } from "./work.mjs";
 
@@ -94,8 +94,8 @@ const ports = options["cdp-ports"].split(",").map((port) => port.trim());
 expect(ports.length === 2 && ports[0] !== ports[1], "--cdp-ports takes two different ports");
 // Per Desktop: its release, its build, its image and its driver once launched.
 const sides = {
-  older: { side: "older", role: "known-good", environment: new DesktopEnvironment("older"), cdpPort: ports[0], desktop: null },
-  newer: { side: "newer", role: "candidate", environment: new DesktopEnvironment("newer"), cdpPort: ports[1], desktop: null },
+  older: { side: "older", role: "known-good", environment: new DesktopEnvironment("older"), cdpPort: ports[0], desktop: null, restoredAtMs: null },
+  newer: { side: "newer", role: "candidate", environment: new DesktopEnvironment("newer"), cdpPort: ports[1], desktop: null, restoredAtMs: null },
 };
 const release = {};
 for (const role of ROLES) {
@@ -448,7 +448,7 @@ async function chooseService(entry, side, work, trigger, sequence, { others = {}
     fromMs: since,
     toMs: settled,
     service: { accepted: service.events(serviceProcess).filter((event) => event.event === "watch-open" && Date.parse(event.at) >= since && Date.parse(event.at) <= settled).length, open: status.open },
-    desktops: Object.fromEntries(Object.keys(sides).map((name) => [name, name === side.side ? { follows: true, documentMs: landing.load.timeOrigin, expectedHeld: 1, accepted: null, held: null } : { follows: false, documentMs: null, expectedHeld: others[name] ?? 0, accepted: null, held: null }])),
+    desktops: Object.fromEntries(Object.keys(sides).map((name) => [name, { follows: name === side.side, documentMs: name === side.side ? landing.load.timeOrigin : null, expectedHeld: name === side.side ? 1 : (others[name] ?? 0), restoredAtMs: sides[name].restoredAtMs, accepted: null, requested: null, held: null, lingering: null }])),
   };
   step(entry, sequence, side.side, `${trigger}: View → Use Custom Frontend… ${ORIGIN}${record.fingerprintPrompt ? `, Desktop asked to compare fingerprint ${serviceFingerprint}, trusted` : ", no fingerprint prompt"}; ${kind === "kiroshi" ? `the ${activeRole} build started` : `the ${activeRole} build showed its mismatch page (built for ${landing.page?.builtFor}, installed ${landing.page?.installed})`}, DOM check ${seconds(landing.load.domReadyMs)}, visible ${seconds(landing.load.visibleMs)}${retention ? `, retention ${retention.state}` : ""}${kept ? `; work ${kept.passed ? "intact" : JSON.stringify(kept.items)}` : ""}`);
   return record;
@@ -460,6 +460,7 @@ async function restoreFromMismatch(entry, side, work, trigger, sequence, { expec
   const before = await desktop.state();
   const page = await mismatchFacts(desktop);
   const since = Date.now();
+  side.restoredAtMs = since;
   await desktop.page.getByRole("button", { name: "Restore Bundled Frontend" }).click();
   const landing = await land(entry, side, "bundled", since, before.timeOrigin, trigger);
   const saved = desktop.savedSource()?.server ?? null;
@@ -474,7 +475,7 @@ async function restoreFromMismatch(entry, side, work, trigger, sequence, { expec
   if (workCheck) record.gates.work = check(entry, workCheck.passed, `${label}: work ${JSON.stringify(workCheck.items)}`);
   record.passed = Object.values(record.gates).every(Boolean);
   // The watches each Desktop holds after the restore: none on this one. Filled from the logs at the end.
-  record.checkpoint = { label: `after ${side.side}'s Restore Bundled Frontend`, atMs: Date.now(), expected, held: null, serviceOpen: service.control(serviceProcess, "GET", "/status").watches.open };
+  record.checkpoint = { label: `after ${side.side}'s Restore Bundled Frontend`, fromMs: since, atMs: Date.now(), expected, restoredAtMs: Object.fromEntries(Object.values(sides).map((item) => [item.side, item.restoredAtMs])), held: null, lingering: null, requested: null, serviceOpen: service.control(serviceProcess, "GET", "/status").watches.open };
   step(entry, sequence, side.side, `${trigger}: Restore Bundled Frontend on the mismatch page; the bundled frontend in ${seconds(landing.load.domReadyMs)}, saved source ${saved === null ? "cleared" : JSON.stringify(saved)}${workCheck ? `; work ${workCheck.passed ? "intact" : JSON.stringify(workCheck.items)}` : ""}`);
   return record;
 }
@@ -593,7 +594,7 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     service: { accepted: service.events(next).filter((event) => event.event === "watch-open" && Date.parse(event.at) <= settled).length, open: record.statusAfter.open },
     desktops: Object.fromEntries(Object.keys(sides).map((side) => {
       const follows = watching.some((item) => item.side === side);
-      return [side, { follows, documentMs: follows ? record.desktops[side].load.timeOrigin : null, expectedHeld: follows ? 1 : 0, accepted: null, held: null }];
+      return [side, { follows, documentMs: follows ? record.desktops[side].load.timeOrigin : null, expectedHeld: follows ? 1 : 0, restoredAtMs: sides[side].restoredAtMs, accepted: null, requested: null, held: null, lingering: null }];
     })),
   };
   record.chronology = {
@@ -814,27 +815,26 @@ async function readWatchLogs() {
  */
 function attributeWatches() {
   const filled = new Set();
-  const heldAt = (name, atMs) => (sides[name].watches ? watchesHeldAt(sides[name].watches, atMs) : null);
+  const stateOf = (name, window) => (sides[name].watches ? watchState(sides[name].watches, window) : { accepted: null, requested: null, held: null, lingering: null });
+  const holds = (held, lingering) => `holds ${held ?? "?"}${lingering ? `, ${lingering} of them left open at its restore and followed by nothing` : ""}`;
   const describe = (record) => {
     if (record.watchEvidence) {
       const evidence = record.watchEvidence;
-      if (!filled.has(record)) {
-        for (const [name, desk] of Object.entries(evidence.desktops)) {
-          desk.accepted = sides[name].watches ? watchesAcceptedIn(sides[name].watches, evidence.fromMs, evidence.toMs) : null;
-          desk.held = heldAt(name, evidence.toMs);
-        }
-      }
+      if (!filled.has(record)) for (const [name, desk] of Object.entries(evidence.desktops)) Object.assign(desk, stateOf(name, { fromMs: evidence.fromMs, toMs: evidence.toMs, restoredAtMs: desk.restoredAtMs ?? null }));
       const problems = watchProblems(evidence);
       const sidesText = Object.entries(evidence.desktops).map(([name, desk]) => {
         const own = desk.accepted?.[0];
-        const accepted = desk.accepted === null ? "its log was not read" : own ? `accepted its own watch ${seconds(own.headersMs - evidence.fromMs)} after the start${typeof desk.documentMs === "number" ? `, and its document began ${seconds(desk.documentMs - own.headersMs)} after that` : ""}` : "accepted no watch";
-        return `${name} ${accepted}, holds ${desk.held ?? "?"}`;
+        const accepted = desk.accepted === null ? "its log was not read" : own ? `accepted its own watch ${seconds(own.headersMs - evidence.fromMs)} after the start${typeof desk.documentMs === "number" ? `, and its document began ${seconds(desk.documentMs - own.headersMs)} after that` : ""}` : `asked for ${desk.requested} and accepted no watch`;
+        return `${name} ${accepted}, ${holds(desk.held, desk.lingering)}`;
       }).join("; ");
       return { at: evidence.toMs, problems, text: `each Desktop's own network log: ${sidesText}; the service accepted ${evidence.service.accepted} and holds ${evidence.service.open}`, gate: "ownWatch" };
     }
     const checkpoint = record.checkpoint;
-    if (!filled.has(record)) checkpoint.held = Object.fromEntries(Object.keys(checkpoint.expected).map((name) => [name, heldAt(name, checkpoint.atMs)]));
-    return { at: checkpoint.atMs, problems: checkpointProblems(checkpoint), text: `${checkpoint.label}: ${Object.entries(checkpoint.held).map(([name, held]) => `${name} holds ${held ?? "?"}`).join(", ")}; the service holds ${checkpoint.serviceOpen}`, gate: "watchesAfter" };
+    if (!filled.has(record)) {
+      const states = Object.fromEntries(Object.keys(checkpoint.expected).map((name) => [name, stateOf(name, { fromMs: checkpoint.fromMs, toMs: checkpoint.atMs, restoredAtMs: checkpoint.restoredAtMs?.[name] ?? null })]));
+      for (const key of ["held", "lingering", "requested"]) checkpoint[key] = Object.fromEntries(Object.entries(states).map(([name, state]) => [name, state[key]]));
+    }
+    return { at: checkpoint.atMs, problems: checkpointProblems(checkpoint), text: `${checkpoint.label}: ${Object.keys(checkpoint.expected).map((name) => `${name} asked for ${checkpoint.requested[name] ?? "?"} since, ${holds(checkpoint.held[name], checkpoint.lingering[name])}`).join("; ")}; the service holds ${checkpoint.serviceOpen}`, gate: "watchesAfter" };
   };
   const settle = (part, record, sequence) => {
     if (!record || (!record.watchEvidence && !record.checkpoint)) return;

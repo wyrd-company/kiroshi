@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { assess } from "./decisions.mjs";
 import { summarize } from "./summary.mjs";
-import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, untimedLoads, watchesAcceptedIn, watchesHeldAt, watchProblems, watchRequests, workItems } from "./transitions.mjs";
+import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, untimedLoads, watchesAcceptedIn, watchesHeldAt, watchProblems, watchRequests, watchState, workItems } from "./transitions.mjs";
 
 test("a watching Desktop's handover is in order only as release, watch acceptance, then its document", () => {
   const base = { releasedMs: 1000, watchAcceptedMs: 1150, documentMs: 1156, documentsBeforeRelease: 0 };
@@ -50,8 +50,8 @@ const variantEvidence = () => ({
   toMs: 3000,
   service: { accepted: 2, open: 2 },
   desktops: {
-    older: { follows: true, documentMs: 1050, expectedHeld: 1, accepted: [{ startMs: 100, headersMs: 120 }], held: 1 },
-    newer: { follows: true, documentMs: 125, expectedHeld: 1, accepted: [{ startMs: 101, headersMs: 118 }], held: 1 },
+    older: { follows: true, documentMs: 1050, expectedHeld: 1, restoredAtMs: -5000, accepted: [{ startMs: 100, headersMs: 120 }], requested: 1, held: 1, lingering: 0 },
+    newer: { follows: true, documentMs: 125, expectedHeld: 1, restoredAtMs: -9000, accepted: [{ startMs: 101, headersMs: 118 }], requested: 1, held: 1, lingering: 0 },
   },
 });
 
@@ -69,6 +69,9 @@ test("each Desktop's network log gives its own watch requests, which it accepted
   assert.equal(watchesHeldAt(watches, 55), 0, "an ended watch is not held, and a refused one never was");
   assert.equal(watchesHeldAt(watches, 80), 1);
   assert.deepEqual(watchesAcceptedIn(watches, 51, 100), [{ startMs: 70, headersMs: 75 }], "a 503 answer is not acceptance");
+  // Restored at 80, the watch accepted at 75 is left open and followed by nothing.
+  assert.deepEqual(watchState(watches, { fromMs: 80, toMs: 90, restoredAtMs: 80 }), { accepted: [], requested: 0, held: 1, lingering: 1 });
+  assert.deepEqual(watchState(watches, { fromMs: 50, toMs: 90, restoredAtMs: 40 }), { accepted: [{ startMs: 70, headersMs: 75 }], requested: 3, held: 1, lingering: 0 });
 });
 
 test("each Desktop's own watch must be accepted before its own document, and each must hold what the case expects", () => {
@@ -86,22 +89,35 @@ test("each Desktop's own watch must be accepted before its own document, and eac
   assert.match(broken((e) => (e.desktops.older.accepted = [], e.desktops.newer.accepted.push({ startMs: 102, headersMs: 119 }))).join("; "), /older: no watch of its own[\s\S]*newer: accepted 2 watches, not one/u, "the older Desktop's watch attributed to the newer one");
   assert.match(broken((e) => (e.desktops.older.follows = false, e.desktops.older.expectedHeld = 0)).join("; "), /older: accepted 1 watch though it does not follow/u, "a Desktop without a watcher that accepted one");
   // The reviewer's control: the end state with one or no open watch instead of two.
-  assert.match(broken((e) => (e.desktops.older.held = 0, e.service.open = 1)).join("; "), /older: holds 0 watches afterwards, not 1/u);
+  assert.match(broken((e) => (e.desktops.older.held = 0, e.service.open = 1)).join("; "), /older: follows with 0 watches afterwards, not 1/u);
   assert.match(broken((e) => (e.service.open = 1)).join("; "), /the service holds 1 open watches and the Desktops 2/u);
   assert.match(broken((e) => (e.service.open = 0)).join("; "), /the service holds 0 open watches/u);
   assert.match(broken((e) => (e.service.accepted = 1)).join("; "), /the service accepted 1 watches and the Desktops 2/u);
   assert.match(broken((e) => (e.desktops.newer.accepted = null)).join("; "), /newer: its network log was not read/u);
+  // A Desktop that restored and does not follow may hold the stream it left open, but must not ask for a watch.
+  const idle = (change) => broken((e) => {
+    Object.assign(e.desktops.older, { follows: false, documentMs: null, expectedHeld: 0, accepted: [], requested: 0, held: 1, lingering: 1 });
+    e.service.accepted = 1;
+    change(e);
+  });
+  assert.deepEqual(idle(() => {}), [], "a stream left open at its restore, followed by nothing");
+  assert.match(idle((e) => (e.desktops.older.requested = 2)).join("; "), /older: asked for 2 watches though it does not follow/u, "a Desktop that still follows after its restore");
+  assert.match(idle((e) => (e.desktops.older.lingering = 0)).join("; "), /older: follows with 1 watch afterwards, not 0/u, "a held stream accepted after the restore");
   assert.deepEqual(watchProblems(undefined), ["no watch evidence was recorded"]);
 });
 
-test("watch checkpoints after restore and reselection require the expected watches on each Desktop and the service", () => {
-  const afterRestore = { label: "after restore", atMs: 10, expected: { older: 0, newer: 0 }, held: { older: 0, newer: 0 }, serviceOpen: 0 };
+test("after Restore Bundled Frontend no Desktop asks for a watch, and each follows with what the case expects", () => {
+  const zero = { older: 0, newer: 0 };
+  const afterRestore = { label: "after restore", fromMs: 5, atMs: 10, expected: { older: 0, newer: 0 }, held: zero, lingering: zero, requested: zero, serviceOpen: 0 };
   assert.deepEqual(checkpointProblems(afterRestore), []);
-  assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: 1, newer: 0 }, serviceOpen: 1 }), ["older holds 1 watch, not 0"], "a watch that outlived the restore");
-  const afterReselection = { label: "after reselection", atMs: 20, expected: { older: 1, newer: 0 }, held: { older: 1, newer: 0 }, serviceOpen: 1 };
-  assert.deepEqual(checkpointProblems(afterReselection), []);
-  assert.deepEqual(checkpointProblems({ ...afterReselection, held: { older: 0, newer: 0 } }), ["older holds 0 watches, not 1", "the service holds 1 open watches and the Desktops 0"], "a reselection that left no watch");
-  assert.deepEqual(checkpointProblems({ ...afterReselection, held: { older: null, newer: 0 } }), ["older: its network log was not read, so its watches are unknown", "the service holds 1 open watches and the Desktops 0"]);
+  assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: 1, newer: 0 }, lingering: { older: 1, newer: 0 }, serviceOpen: 1 }), [], "the stream stock Desktop leaves open at its restore");
+  assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: 1, newer: 0 }, serviceOpen: 1 }), ["older follows with 1 watch, not 0"], "a watch accepted after the restore");
+  assert.deepEqual(checkpointProblems({ ...afterRestore, requested: { older: 1, newer: 0 } }), ["older asked for 1 watch after the restore"], "a watcher that kept running");
+  const variant = { ...afterRestore, expected: { older: 1, newer: 0 }, held: { older: 1, newer: 1 }, lingering: { older: 0, newer: 1 }, serviceOpen: 2 };
+  assert.deepEqual(checkpointProblems(variant), [], "the older Desktop still follows from its mismatch page while the newer one restored");
+  assert.deepEqual(checkpointProblems({ ...variant, held: { older: 0, newer: 1 }, serviceOpen: 1 }), ["older follows with 0 watches, not 1"], "the variant's end state with the older Desktop's watch missing");
+  assert.deepEqual(checkpointProblems({ ...variant, serviceOpen: 1 }), ["the service holds 1 open watches and the Desktops 2"]);
+  assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: null, newer: 0 } }), ["older: its network log was not read, so its watches are unknown"]);
 });
 
 test("every new document needs both its DOM check time and its visible frame time", () => {
@@ -119,11 +135,11 @@ test("every new document needs both its DOM check time and its visible frame tim
 // Each Desktop "follows" (accepts its own watch before its document and holds it), is "idle" (no
 // watch) or "holds" a watch it accepted earlier.
 const evidence = (sides) => {
-  const desktops = Object.fromEntries(Object.entries(sides).map(([side, state]) => [side, state === "follows" ? { follows: true, documentMs: 200, expectedHeld: 1, accepted: [{ startMs: 100, headersMs: 120 }], held: 1 } : { follows: false, documentMs: null, expectedHeld: state === "holds" ? 1 : 0, accepted: [], held: state === "holds" ? 1 : 0 }]));
+  const desktops = Object.fromEntries(Object.entries(sides).map(([side, state]) => [side, state === "follows" ? { follows: true, documentMs: 200, expectedHeld: 1, restoredAtMs: null, accepted: [{ startMs: 100, headersMs: 120 }], requested: 2, held: 1, lingering: 0 } : { follows: false, documentMs: null, expectedHeld: state === "holds" ? 1 : 0, restoredAtMs: null, accepted: [], requested: 0, held: state === "holds" ? 1 : 0, lingering: 0 }]));
   const values = Object.values(desktops);
   return { fromMs: 0, toMs: 3000, service: { accepted: values.reduce((sum, desk) => sum + desk.accepted.length, 0), open: values.reduce((sum, desk) => sum + desk.held, 0) }, desktops };
 };
-const checkpoint = (older, newer) => ({ label: "after restore", atMs: 1, expected: { older, newer }, held: { older, newer }, serviceOpen: older + newer });
+const checkpoint = (older, newer) => ({ label: "after restore", fromMs: 0, atMs: 1, expected: { older, newer }, held: { older, newer }, lingering: { older: 0, newer: 0 }, requested: { older: 0, newer: 0 }, serviceOpen: older + newer });
 // A handover record with every gate held and the order shown.
 const handover = (sides, { probe = null, interval = null } = {}) => ({
   label: "handover",
@@ -198,7 +214,8 @@ test("negative controls: a missing, misattributed or late watch, a wrong end sta
   // A misattributed watch: the Desktop without a watcher accepted one during the promotion.
   failsWith((run) => (partOf(run, "cross-version-promotion").trials[1].promotion.watchEvidence.desktops.newer.accepted = [{ startMs: 100, headersMs: 121 }]), "cross-version-promotion", "cross-watch-sequence");
   // A watch that outlived Restore Bundled Frontend, and a reselection that left no watch.
-  failsWith((run) => (partOf(run, "cross-version-promotion").trials[2].olderRestore.checkpoint.held.older = 1), "cross-version-promotion", "cross-watch-state");
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[2].olderRestore.checkpoint.held.older = 1, partOf(run, "cross-version-promotion").trials[2].olderRestore.checkpoint.serviceOpen = 1), "cross-version-promotion", "cross-watch-state");
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[2].olderRestore.checkpoint.requested.older = 1), "cross-version-promotion", "cross-watch-state");
   failsWith((run) => (partOf(run, "cross-version-promotion").trials[3].newerReturn.watchEvidence.desktops.newer.held = 0), "cross-version-promotion", "cross-watch-sequence");
   failsWith((run) => (partOf(run, "version-mismatch").restore.checkpoint.held.newer = 1), "version-mismatch", "cross-watch-state");
   // Missing visibility, and a document recorded without its times.
@@ -243,6 +260,6 @@ test("the cross-release report names both releases, the accepted upstream CI fai
   assert.match(markdown, /Staging service: https:\/\/kiroshi\.lan:8443/u);
   assert.match(markdown, /\| cross-version-promotion variant \|/u, "a trial without a probe is named by its label");
   assert.match(markdown, /### cross-version-promotion, variant\n\n\| Time \| Who \| Observed \|[\s\S]*\| 12:00:00\.000 \| older \| the candidate build's mismatch page \|/u);
-  assert.match(markdown, /## Each Desktop's own watches[\s\S]*\| cross-version-promotion \| variant: rollback \| older \| yes \| 120 ms \| 80 ms \| 1 of 1 \| 2 \/ 2 \| none \|/u, "each Desktop's own watch in the variant's rollback");
-  assert.match(markdown, /\| cross-version-promotion \| variant: newer restores \| older, newer \| — \| — \| — \| older 1 of 1, newer 0 of 0 \| — \/ 1 \| none \|/u);
+  assert.match(markdown, /## Each Desktop's own watches[\s\S]*\| cross-version-promotion \| variant: rollback \| older \| yes \| 120 ms \| 80 ms \| 1, following 1 of 1 \| 2 \/ 2 \| none \|/u, "each Desktop's own watch in the variant's rollback");
+  assert.match(markdown, /\| cross-version-promotion \| variant: newer restores \| older, newer \| — \| — \| — \| older 1, following 1 of 1, asked for 0; newer 0, following 0 of 0, asked for 0 \| — \/ 1 \| none \|/u);
 });

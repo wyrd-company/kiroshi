@@ -42,18 +42,18 @@ function watchLines(parts) {
     return [...own, ...trials].filter(([, record]) => record.watchEvidence || record.checkpoint).map(([what, record]) => ({ part: part.part, what, record }));
   });
   if (!records.length) return [];
-  const lines = ["## Each Desktop's own watches", "", "From each Desktop's own network log. A Desktop that follows the service must accept one watch of its own before its own document; one that does not must accept none; afterwards each holds the watches the case expects, and the service as many as the Desktops together. Times run from the release, or from opening the picker for a choice of the service.", "", "| Part | Transition | Desktop | Follows | Own watch accepted | Its document after its watch | Holds after | Service accepted / holds | Problems |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
+  const lines = ["## Each Desktop's own watches", "", "From each Desktop's own network log. A Desktop that follows the service must accept one watch of its own before its own document; one that does not must neither ask for a watch nor accept one. Afterwards each follows with the watches the case expects, and the service holds as many open watches as the Desktops together. Restore Bundled Frontend stops Desktop's watcher but leaves its stream open until the serving process ends it; such a stream is counted as held and as left open, not as following. Times run from the release, or from opening the picker for a choice of the service.", "", "| Part | Transition | Desktop | Follows | Own watch accepted | Its document after its watch | Holds after | Service accepted / holds | Problems |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
   for (const { part, what, record } of records) {
     const evidence = record.watchEvidence;
     if (evidence) {
       const problems = record.gates?.ownWatch === false || !Object.values(evidence.desktops).every((desk) => Array.isArray(desk.accepted)) ? "see failures" : "none";
       for (const [side, desk] of Object.entries(evidence.desktops)) {
         const own = desk.accepted?.[0];
-        lines.push(`| ${cell(part)} | ${cell(what)} | ${side} | ${desk.follows ? "yes" : "no"} | ${desk.accepted === null ? "log not read" : own ? ms(own.headersMs - evidence.fromMs) : "none"} | ${own && typeof desk.documentMs === "number" ? ms(desk.documentMs - own.headersMs) : "—"} | ${desk.held ?? "—"} of ${desk.expectedHeld} | ${evidence.service.accepted} / ${evidence.service.open} | ${problems} |`);
+        lines.push(`| ${cell(part)} | ${cell(what)} | ${side} | ${desk.follows ? "yes" : "no"} | ${desk.accepted === null ? "log not read" : own ? ms(own.headersMs - evidence.fromMs) : "none"} | ${own && typeof desk.documentMs === "number" ? ms(desk.documentMs - own.headersMs) : "—"} | ${desk.held ?? "—"}${desk.lingering ? ` (${desk.lingering} left open at its restore)` : ""}, following ${typeof desk.held === "number" ? desk.held - (desk.lingering ?? 0) : "—"} of ${desk.expectedHeld} | ${evidence.service.accepted} / ${evidence.service.open} | ${problems} |`);
       }
     } else {
       const checkpoint = record.checkpoint;
-      lines.push(`| ${cell(part)} | ${cell(what)} | ${Object.keys(checkpoint.expected).join(", ")} | — | — | — | ${Object.entries(checkpoint.expected).map(([side, expected]) => `${side} ${checkpoint.held?.[side] ?? "—"} of ${expected}`).join(", ")} | — / ${checkpoint.serviceOpen} | ${record.gates?.watchesAfter === false ? "see failures" : "none"} |`);
+      lines.push(`| ${cell(part)} | ${cell(what)} | ${Object.keys(checkpoint.expected).join(", ")} | — | — | — | ${Object.entries(checkpoint.expected).map(([side, expected]) => `${side} ${checkpoint.held?.[side] ?? "—"}${checkpoint.lingering?.[side] ? ` (${checkpoint.lingering[side]} left open at its restore)` : ""}, following ${typeof checkpoint.held?.[side] === "number" ? checkpoint.held[side] - (checkpoint.lingering?.[side] ?? 0) : "—"} of ${expected}, asked for ${checkpoint.requested?.[side] ?? "—"}`).join("; ")} | — / ${checkpoint.serviceOpen} | ${record.gates?.watchesAfter === false ? "see failures" : "none"} |`);
     }
   }
   lines.push("");
