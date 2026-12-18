@@ -445,3 +445,46 @@ test("base revisions, personal layers, and session base-revision pins survive a 
     await second.stop();
   }
 });
+
+test("Controller configuration web UI serves strict CSP assets on /controller without affecting signed Desktop assets", async () => {
+  const service = await startController();
+  try {
+    // Unsigned browser GET /controller serves the Kiroshi Controller web UI with strict security headers.
+    const htmlRes = await fetch(`${service.origin}/controller`);
+    assert.equal(htmlRes.status, 200);
+    assert.match(htmlRes.headers.get("content-type") ?? "", /text\/html/u);
+    assert.equal(htmlRes.headers.get("x-frame-options"), "DENY");
+    assert.equal(htmlRes.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(htmlRes.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(htmlRes.headers.get("cache-control"), "no-store");
+    const csp = htmlRes.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /script-src 'self'/u);
+    assert.match(csp, /style-src 'self'/u);
+    assert.match(csp, /frame-ancestors 'none'/u);
+    assert.doesNotMatch(csp, /unsafe-inline/u);
+    const html = await htmlRes.text();
+    assert.match(html, /Kiroshi Controller/u);
+    assert.match(html, /Separate from stock T3 Code Desktop/u);
+
+    const cssRes = await fetch(`${service.origin}/controller/styles.css`);
+    assert.equal(cssRes.status, 200);
+    assert.match(cssRes.headers.get("content-type") ?? "", /text\/css/u);
+
+    const jsRes = await fetch(`${service.origin}/controller/app.js`);
+    assert.equal(jsRes.status, 200);
+    assert.match(jsRes.headers.get("content-type") ?? "", /text\/javascript/u);
+
+    // Unknown path under /controller returns 404; non-GET returns 405; wrong Host returns 421.
+    assert.equal((await fetch(`${service.origin}/controller/missing.js`)).status, 404);
+    assert.equal((await fetch(`${service.origin}/controller`, { method: "POST" })).status, 405);
+
+    // Desktop's signed requests (with challenge header) still receive signed frontend assets even on /controller.
+    const watch = await openWatch(service.origin);
+    const signedAsset = await fetchAsset(service.origin, "/controller", watch.identity, { accept: "text/html" });
+    assert.equal(signedAsset.status, 200);
+    assert.doesNotMatch(signedAsset.body.toString(), /Kiroshi Controller/u, "signed Desktop SPA route serves build index.html, not Controller UI");
+    watch.close();
+  } finally {
+    await service.stop();
+  }
+});
