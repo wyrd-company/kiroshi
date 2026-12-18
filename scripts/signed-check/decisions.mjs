@@ -80,19 +80,24 @@ export function chronologyOf(record) {
 
 /**
  * The items of a part of cross-release.mjs, from crossReleaseFindings: the run is held to the
- * prescribed parts, trials, documents and watch transitions, recounted from its own recorded
- * sources, whatever summaries it saved. A contradiction fails the part, missing proof blocks it,
- * and a decision applies only to a handover whose own Desktops' watches showed the case.
+ * prescribed parts, trials, documents and transitions, and each transition's case is derived again
+ * from its own recorded observations, whatever verdicts and summaries the run saved. A contradiction
+ * or observed failure fails the part, missing proof blocks it, and a decision applies only to a
+ * handover the rules settled, in a part with neither, for the probe its trial prescribes.
  * version-mismatch ends on the bundled frontend, which is stock, so it needs no decision.
  */
 const findingsCache = new WeakMap();
-function crossReleaseItems(part, results, raise, handover) {
+function crossReleaseItems(part, results, raise) {
   if (!findingsCache.has(results)) findingsCache.set(results, crossReleaseFindings(results));
   const found = findingsCache.get(results)[part.part];
   if (!found) return;
   for (const violation of found.violations) raise("cross-release-violation", "violation", violation);
   if (found.missing.length) raise("cross-release-evidence", "evidence", `not recorded, so no decision applies to what depends on it: ${found.missing.join("; ")}`);
-  for (const { label, record } of found.settle) handover(label, record);
+  for (const { label, probe } of found.settle) {
+    raise("handover-single-reload", "judgment", `${label}: Desktop reloaded the window once by itself after the replacement's watch was accepted, with the work intact`);
+    if (probe?.probe === "reload" && probe.interval === 2) raise("handover-reload-before-acceptance", "judgment", `${label}: Reload while the replacement answered but before Desktop accepted it showed Desktop's unavailable page, and the window recovered by itself with the work intact`);
+    if (probe?.probe === "reload" && probe.interval === 1) raise("handover-reload-no-listener", "judgment", `${label}: Reload while no process listened showed Desktop's unavailable page, and the window recovered by itself with the work intact`);
+  }
 }
 
 const allTrue = (gates) => Boolean(gates) && Object.values(gates).every(Boolean);
@@ -157,7 +162,7 @@ export function itemsFor(part, results, { wayland = null } = {}) {
     }
   };
   if (results.kind === CROSS_RELEASE_KIND) {
-    crossReleaseItems(part, results, raise, handover);
+    crossReleaseItems(part, results, raise);
     return items;
   }
   switch (part.part) {

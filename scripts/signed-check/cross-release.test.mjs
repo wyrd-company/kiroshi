@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { TRIALS } from "./cross-release-rules.mjs";
+import { observationsOf, prescribedStates, prescribedTransitions, TIMELINE, TRIALS, valueAt } from "./cross-release-rules.mjs";
 import { assess } from "./decisions.mjs";
 import { summarize } from "./summary.mjs";
 import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, untimedLoads, watchesAcceptedIn, watchesHeldAt, watchProblems, watchRequests, watchState, workItems } from "./transitions.mjs";
@@ -134,10 +134,21 @@ test("every new document needs both its DOM check time and its visible frame tim
 
 // ---- Settlement of a cross-release run's parts ----
 //
-// A synthetic run that follows the prescribed matrix, built from its sources: each Desktop's own watch
-// requests and document loads, and one timed row per prescribed document. Its saved summaries are
-// computed from those sources, as the live run computes them. Each control then changes one thing.
+// A synthetic run that follows the prescribed matrix as the live run records it: each Desktop's own
+// watch requests and document loads, one timed row per prescribed document, and every observation
+// each transition's case needs. Its saved verdicts and summaries are the ones the live run saves.
+// Each control then changes one thing.
 const SIDE_NAMES = ["older", "newer"];
+const VERSIONS = { "known-good": "0.1.16", candidate: "0.1.17-nightly.20261215.6275" };
+const LISTINGS = { "known-good": "a".repeat(64), candidate: "b".repeat(64) };
+const FINGERPRINT = "aa27 c5cc 90fc 1b3c 73e6 e01f";
+const STAGING = "https://kiroshi.lan:8443";
+const ROUTES = { older: "/#/project/older-thread", newer: "/#/project/newer-thread" };
+const allWork = () => ({ route: "pass", draft: "pass", turn: "pass", approval: "pass", terminalCommand: "pass" });
+// On the mismatch page the stock app is not running, so the draft is not on screen.
+const mismatchWork = () => ({ ...allWork(), draft: "fail: composer holds null" });
+const CROSS_PART_NAMES = ["version-mismatch", "cross-version-promotion", "cross-version-rollback"];
+
 function syntheticRun() {
   let clock = 1_000_000;
   const tick = (ms = 100) => (clock += ms);
@@ -147,6 +158,9 @@ function syntheticRun() {
   const watchRequests = { older: [], newer: [] };
   const alive = [];
   const restoredAt = { older: null, newer: null };
+  const current = { older: null, newer: null };
+  let markers = 0;
+  let active = "known-good";
   const parts = [];
   const beginPart = (name) => {
     const part = { part: name, case: name, result: "passed", startedAt: iso(tick()) };
@@ -155,15 +169,18 @@ function syntheticRun() {
   };
   const endPart = (part) => {
     part.finishedAt = iso(tick());
-    if (part.part === "setup") return;
+    if (!CROSS_PART_NAMES.includes(part.part)) return;
     const [from, to] = [Date.parse(part.startedAt), Date.parse(part.finishedAt)];
     part.documentCounts = Object.fromEntries(SIDE_NAMES.map((side) => [side, { loaded: documentEvents[side].filter((event) => event.ms >= from && event.ms <= to).length, recorded: loads.filter((row) => row.part === part.part && row.desktop === side).length }]));
   };
   const load = (part, desktop, step, kind) => {
     const timeOrigin = tick(10);
-    const row = { index: loads.length + 1, part: part.part, desktop, step, kind, trigger: `${desktop}: ${step}`, usable: true, domReadyMs: 240, visibleMs: 330, timeOrigin };
+    const row = { index: loads.length + 1, part: part.part, desktop, step, trigger: `${desktop}: ${step}`, kind, usable: true, domReadyMs: 240, visibleMs: 330, timeOrigin, path: ROUTES[desktop], title: kind === "unavailable" ? "Custom frontend unavailable" : "Kiroshi", unavailable: kind === "unavailable" };
     loads.push(row);
-    documentEvents[desktop].push({ ms: timeOrigin + 50, at: iso(timeOrigin + 50), path: "/" });
+    // The window's own load event, at the document's address. The setup's first documents load
+    // before the check attaches to the window, as in the live run.
+    if (part.part !== "setup") documentEvents[desktop].push({ ms: timeOrigin + 50, at: iso(timeOrigin + 50), path: ROUTES[desktop] });
+    current[desktop] = timeOrigin;
     tick(100);
     return { ...row };
   };
@@ -177,47 +194,101 @@ function syntheticRun() {
     for (const watch of alive.splice(0)) watch.endMs = at;
   };
   const desk = (side, { follows, expectedHeld, documentMs = null, fromMs, toMs }) => ({ follows, expectedHeld, restoredAtMs: restoredAt[side], documentMs, ...watchState(watchRequests[side], { fromMs, toMs, restoredAtMs: restoredAt[side] }) });
-  const selection = (part, side, step, kind, others) => {
+  const mismatchPage = (side) => ({ ready: true, heading: "Kiroshi failed to start", builtFor: VERSIONS[active], installed: VERSIONS[side === "older" ? "known-good" : "candidate"], action: "Restore Bundled Frontend", stockApp: false, extensionRuntime: false });
+  const choice = (part, side, step, kind, others, work) => {
     const fromMs = tick();
     accept(side);
     const row = load(part, side, step, kind);
+    const record = { trigger: step, kind, served: active, picker: { origin: STAGING, dialog: { decision: "trust" }, pickerError: null }, fingerprintPrompt: true, savedFingerprint: FINGERPRINT, savedServer: STAGING, serviceFingerprint: FINGERPRINT, load: row, page: kind === "mismatch" ? mismatchPage(side) : null, retention: kind === "kiroshi" ? "complete" : null, servedBuild: active, work: work ? (kind === "mismatch" ? mismatchWork() : allWork()) : null };
+    record.gates = { fingerprintPrompt: true, fingerprint: true, landed: true, servedBuild: true, [kind === "kiroshi" ? "retention" : "mismatchPage"]: true, ...(work ? { work: true } : {}), ownWatch: true };
+    record.passed = true;
     const toMs = tick();
-    const accepted = 1;
-    return { trigger: step, load: row, watchEvidence: { fromMs, toMs, service: { accepted, open: alive.length }, desktops: Object.fromEntries(SIDE_NAMES.map((name) => [name, desk(name, name === side ? { follows: true, expectedHeld: 1, documentMs: row.timeOrigin, fromMs, toMs } : { follows: false, expectedHeld: others, fromMs, toMs })])) } };
+    record.watchEvidence = { fromMs, toMs, service: { accepted: 1, open: alive.length }, desktops: Object.fromEntries(SIDE_NAMES.map((name) => [name, desk(name, name === side ? { follows: true, expectedHeld: 1, documentMs: row.timeOrigin, fromMs, toMs } : { follows: false, expectedHeld: others, fromMs, toMs })])) };
+    return record;
   };
   const restore = (part, side, step, expected) => {
+    const pageBefore = mismatchPage(side);
     const fromMs = tick();
     restoredAt[side] = fromMs;
     const row = load(part, side, step, "bundled");
     const atMs = tick();
-    return { trigger: step, load: row, checkpoint: { label: step, side, fromMs, atMs, expected, restoredAtMs: { ...restoredAt }, held: null, lingering: null, requested: null, serviceOpen: alive.length } };
+    return { trigger: step, pageBefore, load: row, saved: null, customFrontend: false, work: allWork(), gates: { bundled: true, sourceCleared: true, work: true, watchesAfter: true }, passed: true, checkpoint: { label: step, side, fromMs, atMs, expected, restoredAtMs: { ...restoredAt }, held: null, lingering: null, requested: null, serviceOpen: alive.length } };
   };
-  const handover = (part, label, followers, { probe = null, interval = null, probeStep = null } = {}) => {
+  const handover = (part, label, served, { followers = [], work = {}, probe = null, interval = null, probeStep = null } = {}) => {
+    const record = { label, replacement: {}, served, probe: null, interval, timeline: {}, timelineMs: {}, desktops: {} };
+    const at = (key) => {
+      const ms = tick();
+      record.timeline[TIMELINE[key]] = iso(ms);
+      record.timelineMs[key] = ms;
+      return ms;
+    };
+    // Each Desktop's document when the handover starts, marked so a later reload shows.
+    const before = Object.fromEntries(SIDE_NAMES.map((side) => [side, { timeOrigin: current[side], marker: `marker-${(markers += 1)}` }]));
+    record.replacementReady = { event: "ready", fingerprint: FINGERPRINT, build: LISTINGS[served] };
+    const stopped = at("stopped");
     stopProcess();
-    const record = { label, interval, gates: { watchAccepted: true, order: true, landed: true, documents: true, work: true }, chronology: { inOrder: true }, desktops: {}, summary: { probe: null } };
-    if (probe === "navigate") record.probe = { probe, interval, sameDocument: true, unavailable: false, view: { ok: true } };
-    if (probe === "reload") record.probe = { probe, interval, intermediate: { unavailable: true, load: load(part, "older", probeStep, "unavailable") } };
-    if (probe) record.summary.probe = { probe, interval, unavailable: probe === "reload" };
-    const fromMs = tick();
+    at("ended");
+    const prober = followers[0]?.side;
+    const probeRun = () => {
+      const startedMs = tick();
+      if (probe === "navigate") record.probe = { probe, interval, desktop: prober, action: "in-app navigation to #/settings/tools", target: "#/settings/tools", startedMs, before: { ...before[prober] }, after: { ...before[prober], unavailable: false }, sameDocument: true, unavailable: false, view: { ok: true, observed: "#/settings/tools shows Tools" } };
+      else {
+        const row = load(part, prober, probeStep, "unavailable");
+        record.probe = { probe, interval, desktop: prober, action: "View → Reload", startedMs, intermediate: { unavailable: true, title: "Custom frontend unavailable", timeOrigin: row.timeOrigin, load: row } };
+      }
+      record.probe.endedMs = tick();
+    };
+    if (probe && interval === 1) probeRun();
+    const listening = at("listening");
+    at("answering");
+    if (probe && interval === 2) probeRun();
+    const released = at("released");
+    active = served;
     for (const { side, step, kind } of followers) {
       accept(side);
-      record.desktops[side] = { load: load(part, side, step, kind) };
+      const reloadProbe = probe === "reload" && side === prober;
+      record.desktops[side] = { landing: kind, reloadProbe, load: load(part, side, step, kind), page: kind === "mismatch" ? mismatchPage(side) : null, documentsLoaded: reloadProbe ? 2 : 1, documentsBeforeRelease: reloadProbe ? 1 : 0, expectedDocuments: reloadProbe ? 2 : 1, inOrder: true, servedBuild: served, pageProblems: [] };
+    }
+    for (const side of SIDE_NAMES) {
+      const follower = followers.find((item) => item.side === side);
+      if (!follower) record.desktops[side] = { landing: "none: no watcher", before: { ...before[side] }, after: { ...before[side], unavailable: false }, untouched: true, customFrontend: false, documentsLoaded: 0, saved: null };
+      const items = work[side] ? (follower?.kind === "mismatch" ? mismatchWork() : allWork()) : null;
+      Object.assign(record.desktops[side], { work: items, workKept: items ? workItems(items, follower?.kind === "mismatch" ? MISMATCH_WORK : undefined) : { items: {}, passed: true } });
     }
     const toMs = tick();
-    record.watchEvidence = { fromMs, toMs, service: { accepted: followers.length, open: alive.length }, desktops: Object.fromEntries(SIDE_NAMES.map((name) => {
+    record.statusAfter = { open: alive.length, held: 0, stalled: false, holding: false };
+    record.watchEvidence = { fromMs: released, toMs, service: { accepted: followers.length, open: alive.length }, desktops: Object.fromEntries(SIDE_NAMES.map((name) => {
       const follower = followers.find((item) => item.side === name);
-      return [name, desk(name, { follows: Boolean(follower), expectedHeld: follower ? 1 : 0, documentMs: follower ? record.desktops[name].load.timeOrigin : null, fromMs, toMs })];
+      return [name, desk(name, { follows: Boolean(follower), expectedHeld: follower ? 1 : 0, documentMs: follower ? record.desktops[name].load.timeOrigin : null, fromMs: released, toMs })];
     })) };
+    record.chronology = { releasedAt: iso(released), documents: Object.fromEntries(followers.map(({ side }) => [side, { documentsBeforeRelease: record.desktops[side].documentsBeforeRelease, inOrder: true }])), inOrder: followers.length ? true : null };
+    record.gates = followers.length ? { watchAccepted: true, order: true, landed: true, documents: true, work: true, ownWatch: true } : { noWatch: true, ownWatch: true };
+    if (probe) record.gates.probe = true;
+    record.passed = true;
+    record.noListenerMs = listening - stopped;
+    record.secondIntervalMs = released - listening;
+    record.summary = { noListenerMs: record.noListenerMs, secondIntervalMs: record.secondIntervalMs, probe: record.probe ? { probe, interval, unavailable: record.probe.unavailable ?? record.probe.intermediate?.unavailable ?? null, sameDocument: record.probe.sameDocument ?? null, view: record.probe.view?.observed ?? null } : null, gates: record.gates, chronology: record.chronology, work: true };
     return record;
   };
+  const bundled = () => ({ frontend: "bundled", build: null, saved: null });
+  const kiroshi = (build) => ({ frontend: "kiroshi", build, saved: STAGING });
+
+  endPart(beginPart("provenance"));
   const setup = beginPart("setup");
+  setup.staging = { origin: STAGING, fingerprint: FINGERPRINT, build: LISTINGS["known-good"], publishedPorts: {}, networks: ["run-net"] };
   load(setup, "older", "start", "bundled");
   load(setup, "newer", "start", "bundled");
+  setup.desktops = Object.fromEntries(SIDE_NAMES.map((side) => {
+    const version = VERSIONS[side === "older" ? "known-good" : "candidate"];
+    return [side, { release: version, update: { currentVersion: version, enabled: false, status: "disabled" }, autoUpdate: "off: T3CODE_DISABLE_AUTO_UPDATE=1" }];
+  }));
   endPart(setup);
   const mismatch = beginPart("version-mismatch");
-  mismatch.selection = selection(mismatch, "newer", "selection", "mismatch", 0);
+  mismatch.start = { newer: bundled(), older: bundled(), served: "known-good" };
+  mismatch.selection = choice(mismatch, "newer", "selection", "mismatch", 0, true);
   mismatch.restore = restore(mismatch, "newer", "restore", { older: 0, newer: 0 });
-  mismatch.handover = handover(mismatch, "restart", []);
+  mismatch.handover = handover(mismatch, "restart", "known-good", { work: { newer: true } });
+  mismatch.endState = { newer: bundled(), older: bundled(), watchers: 0 };
   endPart(mismatch);
   const promotion = beginPart("cross-version-promotion");
   promotion.trials = [];
@@ -225,20 +296,26 @@ function syntheticRun() {
   for (const { key, probe, interval, variant } of TRIALS) {
     const trial = { probe, interval, variant, label: key };
     promotion.trials.push(trial);
-    if (key === "navigate-1") promotion.selections.push((trial.olderSelection = selection(promotion, "older", "first selection", "kiroshi", 0)));
-    trial.promotion = handover(promotion, "promotion", [{ side: "older", step: `${key}: promotion`, kind: "mismatch" }], { probe, interval, probeStep: `${key}: reload probe` });
+    if (key === "navigate-1") promotion.selections.push((trial.olderSelection = choice(promotion, "older", "first selection", "kiroshi", 0, false)));
+    trial.start = { older: kiroshi("known-good"), newer: bundled(), served: "known-good" };
+    trial.promotion = handover(promotion, "promotion", "candidate", { followers: [{ side: "older", step: `${key}: promotion`, kind: "mismatch" }], work: { older: true, newer: true }, probe, interval, probeStep: `${key}: reload probe` });
     if (!variant) trial.olderRestore = restore(promotion, "older", `${key}: older restores`, { older: 0, newer: 0 });
-    trial.newerReturn = selection(promotion, "newer", `${key}: newer chooses`, "kiroshi", variant ? 1 : 0);
-    trial.rollback = handover(promotion, "rollback", [{ side: "newer", step: `${key}: rollback`, kind: "mismatch" }, ...(variant ? [{ side: "older", step: `${key}: rollback`, kind: "kiroshi" }] : [])]);
+    trial.newerReturn = choice(promotion, "newer", `${key}: newer chooses`, "kiroshi", variant ? 1 : 0, true);
+    trial.endState = { older: variant ? { frontend: "mismatch page", build: "candidate", saved: STAGING } : bundled(), newer: kiroshi("candidate") };
+    trial.rollback = handover(promotion, "rollback", "known-good", { followers: [{ side: "newer", step: `${key}: rollback`, kind: "mismatch" }, ...(variant ? [{ side: "older", step: `${key}: rollback`, kind: "kiroshi" }] : [])], work: { older: true, newer: true } });
     trial.newerRestore = restore(promotion, "newer", `${key}: newer restores`, { older: variant ? 1 : 0, newer: 0 });
-    if (!variant) trial.olderReturn = selection(promotion, "older", `${key}: older chooses`, "kiroshi", 0);
+    if (!variant) trial.olderReturn = choice(promotion, "older", `${key}: older chooses`, "kiroshi", 0, true);
+    trial.rollbackEndState = { older: kiroshi("known-good"), newer: bundled() };
   }
   endPart(promotion);
   const rollback = beginPart("cross-version-rollback");
-  rollback.handover = handover(rollback, "end restart", [{ side: "older", step: "end restart", kind: "kiroshi" }]);
+  rollback.handover = handover(rollback, "end restart", "known-good", { followers: [{ side: "older", step: "end restart", kind: "kiroshi" }], work: { older: true } });
+  rollback.endState = { older: kiroshi("known-good"), newer: bundled() };
   endPart(rollback);
-  rollback.trials = promotion.trials.map(({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn }) => ({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn }));
-  const results = { kind: "kiroshi-signed-cross-release-check", startedAt: iso(1_000_000), finishedAt: iso(tick()), parts: [{ part: "provenance", result: "passed" }, ...parts], loads, documentEvents, watchRequests };
+  rollback.trials = promotion.trials.map(({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn, rollbackEndState }) => ({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn: olderReturn ?? null, endState: rollbackEndState }));
+  const releases = Object.fromEntries(Object.entries(VERSIONS).map(([role, version]) => [role, { desktop: role === "known-good" ? "older" : "newer", releaseInput: { tag: `v${version}`, commit: "c".repeat(40), sha256: "d".repeat(64), version }, build: { kind: "kiroshi-build", revision: "e".repeat(40), sameRevision: true, files: 2028, listingSha256: LISTINGS[role] }, downloads: [], downloadsVerifiedAt: "e".repeat(40), image: { name: "image", id: "sha256:1" }, upstreamCi: { status: "passed", accepted: [] } }]));
+  const provenance = { kiroshiRevision: "e".repeat(40), releases, staging: setup.staging, desktops: setup.desktops, serviceImage: "node", node: { runtime: "v26.14.0" }, docker: "29" };
+  const results = { kind: "kiroshi-signed-cross-release-check", startedAt: iso(1_000_000), finishedAt: iso(tick()), provenance, parts, loads, documentEvents, watchRequests };
   // The saved checkpoints, as the live run fills them from the logs at the end.
   for (const record of [mismatch.restore, ...promotion.trials.flatMap((trial) => [trial.olderRestore, trial.newerRestore])].filter(Boolean)) {
     const checkpoint = record.checkpoint;
@@ -256,9 +333,11 @@ const keysOf = (items) => items.map((item) => item.key).sort();
 const trialOf = (run, name, key) => partOf(run, name).trials.find((trial) => (trial.variant ? "variant" : `${trial.probe}-${trial.interval}`) === key);
 const settle = (run, finalAcceptance = false) => assess(structuredClone(run), { finalAcceptance });
 const rowIndex = (run, desktop, step) => run.loads.findIndex((row) => row.desktop === desktop && row.step === step);
+const rowOf = (run, desktop, step) => run.loads[rowIndex(run, desktop, step)];
+const MODES = [false, true];
 
-test("a cross-release run whose own sources show every prescribed part, trial, document and watch settles under the recorded decisions", () => {
-  for (const finalAcceptance of [false, true]) {
+test("a cross-release run whose own observations show every prescribed part, trial, document and transition settles under the recorded decisions", () => {
+  for (const finalAcceptance of MODES) {
     const run = settle(syntheticRun(), finalAcceptance);
     assert.deepEqual(run.parts.map((part) => `${part.part} ${part.result}`), ["provenance passed", "setup passed", "version-mismatch passed", "cross-version-promotion passed", "cross-version-rollback passed"], JSON.stringify(run.parts.map((part) => [part.part, part.violations, part.blocked])));
     assert.deepEqual(partOf(run, "version-mismatch").accepted, []);
@@ -266,6 +345,8 @@ test("a cross-release run whose own sources show every prescribed part, trial, d
     assert.deepEqual(keysOf(promotion.accepted), ["handover-reload-before-acceptance", "handover-reload-no-listener", ...Array(5).fill("handover-single-reload")].sort());
     assert.equal(promotion.accepted.find((item) => item.key === "handover-reload-no-listener").decision, "operator-2026-12-15-fresh-document");
     assert.equal(promotion.accepted.find((item) => item.key === "handover-reload-before-acceptance").decision, "operator-2026-12-17-handover");
+    assert.match(promotion.accepted.find((item) => item.key === "handover-reload-no-listener").message, /^cross-version promotion, reload-1:/u, "the no-listener decision applies to the Reload in the first interval");
+    assert.match(promotion.accepted.find((item) => item.key === "handover-reload-before-acceptance").message, /^cross-version promotion, reload-2:/u);
     assert.deepEqual(keysOf(partOf(run, "cross-version-rollback").accepted), Array(6).fill("handover-single-reload"), "five rollbacks and the end-state restart");
     assert.equal(summarize(run).result, "passed");
   }
@@ -287,7 +368,7 @@ const CONTROLS = {
   // A document the Desktop loaded that no row records, with the saved count raised to match.
   "unrecorded-document": (run) => {
     const part = partOf(run, "version-mismatch");
-    run.documentEvents.newer.push({ ms: Date.parse(part.finishedAt) - 1, at: part.finishedAt, path: "/" });
+    run.documentEvents.newer.push({ ms: Date.parse(part.finishedAt) - 1, at: part.finishedAt, path: ROUTES.newer });
     part.documentCounts.newer.loaded += 1;
   },
   "adjusted-document-counts-only": (run) => (partOf(run, "version-mismatch").documentCounts.newer.loaded += 1),
@@ -318,9 +399,10 @@ const CONTROLS = {
   "missing-watch-source": (run) => delete run.watchRequests.older,
   "wrong-watch-source": (run) => ([run.watchRequests.older, run.watchRequests.newer] = [run.watchRequests.newer, run.watchRequests.older]),
   "missing-restore-desktop": (run) => ["cross-version-promotion", "cross-version-rollback"].forEach((name) => delete trialOf(run, name, "variant").newerRestore.checkpoint.expected.older),
-  "missing-unavailable-reference": (run) => delete trialOf(run, "cross-version-promotion", "reload-1").promotion.probe.intermediate.load,
+  "missing-unavailable-reference": (run) => ["cross-version-promotion"].forEach((name) => delete trialOf(run, name, "reload-1").promotion.probe.intermediate.load),
 };
-const variantEvidenceOf = (run) => ["cross-version-promotion", "cross-version-rollback"].map((name) => trialOf(run, name, "variant").rollback.watchEvidence);
+const variantRollbacks = (run) => ["cross-version-promotion", "cross-version-rollback"].map((name) => trialOf(run, name, "variant").rollback);
+const variantEvidenceOf = (run) => variantRollbacks(run).map((record) => record.watchEvidence);
 Object.assign(CONTROLS, {
   "wrong-desktop": (run) => variantEvidenceOf(run).forEach(({ desktops }) => (desktops.newer.accepted.push(...desktops.older.accepted), (desktops.older.accepted = []))),
   "missing-watch": (run) => variantEvidenceOf(run).forEach(({ desktops }) => (desktops.older.accepted = [])),
@@ -346,15 +428,103 @@ Object.assign(CONTROLS, {
   },
 });
 
-test("negative controls: every missing, duplicate, wrong or inconsistent part, trial, row, count, record or source keeps the run from passing, in both modes", () => {
-  for (const [name, change] of Object.entries(CONTROLS)) {
-    for (const finalAcceptance of [false, true]) {
+// Review round 3: the alterations that still passed at f302403, the reviewer's eight and the epic
+// holder's ten. Each changes an observation that a decision's case needs, in every copy the run saved.
+const eventOfRow = (run, desktop, step) => {
+  const row = rowOf(run, desktop, step);
+  return run.documentEvents[desktop].find((event) => event.ms >= row.timeOrigin && event.ms < row.timeOrigin + 100);
+};
+const ROUND_3 = {
+  // The reviewer's eight.
+  "substitute-second-navigation-observation": (run) => {
+    const [first, second] = ["navigate-1", "navigate-2"].map((key) => trialOf(run, "cross-version-promotion", key).promotion);
+    second.probe = structuredClone(first.probe);
+    second.summary.probe = structuredClone(first.summary.probe);
+  },
+  "delete-second-navigation-observation": (run) => {
+    const second = trialOf(run, "cross-version-promotion", "navigate-2").promotion;
+    delete second.probe;
+    delete second.summary.probe;
+  },
+  "substitute-reload-interval-in-observation": (run) => {
+    const second = trialOf(run, "cross-version-promotion", "reload-2").promotion;
+    second.interval = 1;
+    second.probe.interval = 1;
+    second.summary.probe.interval = 1;
+  },
+  "substitute-actual-document-event": (run) => (eventOfRow(run, "newer", "selection").path = "/another-document"),
+  "drop-variant-status-open-to-one": (run) => variantRollbacks(run).forEach((record) => (record.statusAfter.open = 1)),
+  "invalidate-variant-work-observation": (run) => variantRollbacks(run).forEach((record) => {
+    record.desktops.older.workKept.items.draft = "fail: composer was empty";
+    record.desktops.older.work.draft = "fail: composer was empty";
+  }),
+  "substitute-older-load-with-newer-actual-event": (run) => {
+    const events = run.documentEvents.older;
+    events[events.indexOf(eventOfRow(run, "older", "reload-2: reload probe"))] = structuredClone(eventOfRow(run, "newer", "reload-2: newer chooses"));
+  },
+  "substitute-two-watch-status-with-one-watch-status": (run) => {
+    const donor = trialOf(run, "cross-version-promotion", "navigate-1").rollback.statusAfter;
+    variantRollbacks(run).forEach((record) => (record.statusAfter = structuredClone(donor)));
+  },
+  // The epic holder's ten, besides those above.
+  "replace-older-unavailable-event-with-newer-selection": (run) => {
+    const events = run.documentEvents.older;
+    events[events.indexOf(eventOfRow(run, "older", "reload-1: reload probe"))] = structuredClone(eventOfRow(run, "newer", "selection"));
+  },
+  "both-older-drafts-fail": (run) => variantRollbacks(run).forEach((record) => (record.desktops.older.work.draft = "fail: composer was empty")),
+  "mismatch-page-stock-app": (run) => (partOf(run, "version-mismatch").selection.page.stockApp = true),
+  "restore-custom-frontend": (run) => (partOf(run, "version-mismatch").restore.customFrontend = true),
+  "variant-older-served-candidate": (run) => variantRollbacks(run).forEach((record) => (record.desktops.older.servedBuild = "candidate")),
+  "navigation-unavailable": (run) => (trialOf(run, "cross-version-promotion", "navigate-1").promotion.probe.unavailable = true),
+  "release-five-seconds-after-document": (run) => {
+    const record = trialOf(run, "cross-version-promotion", "navigate-1").promotion;
+    record.timeline["watch released"] = new Date(record.desktops.older.load.timeOrigin + 5000).toISOString();
+  },
+};
+
+test("negative controls: every missing, duplicate, wrong or inconsistent part, trial, row, count, record, observation or source keeps the run from passing, in both modes", () => {
+  for (const [name, change] of Object.entries({ ...CONTROLS, ...ROUND_3 })) {
+    for (const finalAcceptance of MODES) {
       const run = syntheticRun();
       change(run);
       const settled = settle(run, finalAcceptance);
       const result = summarize(settled).result;
       assert.notEqual(result, "passed", `${name}${finalAcceptance ? " at final acceptance" : ""} passed`);
       assert.ok(["failed", "blocked"].includes(result), `${name}: ${result}`);
+    }
+  }
+});
+
+test("review round 3: each altered observation fails its part, a deleted one blocks it, and neither leaves a decision on it", () => {
+  const settledOf = (name, finalAcceptance) => {
+    const run = syntheticRun();
+    ROUND_3[name](run);
+    return Object.fromEntries(settle(run, finalAcceptance).parts.map((part) => [part.part, part]));
+  };
+  const expected = {
+    "substitute-second-navigation-observation": ["cross-version-promotion", "failed", /cross-version promotion, navigate-2: .*not the trial's navigate in interval 2/u],
+    "delete-second-navigation-observation": ["cross-version-promotion", "blocked", /cross-version promotion, navigate-2: .*probe\.probe/u],
+    "substitute-reload-interval-in-observation": ["cross-version-promotion", "failed", /cross-version promotion, reload-2: .*not the trial's reload in interval 2/u],
+    "substitute-actual-document-event": ["version-mismatch", "failed", /selection row shows \/#\/project\/newer-thread, but the document its own record shows then is \/another-document/u],
+    "drop-variant-status-open-to-one": ["cross-version-rollback", "failed", /rollback after variant: .*status after the handover shows 1 open watches, and its watch record 2/u],
+    "invalidate-variant-work-observation": ["cross-version-rollback", "failed", /rollback after variant: .*older: work .*composer was empty/u],
+    "substitute-older-load-with-newer-actual-event": ["cross-version-promotion", "failed", /older Desktop's own record shows 0 documents for its reload-2: reload probe row/u],
+    "substitute-two-watch-status-with-one-watch-status": ["cross-version-rollback", "failed", /rollback after variant: .*status after the handover shows 1 open watches/u],
+    "replace-older-unavailable-event-with-newer-selection": ["cross-version-promotion", "failed", /reload-1: reload probe row, not one/u],
+    "both-older-drafts-fail": ["cross-version-rollback", "failed", /rollback after variant: .*older: work .*composer was empty/u],
+    "mismatch-page-stock-app": ["version-mismatch", "failed", /first selection: .*the stock app started behind it/u],
+    "restore-custom-frontend": ["version-mismatch", "failed", /Restore Bundled Frontend: .*shows a custom frontend/u],
+    "variant-older-served-candidate": ["cross-version-rollback", "failed", /rollback after variant: .*older: the window shows the candidate build, not the known-good build/u],
+    "navigation-unavailable": ["cross-version-promotion", "failed", /navigate-1: .*its navigation showed Desktop's unavailable page/u],
+    "release-five-seconds-after-document": ["cross-version-promotion", "failed", /navigate-1: its timeline gives watch released at/u],
+  };
+  for (const [name, [partName, result, message]] of Object.entries(expected)) {
+    for (const finalAcceptance of MODES) {
+      const parts = settledOf(name, finalAcceptance);
+      const part = parts[partName];
+      assert.equal(part.result, result, `${name}: ${JSON.stringify([part.violations, part.blocked])}`);
+      assert.match([...part.violations, ...part.blocked].map((item) => item.message).join("\n"), message, name);
+      assert.deepEqual(part.accepted, [], `${name}: no decision applies in the part`);
     }
   }
 });
@@ -375,13 +545,14 @@ test("missing proof blocks and a contradiction fails; a removed rollback part le
   assert.equal(resultOf("wrong-watch-source")["cross-version-promotion"].result, "failed");
   parts = resultOf("late-watch-in-source");
   assert.equal(parts["cross-version-rollback"].result, "failed");
-  assert.equal(parts["cross-version-rollback"].accepted.length, 5, "the late variant rollback gets no decision; the other four and the end restart do");
+  assert.deepEqual(parts["cross-version-rollback"].accepted, [], "no decision applies in a part with a contradiction");
   parts = resultOf("missing-desktop");
   assert.equal(parts["cross-version-rollback"].result, "failed", "counts adjusted to the deleted Desktop do not hide its own requests");
   assert.match(parts["cross-version-rollback"].violations.map((item) => item.message).join("\n"), /the saved record has no older Desktop/u);
   assert.equal(resultOf("request-after-restore")["cross-version-promotion"].result, "failed");
   assert.equal(resultOf("substituted-trial")["cross-version-promotion"].result, "failed", "a trial the matrix does not prescribe is a contradiction");
-  for (const name of ["duplicate-row", "unrecorded-document", "adjusted-document-counts-only", "missing-restore-desktop", "late-watch", "missing-unavailable-reference"]) {
+  assert.equal(resultOf("missing-unavailable-reference")["cross-version-promotion"].result, "blocked", "a Reload probe with no reference to its document is missing proof");
+  for (const name of ["duplicate-row", "unrecorded-document", "adjusted-document-counts-only", "missing-restore-desktop", "late-watch"]) {
     const part = Object.values(resultOf(name)).find((item) => item.result === "failed");
     assert.ok(part, `${name} fails its part`);
   }
@@ -390,6 +561,185 @@ test("missing proof blocks and a contradiction fails; a removed rollback part le
   assert.equal(resultOf("missing-setup-part").setup.result, "blocked");
   assert.equal(resultOf("missing-provenance-part").provenance.result, "blocked");
   assert.equal(resultOf("wrong-kind-row")["cross-version-promotion"].result, "failed");
+});
+
+// ---- Every observation, in every case ----
+//
+// Not only the alterations the reviews tried: each observation a transition's case needs, deleted
+// in turn and given a wrong value in turn, in every prescribed transition and every copy of it.
+
+/** The records of a transition in a run: the promotion part's, and the rollback part's copy. */
+const recordsOf = (run, transition) => {
+  if (!transition.trial) return [partOf(run, transition.part)[transition.field]];
+  const records = [trialOf(run, "cross-version-promotion", transition.trial)[transition.field]];
+  if (transition.part === "cross-version-rollback") records.push(trialOf(run, "cross-version-rollback", transition.trial)[transition.field]);
+  return records;
+};
+const change = (record, path, apply) => {
+  const keys = path.split(".");
+  const last = keys.pop();
+  apply(keys.reduce((item, key) => item[key], record), last);
+};
+/** Wrong values for an observation: the other boolean, a time or count far off either way, another text. */
+const wrongValues = (value) => (typeof value === "boolean" ? [!value] : typeof value === "number" ? [value + 1e7, value - 1e7] : typeof value === "string" ? [`${value}-altered`] : value === null ? ["altered"] : []);
+const observedPaths = (transition) => observationsOf(transition).map((path) => path.replace(/\?$/u, ""));
+
+test("every observation a transition's case needs is required: deleted in turn, it blocks its part, which then takes no decision", () => {
+  const base = syntheticRun();
+  let checked = 0;
+  for (const transition of prescribedTransitions()) {
+    for (const path of observedPaths(transition)) {
+      const run = structuredClone(base);
+      for (const record of recordsOf(run, transition)) change(record, path, (holder, key) => delete holder[key]);
+      for (const finalAcceptance of MODES) {
+        const part = partOf(settle(run, finalAcceptance), transition.part);
+        assert.ok(["blocked", "failed"].includes(part.result), `${transition.label} without ${path}: ${part.result}`);
+        assert.ok(part.blocked.some((item) => item.message.includes(`${transition.label}: `) && item.message.includes(path)), `${transition.label} without ${path}: ${JSON.stringify(part.blocked)}`);
+        assert.deepEqual(part.accepted, [], `${transition.label} without ${path}: a decision applied`);
+      }
+      checked += 1;
+    }
+  }
+  assert.ok(checked > 800, `only ${checked} observations`);
+});
+
+test("every observation a transition's case needs is judged: a wrong value fails its part, which then takes no decision", () => {
+  const base = syntheticRun();
+  let checked = 0;
+  for (const transition of prescribedTransitions()) {
+    for (const path of observedPaths(transition)) {
+      const original = valueAt(recordsOf(base, transition)[0], path);
+      for (const wrong of wrongValues(original)) {
+        const run = structuredClone(base);
+        for (const record of recordsOf(run, transition)) change(record, path, (holder, key) => (holder[key] = wrong));
+        for (const finalAcceptance of MODES) {
+          const part = partOf(settle(run, finalAcceptance), transition.part);
+          assert.equal(part.result, "failed", `${transition.label} with ${path} ${JSON.stringify(original)} -> ${JSON.stringify(wrong)}: ${part.result}`);
+          assert.deepEqual(part.accepted, [], `${transition.label} with ${path} altered: a decision applied`);
+        }
+        checked += 1;
+      }
+    }
+  }
+  assert.ok(checked > 800, `only ${checked} wrong values`);
+});
+
+test("every document's path and each Desktop's own record of it identify it: a deleted path blocks, another Desktop's document fails", () => {
+  const base = syntheticRun();
+  for (const row of base.loads.filter((item) => item.part !== "setup")) {
+    const at = rowIndex(base, row.desktop, row.step);
+    let run = structuredClone(base);
+    delete run.loads[at].path;
+    assert.equal(partOf(settle(run), row.part).result, "blocked", `${row.desktop} ${row.step} without its path`);
+    run = structuredClone(base);
+    run.loads[at].path = "/#/another/thread";
+    assert.equal(partOf(settle(run), row.part).result, "failed", `${row.desktop} ${row.step} with another path`);
+    // The Desktop's own record of this document moved to the other Desktop's record.
+    run = structuredClone(base);
+    const other = row.desktop === "older" ? "newer" : "older";
+    const event = eventOfRow(run, row.desktop, row.step);
+    run.documentEvents[row.desktop].splice(run.documentEvents[row.desktop].indexOf(event), 1);
+    run.documentEvents[other].push(event);
+    assert.equal(partOf(settle(run), row.part).result, "failed", `${row.desktop} ${row.step} recorded by the other Desktop`);
+  }
+});
+
+test("every prescribed start and end state is required and judged", () => {
+  const base = syntheticRun();
+  for (const state of prescribedStates()) {
+    const holders = (run) => (state.trial ? [trialOf(run, "cross-version-promotion", state.trial)[state.field], ...(state.field === "rollbackEndState" ? [trialOf(run, "cross-version-rollback", state.trial).endState] : [])] : [partOf(run, state.part)[state.field]]);
+    for (const [side, expected] of Object.entries(state.expect)) {
+      for (const key of Object.keys(expected)) {
+        let run = structuredClone(base);
+        holders(run).forEach((value) => delete value[side][key]);
+        assert.equal(partOf(settle(run), state.part).result, "blocked", `${state.label} without the ${side} Desktop's ${key}`);
+        run = structuredClone(base);
+        holders(run).forEach((value) => (value[side][key] = wrongValues(value[side][key])[0]));
+        assert.equal(partOf(settle(run), state.part).result, "failed", `${state.label} with a wrong ${side} ${key}`);
+      }
+    }
+  }
+});
+
+test("the releases, the Desktops' versions and update state, and the staging service are required and judged", () => {
+  const facts = {
+    setup: ["staging.origin", "staging.fingerprint", "staging.build", "desktops.older.release", "desktops.newer.update.currentVersion", "desktops.older.update.enabled", "desktops.newer.update.status"],
+    provenance: ["known-good.desktop", "known-good.releaseInput.version", "candidate.build.listingSha256", "candidate.upstreamCi.status"],
+  };
+  const base = syntheticRun();
+  const holder = (run, name) => (name === "setup" ? partOf(run, "setup") : run.provenance.releases);
+  for (const [name, paths] of Object.entries(facts)) {
+    for (const path of paths) {
+      let run = structuredClone(base);
+      change(holder(run, name), path, (item, key) => delete item[key]);
+      assert.ok(["blocked", "failed"].includes(partOf(settle(run), name).result), `${name} without ${path}`);
+      run = structuredClone(base);
+      change(holder(run, name), path, (item, key) => (item[key] = wrongValues(item[key])[0]));
+      // The origin and fingerprint are judged where each Desktop saved them, in the later parts.
+      assert.ok(["blocked", "failed"].includes(summarize(settle(run)).result), `${name} with a wrong ${path}`);
+    }
+  }
+  let run = structuredClone(base);
+  partOf(run, "setup").staging.publishedPorts = { "8443/tcp": [{ HostPort: "8443" }] };
+  assert.equal(partOf(settle(run), "setup").result, "failed", "a staging service that publishes a port");
+  run = structuredClone(base);
+  run.provenance.releases.candidate.releaseInput.version = "0.1.15";
+  assert.equal(partOf(settle(run), "provenance").result, "failed", "a candidate release older than the known-good build's");
+});
+
+/** Every saved verdict and summary in a run: each record's gates, pass, summary and saved counts. */
+const VERDICT_KEYS = ["gates", "passed", "summary", "inOrder", "documentsLoaded", "documentsBeforeRelease", "expectedDocuments", "untouched", "workKept", "pageProblems", "sameDocument", "noListenerMs", "secondIntervalMs", "documents", "watchAcceptedAt"];
+const stripVerdicts = (value) => {
+  if (Array.isArray(value)) value.forEach(stripVerdicts);
+  else if (value && typeof value === "object") for (const key of Object.keys(value)) VERDICT_KEYS.includes(key) ? delete value[key] : stripVerdicts(value[key]);
+};
+
+test("the live run's verdicts and summaries only cross-check the observations: without them the run still settles, and one that contradicts them fails", () => {
+  const stripped = syntheticRun();
+  for (const name of CROSS_PART_NAMES) {
+    const part = partOf(stripped, name);
+    for (const key of ["selection", "restore", "handover", "trials", "selections"]) stripVerdicts(part[key]);
+  }
+  for (const finalAcceptance of MODES) {
+    const run = settle(stripped, finalAcceptance);
+    assert.equal(summarize(run).result, "passed", JSON.stringify(run.parts.map((part) => [part.part, part.violations, part.blocked])));
+    assert.equal(partOf(run, "cross-version-promotion").accepted.length, 7);
+    assert.equal(partOf(run, "cross-version-rollback").accepted.length, 6);
+  }
+  // Each gate the live run saved as failed fails its part, in every record.
+  const base = syntheticRun();
+  for (const transition of prescribedTransitions()) {
+    for (const gate of Object.keys(recordsOf(base, transition)[0].gates)) {
+      const run = structuredClone(base);
+      for (const record of recordsOf(run, transition)) record.gates[gate] = false;
+      assert.equal(partOf(settle(run), transition.part).result, "failed", `${transition.label} with its ${gate} check failed`);
+    }
+  }
+  const contradictions = {
+    "a summary's probe in another interval": (run) => (trialOf(run, "cross-version-promotion", "reload-2").promotion.summary.probe.interval = 1),
+    "a summary's work kept though it was lost": (run) => (trialOf(run, "cross-version-promotion", "navigate-1").promotion.summary.work = false),
+    "a saved document count": (run) => (trialOf(run, "cross-version-promotion", "reload-1").promotion.desktops.older.documentsBeforeRelease = 0),
+    "a saved work verdict": (run) => (trialOf(run, "cross-version-promotion", "navigate-1").promotion.desktops.newer.workKept.items.draft = "fail"),
+    "a saved untouched verdict": (run) => (trialOf(run, "cross-version-promotion", "navigate-1").promotion.desktops.newer.untouched = false),
+    "a saved navigation verdict": (run) => (trialOf(run, "cross-version-promotion", "navigate-2").promotion.probe.sameDocument = false),
+    "a saved order": (run) => variantRollbacks(run).forEach((record) => (record.chronology.inOrder = false)),
+    "a saved interval length": (run) => (trialOf(run, "cross-version-promotion", "navigate-1").promotion.noListenerMs += 5000),
+  };
+  for (const [name, alter] of Object.entries(contradictions)) {
+    const run = syntheticRun();
+    alter(run);
+    assert.equal(summarize(settle(run)).result, "failed", name);
+  }
+});
+
+test("each transition happens inside its part, after the one before it", () => {
+  let run = syntheticRun();
+  const first = trialOf(run, "cross-version-promotion", "navigate-2").olderRestore;
+  first.checkpoint.atMs = trialOf(run, "cross-version-promotion", "navigate-2").newerReturn.watchEvidence.fromMs + 5;
+  assert.match(partOf(settle(run), "cross-version-promotion").violations.map((item) => item.message).join("\n"), /began before navigate-2: the older Desktop's Restore Bundled Frontend ended/u);
+  run = syntheticRun();
+  partOf(run, "cross-version-rollback").handover.watchEvidence.toMs += 1e6;
+  assert.match(partOf(settle(run), "cross-version-rollback").violations.map((item) => item.message).join("\n"), /the end-state restart: it lies outside the cross-version-rollback part/u);
 });
 
 test("the cross-release report names both releases, the accepted upstream CI failure with its reason, the staging service and each sequence", () => {

@@ -28,6 +28,9 @@ export function mismatchProblems(page, { builtFor, installed }) {
   return problems;
 }
 
+/** The work items every check of a user's work reports, as work.mjs's checkWork names them. */
+export const WORK = ["route", "draft", "turn", "approval", "terminalCommand"];
+
 /**
  * The work items a window on the mismatch page can show. The stock app is not running there, so
  * the unsent draft is not on screen; the route stays in the address, and the turn, approval and

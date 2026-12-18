@@ -160,14 +160,28 @@ The service logs how many watches it answered, not whose. Desktop opens its watc
 
 A missing, misattributed or late watch fails the part, and no decision applies to that handover. Every new document needs its DOM check time and visible frame time, including each Desktop's first start on its bundled frontend and the unavailable page each native **Reload** probe meets. A document no frame showed fails its part.
 
-[`cross-release-rules.mjs`](cross-release-rules.mjs) settles the run, live and on reassessment, against the matrix the case prescribes, whatever arrays the run saved:
+[`cross-release-rules.mjs`](cross-release-rules.mjs) settles the run, live and on reassessment, against the matrix the case prescribes, whatever arrays the run saved. It derives each transition's case again from what the run observed, never from the checks or summaries it saved:
 
 - The run must hold every part, and the promotion and rollback parts every trial: navigation and native **Reload**, each in the first and in the second interval, then the rollback's variant start, each once.
-- Every prescribed document must have exactly one timed row of its kind, named by its step, in order. The rows of each Desktop in each part must number what that Desktop's own record of the documents its window loaded shows; the run saves that record as `documentEvents`.
-- Every prescribed choice, handover, restore and the final restart is recounted from each Desktop's own watch requests, as `watchRequests` saves them, with the roles, documents and expected watches the matrix gives.
-- What the run saved about each of these must equal what its sources give, and each record must refer to its own row.
+- The releases must map to their Desktops, the candidate's being newer. Each Desktop must report its own release with automatic updates off. The staging service must start with the known-good build, publish no port and join only the run's network.
+- Every prescribed document must have exactly one timed row of its kind, named by its step, in order, with the window's address. Each Desktop's own record of the documents its window loaded, which the run saves as `documentEvents`, must hold exactly one document for each of that Desktop's rows, at the same address, and none that no row records. Two Desktops' documents at the same moment stay apart, since each Desktop keeps its own record.
+- Every prescribed choice, handover, restore and the final restart is recounted from each Desktop's own watch requests, as `watchRequests` saves them, with the roles, documents and expected watches the matrix gives. Each happens inside the part that recorded it, after the one before it.
+- Each choice of the service needs Desktop's trust dialog, trusted. Desktop must save the staging service's origin and fingerprint. The window must show the build the matrix says is served, either with retention complete or on the mismatch page naming both releases, with neither the stock app nor the extension runtime started. The work must be intact where the case checks it.
+- Each **Restore Bundled Frontend** needs the mismatch page it started from, the bundled frontend, the cleared source and the work intact.
+- Each handover needs:
+  - the replacement's build listing and signing key;
+  - the moments of both intervals, as `timelineMs` records them (the old process told to stop and gone, the replacement told to listen and answering, the watches released), in order, with the watch window starting at the release;
+  - the service's own status afterwards, its open watches those of the watch record, none held, holding or stalled.
+- In each handover, each Desktop that follows must:
+  - show the served build, with the mismatch page checked again where it lands there;
+  - load from the old process's stop exactly one document after the release, plus the unavailable page before it when it ran the **Reload** probe;
+  - keep its work.
+- In each handover, each Desktop without a watcher must keep the document it had, marked at the start, load none, show no custom frontend, save no source and keep its work.
+- The trial's probe must be the one the matrix prescribes, in its interval, on the older Desktop. It is recorded with its action, its start and end inside that interval and its outcome. Navigation needs the view it opened in the same document, with no document loaded meanwhile. **Reload** needs Desktop's unavailable page as the document its row shows, begun and loaded during the probe.
+- The start and end states each sequence prescribes.
+- What the run saved about any of these, its checks, summaries and counts included, must equal what its observations give, and each record must refer to its own row.
 
-A missing part, trial, row, record or source is missing proof and blocks; a missing part is settled as blocked. A duplicate, a substitution or any contradiction fails. No decision applies to anything that depends on either. A saved run from before these sources were recorded blocks.
+A missing part, trial, row, record, observation or source is missing proof and blocks; a missing part is settled as blocked. A duplicate, a substitution, any contradiction or any observed failure fails. A decision applies only to a handover the rules settled, for the probe its trial prescribes, in a part with neither. A saved run from before these observations were recorded blocks.
 
 | Part | What it does |
 | --- | --- |
