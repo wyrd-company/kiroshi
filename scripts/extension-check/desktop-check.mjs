@@ -1,36 +1,35 @@
 #!/usr/bin/env node
 // The extension sign-in Desktop check: unmodified T3 Code Desktop with the signed Kiroshi frontend,
 // served by Kiroshi services on BOTH loopback (`http://127.0.0.1:3780`) and shared private HTTPS
-// (`https://kiroshi.lan:8443`). It proves, the way a user meets it, that:
-// - stock work needs no Kiroshi sign-in or pairing;
+// (`https://kiroshi.lan:8443`), both backed by a live HTTPS Dex OIDC provider (`https://dex.lan:5556/dex`).
+// It proves, the way a user meets it, that:
+// - stock work needs no Kiroshi sign-in or pairing on either loopback or shared HTTPS;
 // - on loopback, the window at `t3code://app` signs in with explicit same-origin POST confirmation
 //   (never minting on GET callback), reaches protected HTTP and WebSocket with explicit
 //   `Access-Control-Allow-Origin: t3code://app` (never wildcard), pairs the remote server, and
 //   receives a live paired thread event directly in the window;
 // - on shared private HTTPS (`https://kiroshi.lan:8443`), after fingerprint approval, the window
-//   reaches protected HTTP, WebSocket and a live paired thread event over HTTPS/WSS with explicit
-//   `t3code://app` CORS, while shared sign-in fails closed pending the code-transfer decision and
-//   unauthorized pairing destinations are refused before any network activity;
+//   completes real shared OIDC + PKCE + code-in-browser POST confirmation (never minting on GET),
+//   reaches protected HTTP and WSS with explicit `t3code://app` CORS, enforces fail-closed pairing
+//   destination authorization, pairs the configured private origin and receives a live paired
+//   thread event directly in the window over WSS;
 // - signing in, pairing, losing the paired server, signing out, session expiry and switching to
 //   shared HTTPS all leave stock work in the window usable, with Desktop's own connections untouched.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { Desktop } from "../signed-check/desktop.mjs";
-import { writeCertificates, writeProject, writeReplayMath } from "../signed-check/fixtures.mjs";
+import { writeProject, writeReplayMath } from "../signed-check/fixtures.mjs";
 import { Environment, run, ServiceHost, sleep, waitFor } from "../signed-check/lib.mjs";
 import { go } from "../signed-check/walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "../signed-check/work.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const servicePackage = join(root, "packages", "service");
-const { createAccounts } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "accounts.mjs")).href);
-const { privateDirectory } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "store.mjs")).href);
 
 const { values: options } = parseArgs({
   options: {
@@ -56,7 +55,7 @@ for (const name of ["kiroshi", "image", "out"]) {
 const APP = "t3code://app";
 const LOOP_ORIGIN = "http://127.0.0.1:3780";
 const LAN_ORIGIN = "https://kiroshi.lan:8443";
-const ISSUER = "http://127.0.0.1:5556/dex";
+const ISSUER = "https://dex.lan:5556/dex";
 const REMOTE = "http://127.0.0.1:3790";
 const FORWARD_LOOP = "http://127.0.0.1:3791";
 const SESSION_TTL = 180;
@@ -79,7 +78,6 @@ let loopHost;
 let lanHost;
 let loopProcess;
 let lanProcess;
-let lanSeededSession;
 let lanFingerprint;
 
 function check(area, name, pass, observed, shot) {
@@ -103,6 +101,30 @@ function provenance() {
   check("setup", "the image holds the release's verified Desktop and server", labels["dev.kiroshi.desktop.sha256"] === input.desktop.assets["linux-x64"].sha256 && labels["dev.kiroshi.server.sha256"] === input.server.assets["linux-x64"].sha256, labels);
 }
 
+/** Issues one synthetic CA and leaf certificates for both `kiroshi.lan` and `dex.lan`. */
+function writeTls(folder) {
+  mkdirSync(folder, { recursive: true });
+  const ssl = (args) => run("openssl", args, { cwd: folder });
+  ssl(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=Kiroshi Desktop check synthetic CA", "-keyout", "ca.key", "-out", "ca.pem"]);
+  const issue = (name, host) => {
+    ssl(["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", `/CN=${host}`, "-keyout", `${name}.key`, "-out", `${name}.csr`]);
+    writeFileSync(join(folder, `${name}.cnf`), `subjectAltName=DNS:${host}\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n`);
+    ssl(["x509", "-req", "-in", `${name}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", `${name}.cnf`, "-out", `${name}.pem`]);
+    chmodSync(join(folder, `${name}.pem`), 0o644);
+    chmodSync(join(folder, `${name}.key`), 0o644);
+  };
+  issue("kiroshi", "kiroshi.lan");
+  issue("dex", "dex.lan");
+  chmodSync(join(folder, "ca.pem"), 0o644);
+  return {
+    ca: join(folder, "ca.pem"),
+    kiroshiCert: join(folder, "kiroshi.pem"),
+    kiroshiKey: join(folder, "kiroshi.key"),
+    dexCert: join(folder, "dex.pem"),
+    dexKey: join(folder, "dex.key"),
+  };
+}
+
 function writeDex() {
   const folder = join(work, "dex");
   mkdirSync(folder);
@@ -110,7 +132,7 @@ function writeDex() {
   const config = {
     issuer: ISSUER,
     storage: { type: "memory" },
-    web: { http: "127.0.0.1:5556" },
+    web: { https: "0.0.0.0:5556", tlsCert: "/etc/dex/tls/dex.pem", tlsKey: "/etc/dex/tls/dex.key" },
     oauth2: { skipApprovalScreen: true, responseTypes: ["code"] },
     enablePasswordDB: true,
     staticPasswords: [{ email: USER.email, hash: USER.hash, username: "alice", userID: "alice-synthetic-id" }],
@@ -131,12 +153,8 @@ async function setup() {
   writeProject(join(work, "fixtures"));
   writeReplayMath(join(work, "fixtures"), join(kiroshi, "source"));
   chmodSync(join(work, "fixtures"), 0o755);
-  const tls = writeCertificates(join(work, "tls"), "kiroshi.lan");
+  const tls = writeTls(join(work, "tls"));
   for (const dir of ["state", "state-lan", "logs", "logs-lan", "plugins"]) mkdirSync(join(work, dir), { recursive: true });
-  // Seed a synthetic Kiroshi session in the shared HTTPS Controller's private store (shared sign-in
-  // confirmation code-transfer direction is held pending operator decision).
-  const seeded = createAccounts({ dir: privateDirectory(join(work, "state-lan", "controller")), owners: [], ttlMs: 3600_000 });
-  lanSeededSession = seeded.signIn({ issuer: ISSUER, subject: "alice-synthetic-id", name: "alice", email: USER.email });
 
   const dex = writeDex();
   run("docker", ["network", "create", names.network]);
@@ -144,7 +162,6 @@ async function setup() {
   await waitFor(() => environment.exec(names.desktop, "test -f /tmp/ready && echo yes || true") === "yes", "The Desktop container did not become ready", 60_000, 500);
 
   // Register the stock Replay agent on the remote server so we can trigger real thread events on it.
-  // Wait for start.sh's background setup to name the environment, then restart remote-env with devReplay.
   await waitFor(() => environment.desktopShell(`/opt/node/bin/node -e 'fetch("${REMOTE}/.well-known/t3/environment").then((r) => r.json()).then((d) => process.exit(d.label === "synthetic-remote" ? 0 : 1), () => process.exit(1))' && echo ready || true`) === "ready", "Remote server did not finish initial setup", 60_000, 500);
   await sleep(1500);
   environment.desktopShell(`mkdir -p /home/t3/remote-env/userdata && cat >/home/t3/remote-env/userdata/settings.json <<'JSON'
@@ -156,13 +173,13 @@ pkill -f '[t]3 serve --port 3790' || true`);
   await waitFor(() => environment.desktopShell("grep -q 'Pairing URL' /tmp/remote-server.log && echo up || true") === "up", "Remote server did not restart with Replay agent", 30_000, 500);
   environment.desktopShell("/opt/t3-server/t3 environment name --base-dir /home/t3/remote-env synthetic-remote >/dev/null 2>&1; /opt/t3-server/t3 project add --base-dir /home/t3/remote-env /home/t3/remote-sandbox >/dev/null 2>&1 || true");
 
-  // Loopback service and Dex share Desktop's network namespace.
-  run("docker", ["run", "-d", "--name", names.dex, "--network", `container:${names.desktop}`, ...mounts([[dex.folder, "/etc/dex/check"]]), options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
-  run("docker", ["run", "-d", "--name", names.loop, "--network", `container:${names.desktop}`, "--user", "1000:1000", ...mounts([[join(root, "packages", "service"), "/service"], [join(root, "packages", "service-contract"), "/service-contract"], [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"], [join(work, "plugins"), "/plugins"], [here, "/extension-check"], [join(work, "logs"), "/logs", "rw"], [join(work, "state"), "/state", "rw"]]), options["service-image"], "sleep", "infinity"]);
-  // Shared private HTTPS service runs on the Docker bridge network as `kiroshi.lan`.
-  run("docker", ["run", "-d", "--name", names.lan, "--network", names.network, "--network-alias", "kiroshi.lan", "--user", "1000:1000", ...mounts([[join(root, "packages", "service"), "/service"], [join(root, "packages", "service-contract"), "/service-contract"], [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"], [join(work, "plugins"), "/plugins"], [tls.cert, "/tls/cert.pem"], [tls.key, "/tls/key.pem"], [tls.ca, "/tls/ca.pem"], [dex.secretFile, "/tls/client-secret"], [join(work, "logs-lan"), "/logs", "rw"], [join(work, "state-lan"), "/state", "rw"]]), options["service-image"], "sleep", "infinity"]);
+  // Dex runs on the shared network as `dex.lan` over HTTPS so both the loopback service and the
+  // shared HTTPS service authenticate against the same live OIDC provider.
+  run("docker", ["run", "-d", "--name", names.dex, "--network", names.network, "--network-alias", "dex.lan", ...mounts([[dex.folder, "/etc/dex/check"], [tls.dexCert, "/etc/dex/tls/dex.pem"], [tls.dexKey, "/etc/dex/tls/dex.key"]]), options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
+  run("docker", ["run", "-d", "--name", names.loop, "--network", `container:${names.desktop}`, "--user", "1000:1000", "-e", "NODE_EXTRA_CA_CERTS=/tls/ca.pem", ...mounts([[join(root, "packages", "service"), "/service"], [join(root, "packages", "service-contract"), "/service-contract"], [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"], [join(work, "plugins"), "/plugins"], [here, "/extension-check"], [tls.ca, "/tls/ca.pem"], [join(work, "logs"), "/logs", "rw"], [join(work, "state"), "/state", "rw"]]), options["service-image"], "sleep", "infinity"]);
+  run("docker", ["run", "-d", "--name", names.lan, "--network", names.network, "--network-alias", "kiroshi.lan", "--user", "1000:1000", "-e", "NODE_EXTRA_CA_CERTS=/tls/ca.pem", ...mounts([[join(root, "packages", "service"), "/service"], [join(root, "packages", "service-contract"), "/service-contract"], [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"], [join(work, "plugins"), "/plugins"], [here, "/extension-check"], [tls.kiroshiCert, "/tls/cert.pem"], [tls.kiroshiKey, "/tls/key.pem"], [tls.ca, "/tls/ca.pem"], [dex.secretFile, "/tls/client-secret"], [join(work, "logs-lan"), "/logs", "rw"], [join(work, "state-lan"), "/state", "rw"]]), options["service-image"], "sleep", "infinity"]);
 
-  await waitFor(() => environment.exec(names.loop, `node -e 'fetch("${ISSUER}/.well-known/openid-configuration").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))' && echo up || true`) === "up", "Dex did not start", 30_000, 500);
+  await waitFor(() => environment.exec(names.loop, `node -e 'fetch("${ISSUER}/.well-known/openid-configuration").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))' && echo up || true`) === "up", "Dex did not start over HTTPS", 30_000, 500);
   loopHost = new ServiceHost(environment, { container: names.loop, origin: LOOP_ORIGIN, listen: "127.0.0.1:3780", controlBase: 4100, label: "loop" });
   loopProcess = loopHost.start({ build: "/builds/kiroshi", extra: ["--oidc-issuer", ISSUER, "--oidc-client-id", "kiroshi-personal", "--session-ttl", String(SESSION_TTL)] });
   const ready = await loopHost.ready(loopProcess, "ready");
@@ -177,7 +194,7 @@ pkill -f '[t]3 serve --port 3790' || true`);
   const lanReady = await lanHost.ready(lanProcess, "ready");
   await lanHost.ready(lanProcess);
   lanFingerprint = lanReady.fingerprint;
-  check("setup", "the shared private HTTPS service serves the signed frontend on https://kiroshi.lan:8443 with explicit pairing allowlist", lanReady.origin === LAN_ORIGIN && lanReady.signIn?.redirectUri === `${LAN_ORIGIN}/oauth/callback`, { origin: lanReady.origin, fingerprint: lanReady.fingerprint });
+  check("setup", "the shared private HTTPS service serves the signed frontend on https://kiroshi.lan:8443 with confidential OIDC client and explicit pairing allowlist", lanReady.origin === LAN_ORIGIN && lanReady.signIn?.issuer === ISSUER && lanReady.signIn?.redirectUri === `${LAN_ORIGIN}/oauth/callback`, { origin: lanReady.origin, signIn: lanReady.signIn, fingerprint: lanReady.fingerprint });
 
   const { chromium } = await import(join(kiroshi, "source", "apps", "web", "node_modules", "playwright", "index.mjs"));
   desktop = new Desktop(environment, { cdp: `http://127.0.0.1:${options["cdp-port"]}`, chromium, switches: [] });
@@ -275,12 +292,47 @@ function checkOriginHeaders(container, originUrl, { ca } = {}) {
   return JSON.parse(run("docker", ["exec", container, "node", "-e", script]));
 }
 
-/** Signs in: the window starts it, the stand-in browser lands on confirmation page, then submits same-origin POST with the code, and the window polls. */
-async function signIn(tag) {
+/**
+ * Signs in via real OIDC + PKCE + code-in-browser POST confirmation:
+ * 1. Window starts sign-in and receives the confirmation code.
+ * 2. Stand-in browser logs in at Dex over HTTPS and lands on GET /oauth/callback (confirmation page).
+ * 3. Window polls BEFORE POST confirmation and verifies status stays `pending` (GET mints nothing).
+ * 4. Stand-in browser submits the code over same-origin POST.
+ * 5. Window polls again and receives the Kiroshi session once.
+ */
+async function signIn(tag, { area = "sign-in", container = names.loop, expectedOrigin = LOOP_ORIGIN } = {}) {
   const started = await windowApi("auth/sign-in", { method: "POST" });
-  const browser = JSON.parse(environment.exec(names.loop, `node /extension-check/form-sign-in.mjs '${started.body.authorizationUrl}' '${USER.email}' '${USER.password}' '${started.body.confirmation.code}'`));
+  const landed = JSON.parse(environment.exec(container, `node /extension-check/form-sign-in.mjs '${started.body.authorizationUrl}' '${USER.email}' '${USER.password}'`));
+  const beforeConfirm = await windowApi(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
+  const confirmed = JSON.parse(environment.exec(container, `node /extension-check/form-sign-in.mjs --confirm '${landed.landed}' '${landed.token}' '${started.body.confirmation.code}'`));
   const done = await windowApi(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
-  check("sign-in", `${tag}: the window starts sign-in, GET callback renders the confirmation page with warning, same-origin POST confirms with the code, and the window receives the session`, started.status === 201 && browser.sawLoginForm && browser.landed === `${LOOP_ORIGIN}/oauth/callback` && browser.getStatus === 200 && browser.getHeading === "Confirm Kiroshi sign-in" && browser.sawConfirmationForm && browser.hasWarning && browser.status === 200 && browser.heading === "Signed in to Kiroshi" && done.status === 200 && done.body?.status === "signed_in", { origin: started.origin, start: started.status, browser, poll: { status: done.status, state: done.body?.status, user: done.body?.user?.email } });
+  check(
+    area,
+    `${tag}: window starts sign-in, GET callback shows account/service/warning and leaves poll pending, same-origin POST confirms with Desktop's code, and window receives session`,
+    started.status === 201 &&
+      landed.sawLoginForm &&
+      landed.landed === `${expectedOrigin}/oauth/callback` &&
+      landed.getStatus === 200 &&
+      landed.getHeading === "Confirm Kiroshi sign-in" &&
+      landed.sawConfirmationForm &&
+      landed.hasAccount &&
+      landed.hasService &&
+      landed.hasWarning &&
+      beforeConfirm.status === 200 &&
+      beforeConfirm.body?.status === "pending" &&
+      confirmed.status === 200 &&
+      confirmed.heading === "Signed in to Kiroshi" &&
+      done.status === 200 &&
+      done.body?.status === "signed_in",
+    {
+      origin: started.origin,
+      start: started.status,
+      landed: { landed: landed.landed, getStatus: landed.getStatus, getHeading: landed.getHeading, sawLoginForm: landed.sawLoginForm, sawConfirmationForm: landed.sawConfirmationForm, hasAccount: landed.hasAccount, hasService: landed.hasService, hasWarning: landed.hasWarning },
+      beforeConfirm: beforeConfirm.body?.status,
+      confirmed,
+      poll: { status: done.status, state: done.body?.status, user: done.body?.user?.email },
+    },
+  );
   return done.body?.session;
 }
 
@@ -345,7 +397,7 @@ async function main() {
   const anonymous = await windowApi("auth/session");
   check("window", "the window at t3code://app reaches the loopback extension API with explicit t3code://app CORS", anonymous.origin === APP && anonymous.apiUrl === `${LOOP_ORIGIN}/api/` && anonymous.status === 401 && anonymous.body?.error?.reason === "missing", anonymous);
 
-  const session = await signIn("first sign-in");
+  const session = await signIn("loopback first sign-in");
   const me = await windowApi("auth/session", { session });
   check("window", "with the session, the window's HTTP request on loopback is answered for that user", me.status === 200 && me.body?.user?.email === USER.email, { status: me.status, user: me.body?.user?.email });
   const opened = await windowSocket(session);
@@ -383,7 +435,7 @@ async function main() {
   check("sign-out", "signing out from the window revokes the session on HTTP and closes the window's WebSocket", signedOut.status === 200 && after.status === 401 && after.body?.error?.reason === "revoked" && socket?.messages?.some((message) => message.type === "error" && message.error?.reason === "revoked") && socket?.closed?.code === 1008, { signOut: signedOut.status, after: after.body?.error, socket });
   await stockWork("sign-out", "after-sign-out", stock);
 
-  const second = await signIn("second sign-in");
+  const second = await signIn("loopback second sign-in");
   const reopened = await windowSocket(second);
   const expiredSocket = await waitFor(async () => {
     const state = await socketState();
@@ -408,23 +460,24 @@ async function main() {
   const lanRetention = await desktop.waitRetention();
   const savedSource = desktop.savedSource();
   const savedFingerprint = savedSource?.publicKey ? createHash("sha256").update(savedSource.publicKey).digest("hex").slice(0, 24).replace(/.{4}(?=.)/gu, "$& ") : null;
-  check("shared-https", "Desktop approves the shared private HTTPS service's fingerprint and loads the signed Kiroshi frontend", lanPicker.dialog !== null && lanLoad.usable && lanLoad.state.customFrontend === true && lanRetention.state === "complete" && savedFingerprint === lanFingerprint, { origin: savedSource?.server, fingerprint: savedFingerprint, expected: lanFingerprint, retention: lanRetention.state }, environment.screenshot("shared-https-loaded"));
+  check("shared-https", "Desktop approves the shared private HTTPS service's fingerprint and loads the signed Kiroshi frontend without signing in", lanPicker.dialog !== null && lanLoad.usable && lanLoad.state.customFrontend === true && lanRetention.state === "complete" && savedFingerprint === lanFingerprint && !readdirSync(join(work, "state-lan", "controller")).includes("sessions.json"), { origin: savedSource?.server, fingerprint: savedFingerprint, expected: lanFingerprint, retention: lanRetention.state }, environment.screenshot("shared-https-loaded"));
 
-  // From inside the Desktop window loaded from https://kiroshi.lan:8443:
   const lanAnon = await windowApi("auth/session");
-  const lanSignInPending = await windowApi("auth/sign-in", { method: "POST" });
-  check("shared-https", "from the Desktop window on shared HTTPS, absent-Origin requests succeed with explicit t3code://app CORS and shared sign-in fails closed pending direction choice", lanAnon.origin === APP && lanAnon.apiUrl === `${LAN_ORIGIN}/api/` && lanAnon.status === 401 && lanAnon.body?.error?.reason === "missing" && lanSignInPending.status === 501 && lanSignInPending.body?.error?.code === "sign_in_confirmation_pending", { anon: lanAnon, signIn: lanSignInPending });
+  check("shared-https", "from the Desktop window on shared HTTPS, absent-Origin requests succeed with explicit t3code://app CORS and require a session", lanAnon.origin === APP && lanAnon.apiUrl === `${LAN_ORIGIN}/api/` && lanAnon.status === 401 && lanAnon.body?.error?.reason === "missing", lanAnon);
 
-  const lanMe = await windowApi("auth/session", { session: lanSeededSession.token });
-  check("shared-https", "with a seeded synthetic session, the Desktop window's protected HTTP request over shared private HTTPS succeeds", lanMe.status === 200 && lanMe.body?.user?.email === USER.email, { status: lanMe.status, user: lanMe.body?.user?.email });
+  // Real shared HTTPS sign-in: Desktop starts, browser signs in at Dex over HTTPS and enters Desktop's code on the HTTPS confirmation page, Desktop finishes automatically.
+  const lanSession = await signIn("shared HTTPS sign-in", { area: "shared-https", container: names.lan, expectedOrigin: LAN_ORIGIN });
 
-  const lanDeniedPair = await windowApi("pairings", { method: "POST", session: lanSeededSession.token, body: { link: `${REMOTE}/pair#token=synthetic`, environmentId } });
+  const lanMe = await windowApi("auth/session", { session: lanSession });
+  check("shared-https", "with the confirmed shared session, the Desktop window's protected HTTP request over shared private HTTPS succeeds", lanMe.status === 200 && lanMe.body?.user?.email === USER.email, { status: lanMe.status, user: lanMe.body?.user?.email });
+
+  const lanDeniedPair = await windowApi("pairings", { method: "POST", session: lanSession, body: { link: `${REMOTE}/pair#token=synthetic`, environmentId } });
   const lanLink = JSON.parse(environment.desktopShell(`/opt/t3-server/t3 auth pairing create --base-dir /home/t3/remote-env --base-url ${FORWARD_LAN} --json`)).pairUrl;
-  const lanPaired = await windowApi("pairings", { method: "POST", session: lanSeededSession.token, body: { link: lanLink, environmentId } });
-  const lanConfirmed = await windowApi(`pairings/${environmentId}`, { session: lanSeededSession.token });
+  const lanPaired = await windowApi("pairings", { method: "POST", session: lanSession, body: { link: lanLink, environmentId } });
+  const lanConfirmed = await windowApi(`pairings/${environmentId}`, { session: lanSession });
   check("shared-https", "shared HTTPS service refuses an unconfigured destination and pairs the explicitly configured private origin from the Desktop window", lanDeniedPair.status === 403 && lanDeniedPair.body?.error?.reason === "destination_not_allowed" && lanPaired.status === 201 && lanConfirmed.body?.state === "confirmed", { denied: lanDeniedPair.body?.error, paired: lanPaired.status, confirmed: lanConfirmed.body?.state });
 
-  const lanSocket = await windowSocket(lanSeededSession.token);
+  const lanSocket = await windowSocket(lanSession);
   const lanSub = await windowSubscribeThread("lan-threads", environmentId);
   const lanStarted = triggerRemoteThread("Shared HTTPS Desktop live event");
   const lanEvent = await waitFor(async () => (await socketState())?.messages?.find((m) => m.type === "event" && m.subscriptionId === "lan-threads") ?? null, "No live thread event reached the Desktop window over shared private HTTPS WSS", 25_000, 300);
@@ -470,7 +523,7 @@ try {
 
 function report() {
   const cell = (value) => String(value).replace(/\|/gu, "\\|").replace(/\n/gu, " ");
-  const lines = [`# Kiroshi extension sign-in Desktop check: ${results.status}`, "", `Revision \`${results.provenance?.revision}\`${results.provenance?.clean ? "" : " (with uncommitted changes)"}; Kiroshi build at \`${results.provenance?.build?.revision}\`; image \`${options.image}\` (${results.provenance?.image?.id}); ${results.passed} checks passed and ${results.failed} failed, from ${results.started} to ${results.finished}. Every account, project and credential is synthetic. Shared private HTTPS checks use a seeded synthetic session while the shared sign-in confirmation code-transfer direction is pending.`, ""];
+  const lines = [`# Kiroshi extension sign-in Desktop check: ${results.status}`, "", `Revision \`${results.provenance?.revision}\`${results.provenance?.clean ? "" : " (with uncommitted changes)"}; Kiroshi build at \`${results.provenance?.build?.revision}\`; image \`${options.image}\` (${results.provenance?.image?.id}); ${results.passed} checks passed and ${results.failed} failed, from ${results.started} to ${results.finished}. Every account, project and credential is synthetic; both loopback and shared private HTTPS sign in through the live HTTPS OIDC provider and explicit code-in-browser POST confirmation.`, ""];
   if (results.error) lines.push("## Stopped early", "", "```", results.error, "```", "");
   lines.push("| Result | Area | Check | Observed | Screenshot |", "| --- | --- | --- | --- | --- |");
   for (const entry of results.checks) lines.push(`| ${entry.pass ? "pass" : "**FAIL**"} | ${entry.area} | ${cell(entry.name)} | \`${cell(JSON.stringify(entry.observed)).slice(0, 500)}\` | ${entry.screenshot ? `[${entry.screenshot}](${entry.screenshot})` : ""} |`);

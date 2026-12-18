@@ -25,8 +25,6 @@ const requireService = createRequire(join(servicePackage, "package.json"));
 const WebSocket = requireService("ws");
 // The stock client the service itself uses, from the service package's frozen install.
 const { T3Client } = await import(pathToFileURL(join(servicePackage, "node_modules", "@wyrd-company", "t3code-lib", "dist", "index.js")).href);
-const { createAccounts } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "accounts.mjs")).href);
-const { privateDirectory } = await import(pathToFileURL(join(servicePackage, "src", "extensions", "store.mjs")).href);
 
 const { values: options } = parseArgs({
   options: {
@@ -386,7 +384,7 @@ async function signInChecks(service, { area, callback, user = USERS.alice }) {
   const signed = await browserSignIn(service, user, area);
   const params = signed.authorization.searchParams;
   check(area, "the authorization request uses PKCE S256, state and nonce and names this mode's callback", params.get("code_challenge_method") === "S256" && /^[\w-]{43}$/u.test(params.get("code_challenge") ?? "") && params.get("state") && params.get("nonce") && params.get("redirect_uri") === callback && !signed.authorization.href.includes(signed.started.secret) && !signed.authorization.href.includes(signed.started.confirmation.code.replace("-", "")), { redirect_uri: params.get("redirect_uri"), code_challenge_method: params.get("code_challenge_method"), scope: params.get("scope") });
-  check(area, "GET callback shows the protected confirmation page (account, service, warning) without minting a session", signed.getStatus === 200 && signed.getHeading === "Confirm Kiroshi sign-in" && signed.getBodyText.includes(user.email) && signed.getBodyText.includes(service.origin) && /someone else sent you this link/iu.test(signed.getBodyText) && signed.beforeConfirm.status === 200 && signed.beforeConfirm.body?.status === "pending", { getStatus: signed.getStatus, getHeading: signed.getHeading, beforeConfirm: signed.beforeConfirm.body });
+  check(area, "GET callback shows the protected confirmation page (account, service, warning) without minting a session", signed.getStatus === 200 && signed.getHeading === "Confirm Kiroshi sign-in" && signed.getBodyText.includes(user.email) && signed.getBodyText.includes(service.origin) && /your own Desktop window/iu.test(signed.getBodyText) && /unsolicited/iu.test(signed.getBodyText) && signed.beforeConfirm.status === 200 && signed.beforeConfirm.body?.status === "pending", { getStatus: signed.getStatus, getHeading: signed.getHeading, beforeConfirm: signed.beforeConfirm.body });
   check(area, "explicit same-origin POST confirmation completes the sign-in in the browser", signed.status === 200 && signed.heading === "Signed in to Kiroshi" && signed.callbackUrl.startsWith(callback), { status: signed.status, heading: signed.heading, callback: signed.callbackUrl.split("?")[0] });
   check(area, "the poll with the attempt's secret received the session after POST confirmation", signed.done.status === 200 && signed.done.body.status === "signed_in" && signed.done.body.user.email === user.email && signed.done.body.user.issuer === issuer, { status: signed.done.status, user: signed.done.body?.user });
   const again = await api(service)(`auth/sign-in/${signed.started.attemptId}`, { method: "POST", body: { secret: signed.started.secret } });
@@ -653,32 +651,12 @@ async function main() {
   check("forwarded", "the container's service listened on its own interface and completed the sign-in it received through the forwarded port", forwardedLogs.includes('"host":"0.0.0.0","port":3780') && forwardedLogs.includes('"event":"sign-in-completed"'), { listening: /"event":"listening"[^\n]*/u.exec(forwardedLogs)?.[0] });
 
   const shared = await startKiroshi("shared", { port: ports.shared, origin: `https://kiroshi.lan:${ports.shared}`, extra: ["--tls-cert", tls.cert, "--tls-key", tls.key, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", dex.secretFile], ca: tls.ca, address: "127.0.0.1" });
-  const sharedStart = await api(shared)("auth/sign-in", { method: "POST" });
-  const sharedGetCb = await request(`${shared.origin}/oauth/callback?code=x&state=y`, { ca: shared.ca, address: shared.address });
-  check("shared", "shared Controller fails closed on sign-in initiation and GET callback pending code-transfer direction decision", sharedStart.status === 501 && sharedStart.body?.error?.code === "sign_in_confirmation_pending" && sharedGetCb.status === 501, { start: sharedStart.body?.error, callbackStatus: sharedGetCb.status });
+  const sharedSigned = await signInChecks(shared, { area: "shared", callback: `https://kiroshi.lan:${ports.shared}/oauth/callback` });
   const plain = await request(`http://127.0.0.1:${ports.shared}/api/auth/session`, {}).catch((error) => ({ error: error.code ?? error.message }));
   check("shared", "the shared service answers only over HTTPS", plain.error !== undefined || plain.status >= 400, plain);
-
-  // Seed a synthetic Kiroshi session directly in the shared Controller's private store (held pending
-  // shared sign-in confirmation direction) to verify shared HTTPS CORS, origin checks, WS and fail-closed pairing policy.
+  const sharedDefaultPair = await api(shared)("pairings", { method: "POST", session: sharedSigned.session, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
+  check("shared", "shared Controller fails closed on pairing destinations by default before any network activity", sharedDefaultPair.status === 403 && sharedDefaultPair.body?.error?.reason === "destination_not_allowed", sharedDefaultPair.body?.error);
   await stopChild(shared.process);
-  const seededAccounts = createAccounts({ dir: privateDirectory(join(shared.state, "controller")), owners: [], ttlMs: 3600_000 });
-  const seeded = seededAccounts.signIn({ issuer, subject: "alice-synthetic-id", name: "alice", email: USERS.alice.email });
-  const sharedRestarted = await startKiroshi("shared-seeded", { port: ports.shared, origin: `https://kiroshi.lan:${ports.shared}`, extra: ["--tls-cert", tls.cert, "--tls-key", tls.key, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", dex.secretFile], ca: tls.ca, address: "127.0.0.1", state: shared.state });
-  const sharedAbsent = await api(sharedRestarted)("auth/session", { session: seeded.token, origin: null });
-  const sharedBad = [];
-  for (const bad of [FOREIGN, "null", ""]) {
-    const h = await api(sharedRestarted)("auth/session", { session: seeded.token, origin: bad });
-    const w = await openEvents(sharedRestarted, { origin: bad });
-    sharedBad.push({ origin: bad, http: h.status, ws: w.refused });
-  }
-  const sharedWs = await openEvents(sharedRestarted);
-  sharedWs.send({ type: "hello", apiVersion: "1.0", session: seeded.token });
-  const sharedWelcome = await sharedWs.next((message) => message.type === "welcome");
-  sharedWs.socket?.close();
-  const sharedDefaultPair = await api(sharedRestarted)("pairings", { method: "POST", session: seeded.token, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
-  check("shared", "shared HTTPS service answers absent Origin with explicit t3code://app, rejects null/empty/foreign origins, welcomes WSS and fails closed on pairing destinations by default (seeded synthetic session)", sharedAbsent.status === 200 && sharedAbsent.headers["access-control-allow-origin"] === APP && !sharedAbsent.headers["access-control-allow-credentials"] && sharedBad.every((e) => e.http === 401 && e.ws === 403) && sharedWelcome?.apiVersion === "1.0" && sharedDefaultPair.status === 403 && sharedDefaultPair.body?.error?.reason === "destination_not_allowed", { cors: sharedAbsent.headers["access-control-allow-origin"], bad: sharedBad, welcome: sharedWelcome, defaultPair: sharedDefaultPair.body?.error });
-  await stopChild(sharedRestarted.process);
 
   await pkceControls(loopback);
 
