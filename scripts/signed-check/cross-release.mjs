@@ -429,7 +429,7 @@ async function chooseService(entry, side, work, trigger, sequence, { others = {}
   const digest = landing.usable ? await indexDigest(desktop).catch(() => null) : null;
   const workCheck = work ? await checkWork(desktop, work, { navigate: kind === "kiroshi" }) : null;
   const kept = workCheck ? workItems(workCheck.items, kind === "mismatch" ? MISMATCH_WORK : undefined) : null;
-  const record = { trigger, kind, served: activeRole, picker, fingerprintPrompt: picker.dialog !== null, savedFingerprint: fingerprint, savedServer: saved?.server ?? null, serviceFingerprint, load: landing.load, page: landing.page ?? null, retention: retention?.state ?? null, servedBuild: roleOfDigest(digest) ?? digest, work: workCheck?.items ?? null, screenshot: side.environment.screenshot(shotName(side.side, `${entry.part}-chosen`)) };
+  const record = { trigger, kind, served: activeRole, picker, fingerprintPrompt: picker.dialog !== null, savedFingerprint: fingerprint, savedServer: saved?.server ?? null, serviceFingerprint, load: landing.load, page: landing.page ?? null, retention: retention?.state ?? null, servedBuild: roleOfDigest(digest) ?? digest, workRoute: work?.route ?? null, work: workCheck?.items ?? null, screenshot: side.environment.screenshot(shotName(side.side, `${entry.part}-chosen`)) };
   const label = `${side.side}: ${trigger}`;
   const gates = {
     fingerprintPrompt: check(entry, record.fingerprintPrompt, `${label}: Desktop did not ask to compare the service's fingerprint`),
@@ -471,7 +471,7 @@ async function restoreFromMismatch(entry, side, work, trigger, sequence, { expec
   const saved = desktop.savedSource()?.server ?? null;
   const state = await desktop.state();
   const workCheck = work ? await checkWork(desktop, work, { navigate: true }) : null;
-  const record = { trigger, pageBefore: page, load: landing.load, saved, customFrontend: state.customFrontend, work: workCheck?.items ?? null, screenshot: side.environment.screenshot(shotName(side.side, `${entry.part}-restored`)) };
+  const record = { trigger, pageBefore: page, load: landing.load, saved, customFrontend: state.customFrontend, workRoute: work?.route ?? null, work: workCheck?.items ?? null, screenshot: side.environment.screenshot(shotName(side.side, `${entry.part}-restored`)) };
   const label = `${side.side}: ${trigger}`;
   record.gates = {
     bundled: check(entry, landing.usable && state.customFrontend === false, `${label}: the window did not reach the bundled frontend`),
@@ -486,6 +486,8 @@ async function restoreFromMismatch(entry, side, work, trigger, sequence, { expec
 }
 
 let probeTargets = 0;
+// The newer Desktop's work from the variant trial, which the final restart checks again.
+let carriedNewerWork = null;
 
 /**
  * Replaces the staging service process under the same key through the three signed-handover
@@ -506,16 +508,14 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     return ms;
   };
   const before = {};
-  for (const { side, work } of [...watching, ...idle]) {
+  // Each Desktop's document and route as the handover starts, observed before anything navigates:
+  // a lost route is recorded, never repaired.
+  for (const { side } of [...watching, ...idle]) {
     const { desktop } = sides[side];
-    const state = await desktop.state();
-    if (work && !state.mismatch && state.hash !== work.route) {
-      await go(desktop.page, work.route);
-      await sleep(1000);
-    }
     const marker = await desktop.mark();
     before[side] = { ...(await desktop.state()), marker };
   }
+  const workOf = Object.fromEntries([...watching, ...idle].map(({ side, work }) => [side, work ?? null]));
   const next = service.start({ ...replacement, holdListen: true });
   await service.ready(next, "holding");
   record.replacementReady = service.events(next).find((event) => event.event === "ready");
@@ -564,7 +564,7 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     const after = reloadProbe ? (record.probe.intermediate.timeOrigin ?? before[side].timeOrigin) : before[side].timeOrigin;
     const kind = release[servedRole].version === s.version ? "kiroshi" : "mismatch";
     const outcome = await land(entry, s, kind, released, after, `${label}, after the release`, steps[side]);
-    record.desktops[side] = { landing: kind, reloadProbe, load: outcome.load, page: outcome.page ?? null, screenshot: s.environment.screenshot(shotName(side, `${entry.part}-${label.split(" ")[0]}-landed`)) };
+    record.desktops[side] = { landing: kind, reloadProbe, workRoute: workOf[side]?.route ?? null, routeBefore: before[side].hash ?? null, load: outcome.load, page: outcome.page ?? null, screenshot: s.environment.screenshot(shotName(side, `${entry.part}-${label.split(" ")[0]}-landed`)) };
   }
   // A Desktop without a watcher gets nothing: give the release as long to reach it as a reload takes.
   if (idle.length || !watching.length) await sleep(watching.length ? 3000 : 8000);
@@ -594,7 +594,7 @@ async function crossHandover(entry, { label, replacement, watching = [], idle = 
     const state = await s.desktop.state();
     const documents = new Set(s.desktop.since(stopped, "load").map((event) => event.at)).size;
     const workCheck = work ? await checkWork(s.desktop, work, { navigate: true }) : null;
-    record.desktops[side] = { landing: "none: no watcher", before: { timeOrigin: before[side].timeOrigin, marker: before[side].marker }, after: { timeOrigin: state.timeOrigin, marker: state.marker, unavailable: state.unavailable }, untouched: state.timeOrigin === before[side].timeOrigin && state.marker === before[side].marker && !state.unavailable, customFrontend: state.customFrontend, documentsLoaded: documents, saved: s.desktop.savedSource()?.server ?? null, work: workCheck?.items ?? null, workKept: workCheck ? workItems(workCheck.items) : { items: {}, passed: true } };
+    record.desktops[side] = { landing: "none: no watcher", workRoute: work?.route ?? null, routeBefore: before[side].hash ?? null, before: { timeOrigin: before[side].timeOrigin, marker: before[side].marker }, after: { timeOrigin: state.timeOrigin, marker: state.marker, unavailable: state.unavailable }, untouched: state.timeOrigin === before[side].timeOrigin && state.marker === before[side].marker && !state.unavailable, customFrontend: state.customFrontend, documentsLoaded: documents, saved: s.desktop.savedSource()?.server ?? null, work: workCheck?.items ?? null, workKept: workCheck ? workItems(workCheck.items) : { items: {}, passed: true } };
   }
   record.statusAfter = service.control(next, "GET", "/status").watches;
   const settled = Date.now();
@@ -701,9 +701,10 @@ async function main() {
       side.desktop = new Desktop(side.environment, { cdp: `http://127.0.0.1:${side.cdpPort}`, chromium, switches: [`--log-net-log=${netLogOf(side.side)}`] });
       const launched = await side.desktop.launch();
       await land(entry, side, "welcome", launched, null, "Desktop start on its bundled frontend, at its welcome", "start");
+      const welcomeScreenshot = side.environment.screenshot(shotName(side.side, "bundled-welcome"));
       await completeWelcome(side);
       const facts = await desktopFacts(side);
-      entry.desktops[side.side] = { container: side.environment.names.desktop, image: side.image, release: side.version, ...facts, screenshot: side.environment.screenshot(shotName(side.side, "bundled-start")) };
+      entry.desktops[side.side] = { container: side.environment.names.desktop, image: side.image, release: side.version, ...facts, welcomeScreenshot, screenshot: side.environment.screenshot(shotName(side.side, "bundled-onboarded")) };
       expect(facts.update?.currentVersion === side.version, `The ${side.side} Desktop reports ${facts.update?.currentVersion}, not ${side.version}`);
       expect(facts.autoUpdate.startsWith("off"), `The ${side.side} Desktop's automatic updates are ${facts.autoUpdate}`);
     }
@@ -754,6 +755,8 @@ async function main() {
       await older.desktop.waitRetention();
       const olderWork = await buildWork(older.desktop, `cvp${index + 1}-older`);
       const newerWork = await buildWork(newerSide.desktop, `cvp${index + 1}-newer`);
+      // The variant's newer work stays on that Desktop through its Restore and the final restart.
+      if (variant) carriedNewerWork = newerWork;
       trial.work = { older: olderWork.route, newer: newerWork.route };
       trial.start = { older: await sideState(older), newer: await sideState(newerSide), served: activeRole };
       step(entry, trial.sequence, "start", `the service serves the known-good build; the older Desktop runs it (${trial.start.older.frontend}, saved ${trial.start.older.saved}), the newer Desktop its bundled frontend (saved ${trial.start.newer.saved}); each holds its own pending approval, running turn, unsent draft and terminal command`);
@@ -786,8 +789,11 @@ async function main() {
     // The end state, shown directly: a restart under the same key, which the older Desktop follows
     // and the newer Desktop does not see.
     entry.sequence = [];
+    // The older Desktop gets new work; the newer Desktop keeps the variant's, checked as it stands.
     const work = await buildWork(sides.older.desktop, "rollback-end");
-    entry.handover = await crossHandover(entry, { label: "restart to show which Desktop follows the service", replacement: {}, watching: [{ side: "older", work }], idle: [{ side: "newer" }], sequence: entry.sequence, steps: { older: "end restart" } });
+    expect(carriedNewerWork !== null, "cross-version-promotion did not leave the variant's newer work");
+    entry.work = { older: work.route, newer: carriedNewerWork.route };
+    entry.handover = await crossHandover(entry, { label: "restart to show which Desktop follows the service", replacement: {}, watching: [{ side: "older", work }], idle: [{ side: "newer", work: carriedNewerWork }], sequence: entry.sequence, steps: { older: "end restart" } });
     entry.endState = { older: await sideState(sides.older), newer: await sideState(sides.newer) };
     check(entry, entry.endState.older.frontend === "kiroshi" && entry.endState.older.build === "known-good" && entry.endState.newer.frontend === "bundled" && entry.endState.newer.saved === null, `The end state is ${JSON.stringify(entry.endState)}`);
     return { rollbacks: entry.trials.map(({ label, rollback }) => ({ trial: label, ...rollback.summary })), endState: entry.endState };
