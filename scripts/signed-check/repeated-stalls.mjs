@@ -673,7 +673,7 @@ async function originRun(ctx, entry, record, filter) {
     const secondNetLog = join(ctx.work, `netlog-repeated-stalls-${origin}-second.json`);
     if (session2) await session2.stop(secondNetLog, join(ctx.work, `cpu-second-${origin}.jsonl`)).catch((error) => ctx.fail(entry, `${origin}: stopping session 2: ${error.message}`));
     record.hostLoad = hostLoad.stop();
-    const cpu = { desktop: samplers.desktop.stop(join(ctx.work, `cpu-desktop-${origin}.jsonl`)), service: samplers.service.stop(join(ctx.work, `cpu-service-${origin}.jsonl`)), host: hostLoad.raw, second: session2?.samplerRows ?? [] };
+    const cpu = { desktop: samplers.desktop.stop(join(ctx.work, `cpu-desktop-${origin}.jsonl`)), service: samplers.service.stop(join(ctx.work, `cpu-service-${origin}.jsonl`)), host: hostLoad.diagnosticRows(), second: session2?.samplerRows ?? [] };
     filter(`iptables -D OUTPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -D INPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -t mangle -D ${markRule}`);
     if (target.process) record.serviceEvents = host.events(target.process).filter((event) => /^watch/u.test(event.event));
     // Session 1's network log stays in work/ and is not published; the record keeps what it shows.

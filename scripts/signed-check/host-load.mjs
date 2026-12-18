@@ -100,6 +100,20 @@ export function classifyRow(raw, isCheckContainer) {
   return { from: raw.from, to: raw.to, capacityMs: raw.capacityMs, busyMs: raw.busyMs, irqMs: raw.irqMs, stealMs: raw.stealMs, pressureMs: raw.pressureMs, workspacePressureMs: raw.workspacePressureMs, checkMs: check.containers + check.harness + check.docker, check };
 }
 
+/**
+ * A sampler row for diagnostics that get published: the check's containers by name, the harness
+ * and Docker, and everything else summed as "outside the check", so no other process is named.
+ */
+export function diagnosticRow(raw, containerName) {
+  const groupsCpuMs = {};
+  for (const [name, ms] of Object.entries(raw.groupsCpuMs ?? {})) {
+    const container = name.startsWith("container:") ? containerName(name.slice("container:".length)) : null;
+    const label = name === "harness" || name === "docker" ? name : container ? `container ${container}` : "outside the check";
+    groupsCpuMs[label] = (groupsCpuMs[label] ?? 0) + ms;
+  }
+  return { from: raw.from, to: raw.to, hostBusyPct: raw.hostBusyPct, cpuPressureMs: raw.cpuPressureMs, groupsCpuMs };
+}
+
 /** The host's CPUs, as /proc/stat counts them in the capacity the sampler records. */
 const hostCores = () => readFileSync("/proc/stat", "utf8").split("\n").filter((line) => /^cpu\d+ /u.test(line)).length;
 
@@ -165,6 +179,11 @@ export class HostLoad {
     }
     const rows = this.classified;
     return { sampler: "host-load 1", cores: this.cores, harnessPid: process.pid, checkContainers: Object.entries(this.containers).filter(([, name]) => name !== null).map(([id, name]) => ({ id, name })), rows };
+  }
+
+  /** The rows for published diagnostics; see `diagnosticRow`. */
+  diagnosticRows() {
+    return this.read().map((raw) => diagnosticRow(raw, (id) => (this.isCheckContainer(id) ? this.containers[id] : null)));
   }
 
   /** Waits, up to `timeoutMs`, until the rows reach moment `t`. */
