@@ -1,0 +1,37 @@
+# Extension sign-in and pairing check
+
+This folder checks Kiroshi sign-in and pairing for extensions live, the way a user meets them, with synthetic accounts and data only. It runs on one Linux host:
+
+- two unmodified T3 Code servers of the release, from the release input's verified server archive, each with a synthetic Git project, the stock Replay agent from the release's own source so a thread can change without a provider account, and a stock client session that stands in for an existing stock connection such as Desktop's;
+- [Dex](https://dexidp.io), an independent OpenID Connect provider, in Docker, with two synthetic users and a public and a confidential client;
+- the [Kiroshi service](../../packages/service/README.md) from this checkout, signing in through each kind of callback: on loopback, in a container reached through a port Docker forwards to this host's loopback, and on a shared HTTPS origin (`https://kiroshi.lan`) with a certificate from a synthetic authority;
+- Chrome for Testing as the user's system browser, which signs in at Dex's own login form.
+
+## Run
+
+You need Docker, Node.js 26.14.0 or later, `git`, `openssl`, Chrome for Testing, the [verified server download](../../release-inputs/README.md#verify-the-matching-desktop-and-server-downloads) of the release and a Git directory that holds the release tag, such as a clone of the upstream repository. Install the service's dependencies first:
+
+```sh
+pnpm --dir packages/service install --frozen-lockfile
+node scripts/extension-check/live-check.mjs --input release-inputs/v0.1.16.json \
+  --server-archive <downloads>/t3-0.1.16-linux-x64.tar.gz --upstream <t3code clone>/.git \
+  --chrome <chrome> --out <new evidence folder> [--port-base 47200] [--prefix <name>] [--chrome-no-sandbox] [--keep]
+```
+
+It takes about two minutes. It listens on nine loopback ports from `--port-base` and names its two containers with `--prefix`, so runs with different values do not meet. `--chrome-no-sandbox` starts Chrome without its sandbox where the host cannot provide one, such as inside a container; every page it opens is local and synthetic. `--keep` leaves the containers and the scratch folder for inspection. The check removes both otherwise, also when it fails.
+
+It writes `results.json` and `report.md`, with every check, what it observed and the versions it ran, plus `screenshots/` of the provider's login form, the callback page and the refused replay for each kind of callback, and `logs/` of every process. It ties the run to the checkout's revision and records whether the checkout had uncommitted changes. The run passes only when its last step is reached and every check held; it exits 0 then and 1 otherwise. No log or result holds a session, token or key.
+
+## What it checks
+
+| Area | Checks |
+| --- | --- |
+| `setup` | The archive is the release input's download, the tag is the input's commit, and the two servers report the release with distinct environments. |
+| `loopback`, `forwarded`, `shared` | For each callback: no session means `unauthenticated` (`missing`); the authorization request carries an S256 challenge, state and nonce and names that callback; the browser signs in at Dex and lands on the callback; the poll with the attempt's secret receives the session once; replaying the callback URL is refused; the session works on HTTP from `t3code://app` with CORS and is refused from another page origin; the event WebSocket welcomes it and refuses another origin before upgrading. The loopback service refuses another host name, the forwarded one is shown to run in its container behind the forwarded port, and the shared one answers only HTTPS. |
+| `pkce` | The service refuses a callback for a state it never issued without spending the code. Dex then refuses that code with another verifier and without one, and accepts a code with its own verifier. |
+| `pairing` | A link to another environment than the named one is refused before any exchange. Two users pair separate environments through `@wyrd-company/t3code-lib`, each as its own proof-bound stock session labelled Kiroshi beside the stock client's. The recorded token expiry is earlier than the server's session deadline. Credentials sit in private files the records never repeat, and the store holds no stock client credential. Another account can neither use nor end a pairing. A link another client already used is refused. A server whose public descriptor claims another environment is caught by the authenticated connection; that session is ended, recorded, left on the server for its owner, revoked with the stock command and recorded `marked_revoked` by its user only. |
+| `events` | A thread the Replay agent runs on a paired server reaches its user's WebSocket subscription; another user is denied and receives nothing. |
+| `failures` | A stopped server leaves the pairing held and `unavailable` while stock actions on the other server continue, and the same session is confirmed when it returns. A session the server's owner revokes ends the pairing as a definitive rejection while the stock client keeps working. Removing a pairing deletes its credential, records the session and leaves it at the server. |
+| `lifecycle` | Sessions and pairings survive a service restart. Signing out refuses the session on HTTP and closes its WebSocket, while stock actions and the other user's pairing continue. |
+| `expiry` | A session past its lifetime is refused on HTTP and its WebSocket closes, while stock actions continue. |
+| `stock` | Stock actions with the stock client credentials, an authenticated read, an RPC call and a shell snapshot, work before Kiroshi is involved and at the end. |
