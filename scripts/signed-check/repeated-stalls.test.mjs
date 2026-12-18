@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { assess } from "./decisions.mjs";
-import { cycleFailures, nextDocument, probeContext, runFailures, STALLS, watchRequests } from "./repeated-stalls.mjs";
+import { cycleFailures, nextDocument, probeContext, runFailures, STALLS, timingMisses, watchRequests } from "./repeated-stalls.mjs";
+import { assessTiming } from "./timing-validity.mjs";
 import { summarize } from "./summary.mjs";
 
 const limits = { reloadMs: 1600, probeMs: 20, session2ProbeMs: 25, automaticMs: 1200 };
@@ -18,6 +19,17 @@ const row = (fields) => {
   loads.push({ index, part: "repeated-stalls", trigger: `document ${index}`, kind: "kiroshi", usable: true, timeOrigin: 1_000 + index, ...fields });
   return index;
 };
+// Each stall's moments, from a start 30 s after a five-minute mark, and quiet host load rows of one
+// second each over the whole run: CPU outside the check at 10% of the host, the check's at 20%.
+const T0 = 1_800_000_030_000;
+const stallAt = (index) => T0 + 100_000 + index * 20_000;
+const quietLoad = () => ({
+  sampler: "host-load 1",
+  cores: 16,
+  rows: Array.from({ length: 400 }, (_, second) => ({ from: T0 + second * 1000, to: T0 + (second + 1) * 1000, capacityMs: 16_000, busyMs: 4800, irqMs: 0, stealMs: 0, pressureMs: 0, workspacePressureMs: 0, checkMs: 3200, check: { containers: 3200, harness: 0, docker: 0 } })),
+});
+// A signed probe's three samples, timed from `start`.
+const timedProbe = (start, ms, fields = {}) => ({ status: 200, ms, samples: [0, 1, 2].map((index) => ({ status: 200, ms, startedAtMs: start + index * 50, endedAtMs: start + index * 50 + ms })), ...fields });
 // A usable reload as the part records it: landing, both timings, its document and its load row.
 const shownDocument = (fields) => {
   const domReadyMs = fields.afterWatchMs ?? fields.ms;
@@ -36,44 +48,54 @@ const healthy = (index, overrides = {}) => ({
   origin: "loopback",
   index,
   kind: index % 2 ? "heartbeat" : "network",
-  session1: { reconnect: { watch: `watch-${index + 2}`, afterStallMs: 45_100, waitedMs: 45_200 }, automatic: shownDocument({ afterWatchMs: 1300 }), probe: { status: 200, ms: 18 }, reload: shownDocument({ ms: 1550 }), work: intact, ...overrides.session1 },
-  session2: { state: { timeOrigin: 1 }, sameDocument: true, documentLoads: 0, watch: "watch-2", watchOpen: true, heartbeatAgeMs: 4000, newWatches: null, probe: { status: 200, ms: 20 }, work: intact, ...overrides.session2 },
+  session1: { reconnect: { watch: `watch-${index + 2}`, openedAt: new Date(stallAt(index)).toISOString(), afterStallMs: 45_100, waitedMs: 45_200 }, automatic: shownDocument({ afterWatchMs: 1300 }), probe: timedProbe(stallAt(index) + 4000, 18), reload: shownDocument({ ms: 1550, clickedAt: new Date(stallAt(index) + 6000).toISOString() }), work: intact, ...overrides.session1 },
+  session2: { state: { timeOrigin: 1 }, sameDocument: true, documentLoads: 0, watch: "watch-2", watchOpen: true, heartbeatAgeMs: 4000, newWatches: null, probe: timedProbe(stallAt(index) + 12_000, 20), work: intact, ...overrides.session2 },
   service: { sameInstance: true, controlsOk: true, session1Watches: 1, ...overrides.service },
   trust: { unchanged: true, dialog: null, ...overrides.trust },
 });
-// A complete run: starts, restart, healthy Reloads and twelve stalls, each with its own load row.
+// A complete run: starts, restart, healthy rounds and twelve stalls, each document with its own
+// load row and every timed measurement under quiet host load.
 const completeRun = (origin = "loopback") => {
   loads = [];
+  const round = (index) => ({ probe: timedProbe(T0 + index * 10_000, 9), reload: shownDocument({ ms: 850 + index * 20, clickedAt: new Date(T0 + index * 10_000 + 2000).toISOString() }) });
   return {
     origin,
     session1: { start: startDocument(2000), end: startDocument(2100) },
     session2: { start: startDocument(5600) },
-    baseline: { session1: [{ reload: shownDocument({ ms: 850 }) }, { reload: shownDocument({ ms: 870 }) }] },
+    baseline: { session1: [round(1), round(2)], session2: [1, 2].map((index) => ({ probe: timedProbe(T0 + index * 10_000 + 6000, 10) })) },
     cycles: Array.from({ length: STALLS }, (_, index) => healthy(index + 1)),
+    hostLoad: quietLoad(),
   };
 };
 
 test("a stall passes only when both sessions recovered within the baseline's bounds", () => {
   loads = [];
-  assert.deepEqual(cycleFailures(healthy(1), limits, loads), []);
-  const failures = (overrides) => cycleFailures(healthy(5, overrides), limits, loads);
+  assert.deepEqual(cycleFailures(healthy(1), loads), []);
+  const failures = (overrides) => cycleFailures(healthy(5, overrides), loads);
   assert.match(failures({ session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } }).join(), /automatic reload ended: unavailable/u);
   assert.match(failures({ session1: { reconnect: { watch: null, waitedMs: 85_000 } } }).join(), /no new watch within 85 s/u);
   assert.match(failures({ session1: { reload: { outcome: "unavailable", ms: 30_290 } } }).join(), /native Reload ended: unavailable after 30290 ms/u);
-  assert.match(failures({ session1: { reload: shownDocument({ ms: 3201 }) } }).join(), /over twice the slowest healthy 1600 ms/u);
   assert.match(failures({ session1: { probe: { status: 502, ms: 30_010 } } }).join(), /signed probe got 502/u);
-  assert.match(failures({ session1: { probe: { status: 200, ms: 41 } } }).join(), /over twice the slowest healthy 20 ms/u);
-  assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 2401 }) } }).join(), /over twice the first stall's 1200 ms/u);
   assert.match(failures({ session1: { work: { passed: false, items: { draft: "fail" } } } }).join(), /session 1's work/u);
   assert.match(failures({ session2: { documentLoads: 1 } }).join(), /session 2 loaded 1 documents/u);
   assert.match(failures({ session2: { sameDocument: false } }).join(), /session 2 left its document/u);
   assert.match(failures({ session2: { watchOpen: false } }).join(), /session 2's watch watch-2 closed/u);
   assert.match(failures({ session2: { newWatches: 1 } }).join(), /session 2 opened 1 new watches/u);
   assert.match(failures({ session2: { heartbeatAgeMs: 31_000 } }).join(), /no heartbeat for 31000 ms/u);
-  assert.match(failures({ session2: { probe: { status: 200, ms: 51 } } }).join(), /its slowest healthy 25 ms/u);
   assert.match(failures({ service: { controlsOk: false, controls: { after: { ok: false } } } }).join(), /direct control failed/u);
   assert.match(failures({ trust: { unchanged: false } }).join(), /saved source changed/u);
   assert.match(failures({ trust: { dialog: { name: "Trust this frontend server?" } } }).join(), /a dialog opened/u);
+  // Each timing over twice its valid limit, measured under quiet load, fails the stall.
+  const timed = (cycle, edit) => {
+    const run = completeRun();
+    edit(run.cycles[cycle - 1]);
+    return timingMisses(assessTiming(run), cycle).join();
+  };
+  assert.deepEqual(timed(5, () => {}), "");
+  assert.match(timed(5, (cycle) => (cycle.session1.reload = shownDocument({ ms: 1781, clickedAt: cycle.session1.reload.clickedAt }))), /loopback stall 5 \(heartbeat\): native Reload took 1781 ms, over twice the slowest healthy 890 ms/u);
+  assert.match(timed(5, (cycle) => (cycle.session1.probe = timedProbe(cycle.session1.probe.samples[0].startedAtMs, 19))), /stall 5 \(heartbeat\): the signed probe took 19 ms, over twice the slowest healthy 9 ms/u);
+  assert.match(timed(5, (cycle) => (cycle.session1.automatic = shownDocument({ afterWatchMs: 2601 }))), /stall 5 \(heartbeat\): the automatic reload took 2601 ms after the new watch, over twice the first stall's 1300 ms/u);
+  assert.match(timed(5, (cycle) => (cycle.session2.probe = timedProbe(cycle.session2.probe.samples[0].startedAtMs, 21))), /stall 5 \(heartbeat\): session 2's signed probe took 21 ms, over twice its slowest healthy 10 ms/u);
 });
 
 test("a run needs every stall, both kinds, and no more of the stalled session's watches at the end than after the first stall", () => {
@@ -120,11 +142,9 @@ test("the network log shows which watch requests stayed open and how long the ot
 });
 
 test("the report lists each stall, and each recovered stall's reload awaits the watch reconnect judgment", () => {
-  loads = [];
-  const cycles = Array.from({ length: STALLS }, (_, index) => healthy(index + 1));
-  cycles[4] = healthy(5, { session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } });
-  const run = { origin: "loopback", cycles, limits, session2: { placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null, socket: 1, keptAfterNextMs: 300_000 }, { endMs: 5, socket: 2, keptAfterNextMs: null }], others: [{ ms: 12 }, { ms: null, stalledOnPool: true, streamMs: 30_000 }] } };
-  Object.assign(run, { session1: { start: startDocument(2000), end: startDocument(2100) }, session2: { ...run.session2, start: startDocument(5600) }, baseline: { session1: [{ reload: shownDocument({ ms: 850 }) }] } });
+  const run = completeRun();
+  run.cycles[4] = healthy(5, { session1: { automatic: { outcome: "unavailable", afterWatchMs: null } } });
+  Object.assign(run, { limits, session2: { ...run.session2, placement: "the same container as session 1" }, networkLog: { switch: "--log-net-log=/tmp/x.json", watches: [{ endMs: null, socket: 1, keptAfterNextMs: 300_000 }, { endMs: 5, socket: 2, keptAfterNextMs: null }], others: [{ ms: 12 }, { ms: null, stalledOnPool: true, streamMs: 30_000 }] } });
   const results = assess({ loads, parts: [{ part: "repeated-stalls", result: "passed", runs: [run] }] });
   const part = results.parts[0];
   assert.equal(part.result, "pending-decision");
@@ -139,7 +159,7 @@ test("the report lists each stall, and each recovered stall's reload awaits the 
 
 test("negative controls, live: a reload that lands elsewhere fails even with the work intact, and every document needs its own load row with both times", () => {
   loads = [];
-  const failures = (overrides) => cycleFailures(healthy(3, overrides), limits, loads).join("\n");
+  const failures = (overrides) => cycleFailures(healthy(3, overrides), loads).join("\n");
   const elsewhere = { hash: "#/", expected: route, matches: false };
   // The work check navigates back to the route afterwards and passes; the landing still fails.
   assert.match(failures({ session1: { automatic: shownDocument({ afterWatchMs: 900, landing: elsewhere }), work: intact } }), /the automatic reload: landed on "#\/", not the route it showed before, "#\/project\/thread-1"/u);

@@ -10,14 +10,16 @@
 // https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/desktop/src/app/DesktopCustomFrontend.ts#L118-L138
 // Session 1 runs with Chromium's network log, which shows which of Desktop's requests to the
 // service stay open and how long the others took.
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { Desktop, VIEW } from "./desktop.mjs";
+import { HostLoad } from "./host-load.mjs";
 import { Environment, expect, now, run, sleep, waitFor } from "./lib.mjs";
 import { documentProblems, stallEvidenceProblems } from "./stall-evidence.mjs";
+import { assessTiming, needMoreBaselines, TIMING_RULE, waitClear } from "./timing-validity.mjs";
 import { go } from "./walk.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -34,27 +36,20 @@ const MARK = "0x42";
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
 /**
- * Settles one stall cycle against the part's criteria. `limits` holds session 1's slowest healthy
- * native Reload and signed probe, its automatic reload after the first stall, and session 2's
- * slowest healthy probe. Returns the failures, an empty list when the cycle passed.
+ * Settles one stall cycle against the part's functional criteria and returns the failures, an
+ * empty list when the cycle passed. Its timings are judged against their limits by
+ * timing-validity.mjs, from the run's host load rows; see `timingMisses`.
  */
-export function cycleFailures(cycle, limits, loads = []) {
+export function cycleFailures(cycle, loads = []) {
   const failures = [];
   const label = `${cycle.origin} stall ${cycle.index} (${cycle.kind})`;
   const s1 = cycle.session1;
   if (!s1.reconnect?.watch) failures.push(`${label}: Desktop opened no new watch within ${Math.round((s1.reconnect?.waitedMs ?? 0) / 1000)} s`);
   if (s1.automatic?.outcome !== "usable") failures.push(`${label}: the automatic reload ended: ${s1.automatic?.outcome ?? "unrecorded"}`);
-  else {
-    if (limits.automaticMs !== null && s1.automatic.afterWatchMs > 2 * limits.automaticMs) failures.push(`${label}: the automatic reload took ${s1.automatic.afterWatchMs} ms after the new watch, over twice the first stall's ${limits.automaticMs} ms`);
-    failures.push(...problemMessages(`${label}: the automatic reload`, documentProblems(s1.automatic, loads, { reload: true })));
-  }
+  else failures.push(...problemMessages(`${label}: the automatic reload`, documentProblems(s1.automatic, loads, { reload: true })));
   if (s1.probe?.status !== 200) failures.push(`${label}: the signed probe got ${s1.probe?.status ?? s1.probe?.error}`);
-  else if (s1.probe.ms > 2 * limits.probeMs) failures.push(`${label}: the signed probe took ${s1.probe.ms} ms, over twice the slowest healthy ${limits.probeMs} ms`);
   if (s1.reload?.outcome !== "usable") failures.push(`${label}: native Reload ended: ${s1.reload?.outcome ?? "unrecorded"} after ${s1.reload?.ms} ms`);
-  else {
-    if (s1.reload.ms > 2 * limits.reloadMs) failures.push(`${label}: native Reload took ${s1.reload.ms} ms, over twice the slowest healthy ${limits.reloadMs} ms`);
-    failures.push(...problemMessages(`${label}: native Reload`, documentProblems(s1.reload, loads, { reload: true })));
-  }
+  else failures.push(...problemMessages(`${label}: native Reload`, documentProblems(s1.reload, loads, { reload: true })));
   if (!s1.work?.passed) failures.push(`${label}: session 1's work ${JSON.stringify(s1.work?.items ?? null)}`);
   const s2 = cycle.session2;
   if (!s2.sameDocument) failures.push(`${label}: session 2 left its document: ${JSON.stringify(s2.state)}`);
@@ -63,13 +58,21 @@ export function cycleFailures(cycle, limits, loads = []) {
   if (s2.newWatches) failures.push(`${label}: session 2 opened ${s2.newWatches} new watches`);
   if (!(s2.heartbeatAgeMs <= 20_000)) failures.push(`${label}: session 2's watch had no heartbeat for ${s2.heartbeatAgeMs} ms`);
   if (s2.probe?.status !== 200) failures.push(`${label}: session 2's signed probe got ${s2.probe?.status ?? s2.probe?.error}`);
-  else if (s2.probe.ms > 2 * limits.session2ProbeMs) failures.push(`${label}: session 2's signed probe took ${s2.probe.ms} ms, over twice its slowest healthy ${limits.session2ProbeMs} ms`);
   if (!s2.work?.passed) failures.push(`${label}: session 2's work ${JSON.stringify(s2.work?.items ?? null)}`);
   if (!cycle.service.sameInstance) failures.push(`${label}: the service instance changed`);
   if (!cycle.service.controlsOk) failures.push(`${label}: a direct control failed: ${JSON.stringify(cycle.service.controls)}`);
   if (!cycle.trust.unchanged) failures.push(`${label}: a saved source changed: ${JSON.stringify(cycle.trust)}`);
   if (cycle.trust.dialog) failures.push(`${label}: a dialog opened: ${JSON.stringify(cycle.trust.dialog)}`);
   return failures;
+}
+
+/**
+ * The timing failures of stall `index`: its valid measurements over their valid limits, judged by
+ * timing-validity.mjs from the run as recorded so far. Comparisons it cannot judge block the run
+ * when it is settled (decisions.mjs); they never fail or pass it.
+ */
+export function timingMisses(timing, index) {
+  return timing.comparisons.filter((comparison) => comparison.cycle === index && comparison.verdict === "fail").map((comparison) => comparison.message);
 }
 
 /** Failure messages for a document's problems from stall-evidence.mjs. */
@@ -269,11 +272,11 @@ cat >${home}/.t3/userdata/settings.json <<'JSON'
 JSON
 ${saveSourceScript(home, saved)}`;
 
-// A diagnostic sampler run while a run lasts: every 200 ms, the host's CPU use and CPU pressure,
-// which /proc shows for the whole host, and the CPU time each group of the processes it can see
-// used. Inside a Desktop container the groups are by session and Desktop process type; on the host
-// running the check, which sees every container's processes, by process type or command alone. It
-// reads /proc only and writes one JSON line per interval to the file it is given.
+// A diagnostic sampler run in the check's Desktop and service containers while a run lasts: every
+// 200 ms, the host's CPU use and CPU pressure, which /proc shows for the whole host, and the CPU
+// time each group of the processes it can see used, by session and Desktop process type. It reads
+// /proc only and writes one JSON line per interval to the file it is given. On the host running
+// the check, host-load.mjs samples instead, for timing-validity.mjs.
 export const SAMPLER = `
 const fs = require("node:fs");
 const out = process.argv[1];
@@ -328,24 +331,6 @@ setInterval(() => {
   previous = now;
 }, 200);
 `;
-
-/** Starts the sampler on the host running the check; returns how to stop it and read its file. */
-function startHostSampler(file) {
-  const child = spawn(process.execPath, ["-e", SAMPLER, file, "host"], { detached: true, stdio: "ignore" });
-  child.unref();
-  return {
-    stop() {
-      try {
-        process.kill(child.pid);
-      } catch {}
-      try {
-        return readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
-      } catch {
-        return [];
-      }
-    },
-  };
-}
 
 /** Starts the sampler in a container, as its own user; returns how to stop it and fetch its file. */
 function startSampler(environment, container, name, nodePath) {
@@ -413,6 +398,8 @@ export async function repeatedStalls(ctx, entry) {
   run("docker", ["run", "-d", "--name", environment.names.netctl, "--network", `container:${environment.names.desktop}`, "--cap-add", "NET_ADMIN", ctx.networkImage, "sleep", "infinity"]);
   const filter = (rules) => run("docker", ["exec", environment.names.netctl, "sh", "-c", rules]);
   entry.networkHelper = { image: ctx.networkImage, iptables: filter("iptables -V"), capability: "NET_ADMIN in session 1's network namespace only" };
+  // The rule its timings are judged by, as declared in timing-validity.mjs for this revision.
+  entry.timingRule = { ...TIMING_RULE };
   entry.runs = [];
   try {
     for (const origin of ctx.origins) {
@@ -447,12 +434,26 @@ async function originRun(ctx, entry, record, filter) {
   const serviceAddress = origin === "loopback" ? "127.0.0.1" : networkAddress(environment, host.container);
   const markRule = `OUTPUT -p tcp --syn -d ${serviceAddress} --dport ${new URL(target.origin).port} -m owner --gid-owner ${SESSION1_GID} -j CONNMARK --set-mark ${MARK}`;
   filter(`iptables -t mangle -A ${markRule}`);
-  // Diagnostics for probe timings: CPU samplers in session 1's container, the service's and on the
-  // host running the check. No criterion reads them.
+  // The host's load, for judging every timed measurement (timing-validity.mjs), and diagnostic CPU
+  // samplers in session 1's container and the service's, which no criterion reads.
+  const hostLoad = new HostLoad({ file: join(ctx.work, `cpu-host-${origin}.jsonl`), prefix: environment.prefix }).start();
   const samplers = {
     desktop: startSampler(environment, environment.names.desktop, `desktop-${origin}`, "/opt/node/bin/node"),
     service: startSampler(environment, host.container, `service-${origin}`, "node"),
-    host: startHostSampler(join(ctx.work, `cpu-host-${origin}.jsonl`)),
+  };
+  record.waits = [];
+  // Before each action the part starts and times: clear of the five-minute marks and of load
+  // outside the check, up to the rule's cap. What it waited for is kept.
+  const clear = async (label, protect, load = true) => {
+    const waited = await waitClear({ label, protect, load, hostLoad });
+    record.waits.push(waited);
+    if (waited.waitedMs >= 1000) environment.log("timing-wait", { detail: `${origin} ${label}: ${waited.waitedMs} ms for ${waited.reasons.join(", ")}${waited.capped ? ", gave up at the cap" : ""}` });
+    return waited;
+  };
+  // The run as recorded so far, judged by the rule from the host load rows read so far.
+  const timingNow = async () => {
+    await hostLoad.coverUntil(Date.now());
+    return assessTiming({ ...record, hostLoad: hostLoad.record() });
   };
   const serviceTimes = new Map();
   const answered = (service, tags) => {
@@ -531,32 +532,36 @@ async function originRun(ctx, entry, record, filter) {
     const controls = () => directControls(ctx, origin, target, instance, ready.fingerprint);
 
     // A healthy baseline: probes and native Reloads in session 1 around an idle period longer than
-    // Desktop's watch timeout, and probes in session 2.
+    // Desktop's watch timeout, and probes in session 2. A round measured under load outside the
+    // check sets no limit; it is kept, and another round follows, up to the rule's replacements.
     const baseline = { session1: [], session2: [] };
-    for (let index = 1; index <= 2; index += 1) {
+    record.baseline = baseline;
+    for (let index = 1; ; index += 1) {
       await go(desktop.page, work1.route);
       await sleep(1000);
+      await clear(`healthy signed probe ${index}`, TIMING_RULE.protect.probe);
       const probe1 = await probe(desktop, `baseline-${index}`);
+      await clear(`healthy native Reload ${index}`, TIMING_RULE.protect.reload);
       const reload1 = await nativeReload(desktop, environment, `stalls-${origin}-baseline-${index}`);
       reload1.load = ctx.addLoad(loadRow(`${origin}: healthy native Reload ${index}`, reload1));
       await desktop.waitRetention().catch(() => null);
+      await clear(`healthy session 2 probe ${index}`, TIMING_RULE.protect.probe);
       const probe2 = await probe(session2.desktop, `baseline-${index}-second`);
       baseline.session1.push({ probe: probe1, reload: reload1 });
       baseline.session2.push({ probe: probe2 });
       expect(probe1.status === 200 && reload1.outcome === "usable" && reload1.landing?.matches && typeof reload1.visibleMs === "number" && probe2.status === 200, `Healthy baseline ${index} failed: ${JSON.stringify({ probe1, reload1, probe2 })}`);
       if (index === 1) await sleep(50_000);
+      if (index < TIMING_RULE.baselineRounds) continue;
+      const judged = (await timingNow()).measurements.filter((measurement) => measurement.round !== null);
+      if (!needMoreBaselines(judged)) break;
+      environment.log("baseline-again", { detail: `${origin}: ${judged.filter((measurement) => measurement.validity !== "valid").map((measurement) => `${measurement.label} ${measurement.validity}`).join(", ")}` });
     }
     answered(service, [...baseline.session1, ...baseline.session2].flatMap((sample) => sample.probe.samples.map((probeSample) => probeSample.tag)));
     baseline.controls = await controls();
     baseline.watches = host.control(service, "GET", "/watches");
-    record.baseline = baseline;
-    const limits = {
-      reloadMs: Math.max(...baseline.session1.map((sample) => sample.reload.ms)),
-      probeMs: Math.max(...baseline.session1.map((sample) => sample.probe.ms)),
-      session2ProbeMs: Math.max(...baseline.session2.map((sample) => sample.probe.ms)),
-      automaticMs: null,
-    };
-    record.limits = limits;
+    // The limits as the rule sets them, for the report; settling the run judges them again.
+    const limitsNow = (timing) => Object.fromEntries([["reloadMs", "reload"], ["probeMs", "probe"], ["session2ProbeMs", "session2Probe"], ["automaticMs", "automatic"]].map(([name, key]) => [name, timing.limits[key].ms]));
+    record.limits = limitsNow(await timingNow());
     ctx.save();
 
     for (let index = 1; index <= STALLS; index += 1) {
@@ -565,6 +570,8 @@ async function originRun(ctx, entry, record, filter) {
       record.cycles.push(cycle);
       await go(desktop.page, work1.route).catch(() => {});
       await sleep(1000);
+      // Begun so that Desktop's expected reconnect and automatic reload keep clear of a mark.
+      await clear(`stall ${index} (${kind}) begins`, kind === "heartbeat" ? TIMING_RULE.protect.heartbeatStall : TIMING_RULE.protect.networkStall, false);
       const marker2 = await session2.desktop.mark();
       const state2 = await session2.desktop.state();
       await desktop.mark();
@@ -598,11 +605,12 @@ async function originRun(ctx, entry, record, filter) {
       cycle.session1.automatic = await automaticReload(desktop, { before: state1.timeOrigin, watchOpenedAt: watchEvent ? Date.parse(watchEvent.at) : null, timeout: 40_000, expectedRoute: state1.hash });
       if (watchEvent) cycle.session1.automatic.load = ctx.addLoad(loadRow(`${origin}: stall ${index} (${kind}), Desktop's reload after its new watch`, cycle.session1.automatic));
       if (cycle.session1.automatic.outcome !== "usable") cycle.session1.automatic.screenshot = environment.screenshot(`stalls-${origin}-${index}-automatic`);
-      if (limits.automaticMs === null && cycle.session1.automatic.outcome === "usable") limits.automaticMs = cycle.session1.automatic.afterWatchMs;
       if (cycle.session1.automatic.outcome === "usable") await desktop.waitRetention().catch(() => null);
       await go(desktop.page, work1.route).catch(() => {});
       await sleep(1000);
+      await clear(`stall ${index} signed probe`, TIMING_RULE.protect.probe);
       cycle.session1.probe = await probe(desktop, `stall-${index}`);
+      await clear(`stall ${index} native Reload`, TIMING_RULE.protect.reload);
       const controlsDuringReload = controls();
       cycle.session1.reload = await nativeReload(desktop, environment, `stalls-${origin}-${index}`);
       cycle.session1.reload.load = ctx.addLoad(loadRow(`${origin}: stall ${index} (${kind}), native Reload`, cycle.session1.reload));
@@ -625,6 +633,7 @@ async function originRun(ctx, entry, record, filter) {
         // document load show it did not reconnect.
         newWatches: origin === "loopback" ? null : events.filter((event) => event.remoteAddress?.endsWith(session2.address)).length,
       };
+      await clear(`stall ${index} session 2 probe`, TIMING_RULE.protect.probe);
       cycle.session2.probe = await probe(session2.desktop, `stall-${index}-second`);
       answered(service, [...cycle.session1.probe.samples, ...cycle.session2.probe.samples].map((sample) => sample.tag));
       cycle.session2.work = await ctx.checkWork(session2.desktop, work2, { navigate: true });
@@ -642,10 +651,15 @@ async function originRun(ctx, entry, record, filter) {
       const saved1After = desktop.savedSource();
       const saved2After = session2.desktop.savedSource();
       cycle.trust = { unchanged: JSON.stringify(saved1After) === JSON.stringify(saved1) && JSON.stringify(saved2After) === JSON.stringify(saved2), session1: saved1After?.server ?? null, session2: saved2After?.server ?? null, dialog: desktop.activeDialog() };
-      cycle.failures = cycleFailures(cycle, limits, ctx.loads);
+      // Timing, judged by the rule from the run so far: valid misses fail; what it cannot judge is
+      // reported here and blocks the run when it is settled.
+      const timing = await timingNow();
+      record.limits = limitsNow(timing);
+      cycle.timing = timing.comparisons.filter((comparison) => comparison.cycle === index).map(({ key, value, limitMs, over, validity, verdict, load }) => ({ key, value, limitMs, over, validity, verdict, meanOutsidePct: load.meanOutsidePct ?? null, peakOutsidePct: load.peakOutsidePct ?? null }));
+      cycle.failures = [...cycleFailures(cycle, ctx.loads), ...timingMisses(timing, index)];
       for (const failure of cycle.failures) ctx.fail(entry, failure);
       cycle.finishedAt = now();
-      cycle.summary = { reconnectAfterStallMs: cycle.session1.reconnect.afterStallMs, automatic: cycle.session1.automatic.outcome, automaticAfterWatchMs: cycle.session1.automatic.afterWatchMs, probeMs: cycle.session1.probe.ms, reload: cycle.session1.reload.outcome, reloadMs: cycle.session1.reload.ms, work: cycle.session1.work.passed, session1Watches: cycle.service.session1Watches, session2: cycle.session2.sameDocument && cycle.session2.watchOpen && cycle.session2.documentLoads === 0, session2ProbeMs: cycle.session2.probe.ms, session2Work: cycle.session2.work.passed, controls: cycle.service.controlsOk };
+      cycle.summary = { reconnectAfterStallMs: cycle.session1.reconnect.afterStallMs, automatic: cycle.session1.automatic.outcome, automaticAfterWatchMs: cycle.session1.automatic.afterWatchMs, probeMs: cycle.session1.probe.ms, reload: cycle.session1.reload.outcome, reloadMs: cycle.session1.reload.ms, work: cycle.session1.work.passed, session1Watches: cycle.service.session1Watches, session2: cycle.session2.sameDocument && cycle.session2.watchOpen && cycle.session2.documentLoads === 0, session2ProbeMs: cycle.session2.probe.ms, session2Work: cycle.session2.work.passed, controls: cycle.service.controlsOk, timing: Object.fromEntries(cycle.timing.map((comparison) => [comparison.key, comparison.verdict])) };
       environment.log("stall-cycle", { detail: `${origin} ${index} ${kind}: ${JSON.stringify(cycle.summary)}` });
       ctx.save();
       // Three failed stalls in a row establish the failure; the run records them and stops.
@@ -658,7 +672,8 @@ async function originRun(ctx, entry, record, filter) {
   } finally {
     const secondNetLog = join(ctx.work, `netlog-repeated-stalls-${origin}-second.json`);
     if (session2) await session2.stop(secondNetLog, join(ctx.work, `cpu-second-${origin}.jsonl`)).catch((error) => ctx.fail(entry, `${origin}: stopping session 2: ${error.message}`));
-    const cpu = { desktop: samplers.desktop.stop(join(ctx.work, `cpu-desktop-${origin}.jsonl`)), service: samplers.service.stop(join(ctx.work, `cpu-service-${origin}.jsonl`)), host: samplers.host.stop(), second: session2?.samplerRows ?? [] };
+    record.hostLoad = hostLoad.stop();
+    const cpu = { desktop: samplers.desktop.stop(join(ctx.work, `cpu-desktop-${origin}.jsonl`)), service: samplers.service.stop(join(ctx.work, `cpu-service-${origin}.jsonl`)), host: hostLoad.raw, second: session2?.samplerRows ?? [] };
     filter(`iptables -D OUTPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -D INPUT -m connmark --mark ${MARK} -j DROP 2>/dev/null; iptables -t mangle -D ${markRule}`);
     if (target.process) record.serviceEvents = host.events(target.process).filter((event) => /^watch/u.test(event.event));
     // Session 1's network log stays in work/ and is not published; the record keeps what it shows.
