@@ -91,7 +91,8 @@ const documentKind = (desktop, step) => DOCUMENTS.find((document) => document.de
  * process replaced under the same key). `served` is the build the service serves afterwards. Each
  * Desktop follows (accepts its own watch before the document `documents` names), stays idle (asks
  * for and holds none, and its document stays) or holds the watch it accepted earlier. `work` names
- * the Desktops whose work the case checks. `probe` is the trial's probe in its interval, on the
+ * the Desktops whose work the case checks, and `carried` the trial whose work a Desktop still holds
+ * rather than new work. `probe` is the trial's probe in its interval, on the
  * Desktop that runs it. A restore's `expected` gives the watches each Desktop must follow with after
  * it; the restored Desktop must ask for none until its user chooses the service again.
  */
@@ -112,7 +113,7 @@ export function prescribedTransitions() {
     transitions.push({ record: "restore", part: ROLLBACK, ...at, field: "newerRestore", label: `${key}: the newer Desktop's Restore Bundled Frontend`, served: "known-good", side: "newer", expected: { older: trial.variant ? 1 : 0, newer: 0 }, document: `${key}: newer restores`, work: true });
     if (!trial.variant) transitions.push({ record: "choice", part: ROLLBACK, ...at, field: "olderReturn", label: `${key}: the older Desktop chooses the service`, served: "known-good", roles: { older: "follows", newer: "idle" }, documents: { older: `${key}: older chooses` }, choice: "older", work: true });
   }
-  transitions.push({ record: "handover", part: ROLLBACK, field: "handover", label: "the end-state restart", served: "known-good", roles: { older: "follows", newer: "idle" }, documents: { older: "end restart" }, handover: true, work: { older: true, newer: false }, probe: null });
+  transitions.push({ record: "handover", part: ROLLBACK, field: "handover", label: "the end-state restart", served: "known-good", roles: { older: "follows", newer: "idle" }, documents: { older: "end restart" }, handover: true, work: { older: true, newer: true }, carried: { newer: "variant" }, probe: null });
   return transitions;
 }
 
@@ -152,17 +153,17 @@ const loadPaths = (prefix) => ["index", "timeOrigin", "desktop"].map((key) => `$
 export function observationsOf(transition) {
   if (transition.record === "choice") {
     const kind = documentKind(transition.choice, transition.documents[transition.choice]);
-    return ["served", "kind", "picker.dialog.decision", "fingerprintPrompt", "savedFingerprint", "serviceFingerprint", "savedServer", "servedBuild", ...loadPaths("load"), ...(kind === "kiroshi" ? ["retention"] : pagePaths("page")), ...(transition.work ? workPaths("work", kind) : []), "watchEvidence.fromMs", "watchEvidence.toMs", "watchEvidence.service.accepted", "watchEvidence.service.open"];
+    return ["served", "kind", "picker.dialog.decision", "fingerprintPrompt", "savedFingerprint", "serviceFingerprint", "savedServer", "servedBuild", ...loadPaths("load"), ...(kind === "kiroshi" ? ["retention"] : pagePaths("page")), ...(transition.work ? ["workRoute", ...workPaths("work", kind)] : []), "watchEvidence.fromMs", "watchEvidence.toMs", "watchEvidence.service.accepted", "watchEvidence.service.open"];
   }
-  if (transition.record === "restore") return [...pagePaths("pageBefore"), "saved?", "customFrontend", ...loadPaths("load"), ...(transition.work ? workPaths("work") : []), "checkpoint.fromMs", "checkpoint.atMs", "checkpoint.serviceOpen"];
+  if (transition.record === "restore") return [...pagePaths("pageBefore"), "saved?", "customFrontend", ...loadPaths("load"), ...(transition.work ? ["workRoute", ...workPaths("work")] : []), "checkpoint.fromMs", "checkpoint.atMs", "checkpoint.serviceOpen"];
   const paths = ["served", "replacementReady.build", "replacementReady.fingerprint", ...Object.keys(TIMELINE).map((key) => `timelineMs.${key}`), ...Object.values(TIMELINE).map((name) => `timeline.${name}`), "statusAfter.open", "statusAfter.held", "statusAfter.holding", "statusAfter.stalled", "watchEvidence.fromMs", "watchEvidence.toMs", "watchEvidence.service.accepted", "watchEvidence.service.open", "chronology.releasedAt"];
   for (const side of SIDES) {
     const desk = `desktops.${side}`;
     if (transition.roles[side] === "follows") {
       const kind = documentKind(side, transition.documents[side]);
-      paths.push(`${desk}.landing`, `${desk}.servedBuild`, `${desk}.reloadProbe`, ...loadPaths(`${desk}.load`), ...(kind === "mismatch" ? pagePaths(`${desk}.page`) : []), ...(transition.work[side] ? workPaths(`${desk}.work`, kind) : []));
+      paths.push(`${desk}.landing`, `${desk}.servedBuild`, `${desk}.reloadProbe`, ...loadPaths(`${desk}.load`), ...(kind === "mismatch" ? pagePaths(`${desk}.page`) : []), ...(transition.work[side] ? [`${desk}.workRoute`, `${desk}.routeBefore`, ...workPaths(`${desk}.work`, kind)] : []));
     } else {
-      paths.push(`${desk}.landing`, `${desk}.customFrontend`, `${desk}.saved?`, `${desk}.before.timeOrigin`, `${desk}.before.marker`, `${desk}.after.timeOrigin`, `${desk}.after.marker`, `${desk}.after.unavailable`, ...(transition.work[side] ? workPaths(`${desk}.work`) : []));
+      paths.push(`${desk}.landing`, `${desk}.customFrontend`, `${desk}.saved?`, `${desk}.before.timeOrigin`, `${desk}.before.marker`, `${desk}.after.timeOrigin`, `${desk}.after.marker`, `${desk}.after.unavailable`, ...(transition.work[side] ? [`${desk}.workRoute`, `${desk}.routeBefore`, ...workPaths(`${desk}.work`)] : []));
     }
   }
   if (transition.probe) {
@@ -409,6 +410,19 @@ export function crossReleaseFindings(results) {
   const restoresOf = (side) => transitions.filter((item) => item.record === "restore" && item.side === side).map((item) => recordOf(item)?.checkpoint?.fromMs).filter((at) => typeof at === "number").sort((a, b) => a - b);
   const choicesOf = (side) => transitions.filter((item) => item.choice === side).map((item) => recordOf(item)?.watchEvidence?.fromMs).filter((at) => typeof at === "number").sort((a, b) => a - b);
   const lastRestore = (side, atMs) => restoresOf(side).filter((at) => at < atMs).at(-1) ?? null;
+  // The Desktops whose work a transition checks, and the route of the work it must be: the work its
+  // trial or part built, as the run recorded it, or the earlier trial's work the Desktop carries.
+  const workSides = (transition) => (transition.record === "choice" ? (transition.work ? [transition.choice] : []) : transition.record === "restore" ? (transition.work ? [transition.side] : []) : SIDES.filter((side) => transition.work[side]));
+  const workRouteOf = (transition, side) => {
+    if (transition.carried?.[side]) return promotionTrials.get(transition.carried[side])?.work?.[side] ?? null;
+    if (transition.trial) return promotionTrials.get(transition.trial)?.work?.[side] ?? null;
+    const work = named(transition.part)[0]?.work;
+    return (transition.part === MISMATCH ? work?.route : work?.[side]) ?? null;
+  };
+  const sameWork = (problems, who, checked, transition, side) => {
+    const route = workRouteOf(transition, side);
+    if (checked !== route) problems.push(`${who}: it checked the work at ${checked}, not the ${transition.carried?.[side] ? `${transition.carried[side]} trial's work it carries` : "work its trial or part built"}, at ${route}`);
+  };
   const endMs = Date.parse(results.finishedAt ?? "") || Number.POSITIVE_INFINITY;
   // A record must refer to the row of the document it made.
   const refersTo = (problems, load, side, step) => {
@@ -446,7 +460,10 @@ export function crossReleaseFindings(results) {
     if (record.servedBuild !== transition.served) problems.push(`the window shows the ${record.servedBuild} build, not the ${transition.served} build`);
     if (kind === "kiroshi" && record.retention !== "complete") problems.push(`retention is ${record.retention}, not complete`);
     if (kind === "mismatch") pageProblems(problems, side, record.page, transition.served, side);
-    if (transition.work) workProblems(problems, side, record.work, kind === "mismatch" ? MISMATCH_WORK : WORK);
+    if (transition.work) {
+      sameWork(problems, side, record.workRoute, transition, side);
+      workProblems(problems, side, record.work, kind === "mismatch" ? MISMATCH_WORK : WORK);
+    }
     verdicts(problems, record);
     return problems;
   };
@@ -457,7 +474,10 @@ export function crossReleaseFindings(results) {
     pageProblems(problems, `${side}, before its restore`, record.pageBefore, transition.served, side);
     if (record.customFrontend !== false) problems.push(`the window shows a custom frontend (${record.customFrontend}), not the bundled one`);
     if (record.saved !== null) problems.push(`the saved source was not cleared: ${JSON.stringify(record.saved)}`);
-    if (transition.work) workProblems(problems, side, record.work, WORK);
+    if (transition.work) {
+      sameWork(problems, side, record.workRoute, transition, side);
+      workProblems(problems, side, record.work, WORK);
+    }
     const row = rowOf.get(`${side}|${transition.document}`);
     if (row && (row.timeOrigin < record.checkpoint.fromMs || row.timeOrigin > record.checkpoint.atMs)) problems.push(`its bundled document began outside the restore`);
     verdicts(problems, record);
@@ -521,6 +541,11 @@ export function crossReleaseFindings(results) {
         if (desk.saved !== null) problems.push(`${side}: it has saved source ${JSON.stringify(desk.saved)} though it has no watcher`);
         for (const [field, value] of [["untouched", untouched], ["documentsLoaded", loaded]]) if (desk[field] !== undefined && desk[field] !== value) problems.push(`${side}: it saved ${field} ${desk[field]}, and its observations give ${value}`);
         if (transition.work[side]) work[side] = workProblems(problems, side, desk.work, WORK);
+      }
+      // The work this Desktop held, at the route it showed before anything navigated.
+      if (transition.work[side]) {
+        sameWork(problems, side, desk.workRoute, transition, side);
+        if (desk.routeBefore !== desk.workRoute) problems.push(`${side}: it showed ${desk.routeBefore} as the handover began, not its work's route ${desk.workRoute}`);
       }
       if (work[side] && desk.workKept !== undefined && (desk.workKept?.passed !== work[side].passed || !sameItems(desk.workKept?.items, work[side].items))) problems.push(`${side}: it saved its work as ${JSON.stringify(desk.workKept)}, and its observations give ${JSON.stringify(work[side])}`);
     }
@@ -603,6 +628,7 @@ export function crossReleaseFindings(results) {
     const unseen = transition.record === "handover" ? SIDES.filter((side) => !events[side]) : [];
     if (unread.length) found.missing.push(`${transition.label}: the ${unread.join(" and ")} Desktop's own watch requests`);
     if (unseen.length) found.missing.push(`${transition.label}: the ${unseen.join(" and ")} Desktop's own record of its documents`);
+    for (const side of workSides(transition)) if (!workRouteOf(transition, side)) absent.push(`the route of the ${side} Desktop's work ${transition.carried?.[side] ? `from the ${transition.carried[side]} trial` : "its trial or part built"}`);
     if (absent.length) found.missing.push(`${transition.label}: ${absent.join(", ")}`);
     const problems = [];
     if (transition.record === "restore") refersTo(problems, record.load, transition.side, transition.document);

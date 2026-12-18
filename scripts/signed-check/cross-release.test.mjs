@@ -159,6 +159,8 @@ function syntheticRun() {
   const alive = [];
   const restoredAt = { older: null, newer: null };
   const current = { older: null, newer: null };
+  // Each Desktop's route: the work it holds now. Each trial builds new work on both Desktops.
+  const route = { ...ROUTES };
   let markers = 0;
   let active = "known-good";
   const parts = [];
@@ -175,11 +177,12 @@ function syntheticRun() {
   };
   const load = (part, desktop, step, kind) => {
     const timeOrigin = tick(10);
-    const row = { index: loads.length + 1, part: part.part, desktop, step, trigger: `${desktop}: ${step}`, kind, usable: true, domReadyMs: 240, visibleMs: 330, timeOrigin, path: ROUTES[desktop], title: kind === "unavailable" ? "Custom frontend unavailable" : "Kiroshi", unavailable: kind === "unavailable" };
+    const path = part.part === "setup" ? "/#/welcome" : route[desktop];
+    const row = { index: loads.length + 1, part: part.part, desktop, step, trigger: `${desktop}: ${step}`, kind, usable: true, domReadyMs: 240, visibleMs: 330, timeOrigin, path, title: kind === "unavailable" ? "Custom frontend unavailable" : "Kiroshi", unavailable: kind === "unavailable" };
     loads.push(row);
     // The window's own load event, at the document's address. The setup's first documents load
     // before the check attaches to the window, as in the live run.
-    if (part.part !== "setup") documentEvents[desktop].push({ ms: timeOrigin + 50, at: iso(timeOrigin + 50), path: ROUTES[desktop] });
+    if (part.part !== "setup") documentEvents[desktop].push({ ms: timeOrigin + 50, at: iso(timeOrigin + 50), path });
     current[desktop] = timeOrigin;
     tick(100);
     return { ...row };
@@ -199,7 +202,7 @@ function syntheticRun() {
     const fromMs = tick();
     accept(side);
     const row = load(part, side, step, kind);
-    const record = { trigger: step, kind, served: active, picker: { origin: STAGING, dialog: { decision: "trust" }, pickerError: null }, fingerprintPrompt: true, savedFingerprint: FINGERPRINT, savedServer: STAGING, serviceFingerprint: FINGERPRINT, load: row, page: kind === "mismatch" ? mismatchPage(side) : null, retention: kind === "kiroshi" ? "complete" : null, servedBuild: active, work: work ? (kind === "mismatch" ? mismatchWork() : allWork()) : null };
+    const record = { trigger: step, kind, served: active, picker: { origin: STAGING, dialog: { decision: "trust" }, pickerError: null }, fingerprintPrompt: true, savedFingerprint: FINGERPRINT, savedServer: STAGING, serviceFingerprint: FINGERPRINT, load: row, page: kind === "mismatch" ? mismatchPage(side) : null, retention: kind === "kiroshi" ? "complete" : null, servedBuild: active, workRoute: work ? route[side] : null, work: work ? (kind === "mismatch" ? mismatchWork() : allWork()) : null };
     record.gates = { fingerprintPrompt: true, fingerprint: true, landed: true, servedBuild: true, [kind === "kiroshi" ? "retention" : "mismatchPage"]: true, ...(work ? { work: true } : {}), ownWatch: true };
     record.passed = true;
     const toMs = tick();
@@ -212,7 +215,7 @@ function syntheticRun() {
     restoredAt[side] = fromMs;
     const row = load(part, side, step, "bundled");
     const atMs = tick();
-    return { trigger: step, pageBefore, load: row, saved: null, customFrontend: false, work: allWork(), gates: { bundled: true, sourceCleared: true, work: true, watchesAfter: true }, passed: true, checkpoint: { label: step, side, fromMs, atMs, expected, restoredAtMs: { ...restoredAt }, held: null, lingering: null, requested: null, serviceOpen: alive.length } };
+    return { trigger: step, pageBefore, load: row, saved: null, customFrontend: false, workRoute: route[side], work: allWork(), gates: { bundled: true, sourceCleared: true, work: true, watchesAfter: true }, passed: true, checkpoint: { label: step, side, fromMs, atMs, expected, restoredAtMs: { ...restoredAt }, held: null, lingering: null, requested: null, serviceOpen: alive.length } };
   };
   const handover = (part, label, served, { followers = [], work = {}, probe = null, interval = null, probeStep = null } = {}) => {
     const record = { label, replacement: {}, served, probe: null, interval, timeline: {}, timelineMs: {}, desktops: {} };
@@ -253,7 +256,7 @@ function syntheticRun() {
       const follower = followers.find((item) => item.side === side);
       if (!follower) record.desktops[side] = { landing: "none: no watcher", before: { ...before[side] }, after: { ...before[side], unavailable: false }, untouched: true, customFrontend: false, documentsLoaded: 0, saved: null };
       const items = work[side] ? (follower?.kind === "mismatch" ? mismatchWork() : allWork()) : null;
-      Object.assign(record.desktops[side], { work: items, workKept: items ? workItems(items, follower?.kind === "mismatch" ? MISMATCH_WORK : undefined) : { items: {}, passed: true } });
+      Object.assign(record.desktops[side], { ...(items ? { workRoute: route[side], routeBefore: route[side] } : {}), work: items, workKept: items ? workItems(items, follower?.kind === "mismatch" ? MISMATCH_WORK : undefined) : { items: {}, passed: true } });
     }
     const toMs = tick();
     record.statusAfter = { open: alive.length, held: 0, stalled: false, holding: false };
@@ -285,6 +288,7 @@ function syntheticRun() {
   endPart(setup);
   const mismatch = beginPart("version-mismatch");
   mismatch.start = { newer: bundled(), older: bundled(), served: "known-good" };
+  mismatch.work = { label: "mismatch", route: route.newer };
   mismatch.selection = choice(mismatch, "newer", "selection", "mismatch", 0, true);
   mismatch.restore = restore(mismatch, "newer", "restore", { older: 0, newer: 0 });
   mismatch.handover = handover(mismatch, "restart", "known-good", { work: { newer: true } });
@@ -297,6 +301,8 @@ function syntheticRun() {
     const trial = { probe, interval, variant, label: key };
     promotion.trials.push(trial);
     if (key === "navigate-1") promotion.selections.push((trial.olderSelection = choice(promotion, "older", "first selection", "kiroshi", 0, false)));
+    for (const side of SIDE_NAMES) route[side] = `/#/project/${side}-${key}`;
+    trial.work = { older: route.older, newer: route.newer };
     trial.start = { older: kiroshi("known-good"), newer: bundled(), served: "known-good" };
     trial.promotion = handover(promotion, "promotion", "candidate", { followers: [{ side: "older", step: `${key}: promotion`, kind: "mismatch" }], work: { older: true, newer: true }, probe, interval, probeStep: `${key}: reload probe` });
     if (!variant) trial.olderRestore = restore(promotion, "older", `${key}: older restores`, { older: 0, newer: 0 });
@@ -309,7 +315,10 @@ function syntheticRun() {
   }
   endPart(promotion);
   const rollback = beginPart("cross-version-rollback");
-  rollback.handover = handover(rollback, "end restart", "known-good", { followers: [{ side: "older", step: "end restart", kind: "kiroshi" }], work: { older: true } });
+  // New work on the older Desktop; the newer Desktop still holds the variant's.
+  route.older = "/#/project/older-rollback-end";
+  rollback.work = { older: route.older, newer: route.newer };
+  rollback.handover = handover(rollback, "end restart", "known-good", { followers: [{ side: "older", step: "end restart", kind: "kiroshi" }], work: { older: true, newer: true } });
   rollback.endState = { older: kiroshi("known-good"), newer: bundled() };
   endPart(rollback);
   rollback.trials = promotion.trials.map(({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn, rollbackEndState }) => ({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn: olderReturn ?? null, endState: rollbackEndState }));
@@ -823,6 +832,21 @@ const RULES = [
   ["a third Desktop", (run) => (partOf(run, "version-mismatch").selection.watchEvidence.desktops.third = structuredClone(partOf(run, "version-mismatch").selection.watchEvidence.desktops.older)), "version-mismatch", /the saved record names Desktops the case does not have: third/u],
   ["a missing start state", (run) => delete trialOf(run, "cross-version-promotion", "navigate-2").start, "cross-version-promotion", /navigate-2: the start/u],
   ["a start on another build", (run) => (trialOf(run, "cross-version-promotion", "navigate-2").start.served = "candidate"), "cross-version-promotion", /navigate-2: the start: the service served "candidate", not the known-good build/u],
+  // Round 4: the work each Desktop holds, by what it showed before anything navigated.
+  ["the final restart's newer draft lost (the reviewer's control)", (run) => (partOf(run, "cross-version-rollback").handover.desktops.newer.work.draft = "fail: composer was empty"), "cross-version-rollback", /the end-state restart: .*newer: work .*composer was empty/u],
+  ["the final restart's newer turn stopped", (run) => (partOf(run, "cross-version-rollback").handover.desktops.newer.work.turn = "fail: completed"), "cross-version-rollback", /the end-state restart: .*newer: work .*fail: completed/u],
+  ["recreated work at the final restart", (run) => {
+    const part = partOf(run, "cross-version-rollback");
+    part.work.newer = "/#/project/newer-recreated";
+    Object.assign(part.handover.desktops.newer, { workRoute: part.work.newer, routeBefore: part.work.newer });
+  }, "cross-version-rollback", /the end-state restart: .*newer: it checked the work at \/#\/project\/newer-recreated, not the variant trial's work it carries/u],
+  ["the final restart without the variant's work", (run) => delete trialOf(run, "cross-version-promotion", "variant").work, "cross-version-rollback", /the end-state restart: .*the route of the newer Desktop's work from the variant trial/u],
+  ["a route lost before a handover", (run) => (promotionOf(run, "navigate-1").desktops.older.routeBefore = "/#/settings/tools"), "cross-version-promotion", /navigate-1: .*older: it showed \/#\/settings\/tools as the handover began, not its work's route/u],
+  ["an idle Desktop's route lost before a handover", (run) => (partOf(run, "cross-version-rollback").handover.desktops.newer.routeBefore = "/#/draft/another"), "cross-version-rollback", /the end-state restart: .*newer: it showed \/#\/draft\/another as the handover began/u],
+  ["another trial's work in a handover", (run) => Object.assign(promotionOf(run, "navigate-2").desktops.newer, { workRoute: "/#/project/newer-navigate-1", routeBefore: "/#/project/newer-navigate-1" }), "cross-version-promotion", /navigate-2: .*newer: it checked the work at \/#\/project\/newer-navigate-1, not the work its trial or part built/u],
+  ["another trial's work in a choice", (run) => (trialOf(run, "cross-version-promotion", "navigate-2").newerReturn.workRoute = "/#/project/newer-navigate-1"), "cross-version-promotion", /navigate-2: the newer Desktop chooses the service: newer: it checked the work at/u],
+  ["other work in a restore", (run) => (partOf(run, "version-mismatch").restore.workRoute = "/#/project/another"), "version-mismatch", /Restore Bundled Frontend: newer: it checked the work at \/#\/project\/another/u],
+  ["a part without the work it built", (run) => delete partOf(run, "version-mismatch").work, "version-mismatch", /the route of the newer Desktop's work its trial or part built/u],
   // The boundaries of each interval, exactly.
   ["a first-interval probe before the old process ended", (run) => (promotionOf(run, "navigate-1").probe.startedMs = promotionOf(run, "navigate-1").timelineMs.ended - 1), "cross-version-promotion", /navigate-1: .*outside interval 1/u],
   ["a first-interval probe after the replacement listened", (run) => (promotionOf(run, "reload-1").probe.endedMs = promotionOf(run, "reload-1").timelineMs.listening + 1), "cross-version-promotion", /reload-1: .*outside interval 1/u],
@@ -859,6 +883,9 @@ test("a required observation recorded as null is missing", () => {
 // What each kind of transition must hold, written out here rather than read from the rules, so a rule
 // that stops requiring an observation fails this test.
 const CHOICE = ["served", "kind", "picker.dialog.decision", "fingerprintPrompt", "savedFingerprint", "serviceFingerprint", "savedServer", "servedBuild", "load.index", "load.timeOrigin", "load.desktop", "watchEvidence.fromMs", "watchEvidence.toMs", "watchEvidence.service.accepted", "watchEvidence.service.open"];
+// The work a record checked, by its route, and for a handover the route each Desktop showed first.
+const WORKED = (prefix = "") => [`${prefix}workRoute`];
+const HELD = (side) => [`desktops.${side}.workRoute`, `desktops.${side}.routeBefore`];
 const PAGE = (prefix) => ["builtFor", "installed", "action", "stockApp", "extensionRuntime"].map((key) => `${prefix}.${key}`);
 const WORK_OF = (prefix, items = ["route", "draft", "turn", "approval", "terminalCommand"]) => items.map((key) => `${prefix}.${key}`);
 const ON_MISMATCH = ["route", "turn", "approval", "terminalCommand"];
@@ -867,15 +894,17 @@ const IDLE = (side) => [`desktops.${side}.landing`, `desktops.${side}.customFron
 const FOLLOWER = (side) => [`desktops.${side}.landing`, `desktops.${side}.servedBuild`, `desktops.${side}.reloadProbe`, `desktops.${side}.load.index`, `desktops.${side}.load.timeOrigin`, `desktops.${side}.load.desktop`];
 const PROBE = ["interval", "probe.probe", "probe.interval", "probe.desktop", "probe.action", "probe.startedMs", "probe.endedMs"];
 const REQUIRED = {
-  "the newer Desktop's first selection": [...CHOICE, ...PAGE("page"), ...WORK_OF("work", ON_MISMATCH)],
+  "the newer Desktop's first selection": [...CHOICE, ...PAGE("page"), ...WORKED(), ...WORK_OF("work", ON_MISMATCH)],
   "navigate-1: the older Desktop's first selection": [...CHOICE, "retention"],
-  "navigate-2: the older Desktop chooses the service": [...CHOICE, "retention", ...WORK_OF("work")],
-  "the newer Desktop's Restore Bundled Frontend": [...PAGE("pageBefore"), "saved?", "customFrontend", "load.index", "load.timeOrigin", "load.desktop", ...WORK_OF("work"), "checkpoint.fromMs", "checkpoint.atMs", "checkpoint.serviceOpen"],
-  "the restart no Desktop follows": [...HANDOVER, ...IDLE("older"), ...IDLE("newer"), ...WORK_OF("desktops.newer.work")],
-  "cross-version promotion, navigate-1": [...HANDOVER, ...FOLLOWER("older"), ...PAGE("desktops.older.page"), ...WORK_OF("desktops.older.work", ON_MISMATCH), ...IDLE("newer"), ...WORK_OF("desktops.newer.work"), ...PROBE, "probe.target", "probe.view.ok", "probe.unavailable", "probe.before.timeOrigin", "probe.before.marker", "probe.after.timeOrigin", "probe.after.marker", "probe.after.unavailable"],
-  "cross-version promotion, reload-2": [...HANDOVER, ...FOLLOWER("older"), ...PAGE("desktops.older.page"), ...WORK_OF("desktops.older.work", ON_MISMATCH), ...IDLE("newer"), ...WORK_OF("desktops.newer.work"), ...PROBE, "probe.intermediate.unavailable", "probe.intermediate.timeOrigin", "probe.intermediate.load.index", "probe.intermediate.load.timeOrigin", "probe.intermediate.load.desktop"],
-  "cross-version rollback after variant": [...HANDOVER, ...FOLLOWER("older"), ...WORK_OF("desktops.older.work"), ...FOLLOWER("newer"), ...PAGE("desktops.newer.page"), ...WORK_OF("desktops.newer.work", ON_MISMATCH)],
-  "the end-state restart": [...HANDOVER, ...FOLLOWER("older"), ...WORK_OF("desktops.older.work"), ...IDLE("newer")],
+  "navigate-2: the older Desktop chooses the service": [...CHOICE, "retention", ...WORKED(), ...WORK_OF("work")],
+  "the newer Desktop's Restore Bundled Frontend": [...PAGE("pageBefore"), "saved?", "customFrontend", "load.index", "load.timeOrigin", "load.desktop", ...WORKED(), ...WORK_OF("work"), "checkpoint.fromMs", "checkpoint.atMs", "checkpoint.serviceOpen"],
+  "variant: the newer Desktop's Restore Bundled Frontend": [...PAGE("pageBefore"), "saved?", "customFrontend", "load.index", "load.timeOrigin", "load.desktop", ...WORKED(), ...WORK_OF("work"), "checkpoint.fromMs", "checkpoint.atMs", "checkpoint.serviceOpen"],
+  "the restart no Desktop follows": [...HANDOVER, ...IDLE("older"), ...IDLE("newer"), ...HELD("newer"), ...WORK_OF("desktops.newer.work")],
+  "cross-version promotion, navigate-1": [...HANDOVER, ...FOLLOWER("older"), ...HELD("older"), ...PAGE("desktops.older.page"), ...WORK_OF("desktops.older.work", ON_MISMATCH), ...IDLE("newer"), ...HELD("newer"), ...WORK_OF("desktops.newer.work"), ...PROBE, "probe.target", "probe.view.ok", "probe.unavailable", "probe.before.timeOrigin", "probe.before.marker", "probe.after.timeOrigin", "probe.after.marker", "probe.after.unavailable"],
+  "cross-version promotion, reload-2": [...HANDOVER, ...FOLLOWER("older"), ...HELD("older"), ...PAGE("desktops.older.page"), ...WORK_OF("desktops.older.work", ON_MISMATCH), ...IDLE("newer"), ...HELD("newer"), ...WORK_OF("desktops.newer.work"), ...PROBE, "probe.intermediate.unavailable", "probe.intermediate.timeOrigin", "probe.intermediate.load.index", "probe.intermediate.load.timeOrigin", "probe.intermediate.load.desktop"],
+  "cross-version rollback after variant": [...HANDOVER, ...FOLLOWER("older"), ...HELD("older"), ...WORK_OF("desktops.older.work"), ...FOLLOWER("newer"), ...HELD("newer"), ...PAGE("desktops.newer.page"), ...WORK_OF("desktops.newer.work", ON_MISMATCH)],
+  // The final restart checks the newer Desktop's work as well: the variant's, which it still holds.
+  "the end-state restart": [...HANDOVER, ...FOLLOWER("older"), ...HELD("older"), ...WORK_OF("desktops.older.work"), ...IDLE("newer"), ...HELD("newer"), ...WORK_OF("desktops.newer.work")],
 };
 
 test("each kind of transition requires the observations its case needs, as written out here", () => {
@@ -929,4 +958,3 @@ test("no function of the live run takes a parameter that hides one of its own fu
   assert.deepEqual(shadowedParameters(readFileSync(new URL("./cross-release.mjs", import.meta.url), "utf8")), []);
   assert.deepEqual(shadowedParameters("const step = (a) => a;\nasync function chooseService(entry, { others = {}, step } = {}) {}\n"), ["chooseService(step)"]);
 });
-
