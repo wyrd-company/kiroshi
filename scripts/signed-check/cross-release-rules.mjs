@@ -239,6 +239,14 @@ export function crossReleaseFindings(results) {
     if (!version[role] || !listing[role]) findings.provenance.missing.push(`the ${role} release's version and build listing`);
     if (!release.upstreamCi?.status) findings.provenance.missing.push(`upstream CI for the ${role} release`);
     else if (!["passed", "accepted"].includes(release.upstreamCi.status)) findings.provenance.violations.push(`upstream CI for the ${role} release is ${release.upstreamCi.status}`);
+    // The Desktop image installed this release's verified downloads.
+    const labels = release.image?.labels;
+    const verified = (kind) => (Array.isArray(release.downloads) ? release.downloads.find((asset) => asset.kind === kind)?.sha256 : undefined);
+    if (!labels || !verified("desktop") || !verified("server")) findings.provenance.missing.push(`the ${role} release's image labels and verified downloads`);
+    else {
+      if (labels["dev.kiroshi.release.version"] !== version[role]) findings.provenance.violations.push(`the ${role} image is labelled for ${labels["dev.kiroshi.release.version"]}, not ${version[role]}`);
+      for (const kind of ["desktop", "server"]) if (labels[`dev.kiroshi.${kind}.sha256`] !== verified(kind)) findings.provenance.violations.push(`the ${role} image did not install the verified ${kind} download`);
+    }
   }
   if (version.candidate && version["known-good"] && !newerThan(version.candidate, version["known-good"])) findings.provenance.violations.push(`the candidate's release ${version.candidate} is not newer than the known-good build's ${version["known-good"]}`);
   const installed = Object.fromEntries(SIDES.map((side) => [side, version[ROLE_OF[side]]]));

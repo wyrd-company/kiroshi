@@ -313,7 +313,7 @@ function syntheticRun() {
   rollback.endState = { older: kiroshi("known-good"), newer: bundled() };
   endPart(rollback);
   rollback.trials = promotion.trials.map(({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn, rollbackEndState }) => ({ probe, interval, variant, label, rollback: record, newerRestore, olderReturn: olderReturn ?? null, endState: rollbackEndState }));
-  const releases = Object.fromEntries(Object.entries(VERSIONS).map(([role, version]) => [role, { desktop: role === "known-good" ? "older" : "newer", releaseInput: { tag: `v${version}`, commit: "c".repeat(40), sha256: "d".repeat(64), version }, build: { kind: "kiroshi-build", revision: "e".repeat(40), sameRevision: true, files: 2028, listingSha256: LISTINGS[role] }, downloads: [], downloadsVerifiedAt: "e".repeat(40), image: { name: "image", id: "sha256:1" }, upstreamCi: { status: "passed", accepted: [] } }]));
+  const releases = Object.fromEntries(Object.entries(VERSIONS).map(([role, version]) => [role, { desktop: role === "known-good" ? "older" : "newer", releaseInput: { tag: `v${version}`, commit: "c".repeat(40), sha256: "d".repeat(64), version }, build: { kind: "kiroshi-build", revision: "e".repeat(40), sameRevision: true, files: 2028, listingSha256: LISTINGS[role] }, downloads: [{ kind: "desktop", name: "T3-Code.AppImage", size: 1, sha256: `${role}-desktop` }, { kind: "server", name: "t3code-server.tgz", size: 1, sha256: `${role}-server` }], downloadsVerifiedAt: "e".repeat(40), image: { name: "image", id: "sha256:1", labels: { "dev.kiroshi.release.version": version, "dev.kiroshi.desktop.sha256": `${role}-desktop`, "dev.kiroshi.server.sha256": `${role}-server` } }, upstreamCi: { status: "passed", accepted: [] } }]));
   const provenance = { kiroshiRevision: "e".repeat(40), releases, staging: setup.staging, desktops: setup.desktops, serviceImage: "node", node: { runtime: "v26.14.0" }, docker: "29" };
   const results = { kind: "kiroshi-signed-cross-release-check", startedAt: iso(1_000_000), finishedAt: iso(tick()), provenance, parts, loads, documentEvents, watchRequests };
   // The saved checkpoints, as the live run fills them from the logs at the end.
@@ -664,17 +664,23 @@ test("every prescribed start and end state is required and judged", () => {
 test("the releases, the Desktops' versions and update state, and the staging service are required and judged", () => {
   const facts = {
     setup: ["staging.origin", "staging.fingerprint", "staging.build", "desktops.older.release", "desktops.newer.update.currentVersion", "desktops.older.update.enabled", "desktops.newer.update.status"],
-    provenance: ["known-good.desktop", "known-good.releaseInput.version", "candidate.build.listingSha256", "candidate.upstreamCi.status"],
+    provenance: ["known-good.desktop", "known-good.releaseInput.version", "candidate.build.listingSha256", "candidate.upstreamCi.status", "known-good.image.labels.dev\\.kiroshi\\.release\\.version", "candidate.image.labels.dev\\.kiroshi\\.server\\.sha256", "known-good.downloads.0.sha256"],
   };
   const base = syntheticRun();
   const holder = (run, name) => (name === "setup" ? partOf(run, "setup") : run.provenance.releases);
+  // A path's steps, with an escaped dot inside a label's name.
+  const at = (value, path, apply) => {
+    const keys = path.split(/(?<!\\)\./u).map((key) => key.replaceAll("\\.", "."));
+    const last = keys.pop();
+    apply(keys.reduce((item, key) => item[key], value), last);
+  };
   for (const [name, paths] of Object.entries(facts)) {
     for (const path of paths) {
       let run = structuredClone(base);
-      change(holder(run, name), path, (item, key) => delete item[key]);
+      at(holder(run, name), path, (item, key) => delete item[key]);
       assert.ok(["blocked", "failed"].includes(partOf(settle(run), name).result), `${name} without ${path}`);
       run = structuredClone(base);
-      change(holder(run, name), path, (item, key) => (item[key] = wrongValues(item[key])[0]));
+      at(holder(run, name), path, (item, key) => (item[key] = wrongValues(item[key])[0]));
       // The origin and fingerprint are judged where each Desktop saved them, in the later parts.
       assert.ok(["blocked", "failed"].includes(summarize(settle(run)).result), `${name} with a wrong ${path}`);
     }
