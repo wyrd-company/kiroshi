@@ -8,8 +8,13 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { ATTEMPT_MS, CONFIRM_MS, createSignIn, discoverProvider, MAX_ATTEMPTS_PER_PEER, MAX_CONFIRM_TRIES, MAX_STARTS_PER_PEER, SignInError } from "../src/extensions/signin.mjs";
+import { createExtensions } from "../src/extensions/index.mjs";
+import { loadIdentity } from "../src/identity.mjs";
 import { ConfigurationError, resolveConfiguration } from "../src/main.mjs";
 import { CHALLENGE_HEADER } from "../src/protocol.mjs";
+import { createFrontendServer } from "../src/server.mjs";
+import WebSocket from "ws";
+import { makeBuild } from "./support/builds.mjs";
 import { fetchAsset, get, openWatch } from "./support/desktop.mjs";
 import { APP, extractConfirmToken, freePort, openEvents, signIn, startSignedIn } from "./support/extensions.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
@@ -667,5 +672,171 @@ test("confirmation enforces bounded retries, token rotation, cancel, short expir
     assert.equal(sessionCheck.headers["access-control-allow-origin"], APP);
   } finally {
     await shared.stop();
+  }
+});
+
+test("over HTTPS with sign-in enabled, resetting a given-up watch preserves extension API and WSS and tracks connections cleanly", async () => {
+  const tlsDir = join(scratch, "recovery-ext-tls");
+  mkdirSync(tlsDir, { recursive: true });
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=kiroshi.lan", "-addext", "subjectAltName=DNS:kiroshi.lan", "-keyout", join(tlsDir, "key.pem"), "-out", join(tlsDir, "cert.pem")], { stdio: "ignore" });
+  const secretFile = join(tlsDir, "secret");
+  writeFileSync(secretFile, "synthetic-client-secret\n", { mode: 0o600 });
+  const port = await freePort();
+  const originUrl = `https://kiroshi.lan:${port}`;
+  provider.clients["kiroshi-shared"].redirectUris.push(`${originUrl}/oauth/callback`);
+  const ca = readFileSync(join(tlsDir, "cert.pem"));
+  const tls = { cert: ca, key: readFileSync(join(tlsDir, "key.pem")) };
+  const state = join(scratch, "recovery-ext-state");
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const folder = makeBuild(join(scratch, "recovery-ext-build"), "recovery-ext");
+  const config = resolveConfiguration(
+    {
+      state,
+      build: folder,
+      origin: originUrl,
+      listen: `127.0.0.1:${port}`,
+      "tls-cert": join(tlsDir, "cert.pem"),
+      "tls-key": join(tlsDir, "key.pem"),
+      "oidc-issuer": provider.issuer,
+      "oidc-client-id": "kiroshi-shared",
+      "oidc-client-secret-file": secretFile,
+    },
+    {},
+  );
+  const events = [];
+  const log = (event, fields) => events.push({ event, ...fields });
+  let server = null;
+  const extensions = createExtensions({
+    state,
+    origin: config.origin,
+    listen: config.listen,
+    boundAddress: () => server?.server?.address?.() ?? null,
+    settings: config.signIn,
+    log,
+  });
+  server = createFrontendServer({
+    folder,
+    build: "recovery-ext",
+    identity: loadIdentity(state),
+    origin: config.origin,
+    tls,
+    log,
+    heartbeatMs: 50,
+    extensions,
+  });
+  await server.listen("127.0.0.1", port);
+  const httpsReq = (url, { method = "GET", headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const payload = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+      const req = httpsRequest(
+        new URL(url),
+        {
+          method,
+          ca,
+          lookup: (_h, opts, done) => (opts?.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4)),
+          agent: false,
+          headers: { ...(payload && typeof body !== "string" ? { "Content-Type": "application/json" } : {}), ...headers },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => {
+            const text = Buffer.concat(chunks).toString("utf8");
+            let json = null;
+            try {
+              json = JSON.parse(text);
+            } catch {}
+            resolve({ status: res.statusCode, headers: res.headers, text, body: json });
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(payload);
+    });
+  const watch = async () => {
+    const opened = await openWatch(originUrl, { ca, address: "127.0.0.1" });
+    const stateObj = { ...opened, ended: false, error: null, beats: 0 };
+    opened.stream.on("data", (chunk) => {
+      if (chunk.toString() === ": ping\n\n") stateObj.beats += 1;
+    });
+    opened.stream.on("error", () => {});
+    opened.stream.socket.on("error", (error) => {
+      stateObj.error = error.code ?? error.message;
+    });
+    opened.stream.on("close", () => {
+      stateObj.ended = true;
+    });
+    return stateObj;
+  };
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+  const waitUntil = async (predicate, timeout = 2000) => {
+    const startedAt = Date.now();
+    while (!predicate()) {
+      if (Date.now() - startedAt > timeout) throw new Error("timed out");
+      await sleep(10);
+    }
+  };
+  try {
+    // 1. Sign in via shared HTTPS POST confirmation and open authenticated WSS.
+    const started = await httpsReq(`${originUrl}/api/auth/sign-in`, { method: "POST", headers: { Origin: APP } });
+    assert.equal(started.status, 201);
+    const cbUrl = await provider.authorize(started.body.authorizationUrl);
+    const landed = await httpsReq(cbUrl);
+    const token = extractConfirmToken(landed.text);
+    const confirmed = await httpsReq(`${originUrl}/oauth/callback`, {
+      method: "POST",
+      headers: { Origin: originUrl, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token, code: started.body.confirmation.code, action: "confirm" }).toString(),
+    });
+    assert.equal(confirmed.status, 200);
+    const done = await httpsReq(`${originUrl}/api/auth/sign-in/${started.body.attemptId}`, {
+      method: "POST",
+      headers: { Origin: APP },
+      body: { secret: started.body.secret },
+    });
+    assert.deepEqual([done.status, done.body.status], [200, "signed_in"]);
+
+    const wss = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`wss://kiroshi.lan:${port}/ws`, {
+        ca,
+        lookup: (_h, opts, cb) => (opts?.all ? cb(null, [{ address: "127.0.0.1", family: 4 }]) : cb(null, "127.0.0.1", 4)),
+        headers: { Origin: APP },
+      });
+      const messages = [];
+      ws.on("message", (data) => messages.push(JSON.parse(data.toString())));
+      ws.on("open", () => resolve({ ws, messages }));
+      ws.on("error", reject);
+    });
+    wss.ws.send(JSON.stringify({ type: "hello", apiVersion: "1.0", session: done.body.session }));
+    await waitUntil(() => wss.messages.some((m) => m.type === "welcome"));
+
+    // 2. Open watches, stall one, and trigger recovery reset while WSS is active.
+    const followed = await watch();
+    const stalled = await watch();
+    const stalledId = server.watches().find((w) => w.remotePort === stalled.stream.socket.localPort)?.id;
+    server.stallWatches(true, stalledId);
+    await sleep(300);
+    const reopened = await watch();
+    await waitUntil(() => stalled.ended, 1500);
+    assert.equal(stalled.error, "ECONNRESET", "given-up watch is reset even with extensions enabled");
+    assert.ok(events.some((e) => e.event === "watch-given-up" && e.watch === stalledId && e.ended === "reset"));
+    assert.equal(events.filter((e) => e.event === "watch-reset-unavailable").length, 0);
+
+    // 3. Extension WSS and protected HTTP API stay alive after watch reset.
+    assert.equal(wss.ws.readyState, WebSocket.OPEN, "extension WSS stays open when a stalled watch is reset");
+    wss.ws.send(JSON.stringify({ type: "subscribe", subscriptionId: "sub-1", topic: "availability" }));
+    await waitUntil(() => wss.messages.some((m) => m.type === "subscribed" && m.subscriptionId === "sub-1"));
+    const sessionRes = await httpsReq(`${originUrl}/api/auth/session`, { headers: { Authorization: `Bearer ${done.body.session}` } });
+    assert.equal(sessionRes.status, 200);
+    assert.equal(sessionRes.headers["access-control-allow-origin"], APP);
+
+    // 4. Closing watches and WSS releases every tracked TLS TCP connection.
+    followed.close();
+    reopened.close();
+    wss.ws.close();
+    await waitUntil(() => server.trackedConnections() === 0, 2000);
+  } finally {
+    await extensions.close();
+    await server.close();
   }
 });
