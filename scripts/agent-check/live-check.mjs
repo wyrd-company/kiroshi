@@ -71,6 +71,9 @@ const ports = { dex: base, controller: base + 1, combined: base + 2, serverA: ba
 const dexName = `${options.prefix}-dex`;
 const issuer = `http://127.0.0.1:${ports.dex}/dex`;
 
+const dexSubject = (userId, connector = "local") =>
+  Buffer.concat([Buffer.from([0x0a, userId.length]), Buffer.from(userId), Buffer.from([0x12, connector.length]), Buffer.from(connector)]).toString("base64");
+
 const USERS = {
   owner: { email: "owner@example.invalid", password: "alice-synthetic-password", hash: "$2b$10$ZycDXCuYpNFakorkox/W5uRpLtYkMJfmrtG4b7asDPaU65WkdMAiG", sub: "owner-synthetic-id" },
   alice: { email: "alice@example.invalid", password: "alice-synthetic-password", hash: "$2b$10$ZycDXCuYpNFakorkox/W5uRpLtYkMJfmrtG4b7asDPaU65WkdMAiG", sub: "alice-synthetic-id" },
@@ -331,7 +334,7 @@ async function main() {
       listen: `127.0.0.1:${ports.controller}`,
       "oidc-issuer": issuer,
       "oidc-client-id": "kiroshi-check",
-      owners: JSON.stringify([USERS.owner.sub]),
+      owners: JSON.stringify([dexSubject(USERS.owner.sub)]),
     }, {}),
     {
       log: (event, fields) => ctrlLogs.push({ at: new Date().toISOString(), event, ...fields }),
@@ -555,7 +558,7 @@ async function main() {
       listen: `127.0.0.1:${ports.combined}`,
       "oidc-issuer": issuer,
       "oidc-client-id": "kiroshi-check",
-      owners: JSON.stringify([USERS.owner.sub]),
+      owners: JSON.stringify([dexSubject(USERS.owner.sub)]),
       "agent-server": serverA.url,
     }, {}),
     {

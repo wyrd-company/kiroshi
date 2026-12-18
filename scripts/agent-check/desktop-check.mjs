@@ -47,6 +47,8 @@ const LAN_ORIGIN = "https://kiroshi.lan:8443";
 const ISSUER = "https://dex.lan:5556/dex";
 const LOCAL_SERVER = "http://127.0.0.1:3790";
 const V1 = { "Kiroshi-Api-Version": "1.0" };
+const dexSubject = (userId, connector = "local") =>
+  Buffer.concat([Buffer.from([0x0a, userId.length]), Buffer.from(userId), Buffer.from([0x12, connector.length]), Buffer.from(connector)]).toString("base64");
 const OWNER = { email: "owner@example.invalid", password: "alice-synthetic-password", hash: "$2b$10$ZycDXCuYpNFakorkox/W5uRpLtYkMJfmrtG4b7asDPaU65WkdMAiG", sub: "owner-synthetic-id" };
 const ALICE = { email: "alice@example.invalid", password: "alice-synthetic-password", hash: "$2b$10$ZycDXCuYpNFakorkox/W5uRpLtYkMJfmrtG4b7asDPaU65WkdMAiG", sub: "alice-synthetic-id" };
 const BUILD_INPUTS = ["derivation", "packages/frontend-extensions", "release-inputs", "scripts/kiroshi-build.mjs", "scripts/change-set.mjs", "scripts/stock-reference.mjs", "scripts/release-input.mjs", "scripts/upstream-build.mjs", "scripts/identity.mjs", "scripts/retention.mjs", "scripts/branding.mjs", "scripts/compare-output.mjs", "packages/service/src/protocol.mjs"];
@@ -189,7 +191,7 @@ JSON`);
   lanHost = new ServiceHost(environment, { container: names.lan, origin: LAN_ORIGIN, listen: "0.0.0.0:8443", controlBase: 4500, label: "lan", tls: true });
   lanProcess = lanHost.start({
     build: "/builds/kiroshi",
-    extra: ["--oidc-issuer", ISSUER, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", "/tls/client-secret", "--owners", JSON.stringify([OWNER.sub])],
+    extra: ["--oidc-issuer", ISSUER, "--oidc-client-id", "kiroshi-shared", "--oidc-client-secret-file", "/tls/client-secret", "--owners", JSON.stringify([dexSubject(OWNER.sub)])],
   });
   const lanReady = await lanHost.ready(lanProcess, "ready");
   await lanHost.ready(lanProcess);
