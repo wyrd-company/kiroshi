@@ -5,7 +5,7 @@
 //
 // Always run under `flock -x /workspace/t3code/kiroshi` when other Desktop runs share this host.
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -349,11 +349,13 @@ async function main() {
   const retention = await desktop.waitRetention();
   const stableTimeOrigin = load.state.timeOrigin;
   const stableInstance = lanHost.control(lanProcess, "GET", "/status").instance;
+  const savedSource = desktop.savedSource();
+  const savedFingerprint = savedSource?.publicKey ? createHash("sha256").update(savedSource.publicKey).digest("hex").slice(0, 24).replace(/.{4}(?=.)/gu, "$& ") : null;
   check(
     "desktop",
     "Desktop trusts shared HTTPS Controller fingerprint and loads signed Kiroshi frontend without Kiroshi sign-in",
-    Boolean(picker.dialog?.text?.includes(lanFingerprint) && load.usable && load.state.customFrontend && retention.state === "complete"),
-    { fingerprintMatched: picker.dialog?.text?.includes(lanFingerprint), timeOrigin: stableTimeOrigin, instance: stableInstance },
+    Boolean(picker.dialog !== null && savedFingerprint === lanFingerprint && load.usable && load.state.customFrontend && retention.state === "complete"),
+    { dialogShown: picker.dialog !== null, savedFingerprint, lanFingerprint, timeOrigin: stableTimeOrigin, instance: stableInstance },
     environment.screenshot("controller-loaded"),
   );
 
