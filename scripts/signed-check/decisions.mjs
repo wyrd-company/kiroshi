@@ -150,8 +150,17 @@ export function itemsFor(part, results, { wayland = null } = {}) {
       break;
     case "repeated-stalls":
       // Each stall ends with the same reconnect reload as watch-reconnect; the part's own criteria
-      // decide whether it recovered, and the reload itself awaits the same judgment.
+      // decide whether it recovered, and the reload itself awaits the same judgment. A usable reload
+      // without its landing, read before anything navigated, its DOM and visible times or its load
+      // row is missing evidence, so a run saved before they were recorded cannot pass; a landing
+      // elsewhere than the route shown before is a violation.
       for (const run of part.runs ?? []) {
+        const documents = [...(run.baseline?.session1 ?? []).map((sample, index) => [`healthy native Reload ${index + 1}`, sample.reload]), ...(run.cycles ?? []).flatMap((cycle) => [[`stall ${cycle.index} automatic reload`, cycle.session1?.automatic], [`stall ${cycle.index} native Reload`, cycle.session1?.reload]])].filter(([, document]) => document?.outcome === "usable");
+        for (const [name, document] of documents) {
+          if (document.landing && !document.landing.matches) raise("repeated-stalls-landing", "violation", `${run.origin}: ${name} landed on ${JSON.stringify(document.landing.hash)}, not ${JSON.stringify(document.landing.expected)}`);
+          const missing = [!document.landing && "its landing before navigation", typeof (document.domReadyMs ?? document.afterWatchMs ?? document.ms) !== "number" && "its DOM check time", typeof document.visibleMs !== "number" && "its visible frame", typeof document.load !== "number" && "its load row"].filter(Boolean);
+          if (missing.length) raise("repeated-stalls-evidence", "evidence", `${run.origin}: ${name} has no record of ${missing.join(", ")}`);
+        }
         const recovered = (run.cycles ?? []).filter((cycle) => cycle.session1?.automatic?.outcome === "usable" && cycle.session1?.work?.passed);
         if (recovered.length) raise("watch-reconnect-reload", "judgment", `${run.origin}: after ${recovered.length} of ${run.cycles.length} watch stalls Desktop reloaded the stalled session's window once by itself, with the work intact; the other session kept its document`);
       }

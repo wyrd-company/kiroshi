@@ -43,11 +43,17 @@ export function cycleFailures(cycle, limits) {
   const s1 = cycle.session1;
   if (!s1.reconnect?.watch) failures.push(`${label}: Desktop opened no new watch within ${Math.round((s1.reconnect?.waitedMs ?? 0) / 1000)} s`);
   if (s1.automatic?.outcome !== "usable") failures.push(`${label}: the automatic reload ended: ${s1.automatic?.outcome ?? "unrecorded"}`);
-  else if (limits.automaticMs !== null && s1.automatic.afterWatchMs > 2 * limits.automaticMs) failures.push(`${label}: the automatic reload took ${s1.automatic.afterWatchMs} ms after the new watch, over twice the first stall's ${limits.automaticMs} ms`);
+  else {
+    if (limits.automaticMs !== null && s1.automatic.afterWatchMs > 2 * limits.automaticMs) failures.push(`${label}: the automatic reload took ${s1.automatic.afterWatchMs} ms after the new watch, over twice the first stall's ${limits.automaticMs} ms`);
+    failures.push(...documentFailures(`${label}: the automatic reload`, s1.automatic));
+  }
   if (s1.probe?.status !== 200) failures.push(`${label}: the signed probe got ${s1.probe?.status ?? s1.probe?.error}`);
   else if (s1.probe.ms > 2 * limits.probeMs) failures.push(`${label}: the signed probe took ${s1.probe.ms} ms, over twice the slowest healthy ${limits.probeMs} ms`);
   if (s1.reload?.outcome !== "usable") failures.push(`${label}: native Reload ended: ${s1.reload?.outcome ?? "unrecorded"} after ${s1.reload?.ms} ms`);
-  else if (s1.reload.ms > 2 * limits.reloadMs) failures.push(`${label}: native Reload took ${s1.reload.ms} ms, over twice the slowest healthy ${limits.reloadMs} ms`);
+  else {
+    if (s1.reload.ms > 2 * limits.reloadMs) failures.push(`${label}: native Reload took ${s1.reload.ms} ms, over twice the slowest healthy ${limits.reloadMs} ms`);
+    failures.push(...documentFailures(`${label}: native Reload`, s1.reload));
+  }
   if (!s1.work?.passed) failures.push(`${label}: session 1's work ${JSON.stringify(s1.work?.items ?? null)}`);
   const s2 = cycle.session2;
   if (!s2.sameDocument) failures.push(`${label}: session 2 left its document: ${JSON.stringify(s2.state)}`);
@@ -65,6 +71,21 @@ export function cycleFailures(cycle, limits) {
   return failures;
 }
 
+/**
+ * What a usable new document lacks: its landing on the route the window showed before, read before
+ * anything navigated, its DOM check and first visible frame times, and its row among the check's
+ * document loads. Empty when it has all of them.
+ */
+export function documentFailures(label, document) {
+  const failures = [];
+  if (!document?.landing) failures.push(`${label}: no landing was recorded before anything navigated`);
+  else if (!document.landing.matches) failures.push(`${label}: landed on ${JSON.stringify(document.landing.hash)}, not the route it showed before, ${JSON.stringify(document.landing.expected)}`);
+  if (typeof document?.domReadyMs !== "number") failures.push(`${label}: no DOM check time was recorded`);
+  if (typeof document?.visibleMs !== "number") failures.push(`${label}: no visible frame was recorded`);
+  if (typeof document?.load !== "number") failures.push(`${label}: no row among the document loads`);
+  return failures;
+}
+
 /** A run's own failures beyond its cycles: too few stalls, a missing kind, or more retained watches. */
 export function runFailures(record) {
   const failures = [];
@@ -72,6 +93,11 @@ export function runFailures(record) {
   if (record.cycles.length < STALLS) failures.push(`${record.origin}: ${record.cycles.length} stalls instead of ${STALLS}`);
   for (const kind of ["heartbeat", "network"]) if (!record.cycles.some((cycle) => cycle.kind === kind)) failures.push(`${record.origin}: no ${kind} stall`);
   if (counts.length && counts.at(-1) > counts[0]) failures.push(`${record.origin}: the service held ${counts.at(-1)} watches for session 1 after the last stall, ${counts[0]} after the first`);
+  for (const [index, sample] of (record.baseline?.session1 ?? []).entries()) failures.push(...documentFailures(`${record.origin}: healthy native Reload ${index + 1}`, sample.reload));
+  for (const [name, start] of [["session 1's start", record.session1?.start], ["session 2's start", record.session2?.start]]) {
+    if (!start) continue;
+    if (typeof start.domReadyMs !== "number" || typeof start.visibleMs !== "number" || typeof start.load !== "number") failures.push(`${record.origin}: ${name} lacks its DOM check time, visible frame or load row: ${JSON.stringify(start)}`);
+  }
   return failures;
 }
 
@@ -316,6 +342,7 @@ async function originRun(ctx, entry, record, filter) {
       const since = Date.now();
       record.selection = await desktop.choose(target.origin, { shot: `stalls-${origin}-select` });
       const load = await desktop.waitUsable(since, { kind: "kiroshi", after: before, timeout: 90_000 });
+      record.selection.load = ctx.addLoad(startRow(`${origin}: select the service for this run`, load));
       expect(load.usable, `Session 1 did not load Kiroshi from ${target.origin}`);
     }
     const saved1 = desktop.savedSource();
@@ -333,6 +360,7 @@ async function originRun(ctx, entry, record, filter) {
     record.session1 = { switches };
     let since = await desktop.launch(switches);
     const start1 = await desktop.waitUsable(since, { kind: "kiroshi", timeout: 90_000 });
+    record.session1.start = { domReadyMs: start1.domReadyMs ?? null, visibleMs: start1.visibleMs ?? null, load: ctx.addLoad(startRow(`${origin}: session 1 starts on its saved source with the network log`, start1)) };
     expect(start1.usable, "Session 1 did not start on Kiroshi from its saved source");
     await desktop.waitRetention();
     const work1 = await ctx.buildWork(desktop, `stalls-${origin}`);
@@ -345,6 +373,8 @@ async function originRun(ctx, entry, record, filter) {
     since = await session2.desktop.launch(ctx.switches);
     await welcome(session2.desktop);
     const start2 = await session2.desktop.waitUsable(since, { kind: "kiroshi", timeout: 60_000 });
+    // Timed from Desktop's start, through the first-run welcome the check completes.
+    record.session2.start = { domReadyMs: start2.domReadyMs ?? null, visibleMs: start2.visibleMs ?? null, load: ctx.addLoad(startRow(`${origin}: session 2 starts on the saved source, usable after its first-run welcome`, start2)) };
     expect(start2.usable, "Session 2 is not usable on Kiroshi after the welcome");
     await session2.desktop.waitRetention();
     const work2 = await ctx.buildWork(session2.desktop, `second-${origin}`);
@@ -373,11 +403,12 @@ async function originRun(ctx, entry, record, filter) {
       await sleep(1000);
       const probe1 = await probe(desktop, `baseline-${index}`);
       const reload1 = await nativeReload(desktop, environment, `stalls-${origin}-baseline-${index}`);
+      reload1.load = ctx.addLoad(loadRow(`${origin}: healthy native Reload ${index}`, reload1));
       await desktop.waitRetention().catch(() => null);
       const probe2 = await probe(session2.desktop, `baseline-${index}-second`);
       baseline.session1.push({ probe: probe1, reload: reload1 });
       baseline.session2.push({ probe: probe2 });
-      expect(probe1.status === 200 && reload1.outcome === "usable" && probe2.status === 200, `Healthy baseline ${index} failed: ${JSON.stringify({ probe1, reload1, probe2 })}`);
+      expect(probe1.status === 200 && reload1.outcome === "usable" && reload1.landing?.matches && typeof reload1.visibleMs === "number" && probe2.status === 200, `Healthy baseline ${index} failed: ${JSON.stringify({ probe1, reload1, probe2 })}`);
       if (index === 1) await sleep(50_000);
     }
     baseline.controls = await controls();
@@ -428,7 +459,8 @@ async function originRun(ctx, entry, record, filter) {
         if (host.control(service, "GET", "/watches").some((watch) => watch.id === followed.id)) host.control(service, "POST", `/watches/resume?watch=${followed.id}`);
         cycle.resumedAt = now();
       }
-      cycle.session1.automatic = await automaticReload(desktop, state1.timeOrigin, watchEvent ? Date.parse(watchEvent.at) : null, 40_000);
+      cycle.session1.automatic = await automaticReload(desktop, { before: state1.timeOrigin, watchOpenedAt: watchEvent ? Date.parse(watchEvent.at) : null, timeout: 40_000, expectedRoute: state1.hash });
+      if (watchEvent) cycle.session1.automatic.load = ctx.addLoad(loadRow(`${origin}: stall ${index} (${kind}), Desktop's reload after its new watch`, cycle.session1.automatic));
       if (cycle.session1.automatic.outcome !== "usable") cycle.session1.automatic.screenshot = environment.screenshot(`stalls-${origin}-${index}-automatic`);
       if (limits.automaticMs === null && cycle.session1.automatic.outcome === "usable") limits.automaticMs = cycle.session1.automatic.afterWatchMs;
       if (cycle.session1.automatic.outcome === "usable") await desktop.waitRetention().catch(() => null);
@@ -437,6 +469,7 @@ async function originRun(ctx, entry, record, filter) {
       cycle.session1.probe = await probe(desktop, `stall-${index}`);
       const controlsDuringReload = controls();
       cycle.session1.reload = await nativeReload(desktop, environment, `stalls-${origin}-${index}`);
+      cycle.session1.reload.load = ctx.addLoad(loadRow(`${origin}: stall ${index} (${kind}), native Reload`, cycle.session1.reload));
       const reloadControls = await controlsDuringReload;
       if (cycle.session1.reload.outcome === "usable") await desktop.waitRetention().catch(() => null);
       cycle.session1.work = await ctx.checkWork(desktop, work1, { navigate: true });
@@ -501,7 +534,9 @@ async function originRun(ctx, entry, record, filter) {
         record.networkLogError = error.message;
       }
       const since = await desktop.launch();
-      await desktop.waitUsable(since, { kind: "kiroshi", timeout: 90_000 });
+      const restart = await desktop.waitUsable(since, { kind: "kiroshi", timeout: 90_000 });
+      record.session1 ??= {};
+      record.session1.end = { domReadyMs: restart.domReadyMs ?? null, visibleMs: restart.visibleMs ?? null, load: ctx.addLoad(startRow(`${origin}: session 1 starts again with the usual switches`, restart)) };
     }
   }
 }
@@ -589,57 +624,65 @@ async function signedProbe(desktop, tag) {
 }
 
 /**
- * Native View → Reload through the X server, timed from the click to the new document: usable,
- * Desktop's unavailable page, or none within 65 seconds.
+ * Waits for the window's next document after `before`, timed from `since`: Desktop's unavailable
+ * page, or a usable Kiroshi window. The route it landed on is read as soon as the window is usable,
+ * before any navigation, work check or other action could change it; then the check's own
+ * measurement times the DOM check and the first frame whose sidebar shows text.
  */
-async function nativeReload(desktop, environment, label) {
-  const before = (await desktop.state().catch(() => null))?.timeOrigin ?? null;
-  await desktop.openViewMenu();
-  const start = Date.now();
-  environment.desktopShell(`xdotool mousemove 229 ${127 + VIEW.reload * 29} click 1`);
-  environment.log("view-menu", { row: VIEW.reload, detail: `reload (${label})` });
-  desktop.releaseHeldKeys(`View → Reload (${label})`);
-  const result = { clickedAt: new Date(start).toISOString(), outcome: "no new document within 65 s" };
-  while (Date.now() - start < 65_000) {
+export async function nextDocument(desktop, { before, since, timeout, expectedRoute }) {
+  const result = { outcome: `no new document within ${Math.round(timeout / 1000)} s`, domReadyMs: null, visibleMs: null, landing: null, timeOrigin: null };
+  while (Date.now() - since < timeout) {
     const state = await desktop.state().catch(() => null);
     if (state && state.timeOrigin !== before) {
-      result.newDocumentMs ??= Date.now() - start;
+      result.timeOrigin = state.timeOrigin;
       if (state.unavailable) {
         result.outcome = "unavailable";
+        result.unavailableAfterMs = Date.now() - since;
         break;
       }
       if (state.kiroshi !== null && state.customFrontend === true && (await desktop.appReady())) {
-        result.outcome = "usable";
-        break;
-      }
-    }
-    await sleep(150);
-  }
-  result.ms = Date.now() - start;
-  if (result.outcome !== "usable") result.screenshot = environment.screenshot(`${label}-reload`);
-  return result;
-}
-
-/** Waits for Desktop's own reload after the new watch: usable, the unavailable page, or none. */
-async function automaticReload(desktop, before, watchOpenedAt, timeout) {
-  if (watchOpenedAt === null) return { outcome: "no new watch, so no reload", afterWatchMs: null };
-  const result = { outcome: `no new document within ${timeout / 1000} s of the new watch`, afterWatchMs: null };
-  while (Date.now() - watchOpenedAt < timeout) {
-    const state = await desktop.state().catch(() => null);
-    if (state && state.timeOrigin !== before) {
-      if (state.unavailable) {
-        result.outcome = "unavailable";
-        break;
-      }
-      if (state.kiroshi !== null && state.customFrontend === true && (await desktop.appReady())) {
-        result.outcome = "usable";
-        result.afterWatchMs = Date.now() - watchOpenedAt;
+        const landed = await desktop.state().catch(() => null);
+        result.landing = { hash: landed?.hash ?? null, expected: expectedRoute, matches: landed?.hash === expectedRoute };
+        const timed = await desktop.waitUsable(since, { kind: "kiroshi", after: before, timeout: 15_000 });
+        result.outcome = timed.usable ? "usable" : "usable, then not";
+        result.domReadyMs = timed.domReadyMs ?? null;
+        result.visibleMs = timed.visibleMs ?? null;
         break;
       }
     }
     await sleep(100);
   }
   return result;
+}
+
+/** A start's row for the check's list of every document load, from Desktop's waitUsable. */
+const startRow = (trigger, load) => ({ part: "repeated-stalls", trigger, kind: "kiroshi", usable: load.usable, domReadyMs: load.domReadyMs ?? null, visibleMs: load.visibleMs ?? null, timeOrigin: load.state?.timeOrigin ?? null, unavailable: load.state?.unavailable ?? null });
+
+/** A document's row for the check's list of every document load. */
+const loadRow = (trigger, document) => ({ part: "repeated-stalls", trigger, kind: "kiroshi", usable: document.outcome === "usable", domReadyMs: document.domReadyMs, visibleMs: document.visibleMs, timeOrigin: document.timeOrigin, unavailable: document.outcome === "unavailable", landing: document.landing });
+
+/**
+ * Native View → Reload through the X server, timed from the click to the new document, which must
+ * land on the route the window showed before.
+ */
+async function nativeReload(desktop, environment, label) {
+  const shown = await desktop.state().catch(() => null);
+  await desktop.openViewMenu();
+  const start = Date.now();
+  environment.desktopShell(`xdotool mousemove 229 ${127 + VIEW.reload * 29} click 1`);
+  environment.log("view-menu", { row: VIEW.reload, detail: `reload (${label})` });
+  desktop.releaseHeldKeys(`View → Reload (${label})`);
+  const document = await nextDocument(desktop, { before: shown?.timeOrigin ?? null, since: start, timeout: 65_000, expectedRoute: shown?.hash ?? null });
+  const result = { clickedAt: new Date(start).toISOString(), ...document, ms: document.domReadyMs ?? document.unavailableAfterMs ?? Date.now() - start };
+  if (result.outcome !== "usable") result.screenshot = environment.screenshot(`${label}-reload`);
+  return result;
+}
+
+/** Desktop's own reload after the new watch, timed from the watch's acceptance. */
+async function automaticReload(desktop, { before, watchOpenedAt, timeout, expectedRoute }) {
+  if (watchOpenedAt === null) return { outcome: "no new watch, so no reload", afterWatchMs: null, domReadyMs: null, visibleMs: null, landing: null };
+  const document = await nextDocument(desktop, { before, since: watchOpenedAt, timeout, expectedRoute });
+  return { ...document, afterWatchMs: document.domReadyMs };
 }
 
 /**

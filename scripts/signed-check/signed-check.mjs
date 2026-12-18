@@ -941,6 +941,11 @@ async function main() {
         https: { host: lan, origin: LAN_ORIGIN, get process() { return lanProcess; }, set process(value) { lanProcess = value; } },
       },
       buildWork, checkWork, fail, save,
+      addLoad: (row) => {
+        results.loads.push({ index: results.loads.length + 1, at: now(), ...row });
+        save();
+        return results.loads.length;
+      },
     }, entry));
 
   await part("tampering-and-origins", "tampered responses and origins Desktop or the service refuse", async (entry) => {
