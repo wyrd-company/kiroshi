@@ -1,0 +1,37 @@
+{
+  "expectedRevision": 0,
+  "layers": [
+    {
+      "id": "workstation",
+      "name": "Workstation defaults",
+      "plugins": {
+        "example.notes": {
+          "enabled": true,
+          "settings": {
+            "defaultFormat": "plain",
+            "maxItems": 40,
+            "tags": ["local", "review"]
+          }
+        },
+        "example.probe": {
+          "enabled": true,
+          "settings": {
+            "verbosity": "verbose"
+          }
+        }
+      }
+    },
+    {
+      "id": "focus",
+      "name": "Focus mode",
+      "plugins": {
+        "example.notes": {
+          "enabled": true,
+          "settings": {
+            "tags": ["urgent"]
+          }
+        }
+      }
+    }
+  ]
+}

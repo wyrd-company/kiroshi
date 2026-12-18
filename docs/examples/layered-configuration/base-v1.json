@@ -1,0 +1,101 @@
+{
+  "expectedRevision": 0,
+  "summary": "Shared team defaults for Team Notes and Thread Probe",
+  "layer": {
+    "id": "base",
+    "name": "Team base",
+    "plugins": {
+      "example.notes": {
+        "enabled": true,
+        "settings": {
+          "defaultFormat": "markdown",
+          "allowedFormats": ["markdown", "plain", "summary"],
+          "maxItems": 25,
+          "maxItemsLimit": 50,
+          "tags": ["team", "daily"],
+          "strictMode": false,
+          "autoShare": false
+        }
+      },
+      "example.probe": {
+        "enabled": false,
+        "settings": {
+          "verbosity": "normal",
+          "timeoutMs": 5000,
+          "checks": ["status", "latency"]
+        }
+      }
+    }
+  },
+  "schemas": {
+    "example.notes": {
+      "title": "Team Notes",
+      "description": "Synthetic notes plugin configuration used for layered configuration checks.",
+      "settings": {
+        "defaultFormat": {
+          "type": "string",
+          "description": "Output format for generated notes.",
+          "enum": ["markdown", "plain", "summary"]
+        },
+        "allowedFormats": {
+          "type": "array",
+          "description": "Team-allowed formats for generated notes.",
+          "minItems": 1,
+          "items": { "type": "string", "enum": ["markdown", "plain", "summary"] }
+        },
+        "maxItems": {
+          "type": "integer",
+          "description": "Maximum notes rendered per digest.",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "maxItemsLimit": {
+          "type": "integer",
+          "description": "Team ceiling for maxItems.",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "tags": {
+          "type": "array",
+          "description": "Default note filter tags (replaced as a whole list).",
+          "items": { "type": "string" }
+        },
+        "strictMode": {
+          "type": "boolean",
+          "description": "When true, forbids automatic sharing."
+        },
+        "autoShare": {
+          "type": "boolean",
+          "description": "Automatically share generated note digests."
+        }
+      },
+      "constraints": [
+        { "kind": "in_list", "setting": "defaultFormat", "listSetting": "allowedFormats" },
+        { "kind": "lte", "setting": "maxItems", "limitSetting": "maxItemsLimit" },
+        { "kind": "forbid_when", "setting": "autoShare", "forbiddenValue": true, "whenSetting": "strictMode", "equals": true }
+      ]
+    },
+    "example.probe": {
+      "title": "Thread Probe",
+      "description": "Synthetic diagnostic probe plugin configuration.",
+      "settings": {
+        "verbosity": {
+          "type": "string",
+          "description": "Diagnostic output verbosity.",
+          "enum": ["quiet", "normal", "verbose"]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "description": "Probe timeout in milliseconds.",
+          "minimum": 500,
+          "maximum": 30000
+        },
+        "checks": {
+          "type": "array",
+          "description": "Ordered list of probe checks (replaced as a whole list).",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}
