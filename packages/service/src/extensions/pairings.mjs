@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { classifyServerFailure, endPairing, markSessionRevoked, recordSession } from "@wyrd-company/kiroshi-service-contract";
-import { fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
+import { createDpopProof, fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 
 import { deleteRecord, privateDirectory, readRecord, writeRecord } from "./store.mjs";
 
@@ -56,6 +56,22 @@ export function classify(error) {
   return classifyServerFailure({ kind: "network" });
 }
 
+/**
+ * Repeats an authenticated request outside the library and returns the server's own answer when
+ * it fails. @wyrd-company/t3code-lib 0.11.0 redacts every error member whose name mentions a
+ * credential, which hides the stock `credentialFailureReason` that tells a revoked or expired
+ * session from any other refusal, so the holder reads it from the response itself.
+ */
+async function serverRefusal(serverUrl, store, signal) {
+  const { accessToken, dpopKey } = await store.load();
+  if (!accessToken) return null;
+  const url = new URL("/api/auth/websocket-ticket", `${serverUrl}/`);
+  const headers = dpopKey ? { Authorization: `DPoP ${accessToken}`, DPoP: createDpopProof({ key: dpopKey, method: "POST", url, accessToken }) } : { Authorization: `Bearer ${accessToken}` };
+  const response = await fetch(url, { method: "POST", headers, signal });
+  if (response.ok) return null;
+  return Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, body: await response.json().catch(() => undefined) });
+}
+
 /** The connector to stock T3 Code servers through @wyrd-company/t3code-lib. Tests replace it. */
 export const libraryConnector = {
   async descriptor(serverUrl, signal) {
@@ -72,7 +88,15 @@ export const libraryConnector = {
       exchange: (token, dpopKey) => client.auth.exchangePairingToken(token, { dpopKey, clientLabel: label, clientDeviceType: "bot" }),
       environmentId: async (signal) => (await client.server.getConfig(signal)).environment.environmentId,
       session: (signal) => client.auth.sessionState(signal),
-      authenticate: (signal) => client.auth.websocketTicket(signal),
+      // An authenticated request, which also lets the library renew a token that is due.
+      async authenticate(signal) {
+        try {
+          return await client.auth.websocketTicket(signal);
+        } catch (error) {
+          if (typeof error.status !== "number") throw error;
+          throw (await serverRefusal(serverUrl, store, signal)) ?? error;
+        }
+      },
       watchThreads: (signal) => threadEvents(client.shell.watch({ signal })),
       close: () => client.close(),
     };
