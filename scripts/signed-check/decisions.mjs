@@ -12,6 +12,9 @@
 //
 // Part results, worst first: failed, blocked, pending-decision, deferred, passed.
 
+import { stallEvidenceProblems } from "./stall-evidence.mjs";
+import { assessTiming } from "./timing-validity.mjs";
+
 export const DECISIONS = [
   {
     id: "operator-2026-12-15-fresh-document",
@@ -147,6 +150,29 @@ export function itemsFor(part, results, { wayland = null } = {}) {
       break;
     case "private-https":
       if (part.longBlock?.reconnect?.usable && workKept(part.longBlock.workCheck)) raise("watch-reconnect-reload", "judgment", "a 60-second block of the network path ended the watch; Desktop reloaded the window once by itself when the path cleared, with the work intact");
+      break;
+    case "repeated-stalls":
+      // Each stall ends with the same reconnect reload as watch-reconnect; the part's own criteria
+      // decide whether it recovered, and the reload itself awaits the same judgment. A document the
+      // part made without its own load row holding both times, starts and restart included, or a
+      // reload without its landing read before anything navigated, is missing evidence, so a run
+      // saved without them cannot pass; a landing elsewhere than the route shown before is a
+      // violation. stall-evidence.mjs applies the same rules while the part runs.
+      for (const run of part.runs ?? []) {
+        for (const problem of stallEvidenceProblems(run, results.loads)) {
+          for (const violation of problem.violations) raise("repeated-stalls-landing", "violation", `${problem.label} ${violation}`);
+          if (problem.missing.length) raise("repeated-stalls-evidence", "evidence", `${problem.label} has no record of ${problem.missing.join(", ")}`);
+        }
+        // Timing is judged again from the run's raw host load rows and measurements under
+        // timing-validity.mjs: a valid measurement over its valid limit is a violation; one taken
+        // under load outside the check, without host load records, or against a limit with no
+        // valid basis is missing evidence, never a pass. No decision settles either.
+        const timing = assessTiming(run);
+        for (const miss of timing.misses) raise("repeated-stalls-timing", "violation", miss);
+        for (const gap of timing.blocked) raise("repeated-stalls-timing-conditions", "evidence", gap);
+        const recovered = (run.cycles ?? []).filter((cycle) => cycle.session1?.automatic?.outcome === "usable" && cycle.session1?.work?.passed);
+        if (recovered.length) raise("watch-reconnect-reload", "judgment", `${run.origin}: after ${recovered.length} of ${run.cycles.length} watch stalls Desktop reloaded the stalled session's window once by itself, with the work intact; the other session kept its document`);
+      }
       break;
     case "identity-change":
       if (part.reload?.unavailable) raise("changed-key-recovery", "judgment", `another key at the saved address: Reload reached Desktop's unavailable page after ${(part.reload.ms / 1000).toFixed(1)} s${part.pickerSameSession?.pickerError ? ", and choosing the service again in the same session was refused" : ""}; Desktop then started on its bundled frontend`);
