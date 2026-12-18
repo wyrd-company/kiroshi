@@ -66,14 +66,16 @@ export function createCallCoordinator({ controllerHost, dispatchToAgent = null, 
       const stop = (kind, reason) => {
         if (settled) return;
         settled = true;
-        abortController.abort();
         if (targetResolved.kind === "controller") {
-          // Local controllerHost settles executionPromise immediately with accurate effects & progress.
+          // Settle controllerHost with the exact stop kind before aborting any auxiliary signal so
+          // timeout and interruption reasons are never overwritten by caller cancellation.
           if (kind === "cancelled") controllerHost.cancel(invocationId);
           else if (kind === "timeout") controllerHost.expire(invocationId);
           else controllerHost.interrupt(invocationId, reason);
+          abortController.abort();
           return;
         }
+        abortController.abort();
         const cancelMeta = agentCancelFn?.(kind, reason);
         const error =
           kind === "cancelled"
@@ -124,7 +126,6 @@ export function createCallCoordinator({ controllerHost, dispatchToAgent = null, 
             input,
             targetResolved,
             deadlineAt,
-            signal: abortController.signal,
             hostOperation,
             recheckAccess,
             validateInput,

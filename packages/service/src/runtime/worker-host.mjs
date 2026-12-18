@@ -87,6 +87,13 @@ function defaultValidateSchema(schema, value) {
   }
 }
 
+/** Applies the shared worker deadline ceiling to both `deadlineAt` and `deadlineMs` inputs. */
+function resolveEffectiveDeadlineAt({ deadlineAt, deadlineMs, limits, now = Date.now() }) {
+  const maxAt = now + limits.maxDeadlineMs;
+  if (deadlineAt !== undefined) return Math.min(deadlineAt, maxAt);
+  return now + Math.min(Math.max(1, deadlineMs ?? limits.defaultDeadlineMs), limits.maxDeadlineMs);
+}
+
 /**
  * Creates a reusable disposable worker host for either the `controller` or an `agent` role.
  */
@@ -188,7 +195,17 @@ export function createWorkerHost({
     const settle = (result) => {
       if (settled) return;
       settled = true;
-      settleOutcome = result;
+      // Any host operation still waiting for an acknowledgement when the local wait ends has an
+      // unconfirmed remote outcome (it may already have completed remotely); never label it cancelled.
+      const settledAt = new Date().toISOString();
+      for (const item of effects) {
+        if (item.status === "in_flight") {
+          item.status = "unconfirmed";
+          item.finishedAt ??= settledAt;
+        }
+      }
+      const finalized = result && Array.isArray(result.effects) ? { ...result, effects: result.effects.map((item) => ({ ...item })) } : result;
+      settleOutcome = finalized;
       if (deadlineTimer !== null) {
         clearTimeout(deadlineTimer);
         deadlineTimer = null;
@@ -203,7 +220,7 @@ export function createWorkerHost({
       }
       killWorkerNow();
       wakeInbox?.(new Error("settled"));
-      resolveDone(result);
+      resolveDone(finalized);
     };
 
     const recordHandle = {
@@ -216,22 +233,22 @@ export function createWorkerHost({
       cancel() {
         if (settled) return { invocationId, progress: "ended" };
         const observed = progress === "not_started" ? "in_worker" : progress;
-        waiterHandle?.cancel();
         settle({ outcome: "error", error: cancelledError(), effects, progress: observed });
+        waiterHandle?.cancel();
         return { invocationId, progress: observed };
       },
       expire() {
         if (settled) return { invocationId, progress: "ended" };
         const observed = progress === "not_started" ? "in_worker" : progress;
-        waiterHandle?.cancel();
         settle({ outcome: "error", error: timeoutError(), effects, progress: observed });
+        waiterHandle?.expire();
         return { invocationId, progress: observed };
       },
       interrupt(reason) {
         if (settled) return { invocationId, progress: "ended" };
         const observed = progress === "not_started" ? "in_worker" : progress;
-        waiterHandle?.interrupt(reason);
         settle({ outcome: "error", error: interruptedError(reason, target), effects, progress: observed });
+        waiterHandle?.interrupt(reason);
         return { invocationId, progress: observed };
       },
     };
@@ -548,15 +565,26 @@ export function createWorkerHost({
               if (hostOutcome && typeof hostOutcome === "object" && Object.hasOwn(hostOutcome, "error")) {
                 effect.status = "failed";
                 effect.errorCode = hostOutcome.error?.code;
-              } else {
+              } else if (hostOutcome && typeof hostOutcome === "object" && Object.hasOwn(hostOutcome, "result")) {
                 effect.status = "completed";
+              } else {
+                effect.status = "failed";
+                effect.errorCode = "backend_failed";
               }
             } catch (error) {
               effect.finishedAt = new Date().toISOString();
-              if (hostAbort.signal.aborted || error?.name === "AbortError") {
-                effect.status = "cancelled";
+              if (hostAbort.signal.aborted || settled) {
+                // Invocation stop ended our local wait; remote completion is unconfirmed.
+                if (effect.status === "in_flight") effect.status = "unconfirmed";
+              } else if (error?.name === "AbortError") {
+                // Host operation aborted independently while the invocation is still active:
+                // report uncertainty on the effect record and resume with a caller-safe error.
+                effect.status = "unconfirmed";
+                effect.errorCode = "backend_failed";
+                hostOutcome = { error: backendFailed("The host operation was aborted before completing.") };
               } else {
                 effect.status = "failed";
+                effect.errorCode = "backend_failed";
                 hostOutcome = { error: backendFailed("The host operation failed.") };
               }
             } finally {
@@ -578,7 +606,20 @@ export function createWorkerHost({
             const normalizedOutcome =
               hostOutcome && typeof hostOutcome === "object" && (Object.hasOwn(hostOutcome, "result") || Object.hasOwn(hostOutcome, "error"))
                 ? hostOutcome
-                : { result: null };
+                : { error: backendFailed("The host operation returned an invalid outcome.") };
+
+            // Enforce the exact same UTF-8 JSON payload byte budget for both JavaScript and Wasm
+            // before resuming, while keeping the already-recorded effect outcome intact.
+            let serializedOutcome;
+            try {
+              serializedOutcome = JSON.stringify(normalizedOutcome);
+            } catch {
+              serializedOutcome = undefined;
+            }
+            if (typeof serializedOutcome !== "string" || Buffer.byteLength(serializedOutcome, "utf8") > limits.maxMessageBytes) {
+              settle({ outcome: "error", error: invalidReply("The host operation response exceeded the message byte limit."), effects, progress });
+              return;
+            }
             try {
               encodeFrame({ type: "resume", outcome: normalizedOutcome }, maxFrameBytes);
             } catch {
@@ -715,8 +756,7 @@ export function createWorkerHost({
       if (!resolved.ok) {
         return { ok: false, error: invalidInputError("malformed_request", resolved.message) };
       }
-      const now = Date.now();
-      const effectiveDeadlineAt = deadlineAt ?? now + Math.min(deadlineMs ?? limits.defaultDeadlineMs, limits.maxDeadlineMs);
+      const effectiveDeadlineAt = resolveEffectiveDeadlineAt({ deadlineAt, deadlineMs, limits });
       const raw = await runDisposableWorker({
         mode: "validate",
         invocationId: `validate-${randomUUID()}`,
@@ -783,12 +823,7 @@ export function createWorkerHost({
         };
       }
 
-      const now = Date.now();
-      const maxAt = now + limits.maxDeadlineMs;
-      const effectiveDeadlineAt =
-        deadlineAt !== undefined
-          ? Math.min(deadlineAt, maxAt)
-          : now + Math.min(Math.max(1, deadlineMs ?? limits.defaultDeadlineMs), limits.maxDeadlineMs);
+      const effectiveDeadlineAt = resolveEffectiveDeadlineAt({ deadlineAt, deadlineMs, limits });
 
       return runDisposableWorker({
         mode: "invoke",

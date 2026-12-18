@@ -186,6 +186,10 @@ export function inspectWasmModule(inputBytes, { maxMemoryBytes }) {
     throw new WasmContractError("unexpected_imports", "WebAssembly backends must not declare imports.");
   }
 
+  if (memories.length !== 1) {
+    throw new WasmContractError("invalid_memory", "WebAssembly backend must declare exactly one 32-bit linear memory.");
+  }
+
   const exportedMemories = exportsList.filter((entry) => entry.kind === 2);
   if (exportedMemories.length !== 1 || exportedMemories[0].name !== "memory") {
     throw new WasmContractError("invalid_memory", "WebAssembly backend must export exactly one 32-bit linear memory named `memory`.");

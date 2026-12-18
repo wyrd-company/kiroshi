@@ -165,6 +165,29 @@ test("Wasm binary inspection and adapter enforce imports, 32-bit memory max, sig
     (err) => err instanceof WasmContractError && err.code === "invalid_memory",
   );
 
+  // Rejects modules declaring multiple linear memories (including an unexported second memory).
+  const multiMemBytes = buildWasmModule({
+    memories: [
+      { initial: 1, max: 2 },
+      { initial: 1, max: 64 },
+    ],
+    functions: [
+      { typeIndex: 0, body: i32Const(1024) },
+      { typeIndex: 1, body: i32Const(16) },
+      { typeIndex: 1, body: i32Const(16) },
+    ],
+    exports: [
+      { name: "memory", kind: 2, index: 0 },
+      { name: "alloc", kind: 0, index: 0 },
+      { name: "invoke", kind: 0, index: 1 },
+      { name: "resume", kind: 0, index: 2 },
+    ],
+  });
+  assert.throws(
+    () => inspectWasmModule(multiMemBytes, { maxMemoryBytes: 8 * WASM_PAGE_BYTES }),
+    (err) => err instanceof WasmContractError && err.code === "invalid_memory",
+  );
+
   // Rejects modules with imports.
   const importBytes = buildWasmModule({
     types: [{ params: [], results: [] }],

@@ -501,7 +501,7 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
     assert.deepEqual(recordedServerEffects, ["effect-1"], "completed external effect stays in place");
     assert.equal(res.effects.length, 2);
     assert.equal(res.effects[0].status, "completed", "first effect accurately reported as completed");
-    assert.equal(res.effects[1].status, "cancelled", "pending second effect accurately reported as cancelled");
+    assert.equal(res.effects[1].status, "unconfirmed", "unacknowledged in-flight effect accurately reported as unconfirmed");
     // Give the local HTTP server a tick to observe socket abort.
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(slowRequestAborted, true, "pending HTTP host operation was cancelled");
@@ -584,7 +584,7 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
     assert.equal(waitCallRes.error.code, "interrupted");
     assert.equal(waitCallRes.error.reason, "connection_lost");
     assert.equal(waitCallRes.effects[0].status, "completed");
-    assert.equal(waitCallRes.effects[1].status, "cancelled");
+    assert.equal(waitCallRes.effects[1].status, "unconfirmed");
 
     const loopInvId = "inv-term-loop";
     const loopCallP = host.invoke({
@@ -860,6 +860,282 @@ test("concurrency limits isolate users and plugins without head-of-line blocking
   } finally {
     await agentHost.close();
     await controllerHost.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("round-1 regressions: coordinator timeout/revocation vs cancel, JS/Wasm host-response budget parity, Wasm multi-memory, validation deadline cap, unconfirmed remote write, and independent host AbortError vs explicit null", async () => {
+  const dir = scratch();
+  const pkg = join(dir, "pkg");
+  mkdirSync(pkg, { recursive: true });
+
+  // Fixtures for all six regressions.
+  const jsLoop = join(pkg, "loop.mjs");
+  writeFileSync(jsLoop, "export function invoke() { for (;;) {} } export function resume() { return [0, {}]; }\n");
+
+  const jsHostInspect = join(pkg, "host-inspect.mjs");
+  writeFileSync(
+    jsHostInspect,
+    `export function invoke(msg) { return [1, { operation: "state.read", input: msg.input }]; }
+     export function resume(outcome) { return [0, { seen: outcome }]; }`,
+  );
+  const wasmHostInspect = join(pkg, "host-inspect.wasm");
+  writeFileSync(wasmHostInspect, buildHostOpWasm({ operation: "state.read", input: { key: "k" } }));
+
+  const slowLoadJs = join(pkg, "slow-load.mjs");
+  writeFileSync(
+    slowLoadJs,
+    `await new Promise((r) => setTimeout(r, 450));
+     export function invoke() { return [0, {}]; }
+     export function resume() { return [0, {}]; }`,
+  );
+
+  const multiMemWasm = join(pkg, "multi-mem.wasm");
+  writeFileSync(
+    multiMemWasm,
+    buildWasmModule({
+      memories: [
+        { initial: 1, max: 2 },
+        { initial: 1, max: 64 },
+      ],
+      functions: [
+        { typeIndex: 0, body: [0x41, 0x80, 0x08] },
+        { typeIndex: 1, body: [0x41, 0x10] },
+        { typeIndex: 1, body: [0x41, 0x10] },
+      ],
+      exports: [
+        { name: "memory", kind: 2, index: 0 },
+        { name: "alloc", kind: 0, index: 0 },
+        { name: "invoke", kind: 0, index: 1 },
+        { name: "resume", kind: 0, index: 2 },
+      ],
+    }),
+  );
+
+  // Synthetic remote server that commits a write BEFORE stalling its HTTP response.
+  const remoteWrites = [];
+  let stalledWriteReached;
+  const stalledWriteP = new Promise((resolve) => (stalledWriteReached = resolve));
+  const remoteServer = createServer((req, res) => {
+    if (req.url === "/write-ack") {
+      remoteWrites.push("ack-write");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === "/write-no-ack") {
+      remoteWrites.push("unacked-write");
+      stalledWriteReached();
+      // Intentionally withhold response after committing remotely.
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => remoteServer.listen(0, "127.0.0.1", resolve));
+  const remoteUrl = `http://127.0.0.1:${remoteServer.address().port}`;
+
+  const twoWritesJs = join(pkg, "two-writes.mjs");
+  writeFileSync(
+    twoWritesJs,
+    `let step = 0;
+     export function invoke() { step = 1; return [1, { operation: "connection.call", input: { path: "/write-ack" } }]; }
+     export function resume() {
+       if (step === 1) { step = 2; return [1, { operation: "connection.call", input: { path: "/write-no-ack" } }]; }
+       return [0, { done: true }];
+     }`,
+  );
+
+  const host = createWorkerHost({
+    role: "controller",
+    storeDir: join(dir, "controller"),
+    limits: {
+      maxMemoryBytes: 8 * WASM_PAGE_BYTES,
+      maxMessageBytes: 512,
+      maxDeadlineMs: 250,
+      defaultDeadlineMs: 250,
+    },
+  });
+  const longHost = createWorkerHost({
+    role: "controller",
+    storeDir: join(dir, "controller-long"),
+    limits: {
+      maxMemoryBytes: 8 * WASM_PAGE_BYTES,
+      maxMessageBytes: 512,
+      maxDeadlineMs: 5000,
+      defaultDeadlineMs: 5000,
+    },
+  });
+
+  try {
+    await host.recover();
+    await longHost.recover();
+
+    // Finding 1: Controller coordinator distinguishes timeout, access_revoked, and caller cancellation.
+    const coordinator = createCallCoordinator({ controllerHost: longHost, defaultDeadlineMs: 5000 });
+    const ana = { kind: "user", userId: "ana" };
+
+    const coordTimeout = await coordinator.call({
+      caller: ana,
+      callId: "ctrl-timeout-1",
+      pluginId: "example.test",
+      runtime: "javascript",
+      modulePath: jsLoop,
+      operation: ANY_OP,
+      input: {},
+      targetResolved: { kind: "controller" },
+      deadlineMs: 220,
+    });
+    assert.equal(coordTimeout.outcome, "error");
+    assert.equal(coordTimeout.error.code, "timeout");
+
+    const revCallP = coordinator.call({
+      caller: ana,
+      callId: "ctrl-revoke-1",
+      pluginId: "example.test",
+      runtime: "javascript",
+      modulePath: jsLoop,
+      operation: ANY_OP,
+      input: {},
+      targetResolved: { kind: "controller" },
+      deadlineMs: 4000,
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(coordinator.interruptWhere((e) => e.caller.userId === "ana", "access_revoked"), 1);
+    const coordRevoked = await revCallP;
+    assert.equal(coordRevoked.outcome, "error");
+    assert.equal(coordRevoked.error.code, "interrupted");
+    assert.equal(coordRevoked.error.reason, "access_revoked");
+    assert.deepEqual(coordRevoked.error.target, { kind: "controller" });
+
+    const cancelCallP = coordinator.call({
+      caller: ana,
+      callId: "ctrl-cancel-1",
+      pluginId: "example.test",
+      runtime: "javascript",
+      modulePath: jsLoop,
+      operation: ANY_OP,
+      input: {},
+      targetResolved: { kind: "controller" },
+      deadlineMs: 4000,
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(coordinator.cancel(ana, "ctrl-cancel-1"), { callId: "ctrl-cancel-1", outcome: "cancelled" });
+    const coordCancelled = await cancelCallP;
+    assert.equal(coordCancelled.outcome, "error");
+    assert.equal(coordCancelled.error.code, "cancelled");
+
+    // Finding 2: Oversized host-op response (> maxMessageBytes 512, < maxFrameBytes 4608) rejected
+    // identically in JS and Wasm while preserving the completed effect record.
+    const oversizedValue = "é".repeat(300); // 600 UTF-8 bytes > 512 maxMessageBytes, well under 4608 frame cap
+    for (const [runtime, modulePath] of [
+      ["javascript", jsHostInspect],
+      ["wasm", wasmHostInspect],
+    ]) {
+      const res = await longHost.invoke({
+        userId: "ana",
+        pluginId: "example.test",
+        runtime,
+        modulePath,
+        operation: ANY_OP,
+        input: { key: "k" },
+        hostOperation: async () => ({ result: { text: oversizedValue } }),
+      });
+      assert.equal(res.outcome, "error", `${runtime} must reject oversized host-op response`);
+      assert.equal(res.error.code, "invalid_reply", `${runtime} must return invalid_reply`);
+      assert.equal(res.effects.length, 1);
+      assert.equal(res.effects[0].status, "completed", `${runtime} must preserve completed effect record`);
+    }
+
+    // Finding 3: Wasm validation rejects multi-memory module whose total linear memory exceeds limit.
+    const multiMemRes = await longHost.validateBackend({
+      pluginId: "example.test",
+      backend: { runtime: "wasm", backendContract: "1.0", module: "multi-mem.wasm" },
+      packageDir: pkg,
+    });
+    assert.equal(multiMemRes.ok, false);
+    assert.equal(multiMemRes.error.code, "invalid_reply");
+
+    // Finding 4: validateBackend enforces limits.maxDeadlineMs (250ms) on BOTH deadlineAt and deadlineMs.
+    const valByAt = await host.validateBackend({
+      pluginId: "example.test",
+      backend: { runtime: "javascript", backendContract: "1.0", module: "slow-load.mjs" },
+      packageDir: pkg,
+      deadlineAt: Date.now() + 10_000,
+    });
+    assert.equal(valByAt.ok, false);
+    assert.equal(valByAt.error.code, "timeout");
+
+    const valByMs = await host.validateBackend({
+      pluginId: "example.test",
+      backend: { runtime: "javascript", backendContract: "1.0", module: "slow-load.mjs" },
+      packageDir: pkg,
+      deadlineMs: 10_000,
+    });
+    assert.equal(valByMs.ok, false);
+    assert.equal(valByMs.error.code, "timeout");
+
+    // Finding 5: Cancelling local wait after remote server already committed write reports `unconfirmed`
+    // (never `cancelled`) while preserving the earlier acknowledged write as `completed` with no replay.
+    const writeAbort = new AbortController();
+    const writeCallP = longHost.invoke({
+      userId: "ana",
+      pluginId: "example.test",
+      runtime: "javascript",
+      modulePath: twoWritesJs,
+      operation: ANY_OP,
+      input: {},
+      signal: writeAbort.signal,
+      hostOperation: async ({ input, signal }) => {
+        const response = await fetch(`${remoteUrl}${input.path}`, { signal });
+        return { result: await response.json() };
+      },
+    });
+    await stalledWriteP;
+    writeAbort.abort();
+    const writeRes = await writeCallP;
+    assert.equal(writeRes.outcome, "error");
+    assert.equal(writeRes.error.code, "cancelled");
+    assert.deepEqual(remoteWrites, ["ack-write", "unacked-write"], "both writes committed remotely with no replay");
+    assert.equal(writeRes.effects.length, 2);
+    assert.equal(writeRes.effects[0].status, "completed");
+    assert.equal(writeRes.effects[1].status, "unconfirmed");
+
+    // Finding 6: Independently aborted host op resumes active plugin with caller-safe error, while
+    // explicit `{ result: null }` remains a valid successful result.
+    const indepAbortRes = await longHost.invoke({
+      userId: "ana",
+      pluginId: "example.test",
+      runtime: "javascript",
+      modulePath: jsHostInspect,
+      operation: ANY_OP,
+      input: { key: "k" },
+      hostOperation: async () => {
+        throw Object.assign(new Error("upstream request aborted"), { name: "AbortError" });
+      },
+    });
+    assert.equal(indepAbortRes.outcome, "result");
+    assert.equal(isApiValue("ApiError", indepAbortRes.result.result.seen.error), true);
+    assert.equal(indepAbortRes.result.result.seen.error.code, "backend_failed");
+    assert.equal(indepAbortRes.effects[0].status, "unconfirmed");
+
+    const explicitNullRes = await longHost.invoke({
+      userId: "ana",
+      pluginId: "example.test",
+      runtime: "javascript",
+      modulePath: jsHostInspect,
+      operation: ANY_OP,
+      input: { key: "k" },
+      hostOperation: async () => ({ result: null }),
+    });
+    assert.equal(explicitNullRes.outcome, "result");
+    assert.deepEqual(explicitNullRes.result.result, { seen: { result: null } });
+    assert.equal(explicitNullRes.effects[0].status, "completed");
+
+    assert.equal(host.stats().activeTotal, 0);
+    assert.equal(longHost.stats().activeTotal, 0);
+  } finally {
+    await host.close();
+    await longHost.close();
+    remoteServer.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

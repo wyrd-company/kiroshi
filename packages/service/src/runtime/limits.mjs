@@ -182,6 +182,10 @@ export function createConcurrencyLimiter(limits) {
             if (!removeWaiter(waiter)) return;
             reject(new SlotError("interrupted", "The invocation stopped before starting.", reason));
           },
+          expire() {
+            if (!removeWaiter(waiter)) return;
+            reject(new SlotError("timeout", "The invocation deadline passed while waiting for a worker slot."));
+          },
           cancel() {
             if (!removeWaiter(waiter)) return;
             reject(new SlotError("cancelled", "The invocation was cancelled while waiting for a worker slot."));
