@@ -469,7 +469,10 @@ async function main() {
   stopCallbacks.push(() => agentSpoof.stop());
   const idSpoof = agentSpoof.enrollment().agentId;
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idSpoof } } });
-  await waitFor("spoof Agent connected", async () => (await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idSpoof)?.connected);
+  await waitFor("spoof Agent reconciled", async () => {
+    const a = (await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idSpoof);
+    return a?.connected && a?.reason === "server_unconfirmed";
+  });
   const spoofAttempt = await ctrlApi("pairings", { method: "POST", session: bob.session, body: { link: pairingLink(serverA), environmentId: "env-spoof-claimed" } });
   check("handoff", "spoofed server identity mismatch through Agent deletes new session in order and names both IDs", spoofAttempt.status === 409 && spoofAttempt.body.error.code === "identity_mismatch" && spoofAttempt.body.error.expected === "env-spoof-claimed" && spoofAttempt.body.error.reported === serverA.environmentId && spoofAttempt.body.error.session.state === "deleted" && readdirSync(join(spoofState, "credentials")).length === 0, { status: spoofAttempt.status, error: spoofAttempt.body?.error });
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.revoke", agentId: idSpoof } } });
@@ -521,7 +524,10 @@ async function main() {
   stopCallbacks.push(() => agentA2?.stop());
   const idA2 = agentA2.enrollment().agentId;
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA2 } } });
-  await waitFor("replacement Agent A2 connected", async () => (await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA2)?.connected);
+  await waitFor("replacement Agent A2 reconciled", async () => {
+    const a = (await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idA2);
+    return a?.connected && a?.reason === "server_unconfirmed";
+  });
   const afterReplace = (await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents;
   const oldRec = afterReplace.find((a) => a.agentId === idA);
   const newRec = afterReplace.find((a) => a.agentId === idA2);
