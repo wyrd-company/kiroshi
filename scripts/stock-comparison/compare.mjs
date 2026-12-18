@@ -56,11 +56,12 @@ mkdirSync(work, { recursive: true });
 const prefix = options.prefix ?? `kcmp-${randomBytes(3).toString("hex")}`;
 const kiroshiBuild = resolve(options.kiroshi);
 const dist = join(kiroshiBuild, "source", "apps", "web", "dist");
-const input = loadReleaseInput(resolve(options.input));
-const stepFilter = options.steps ? new RegExp(options.steps, "u") : null;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const ORIGIN = "http://127.0.0.1:3780";
-const review = JSON.parse(readFileSync(join(here, "identity-review.json"), "utf8"));
+const EMPTY_REVIEW = { reasons: [], contexts: [], noticeExceptions: [] };
+let input = null;
+let stepFilter = null;
+let review = EMPTY_REVIEW;
 
 // What this comparison does not establish. The report lists each; none counts as a pass.
 const GAPS = [
@@ -74,7 +75,9 @@ const GAPS = [
 
 const results = { kind: "kiroshi-stock-comparison", result: "failed", startedAt: now(), prefix, stepsFilter: options.steps ?? null, provenance: null, arms: {}, steps: [], loads: [], notes: [] };
 const save = () => writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
+const writeReport = (settled) => writeFileSync(join(out, "report.md"), reportMarkdown(results, settled));
 save();
+writeReport(settle({ steps: [], review: EMPTY_REVIEW, gaps: GAPS, expectedSteps: STEPS.length, stepsFilter: results.stepsFilter, notes: ["Stopped: run has not finished yet"] }));
 
 // ---- Provenance ----
 
@@ -211,6 +214,11 @@ async function runArm(arm, chromium, cdpPort) {
 }
 
 async function main() {
+  review = JSON.parse(readFileSync(join(here, "identity-review.json"), "utf8"));
+  stepFilter = options.steps ? new RegExp(options.steps, "u") : null;
+  const cdpPort = Number(options["cdp-port"]);
+  expect(Number.isInteger(cdpPort) && cdpPort > 0 && cdpPort < 65535, `Invalid --cdp-port: ${options["cdp-port"]}`);
+  input = loadReleaseInput(resolve(options.input));
   results.provenance = provenance();
   save();
   const fixtures = join(work, "fixtures");
@@ -225,14 +233,14 @@ async function main() {
   results.provenance.fixtures = { project: "scripts/signed-check/fixtures.mjs writeProject, plus test/greeting.test.mjs", previewUrl: PREVIEW_URL, launchSwitches: [] };
   const { chromium } = await import(join(kiroshiBuild, "source", "apps", "web", "node_modules", "playwright", "index.mjs"));
   const observed = {};
-  for (const [index, arm] of ARMS.entries()) observed[arm] = await runArm(arm, chromium, Number(options["cdp-port"]) + index);
+  for (const [index, arm] of ARMS.entries()) observed[arm] = await runArm(arm, chromium, cdpPort + index);
   results.steps = STEPS.map((step) => ({ id: step.id, title: step.title, surfaces: step.surfaces, bundled: observed.bundled?.[step.id] ?? null, kiroshi: observed.kiroshi?.[step.id] ?? null })).filter((step) => !(step.bundled?.skipped || step.kiroshi?.skipped));
 }
 
 try {
   await main();
 } catch (error) {
-  results.notes.push(`Stopped: ${error.stack}`);
+  results.notes.push(`Stopped: ${error?.stack ?? error?.message ?? String(error)}`);
 } finally {
   results.finishedAt = now();
   const settled = settle({
@@ -247,7 +255,7 @@ try {
   results.result = settled.result;
   results.settled = settled;
   save();
-  writeFileSync(join(out, "report.md"), reportMarkdown(results, settled));
+  writeReport(settled);
   process.stdout.write(`${results.result}: ${settled.passed}/${settled.total} steps; identity ${settled.identity.unreviewed.length} unreviewed, ${settled.identity.unexpectedWithoutNotice.length} unexpected without notice\n`);
   process.exit(results.result === "passed" ? 0 : 1);
 }

@@ -159,6 +159,15 @@ export function differences(bundled, kiroshi, path = "") {
   return JSON.stringify(bundled) === JSON.stringify(kiroshi) ? [] : [{ path, bundled: bundled ?? null, kiroshi: kiroshi ?? null }];
 }
 
+const hasCompleteNotice = (notice) => {
+  if (!notice) return false;
+  if (notice.includes("page text: full unofficial-build notice")) return true;
+  const hasSidebarTitle = notice.includes("sidebar home link title:");
+  const hasSidebarLabel = notice.includes("sidebar unofficial label:");
+  if (hasSidebarTitle || hasSidebarLabel) return hasSidebarTitle && hasSidebarLabel;
+  return true;
+};
+
 /**
  * The identity audit: every mention of the app's name each arm showed, by step and surface. A
  * mention Kiroshi shows exactly where the bundled frontend shows the same text is inherited; one
@@ -180,7 +189,7 @@ export function identityAudit(steps, review) {
         const entry = reviewed.get(occurrence.context) ?? null;
         rows.push({ step: step.id, surface: surface.surface, name: occurrence.name, context: occurrence.context, kind, reason: entry?.reason ?? null, question: entry?.question ?? null });
       }
-      rows.push(...[{ step: step.id, surface: surface.surface, notice: surface.notice }].filter((row) => row.notice).map((row) => ({ ...row, kind: "notice" })));
+      rows.push(...[{ step: step.id, surface: surface.surface, notice: surface.notice }].filter((row) => hasCompleteNotice(row.notice)).map((row) => ({ ...row, kind: "notice" })));
     }
   }
   const mentions = rows.filter((row) => row.kind !== "notice");
@@ -199,8 +208,12 @@ export function identityAudit(steps, review) {
   const kiroshiSurfaces = steps
     .filter((step) => step.kiroshi?.frontend === "kiroshi")
     .flatMap((step) => (step.kiroshi.identity ?? []).map((surface) => ({ label: `${step.id} (${surface.surface})`, ...surface })));
-  const offscreenSidebar = kiroshiSurfaces.filter((surface) => !surface.notice && surface.sidebarOffscreen && surface.offscreenNotice).map((surface) => surface.label);
-  const withoutNotice = kiroshiSurfaces.filter((surface) => !surface.notice && !(surface.sidebarOffscreen && surface.offscreenNotice)).map((surface) => surface.label);
+  const offscreenSidebar = kiroshiSurfaces
+    .filter((surface) => !hasCompleteNotice(surface.notice) && surface.sidebarOffscreen && hasCompleteNotice(surface.offscreenNotice))
+    .map((surface) => surface.label);
+  const withoutNotice = kiroshiSurfaces
+    .filter((surface) => !hasCompleteNotice(surface.notice) && !(surface.sidebarOffscreen && hasCompleteNotice(surface.offscreenNotice)))
+    .map((surface) => surface.label);
   const unexpectedWithoutNotice = withoutNotice.filter((surface) => !approvedNoticeExceptions.has(surface));
   return {
     surfaces: kiroshiSurfaces.length,

@@ -2,7 +2,7 @@
 // that every change in the change set names the surface it reaches and what compares it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -279,12 +279,47 @@ test("surface() collector requires actual visible notice text and distinguishes 
   assert.equal(offscreenFail.passed, false);
   assert.deepEqual(offscreenFail.unexpectedWithoutNotice, ["shortcuts (thread)"]);
 
-  // Visible sidebar with actual notice passes and counts as visible.
+  // Negative control: title-only open sidebar (rendered unofficial label removed) fails.
+  const titleOnlyOpen = await runSurface({ brandText: "Kiroshi", brandTitle: NOTICE, unofficialLabel: null, sidebarX: 0 });
+  assert.equal(titleOnlyOpen.identity.notice, null);
+  const titleOnlyOpenAudit = identityAudit([step("resume-thread", {}, { kiroshi: { identity: [titleOnlyOpen.identity] } })], ACTUAL_REVIEW);
+  assert.equal(titleOnlyOpenAudit.passed, false);
+  assert.deepEqual(titleOnlyOpenAudit.unexpectedWithoutNotice, ["resume-thread (thread)"]);
+
+  // Negative control: title-only collapsed offscreen sidebar fails.
+  const titleOnlyCollapsed = await runSurface({ brandText: "Kiroshi", brandTitle: NOTICE, unofficialLabel: null, sidebarX: -256 });
+  assert.equal(titleOnlyCollapsed.identity.notice, null);
+  assert.equal(titleOnlyCollapsed.identity.sidebarOffscreen, true);
+  assert.equal(titleOnlyCollapsed.identity.offscreenNotice, null);
+  const titleOnlyCollapsedAudit = identityAudit([step("shortcuts", {}, { kiroshi: { identity: [titleOnlyCollapsed.identity] } })], ACTUAL_REVIEW);
+  assert.equal(titleOnlyCollapsedAudit.passed, false);
+  assert.deepEqual(titleOnlyCollapsedAudit.unexpectedWithoutNotice, ["shortcuts (thread)"]);
+
+  // Negative control: unofficial label without the full home-link title fails both open and collapsed.
+  for (const [stepId, sidebarX] of [["resume-thread", 0], ["shortcuts", -256]]) {
+    const labelOnly = await runSurface({ brandText: "Kiroshi", brandTitle: null, unofficialLabel: "unofficial", sidebarX });
+    assert.equal(labelOnly.identity.notice, null);
+    assert.equal(labelOnly.identity.offscreenNotice, null);
+    const labelOnlyAudit = identityAudit([step(stepId, {}, { kiroshi: { identity: [labelOnly.identity] } })], ACTUAL_REVIEW);
+    assert.equal(labelOnlyAudit.passed, false);
+    assert.deepEqual(labelOnlyAudit.unexpectedWithoutNotice, [`${stepId} (thread)`]);
+  }
+
+  // Saved-observation guard: identityAudit itself rejects partial sidebar notices without both label and title.
+  const partialOpen = step("resume-thread", {}, { kiroshi: { identity: [{ surface: "thread", occurrences: [], notice: "sidebar home link title: full unofficial-build notice", sidebarOffscreen: false, offscreenNotice: null }] } });
+  assert.equal(identityAudit([partialOpen], ACTUAL_REVIEW).passed, false);
+  const partialCollapsed = step("shortcuts", {}, { kiroshi: { identity: [{ surface: "thread", occurrences: [], notice: null, sidebarOffscreen: true, offscreenNotice: "sidebar home link title: full unofficial-build notice" }] } });
+  assert.equal(identityAudit([partialCollapsed], ACTUAL_REVIEW).passed, false);
+
+  // Visible sidebar with both rendered unofficial label and full home-link title passes and counts as visible.
   const visible = await runSurface({ brandText: "Kiroshi", brandTitle: NOTICE, unofficialLabel: "unofficial", sidebarX: 0 });
   assert.ok(visible.identity.notice?.includes("full unofficial-build notice"));
+  assert.ok(visible.identity.notice?.includes('sidebar unofficial label: "unofficial"'));
   const visibleAudit = identityAudit([step("resume-thread", {}, { kiroshi: { identity: [visible.identity] } })], ACTUAL_REVIEW);
   assert.equal(visibleAudit.passed, true);
   assert.equal(visibleAudit.notices.length, 1);
+  // Welcome remains the sole approved notice exception.
+  assert.deepEqual(ACTUAL_REVIEW.noticeExceptions.map((entry) => entry.surface), ["identity-surfaces (welcome route)"]);
 });
 
 test("preview canvas classification rejects blank and stale frames and recognizes both fixture markers", () => {
@@ -343,32 +378,112 @@ test("incomplete and preflight-failed runs fail in settled result, JSON, Markdow
   const filtered = settle({ steps: [step("same", { lines: ["Done"] })], review: REVIEW, stepsFilter: "shortcuts" });
   assert.equal(filtered.result, "failed");
 
-  // Exercise the actual CLI on a missing build input.
+  // Exercise the actual CLI on fresh and reused output directories across initialization and preflight failures.
   const scratch = mkdtempSync(join(tmpdir(), "kcmp-cli-preflight-"));
   try {
-    let status = 0;
-    try {
-      execFileSync(
-        process.execPath,
-        [
-          join(REPO_ROOT, "scripts/stock-comparison/compare.mjs"),
-          "--input", join(REPO_ROOT, "release-inputs/v0.1.16.json"),
+    const runCli = (args) => {
+      try {
+        execFileSync(process.execPath, [join(REPO_ROOT, "scripts/stock-comparison/compare.mjs"), ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+        return 0;
+      } catch (error) {
+        return error.status;
+      }
+    };
+    const assertFailedArtifacts = (dir) => {
+      const json = JSON.parse(readFileSync(join(dir, "results.json"), "utf8"));
+      const md = readFileSync(join(dir, "report.md"), "utf8");
+      assert.equal(json.result, "failed");
+      assert.equal(json.settled.result, "failed");
+      assert.equal(md.split("\n")[0], "# Stock comparison: failed");
+      assert.ok(json.notes.some((note) => note.startsWith("Stopped:")));
+    };
+    const seedPassing = (dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "results.json"), JSON.stringify({ kind: "kiroshi-stock-comparison", result: "passed", settled: { result: "passed" } }, null, 2));
+      writeFileSync(join(dir, "report.md"), "# Stock comparison: passed\n\nStale passing report.\n");
+    };
+
+    const freshOut = join(scratch, "fresh");
+    assert.equal(
+      runCli([
+        "--input", join(REPO_ROOT, "release-inputs/v0.1.16.json"),
+        "--kiroshi", join(scratch, "missing-build"),
+        "--downloads", join(scratch, "missing-downloads"),
+        "--image", "ksc9-signed2:0.1.16",
+        "--out", freshOut,
+      ]),
+      1,
+    );
+    assertFailedArtifacts(freshOut);
+
+    // Missing release input on a reused output directory must overwrite stale passing JSON and Markdown.
+    const missingInputOut = join(scratch, "reused-missing-input");
+    seedPassing(missingInputOut);
+    assert.equal(
+      runCli([
+        "--input", join(scratch, "nonexistent-input.json"),
+        "--kiroshi", join(scratch, "missing-build"),
+        "--downloads", join(scratch, "missing-downloads"),
+        "--image", "ksc9-signed2:0.1.16",
+        "--out", missingInputOut,
+      ]),
+      1,
+    );
+    assertFailedArtifacts(missingInputOut);
+
+    // Malformed release input JSON on a reused output directory must overwrite stale passing JSON and Markdown.
+    const badInputFile = join(scratch, "bad-input.json");
+    writeFileSync(badInputFile, "{not-valid-json\n");
+    const badInputOut = join(scratch, "reused-bad-input");
+    seedPassing(badInputOut);
+    assert.equal(
+      runCli([
+        "--input", badInputFile,
+        "--kiroshi", join(scratch, "missing-build"),
+        "--downloads", join(scratch, "missing-downloads"),
+        "--image", "ksc9-signed2:0.1.16",
+        "--out", badInputOut,
+      ]),
+      1,
+    );
+    assertFailedArtifacts(badInputOut);
+
+    // Unreadable release input (when not running as root) must also fail cleanly on a reused output directory.
+    if (process.getuid?.() !== 0) {
+      const unreadableInput = join(scratch, "unreadable-input.json");
+      writeFileSync(unreadableInput, "{}");
+      chmodSync(unreadableInput, 0o000);
+      const unreadableOut = join(scratch, "reused-unreadable-input");
+      seedPassing(unreadableOut);
+      assert.equal(
+        runCli([
+          "--input", unreadableInput,
           "--kiroshi", join(scratch, "missing-build"),
           "--downloads", join(scratch, "missing-downloads"),
           "--image", "ksc9-signed2:0.1.16",
-          "--out", join(scratch, "out"),
-        ],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+          "--out", unreadableOut,
+        ]),
+        1,
       );
-    } catch (error) {
-      status = error.status;
+      assertFailedArtifacts(unreadableOut);
+      chmodSync(unreadableInput, 0o600);
     }
-    assert.equal(status, 1);
-    const json = JSON.parse(readFileSync(join(scratch, "out/results.json"), "utf8"));
-    const md = readFileSync(join(scratch, "out/report.md"), "utf8");
-    assert.equal(json.result, "failed");
-    assert.equal(json.settled.result, "failed");
-    assert.equal(md.split("\n")[0], "# Stock comparison: failed");
+
+    // Invalid --steps regex on a reused output directory must take the same failure path.
+    const badStepsOut = join(scratch, "reused-bad-steps");
+    seedPassing(badStepsOut);
+    assert.equal(
+      runCli([
+        "--input", join(REPO_ROOT, "release-inputs/v0.1.16.json"),
+        "--kiroshi", join(scratch, "missing-build"),
+        "--downloads", join(scratch, "missing-downloads"),
+        "--image", "ksc9-signed2:0.1.16",
+        "--steps", "[unclosed",
+        "--out", badStepsOut,
+      ]),
+      1,
+    );
+    assertFailedArtifacts(badStepsOut);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

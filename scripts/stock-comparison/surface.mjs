@@ -81,16 +81,22 @@ export async function surface(page, { regions = Object.keys(REGIONS), controlsIn
       const sidebarOffscreen = Boolean(sidebarElement && !inViewport(sidebarElement));
       const brandVisible = Boolean(brand && inViewport(brand));
       const collectSidebarNotices = (predicate) => {
-        const found = [];
-        if (brand && predicate(brand) && noticeText && brand.getAttribute("title") === noticeText) {
-          found.push("sidebar home link title: full unofficial-build notice");
-        }
-        const unofficial = [...document.querySelectorAll("[data-kiroshi-unofficial]")].find((element) => predicate(element) && /\bunofficial\b/iu.test(element.textContent ?? ""));
-        if (unofficial) found.push(`sidebar unofficial label: "${words(unofficial)}"`);
-        return found;
+        const hasTitle = Boolean(brand && predicate(brand) && noticeText && brand.getAttribute("title") === noticeText);
+        const unofficial = brand
+          ? [...document.querySelectorAll("[data-kiroshi-unofficial]")].find(
+              (element) => brand.contains(element) && predicate(element) && /\bunofficial\b/iu.test(element.textContent ?? ""),
+            )
+          : null;
+        if (!hasTitle || !unofficial) return [];
+        return [
+          "sidebar home link title: full unofficial-build notice",
+          `sidebar unofficial label: "${words(unofficial)}"`,
+        ];
       };
       const notices = collectSidebarNotices(inViewport);
-      const offscreenNotices = sidebarOffscreen ? collectSidebarNotices((element) => shown(element) && !inViewport(element)) : [];
+      const offscreenNotices = sidebarOffscreen
+        ? collectSidebarNotices((element) => shown(element) && getComputedStyle(element).opacity !== "0" && !inViewport(element))
+        : [];
       const hasVisibleFullNotice = (() => {
         if (!noticeText) return false;
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
