@@ -91,10 +91,13 @@ const isDocumentRequest = (headers) => (headers.accept ?? "").includes("text/htm
  * - `tls` is `{ cert, key }` for HTTPS, or null.
  * - `log(event, fields)` records an event.
  * - `heartbeatMs` is the watch heartbeat interval; Desktop drops a watch after three missed beats.
+ * - `extensions` answers Kiroshi sign-in, pairings and the event WebSocket, or is null when sign-in
+ *   is not configured. It gets only unsigned requests for the paths it claims, which Desktop never
+ *   forwards as frontend assets, and checks their host and origin itself.
  * - `sendQueues(localPorts)` resolves to the bytes each connection on those local ports wrote and
  *   its peer has not acknowledged, by connectionKey, or null where the system does not tell.
  */
-export function createFrontendServer({ folder, build, knownGood = null, identity, origin, pluginBundles = null, tls = null, log = () => {}, heartbeatMs = HEARTBEAT_MS, sendQueues = readSendQueues }) {
+export function createFrontendServer({ folder, build, knownGood = null, identity, origin, pluginBundles = null, tls = null, log = () => {}, heartbeatMs = HEARTBEAT_MS, extensions = null, sendQueues = readSendQueues }) {
   const instance = randomUUID();
   const root = resolve(folder);
   const bundles = pluginBundles ? resolve(pluginBundles) : null;
@@ -279,6 +282,10 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     const pathname = url.split("?")[0];
     const challenge = request.headers[CHALLENGE_HEADER];
     const signed = typeof challenge === "string" && CHALLENGE.test(challenge);
+    if (!signed && extensions?.handles(pathname)) {
+      await extensions.handle(request, response);
+      return;
+    }
     // A local supervisor reaches the health check by any address; everything else must name the origin.
     const health = !signed && request.method === "GET" && pathname === "/healthz";
     const refused = checkRequestOrigin(request.headers, origin, { anyHost: health });
@@ -347,6 +354,7 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   };
   const server = tls ? createHttpsServer({ cert: tls.cert, key: tls.key }, listener) : createHttpServer(listener);
   server.keepAliveTimeout = 5_000;
+  if (extensions) server.on("upgrade", (request, socket, head) => extensions.upgrade(request, socket, head));
   if (tls) server.on("connection", trackConnection);
 
   return {
