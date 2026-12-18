@@ -1,0 +1,348 @@
+// Pairings the Controller holds. A user pairs a T3 Code server with Kiroshi by giving the stock
+// pairing link the server issued and the environment ID they mean to pair. The Controller checks
+// the server's public descriptor, exchanges the link's single-use token for a stock client session
+// of Kiroshi's own, bound to a new proof key used by this pairing alone, opens an authenticated
+// connection and reads the environment ID from the server configuration it returns. Only when that
+// ID is the one the user named does it keep the session; otherwise it ends the session as every
+// pairing ends and records it. Each pairing's token and proof key stay in a private file in the
+// Controller store; the records hold no credential.
+//
+// This is the Controller's direct pairing, for a server it reaches over its own network. Pairing
+// through a Kiroshi Agent, which the service roles design gives the servers that have one, is the
+// Agent work's; see the service README.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+import { classifyServerFailure, endPairing, markSessionRevoked, recordSession } from "@wyrd-company/kiroshi-service-contract";
+import { fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
+
+import { deleteRecord, privateDirectory, readRecord, writeRecord } from "./store.mjs";
+
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const PROBE_MS = 5_000;
+export const CLIENT_LABEL = "Kiroshi";
+
+/** A pairing failure: its HTTP status, a stable code, a caller-safe message and any details. */
+export class PairingError extends Error {
+  constructor(status, code, message, details = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/**
+ * Reads a stock pairing link, `<server>/pair#token=<token>`, into the server's base URL and the
+ * token. The token travels in the fragment, so it never reached a server log on the way here.
+ */
+export function parsePairingLink(link) {
+  const url = typeof link === "string" ? URL.parse(link) : null;
+  const token = url ? new URLSearchParams(url.hash.slice(1)).get("token") : null;
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || !url.pathname.endsWith("/pair") || !token || url.username || url.password) {
+    throw new PairingError(400, "invalid_input", "Give the pairing link the T3 Code server issued, such as http://host:3773/pair#token=….", { reason: "malformed_request" });
+  }
+  const base = new URL(url.href);
+  base.hash = "";
+  base.search = "";
+  base.pathname = url.pathname.slice(0, -"pair".length);
+  return { serverUrl: base.href.replace(/\/$/u, ""), token };
+}
+
+/** What a failed request or connection to a server means for the session that made it. */
+export function classify(error) {
+  if (error && typeof error.status === "number" && error.status > 0) return classifyServerFailure({ kind: "response", status: error.status, body: error.body });
+  if (error?.name === "TimeoutError" || error?.name === "AbortError" || error?.code === "timeout") return classifyServerFailure({ kind: "timeout" });
+  return classifyServerFailure({ kind: "network" });
+}
+
+/** The connector to stock T3 Code servers through @wyrd-company/t3code-lib. Tests replace it. */
+export const libraryConnector = {
+  async descriptor(serverUrl, signal) {
+    const client = T3Client.create({ baseUrl: serverUrl });
+    try {
+      return await client.auth.descriptor(signal);
+    } finally {
+      await client.close();
+    }
+  },
+  open({ serverUrl, store, label }) {
+    const client = T3Client.create({ baseUrl: serverUrl, credentials: store, renewPairingSessions: true, clientLabel: label, openTimeoutMs: PROBE_MS });
+    return {
+      exchange: (token, dpopKey) => client.auth.exchangePairingToken(token, { dpopKey, clientLabel: label, clientDeviceType: "bot" }),
+      environmentId: async (signal) => (await client.server.getConfig(signal)).environment.environmentId,
+      session: (signal) => client.auth.sessionState(signal),
+      authenticate: (signal) => client.auth.websocketTicket(signal),
+      watchThreads: (signal) => threadEvents(client.shell.watch({ signal })),
+      close: () => client.close(),
+    };
+  },
+};
+
+/**
+ * The thread items of a stock shell stream, as `{ threadId, kind, data }` with plain JSON data,
+ * after one `{ ready: true }` once the server's first snapshot shows the stream is live.
+ */
+async function* threadEvents(items) {
+  let ready = false;
+  for await (const item of items) {
+    if (!ready && item.kind === "snapshot") {
+      ready = true;
+      yield { ready: true };
+      continue;
+    }
+    const threadId = item.kind === "thread.updated" ? (item.thread?.id ?? item.thread?.threadId) : item.kind === "thread.patched" || item.kind === "thread.removed" ? item.threadId : undefined;
+    if (typeof threadId === "string") yield { threadId, kind: item.kind, data: JSON.parse(JSON.stringify(item)) };
+  }
+}
+
+/**
+ * A pairing's credential store: in memory while the pairing is being checked, and in its private
+ * file once the Controller keeps it. Renewals the library makes go to the same place.
+ */
+function holderStore(file, committed) {
+  const disk = fileCredentialStore(file);
+  const memory = memoryCredentialStore();
+  let onDisk = committed;
+  return {
+    load: () => (onDisk ? disk.load() : memory.load()),
+    save: (credentials) => (onDisk ? disk.save(credentials) : memory.save(credentials)),
+    async clear() {
+      await memory.clear();
+      await disk.clear();
+      deleteRecord(file);
+    },
+    async commit() {
+      await disk.save(await memory.load());
+      await memory.clear();
+      onDisk = true;
+    },
+  };
+}
+
+/**
+ * - `dir` is the Controller store folder.
+ * - `connector` reaches T3 Code servers; the default uses @wyrd-company/t3code-lib.
+ */
+export function createPairings({ dir, connector = libraryConnector, log = () => {}, clock = Date.now }) {
+  const recordsFile = join(dir, "pairings.json");
+  const endedFile = join(dir, "ended-sessions.json");
+  const credentials = privateDirectory(join(dir, "credentials"));
+  const records = readRecord(recordsFile, {});
+  let ended = readRecord(endedFile, []);
+  const live = new Map();
+  const now = () => new Date(clock()).toISOString();
+  const credentialFile = (pairingId) => join(credentials, `${pairingId}.json`);
+
+  const find = (user, environmentId) => Object.values(records).find((record) => record.userId === user.userId && record.environmentId === environmentId);
+  const view = (record) => ({ environmentId: record.environmentId, label: record.label, serverUrl: record.serverUrl, holder: "controller", sessionId: record.sessionId, tokenExpiry: record.tokenExpiry ?? null, pairedAt: record.pairedAt });
+
+  // The holder's side of one pairing: its connection, its store and the requests in flight.
+  const holderFor = (record) => {
+    let holder = live.get(record.pairingId);
+    if (!holder) {
+      const store = holderStore(credentialFile(record.pairingId), true);
+      holder = { store, connection: connector.open({ serverUrl: record.serverUrl, store, label: CLIENT_LABEL }), inFlight: new Set(), ending: false };
+      live.set(record.pairingId, holder);
+    }
+    return holder;
+  };
+
+  // Every request with a pairing's session goes through here, so ending the pairing can stop new
+  // ones and wait for those in flight before it closes the connection.
+  const use = (holder, work) => {
+    if (holder.ending) return Promise.reject(new PairingError(409, "pairing_ending", "This pairing is ending."));
+    const running = work(AbortSignal.timeout(PROBE_MS));
+    holder.inFlight.add(running);
+    const settle = () => holder.inFlight.delete(running);
+    running.then(settle, settle);
+    return running;
+  };
+
+  // Ends a held session in the contract's order and records it. Returns the recorded session.
+  const end = async (holder, { pairingId, userId, environmentId, sessionId, tokenExpiry }, cause) => {
+    let state;
+    try {
+      const ack = await endPairing(
+        {
+          async stopRequests() {
+            holder.ending = true;
+            for (const watcher of holder.watchers ?? []) watcher.abort();
+            await Promise.allSettled([...holder.inFlight]);
+          },
+          // The library renews a session only inside a request the holder makes, and the previous
+          // step stopped every request, so nothing renews it from here on.
+          async stopRenewal() {},
+          closeTransports: () => holder.connection.close(),
+          deleteCredentials: () => holder.store.clear(),
+        },
+        pairingId,
+        sessionId,
+      );
+      state = recordSession(undefined, { kind: "ack", ack });
+    } catch (error) {
+      log("pairing-end-failed", { pairing: pairingId, message: error.message });
+      state = recordSession(undefined, { kind: "no_ack", cause: "failed" });
+    }
+    live.delete(pairingId);
+    const recorded = { userId, environmentId, sessionId, state, ...(tokenExpiry ? { tokenExpiry } : {}), endedAt: now(), cause };
+    ended = [...ended, recorded];
+    writeRecord(endedFile, ended);
+    log("pairing-ended", { pairing: pairingId, user: userId, environmentId, sessionId, state, cause });
+    return recorded;
+  };
+
+  const forget = (record) => {
+    delete records[record.pairingId];
+    writeRecord(recordsFile, records);
+  };
+
+  return {
+    /** The user's own pairings, without credentials. */
+    list(user) {
+      return Object.values(records)
+        .filter((record) => record.userId === user.userId)
+        .map(view);
+    },
+
+    /** Pairs the user with the server of a stock pairing link, if it is the environment they named. */
+    async pair(user, { link, environmentId }) {
+      const { serverUrl, token } = parsePairingLink(link);
+      if (typeof environmentId !== "string" || !IDENTIFIER.test(environmentId)) {
+        throw new PairingError(400, "invalid_input", "Name the environment ID of the server you mean to pair.", { reason: "malformed_request" });
+      }
+      if (find(user, environmentId)) throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
+
+      let descriptor;
+      try {
+        descriptor = await connector.descriptor(serverUrl, AbortSignal.timeout(PROBE_MS));
+      } catch (error) {
+        log("pairing-failed", { user: user.userId, serverUrl, reason: "server_unreachable", message: error.message });
+        throw new PairingError(503, "server_unreachable", "The T3 Code server at that link cannot be reached from the Kiroshi service.", { serverUrl });
+      }
+      if (descriptor.environmentId !== environmentId) {
+        log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "descriptor", expected: environmentId, reported: descriptor.environmentId });
+        throw new PairingError(409, "identity_mismatch", `The server at that link is ${descriptor.environmentId}, not ${environmentId}. Nothing was paired.`, { expected: environmentId, reported: descriptor.environmentId });
+      }
+
+      const pairingId = `pairing-${randomUUID()}`;
+      const store = holderStore(credentialFile(pairingId), false);
+      const holder = { store, connection: connector.open({ serverUrl, store, label: CLIENT_LABEL }), inFlight: new Set(), ending: false };
+      try {
+        await use(holder, () => holder.connection.exchange(token, generateDpopKey()));
+      } catch (error) {
+        await holder.connection.close();
+        await store.clear();
+        const reason = typeof error.status === "number" ? "exchange_rejected" : "server_unreachable";
+        log("pairing-failed", { user: user.userId, serverUrl, reason, status: error.status });
+        throw new PairingError(reason === "exchange_rejected" ? 409 : 503, reason, reason === "exchange_rejected" ? "The server refused the pairing link. Pairing links work once and expire; create a new one." : "The T3 Code server stopped answering while pairing.", { serverUrl });
+      }
+
+      let reported;
+      let session;
+      try {
+        session = await use(holder, (signal) => holder.connection.session(signal));
+        reported = await use(holder, (signal) => holder.connection.environmentId(signal));
+      } catch (error) {
+        const recorded = await end(holder, { pairingId, userId: user.userId, environmentId, sessionId: session?.sessionId ?? "unknown", tokenExpiry: session?.expiresAt }, "unconfirmed");
+        log("pairing-failed", { user: user.userId, serverUrl, reason: "unconfirmed", message: error.message });
+        throw new PairingError(503, "server_unreachable", "The server issued a session but did not confirm its identity. Kiroshi deleted the session's credential.", { session: recorded });
+      }
+      if (reported !== environmentId) {
+        const recorded = await end(holder, { pairingId, userId: user.userId, environmentId: reported, sessionId: session.sessionId, tokenExpiry: session.expiresAt }, "identity_mismatch");
+        log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "authenticated", expected: environmentId, reported });
+        throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${reported}, not ${environmentId}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported, session: recorded });
+      }
+
+      await store.commit();
+      const record = { pairingId, userId: user.userId, environmentId, label: descriptor.label ?? environmentId, serverUrl, sessionId: session.sessionId, tokenExpiry: session.expiresAt ?? null, pairedAt: now() };
+      records[pairingId] = record;
+      writeRecord(recordsFile, records);
+      live.set(pairingId, holder);
+      log("paired", { pairing: pairingId, user: user.userId, environmentId, sessionId: session.sessionId });
+      return view(record);
+    },
+
+    /**
+     * Checks the user's pairing with a server through its own session: an authenticated request,
+     * then the environment ID the authenticated connection reports. A definitive stock rejection
+     * ends the pairing; anything else leaves it held and reports the server unavailable.
+     */
+    async status(user, environmentId) {
+      const record = find(user, environmentId);
+      if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
+      const holder = holderFor(record);
+      try {
+        await use(holder, (signal) => holder.connection.authenticate(signal));
+        const reported = await use(holder, (signal) => holder.connection.environmentId(signal));
+        const session = await use(holder, (signal) => holder.connection.session(signal)).catch(() => null);
+        if (session?.expiresAt && session.expiresAt !== record.tokenExpiry) {
+          record.tokenExpiry = session.expiresAt;
+          writeRecord(recordsFile, records);
+        }
+        if (reported !== environmentId) return { ...view(record), state: "changed", reason: "server_changed", reported };
+        return { ...view(record), state: "confirmed" };
+      } catch (error) {
+        if (error instanceof PairingError) throw error;
+        const effect = classify(error);
+        if (effect.effect === "session_rejected") {
+          forget(record);
+          const recorded = await end(holder, record, "session_rejected");
+          return { ...view(record), state: "ended", reason: "session_rejected", cause: effect.cause, session: recorded };
+        }
+        log("pairing-unavailable", { pairing: record.pairingId, environmentId, error: error.name, status: error.status });
+        return { ...view(record), state: "unavailable", reason: "server_unavailable" };
+      }
+    },
+
+    /**
+     * The thread events the user's pairing with a server observes, until `signal` aborts or the
+     * pairing ends, after `{ ready: true }` once the server's stream is live. Only the pairing's
+     * own user reaches them.
+     */
+    async *watch(user, environmentId, signal) {
+      const record = find(user, environmentId);
+      if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
+      const holder = holderFor(record);
+      if (holder.ending) return;
+      const ended = new AbortController();
+      holder.watchers ??= new Set();
+      holder.watchers.add(ended);
+      try {
+        yield* holder.connection.watchThreads(AbortSignal.any([signal, ended.signal]));
+      } finally {
+        holder.watchers.delete(ended);
+      }
+    },
+
+    /** Ends the user's pairing with a server and returns the recorded session. */
+    async unpair(user, environmentId) {
+      const record = find(user, environmentId);
+      if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
+      forget(record);
+      return end(holderFor(record), record, "removed");
+    },
+
+    /** The recorded sessions of ended pairings that are not `marked_revoked`: every one for a service owner, the user's own otherwise. */
+    sessions(user, owner) {
+      return ended.filter((session) => session.state !== "marked_revoked" && (owner || session.userId === user.userId));
+    },
+
+    /** Records that the server's owner revoked a recorded session or found it gone. */
+    markRevoked(user, owner, request) {
+      const marking = markSessionRevoked(ended, owner ? [user.userId] : [], { userId: user.userId, kind: "user" }, request);
+      if (marking.outcome === "recorded") {
+        ended = marking.sessions;
+        writeRecord(endedFile, ended);
+        log("session-marked-revoked", { user: user.userId, environmentId: request.environmentId, sessionId: request.sessionId });
+      }
+      return marking;
+    },
+
+    /** Closes every connection without ending any pairing; their credentials stay for the next start. */
+    async close() {
+      await Promise.allSettled([...live.values()].map((holder) => holder.connection.close()));
+      live.clear();
+    },
+  };
+}

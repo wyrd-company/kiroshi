@@ -1,0 +1,199 @@
+// The extension API's HTTP side: sign-in, sign-out, pairings and the recorded sessions of ended
+// pairings, below the API endpoint the signed configuration asset names, and the browser's return
+// from the identity provider at /oauth/callback. Desktop never forwards /api or /oauth as
+// frontend assets, so none of this meets the signed asset path.
+//
+// Every API request must name the origin's host and come from Desktop's app origin, the service's
+// own origin or no browser page at all. The app origin gets CORS headers, because the extension
+// runtime calls the API from `t3code://app`. Each route that acts for a user checks the Kiroshi
+// session in `Authorization: Bearer`; stock T3 Code credentials are never read here.
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+
+import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
+import { PairingError } from "./pairings.mjs";
+import { CALLBACK_PATH } from "./config.mjs";
+import { SignInError } from "./signin.mjs";
+
+export const API_PREFIX = "/api/";
+const MAX_BODY = 64 * 1024;
+const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
+
+const escapeHtml = (text) => text.replace(/[&<>"']/gu, (character) => `&#${character.charCodeAt(0)};`);
+
+class RequestError extends Error {
+  constructor(status, error) {
+    super(error.message);
+    this.status = status;
+    this.error = error;
+  }
+}
+
+const unauthenticated = (reason) => new RequestError(401, { code: "unauthenticated", message: { missing: "Sign in to Kiroshi first.", invalid: "This Kiroshi session is not valid. Sign in again.", expired: "This Kiroshi session expired. Sign in again.", revoked: "This Kiroshi session was signed out. Sign in again.", origin: "Requests from this page are not accepted." }[reason], reason });
+const malformed = (message) => new RequestError(400, { code: "invalid_input", message, reason: "malformed_request" });
+
+function readBody(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(malformed("The request body is too large."));
+        request.destroy();
+      } else chunks.push(chunk);
+    });
+    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    request.on("error", reject);
+  });
+}
+
+async function readJson(request) {
+  const text = await readBody(request);
+  try {
+    return text === "" ? undefined : JSON.parse(text);
+  } catch {
+    throw malformed("The request body is not JSON.");
+  }
+}
+
+/** The stock-shaped projection of a recorded session, as the contract's RecordedSession defines it. */
+const recordedSession = ({ userId, environmentId, sessionId, state, tokenExpiry }) => ({ userId, environmentId, sessionId, state, ...(tokenExpiry ? { tokenExpiry } : {}) });
+
+/**
+ * Whether a request's Origin header may call the API: no browser page, Desktop's app origin or the
+ * service's own origin.
+ */
+export const allowedCaller = (headers, origin) => headers.origin === undefined || headers.origin === DESKTOP_APP_ORIGIN || headers.origin === origin.origin;
+
+/**
+ * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
+ * - `accounts`, `signIn` and `pairings` are the extension components.
+ */
+export function createApi({ origin, callbackHost, accounts, signIn, pairings, log = () => {} }) {
+  const authenticate = (request) => {
+    const header = request.headers.authorization ?? "";
+    const match = /^Bearer (\S+)$/u.exec(header);
+    const verified = accounts.verify(match ? match[1] : "");
+    if (!verified.ok) throw unauthenticated(verified.reason);
+    return verified;
+  };
+
+  const routes = [
+    ["POST", /^auth\/sign-in$/u, async () => [201, await signIn.begin()]],
+    ["POST", /^auth\/sign-in\/([A-Za-z0-9-]{1,64})$/u, async (request, [attemptId]) => {
+      const body = await readJson(request);
+      return [200, signIn.complete(attemptId, body?.secret)];
+    }],
+    ["GET", /^auth\/session$/u, (request) => {
+      const { user, expiresAt } = authenticate(request);
+      return [200, { user, expiresAt }];
+    }],
+    ["POST", /^auth\/sign-out$/u, (request) => {
+      const { key, user } = authenticate(request);
+      accounts.signOut(key);
+      log("signed-out", { user: user.userId });
+      return [200, { signedOut: true }];
+    }],
+    ["GET", /^pairings$/u, (request) => [200, { pairings: pairings.list(authenticate(request).user) }]],
+    ["POST", /^pairings$/u, async (request) => {
+      const { user } = authenticate(request);
+      const body = await readJson(request);
+      if (typeof body !== "object" || body === null) throw malformed("Send { link, environmentId }.");
+      return [201, await pairings.pair(user, body)];
+    }],
+    ["GET", /^pairings\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/u, async (request, [environmentId]) => [200, await pairings.status(authenticate(request).user, environmentId)]],
+    ["DELETE", /^pairings\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/u, async (request, [environmentId]) => [200, { session: recordedSession(await pairings.unpair(authenticate(request).user, environmentId)) }]],
+    // The service contract's routes: the API version first, then the credential, then the request.
+    ["GET", /^v1\/sessions$/u, (request) => {
+      const { user } = contractCaller(request);
+      return [200, { sessions: pairings.sessions(user, user.owner).map(recordedSession) }];
+    }],
+    ["POST", /^v1\/sessions\/mark-revoked$/u, async (request) => {
+      const { user } = contractCaller(request);
+      const body = await readJson(request);
+      if (!isApiValue("SessionMark", body)) throw malformed("Send a SessionMark: { environmentId, sessionId }.");
+      const marking = pairings.markRevoked(user, user.owner, body);
+      if (marking.outcome === "error") throw new RequestError(marking.error.code === "denied" ? 403 : 409, marking.error);
+      return [200, recordedSession(marking.session)];
+    }],
+  ];
+
+  const contractCaller = (request) => {
+    const declared = request.headers[VERSION_HEADER];
+    if (typeof declared !== "string" || !acceptsVersion(API_VERSION, declared)) {
+      throw new RequestError(400, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
+    }
+    return authenticate(request);
+  };
+
+  const send = (response, status, body, cors) => {
+    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors });
+    response.end(`${JSON.stringify(body)}\n`);
+  };
+
+  async function callback(request, response, search) {
+    const page = await signIn.callback(search);
+    const html = `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto"><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.message)}</p></body>\n`;
+    response.writeHead(page.status, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      // The callback URL carries the authorization code; no other page may read or embed it.
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff",
+    });
+    response.end(html);
+  }
+
+  return {
+    /** Whether this component answers the path. */
+    handles: (pathname) => pathname === CALLBACK_PATH || pathname.startsWith(API_PREFIX),
+
+    async handle(request, response) {
+      const url = new URL(request.url ?? "/", "http://service");
+      const host = (request.headers.host ?? "").toLowerCase();
+      if (url.pathname === CALLBACK_PATH) {
+        if (request.method !== "GET" || (host !== origin.host.toLowerCase() && host !== callbackHost.toLowerCase())) {
+          response.writeHead(request.method === "GET" ? 421 : 405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not here\n");
+          return;
+        }
+        await callback(request, response, url.search);
+        return;
+      }
+      if (host !== origin.host.toLowerCase()) {
+        log("request-refused", { method: request.method, url: url.pathname, reason: `host ${request.headers.host ?? "(none)"}` });
+        response.writeHead(421, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end(`host ${request.headers.host ?? "(none)"} is not ${origin.host}\n`);
+        return;
+      }
+      if (!allowedCaller(request.headers, origin)) {
+        log("request-refused", { method: request.method, url: url.pathname, reason: `origin ${request.headers.origin}` });
+        send(response, 401, { error: unauthenticated("origin").error }, {});
+        return;
+      }
+      const cors = request.headers.origin ? { "Access-Control-Allow-Origin": request.headers.origin, Vary: "Origin" } : {};
+      if (request.method === "OPTIONS") {
+        response.writeHead(204, { ...cors, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
+        return;
+      }
+      const path = url.pathname.slice(API_PREFIX.length);
+      for (const [method, pattern, route] of routes) {
+        const match = pattern.exec(path);
+        if (!match || method !== request.method) continue;
+        try {
+          const [status, body] = await route(request, match.slice(1));
+          send(response, status, body, cors);
+        } catch (error) {
+          if (error instanceof RequestError) send(response, error.status, { error: error.error }, cors);
+          else if (error instanceof SignInError) send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors);
+          else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors);
+          else {
+            log("request-error", { url: url.pathname, message: error.message });
+            send(response, 500, { error: { code: "internal", message: "The Kiroshi service failed to answer. Stock T3 Code work is unaffected." } }, cors);
+          }
+        }
+        return;
+      }
+      send(response, 404, { error: { code: "not_found", message: "This Kiroshi service has no such route." } }, cors);
+    },
+  };
+}
