@@ -12,6 +12,8 @@
 //
 // Part results, worst first: failed, blocked, pending-decision, deferred, passed.
 
+import { checkpointProblems, untimedLoads, watchProblems } from "./transitions.mjs";
+
 export const DECISIONS = [
   {
     id: "operator-2026-12-15-fresh-document",
@@ -76,6 +78,79 @@ export function chronologyOf(record) {
   return watch >= 0 && document >= released + watch - 1;
 }
 
+const CROSS_RELEASE_KIND = "kiroshi-signed-cross-release-check";
+
+/**
+ * The items of a part of cross-release.mjs. Before any decision applies to a handover, each
+ * Desktop's own watch, read from its own network log, must show the case's sequence and end
+ * state: a Desktop that follows accepted one watch of its own before its own document, one that
+ * does not accepted none, and each holds the watches the case expects, also after Restore Bundled
+ * Frontend and after choosing the service again. A missing, misattributed or late watch is a
+ * violation, and a record without that evidence blocks. Every new document needs its DOM check
+ * and visible frame times, and each Desktop's documents must all be recorded. version-mismatch
+ * ends on the bundled frontend, which is stock, so it needs no decision.
+ */
+function crossReleaseItems(part, results, raise, handover) {
+  const loads = (results.loads ?? []).filter((load) => load.part === part.part);
+  for (const problem of untimedLoads(loads)) raise("cross-document-timing", "violation", problem);
+  const missing = [];
+  const need = (what, value) => {
+    if (!value) missing.push(what);
+    return value;
+  };
+  const watched = (label, record) => {
+    if (!need(`${label}: each Desktop's own watch`, record?.watchEvidence)) return false;
+    const problems = watchProblems(record.watchEvidence);
+    if (problems.length) raise("cross-watch-sequence", "violation", `${label}: ${problems.join("; ")}`);
+    return problems.length === 0;
+  };
+  const checked = (label, checkpoint) => {
+    if (!need(`${label}: the watches each Desktop holds afterwards`, checkpoint)) return;
+    const problems = checkpointProblems(checkpoint);
+    if (problems.length) raise("cross-watch-state", "violation", `${label}: ${problems.join("; ")}`);
+  };
+  const counted = () => {
+    if (!need("each Desktop's count of new documents", part.documentCounts)) return;
+    for (const [side, count] of Object.entries(part.documentCounts)) if (count.loaded !== count.recorded) raise("cross-document-count", "violation", `the ${side} Desktop loaded ${count.loaded} new documents and ${count.recorded} were recorded with their times`);
+  };
+  const name = (trial) => trial.label ?? `${trial.probe} in interval ${trial.interval}`;
+  switch (part.part) {
+    case "setup":
+      for (const side of ["older", "newer"]) need(`the ${side} Desktop's first start on its bundled frontend, timed`, loads.find((load) => load.desktop === side && load.kind === "bundled"));
+      break;
+    case "version-mismatch":
+      watched("first selection of a service serving another release", part.selection);
+      checked("after Restore Bundled Frontend", part.restore?.checkpoint);
+      watched("restart that no Desktop follows", part.handover);
+      counted();
+      break;
+    case "cross-version-promotion":
+      for (const selection of part.selections ?? []) watched(selection.trigger ?? "first selection", selection);
+      for (const trial of part.trials ?? []) {
+        const label = `cross-version promotion, ${name(trial)}`;
+        if (trial.probe === "reload") need(`${label}: the Reload probe's unavailable page, timed`, trial.promotion?.probe?.intermediate?.load);
+        if (watched(label, trial.promotion)) handover(label, trial.promotion);
+        if (!trial.variant) checked(`${label}, after the older Desktop restored its bundled frontend`, trial.olderRestore?.checkpoint);
+        watched(`${label}, the newer Desktop's choice of the service`, trial.newerReturn);
+      }
+      counted();
+      break;
+    case "cross-version-rollback":
+      for (const trial of part.trials ?? []) {
+        const label = `cross-version rollback after ${name(trial)}`;
+        if (watched(label, trial.rollback)) handover(label, trial.rollback);
+        checked(`${label}, after the newer Desktop restored its bundled frontend`, trial.newerRestore?.checkpoint);
+        if (!trial.variant) watched(`${label}, the older Desktop's choice of the service`, trial.olderReturn);
+      }
+      if (watched("end-state restart", part.handover)) handover("end-state restart", part.handover);
+      counted();
+      break;
+    default:
+      break;
+  }
+  if (missing.length) raise("cross-release-evidence", "evidence", `not recorded, so no decision applies: ${missing.join("; ")}`);
+}
+
 const allTrue = (gates) => Boolean(gates) && Object.values(gates).every(Boolean);
 const workKept = (items, except = []) => Boolean(items) && Object.entries(items).every(([item, value]) => except.includes(item) || value === "pass");
 const pssOf = (median) => median?.rendererPssMiB ?? median?.rendererPssMb ?? null;
@@ -137,6 +212,10 @@ export function itemsFor(part, results, { wayland = null } = {}) {
       if (interval === 1) raise("handover-reload-no-listener", "judgment", `${label}: Reload while no process listened showed Desktop's unavailable page, and the window recovered by itself with the work intact`);
     }
   };
+  if (results.kind === CROSS_RELEASE_KIND) {
+    crossReleaseItems(part, results, raise, handover);
+    return items;
+  }
   switch (part.part) {
     case "sign-in":
       if (part.kiroshi?.modal) raise("sign-in-completion", "evidence", "Completing stock T3 Connect sign-in through Kiroshi, without Kiroshi authentication, was not exercised; the matching signed-out sign-in step does not establish it");
@@ -176,16 +255,6 @@ export function itemsFor(part, results, { wayland = null } = {}) {
       break;
     case "repeated-loads":
       for (const cycle of part.cycles ?? []) handover(`cycle ${cycle.cycle} ${cycle.kind}`, cycle.summary ?? null);
-      break;
-    // The cross-release parts of cross-release.mjs. version-mismatch ends on the bundled frontend,
-    // which is stock, so it raises nothing. A handover that some Desktop followed is settled as
-    // any handover; its gates already require each Desktop without a watcher to be untouched.
-    case "cross-version-promotion":
-      for (const trial of part.trials ?? []) handover(`cross-version promotion, ${trial.label ?? `${trial.probe} in interval ${trial.interval}`}`, trial.promotion);
-      break;
-    case "cross-version-rollback":
-      for (const trial of part.trials ?? []) handover(`cross-version rollback after ${trial.label ?? `${trial.probe} in interval ${trial.interval}`}`, trial.rollback);
-      if (part.handover) handover(`end-state ${part.handover.label ?? "restart"}`, part.handover);
       break;
     case "at-use": {
       for (const group of part.coverage ?? []) {

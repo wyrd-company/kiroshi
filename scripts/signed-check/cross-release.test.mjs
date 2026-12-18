@@ -112,61 +112,119 @@ test("every new document needs both its DOM check time and its visible frame tim
   assert.deepEqual(untimedLoads([{ ...load, usable: false }]), ["older: Reload probe in interval 1: never shown"]);
 });
 
-// A handover record as cross-release.mjs saves it, with every gate held.
-const handover = ({ probe = null, interval = null, gates = {}, inOrder = true } = {}) => ({
-  label: "promotion",
+// ---- Settlement of a cross-release run's parts ----
+//
+// A run as cross-release.mjs records it: each transition's watch evidence per Desktop, a checkpoint
+// after each Restore Bundled Frontend, every new document timed and each Desktop's documents counted.
+// Each Desktop "follows" (accepts its own watch before its document and holds it), is "idle" (no
+// watch) or "holds" a watch it accepted earlier.
+const evidence = (sides) => {
+  const desktops = Object.fromEntries(Object.entries(sides).map(([side, state]) => [side, state === "follows" ? { follows: true, documentMs: 200, expectedHeld: 1, accepted: [{ startMs: 100, headersMs: 120 }], held: 1 } : { follows: false, documentMs: null, expectedHeld: state === "holds" ? 1 : 0, accepted: [], held: state === "holds" ? 1 : 0 }]));
+  const values = Object.values(desktops);
+  return { fromMs: 0, toMs: 3000, service: { accepted: values.reduce((sum, desk) => sum + desk.accepted.length, 0), open: values.reduce((sum, desk) => sum + desk.held, 0) }, desktops };
+};
+const checkpoint = (older, newer) => ({ label: "after restore", atMs: 1, expected: { older, newer }, held: { older, newer }, serviceOpen: older + newer });
+// A handover record with every gate held and the order shown.
+const handover = (sides, { probe = null, interval = null } = {}) => ({
+  label: "handover",
   interval,
-  probe: probe ? { probe, interval, ...(probe === "reload" ? { intermediate: { unavailable: true } } : { sameDocument: true, unavailable: false, view: { ok: true } }) } : null,
-  gates: { watchAccepted: true, order: inOrder, landed: true, documents: true, work: true, idleUntouched: true, idleWork: true, ...gates },
-  chronology: { inOrder },
-  summary: { probe: probe ? { probe, interval, unavailable: probe === "reload" ? true : false } : null },
+  probe: probe ? { probe, interval, ...(probe === "reload" ? { intermediate: { unavailable: true, load: { usable: true, domReadyMs: 210, visibleMs: 300 } } } : { sameDocument: true, unavailable: false, view: { ok: true } }) } : null,
+  gates: { watchAccepted: true, order: true, landed: true, documents: true, work: true, ownWatch: true },
+  chronology: { inOrder: true },
+  summary: { probe: probe ? { probe, interval, unavailable: probe === "reload" } : null },
+  watchEvidence: evidence(sides),
 });
-const crossRun = (trials, extra = {}) => ({
+const trial = (probe, interval) => {
+  const variant = probe === null;
+  return {
+    probe,
+    interval,
+    variant,
+    label: variant ? "variant" : `${probe} in interval ${interval}`,
+    promotion: handover({ older: "follows", newer: "idle" }, { probe, interval }),
+    olderRestore: variant ? undefined : { checkpoint: checkpoint(0, 0) },
+    newerReturn: { trigger: "the newer Desktop's user chooses the service again", watchEvidence: evidence({ newer: "follows", older: variant ? "holds" : "idle" }) },
+    rollback: handover(variant ? { newer: "follows", older: "follows" } : { newer: "follows", older: "idle" }),
+    newerRestore: { checkpoint: checkpoint(variant ? 1 : 0, 0) },
+    olderReturn: variant ? undefined : { trigger: "the older Desktop's user chooses the service again", watchEvidence: evidence({ older: "follows", newer: "idle" }) },
+  };
+};
+const timed = (part, desktop, kind, trigger) => ({ part, desktop, kind, trigger, usable: true, domReadyMs: 240, visibleMs: 330 });
+const counts = (older, newer) => ({ older: { loaded: older, recorded: older }, newer: { loaded: newer, recorded: newer } });
+const crossRun = (trials = [trial("navigate", 1), trial("navigate", 2), trial("reload", 1), trial("reload", 2), trial(null, null)]) => ({
+  kind: "kiroshi-signed-cross-release-check",
+  loads: [timed("setup", "older", "bundled", "older: Desktop start"), timed("setup", "newer", "bundled", "newer: Desktop start"), timed("cross-version-promotion", "older", "mismatch", "older: promotion"), timed("cross-version-promotion", "older", "unavailable", "older: Reload probe")],
   parts: [
-    { part: "version-mismatch", result: "passed", handover: { gates: { noWatch: true, idleUntouched: true, idleWork: true }, chronology: { inOrder: false } } },
-    { part: "cross-version-promotion", result: "passed", trials },
-    { part: "cross-version-rollback", result: "passed", trials: trials.map(({ label, probe, interval, rollback }) => ({ label, probe, interval, rollback })), handover: handover(), ...extra },
+    { part: "setup", result: "passed" },
+    { part: "version-mismatch", result: "passed", selection: { watchEvidence: evidence({ newer: "follows", older: "idle" }) }, restore: { checkpoint: checkpoint(0, 0) }, handover: { label: "restart", gates: { noWatch: true, idleUntouched: true, ownWatch: true }, watchEvidence: evidence({ older: "idle", newer: "idle" }) }, documentCounts: counts(0, 2) },
+    { part: "cross-version-promotion", result: "passed", selections: [{ trigger: "first selection", watchEvidence: evidence({ older: "follows", newer: "idle" }) }], trials, documentCounts: counts(14, 9) },
+    { part: "cross-version-rollback", result: "passed", trials: trials.map(({ label, probe, interval, variant, rollback, newerRestore, olderReturn }) => ({ label, probe, interval, variant, rollback, newerRestore, olderReturn })), handover: handover({ older: "follows", newer: "idle" }), documentCounts: counts(1, 0) },
   ],
 });
-const trial = (probe, interval, promotion = handover({ probe, interval })) => ({ probe, interval, label: probe ? `${probe} in interval ${interval}` : "variant", promotion, rollback: handover() });
 const partOf = (run, name) => run.parts.find((part) => part.part === name);
 const keysOf = (items) => items.map((item) => item.key).sort();
+const variantOf = (run) => partOf(run, "cross-version-promotion").trials.find((item) => item.variant);
 
-test("ordered cross-release handovers settle under the recorded decisions; version-mismatch needs none", () => {
-  const run = assess(crossRun([trial("navigate", 1), trial("navigate", 2), trial("reload", 1), trial("reload", 2), trial(null, null)]));
-  assert.equal(partOf(run, "version-mismatch").result, "passed");
+test("a cross-release run with each Desktop's own watch shown settles under the recorded decisions; version-mismatch needs none", () => {
+  const run = assess(crossRun());
+  assert.deepEqual(run.parts.map((part) => `${part.part} ${part.result}`), ["setup passed", "version-mismatch passed", "cross-version-promotion passed", "cross-version-rollback passed"]);
   assert.deepEqual(partOf(run, "version-mismatch").accepted, []);
   const promotion = partOf(run, "cross-version-promotion");
-  assert.equal(promotion.result, "passed");
   assert.deepEqual(keysOf(promotion.accepted), ["handover-reload-before-acceptance", "handover-reload-no-listener", ...Array(5).fill("handover-single-reload")].sort());
   assert.equal(promotion.accepted.find((item) => item.key === "handover-reload-no-listener").decision, "operator-2026-12-15-fresh-document");
   assert.equal(promotion.accepted.find((item) => item.key === "handover-reload-before-acceptance").decision, "operator-2026-12-17-handover");
-  const rollback = partOf(run, "cross-version-rollback");
-  assert.equal(rollback.result, "passed");
-  assert.deepEqual(keysOf(rollback.accepted), Array(6).fill("handover-single-reload"), "five rollbacks and the end-state restart");
+  assert.deepEqual(keysOf(partOf(run, "cross-version-rollback").accepted), Array(6).fill("handover-single-reload"), "five rollbacks and the end-state restart");
   assert.equal(summarize(run).result, "passed");
 });
 
-test("negative controls: a broken gate, an untouched Desktop that changed or an unshown order fails the cross-release part", () => {
-  let run = assess(crossRun([trial("reload", 2, handover({ probe: "reload", interval: 2, gates: { idleUntouched: false } }))]));
-  assert.equal(partOf(run, "cross-version-promotion").result, "failed", "the Desktop without a watcher reloaded");
-  assert.deepEqual(keysOf(partOf(run, "cross-version-promotion").violations), ["handover-sequence"]);
-  assert.deepEqual(partOf(run, "cross-version-promotion").accepted, [], "no decision applies once its conditions failed");
-  run = assess(crossRun([trial("navigate", 1, handover({ probe: "navigate", interval: 1, gates: { landed: false } }))]));
-  assert.equal(partOf(run, "cross-version-promotion").result, "failed", "the older Desktop did not land on the mismatch page");
-  const unordered = handover({ probe: "reload", interval: 1 });
-  unordered.chronology = { inOrder: false };
-  run = assess(crossRun([trial("reload", 1, unordered)]));
-  assert.deepEqual(keysOf(partOf(run, "cross-version-promotion").violations), ["handover-chronology"]);
-  run = assess(crossRun([trial("navigate", 2)], { handover: handover({ gates: { work: false } }) }));
-  assert.equal(partOf(run, "cross-version-rollback").result, "failed", "the end-state restart lost work");
-  run = assess(crossRun([{ ...trial("navigate", 2), promotion: null }]));
-  assert.deepEqual(keysOf(partOf(run, "cross-version-promotion").blocked), ["handover-chronology"], "a missing record blocks");
+test("negative controls: a missing, misattributed or late watch, a wrong end state or an untimed document fails before any decision applies", () => {
+  const failsWith = (change, name, key) => {
+    const run = crossRun();
+    change(run);
+    const part = partOf(assess(run), name);
+    assert.equal(part.result, "failed", `${key}: ${part.result}`);
+    assert.ok(keysOf(part.violations).includes(key), `${key}: ${JSON.stringify(part.violations)}`);
+    return part;
+  };
+  // The reviewer's control: the variant's older Desktop is credited with the newer one's watch. Its
+  // own watch, accepted after its document, is late, and that rollback gets no decision.
+  let part = failsWith((run) => (variantOf(run).rollback.watchEvidence.desktops.older.accepted = [{ startMs: 210, headersMs: 230 }]), "cross-version-rollback", "cross-watch-sequence");
+  assert.equal(part.accepted.length, 5, "the late rollback is not accepted; the other four and the end-state restart are");
+  // The reviewer's control: the variant ends with one or no open watch instead of two.
+  failsWith((run) => (variantOf(run).rollback.watchEvidence.service.open = 1), "cross-version-rollback", "cross-watch-sequence");
+  failsWith((run) => (variantOf(run).rollback.watchEvidence.desktops.older.held = 0, variantOf(run).rollback.watchEvidence.service.open = 1), "cross-version-rollback", "cross-watch-sequence");
+  // An early document: the older Desktop's mismatch page before its own watch.
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[0].promotion.watchEvidence.desktops.older.documentMs = 110), "cross-version-promotion", "cross-watch-sequence");
+  // A misattributed watch: the Desktop without a watcher accepted one during the promotion.
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[1].promotion.watchEvidence.desktops.newer.accepted = [{ startMs: 100, headersMs: 121 }]), "cross-version-promotion", "cross-watch-sequence");
+  // A watch that outlived Restore Bundled Frontend, and a reselection that left no watch.
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[2].olderRestore.checkpoint.held.older = 1), "cross-version-promotion", "cross-watch-state");
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[3].newerReturn.watchEvidence.desktops.newer.held = 0), "cross-version-promotion", "cross-watch-sequence");
+  failsWith((run) => (partOf(run, "version-mismatch").restore.checkpoint.held.newer = 1), "version-mismatch", "cross-watch-state");
+  // Missing visibility, and a document recorded without its times.
+  failsWith((run) => (run.loads.find((load) => load.kind === "unavailable").visibleMs = null), "cross-version-promotion", "cross-document-timing");
+  failsWith((run) => (partOf(run, "cross-version-rollback").documentCounts.older.loaded = 2), "cross-version-rollback", "cross-document-count");
+  // A handover gate that failed still fails.
+  failsWith((run) => (partOf(run, "cross-version-promotion").trials[0].promotion.gates.landed = false), "cross-version-promotion", "handover-sequence");
+});
+
+test("a run saved without each Desktop's own watch or the documents' times blocks, and no decision applies", () => {
+  const run = crossRun();
+  for (const part of run.parts) delete part.documentCounts;
+  for (const item of [partOf(run, "version-mismatch").selection, partOf(run, "version-mismatch").handover, ...partOf(run, "cross-version-promotion").trials.flatMap((entry) => [entry.promotion, entry.rollback, entry.newerReturn, entry.olderReturn]), partOf(run, "cross-version-rollback").handover]) if (item) delete item.watchEvidence;
+  for (const entry of partOf(run, "cross-version-promotion").trials) delete entry.promotion.probe?.intermediate?.load;
+  run.loads = run.loads.filter((load) => load.part !== "setup");
+  const settled = assess(run);
+  assert.deepEqual(settled.parts.map((part) => `${part.part} ${part.result}`), ["setup blocked", "version-mismatch blocked", "cross-version-promotion blocked", "cross-version-rollback blocked"]);
+  assert.ok(settled.parts.every((part) => part.accepted.length === 0), "no decision applies without the evidence");
+  assert.match(partOf(settled, "cross-version-promotion").blocked[0].message, /reload in interval 1: the Reload probe's unavailable page, timed/u);
+  assert.match(partOf(settled, "setup").blocked[0].message, /the older Desktop's first start on its bundled frontend, timed/u);
 });
 
 test("the cross-release report names both releases, the accepted upstream CI failure with its reason, the staging service and each sequence", () => {
   const release = (tag, version, desktop, accepted = []) => ({ desktop, releaseInput: { tag, commit: "c".repeat(40), sha256: "d".repeat(64), version }, build: { kind: "kiroshi-build", revision: "e".repeat(40), sameRevision: true, files: 2028, listingSha256: "f".repeat(64) }, downloads: [{ kind: "desktop", name: "T3-Code.AppImage", size: 1, sha256: "a".repeat(64) }], downloadsVerifiedAt: "e".repeat(40), image: { name: "image", id: "sha256:1" }, upstreamCi: { status: accepted.length ? "accepted" : "passed", accepted } });
   const run = assess(crossRun([trial(null, null)]));
+  assert.equal(run.parts.filter((part) => part.result !== "passed").length, 0);
   run.title = "Signed cross-release check";
   run.provenance = {
     kiroshiRevision: "e".repeat(40),
