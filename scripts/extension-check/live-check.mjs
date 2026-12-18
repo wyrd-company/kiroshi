@@ -636,7 +636,7 @@ async function main() {
   const stockBefore = [await stockActions(serverA, stock.A), await stockActions(serverB, stock.B)];
   check("stock", "stock actions work with the stock client credentials before Kiroshi is involved", stockBefore.every((result) => result.ok), stockBefore);
 
-  browser = await launchChrome({ chrome: options.chrome, port: ports.cdp, profile: join(work, "chrome-profile"), args: [`--host-resolver-rules=MAP kiroshi.lan 127.0.0.1`, `--ignore-certificate-errors-spki-list=${tls.spki}`, ...(options["chrome-no-sandbox"] ? ["--no-sandbox"] : [])], logFile: join(out, "logs", "chrome.log") });
+  browser = await launchChrome({ chrome: options.chrome, port: ports.cdp, profile: join(work, "chrome-profile"), args: [`--host-resolver-rules=MAP kiroshi.lan 127.0.0.1`, `--ignore-certificate-errors-spki-list=${tls.spki}`, `--no-proxy-server`, ...(options["chrome-no-sandbox"] ? ["--no-sandbox"] : [])], logFile: join(out, "logs", "chrome.log") });
   report.versions.chrome = browser.version.Browser;
   page = await openPage(ports.cdp);
 
