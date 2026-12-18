@@ -132,6 +132,8 @@ export function summarize(results) {
     lines.push("", "Requests are the signed requests the variant's service answered from just before Desktop launched until five seconds after the window was usable and retention, if any, had finished. The bundled frontend uses no service.");
     const cost = results.measurements.retentionCost;
     if (cost) lines.push("", `What retention adds, as medians of Kiroshi with its retained list minus the same build with an empty one: ${cost.heapMb?.toFixed(1)} MB JS heap, ${pss(cost)?.toFixed(0) ?? "—"} MiB renderer PSS, ${cost.requests} signed requests.`);
+    const valid = results.measurements.validMedians;
+    if (valid) lines.push("", `Diagnostic only, with the host's load judged as timing-validity.mjs judges a timed measurement: ${Object.entries(valid).map(([name, median]) => `${name} ${median.samples} of ${results.measurements.samples?.[name]?.length ?? "?"} cold starts without load outside the check, DOM ready ${ms(median.domReadyMs)}, visible ${ms(median.visibleMs)}`).join("; ")}.`);
     lines.push("");
   }
   if (results.notes?.length) lines.push("## Notes", "", ...results.notes.map((note) => `- ${cell(note.split("\n")[0])}`), "");

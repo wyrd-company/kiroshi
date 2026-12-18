@@ -31,10 +31,12 @@ import { Desktop, VIEW } from "./desktop.mjs";
 import { PNG, writeCertificates, writeProject, writeReplayMath } from "./fixtures.mjs";
 import { Environment, expect, now, run, ServiceHost, sleep, waitFor } from "./lib.mjs";
 import { summarize } from "./summary.mjs";
+import { checkedRows, validity, windowLoad } from "./timing-validity.mjs";
 import { assess } from "./decisions.mjs";
 import { readProxyFetches } from "./netlog.mjs";
 import { atUseCoverage, atUseSteps, chooseOption, deepText, go, proxyRequestsIn, requestsSince, SETTINGS_VIEWS, viewShows, viewSteps, walk } from "./walk.mjs";
 import { buildWork, checkWork, terminalTakesInput } from "./work.mjs";
+import { HostLoad } from "./host-load.mjs";
 import { repeatedStalls } from "./repeated-stalls.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1091,6 +1093,9 @@ async function main() {
   await part("measurements", "startup time, memory and requests over repeated cold starts: bundled, stock reference signed, Kiroshi signed with and without retention", async (entry) => {
     const count = Number(options["cold-starts"]);
     entry.variants = {};
+    // Diagnostic only: the host's load around each cold start, as timing-validity.mjs judges a
+    // timed measurement. No limit applies to the figures here.
+    const hostLoad = new HostLoad({ file: join(work, "cpu-host-measurements.jsonl"), prefix: environment.prefix }).start();
     const baselineProcess = baselineHost.start({ state: "/state-baseline", build: "/builds/baseline" });
     await baselineHost.ready(baselineProcess);
     // Each variant's service, whose signed request total is read just before each launch and
@@ -1120,6 +1125,7 @@ async function main() {
         const load = await recordLoad(entry.part, `cold start ${name} ${index + 1}`, since, kind);
         const retention = kind === "kiroshi" ? await desktop.waitRetention().catch(() => null) : null;
         await sleep(5000);
+        const window = windowLoad(checkedRows(hostLoad.record()), since, since + Math.max(load.domReadyMs ?? 0, load.visibleMs ?? 0));
         const metrics = await desktop.page.context().newCDPSession(desktop.page).then(async (session) => {
           await session.send("Performance.enable");
           const { metrics: values } = await session.send("Performance.getMetrics");
@@ -1129,10 +1135,11 @@ async function main() {
         // Desktop's protocol requests do not appear in resource timing; the signing service counts them.
         const signedAfter = host ? host[0].control(host[1], "GET", "/status").signedRequests : null;
         const memory = desktop.rendererMemory();
-        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retained: retention ? { js: retention.js.retained, css: retention.css.retained, state: retention.state } : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests: host ? signedAfter - signedBefore : null, resources, rendererPssMiB: Math.max(...memory.map((process) => process.pssKb)) / 1024 });
+        entry.variants[name].push({ domReadyMs: load.domReadyMs, visibleMs: load.visibleMs, firstContentfulPaintMs: load.firstContentfulPaintMs, retained: retention ? { js: retention.js.retained, css: retention.css.retained, state: retention.state } : null, heapMb: metrics.JSHeapUsedSize / 1e6, nodes: metrics.Nodes, requests: host ? signedAfter - signedBefore : null, resources, rendererPssMiB: Math.max(...memory.map((process) => process.pssKb)) / 1024, hostLoad: { validity: validity(window), meanOutsidePct: window.meanOutsidePct ?? null, peakOutsidePct: window.peakOutsidePct ?? null, hostBusyPct: window.hostBusyPct ?? null, startedAt: new Date(since).toISOString() } });
         check(entry, load.usable, `${name} cold start ${index + 1}: no usable window`);
       }
     }
+    entry.hostLoad = hostLoad.stop();
     // Leave Desktop on Kiroshi.
     const previous = await documentNow();
     const since = Date.now();
@@ -1144,10 +1151,15 @@ async function main() {
       return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
     };
     entry.medians = Object.fromEntries(Object.entries(entry.variants).map(([name, samples]) => [name, Object.fromEntries(["domReadyMs", "visibleMs", "firstContentfulPaintMs", "heapMb", "nodes", "requests", "rendererPssMiB"].map((key) => [key, median(samples.map((sample) => sample[key]))]))]));
+    // The same startup medians over the cold starts measured without load outside the check.
+    entry.validMedians = Object.fromEntries(Object.entries(entry.variants).map(([name, samples]) => {
+      const valid = samples.filter((sample) => sample.hostLoad?.validity === "valid");
+      return [name, { samples: valid.length, domReadyMs: median(valid.map((sample) => sample.domReadyMs)), visibleMs: median(valid.map((sample) => sample.visibleMs)) }];
+    }));
     const retained = entry.medians["kiroshi-signed"];
     const without = entry.medians["kiroshi-signed-without-retention"];
     entry.retentionCost = { heapMb: retained.heapMb - without.heapMb, rendererPssMiB: retained.rendererPssMiB - without.rendererPssMiB, requests: retained.requests - without.requests, note: "Kiroshi with its retained list minus the same build with an empty list, served the same way; only index.html differs between them" };
-    results.measurements = { coldStarts: count, medians: entry.medians, retentionCost: entry.retentionCost, samples: entry.variants };
+    results.measurements = { coldStarts: count, medians: entry.medians, validMedians: entry.validMedians, retentionCost: entry.retentionCost, samples: entry.variants, hostLoad: entry.hostLoad };
     return { medians: entry.medians, retentionCost: entry.retentionCost };
   });
 }
