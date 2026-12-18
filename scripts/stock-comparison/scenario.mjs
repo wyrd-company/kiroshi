@@ -158,6 +158,54 @@ const statusOf = (context) =>
       .map((thread) => [thread.title, { waitingForInput: thread.waitingForInput, runtimeMode: thread.runtimeMode, model: thread.model }]),
   );
 
+const THEME_COLOR_TOKENS = ["--background", "--foreground", "--primary", "--sidebar"];
+
+async function themeState(page) {
+  return page.evaluate((tokens) => ({
+    themeId: document.documentElement.dataset.themeId ?? null,
+    storage: Object.fromEntries(
+      Object.entries(localStorage)
+        .filter(([key]) => /theme|appearance/iu.test(key))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
+    colors: Object.fromEntries(tokens.map((token) => [token, getComputedStyle(document.documentElement).getPropertyValue(token).trim()])),
+  }), THEME_COLOR_TOKENS);
+}
+
+/** Reads the five Appearance preset contexts and checks whether any residual T3 Chat preset string remains. */
+async function rosePresetObservation(page, expectedLabel) {
+  return page.evaluate(
+    ({ regionSelector, label }) => {
+      const region = [...document.querySelectorAll(regionSelector)].find((element) => element.getClientRects().length > 0);
+      if (!region) return { found: false, contexts: [], residualT3Chat: [], pressed: {} };
+      const shown = (element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
+      const lines = (region.innerText ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+      const buttons = [...region.querySelectorAll("button")].filter(shown);
+      const ariaLabels = buttons.map((button) => button.getAttribute("aria-label") ?? "").filter(Boolean);
+      const buttonByLabel = (target) => buttons.find((button) => button.getAttribute("aria-label") === target) ?? null;
+      const expectedButtons = [`Use ${label} light mode`, `Use ${label} dark mode`, `Use ${label} theme`, `Duplicate ${label}`];
+      const contexts = [
+        lines.includes(label) ? label : null,
+        ...expectedButtons.map((target) => (buttonByLabel(target) ? target : null)),
+      ].filter(Boolean);
+      const residualT3Chat = [
+        ...lines.filter((line) => /\bT3 Chat\b/iu.test(line)),
+        ...ariaLabels.filter((text) => /\bT3 Chat\b/iu.test(text)),
+      ];
+      return {
+        found: contexts.length === 5,
+        contexts,
+        residualT3Chat,
+        pressed: {
+          light: buttonByLabel(`Use ${label} light mode`)?.getAttribute("aria-pressed") ?? null,
+          dark: buttonByLabel(`Use ${label} dark mode`)?.getAttribute("aria-pressed") ?? null,
+        },
+      };
+    },
+    { regionSelector: SETTINGS_REGION, label: expectedLabel },
+  );
+}
+
 // ---- Steps ----
 
 export const STEPS = [
@@ -212,6 +260,17 @@ export const STEPS = [
       const saved = JSON.parse(environment.desktopShell("cat ~/.t3/userdata/keybindings.json"));
       step.facts.customShortcut = saved.filter((rule) => rule.key === "mod+g");
       check(step, "the shortcut is saved", step.facts.customShortcut.some((rule) => rule.command === "terminal.toggle"), step.facts.customShortcut);
+      // Select the stock T3 Chat theme before switching frontends, so switch-frontend proves an
+      // existing saved t3-chat selection survives into Kiroshi as Rose with identical colors.
+      await go(page, "#/settings/appearance");
+      const t3ChatTheme = page.getByRole("button", { name: "Use T3 Chat theme", exact: true }).first();
+      await t3ChatTheme.waitFor({ state: "visible", timeout: 15_000 });
+      await t3ChatTheme.click();
+      await waitFor(async () => (await page.evaluate(() => document.documentElement.dataset.themeId)) === "t3-chat", "T3 Chat theme did not activate in bundled setup", 10_000);
+      await sleep(500);
+      context.state.themeBeforeSwitch = await themeState(page);
+      step.facts.selectedTheme = context.state.themeBeforeSwitch;
+      check(step, "existing t3-chat theme is selected in bundled Desktop", context.state.themeBeforeSwitch.themeId === "t3-chat", context.state.themeBeforeSwitch);
       await page.keyboard.press("Escape").catch(() => {});
       await sleep(800);
       // An earlier, finished thread, and two approvals waiting for an answer.
@@ -264,6 +323,33 @@ export const STEPS = [
       check(step, "the paired server is still listed, with no second pairing", step.facts.environments.some((line) => line.includes("synthetic-remote")), step.facts.environments);
       const text = await context.page.evaluate(() => document.body.innerText);
       check(step, "no Kiroshi sign-in or pairing is asked for", !/Sign in to Kiroshi|Kiroshi sign-in|Pair with Kiroshi|Kiroshi account/iu.test(text), "searched the page for a Kiroshi sign-in or pairing prompt");
+      // Verify the existing bundled t3-chat selection survived the switch into Kiroshi as Rose,
+      // with matching light and dark palette colors, then return to the default theme for the rest
+      // of the scenario.
+      const themeAfter = await themeState(context.page);
+      check(step, "existing t3-chat theme selection survived the switch", themeAfter.themeId === "t3-chat" && JSON.stringify(themeAfter.storage) === JSON.stringify(context.state.themeBeforeSwitch.storage), themeAfter);
+      await closeDialogs(context.page);
+      await go(context.page, "#/settings/appearance");
+      const presetLabel = context.arm === "kiroshi" ? "Rose" : "T3 Chat";
+      const defaultLabel = context.arm === "kiroshi" ? "Kiroshi" : "T3 Code";
+      await context.page.getByRole("button", { name: `Use ${presetLabel} theme`, exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+      await sleep(500);
+      const preset = await rosePresetObservation(context.page, presetLabel);
+      check(step, context.arm === "kiroshi" ? "saved t3-chat selection shows as active Rose in all five contexts" : "saved t3-chat selection shows as active T3 Chat in all five contexts", preset.found && preset.pressed.light === "true" && preset.pressed.dark === "true" && (context.arm !== "kiroshi" || preset.residualT3Chat.length === 0), preset);
+      await context.page.getByRole("button", { name: "Use light mode", exact: true }).first().click();
+      await sleep(400);
+      const lightColors = (await themeState(context.page)).colors;
+      await context.page.getByRole("button", { name: "Use dark mode", exact: true }).first().click();
+      await sleep(400);
+      const darkColors = (await themeState(context.page)).colors;
+      await context.page.getByRole("button", { name: "Follow the system appearance", exact: true }).first().click();
+      await sleep(400);
+      step.facts.preservedTheme = { themeId: themeAfter.themeId, storage: themeAfter.storage, pressed: preset.pressed, lightColors, darkColors, contexts: preset.contexts };
+      step.facts._preservedThemeObserved = { label: presetLabel, contexts: preset.contexts, residualT3Chat: preset.residualT3Chat };
+      await context.page.getByRole("button", { name: `Use ${defaultLabel} theme`, exact: true }).first().click();
+      await waitFor(async () => (await context.page.evaluate(() => document.documentElement.dataset.themeId ?? null)) !== "t3-chat", "Default theme did not reactivate", 10_000);
+      await sleep(400);
+      await closeDialogs(context.page);
       await openThread(context, TITLES.existing);
       step.facts.sidebar = lines(await read(context, step, "thread list", { regions: ["sidebar"] }), "sidebar");
       step.facts.backend = statusOf(context);
@@ -680,6 +766,13 @@ export const STEPS = [
         await sleep(2000);
         const facts = await read(context, step, name, { regions: ["main", "dialog"] });
         step.facts[name] = { route: facts.route, title: facts.title, lines: [...lines(facts, "dialog"), ...lines(facts, "main")] };
+        if (name === "appearance") {
+          const expectedLabel = context.arm === "kiroshi" ? "Rose" : "T3 Chat";
+          const preset = await rosePresetObservation(page, expectedLabel);
+          step.facts.roseContexts = preset.contexts;
+          step.facts._roseObserved = { label: expectedLabel, contexts: preset.contexts, residualT3Chat: preset.residualT3Chat };
+          check(step, context.arm === "kiroshi" ? "Appearance uses Rose in all five preset contexts with no T3 Chat preset text" : "Appearance shows T3 Chat in all five preset contexts", preset.found && (context.arm !== "kiroshi" || preset.residualT3Chat.length === 0), preset);
+        }
       }
       await closeDialogs(page);
       await openThread(context, TITLES.existing);

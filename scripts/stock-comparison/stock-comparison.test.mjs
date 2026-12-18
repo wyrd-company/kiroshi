@@ -1,12 +1,15 @@
 // Tests the stock comparison's decisions on synthetic observations, with negative controls, and
 // that every change in the change set names the surface it reaches and what compares it.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import changeSet from "../../derivation/change-set.mjs";
 import { CHANGED_SURFACES, EVIDENCE, surfaceOf } from "./changed-surfaces.mjs";
 import { STEPS } from "./scenario.mjs";
 import { brandOccurrences, comparable, diagnosticsView, differences, identityAudit, normalizeText, NOTICE, settle, volatileView } from "./verdict.mjs";
+
+const ACTUAL_REVIEW = JSON.parse(readFileSync(new URL("./identity-review.json", import.meta.url), "utf8"));
 
 const REVIEW = { reasons: ["author", "desktop"], contexts: [{ context: "<time> ¦ [T3 Code]", reason: "author" }] };
 
@@ -31,6 +34,32 @@ test("the app's name and Kiroshi's notice row are set aside for parity", () => {
   const bundled = { title: "T3 Code (Beta)", lines: ["Legal", "Open source licenses"], heading: "Welcome to T3 Code" };
   const kiroshi = { title: "Kiroshi (Beta)", lines: ["Legal", "Kiroshi", NOTICE, "Open source licenses"], heading: "Welcome to Kiroshi" };
   assert.deepEqual(differences(comparable(bundled), comparable(kiroshi)), []);
+});
+
+test("only the five intentional Rose preset contexts are set aside; factual T3 Chat references stay compared", () => {
+  const bundled = {
+    lines: ["T3 Code", "T3 Chat", "Grove"],
+    controls: [
+      "button: Use T3 Chat light mode [pressed=true]",
+      "button: Use T3 Chat dark mode [pressed=true]",
+      "button: Use T3 Chat theme [pressed=false]",
+      "button: Duplicate T3 Chat",
+    ],
+  };
+  const kiroshi = {
+    lines: ["Kiroshi", "Rose", "Grove"],
+    controls: [
+      "button: Use Rose light mode [pressed=true]",
+      "button: Use Rose dark mode [pressed=true]",
+      "button: Use Rose theme [pressed=false]",
+      "button: Duplicate Rose",
+    ],
+  };
+  assert.deepEqual(differences(comparable(bundled), comparable(kiroshi)), []);
+  // Negative control: a factual account or service reference to T3 Chat is not masked.
+  const factualBundled = { lines: ["Sign in with T3 Chat"] };
+  const factualRenamed = { lines: ["Sign in with Rose"] };
+  assert.equal(differences(comparable(factualBundled), comparable(factualRenamed))[0].path, "lines[0]");
 });
 
 test("a volatile view compares its words and controls, not its numbers", () => {
@@ -99,6 +128,28 @@ test("the identity audit needs a reviewed reason for every T3 Code mention Kiros
   const asked = identityAudit([unreviewed], { ...REVIEW, contexts: [{ context: "About [T3 Code]", reason: null, question: "Keep it?" }] });
   assert.equal(asked.passed, false);
   assert.deepEqual([asked.unreviewed.length, asked.awaiting.map((row) => row.question)], [0, ["Keep it?"]]);
+});
+
+test("reverted T3 Chat preset names fail the real identity review, and Welcome is the sole notice exception", () => {
+  const withNotice = (surface, text) => ({ surface, occurrences: brandOccurrences(text), notice: "unofficial label beside the name" });
+  const withoutNotice = (surface, text) => ({ surface, occurrences: brandOccurrences(text), notice: null });
+  const welcomeOnly = step("identity-surfaces", {}, { kiroshi: { identity: [withNotice("appearance", "Rose\nUse Rose light mode"), withoutNotice("welcome route", "Welcome to Kiroshi")] } });
+  const ok = identityAudit([welcomeOnly], ACTUAL_REVIEW);
+  assert.equal(ok.passed, true);
+  assert.deepEqual(ok.approvedNoticeExceptions, ["identity-surfaces (welcome route)"]);
+  assert.deepEqual(ok.unexpectedWithoutNotice, []);
+  // Negative control: any other Kiroshi surface lacking the notice opens the audit.
+  const missingNotice = step("identity-surfaces", {}, { kiroshi: { identity: [withoutNotice("about", "Kiroshi")] } });
+  const badNotice = identityAudit([welcomeOnly, missingNotice], ACTUAL_REVIEW);
+  assert.equal(badNotice.passed, false);
+  assert.deepEqual(badNotice.unexpectedWithoutNotice, ["identity-surfaces (about)"]);
+  // Negative control: reverting any of the five Rose contexts to T3 Chat flags an unreviewed mention.
+  for (const reverted of ["T3 Chat", "Use T3 Chat light mode", "Use T3 Chat dark mode", "Use T3 Chat theme", "Duplicate T3 Chat"]) {
+    const regress = step("identity-surfaces", {}, { kiroshi: { identity: [withNotice("appearance", reverted)] } });
+    const audit = identityAudit([regress], ACTUAL_REVIEW);
+    assert.equal(audit.passed, false, `expected ${reverted} to fail the audit`);
+    assert.equal(audit.unreviewed.length, 1, `expected ${reverted} to be unreviewed`);
+  }
 });
 
 test("settling: a failed check or a mismatch fails, an unreviewed mention waits for a decision", () => {

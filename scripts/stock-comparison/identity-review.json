@@ -1,5 +1,5 @@
 {
-  "about": "Every mention of T3 Code, or of T3 alone, that Kiroshi shows in the stock comparison, by its context as compare.mjs records it. Each has the reason from derivation/branding-review.json that allows it and where it comes from, or a question for the operator.",
+  "about": "Every mention of T3 Code, or of T3 alone, that Kiroshi shows in the stock comparison, by its context as compare.mjs records it. Each has the reason from derivation/branding-review.json that allows it and where it comes from, or a question for the operator. noticeExceptions lists the operator-approved surfaces that carry no unofficial-build notice.",
   "reasons": [
     "hosted",
     "notice",
@@ -8,6 +8,12 @@
     "service",
     "server",
     "desktop"
+  ],
+  "noticeExceptions": [
+    {
+      "surface": "identity-surfaces (welcome route)",
+      "decision": "2026-12-17 operator decision: keep the full-page #/welcome route unchanged with no added notice, because it has no sidebar and the notice shows on the splash and all other surfaces."
+    }
   ],
   "contexts": [
     {
@@ -124,31 +130,6 @@
       "context": "[T3 Code] collects pseudonymous product usage data to imp",
       "reason": "project",
       "source": "apps/web/src/components/onboarding/WelcomePage.tsx: T3 Code's data handling"
-    },
-    {
-      "context": "[T3] Chat",
-      "reason": null,
-      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
-    },
-    {
-      "context": "Use [T3] Chat light mode",
-      "reason": null,
-      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
-    },
-    {
-      "context": "Use [T3] Chat dark mode",
-      "reason": null,
-      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
-    },
-    {
-      "context": "Use [T3] Chat theme",
-      "reason": null,
-      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
-    },
-    {
-      "context": "Duplicate [T3] Chat",
-      "reason": null,
-      "question": "Stock Appearance offers a theme named T3 Chat, styled after T3 Tools' T3 Chat (packages/shared/src/themePalettes.ts T3_CHAT_THEME). Kiroshi keeps it unchanged. It names and imitates another T3 product rather than referring to T3 Code factually. Keep it as an inherited stock theme, or rename or drop it in Kiroshi?"
     }
   ]
 }

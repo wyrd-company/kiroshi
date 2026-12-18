@@ -240,6 +240,6 @@ try {
   results.settled = settled;
   save();
   writeFileSync(join(out, "report.md"), reportMarkdown(results, settled));
-  process.stdout.write(`${results.result}: ${settled.passed}/${settled.total} steps; identity ${settled.identity.unreviewed.length} unreviewed\n`);
+  process.stdout.write(`${results.result}: ${settled.passed}/${settled.total} steps; identity ${settled.identity.unreviewed.length} unreviewed, ${settled.identity.unexpectedWithoutNotice.length} unexpected without notice\n`);
   process.exit(results.result === "passed" ? 0 : 1);
 }

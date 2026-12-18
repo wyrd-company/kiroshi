@@ -67,12 +67,21 @@ export function diagnosticsView(entry) {
 // Kiroshi's identity, which parity sets aside and the identity audit records. In the bundled
 // frontend the sidebar draws the T3 wordmark beside "Code"; Kiroshi draws its mark beside
 // "Kiroshi unofficial". Everywhere else the app's name is "T3 Code" or "Kiroshi", with the same
-// release channel.
+// release channel. The inherited T3 Chat preset was renamed to Rose on 2026-12-17 while keeping
+// id "t3-chat" and stock colors; only those five Appearance preset contexts are set aside for
+// parity so factual account or service references to T3 Chat are never masked.
 const BRAND = /Kiroshi unofficial|\bKiroshi\b|\bT3 Code\b/gu;
+const ROSE_PRESET_CONTEXTS = [
+  [/^(?:T3 Chat|Rose)$/gmu, "<rose-preset>"],
+  [/\bUse (?:T3 Chat|Rose) (light mode|dark mode|theme)\b/gu, "Use <rose-preset> $1"],
+  [/\bDuplicate (?:T3 Chat|Rose)\b/gu, "Duplicate <rose-preset>"],
+];
 
-/** Replaces the app's name with `<app>` and drops the unofficial-build notice, for parity. */
+/** Replaces the app's name and the five intentional Rose preset contexts, and drops the notice, for parity. */
 export function neutralizeBrand(text) {
-  return String(text).split(NOTICE).join("").replace(BRAND, "<app>").replace(/[ \t]+/gu, " ").replace(/\n{2,}/gu, "\n").trim();
+  let value = String(text).split(NOTICE).join("").replace(BRAND, "<app>");
+  for (const [pattern, replacement] of ROSE_PRESET_CONTEXTS) value = value.replace(pattern, replacement);
+  return value.replace(/[ \t]+/gu, " ").replace(/\n{2,}/gu, "\n").trim();
 }
 
 /**
@@ -168,15 +177,20 @@ export function identityAudit(steps, review) {
   const awaiting = [...distinct.values()].filter((row) => !own(row) && !row.reason && row.question);
   const unreviewed = [...distinct.values()].filter((row) => !own(row) && !row.reason && !row.question);
   const unknownReasons = review.contexts.filter((entry) => (entry.reason || !entry.question) && !review.reasons.includes(entry.reason));
+  const approvedNoticeExceptions = new Set((review.noticeExceptions ?? []).map((entry) => entry.surface));
+  const withoutNotice = steps.filter((step) => step.kiroshi?.frontend === "kiroshi").flatMap((step) => (step.kiroshi.identity ?? []).filter((surface) => !surface.notice).map((surface) => `${step.id} (${surface.surface})`));
+  const unexpectedWithoutNotice = withoutNotice.filter((surface) => !approvedNoticeExceptions.has(surface));
   return {
     surfaces: steps.filter((step) => step.kiroshi?.frontend === "kiroshi").reduce((count, step) => count + (step.kiroshi.identity?.length ?? 0), 0),
-    withoutNotice: steps.filter((step) => step.kiroshi?.frontend === "kiroshi").flatMap((step) => (step.kiroshi.identity ?? []).filter((surface) => !surface.notice).map((surface) => `${step.id} (${surface.surface})`)),
+    withoutNotice,
+    approvedNoticeExceptions: withoutNotice.filter((surface) => approvedNoticeExceptions.has(surface)),
+    unexpectedWithoutNotice,
     mentions: [...distinct.values()],
     notices: rows.filter((row) => row.kind === "notice"),
     unreviewed,
     awaiting,
     unknownReasons,
-    passed: unreviewed.length === 0 && awaiting.length === 0 && unknownReasons.length === 0,
+    passed: unreviewed.length === 0 && awaiting.length === 0 && unknownReasons.length === 0 && unexpectedWithoutNotice.length === 0,
   };
 }
 
@@ -235,7 +249,15 @@ export function reportMarkdown(results, settled) {
   for (const row of settled.identity.notices) byNotice.set(row.notice, [...(byNotice.get(row.notice) ?? []), `${row.step} (${row.surface})`]);
   for (const [notice, where] of byNotice) lines.push(`| ${cell(notice)} | ${where.length} surfaces: ${cell(where.join(", "))} |`);
   const surfacesRead = settled.identity.surfaces;
-  if (surfacesRead) lines.push("", `Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.${settled.identity.withoutNotice.length ? ` Without one: ${settled.identity.withoutNotice.join(", ")}.` : ""}`);
+  if (surfacesRead) {
+    const approved = settled.identity.approvedNoticeExceptions ?? [];
+    const unexpected = settled.identity.unexpectedWithoutNotice ?? [];
+    const parts = [`Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.`];
+    if (approved.length) parts.push(`Approved exception: ${approved.join(", ")}.`);
+    if (unexpected.length) parts.push(`**Unexpected surfaces without a notice**: ${unexpected.join(", ")}.`);
+    else if (settled.identity.withoutNotice.length === 0) parts.push("Without one: none.");
+    lines.push("", parts.join(" "));
+  }
   lines.push("", "## Document loads", "", "Each new document the scenario loaded, from the trigger until the window passed the usable check and until it visibly showed the sidebar's text.", "", "| Arm | Step | DOM ready | Visible |", "| --- | --- | --- | --- |");
   for (const load of results.loads ?? []) lines.push(`| ${load.arm} | \`${load.step}\` | ${load.domReadyMs ?? "not usable"} ms | ${load.visibleMs ?? "?"} ms |`);
   // Surfaces that took noticeably longer to settle in one arm: not a parity failure, but visible.

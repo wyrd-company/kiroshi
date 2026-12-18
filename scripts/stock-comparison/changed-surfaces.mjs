@@ -95,6 +95,12 @@ export const CHANGED_SURFACES = [
     elsewhere: ["build-checks"],
   },
   {
+    changes: /^identity\/rose-theme-label$/u,
+    surface: "The inherited theme preset renamed to Rose in Appearance (retaining id t3-chat and stock colors)",
+    steps: ["switch-frontend", "settings-and-pages", "identity-surfaces"],
+    elsewhere: ["build-checks"],
+  },
+  {
     changes: /^(identity\/boot-error|identity\/boot-error-log|identity\/boot-error-report|notice\/boot-error)$/u,
     surface: "The startup error page, shown only when the app fails to start",
     steps: [],
