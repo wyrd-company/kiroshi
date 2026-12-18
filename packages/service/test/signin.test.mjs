@@ -110,13 +110,18 @@ test("a user signs in with PKCE and explicit POST confirmation and receives the 
     assert.equal(noOrigin.status, 403);
     const crossSite = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: service.origin, "Sec-Fetch-Site": "cross-site", "Content-Type": "application/x-www-form-urlencoded" }, body: formBody });
     assert.equal(crossSite.status, 403);
+    const nullOriginNoFetchSite = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: "null", "Content-Type": "application/x-www-form-urlencoded" }, body: formBody });
+    assert.equal(nullOriginNoFetchSite.status, 403);
+    const nullOriginCrossSite = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: "null", "Sec-Fetch-Site": "cross-site", "Content-Type": "application/x-www-form-urlencoded" }, body: formBody });
+    assert.equal(nullOriginCrossSite.status, 403);
     const jsonPost = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify({ token: confirmToken, code: started.confirmation.code }) });
     assert.equal(jsonPost.status, 415);
 
-    // Explicit same-origin POST with confirmation code (accepting lowercase without hyphen) confirms the attempt.
+    // Explicit same-origin POST with confirmation code (including Origin: null + Sec-Fetch-Site: same-origin,
+    // which Chromium sends on a same-origin form POST from a Referrer-Policy: no-referrer page).
     const confirmed = await fetch(`${service.origin}/oauth/callback`, {
       method: "POST",
-      headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { Origin: "null", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: confirmToken, code: started.confirmation.code.replace("-", "").toLowerCase(), action: "confirm" }).toString(),
     });
     assert.equal(confirmed.status, 200);

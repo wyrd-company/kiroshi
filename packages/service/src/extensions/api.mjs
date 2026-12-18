@@ -173,11 +173,16 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       response.end(renderCallbackPage(page));
       return;
     }
-    // Safe same-origin POST only: require matching Origin header, same-origin Sec-Fetch-Site when
-    // sent by a browser, and application/x-www-form-urlencoded body.
+    // Safe same-origin POST only: require either matching Origin (with Sec-Fetch-Site absent or
+    // "same-origin") or Origin "null" ONLY with Sec-Fetch-Site: same-origin (which Chromium sends
+    // on a same-origin form POST from a Referrer-Policy: no-referrer document), plus
+    // application/x-www-form-urlencoded body.
     const requestOrigin = request.headers.origin;
     const fetchSite = request.headers["sec-fetch-site"];
-    if (requestOrigin !== expectedOrigin || (fetchSite !== undefined && fetchSite !== "same-origin")) {
+    const sameOriginPost =
+      (requestOrigin === expectedOrigin && (fetchSite === undefined || fetchSite === "same-origin")) ||
+      (requestOrigin === "null" && fetchSite === "same-origin");
+    if (!sameOriginPost) {
       log("sign-in-confirmation-refused", { reason: "cross_origin_post" });
       response.writeHead(403, callbackHeaders);
       response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "Sign-in confirmation requires a same-origin form submission." }));
