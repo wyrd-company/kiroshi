@@ -1,0 +1,452 @@
+// The order of messages on an Agent connection, as a checker over a recorded transcript. Every
+// message must also be valid against the Agent protocol schema; this checks what the schema
+// cannot: which message may follow which, and what each side owes the other. A conformance
+// transcript passes with no violations, and an implementation records its own connections and
+// checks them the same way.
+import { negotiateVersion } from "./versions.ts";
+import { completeDeletion } from "./sessions.ts";
+import type { AgentMessage, AssignedPlugin, ControllerMessage, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
+
+export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
+
+export interface Violation {
+  readonly index: number;
+  readonly rule: string;
+  readonly detail: string;
+}
+
+export interface TranscriptOptions {
+  /** The Agent protocol versions the Controller supports. */
+  readonly controllerVersions: readonly string[];
+  /** The transcript runs to the connection's end, so every obligation must have been met by its last frame. */
+  readonly complete?: boolean;
+}
+
+/** The rules a transcript can break, by name. */
+export const TRANSCRIPT_RULES = [
+  "hello-first",
+  "version-answer",
+  "closed",
+  "authenticate-first",
+  "auth-answer",
+  "report-first",
+  "reconcile-after-report",
+  "reconciled-ack",
+  "acknowledgement",
+  "assignment-ack",
+  "package",
+  "dispatch-ready",
+  "dispatch-answer",
+  "invocation-open",
+  "host-sequence",
+  "cancel-terminated",
+  "withdrawal",
+  "server-loss",
+  "event-pairing",
+  "pairing",
+  "end-pairing",
+  "revoked",
+  "heartbeat",
+] as const;
+export type TranscriptRule = (typeof TRANSCRIPT_RULES)[number];
+
+type Invocation = {
+  agentId: Identifier;
+  plugin: PluginVersion;
+  environmentId: Identifier;
+  answered: "none" | "accepted" | "refused";
+  /** Host requests by ID: requested, authorized for the Agent, performed by it, or resumed. */
+  requests: Map<string, "requested" | "authorized" | "performed" | "resumed">;
+  result: boolean;
+  cancelled: boolean;
+  terminated: boolean;
+  /** A revision withdrew the plugin while the invocation ran, so the Controller owes a `cancel`. */
+  withdrawn: boolean;
+  /** The Agent was revoked while the invocation ran, so the Agent owes a `terminated`. */
+  revoked: boolean;
+  /** The Agent's server was lost while the invocation ran, so the Agent owes a `terminated`. */
+  serverLost: boolean;
+};
+
+const key = (plugin: PluginVersion): string => `${plugin.pluginId}@${plugin.version}`;
+
+/** Checks a transcript and returns every violation, in order. An empty list is a pass. */
+export function checkTranscript(frames: readonly Frame[], options: TranscriptOptions): readonly Violation[] {
+  const violations: Violation[] = [];
+  const violate = (index: number, rule: TranscriptRule, detail: string): void => {
+    violations.push({ index, rule, detail });
+  };
+
+  let phase: "start" | "versioned" | "welcomed" | "enrolling" | "authenticating" | "authenticated" | "reported" | "reconciling" | "reconciled" | "closed" = "start";
+  let closedBy = "";
+  let agentId: Identifier | undefined;
+  let environmentId: Identifier | undefined;
+  // The latest assignment the Controller sent, and the latest one the Agent acknowledged with what it reported active.
+  let revision = -1;
+  let assignment: readonly AssignedPlugin[] = [];
+  const sent = new Map<number, readonly AssignedPlugin[]>();
+  let acknowledged = { revision: -1, assignment: [] as readonly AssignedPlugin[] };
+  let active = new Set<string>();
+  // What the Agent's report listed, which the Controller may acknowledge.
+  let reported = { journal: new Set<string>(), terminated: new Set<string>(), deletions: new Set<string>() };
+  let server: ServerObservation = { state: "unconfirmed" };
+  let pendingEnd = new Set<string>();
+  let revoked = false;
+  const held = new Set<string>();
+  const pairing = new Map<string, "requested">();
+  const ending = new Set<string>();
+  const packages = new Set<string>();
+  const invocations = new Map<string, Invocation>();
+  const heartbeats = { agent: 0, controller: 0 };
+  let hello = "";
+
+  const ready = (): boolean => phase === "reconciled" && server.state === "confirmed" && server.environmentId === environmentId && !revoked;
+
+  frames.forEach((frame, index) => {
+    const { message } = frame;
+    if (phase === "closed") {
+      violate(index, "closed", `${frame.from} sent ${message.type} after ${closedBy} closed the connection`);
+      return;
+    }
+    if (message.type === "protocol_error") {
+      phase = "closed";
+      closedBy = message.type;
+      return;
+    }
+    if (message.type === "heartbeat") {
+      if (phase !== "authenticated" && phase !== "reported" && phase !== "reconciling" && phase !== "reconciled") violate(index, "heartbeat", "heartbeat before authentication");
+      if (message.seq !== heartbeats[frame.from] + 1) violate(index, "heartbeat", `${frame.from} heartbeat ${message.seq} after ${heartbeats[frame.from]}`);
+      heartbeats[frame.from] = message.seq;
+      if (frame.from === "agent" && frame.message.type === "heartbeat") {
+        const next = frame.message.server;
+        const confirmed = (observation: ServerObservation): boolean => observation.state === "confirmed" && observation.environmentId === environmentId;
+        // Losing the server obliges the Agent to report the termination of every worker running then.
+        if (confirmed(server) && !confirmed(next)) {
+          for (const invocation of invocations.values()) if (invocation.answered === "accepted" && !invocation.result && !invocation.terminated) invocation.serverLost = true;
+        }
+        server = next;
+      }
+      return;
+    }
+
+    if (phase === "start") {
+      if (frame.from !== "agent" || message.type !== "hello") violate(index, "hello-first", `the first message is ${frame.from} ${message.type}`);
+      else phase = "versioned";
+      if (message.type === "hello") hello = message.protocol;
+      return;
+    }
+    if (phase === "versioned") {
+      const agreed = negotiateVersion(options.controllerVersions, hello);
+      if (frame.from !== "controller" || (message.type !== "welcome" && message.type !== "version_mismatch")) {
+        violate(index, "version-answer", `${frame.from} ${message.type} before the Controller answered hello`);
+      } else if (message.type === "welcome") {
+        if (agreed === undefined) violate(index, "version-answer", `welcome for ${hello}, which shares no version with ${options.controllerVersions.join(", ")}`);
+        else if (message.protocol !== agreed) violate(index, "version-answer", `welcome names ${message.protocol}; the versions both sides speak settle on ${agreed}`);
+        phase = "welcomed";
+      } else {
+        if (agreed !== undefined) violate(index, "version-answer", `version_mismatch although both sides speak ${agreed}`);
+        if (message.received !== hello) violate(index, "version-answer", `version_mismatch names ${message.received}, not ${hello}`);
+        phase = "closed";
+        closedBy = "version_mismatch";
+      }
+      return;
+    }
+    if (phase === "welcomed") {
+      if (frame.from === "agent" && message.type === "enroll") phase = "enrolling";
+      else if (frame.from === "agent" && message.type === "authenticate") {
+        phase = "authenticating";
+        agentId = message.agentId;
+      }
+      else violate(index, "authenticate-first", `${frame.from} ${message.type} before enroll or authenticate`);
+      return;
+    }
+    if (phase === "enrolling" || phase === "authenticating") {
+      const answers = phase === "enrolling" ? ["enrolled", "enrollment_refused"] : ["authenticated", "authentication_failed"];
+      if (frame.from !== "controller" || !answers.includes(message.type)) {
+        violate(index, "auth-answer", `${frame.from} ${message.type} before ${answers.join(" or ")}`);
+        return;
+      }
+      if (message.type === "authenticated") phase = "authenticated";
+      else {
+        phase = "closed";
+        closedBy = message.type;
+      }
+      return;
+    }
+    if (phase === "authenticated") {
+      if (frame.from === "agent" && message.type === "report") {
+        phase = "reported";
+        server = message.server;
+        reported = {
+          journal: new Set(message.journal.map((report) => report.entryId)),
+          terminated: new Set(message.terminated.map((report) => report.invocationId)),
+          deletions: new Set(message.deletions.map((ack) => ack.pairingId)),
+        };
+      } else violate(index, frame.from === "agent" ? "report-first" : "reconcile-after-report", `${frame.from} ${message.type} before the Agent's report`);
+      return;
+    }
+    if (phase === "reported") {
+      if (frame.from === "controller" && message.type === "reconcile") {
+        phase = "reconciling";
+        if (message.agentId !== agentId) violate(index, "reconcile-after-report", `reconcile names ${message.agentId}, not the authenticated ${agentId ?? "Agent"}`);
+        // Each acknowledgement must name something the Agent reported: the Agent deletes what is acknowledged.
+        for (const [kind, ids] of [["journal", message.acknowledged.journal], ["terminated", message.acknowledged.terminated], ["deletions", message.acknowledged.deletions]] as const) {
+          for (const id of ids) if (!reported[kind].has(id)) violate(index, "acknowledgement", `reconcile acknowledges ${kind} ${id}, which the report did not list`);
+        }
+        revision = message.revision;
+        environmentId = message.environmentId;
+        assignment = message.assignment;
+        sent.set(message.revision, message.assignment);
+        pendingEnd = new Set(message.endPairings);
+        for (const grant of message.pairings) held.add(grant.pairingId);
+        for (const pairingId of message.endPairings) held.add(pairingId);
+      } else violate(index, frame.from === "controller" ? "reconcile-after-report" : "reconciled-ack", `${frame.from} ${message.type} before reconcile`);
+      return;
+    }
+    if (phase === "reconciling" && frame.from === "agent" && message.type !== "reconciled" && message.type !== "package_request") {
+      violate(index, "reconciled-ack", `agent ${message.type} before reconciled`);
+      return;
+    }
+    if (phase === "reconciling" && frame.from === "controller" && message.type !== "package_chunk") {
+      violate(index, "reconciled-ack", `controller ${message.type} before reconciled`);
+      return;
+    }
+
+    switch (message.type) {
+      case "reconciled": {
+        if (phase !== "reconciling") violate(index, "reconciled-ack", "reconciled without reconcile");
+        if (message.revision !== revision) violate(index, "reconciled-ack", `reconciled ${message.revision} for reconcile ${revision}`);
+        for (const ack of message.deletions) {
+          if (!completeDeletion(ack)) violate(index, "end-pairing", `${ack.pairingId}: deletion steps out of order or incomplete`);
+          pendingEnd.delete(ack.pairingId);
+          held.delete(ack.pairingId);
+        }
+        if (pendingEnd.size > 0) violate(index, "reconciled-ack", `reconciled without ending ${[...pendingEnd].join(", ")}`);
+        active = new Set(message.active.map(key));
+        acknowledged = { revision: message.revision, assignment: sent.get(message.revision) ?? [] };
+        server = message.server;
+        phase = "reconciled";
+        return;
+      }
+      case "assignment":
+        if (revoked) violate(index, "revoked", "assignment after revoke");
+        revision = message.revision;
+        assignment = message.assignment;
+        sent.set(message.revision, message.assignment);
+        // A revision that removes a plugin ID withdraws every invocation of it still running or still
+        // awaiting its answer, which can cross the revision. An acceptance must then be cancelled as
+        // `withdrawn`; a refusal owes nothing. A new pinned version keeps the plugin assigned, so work
+        // already started finishes on the version it started with.
+        for (const invocation of invocations.values()) {
+          const running = invocation.answered === "accepted" && !invocation.result && !invocation.terminated;
+          const outstanding = running || invocation.answered === "none";
+          if (outstanding && !message.assignment.some((plugin) => plugin.pluginId === invocation.plugin.pluginId)) invocation.withdrawn = true;
+        }
+        return;
+      case "assignment_ack":
+        if (message.revision !== revision) violate(index, "assignment-ack", `assignment_ack ${message.revision} for assignment ${revision}`);
+        active = new Set(message.active.map(key));
+        acknowledged = { revision: message.revision, assignment: sent.get(message.revision) ?? [] };
+        return;
+      case "package_request":
+        if (!assignment.some((plugin) => plugin.packages.some((ref) => ref.integrity === message.integrity))) violate(index, "package", "package_request for a tarball outside the assignment");
+        packages.add(message.integrity);
+        return;
+      case "package_chunk":
+        if (!packages.has(message.integrity)) violate(index, "package", "package_chunk without a request");
+        if (message.last) packages.delete(message.integrity);
+        return;
+      case "dispatch": {
+        // The plugin's pinned version must be assigned in the latest revision sent, assigned in the
+        // revision the Agent acknowledged, and reported active; the frame carries that acknowledged
+        // revision. A revision that changes other plugins, or no plugin of this Agent, leaves it dispatchable.
+        const current = assignment.find((plugin) => key(plugin) === key(message.plugin));
+        const acked = acknowledged.assignment.some((plugin) => key(plugin) === key(message.plugin));
+        if (revoked) violate(index, "revoked", "dispatch after revoke");
+        else if (!ready()) violate(index, "dispatch-ready", "dispatch to an Agent that is not ready");
+        else if (message.agentId !== agentId) violate(index, "dispatch-ready", `dispatch names ${message.agentId}, not the authenticated ${agentId ?? "Agent"}`);
+        else if (message.environmentId !== environmentId) violate(index, "dispatch-ready", `dispatch for ${message.environmentId}, not the approved server`);
+        else if (message.revision !== acknowledged.revision) violate(index, "dispatch-ready", `dispatch at revision ${message.revision}; the Agent acknowledged ${acknowledged.revision}`);
+        else if (current === undefined || !acked) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)}, which is not assigned in both the latest and the acknowledged revision`);
+        else if (!current.reachConfirmed) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} while its reach is unconfirmed`);
+        else if (!active.has(key(message.plugin))) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} before the Agent reported it active`);
+        invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, revoked: false, serverLost: false });
+        return;
+      }
+      case "dispatch_accepted":
+      case "dispatch_refused": {
+        const invocation = invocations.get(message.invocationId);
+        if (invocation === undefined || invocation.answered !== "none") {
+          violate(index, "dispatch-answer", `${message.type} for ${message.invocationId}, which awaits no answer`);
+          return;
+        }
+        const due =
+          invocation.agentId !== agentId
+            ? "wrong_agent"
+            : invocation.environmentId !== environmentId
+              ? "wrong_server"
+              : !active.has(key(invocation.plugin))
+                ? "not_assigned"
+                : server.state !== "confirmed" || server.environmentId !== invocation.environmentId
+                  ? "server_not_confirmed"
+                  : undefined;
+        if (message.type === "dispatch_accepted" && due !== undefined) violate(index, "dispatch-answer", `accepted a dispatch it had to refuse as ${due}`);
+        if (message.type === "dispatch_refused" && message.reason !== due) violate(index, "dispatch-answer", `refused as ${message.reason}, expected ${due ?? "acceptance"}`);
+        invocation.answered = message.type === "dispatch_accepted" ? "accepted" : "refused";
+        return;
+      }
+      case "host_request":
+      case "host_outcome":
+      case "result":
+      case "terminated":
+      case "host_perform":
+      case "resume":
+      case "cancel": {
+        const invocation = invocations.get(message.invocationId);
+        if (invocation === undefined) {
+          violate(index, "invocation-open", `${message.type} for unknown invocation ${message.invocationId}`);
+          return;
+        }
+        invocationStep(index, invocation, message, violate);
+        return;
+      }
+      case "event":
+        if (!held.has(message.pairingId)) violate(index, "event-pairing", `event through ${message.pairingId}, which the Agent does not hold`);
+        else if (message.event.environmentId !== environmentId) violate(index, "event-pairing", "event from another server");
+        return;
+      case "pair":
+        if (revoked) violate(index, "revoked", "pair after revoke");
+        pairing.set(message.pairingId, "requested");
+        return;
+      case "paired":
+        if (pairing.get(message.pairingId) !== "requested") violate(index, "pairing", `paired ${message.pairingId} without pair`);
+        else if (message.environmentId !== environmentId) violate(index, "pairing", `paired ${message.pairingId} with ${message.environmentId}; the Agent had to fail it as identity_mismatch`);
+        pairing.delete(message.pairingId);
+        held.add(message.pairingId);
+        return;
+      case "pairing_failed":
+        if (pairing.get(message.pairingId) !== "requested") violate(index, "pairing", `pairing_failed ${message.pairingId} without pair`);
+        if (message.reason === "identity_mismatch" && (message.deletion === undefined || !completeDeletion(message.deletion))) {
+          violate(index, "pairing", `identity_mismatch for ${message.pairingId} without deleting the new session`);
+        }
+        pairing.delete(message.pairingId);
+        return;
+      case "end_pairing":
+        if (!held.has(message.pairingId)) violate(index, "end-pairing", `end_pairing ${message.pairingId}, which the Agent does not hold`);
+        ending.add(message.pairingId);
+        return;
+      case "pairing_ended":
+        if (!ending.has(message.deletion.pairingId) && !revoked) violate(index, "end-pairing", `pairing_ended ${message.deletion.pairingId} without end_pairing or revoke`);
+        if (!completeDeletion(message.deletion)) violate(index, "end-pairing", `${message.deletion.pairingId}: deletion steps out of order or incomplete`);
+        ending.delete(message.deletion.pairingId);
+        held.delete(message.deletion.pairingId);
+        return;
+      case "session_rejected":
+        if (!held.has(message.pairingId)) violate(index, "pairing", `session_rejected for ${message.pairingId}, which the Agent does not hold`);
+        return;
+      case "revoke":
+        revoked = true;
+        // Every worker still running must stop: the Agent owes a `terminated` for each. A dispatch
+        // still awaiting its answer is settled by that answer, which can cross the revocation: an
+        // acceptance started a worker that owes a `terminated`, and a refusal started none.
+        for (const invocation of invocations.values()) {
+          if (invocation.answered === "none" || (invocation.answered === "accepted" && !invocation.result && !invocation.terminated)) invocation.revoked = true;
+        }
+        return;
+      default:
+        violate(index, "closed", `${frame.from} ${message.type} after authentication`);
+    }
+  });
+  // The callback above assigns `phase`, which control flow analysis cannot see.
+  const finalPhase = phase as string;
+  if (options.complete === true && finalPhase !== "closed") {
+    const end = frames.length;
+    for (const [invocationId, invocation] of invocations) {
+      if (invocation.answered === "none") violate(end, "dispatch-answer", `${invocationId} was never answered`);
+      // A result that crossed the cancel does not stop the worker; only `terminated` does.
+      if (invocation.cancelled && !invocation.terminated) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
+      if (invocation.withdrawn && invocation.answered === "accepted" && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
+      if (invocation.revoked && invocation.answered === "accepted" && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
+      if (invocation.serverLost && !invocation.terminated) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
+    }
+    if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);
+    for (const pairingId of ending) violate(end, "end-pairing", `${pairingId} was never ended`);
+  }
+  return violations;
+}
+
+/**
+ * One message of an invocation. The Agent terminates a worker when the Controller cancels it,
+ * when the Agent is revoked, and on its own when its server is lost, and each of these leaves a
+ * `terminated` owed; `terminated` without one of them is a violation. Once an invocation has a
+ * result, has terminated, or was interrupted by a cancel, a revocation, a withdrawal or a lost
+ * server, the Controller authorizes and resumes nothing more for it, even after the server returns.
+ * A host operation it authorized before the interruption may still report its outcome.
+ */
+function invocationStep(
+  index: number,
+  invocation: Invocation,
+  message: Extract<AgentMessage | ControllerMessage, { readonly invocationId: string }>,
+  violate: (index: number, rule: TranscriptRule, detail: string) => void,
+): void {
+  const ended = invocation.result || invocation.terminated;
+  switch (message.type) {
+    case "host_request":
+      if (invocation.answered !== "accepted" || ended) violate(index, "invocation-open", `host_request for ${message.invocationId}, which is not running`);
+      else if (invocation.requests.has(message.requestId)) violate(index, "host-sequence", `host_request ${message.requestId} repeated`);
+      invocation.requests.set(message.requestId, "requested");
+      return;
+    case "host_perform":
+      if (ended) violate(index, "invocation-open", `host_perform for ${message.invocationId}, which has ended`);
+      if (invocation.cancelled) violate(index, "cancel-terminated", `host_perform after cancel of ${message.invocationId}`);
+      if (invocation.serverLost) violate(index, "server-loss", `host_perform for ${message.invocationId} after its server was lost`);
+      if (invocation.revoked) violate(index, "revoked", `host_perform for ${message.invocationId} after the Agent was revoked`);
+      if (invocation.withdrawn) violate(index, "withdrawal", `host_perform for ${message.invocationId} after a revision withdrew its plugin`);
+      if (invocation.requests.get(message.requestId) !== "requested") violate(index, "host-sequence", `host_perform for ${message.requestId}, which is not an open request`);
+      invocation.requests.set(message.requestId, "authorized");
+      return;
+    case "host_outcome":
+      if (invocation.requests.get(message.requestId) !== "authorized") violate(index, "host-sequence", `host_outcome for ${message.requestId}, which the Controller did not authorize`);
+      invocation.requests.set(message.requestId, "performed");
+      return;
+    case "resume": {
+      const state = invocation.requests.get(message.requestId);
+      if (ended) violate(index, "invocation-open", `resume for ${message.invocationId}, which has ended`);
+      if (invocation.cancelled) violate(index, "cancel-terminated", `resume after cancel of ${message.invocationId}`);
+      if (invocation.serverLost) violate(index, "server-loss", `resume of ${message.invocationId} after its server was lost, even if it returned`);
+      if (invocation.revoked) violate(index, "revoked", `resume of ${message.invocationId} after the Agent was revoked`);
+      if (invocation.withdrawn) violate(index, "withdrawal", `resume of ${message.invocationId} after a revision withdrew its plugin`);
+      if (state !== "requested" && state !== "performed") violate(index, "host-sequence", `resume for ${message.requestId}, which is ${state ?? "unknown"}`);
+      invocation.requests.set(message.requestId, "resumed");
+      return;
+    }
+    case "result":
+      // A result may cross a cancel; the Controller discards it, and the Agent still owes `terminated`.
+      if (invocation.answered !== "accepted" || ended) violate(index, "invocation-open", `result for ${message.invocationId}, which is not running`);
+      invocation.result = true;
+      return;
+    case "cancel": {
+      // One eligibility rule, from the recorded state: a cancel stops an invocation that may still
+      // be running, or is the cancel a withdrawal owes an accepted invocation in whatever order its
+      // result arrived. Its reason is `withdrawn` exactly when a revision removed the plugin ID, so a
+      // re-pin alone never justifies one, and a caller's cancel stays valid during a re-pin.
+      const running = invocation.answered !== "refused" && !ended;
+      const owedByWithdrawal = invocation.withdrawn && invocation.answered === "accepted";
+      if (!running && !owedByWithdrawal) violate(index, "invocation-open", `cancel for ${message.invocationId}, which is not running`);
+      if ((message.reason === "withdrawn") !== invocation.withdrawn) {
+        violate(index, "withdrawal", invocation.withdrawn ? `cancel of ${message.invocationId} as ${message.reason}; a revision withdrew its plugin` : `cancel of ${message.invocationId} as withdrawn; no revision removed its plugin`);
+      }
+      invocation.cancelled = true;
+      return;
+    }
+    case "terminated":
+      if (!invocation.cancelled && !invocation.revoked && !invocation.serverLost) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
+      if (invocation.terminated) violate(index, "cancel-terminated", `terminated ${message.invocationId} twice`);
+      // A result already recorded means the worker had ended when the cancel reached it.
+      if (invocation.cancelled && invocation.result && message.progress !== "ended") violate(index, "cancel-terminated", `terminated ${message.invocationId} as ${message.progress} after its result; the progress is ended`);
+      invocation.terminated = true;
+      return;
+    default:
+      violate(index, "invocation-open", `${message.type} is not an invocation message`);
+  }
+}

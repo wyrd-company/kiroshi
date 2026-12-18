@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Contribution
 description: >-
-  One addition a plugin registers with Kiroshi, such as a widget in the thread details card, an API operation or an agent tool.
+  One addition a plugin registers with Kiroshi, such as a widget in the thread details card, an API operation or a tool for [coding agents](coding-agent.yml).

@@ -1,0 +1,28 @@
+{
+  "name": "@wyrd-company/kiroshi-service",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Kiroshi service: serves a Kiroshi frontend build to unmodified T3 Code Desktop as signed assets, with its credential-free configuration, and signs users in and pairs their T3 Code servers for extensions.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "kiroshi-service": "./bin/kiroshi-service.mjs"
+  },
+  "exports": {
+    ".": "./src/main.mjs",
+    "./protocol": "./src/protocol.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@wyrd-company/kiroshi-service-contract": "link:../service-contract",
+    "@wyrd-company/t3code-lib": "0.11.0",
+    "openid-client": "6.9.1",
+    "ws": "8.23.2"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@wyrd-company/kiroshi-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The independent TypeScript client for the Kiroshi service API. It depends only on the published service contract.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test --test-timeout=30000 \"test/**/*.test.ts\"",
+    "check": "pnpm run typecheck && pnpm run test"
+  },
+  "dependencies": {
+    "@wyrd-company/kiroshi-service-contract": "link:../service-contract"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/ws": "8.18.2",
+    "ajv": "8.20.0",
+    "typescript": "7.0.2",
+    "ws": "8.23.2"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

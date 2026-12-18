@@ -1,0 +1,63 @@
+/* The shell and panel use the stock boot error layout, fonts and theme tokens. */
+#boot-error[data-kiroshi-desktop-recovery] h1:focus {
+  outline: none;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] dl {
+  display: grid;
+  gap: 8px;
+  inline-size: 100%;
+  box-sizing: border-box;
+  margin: 16px 0 0;
+  padding-block: 8px;
+  border-block: 1px solid var(--boot-error-line);
+}
+
+#boot-error[data-kiroshi-desktop-recovery] dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] dd {
+  margin: 0;
+  min-inline-size: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] button {
+  height: auto;
+  min-height: 32px;
+  padding-block: 4px;
+  border-color: var(--boot-error-fg);
+  background: var(--boot-error-fg);
+  color: var(--boot-error-bg);
+}
+
+#boot-error[data-kiroshi-desktop-recovery] button:not([aria-disabled="true"]):hover {
+  opacity: 0.9;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] #boot-error-actions[hidden] {
+  display: none;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] [data-restore-status] {
+  margin-block-start: 8px;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] [data-restore-status]:empty {
+  margin: 0;
+}
+
+#boot-error[data-kiroshi-desktop-recovery] [data-notice] {
+  margin-block-start: 16px;
+}
+
+@media (max-height: 480px) {
+  #boot-error[data-kiroshi-desktop-recovery] {
+    padding-block-start: 24px;
+  }
+}

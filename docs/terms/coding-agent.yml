@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Coding agent
+description: >-
+  An assistant such as Codex that can use approved tools in a T3 Code thread. It reaches Kiroshi tools through the MCP server with the thread session the user approved.

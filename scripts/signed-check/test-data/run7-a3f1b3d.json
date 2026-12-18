@@ -1,0 +1,3227 @@
+{
+ "source": {
+  "sha256": "d0cddfd3730fc931c3052c0a441b27214422633d1c2d924f001e3a75ddb50aca",
+  "kind": "kiroshi-signed-check",
+  "result": "blocked",
+  "startedAt": "2026-12-17T11:46:39.688Z"
+ },
+ "kind": "kiroshi-signed-check",
+ "result": "blocked",
+ "provenance": {
+  "kiroshiRevision": "a3f1b3d9f6fef45052be0d0141b3d1b8b1050a96",
+  "builds": {
+   "kiroshi": {
+    "listingSha256": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+    "revision": "83f188b11614c4228fa64bcc67ca0dbfd6700c99"
+   }
+  },
+  "speech": {
+   "switches": [
+    "--enable-speech-dispatcher"
+   ],
+   "voicesWithoutSwitches": 0,
+   "voicesWithSwitches": 13363,
+   "speechService": [
+    "speech-dispatcher 0.12.0-rc2",
+    "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data"
+   ],
+   "scope": "Every Desktop launch in this run passes these switches. Read aloud with system voices needs them on Linux; its results do not describe a default install."
+  }
+ },
+ "parts": [
+  {
+   "part": "provenance",
+   "result": "passed",
+   "observed": {
+    "kiroshiRevision": "a3f1b3d9f6fef45052be0d0141b3d1b8b1050a96",
+    "buildInputTrees": {
+     "derivation": "d1460091f267726d7eeecea020c1778b2f0a416c",
+     "packages/frontend-extensions": "f77d62ed0aaa8868176973a40fa33c4820247b23",
+     "release-inputs": "1612c81fd31152bef2e8cdbc1a74062baa6df949",
+     "scripts/kiroshi-build.mjs": "9938ed22feced6b2b4aa5de57edd9a2564729887",
+     "scripts/change-set.mjs": "9bf4462ea629ce3a8c61abd813eb293d560544e7",
+     "scripts/stock-reference.mjs": "36d60dbdbbbee30fcfbaa9ab20f62be2437c69b8",
+     "scripts/release-input.mjs": "00071279c86c3f2b10b7fed0623dcaaff9b30545",
+     "scripts/upstream-build.mjs": "8d7d3578e5de85597d7f34726df37dd8a3a62efa",
+     "scripts/identity.mjs": "10673e45a87c95b486d06bd75a76bb89d33e2be6",
+     "scripts/retention.mjs": "2c5de9cdf59005b9adade42a125e78d5ddbd9436",
+     "scripts/branding.mjs": "7abd59f0b569821fa0ee84b4e113d1d81e53168b",
+     "scripts/compare-output.mjs": "2e25f76a495d308c0211d90cfc417620f7208e96",
+     "packages/service/src/protocol.mjs": "fa1b18054ea7e2fa02a70ee3eabf6346dac5b866"
+    },
+    "releaseInput": {
+     "file": "release-inputs/v0.1.16.json",
+     "sha256": "1f8c6f01f9b3e0ddfc947e00df29c845de187a0052e49c7394a9f6744310efdd",
+     "tag": "v0.1.16",
+     "commit": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
+     "version": "0.1.16"
+    },
+    "builds": {
+     "kiroshi": {
+      "kind": "kiroshi-build",
+      "revision": "83f188b11614c4228fa64bcc67ca0dbfd6700c99",
+      "sameRevision": false,
+      "files": 2036,
+      "listingSha256": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+      "changeSet": "derivation/change-set.mjs",
+      "checks": [
+       "desktop-version passed",
+       "typecheck passed",
+       "boot passed",
+       "unit passed"
+      ]
+     },
+     "stock": {
+      "kind": "stock-reference",
+      "revision": "83f188b11614c4228fa64bcc67ca0dbfd6700c99",
+      "sameRevision": false,
+      "files": 2032,
+      "listingSha256": "411f229537c04851480d7c3b1ceb67b9753cdcd899691eaf75f77fcb5901d551",
+      "changeSet": null,
+      "checks": [
+       "boot passed",
+       "unit passed"
+      ]
+     },
+     "candidate": {
+      "kind": "kiroshi-build",
+      "revision": "83f188b11614c4228fa64bcc67ca0dbfd6700c99",
+      "sameRevision": false,
+      "files": 2036,
+      "listingSha256": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+      "changeSet": "derivation/fixtures/combined-change-set.mjs",
+      "checks": [
+       "desktop-version passed",
+       "typecheck passed",
+       "boot passed",
+       "unit passed"
+      ]
+     }
+    },
+    "downloads": [
+     {
+      "kind": "desktop",
+      "name": "T3-Code-x86_64.AppImage",
+      "size": 268346291,
+      "sha256": "a2ac3008b3335247ec097d3e09d08caf43ce7187fd40f46f930f0d4e4313c8de"
+     },
+     {
+      "kind": "server",
+      "name": "t3-0.1.16-linux-x64.tar.gz",
+      "size": 199321355,
+      "sha256": "f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca"
+     }
+    ],
+    "image": {
+     "name": "ksc9-signed2:0.1.16",
+     "id": "sha256:b6f3d94228b3126d592936b70c5bacf9ce5b6f354b6cbcaa3ad769ba88e19ef3",
+     "labels": {
+      "dev.kiroshi.desktop.asset": "T3-Code-x86_64.AppImage",
+      "dev.kiroshi.desktop.sha256": "a2ac3008b3335247ec097d3e09d08caf43ce7187fd40f46f930f0d4e4313c8de",
+      "dev.kiroshi.release.version": "0.1.16",
+      "dev.kiroshi.server.asset": "t3-0.1.16-linux-x64.tar.gz",
+      "dev.kiroshi.server.sha256": "f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca",
+      "org.opencontainers.image.title": "T3 Code Desktop 0.1.16 check",
+      "org.opencontainers.image.version": "24.04"
+     }
+    },
+    "serviceImage": "node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5",
+    "node": {
+     "host": "v26.14.0",
+     "runtime": "v26.14.0"
+    },
+    "docker": "29.10.1",
+    "replayMath": {
+     "agent": {
+      "path": "apps/server/scripts/dev-replay-agent.ts",
+      "sha256": "e38701b7d88d80dbbed5877e92aa927c4d4d731653faed1410cdde949e6635a5",
+      "copiedUnchanged": true
+     },
+     "stockTranscript": {
+      "path": "apps/server/scripts/dev-replay/showcase_transcript.ndjson",
+      "sha256": "4019474613e92062dc0099774292becab6c1d15b9887c8eb24d2bbf040545bc1"
+     },
+     "syntheticTranscript": {
+      "sha256": "5dffcfea4787448b02917342ca74fdbc6328f6c3a0b7ae3055fb819207ebd5b9",
+      "changedLines": [
+       1,
+       17
+      ],
+      "formula": "$\\min(\\max(x, a), b)$, $a \\le b$ and $$\\frac{a + b}{2}$$"
+     }
+    },
+    "pastedImages": {
+     "png": {
+      "sha256": "b09ebe89c19b1c0d09a28bfb94b0c8e020d32a781525c0d7f6c1033d1ab44bbc",
+      "source": "synthetic, in fixtures.mjs"
+     },
+     "heic": {
+      "sha256": "67604bb652d75d2323f80c6e1e5ba0066a390eac2b3d1525c80b6313550022d6",
+      "source": "apps/web/test/fixtures/images/photo.heic in the release source"
+     }
+    },
+    "baselineBuild": {
+     "from": "the Kiroshi build",
+     "changed": [
+      "index.html"
+     ],
+     "retainedInKiroshi": {
+      "js": 786,
+      "css": 4
+     },
+     "retainedInBaseline": {
+      "js": 0,
+      "css": 0
+     },
+     "indexHtml": {
+      "kiroshi": "054308094f105054c739ea0a91195c6027088a7c8181ccb6aa9be0c39c68a09c",
+      "baseline": "a21eee6d567b4202621ed9932e8c1b6e886afbf6bd78dba4fd649c40df59dc11"
+     }
+    },
+    "speech": {
+     "switches": [
+      "--enable-speech-dispatcher"
+     ],
+     "voicesWithoutSwitches": 0,
+     "voicesWithSwitches": 13363,
+     "speechService": [
+      "speech-dispatcher 0.12.0-rc2",
+      "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data"
+     ],
+     "scope": "Every Desktop launch in this run passes these switches. Read aloud with system voices needs them on Linux; its results do not describe a default install."
+    }
+   }
+  },
+  {
+   "part": "setup",
+   "result": "passed",
+   "observed": {
+    "containers": {
+     "network": "ksc9-r7-net",
+     "desktop": "ksc9-r7-desktop",
+     "loop": "ksc9-r7-svc-loop",
+     "lan": "ksc9-r7-svc-lan"
+    },
+    "services": {
+     "loopback": {
+      "origin": "http://127.0.0.1:3780",
+      "fingerprint": "da53 3446 3404 f572 efc2 1f2b"
+     },
+     "privateHttps": {
+      "origin": "https://kiroshi.lan:8443",
+      "fingerprint": "abc3 c1d8 168f f939 985f 7900",
+      "certificate": "signed by a synthetic authority trusted in the profile's NSS database"
+     },
+     "stockReference": {
+      "origin": "http://127.0.0.1:3785"
+     }
+    }
+   }
+  },
+  {
+   "part": "bundled-start",
+   "result": "passed",
+   "observed": {
+    "route": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/9ed61f60-60ed-4855-b899-03243facf96e",
+    "bridge": {
+     "methods": 93,
+     "localServer": "[{\"id\":\"primary\",\"label\":\"Local environment\",\"runningDistro\":null,\"httpBaseUrl\":\"http://127.0.0.1:3773/\",\"wsBaseUrl\":\"ws://127.0.0.1:3773/\",\"bootstrapToken\":\"(present)\"}]",
+     "pairedEnvironment": true
+    }
+   }
+  },
+  {
+   "part": "first-selection",
+   "result": "passed",
+   "observed": {
+    "load": {
+     "index": 1,
+     "part": "first-selection",
+     "trigger": "Use Custom Frontend…",
+     "at": "2026-12-17T11:47:56.113Z",
+     "kind": "kiroshi",
+     "usable": true,
+     "domReadyMs": 6373,
+     "visibleMs": 6481,
+     "firstContentfulPaintMs": 60,
+     "retention": "retaining",
+     "timeOrigin": 1797508073115.5,
+     "title": "project / Synthetic stream first",
+     "unavailable": false
+    },
+    "retention": "complete",
+    "bridge": {
+     "methods": 93,
+     "localServer": "[{\"id\":\"primary\",\"label\":\"Local environment\",\"runningDistro\":null,\"httpBaseUrl\":\"http://127.0.0.1:3773/\",\"wsBaseUrl\":\"ws://127.0.0.1:3773/\",\"bootstrapToken\":\"(present)\"}]",
+     "pairedEnvironment": true
+    }
+   }
+  },
+  {
+   "part": "signed-assets",
+   "result": "passed",
+   "observed": {
+    "configuration": {
+     "kind": "kiroshi-service-configuration",
+     "version": 1,
+     "origin": "http://127.0.0.1:3780",
+     "apiUrl": "http://127.0.0.1:3780/api/",
+     "eventsUrl": "ws://127.0.0.1:3780/ws"
+    },
+    "bundle": {
+     "loaded": true,
+     "global": "loaded"
+    },
+    "crossOrigin": {
+     "blocked": true,
+     "error": "Failed to fetch dynamically imported module: http://127.0.0.1:3780/plugins/synthetic/1.0.0/index.js",
+     "violations": [
+      "script-src-elem http://127.0.0.1:3780/plugins/synthetic/1.0.0/index.js"
+     ]
+    },
+    "directRequest": {
+     "error": "Failed to fetch"
+    }
+   }
+  },
+  {
+   "part": "sign-in",
+   "result": "blocked",
+   "observed": {
+    "kiroshi": {
+     "heading": [
+      "Sign in to T3 Code"
+     ],
+     "providers": [
+      "Continue with Apple",
+      "Continue with GitHub",
+      "Continue with Google",
+      "Continue with Microsoft"
+     ],
+     "fields": [
+      "text:identifier",
+      "password:password"
+     ]
+    },
+    "bundled": {
+     "heading": [
+      "Sign in to T3 Code"
+     ],
+     "providers": [
+      "Continue with Apple",
+      "Continue with GitHub",
+      "Continue with Google",
+      "Continue with Microsoft"
+     ],
+     "fields": [
+      "text:identifier",
+      "password:password"
+     ]
+    },
+    "origin": "t3code://app"
+   },
+   "kiroshi": {
+    "modal": {
+     "heading": [
+      "Sign in to T3 Code"
+     ],
+     "providers": [
+      "Continue with Apple",
+      "Continue with GitHub",
+      "Continue with Google",
+      "Continue with Microsoft"
+     ],
+     "fields": [
+      "text:identifier",
+      "password:password"
+     ]
+    },
+    "origin": "t3code://app",
+    "screenshot": "shots/kiroshi-sign-in.png"
+   },
+   "bundled": {
+    "modal": {
+     "heading": [
+      "Sign in to T3 Code"
+     ],
+     "providers": [
+      "Continue with Apple",
+      "Continue with GitHub",
+      "Continue with Google",
+      "Continue with Microsoft"
+     ],
+     "fields": [
+      "text:identifier",
+      "password:password"
+     ]
+    },
+    "origin": "t3code://app",
+    "screenshot": "shots/bundled-sign-in.png"
+   }
+  },
+  {
+   "part": "watch-reconnect",
+   "result": "passed",
+   "observed": [
+    {
+     "trial": "ended by the service",
+     "reloadAfterMs": 1059,
+     "visibleAfterMs": 1208,
+     "documentsLoaded": 1,
+     "sameInstance": true,
+     "watchesReopened": 1,
+     "watchesOpenOnService": 1,
+     "before": 1797508073115.5,
+     "after": 1797508117645.8,
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "screenshot": "shots/watch-ended-by-the-service.png"
+    },
+    {
+     "trial": "stalled: three missed heartbeats",
+     "reloadAfterMs": 39081,
+     "visibleAfterMs": 39189,
+     "documentsLoaded": 1,
+     "sameInstance": true,
+     "watchesReopened": 1,
+     "watchesOpenOnService": 2,
+     "before": 1797508117645.8,
+     "after": 1797508162655.2,
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "screenshot": "shots/watch-stalled.png"
+    }
+   ],
+   "trials": [
+    {
+     "trial": "ended by the service",
+     "reloadAfterMs": 1059,
+     "documentsLoaded": 1,
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     }
+    },
+    {
+     "trial": "stalled: three missed heartbeats",
+     "reloadAfterMs": 39081,
+     "documentsLoaded": 1,
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     }
+    }
+   ]
+  },
+  {
+   "part": "service-outage",
+   "result": "passed",
+   "observed": {
+    "steps": 38,
+    "passed": 38,
+    "failedRequests": 3
+   }
+  },
+  {
+   "part": "fresh-loads",
+   "result": "passed",
+   "observed": [
+    {
+     "trial": "View → Reload",
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2700,
+      "visibleMs": 2813
+     }
+    },
+    {
+     "trial": "View → Force Reload",
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 1790,
+      "visibleMs": 1898
+     }
+    },
+    {
+     "trial": "Ctrl+R",
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2022,
+      "visibleMs": 2140
+     }
+    },
+    {
+     "trial": "stock reload action (window.location.reload(), as the boot error, Clerk retry, pairing and first-run pages call it)",
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2068,
+      "visibleMs": 2175
+     }
+    },
+    {
+     "trial": "renderer crash, recovered by Desktop",
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2634,
+      "visibleMs": 2743
+     }
+    }
+   ],
+   "trials": [
+    {
+     "trial": "View → Reload",
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2700,
+      "visibleMs": 2813
+     },
+     "landing": {
+      "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/49653859-5050-403b-b233-09c263942741",
+      "kind": "the route it showed before",
+      "composer": "Unsent draft fresh keep me",
+      "screenshot": "shots/fresh-1-landing.png"
+     }
+    },
+    {
+     "trial": "View → Force Reload",
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 1790,
+      "visibleMs": 1898
+     },
+     "landing": {
+      "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/49653859-5050-403b-b233-09c263942741",
+      "kind": "the route it showed before",
+      "composer": "Unsent draft fresh keep me",
+      "screenshot": "shots/fresh-2-landing.png"
+     }
+    },
+    {
+     "trial": "Ctrl+R",
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2022,
+      "visibleMs": 2140
+     },
+     "landing": {
+      "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/49653859-5050-403b-b233-09c263942741",
+      "kind": "the route it showed before",
+      "composer": "Unsent draft fresh keep me",
+      "screenshot": "shots/fresh-3-landing.png"
+     }
+    },
+    {
+     "trial": "stock reload action (window.location.reload(), as the boot error, Clerk retry, pairing and first-run pages call it)",
+     "workCheck": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2068,
+      "visibleMs": 2175
+     },
+     "landing": {
+      "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/49653859-5050-403b-b233-09c263942741",
+      "kind": "the route it showed before",
+      "composer": "Unsent draft fresh keep me",
+      "screenshot": "shots/fresh-4-landing.png"
+     }
+    },
+    {
+     "trial": "renderer crash, recovered by Desktop",
+     "workCheck": {
+      "route": "fail: #/draft/a409f823-171b-45ae-bb86-4986c84543a6",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "unavailablePage": true,
+     "recovery": {
+      "automatic": true,
+      "ms": 2634,
+      "visibleMs": 2743
+     },
+     "landing": {
+      "hash": "#/draft/a409f823-171b-45ae-bb86-4986c84543a6",
+      "kind": "a new draft",
+      "composer": "",
+      "screenshot": "shots/fresh-5-landing.png"
+     }
+    }
+   ]
+  },
+  {
+   "part": "bundled-recovery",
+   "result": "passed",
+   "observed": [
+    {
+     "path": "View → Restore Bundled Frontend",
+     "usable": true,
+     "domReadyMs": 3530
+    },
+    {
+     "path": "Use bundled frontend on Desktop's unavailable page",
+     "usable": true,
+     "domReadyMs": 723
+    }
+   ],
+   "crashParity": {
+    "kiroshi": {
+     "hash": "#/draft/a409f823-171b-45ae-bb86-4986c84543a6",
+     "kind": "a new draft",
+     "composer": "",
+     "screenshot": "shots/fresh-5-landing.png"
+    },
+    "bundled": {
+     "hash": "#/draft/ff5550da-0f41-4883-ba7d-b1fd546b5063",
+     "kind": "a new draft",
+     "composer": "",
+     "screenshot": "shots/bundled-crash-landing.png"
+    },
+    "sameLanding": true
+   }
+  },
+  {
+   "part": "same-version-restart",
+   "result": "passed",
+   "observed": {
+    "replacement": {},
+    "probe": null,
+    "interval": null,
+    "timeline": {
+     "old process stopped": "2026-12-17T11:55:10.830Z",
+     "replacement listening": "2026-12-17T11:55:14.286Z",
+     "watch released": "2026-12-17T11:55:17.434Z"
+    },
+    "replacementReady": {
+     "at": "2026-12-17T11:55:10.660Z",
+     "event": "ready",
+     "origin": "http://127.0.0.1:3780",
+     "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+     "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+     "build": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+     "files": 2036,
+     "knownGood": null,
+     "change": null,
+     "instance": "b8d3fddd-1992-4129-a800-a78188c8a76c"
+    },
+    "noListenerMs": 3456,
+    "secondIntervalMs": 3148,
+    "watchAcceptedAfterReleaseMs": 153,
+    "windowShowsBuildAfterReleaseMs": 1074,
+    "visibleAfterReleaseMs": 1184,
+    "documentsLoaded": 1,
+    "workCheck": {
+     "route": "pass",
+     "draft": "pass",
+     "turn": "pass",
+     "approval": "pass",
+     "terminalCommand": "pass"
+    },
+    "load": {
+     "usable": true,
+     "kind": "kiroshi",
+     "domReadyMs": 1074,
+     "visibleMs": 1184,
+     "state": {
+      "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/4da1a69c-2507-41aa-99ce-c9e315e64a08",
+      "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/4da1a69c-2507-41aa-99ce-c9e315e64a08",
+      "title": "project / Synthetic stream restart",
+      "timeOrigin": 1797508517594.6,
+      "customFrontend": true,
+      "kiroshi": "retaining",
+      "unavailable": false,
+      "mismatch": false,
+      "bootShell": false,
+      "composer": "Unsent draft restart keep me",
+      "marker": null
+     },
+     "firstContentfulPaint": 68,
+     "retention": {
+      "state": "retaining",
+      "release": "v0.1.16",
+      "js": {
+       "total": 786,
+       "retained": 5,
+       "failed": []
+      },
+      "css": {
+       "total": 4,
+       "retained": 4,
+       "failed": []
+      },
+      "fallbacks": [],
+      "startedAt": 810.3000000715256,
+      "finishedAt": null
+     }
+    },
+    "gates": {
+     "watchAccepted": true,
+     "windowShowsBuild": true,
+     "documents": true,
+     "work": true
+    },
+    "passed": true,
+    "summary": {
+     "noListenerMs": 3456,
+     "secondIntervalMs": 3148,
+     "watchAcceptedAfterReleaseMs": 153,
+     "windowShowsBuildAfterReleaseMs": 1074,
+     "documentsLoaded": 1,
+     "expectedDocuments": 1,
+     "probe": null,
+     "gates": {
+      "watchAccepted": true,
+      "windowShowsBuild": true,
+      "documents": true,
+      "work": true
+     },
+     "work": true
+    }
+   },
+   "handover": {
+    "replacement": {},
+    "probe": null,
+    "interval": null,
+    "timeline": {
+     "old process stopped": "2026-12-17T11:55:10.830Z",
+     "replacement listening": "2026-12-17T11:55:14.286Z",
+     "watch released": "2026-12-17T11:55:17.434Z"
+    },
+    "replacementReady": {
+     "at": "2026-12-17T11:55:10.660Z",
+     "event": "ready",
+     "origin": "http://127.0.0.1:3780",
+     "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+     "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+     "build": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+     "files": 2036,
+     "knownGood": null,
+     "change": null,
+     "instance": "b8d3fddd-1992-4129-a800-a78188c8a76c"
+    },
+    "noListenerMs": 3456,
+    "secondIntervalMs": 3148,
+    "watchAcceptedAfterReleaseMs": 153,
+    "windowShowsBuildAfterReleaseMs": 1074,
+    "visibleAfterReleaseMs": 1184,
+    "documentsLoaded": 1,
+    "workCheck": {
+     "route": "pass",
+     "draft": "pass",
+     "turn": "pass",
+     "approval": "pass",
+     "terminalCommand": "pass"
+    },
+    "load": {
+     "usable": true,
+     "kind": "kiroshi",
+     "domReadyMs": 1074,
+     "visibleMs": 1184,
+     "state": {
+      "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/4da1a69c-2507-41aa-99ce-c9e315e64a08",
+      "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/4da1a69c-2507-41aa-99ce-c9e315e64a08",
+      "title": "project / Synthetic stream restart",
+      "timeOrigin": 1797508517594.6,
+      "customFrontend": true,
+      "kiroshi": "retaining",
+      "unavailable": false,
+      "mismatch": false,
+      "bootShell": false,
+      "composer": "Unsent draft restart keep me",
+      "marker": null
+     },
+     "firstContentfulPaint": 68,
+     "retention": {
+      "state": "retaining",
+      "release": "v0.1.16",
+      "js": {
+       "total": 786,
+       "retained": 5,
+       "failed": []
+      },
+      "css": {
+       "total": 4,
+       "retained": 4,
+       "failed": []
+      },
+      "fallbacks": [],
+      "startedAt": 810.3000000715256,
+      "finishedAt": null
+     }
+    },
+    "gates": {
+     "watchAccepted": true,
+     "windowShowsBuild": true,
+     "documents": true,
+     "work": true
+    },
+    "passed": true,
+    "summary": {
+     "noListenerMs": 3456,
+     "secondIntervalMs": 3148,
+     "watchAcceptedAfterReleaseMs": 153,
+     "windowShowsBuildAfterReleaseMs": 1074,
+     "documentsLoaded": 1,
+     "expectedDocuments": 1,
+     "probe": null,
+     "gates": {
+      "watchAccepted": true,
+      "windowShowsBuild": true,
+      "documents": true,
+      "work": true
+     },
+     "work": true
+    }
+   }
+  },
+  {
+   "part": "same-version-promotion",
+   "result": "pending-decision",
+   "observed": [
+    {
+     "probe": "navigate",
+     "interval": 1,
+     "promotion": {
+      "noListenerMs": 1299,
+      "secondIntervalMs": 3135,
+      "watchAcceptedAfterReleaseMs": 154,
+      "windowShowsBuildAfterReleaseMs": 1500,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": {
+       "unavailable": false,
+       "sameDocument": true,
+       "view": "#/settings/worktrees shows \"Worktrees\" with \"Worktree location\"; \"Worktree branch naming\" listed [\"Static prefix\",\"Semantic prefix\",\"Custom instructions\"] and closed on Static prefix"
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "work": true
+     },
+     "rollback": {
+      "noListenerMs": 3411,
+      "secondIntervalMs": 3133,
+      "watchAcceptedAfterReleaseMs": 153,
+      "windowShowsBuildAfterReleaseMs": 1052,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     }
+    },
+    {
+     "probe": "navigate",
+     "interval": 2,
+     "promotion": {
+      "noListenerMs": 3444,
+      "secondIntervalMs": 1646,
+      "watchAcceptedAfterReleaseMs": 122,
+      "windowShowsBuildAfterReleaseMs": 1075,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": {
+       "unavailable": false,
+       "sameDocument": true,
+       "view": "#/settings/diagnostics shows \"Diagnostics\" with \"Resource monitor\"; \"Collapse t3\" became \"Expand t3\" and back"
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "work": true
+     },
+     "rollback": {
+      "noListenerMs": 3406,
+      "secondIntervalMs": 3134,
+      "watchAcceptedAfterReleaseMs": 158,
+      "windowShowsBuildAfterReleaseMs": 1034,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     }
+    },
+    {
+     "probe": "reload",
+     "interval": 1,
+     "promotion": {
+      "noListenerMs": 3353,
+      "secondIntervalMs": 3145,
+      "watchAcceptedAfterReleaseMs": 158,
+      "windowShowsBuildAfterReleaseMs": 1162,
+      "documentsLoaded": 2,
+      "expectedDocuments": 2,
+      "probe": {
+       "unavailable": true,
+       "sameDocument": null,
+       "view": null
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "work": true
+     },
+     "rollback": {
+      "noListenerMs": 3410,
+      "secondIntervalMs": 3129,
+      "watchAcceptedAfterReleaseMs": 158,
+      "windowShowsBuildAfterReleaseMs": 1056,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     }
+    },
+    {
+     "probe": "reload",
+     "interval": 2,
+     "promotion": {
+      "noListenerMs": 3449,
+      "secondIntervalMs": 3180,
+      "watchAcceptedAfterReleaseMs": 135,
+      "windowShowsBuildAfterReleaseMs": 1059,
+      "documentsLoaded": 2,
+      "expectedDocuments": 2,
+      "probe": {
+       "unavailable": true,
+       "sameDocument": null,
+       "view": null
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "work": true
+     },
+     "rollback": {
+      "noListenerMs": 3411,
+      "secondIntervalMs": 3130,
+      "watchAcceptedAfterReleaseMs": 165,
+      "windowShowsBuildAfterReleaseMs": 1088,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     }
+    }
+   ],
+   "trials": [
+    {
+     "probe": "navigate",
+     "interval": 1,
+     "promotion": {
+      "replacement": {
+       "build": "/builds/candidate"
+      },
+      "probe": {
+       "probe": "navigate",
+       "interval": 1,
+       "target": "#/settings/worktrees",
+       "sameDocument": true,
+       "unavailable": false,
+       "view": {
+        "ok": true,
+        "observed": "#/settings/worktrees shows \"Worktrees\" with \"Worktree location\"; \"Worktree branch naming\" listed [\"Static prefix\",\"Semantic prefix\",\"Custom instructions\"] and closed on Static prefix"
+       },
+       "ms": 631,
+       "screenshot": "shots/probe-navigate-1-115558.png"
+      },
+      "interval": 1,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:55:58.584Z",
+       "replacement listening": "2026-12-17T11:55:59.883Z",
+       "watch released": "2026-12-17T11:56:03.018Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:55:58.314Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "files": 2036,
+       "knownGood": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "change": {
+        "kind": "activate",
+        "from": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+        "to": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58"
+       },
+       "instance": "2e49dc95-7880-435b-8cab-8d05b4ee2a11"
+      },
+      "noListenerMs": 1299,
+      "secondIntervalMs": 3135,
+      "watchAcceptedAfterReleaseMs": 154,
+      "windowShowsBuildAfterReleaseMs": 1500,
+      "visibleAfterReleaseMs": 1609,
+      "documentsLoaded": 1,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1500,
+       "visibleMs": 1609,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/328450d7-13b2-4f69-ab1e-5fd4e5a4f1e1",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/328450d7-13b2-4f69-ab1e-5fd4e5a4f1e1",
+        "title": "project / Synthetic stream promote-navigate-1",
+        "timeOrigin": 1797508563178.6,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-navigate-1 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 68,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 1234.2000000476837,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 1299,
+       "secondIntervalMs": 3135,
+       "watchAcceptedAfterReleaseMs": 154,
+       "windowShowsBuildAfterReleaseMs": 1500,
+       "documentsLoaded": 1,
+       "expectedDocuments": 1,
+       "probe": {
+        "unavailable": false,
+        "sameDocument": true,
+        "view": "#/settings/worktrees shows \"Worktrees\" with \"Worktree location\"; \"Worktree branch naming\" listed [\"Static prefix\",\"Semantic prefix\",\"Custom instructions\"] and closed on Static prefix"
+       },
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true,
+        "probe": true
+       },
+       "work": true
+      },
+      "showsCandidate": true
+     },
+     "rollback": {
+      "replacement": {
+       "rollback": true
+      },
+      "probe": null,
+      "interval": null,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:56:11.651Z",
+       "replacement listening": "2026-12-17T11:56:15.062Z",
+       "watch released": "2026-12-17T11:56:18.195Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:56:11.344Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "files": 2036,
+       "knownGood": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "change": {
+        "kind": "rollback",
+        "from": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+        "to": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105"
+       },
+       "instance": "ddd076f9-6f5f-49c3-8ad5-b5eafcc01d43"
+      },
+      "noListenerMs": 3411,
+      "secondIntervalMs": 3133,
+      "watchAcceptedAfterReleaseMs": 153,
+      "windowShowsBuildAfterReleaseMs": 1052,
+      "visibleAfterReleaseMs": 1158,
+      "documentsLoaded": 1,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1052,
+       "visibleMs": 1158,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/328450d7-13b2-4f69-ab1e-5fd4e5a4f1e1",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/328450d7-13b2-4f69-ab1e-5fd4e5a4f1e1",
+        "title": "project / Synthetic stream promote-navigate-1",
+        "timeOrigin": 1797508578355.9,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-navigate-1 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 52,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 743.0999999046326,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3411,
+       "secondIntervalMs": 3133,
+       "watchAcceptedAfterReleaseMs": 153,
+       "windowShowsBuildAfterReleaseMs": 1052,
+       "documentsLoaded": 1,
+       "expectedDocuments": 1,
+       "probe": null,
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true
+       },
+       "work": true
+      },
+      "showsKnownGood": true
+     }
+    },
+    {
+     "probe": "navigate",
+     "interval": 2,
+     "promotion": {
+      "replacement": {
+       "build": "/builds/candidate"
+      },
+      "probe": {
+       "probe": "navigate",
+       "interval": 2,
+       "target": "#/settings/diagnostics",
+       "sameDocument": true,
+       "unavailable": false,
+       "view": {
+        "ok": true,
+        "observed": "#/settings/diagnostics shows \"Diagnostics\" with \"Resource monitor\"; \"Collapse t3\" became \"Expand t3\" and back"
+       },
+       "ms": 1305,
+       "screenshot": "shots/probe-navigate-2-115658.png"
+      },
+      "interval": 2,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:56:58.995Z",
+       "replacement listening": "2026-12-17T11:57:02.439Z",
+       "watch released": "2026-12-17T11:57:04.085Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:56:58.619Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "files": 2036,
+       "knownGood": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "change": {
+        "kind": "activate",
+        "from": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+        "to": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58"
+       },
+       "instance": "66655c1a-ee49-4bb7-a2b9-a0ac2603a483"
+      },
+      "noListenerMs": 3444,
+      "secondIntervalMs": 1646,
+      "watchAcceptedAfterReleaseMs": 122,
+      "windowShowsBuildAfterReleaseMs": 1075,
+      "visibleAfterReleaseMs": 1193,
+      "documentsLoaded": 1,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1075,
+       "visibleMs": 1193,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/d0785cd5-0820-498b-9030-10ee7827ca36",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/d0785cd5-0820-498b-9030-10ee7827ca36",
+        "title": "project / Synthetic stream promote-navigate-2",
+        "timeOrigin": 1797508624213,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-navigate-2 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 68,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 887.9000000953674,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3444,
+       "secondIntervalMs": 1646,
+       "watchAcceptedAfterReleaseMs": 122,
+       "windowShowsBuildAfterReleaseMs": 1075,
+       "documentsLoaded": 1,
+       "expectedDocuments": 1,
+       "probe": {
+        "unavailable": false,
+        "sameDocument": true,
+        "view": "#/settings/diagnostics shows \"Diagnostics\" with \"Resource monitor\"; \"Collapse t3\" became \"Expand t3\" and back"
+       },
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true,
+        "probe": true
+       },
+       "work": true
+      },
+      "showsCandidate": true
+     },
+     "rollback": {
+      "replacement": {
+       "rollback": true
+      },
+      "probe": null,
+      "interval": null,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:57:12.338Z",
+       "replacement listening": "2026-12-17T11:57:15.744Z",
+       "watch released": "2026-12-17T11:57:18.878Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:57:12.112Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "files": 2036,
+       "knownGood": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "change": {
+        "kind": "rollback",
+        "from": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+        "to": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105"
+       },
+       "instance": "565f2ef3-e37e-4ae0-a01a-a901845bf387"
+      },
+      "noListenerMs": 3406,
+      "secondIntervalMs": 3134,
+      "watchAcceptedAfterReleaseMs": 158,
+      "windowShowsBuildAfterReleaseMs": 1034,
+      "visibleAfterReleaseMs": 1149,
+      "documentsLoaded": 1,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1034,
+       "visibleMs": 1149,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/d0785cd5-0820-498b-9030-10ee7827ca36",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/d0785cd5-0820-498b-9030-10ee7827ca36",
+        "title": "project / Synthetic stream promote-navigate-2",
+        "timeOrigin": 1797508639042.8,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-navigate-2 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 64,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 753.7999999523163,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3406,
+       "secondIntervalMs": 3134,
+       "watchAcceptedAfterReleaseMs": 158,
+       "windowShowsBuildAfterReleaseMs": 1034,
+       "documentsLoaded": 1,
+       "expectedDocuments": 1,
+       "probe": null,
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true
+       },
+       "work": true
+      },
+      "showsKnownGood": true
+     }
+    },
+    {
+     "probe": "reload",
+     "interval": 1,
+     "promotion": {
+      "replacement": {
+       "build": "/builds/candidate"
+      },
+      "probe": {
+       "probe": "reload",
+       "interval": 1,
+       "intermediate": {
+        "unavailable": true,
+        "title": "Custom frontend unavailable",
+        "timeOrigin": 1797508681384.2,
+        "error": null
+       },
+       "ms": 2800,
+       "screenshot": "shots/probe-reload-1-115758.png"
+      },
+      "interval": 1,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:57:58.913Z",
+       "replacement listening": "2026-12-17T11:58:02.266Z",
+       "watch released": "2026-12-17T11:58:05.411Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:57:58.534Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "files": 2036,
+       "knownGood": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "change": {
+        "kind": "activate",
+        "from": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+        "to": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58"
+       },
+       "instance": "ba104678-3d70-4f7e-a51f-161eafbaa696"
+      },
+      "noListenerMs": 3353,
+      "secondIntervalMs": 3145,
+      "watchAcceptedAfterReleaseMs": 158,
+      "windowShowsBuildAfterReleaseMs": 1162,
+      "visibleAfterReleaseMs": 1278,
+      "documentsLoaded": 2,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1162,
+       "visibleMs": 1278,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/c339d66c-7a8f-459d-a82f-9a8241de8ac7",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/c339d66c-7a8f-459d-a82f-9a8241de8ac7",
+        "title": "project / Synthetic stream promote-reload-1",
+        "timeOrigin": 1797508685575.8,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-reload-1 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 60,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 838.5999999046326,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3353,
+       "secondIntervalMs": 3145,
+       "watchAcceptedAfterReleaseMs": 158,
+       "windowShowsBuildAfterReleaseMs": 1162,
+       "documentsLoaded": 2,
+       "expectedDocuments": 2,
+       "probe": {
+        "unavailable": true,
+        "sameDocument": null,
+        "view": null
+       },
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true,
+        "probe": true
+       },
+       "work": true
+      },
+      "showsCandidate": true
+     },
+     "rollback": {
+      "replacement": {
+       "rollback": true
+      },
+      "probe": null,
+      "interval": null,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:58:13.669Z",
+       "replacement listening": "2026-12-17T11:58:17.079Z",
+       "watch released": "2026-12-17T11:58:20.208Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:58:13.404Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "files": 2036,
+       "knownGood": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "change": {
+        "kind": "rollback",
+        "from": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+        "to": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105"
+       },
+       "instance": "fb207918-9e5b-42c2-a366-ee0a70d73f8e"
+      },
+      "noListenerMs": 3410,
+      "secondIntervalMs": 3129,
+      "watchAcceptedAfterReleaseMs": 158,
+      "windowShowsBuildAfterReleaseMs": 1056,
+      "visibleAfterReleaseMs": 1195,
+      "documentsLoaded": 1,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1056,
+       "visibleMs": 1195,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/c339d66c-7a8f-459d-a82f-9a8241de8ac7",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/c339d66c-7a8f-459d-a82f-9a8241de8ac7",
+        "title": "project / Synthetic stream promote-reload-1",
+        "timeOrigin": 1797508700373.8,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-reload-1 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 64,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 784.7999999523163,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3410,
+       "secondIntervalMs": 3129,
+       "watchAcceptedAfterReleaseMs": 158,
+       "windowShowsBuildAfterReleaseMs": 1056,
+       "documentsLoaded": 1,
+       "expectedDocuments": 1,
+       "probe": null,
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true
+       },
+       "work": true
+      },
+      "showsKnownGood": true
+     }
+    },
+    {
+     "probe": "reload",
+     "interval": 2,
+     "promotion": {
+      "replacement": {
+       "build": "/builds/candidate"
+      },
+      "probe": {
+       "probe": "reload",
+       "interval": 2,
+       "intermediate": {
+        "unavailable": true,
+        "title": "Custom frontend unavailable",
+        "timeOrigin": 1797508746195.3,
+        "error": null
+       },
+       "ms": 2853,
+       "screenshot": "shots/probe-reload-2-115900.png"
+      },
+      "interval": 2,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:59:00.360Z",
+       "replacement listening": "2026-12-17T11:59:03.809Z",
+       "watch released": "2026-12-17T11:59:06.989Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:59:00.059Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "files": 2036,
+       "knownGood": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "change": {
+        "kind": "activate",
+        "from": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+        "to": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58"
+       },
+       "instance": "80ceda08-e1e2-43c1-afa9-dd24c5d39569"
+      },
+      "noListenerMs": 3449,
+      "secondIntervalMs": 3180,
+      "watchAcceptedAfterReleaseMs": 135,
+      "windowShowsBuildAfterReleaseMs": 1059,
+      "visibleAfterReleaseMs": 1166,
+      "documentsLoaded": 2,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1059,
+       "visibleMs": 1166,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/0721ed59-064a-470a-9ed7-9f03e36de77f",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/0721ed59-064a-470a-9ed7-9f03e36de77f",
+        "title": "project / Synthetic stream promote-reload-2",
+        "timeOrigin": 1797508747130.6,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-reload-2 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 52,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 760.6000000238419,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true,
+       "probe": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3449,
+       "secondIntervalMs": 3180,
+       "watchAcceptedAfterReleaseMs": 135,
+       "windowShowsBuildAfterReleaseMs": 1059,
+       "documentsLoaded": 2,
+       "expectedDocuments": 2,
+       "probe": {
+        "unavailable": true,
+        "sameDocument": null,
+        "view": null
+       },
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true,
+        "probe": true
+       },
+       "work": true
+      },
+      "showsCandidate": true
+     },
+     "rollback": {
+      "replacement": {
+       "rollback": true
+      },
+      "probe": null,
+      "interval": null,
+      "timeline": {
+       "old process stopped": "2026-12-17T11:59:15.277Z",
+       "replacement listening": "2026-12-17T11:59:18.688Z",
+       "watch released": "2026-12-17T11:59:21.818Z"
+      },
+      "replacementReady": {
+       "at": "2026-12-17T11:59:15.011Z",
+       "event": "ready",
+       "origin": "http://127.0.0.1:3780",
+       "fingerprint": "da53 3446 3404 f572 efc2 1f2b",
+       "approval": "loopback: Desktop trusts the origin without a fingerprint prompt",
+       "build": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105",
+       "files": 2036,
+       "knownGood": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+       "change": {
+        "kind": "rollback",
+        "from": "e22a5a613a92ebce94ee27709661363e0337dfcfd9ae2a84d9d068a12550ed58",
+        "to": "e47830201571ef8a0c8da0b05b8f65e1df4274b133b3486926ee73e678317105"
+       },
+       "instance": "53027d96-3a3f-46ab-9933-847e9a8276aa"
+      },
+      "noListenerMs": 3411,
+      "secondIntervalMs": 3130,
+      "watchAcceptedAfterReleaseMs": 165,
+      "windowShowsBuildAfterReleaseMs": 1088,
+      "visibleAfterReleaseMs": 1196,
+      "documentsLoaded": 1,
+      "workCheck": {
+       "route": "pass",
+       "draft": "pass",
+       "turn": "pass",
+       "approval": "pass",
+       "terminalCommand": "pass"
+      },
+      "load": {
+       "usable": true,
+       "kind": "kiroshi",
+       "domReadyMs": 1088,
+       "visibleMs": 1196,
+       "state": {
+        "href": "t3code://app/#/5ea5d759-4cca-405f-94fa-668afa0acc35/0721ed59-064a-470a-9ed7-9f03e36de77f",
+        "hash": "#/5ea5d759-4cca-405f-94fa-668afa0acc35/0721ed59-064a-470a-9ed7-9f03e36de77f",
+        "title": "project / Synthetic stream promote-reload-2",
+        "timeOrigin": 1797508761989.9,
+        "customFrontend": true,
+        "kiroshi": "retaining",
+        "unavailable": false,
+        "mismatch": false,
+        "bootShell": false,
+        "composer": "Unsent draft promote-reload-2 keep me",
+        "marker": null
+       },
+       "firstContentfulPaint": 64,
+       "retention": {
+        "state": "retaining",
+        "release": "v0.1.16",
+        "js": {
+         "total": 786,
+         "retained": 0,
+         "failed": []
+        },
+        "css": {
+         "total": 4,
+         "retained": 4,
+         "failed": []
+        },
+        "fallbacks": [],
+        "startedAt": 775,
+        "finishedAt": null
+       }
+      },
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "passed": true,
+      "summary": {
+       "noListenerMs": 3411,
+       "secondIntervalMs": 3130,
+       "watchAcceptedAfterReleaseMs": 165,
+       "windowShowsBuildAfterReleaseMs": 1088,
+       "documentsLoaded": 1,
+       "expectedDocuments": 1,
+       "probe": null,
+       "gates": {
+        "watchAccepted": true,
+        "windowShowsBuild": true,
+        "documents": true,
+        "work": true
+       },
+       "work": true
+      },
+      "showsKnownGood": true
+     }
+    }
+   ]
+  },
+  {
+   "part": "rollback",
+   "result": "passed",
+   "observed": [
+    {
+     "noListenerMs": 3411,
+     "secondIntervalMs": 3133,
+     "watchAcceptedAfterReleaseMs": 153,
+     "windowShowsBuildAfterReleaseMs": 1052,
+     "documentsLoaded": 1,
+     "expectedDocuments": 1,
+     "probe": null,
+     "gates": {
+      "watchAccepted": true,
+      "windowShowsBuild": true,
+      "documents": true,
+      "work": true
+     },
+     "work": true
+    },
+    {
+     "noListenerMs": 3406,
+     "secondIntervalMs": 3134,
+     "watchAcceptedAfterReleaseMs": 158,
+     "windowShowsBuildAfterReleaseMs": 1034,
+     "documentsLoaded": 1,
+     "expectedDocuments": 1,
+     "probe": null,
+     "gates": {
+      "watchAccepted": true,
+      "windowShowsBuild": true,
+      "documents": true,
+      "work": true
+     },
+     "work": true
+    },
+    {
+     "noListenerMs": 3410,
+     "secondIntervalMs": 3129,
+     "watchAcceptedAfterReleaseMs": 158,
+     "windowShowsBuildAfterReleaseMs": 1056,
+     "documentsLoaded": 1,
+     "expectedDocuments": 1,
+     "probe": null,
+     "gates": {
+      "watchAccepted": true,
+      "windowShowsBuild": true,
+      "documents": true,
+      "work": true
+     },
+     "work": true
+    },
+    {
+     "noListenerMs": 3411,
+     "secondIntervalMs": 3130,
+     "watchAcceptedAfterReleaseMs": 165,
+     "windowShowsBuildAfterReleaseMs": 1088,
+     "documentsLoaded": 1,
+     "expectedDocuments": 1,
+     "probe": null,
+     "gates": {
+      "watchAccepted": true,
+      "windowShowsBuild": true,
+      "documents": true,
+      "work": true
+     },
+     "work": true
+    }
+   ]
+  },
+  {
+   "part": "failed-promotion",
+   "result": "passed",
+   "observed": {
+    "attempt": {
+     "exit": 3
+    },
+    "recordedBuildsKept": true,
+    "trials": [
+     {
+      "name": "restart",
+      "shows": "known-good build"
+     },
+     {
+      "name": "rollback",
+      "shows": "candidate build"
+     },
+     {
+      "name": "rollback again",
+      "shows": "known-good build"
+     }
+    ]
+   },
+   "trials": [
+    {
+     "name": "restart",
+     "summary": {
+      "noListenerMs": 3439,
+      "secondIntervalMs": 3180,
+      "watchAcceptedAfterReleaseMs": 149,
+      "windowShowsBuildAfterReleaseMs": 1058,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     },
+     "shows": "known-good build"
+    },
+    {
+     "name": "rollback",
+     "summary": {
+      "noListenerMs": 3455,
+      "secondIntervalMs": 3134,
+      "watchAcceptedAfterReleaseMs": 156,
+      "windowShowsBuildAfterReleaseMs": 1005,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     },
+     "shows": "candidate build"
+    },
+    {
+     "name": "rollback again",
+     "summary": {
+      "noListenerMs": 3454,
+      "secondIntervalMs": 3133,
+      "watchAcceptedAfterReleaseMs": 154,
+      "windowShowsBuildAfterReleaseMs": 962,
+      "documentsLoaded": 1,
+      "expectedDocuments": 1,
+      "probe": null,
+      "gates": {
+       "watchAccepted": true,
+       "windowShowsBuild": true,
+       "documents": true,
+       "work": true
+      },
+      "work": true
+     },
+     "shows": "known-good build"
+    }
+   ]
+  },
+  {
+   "part": "desktop-start",
+   "result": "passed",
+   "observed": [
+    {
+     "service": "up",
+     "usable": true,
+     "domReadyMs": 2073,
+     "visibleMs": 2182
+    },
+    {
+     "service": "down",
+     "usable": true,
+     "domReadyMs": 2199,
+     "visibleMs": 2307
+    }
+   ],
+   "trials": [
+    {},
+    {}
+   ]
+  },
+  {
+   "part": "private-https",
+   "result": "passed",
+   "observed": {
+    "fingerprint": {
+     "service": "abc3 c1d8 168f f939 985f 7900",
+     "savedKey": "abc3 c1d8 168f f939 985f 7900",
+     "dialog": "shots/lan-select-trust-dialog.png"
+    },
+    "shortBlock": {
+     "sameDocument": true,
+     "retry": [
+      {
+       "id": "licenses: Settings → Open source licenses",
+       "ok": true,
+       "observed": "listed the third-party licenses"
+      }
+     ]
+    },
+    "longBlock": {
+     "stayedLoadedFor60s": true,
+     "reconnectMs": 950
+    }
+   },
+   "longBlock": {
+    "stayedLoadedFor60s": true,
+    "reconnect": {
+     "index": 31,
+     "part": "private-https",
+     "trigger": "network interruption ended",
+     "at": "2026-12-17T12:03:38.194Z",
+     "kind": "kiroshi",
+     "usable": true,
+     "domReadyMs": 950,
+     "visibleMs": 1066,
+     "firstContentfulPaintMs": 56,
+     "retention": "retaining",
+     "timeOrigin": 1797509017154.1,
+     "title": "project / Synthetic stream lan",
+     "unavailable": false
+    },
+    "workCheck": {
+     "route": "pass",
+     "draft": "pass",
+     "turn": "pass",
+     "approval": "pass",
+     "terminalCommand": "pass"
+    }
+   }
+  },
+  {
+   "part": "identity-change",
+   "result": "passed",
+   "observed": {
+    "whileWatching": {
+     "sameDocument": true,
+     "unavailable": false,
+     "impostorWatchRequests": 6,
+     "impostorWatchOpens": [
+      "2026-12-17T12:03:45.381Z",
+      "2026-12-17T12:03:46.391Z",
+      "2026-12-17T12:03:47.398Z",
+      "2026-12-17T12:03:48.405Z",
+      "2026-12-17T12:03:49.417Z",
+      "2026-12-17T12:03:50.425Z"
+     ]
+    },
+    "reload": {
+     "unavailable": true,
+     "ms": 30419
+    },
+    "pickerSameSession": {
+     "warned": false,
+     "refused": true
+    },
+    "startup": true,
+    "warnedAfterRestart": true
+   },
+   "reload": {
+    "unavailable": true,
+    "ms": 30419,
+    "screenshot": "shots/identity-reload.png"
+   },
+   "pickerSameSession": {
+    "origin": "https://kiroshi.lan:8443",
+    "prefilled": "shots/identity-picker-same-session-picker.png",
+    "dialog": null,
+    "pickerError": "shots/identity-picker-same-session-picker-refused.png"
+   }
+  },
+  {
+   "part": "tampering-and-origins",
+   "result": "passed",
+   "observed": {
+    "bundle": {
+     "loaded": false,
+     "error": "Failed to fetch dynamically imported module: t3code://app/plugins/synthetic/1.0.0/index.js?tampered"
+    },
+    "document": true,
+    "refusedByDesktop": [
+     {
+      "origin": "https://example.com",
+      "refused": true
+     },
+     {
+      "origin": "http://127.0.0.1:3780/kiroshi",
+      "refused": true
+     }
+    ],
+    "refusedByService": {
+     "foreignPageOrigin": "403",
+     "otherHost": "421",
+     "withoutChallenge": "404",
+     "publicOrigin": "kiroshi-service: --origin: kiroshi.example.com is not a loopback, private network or .lan host. Desktop loads custom frontends only from those hosts. exit=2"
+    }
+   }
+  },
+  {
+   "part": "at-use",
+   "result": "blocked",
+   "observed": {
+    "groups": [
+     {
+      "group": "PDF preview",
+      "status": "exercised"
+     },
+     {
+      "group": "Office document preview",
+      "status": "exercised"
+     },
+     {
+      "group": "terminal",
+      "status": "exercised"
+     },
+     {
+      "group": "read aloud",
+      "status": "exercised"
+     },
+     {
+      "group": "binary file preview",
+      "status": "exercised"
+     },
+     {
+      "group": "Use in another app (MCP) dialog",
+      "status": "blocked"
+     },
+     {
+      "group": "app styles, image attachments and diff rendering",
+      "status": "exercised"
+     },
+     {
+      "group": "image attachments",
+      "status": "exercised"
+     },
+     {
+      "group": "image file preview",
+      "status": "exercised"
+     },
+     {
+      "group": "device previews (phone and tablet frames)",
+      "status": "blocked"
+     },
+     {
+      "group": "large text file preview",
+      "status": "exercised"
+     },
+     {
+      "group": "notification and capture sounds",
+      "status": "blocked"
+     },
+     {
+      "group": "voice input",
+      "status": "exercised"
+     },
+     {
+      "group": "diff rendering",
+      "status": "exercised"
+     },
+     {
+      "group": "open-source notices",
+      "status": "exercised"
+     },
+     {
+      "group": "stylesheet fonts for other scripts",
+      "status": "exercised"
+     }
+    ],
+    "workedDuringOutage": [
+     "diff rendering: open the change and expand it",
+     "image attachment: paste a PNG into the composer"
+    ],
+    "exceptions": [
+     {
+      "step": "terminal font preview: Settings → Appearance",
+      "duringOutage": "the terminal font preview shows 36 colours",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "terminal: the first terminal in the window",
+      "duringOutage": "Unable to load libghostty-vt (502). Close and reopen the terminal to retry. Unable to load lib",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "PDF preview",
+      "duringOutage": "Setting up fake worker failed: \"Failed to fetch dynamically imported module: t3code://app/assets/pdf.worker.m",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "Office document preview: Word",
+      "duringOutage": "Could not load the Office viewer. Save it or open it in another app. ",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "binary file preview: SQLite database",
+      "duringOutage": "Could not load the file viewer. Close it and try again. Try again    ",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "image file preview: TIFF",
+      "duringOutage": "Could not load the image decoder.         ",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "large text file preview: CSV table",
+      "duringOutage": "Could not load the text viewer. Close the file and try again.        ",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "EPUB preview",
+      "duringOutage": "Could not load the Office viewer. Close the file and try again. Save ",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "fonts for other scripts: type Cyrillic, Greek and Vietnamese in the composer",
+      "duringOutage": "the composer shows the text; Inter faces for other scripts: unloaded, error",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "licenses: Settings → Open source licenses",
+      "duringOutage": "Open-source notices are unavailable",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "image attachment: paste a HEIC photo into the composer",
+      "duringOutage": "could not be read as an image.      What should we build in project ?",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "read aloud: a reply with a formula, with math rendering on",
+      "duringOutage": "not reading with 13363 voices, 3 formulas shown, 0 of 1 speech rule maps loaded (failed: en-DcEC8Rfr.json)",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "voice input: dictate from the synthetic microphone",
+      "duringOutage": "not listening: Could not start voice recording.",
+      "worksAfterReturn": true
+     },
+     {
+      "step": "notification sound: turn on Sound only, then a turn finishes",
+      "duringOutage": "played no sound when the turn finished; mode was Off; sound requests in this step: notification-completion-vyCCbYsz.mp3 502, notification-input-BJS4voY1.mp3 502",
+      "worksAfterReturn": true
+     }
+    ],
+    "blocked": [
+     {
+      "step": "capture sounds: SnapShots",
+      "reason": "capture and its sounds need a Wayland session; this check's desktop is X11, and the separate Wayland trial covers them"
+     },
+     {
+      "step": "Use in another app (MCP) dialog",
+      "reason": "the dialog's app images appear only after T3 Connect sign-in, which needs test access"
+     },
+     {
+      "step": "device previews: the Device panel",
+      "reason": "the phone and tablet frames draw only around a running iOS Simulator or Android emulator of a matching device, which this Linux container cannot run"
+     }
+    ]
+   },
+   "coverage": [
+    {
+     "group": "PDF preview",
+     "files": 57,
+     "steps": [
+      {
+       "step": "PDF preview",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Setting up fake worker failed: \"Failed to fetch dynamically imported module: t3code://app/assets/pdf.worker.m",
+        "requested": [
+         "/assets/pdf.worker.min-CjEcRF4W.mjs"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "sample.pdf opened with its content",
+        "requested": [
+         "/assets/pdf.worker.min-CjEcRF4W.mjs"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "Office document preview",
+     "files": 91,
+     "steps": [
+      {
+       "step": "Office document preview: Word",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Could not load the Office viewer. Save it or open it in another app. ",
+        "requested": [
+         "/assets/officePreview.worker-CwElm1EF.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "report.docx opened with its content",
+        "requested": [
+         "/assets/officePreview.worker-CwElm1EF.js",
+         "/assets/document.worker-NE-9k9f1.js",
+         "/assets/docx_edit_bg-DvmhIqaP.wasm"
+        ]
+       }
+      },
+      {
+       "step": "EPUB preview",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Could not load the Office viewer. Close the file and try again. Save ",
+        "requested": [
+         "/assets/officePreview.worker-CwElm1EF.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "book.epub opened with its content",
+        "requested": [
+         "/assets/officePreview.worker-CwElm1EF.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "terminal",
+     "files": 3,
+     "steps": [
+      {
+       "step": "terminal font preview: Settings → Appearance",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "the terminal font preview shows 36 colours",
+        "requested": [
+         "/assets/SymbolsNerdFontMono-Regular-aK5vsLov.woff2",
+         "/assets/ghostty-vt-DJeDULRZ.wasm"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the terminal font preview shows 3358 colours",
+        "requested": [
+         "/assets/SymbolsNerdFontMono-Regular-aK5vsLov.woff2",
+         "/assets/ghostty-vt-DJeDULRZ.wasm"
+        ]
+       }
+      },
+      {
+       "step": "terminal: the first terminal in the window",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Unable to load libghostty-vt (502). Close and reopen the terminal to retry. Unable to load lib",
+        "requested": [
+         "/assets/ghostty-vt-DJeDULRZ.wasm"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "ran a command on the server",
+        "requested": [
+         "/assets/ghostty-vt-DJeDULRZ.wasm"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "read aloud",
+     "files": 7,
+     "steps": [
+      {
+       "step": "read aloud: a reply with a formula, with math rendering on",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "not reading with 13363 voices, 3 formulas shown, 0 of 1 speech rule maps loaded (failed: en-DcEC8Rfr.json)",
+        "requested": [
+         "/assets/en-DcEC8Rfr.json"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "reading aloud with 13363 voices, 3 formulas shown, 1 of 1 speech rule maps loaded",
+        "requested": [
+         "/assets/en-DcEC8Rfr.json"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "binary file preview",
+     "files": 2,
+     "steps": [
+      {
+       "step": "binary file preview: SQLite database",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Could not load the file viewer. Close it and try again. Try again    ",
+        "requested": [
+         "/assets/binaryPreview.worker-BAbnRKgp.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "sample.db opened with its content",
+        "requested": [
+         "/assets/binaryPreview.worker-BAbnRKgp.js",
+         "/assets/sql-wasm-C1D_RJuy.wasm"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "Use in another app (MCP) dialog",
+     "files": 5,
+     "steps": [
+      {
+       "step": "Use in another app (MCP) dialog",
+       "blocked": "the dialog's app images appear only after T3 Connect sign-in, which needs test access",
+       "during": {
+        "worked": true,
+        "observed": "the dialog shows its T3 Connect sign-in step: Use T3 Code in another app (MCP) · 2b640253cccc Sign in to T3 Connect Apps like Poke and Claude run in the cloud. They need a public address to reach 2b640253cc",
+        "requested": [],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the dialog shows its T3 Connect sign-in step: Use T3 Code in another app (MCP) · 2b640253cccc Sign in to T3 Connect Apps like Poke and Claude run in the cloud. They need a public address to reach 2b640253cc",
+        "requested": []
+       }
+      }
+     ],
+     "status": "blocked",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": 2,
+     "steps": [
+      {
+       "step": "image attachment: paste a PNG into the composer",
+       "blocked": null,
+       "during": {
+        "worked": true,
+        "observed": "the composer shows the attached image",
+        "requested": [],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the composer shows the attached image",
+        "requested": [
+         "/assets/imageCompression.worker-BhDdalSY.js"
+        ]
+       }
+      },
+      {
+       "step": "image attachment: paste a HEIC photo into the composer",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "could not be read as an image.      What should we build in project ?",
+        "requested": [
+         "/assets/heic-to-Cb5hlEoT.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the composer shows the converted photo",
+        "requested": [
+         "/assets/heic-to-Cb5hlEoT.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": [
+      "image attachment: paste a PNG into the composer: no request for the group's files was visible during the outage, where the step worked; after the service returned the step itself fetched imageCompression.worker-BhDdalSY.js"
+     ]
+    },
+    {
+     "group": "image attachments",
+     "files": 1,
+     "steps": [
+      {
+       "step": "image attachment: paste a HEIC photo into the composer",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "could not be read as an image.      What should we build in project ?",
+        "requested": [
+         "/assets/heic-to-Cb5hlEoT.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the composer shows the converted photo",
+        "requested": [
+         "/assets/heic-to-Cb5hlEoT.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "image file preview",
+     "files": 1,
+     "steps": [
+      {
+       "step": "image file preview: TIFF",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Could not load the image decoder.         ",
+        "requested": [
+         "/assets/imageDecode.worker-eLn0wP5t.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "mark.tiff opened with its content",
+        "requested": [
+         "/assets/imageDecode.worker-eLn0wP5t.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "device previews (phone and tablet frames)",
+     "files": 5,
+     "steps": [
+      {
+       "step": "device previews: the Device panel",
+       "blocked": "the phone and tablet frames draw only around a running iOS Simulator or Android emulator of a matching device, which this Linux container cannot run",
+       "during": {
+        "worked": true,
+        "observed": "the Device panel shows: Set up devices Review what runs on this environment before using simulators and emulators. 1 Device hub 2 Simulators 3 Agent access ",
+        "requested": [],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the Device panel shows: Set up devices Review what runs on this environment before using simulators and emulators. 1 Device hub 2 Simulators 3 Agent access ",
+        "requested": []
+       }
+      }
+     ],
+     "status": "blocked",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "large text file preview",
+     "files": 1,
+     "steps": [
+      {
+       "step": "large text file preview: CSV table",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Could not load the text viewer. Close the file and try again.        ",
+        "requested": [
+         "/assets/largeText.worker-C358Z-i4.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "table.csv opened with its content",
+        "requested": [
+         "/assets/largeText.worker-C358Z-i4.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "notification and capture sounds",
+     "files": 4,
+     "steps": [
+      {
+       "step": "notification sound: turn on Sound only, then a turn finishes",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "played no sound when the turn finished; mode was Off; sound requests in this step: notification-completion-vyCCbYsz.mp3 502, notification-input-BJS4voY1.mp3 502",
+        "requested": [
+         "/assets/notification-completion-vyCCbYsz.mp3",
+         "/assets/notification-input-BJS4voY1.mp3"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "played 1 sound when the turn finished; mode was Sound only; sound requests in this step: none, the document loaded them",
+        "requested": [
+         "/assets/notification-completion-vyCCbYsz.mp3",
+         "/assets/notification-input-BJS4voY1.mp3"
+        ]
+       }
+      },
+      {
+       "step": "capture sounds: SnapShots",
+       "blocked": "capture and its sounds need a Wayland session; this check's desktop is X11, and the separate Wayland trial covers them",
+       "during": {
+        "worked": true,
+        "observed": "SnapShots require a Wayland session. X11 capture is not supported.",
+        "requested": [],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "SnapShots require a Wayland session. X11 capture is not supported.",
+        "requested": []
+       }
+      }
+     ],
+     "status": "blocked",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "voice input",
+     "files": 1,
+     "steps": [
+      {
+       "step": "voice input: dictate from the synthetic microphone",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "not listening: Could not start voice recording.",
+        "requested": [],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "transcribed \"Synthetic noise input for Kiroshi. The quick check passes Synthetic\"",
+        "requested": [
+         "/assets/pcmWorklet-ClyX_HQW.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": [
+      "voice input: dictate from the synthetic microphone: no request for the group's files was visible during the outage, where the step failed; after the service returned the step itself fetched pcmWorklet-ClyX_HQW.js"
+     ]
+    },
+    {
+     "group": "diff rendering",
+     "files": 1,
+     "steps": [
+      {
+       "step": "diff rendering: open the change and expand it",
+       "blocked": null,
+       "during": {
+        "worked": true,
+        "observed": "showed the change",
+        "requested": [
+         "/assets/worker-CQO5F3xf.js"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "showed the change",
+        "requested": [
+         "/assets/worker-CQO5F3xf.js"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "open-source notices",
+     "files": 1,
+     "steps": [
+      {
+       "step": "licenses: Settings → Open source licenses",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "Open-source notices are unavailable",
+        "requested": [
+         "/third-party-licenses.json"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "listed the third-party licenses",
+        "requested": [
+         "/third-party-licenses.json"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    },
+    {
+     "group": "stylesheet fonts for other scripts",
+     "files": 5,
+     "steps": [
+      {
+       "step": "fonts for other scripts: type Cyrillic, Greek and Vietnamese in the composer",
+       "blocked": null,
+       "during": {
+        "worked": false,
+        "observed": "the composer shows the text; Inter faces for other scripts: unloaded, error",
+        "requested": [
+         "/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2",
+         "/assets/inter-greek-wght-normal-CkhJZR-_.woff2",
+         "/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2"
+        ],
+        "answered": false
+       },
+       "afterReturn": {
+        "worked": true,
+        "observed": "the composer shows the text; Inter faces for other scripts: unloaded, loaded",
+        "requested": [
+         "/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2",
+         "/assets/inter-greek-wght-normal-CkhJZR-_.woff2",
+         "/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2"
+        ]
+       }
+      }
+     ],
+     "status": "exercised",
+     "problems": [],
+     "notes": []
+    }
+   ],
+   "exceptions": [
+    {
+     "step": "terminal font preview: Settings → Appearance",
+     "duringOutage": "the terminal font preview shows 36 colours",
+     "worksAfterReturn": true,
+     "afterReturn": "the terminal font preview shows 3358 colours"
+    },
+    {
+     "step": "terminal: the first terminal in the window",
+     "duringOutage": "Unable to load libghostty-vt (502). Close and reopen the terminal to retry. Unable to load lib",
+     "worksAfterReturn": true,
+     "afterReturn": "ran a command on the server"
+    },
+    {
+     "step": "PDF preview",
+     "duringOutage": "Setting up fake worker failed: \"Failed to fetch dynamically imported module: t3code://app/assets/pdf.worker.m",
+     "worksAfterReturn": true,
+     "afterReturn": "sample.pdf opened with its content"
+    },
+    {
+     "step": "Office document preview: Word",
+     "duringOutage": "Could not load the Office viewer. Save it or open it in another app. ",
+     "worksAfterReturn": true,
+     "afterReturn": "report.docx opened with its content"
+    },
+    {
+     "step": "binary file preview: SQLite database",
+     "duringOutage": "Could not load the file viewer. Close it and try again. Try again    ",
+     "worksAfterReturn": true,
+     "afterReturn": "sample.db opened with its content"
+    },
+    {
+     "step": "image file preview: TIFF",
+     "duringOutage": "Could not load the image decoder.         ",
+     "worksAfterReturn": true,
+     "afterReturn": "mark.tiff opened with its content"
+    },
+    {
+     "step": "large text file preview: CSV table",
+     "duringOutage": "Could not load the text viewer. Close the file and try again.        ",
+     "worksAfterReturn": true,
+     "afterReturn": "table.csv opened with its content"
+    },
+    {
+     "step": "EPUB preview",
+     "duringOutage": "Could not load the Office viewer. Close the file and try again. Save ",
+     "worksAfterReturn": true,
+     "afterReturn": "book.epub opened with its content"
+    },
+    {
+     "step": "fonts for other scripts: type Cyrillic, Greek and Vietnamese in the composer",
+     "duringOutage": "the composer shows the text; Inter faces for other scripts: unloaded, error",
+     "worksAfterReturn": true,
+     "afterReturn": "the composer shows the text; Inter faces for other scripts: unloaded, loaded"
+    },
+    {
+     "step": "licenses: Settings → Open source licenses",
+     "duringOutage": "Open-source notices are unavailable",
+     "worksAfterReturn": true,
+     "afterReturn": "listed the third-party licenses"
+    },
+    {
+     "step": "image attachment: paste a HEIC photo into the composer",
+     "duringOutage": "could not be read as an image.      What should we build in project ?",
+     "worksAfterReturn": true,
+     "afterReturn": "the composer shows the converted photo"
+    },
+    {
+     "step": "read aloud: a reply with a formula, with math rendering on",
+     "duringOutage": "not reading with 13363 voices, 3 formulas shown, 0 of 1 speech rule maps loaded (failed: en-DcEC8Rfr.json)",
+     "worksAfterReturn": true,
+     "afterReturn": "reading aloud with 13363 voices, 3 formulas shown, 1 of 1 speech rule maps loaded"
+    },
+    {
+     "step": "voice input: dictate from the synthetic microphone",
+     "duringOutage": "not listening: Could not start voice recording.",
+     "worksAfterReturn": true,
+     "afterReturn": "transcribed \"Synthetic noise input for Kiroshi. The quick check passes Synthetic\""
+    },
+    {
+     "step": "notification sound: turn on Sound only, then a turn finishes",
+     "duringOutage": "played no sound when the turn finished; mode was Off; sound requests in this step: notification-completion-vyCCbYsz.mp3 502, notification-input-BJS4voY1.mp3 502",
+     "worksAfterReturn": true,
+     "afterReturn": "played 1 sound when the turn finished; mode was Sound only; sound requests in this step: none, the document loaded them"
+    }
+   ]
+  },
+  {
+   "part": "repeated-loads",
+   "result": "passed",
+   "observed": [
+    {
+     "cycle": 1,
+     "kind": "restart",
+     "usableMs": 1034,
+     "visibleMs": 1142
+    },
+    {
+     "cycle": 1,
+     "kind": "promotion",
+     "usableMs": 1071,
+     "visibleMs": 1185
+    },
+    {
+     "cycle": 1,
+     "kind": "rollback",
+     "usableMs": 974,
+     "visibleMs": 1093
+    },
+    {
+     "cycle": 2,
+     "kind": "restart",
+     "usableMs": 976,
+     "visibleMs": 1106
+    },
+    {
+     "cycle": 2,
+     "kind": "promotion",
+     "usableMs": 1035,
+     "visibleMs": 1151
+    },
+    {
+     "cycle": 2,
+     "kind": "rollback",
+     "usableMs": 1021,
+     "visibleMs": 1137
+    },
+    {
+     "cycle": 3,
+     "kind": "restart",
+     "usableMs": 1026,
+     "visibleMs": 1137
+    },
+    {
+     "cycle": 3,
+     "kind": "promotion",
+     "usableMs": 977,
+     "visibleMs": 1090
+    },
+    {
+     "cycle": 3,
+     "kind": "rollback",
+     "usableMs": 1050,
+     "visibleMs": 1154
+    }
+   ],
+   "cycles": [
+    {
+     "cycle": 1,
+     "kind": "restart",
+     "usableMs": 1034,
+     "visibleMs": 1142,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-1-restart-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 1,
+     "kind": "promotion",
+     "usableMs": 1071,
+     "visibleMs": 1185,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-1-promotion-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 1,
+     "kind": "rollback",
+     "usableMs": 974,
+     "visibleMs": 1093,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-1-rollback-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 2,
+     "kind": "restart",
+     "usableMs": 976,
+     "visibleMs": 1106,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-2-restart-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 2,
+     "kind": "promotion",
+     "usableMs": 1035,
+     "visibleMs": 1151,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-2-promotion-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 2,
+     "kind": "rollback",
+     "usableMs": 1021,
+     "visibleMs": 1137,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-2-rollback-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 3,
+     "kind": "restart",
+     "usableMs": 1026,
+     "visibleMs": 1137,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-3-restart-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 3,
+     "kind": "promotion",
+     "usableMs": 977,
+     "visibleMs": 1090,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-3-promotion-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    },
+    {
+     "cycle": 3,
+     "kind": "rollback",
+     "usableMs": 1050,
+     "visibleMs": 1154,
+     "work": {
+      "route": "pass",
+      "draft": "pass",
+      "turn": "pass",
+      "approval": "pass",
+      "terminalCommand": "pass"
+     },
+     "nativeRecoveryMenu": "shots/repeat-3-rollback-view-menu.png",
+     "codeCache": "37446360 bytes, 503 files"
+    }
+   ]
+  },
+  {
+   "part": "measurements",
+   "result": "passed",
+   "observed": {
+    "medians": {
+     "kiroshi-signed": {
+      "domReadyMs": 2101,
+      "visibleMs": 2218,
+      "firstContentfulPaintMs": 100,
+      "heapMb": 117.617572,
+      "nodes": 2942,
+      "requests": 796,
+      "rendererPssMb": 352.7734375
+     },
+     "kiroshi-signed-without-retention": {
+      "domReadyMs": 2145,
+      "visibleMs": 2253,
+      "firstContentfulPaintMs": 96,
+      "heapMb": 91.297288,
+      "nodes": 2269,
+      "requests": 143,
+      "rendererPssMb": 275.8408203125
+     },
+     "stock-signed": {
+      "domReadyMs": 2317,
+      "visibleMs": 2417,
+      "firstContentfulPaintMs": 76,
+      "heapMb": 79.45766,
+      "nodes": 2138,
+      "requests": 140,
+      "rendererPssMb": 258.46484375
+     },
+     "bundled": {
+      "domReadyMs": 2259,
+      "visibleMs": 2360,
+      "firstContentfulPaintMs": 92,
+      "heapMb": 59.680524,
+      "nodes": 2138,
+      "requests": null,
+      "rendererPssMb": 259.0966796875
+     }
+    },
+    "retentionCost": {
+     "heapMb": 26.320284,
+     "rendererPssMb": 76.9326171875,
+     "requests": 653,
+     "note": "Kiroshi with its retained list minus the same build with an empty list, served the same way; only index.html differs between them"
+    }
+   }
+  }
+ ],
+ "measurements": {
+  "retentionCost": {
+   "heapMb": 26.320284,
+   "rendererPssMb": 76.9326171875,
+   "requests": 653,
+   "note": "Kiroshi with its retained list minus the same build with an empty list, served the same way; only index.html differs between them"
+  }
+ }
+}

@@ -1,0 +1,198 @@
+{
+ "source": {
+  "sha256": "d0cddfd3730fc931c3052c0a441b27214422633d1c2d924f001e3a75ddb50aca",
+  "note": "run 7 at a3f1b3d, published results.json; the at-use records of the voice input, PNG paste and HEIC paste steps, as recorded"
+ },
+ "inventory": {
+  "app styles, image attachments and diff rendering": [
+   "assets/heic-to-Cb5hlEoT.js",
+   "assets/imageCompression.worker-BhDdalSY.js"
+  ],
+  "image attachments": [
+   "assets/heic-to-Cb5hlEoT.js"
+  ],
+  "voice input": [
+   "assets/pcmWorklet-ClyX_HQW.js"
+  ]
+ },
+ "steps": [
+  {
+   "id": "image attachment: paste a PNG into the composer",
+   "covers": [
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": "imageCompression\\.worker"
+    }
+   ]
+  },
+  {
+   "id": "image attachment: paste a HEIC photo into the composer",
+   "covers": [
+    {
+     "group": "image attachments",
+     "files": "heic-to"
+    },
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": "heic-to"
+    }
+   ]
+  },
+  {
+   "id": "voice input: dictate from the synthetic microphone",
+   "covers": [
+    {
+     "group": "voice input",
+     "files": "pcmWorklet"
+    }
+   ]
+  }
+ ],
+ "outage": [
+  {
+   "id": "image attachment: paste a PNG into the composer",
+   "covers": [
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": "imageCompression\\.worker"
+    }
+   ],
+   "ok": true,
+   "observed": "the composer shows the attached image",
+   "blocked": null,
+   "startedMs": 1797509281815,
+   "endedMs": 1797509284054,
+   "requests": []
+  },
+  {
+   "id": "image attachment: paste a HEIC photo into the composer",
+   "covers": [
+    {
+     "group": "image attachments",
+     "files": "heic-to"
+    },
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": "heic-to"
+    }
+   ],
+   "ok": false,
+   "observed": "could not be read as an image.      What should we build in project ?",
+   "blocked": null,
+   "startedMs": 1797509284595,
+   "endedMs": 1797509296738,
+   "requests": [
+    {
+     "path": "/assets/heic-to-Cb5hlEoT.js",
+     "status": 502,
+     "failure": null,
+     "answered": false
+    },
+    {
+     "path": "/assets/heic-to-Cb5hlEoT.js",
+     "status": null,
+     "failure": "net::ERR_ABORTED",
+     "answered": false
+    }
+   ]
+  },
+  {
+   "id": "voice input: dictate from the synthetic microphone",
+   "covers": [
+    {
+     "group": "voice input",
+     "files": "pcmWorklet"
+    }
+   ],
+   "ok": false,
+   "observed": "not listening: Could not start voice recording.",
+   "blocked": null,
+   "startedMs": 1797509309682,
+   "endedMs": 1797509321827,
+   "requests": []
+  }
+ ],
+ "afterReturn": [
+  {
+   "id": "image attachment: paste a PNG into the composer",
+   "covers": [
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": "imageCompression\\.worker"
+    }
+   ],
+   "ok": true,
+   "observed": "the composer shows the attached image",
+   "blocked": null,
+   "startedMs": 1797509441797,
+   "endedMs": 1797509444029,
+   "requests": [],
+   "serviceRequests": [
+    {
+     "path": "/assets/imageCompression.worker-BhDdalSY.js",
+     "status": 200,
+     "failure": null,
+     "answered": true
+    }
+   ]
+  },
+  {
+   "id": "image attachment: paste a HEIC photo into the composer",
+   "covers": [
+    {
+     "group": "image attachments",
+     "files": "heic-to"
+    },
+    {
+     "group": "app styles, image attachments and diff rendering",
+     "files": "heic-to"
+    }
+   ],
+   "ok": true,
+   "observed": "the composer shows the converted photo",
+   "blocked": null,
+   "startedMs": 1797509444512,
+   "endedMs": 1797509446916,
+   "requests": [
+    {
+     "path": "/assets/heic-to-Cb5hlEoT.js",
+     "status": 200,
+     "failure": null,
+     "answered": true
+    }
+   ],
+   "serviceRequests": [
+    {
+     "path": "/assets/heic-to-Cb5hlEoT.js",
+     "status": 200,
+     "failure": null,
+     "answered": true
+    }
+   ]
+  },
+  {
+   "id": "voice input: dictate from the synthetic microphone",
+   "covers": [
+    {
+     "group": "voice input",
+     "files": "pcmWorklet"
+    }
+   ],
+   "ok": true,
+   "observed": "transcribed \"Synthetic noise input for Kiroshi. The quick check passes Synthetic\"",
+   "blocked": null,
+   "startedMs": 1797509448307,
+   "endedMs": 1797509458554,
+   "requests": [],
+   "serviceRequests": [
+    {
+     "path": "/assets/pcmWorklet-ClyX_HQW.js",
+     "status": 200,
+     "failure": null,
+     "answered": true
+    }
+   ]
+  }
+ ],
+ "afterReturnLoad": []
+}

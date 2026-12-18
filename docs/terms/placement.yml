@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Placement
+description: >-
+  The [targets](target.yml) where a plugin may run: those its [bindings](binding.yml) assign it to and whose runtime meets its requirements. Placement decides where code runs and what it can reach, never what a caller is allowed to do.

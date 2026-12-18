@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Binding
+description: >-
+  Assigns a [policy](policy.yml) to the [Kiroshi Controller](kiroshi-controller.yml), an individual [Kiroshi Agent](kiroshi-agent.yml) or an Agent tag. A tag binding applies to the Agents that carry the tag. A plugin is assigned to a [target](target.yml) while at least one binding that applies there includes it. A binding is distinct from a thread binding, which approves a coding agent's session for one thread.
