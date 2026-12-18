@@ -292,7 +292,11 @@ const CONTROLS = {
   "adjusted-document-counts-only": (run) => (partOf(run, "version-mismatch").documentCounts.newer.loaded += 1),
   "missing-desktop-only": (run) => variantEvidenceOf(run).forEach((evidence) => delete evidence.desktops.older),
   "duplicate-setup-part": (run) => run.parts.push(structuredClone(partOf(run, "setup"))),
-  "wrong-kind-row": (run) => (run.loads[rowIndex(run, "older", "navigate-2: promotion")].kind = "kiroshi"),
+  // A wrong kind in the row and in the record that refers to it, so only the prescribed kind shows it.
+  "wrong-kind-row": (run) => {
+    run.loads[rowIndex(run, "older", "navigate-2: promotion")].kind = "kiroshi";
+    trialOf(run, "cross-version-promotion", "navigate-2").promotion.desktops.older.load.kind = "kiroshi";
+  },
   "missing-dom-time": (run) => (run.loads[rowIndex(run, "older", "reload-1: reload probe")].domReadyMs = null),
   "missing-visible-time": (run) => (run.loads[rowIndex(run, "older", "reload-2: reload probe")].visibleMs = null),
   "empty-document-counts": (run) => (partOf(run, "cross-version-promotion").documentCounts = {}),
@@ -307,6 +311,8 @@ const CONTROLS = {
   "missing-all-promotion-trials": (run) => (partOf(run, "cross-version-promotion").trials = []),
   "missing-rollback-part": (run) => run.parts.splice(run.parts.indexOf(partOf(run, "cross-version-rollback")), 1),
   "missing-mismatch-part": (run) => run.parts.splice(run.parts.indexOf(partOf(run, "version-mismatch")), 1),
+  "missing-setup-part": (run) => run.parts.splice(run.parts.indexOf(partOf(run, "setup")), 1),
+  "missing-provenance-part": (run) => run.parts.splice(run.parts.indexOf(partOf(run, "provenance")), 1),
   "missing-end-restart": (run) => delete partOf(run, "cross-version-rollback").handover,
   "missing-watch-source": (run) => delete run.watchRequests.older,
   "wrong-watch-source": (run) => ([run.watchRequests.older, run.watchRequests.newer] = [run.watchRequests.newer, run.watchRequests.older]),
@@ -380,6 +386,9 @@ test("missing proof blocks and a contradiction fails; a removed rollback part le
   }
   assert.equal(resultOf("missing-desktop-only")["cross-version-rollback"].result, "failed");
   assert.equal(resultOf("duplicate-setup-part").setup.result, "failed");
+  assert.equal(resultOf("missing-setup-part").setup.result, "blocked");
+  assert.equal(resultOf("missing-provenance-part").provenance.result, "blocked");
+  assert.equal(resultOf("wrong-kind-row")["cross-version-promotion"].result, "failed");
 });
 
 test("the cross-release report names both releases, the accepted upstream CI failure with its reason, the staging service and each sequence", () => {
