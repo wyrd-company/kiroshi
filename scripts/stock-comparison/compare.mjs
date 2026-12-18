@@ -235,8 +235,16 @@ try {
   results.notes.push(`Stopped: ${error.stack}`);
 } finally {
   results.finishedAt = now();
-  const settled = settle({ steps: results.steps, review, gaps: GAPS, hosts: { bundled: results.arms.bundled?.hostname, kiroshi: results.arms.kiroshi?.hostname } });
-  results.result = stepFilter || results.steps.length !== STEPS.length || results.notes.some((note) => note.startsWith("Stopped")) ? "failed" : settled.result;
+  const settled = settle({
+    steps: results.steps,
+    review,
+    gaps: GAPS,
+    hosts: { bundled: results.arms.bundled?.hostname, kiroshi: results.arms.kiroshi?.hostname },
+    expectedSteps: STEPS.length,
+    stepsFilter: results.stepsFilter,
+    notes: results.notes,
+  });
+  results.result = settled.result;
   results.settled = settled;
   save();
   writeFileSync(join(out, "report.md"), reportMarkdown(results, settled));

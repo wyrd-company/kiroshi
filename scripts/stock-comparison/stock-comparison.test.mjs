@@ -1,15 +1,21 @@
 // Tests the stock comparison's decisions on synthetic observations, with negative controls, and
 // that every change in the change set names the surface it reaches and what compares it.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import changeSet from "../../derivation/change-set.mjs";
 import { CHANGED_SURFACES, EVIDENCE, surfaceOf } from "./changed-surfaces.mjs";
-import { STEPS } from "./scenario.mjs";
-import { brandOccurrences, comparable, diagnosticsView, differences, identityAudit, normalizeText, NOTICE, settle, volatileView } from "./verdict.mjs";
+import { classifyPreviewPixels, STEPS } from "./scenario.mjs";
+import { split, surface } from "./surface.mjs";
+import { brandOccurrences, comparable, diagnosticsView, differences, identityAudit, normalizeText, NOTICE, reportMarkdown, settle, volatileView } from "./verdict.mjs";
 
 const ACTUAL_REVIEW = JSON.parse(readFileSync(new URL("./identity-review.json", import.meta.url), "utf8"));
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const REVIEW = { reasons: ["author", "desktop"], contexts: [{ context: "<time> ¦ [T3 Code]", reason: "author" }] };
 
@@ -72,15 +78,27 @@ test("a volatile view compares its words and controls, not its numbers", () => {
   assert.equal(differences(comparable({ ...a, controls: [] }), comparable({ ...c })).length, 1);
 });
 
-test("Settings → Diagnostics compares its structure, not the machine's processes", () => {
-  const page = (lead, rows) => ({ route: "#/settings/diagnostics", lines: ["Diagnostics", lead, "Resource monitor", ...rows, "Resource History", "Trace Diagnostics", "Latest Failures"], controls: rows.map((row) => `button: Send SIGINT to ${row}`) });
-  const bundled = diagnosticsView(page("Live native counters", ["bash", "bash", "node-MainThread"]));
-  const kiroshi = diagnosticsView(page("Live native counters", ["No process resource samples found for this window."]));
+test("Settings → Diagnostics compares its structure and stable controls, not live process rows", () => {
+  const stable = ["button: Close", "button: 15m [pressed=true disabled=false]", "button: Open logs folder", "button: host-a"];
+  const page = (lead, rows, extraControls = []) => ({
+    route: "#/settings/diagnostics",
+    lines: ["Diagnostics", lead, "Resource monitor", ...rows, "Resource History", "Trace Diagnostics", "Latest Failures"],
+    controls: [...extraControls, ...rows.flatMap((row) => [`button: Collapse ${row}`, "button: Send SIGINT", "button: Send SIGKILL", "button: Show full error [expanded=false]", "button: Copy trace ID"])],
+  });
+  const bundled = diagnosticsView(page("Live native counters", ["bash", "node-MainThread"], stable), "host-a");
+  const kiroshi = diagnosticsView(page("Live native counters", ["No process resource samples found for this window."], ["button: Close", "button: 15m [pressed=true disabled=false]", "button: Open logs folder", "button: host-b"]), "host-b");
   assert.deepEqual(differences(comparable(bundled), comparable(kiroshi)), []);
+  // Negative control: dropping a stable control such as Open logs folder fails parity.
+  const missingOpenLogs = diagnosticsView(page("Live native counters", [], stable.filter((control) => control !== "button: Open logs folder")), "host-a");
+  const missingControlDiff = differences(comparable(bundled), comparable(missingOpenLogs));
+  assert.ok(missingControlDiff.some((diff) => diff.path.startsWith("controls[") && diff.bundled === "button: Open logs folder"));
+  // Negative control: changing a stable control's state fails parity.
+  const flippedRange = diagnosticsView(page("Live native counters", [], stable.map((control) => (control.includes("15m") ? "button: 15m [pressed=false disabled=false]" : control))), "host-a");
+  assert.equal(differences(comparable(bundled), comparable(flippedRange))[0].path, "controls[1]");
   // A section that is missing, or different text before the first section, is still a mismatch.
-  const missing = diagnosticsView({ ...page("Live native counters", []), lines: ["Diagnostics", "Live native counters", "Resource monitor", "Trace Diagnostics", "Latest Failures"] });
+  const missing = diagnosticsView({ ...page("Live native counters", [], stable), lines: ["Diagnostics", "Live native counters", "Resource monitor", "Trace Diagnostics", "Latest Failures"] }, "host-a");
   assert.equal(differences(comparable(bundled), comparable(missing))[0].path, "sections[1]");
-  assert.equal(differences(comparable(bundled), comparable(diagnosticsView(page("Kiroshi counters", []))))[0].path, "lead[1]");
+  assert.equal(differences(comparable(bundled), comparable(diagnosticsView(page("Kiroshi counters", [], stable), "host-a")))[0].path, "lead[1]");
 });
 
 test("any other difference is a mismatch, with its path", () => {
@@ -149,6 +167,194 @@ test("reverted T3 Chat preset names fail the real identity review, and Welcome i
     const audit = identityAudit([regress], ACTUAL_REVIEW);
     assert.equal(audit.passed, false, `expected ${reverted} to fail the audit`);
     assert.equal(audit.unreviewed.length, 1, `expected ${reverted} to be unreviewed`);
+  }
+});
+
+test("surface() collector requires actual visible notice text and distinguishes an offscreen sidebar", async () => {
+  // Executes the real surface.mjs page.evaluate callback against a minimal DOM fixture.
+  async function runSurface({ brandText, brandTitle = null, unofficialLabel = null, sidebarX = 0, pageText = "" }) {
+    const makeEl = ({ tag = "DIV", text = "", attrs = {}, rect = { x: 0, y: 0, width: 100, height: 20 }, children = [] }) => {
+      const boxRect = { ...rect, left: rect.x, top: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height };
+      const el = {
+        tagName: tag,
+        innerText: text,
+        textContent: text,
+        attrs,
+        children,
+        rect: boxRect,
+        getClientRects: () => (rect.width > 0 && rect.height > 0 ? [boxRect] : []),
+        getBoundingClientRect: () => boxRect,
+        getAttribute: (name) => (name in attrs ? attrs[name] : null),
+        hasAttribute: (name) => name in attrs && attrs[name] !== null,
+        contains: (other) => other === el || children.some((child) => child.contains(other)),
+        closest: () => null,
+        querySelectorAll: () => [],
+      };
+      return el;
+    };
+    const labelEl = unofficialLabel ? makeEl({ tag: "SPAN", text: unofficialLabel, attrs: { "data-kiroshi-unofficial": "" }, rect: { x: sidebarX + 80, y: 12, width: 60, height: 16 } }) : null;
+    const brandEl = makeEl({
+      tag: "A",
+      text: [brandText, unofficialLabel].filter(Boolean).join(" "),
+      attrs: { "aria-label": "Kiroshi home", ...(brandTitle !== null ? { title: brandTitle } : {}) },
+      rect: { x: sidebarX + 12, y: 10, width: 140, height: 24 },
+      children: labelEl ? [labelEl] : [],
+    });
+    const sidebarEl = makeEl({ tag: "DIV", text: brandEl.textContent, attrs: { "data-slot": "sidebar-container" }, rect: { x: sidebarX, y: 0, width: 256, height: 900 }, children: [brandEl] });
+    const mainEl = makeEl({ tag: "MAIN", text: pageText || "Hello", rect: { x: 256, y: 0, width: 1184, height: 900 } });
+    const bodyEl = makeEl({ tag: "BODY", text: `${sidebarEl.textContent}\n${mainEl.textContent}`, rect: { x: 0, y: 0, width: 1440, height: 900 }, children: [sidebarEl, mainEl] });
+    const textNodesFor = (root) => {
+      if (root === brandEl) return [{ textContent: brandText, parentElement: brandEl }, ...(labelEl ? [{ textContent: unofficialLabel, parentElement: labelEl }] : [])];
+      if (root === labelEl) return [{ textContent: unofficialLabel, parentElement: labelEl }];
+      return [
+        { textContent: brandText, parentElement: brandEl },
+        ...(labelEl ? [{ textContent: unofficialLabel, parentElement: labelEl }] : []),
+        { textContent: mainEl.textContent, parentElement: mainEl },
+      ];
+    };
+    const fakePage = {
+      async evaluate(fn, arg) {
+        const saved = { document: globalThis.document, window: globalThis.window, location: globalThis.location, getComputedStyle: globalThis.getComputedStyle, NodeFilter: globalThis.NodeFilter };
+        globalThis.window = { innerWidth: 1440, innerHeight: 900 };
+        globalThis.location = { hash: "#/env/thread" };
+        globalThis.getComputedStyle = () => ({ visibility: "visible", opacity: "1" });
+        globalThis.NodeFilter = { SHOW_TEXT: 4 };
+        globalThis.document = {
+          title: "Kiroshi (Beta)",
+          body: bodyEl,
+          activeElement: bodyEl,
+          querySelectorAll(selector) {
+            if (selector.includes('aria-label$=" home"')) return [brandEl];
+            if (selector === '[data-slot="sidebar-container"]') return [sidebarEl];
+            if (selector === "main") return [mainEl];
+            if (selector === "[data-kiroshi-unofficial]") return labelEl ? [labelEl] : [];
+            if (selector.includes("[aria-label]")) return [brandEl];
+            return [];
+          },
+          createTreeWalker(root) {
+            const nodes = textNodesFor(root);
+            let idx = -1;
+            return {
+              currentNode: null,
+              nextNode() {
+                idx += 1;
+                if (idx >= nodes.length) return false;
+                this.currentNode = nodes[idx];
+                return true;
+              },
+            };
+          },
+        };
+        try {
+          return fn(arg);
+        } finally {
+          Object.assign(globalThis, saved);
+        }
+      },
+    };
+    const raw = await surface(fakePage, { notice: NOTICE });
+    return split(raw, { surfaceName: "thread", occurrences: brandOccurrences });
+  }
+
+  // Negative control: a plain Kiroshi home link with no title, no unofficial label, and no full notice fails.
+  const plain = await runSurface({ brandText: "Kiroshi" });
+  assert.equal(plain.identity.notice, null);
+  const plainAudit = identityAudit([step("resume-thread", {}, { kiroshi: { identity: [plain.identity] } })], ACTUAL_REVIEW);
+  assert.equal(plainAudit.passed, false);
+  assert.deepEqual(plainAudit.unexpectedWithoutNotice, ["resume-thread (thread)"]);
+
+  // Collapsed offscreen sidebar (x = -256, width = 256) with notice intact: not counted as visible, distinguished as offscreen.
+  const offscreen = await runSurface({ brandText: "Kiroshi", brandTitle: NOTICE, unofficialLabel: "unofficial", sidebarX: -256 });
+  assert.equal(offscreen.identity.notice, null);
+  assert.equal(offscreen.identity.sidebarOffscreen, true);
+  assert.ok(offscreen.identity.offscreenNotice);
+  const offscreenAudit = identityAudit([step("shortcuts", {}, { kiroshi: { identity: [offscreen.identity] } })], ACTUAL_REVIEW);
+  assert.equal(offscreenAudit.passed, true);
+  assert.equal(offscreenAudit.notices.length, 0);
+  assert.deepEqual(offscreenAudit.offscreenSidebar, ["shortcuts (thread)"]);
+
+  // Negative control: offscreen sidebar whose notice was also removed fails.
+  const offscreenNoNotice = await runSurface({ brandText: "Kiroshi", sidebarX: -256 });
+  const offscreenFail = identityAudit([step("shortcuts", {}, { kiroshi: { identity: [offscreenNoNotice.identity] } })], ACTUAL_REVIEW);
+  assert.equal(offscreenFail.passed, false);
+  assert.deepEqual(offscreenFail.unexpectedWithoutNotice, ["shortcuts (thread)"]);
+
+  // Visible sidebar with actual notice passes and counts as visible.
+  const visible = await runSurface({ brandText: "Kiroshi", brandTitle: NOTICE, unofficialLabel: "unofficial", sidebarX: 0 });
+  assert.ok(visible.identity.notice?.includes("full unofficial-build notice"));
+  const visibleAudit = identityAudit([step("resume-thread", {}, { kiroshi: { identity: [visible.identity] } })], ACTUAL_REVIEW);
+  assert.equal(visibleAudit.passed, true);
+  assert.equal(visibleAudit.notices.length, 1);
+});
+
+test("preview canvas classification rejects blank and stale frames and recognizes both fixture markers", () => {
+  const makeFrame = (bandRgb, { withText = true, bg = [255, 255, 255, 255] } = {}) => {
+    const width = 40;
+    const height = 30;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        let px = bg;
+        if (bandRgb && y < 6) px = [...bandRgb, 255];
+        else if (withText && y >= 10 && y < 12 && x >= 4 && x < 24) px = [0, 0, 0, 255];
+        rgba.set(px, (y * width + x) * 4);
+      }
+    }
+    return { rgba, width, height };
+  };
+  const blankWhite = makeFrame(null, { withText: false });
+  assert.equal(classifyPreviewPixels(blankWhite.rgba, blankWhite.width, blankWhite.height).marker, "blank");
+  const blankTransparent = makeFrame(null, { withText: false, bg: [0, 0, 0, 0] });
+  assert.equal(classifyPreviewPixels(blankTransparent.rgba, blankTransparent.width, blankTransparent.height).marker, "blank");
+  const frame1 = makeFrame([0, 102, 204]);
+  assert.equal(classifyPreviewPixels(frame1.rgba, frame1.width, frame1.height).marker, "frame1");
+  const frame2 = makeFrame([0, 136, 68]);
+  assert.equal(classifyPreviewPixels(frame2.rgba, frame2.width, frame2.height).marker, "frame2");
+  // Stale check: frame 1 does not satisfy frame 2.
+  assert.notEqual(classifyPreviewPixels(frame1.rgba, frame1.width, frame1.height).marker, "frame2");
+});
+
+test("incomplete and preflight-failed runs fail in settled result, JSON, Markdown report and CLI exit code", () => {
+  const empty = settle({ steps: [], review: REVIEW, expectedSteps: 18, notes: ["Stopped: missing build"] });
+  assert.equal(empty.result, "failed");
+  const emptyMd = reportMarkdown({ result: empty.result, startedAt: "2026-12-18T00:00:00Z", steps: [], notes: ["Stopped: missing build"] }, empty);
+  assert.equal(emptyMd.split("\n")[0], "# Stock comparison: failed");
+
+  const partial = settle({ steps: [step("same", { lines: ["Done"] })], review: REVIEW, expectedSteps: 18 });
+  assert.equal(partial.result, "failed");
+  assert.equal(reportMarkdown({ result: partial.result, startedAt: "2026-12-18T00:00:00Z", steps: [] }, partial).split("\n")[0], "# Stock comparison: failed");
+
+  const filtered = settle({ steps: [step("same", { lines: ["Done"] })], review: REVIEW, stepsFilter: "shortcuts" });
+  assert.equal(filtered.result, "failed");
+
+  // Exercise the actual CLI on a missing build input.
+  const scratch = mkdtempSync(join(tmpdir(), "kcmp-cli-preflight-"));
+  try {
+    let status = 0;
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          join(REPO_ROOT, "scripts/stock-comparison/compare.mjs"),
+          "--input", join(REPO_ROOT, "release-inputs/v0.1.16.json"),
+          "--kiroshi", join(scratch, "missing-build"),
+          "--downloads", join(scratch, "missing-downloads"),
+          "--image", "ksc9-signed2:0.1.16",
+          "--out", join(scratch, "out"),
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    } catch (error) {
+      status = error.status;
+    }
+    assert.equal(status, 1);
+    const json = JSON.parse(readFileSync(join(scratch, "out/results.json"), "utf8"));
+    const md = readFileSync(join(scratch, "out/report.md"), "utf8");
+    assert.equal(json.result, "failed");
+    assert.equal(json.settled.result, "failed");
+    assert.equal(md.split("\n")[0], "# Stock comparison: failed");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 

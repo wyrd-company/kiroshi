@@ -19,6 +19,69 @@ const REPLAY_MODELS = ["Showcase", "Plan and reads", "Write approval", "Question
 export const PROJECT = "/home/t3/project";
 export const REMOTE_PROJECT = "/home/t3/remote-sandbox";
 export const PREVIEW_URL = "http://127.0.0.1:8000/";
+export const PREVIEW_URL_FRAME2 = "http://127.0.0.1:8000/?frame=2";
+
+const PREVIEW_HTML_FRAME1 = '<!doctype html><title>Synthetic preview</title><body style="margin:0;background:#ffffff;color:#000000;font-family:sans-serif"><div style="width:100%;height:120px;background:#0066cc"></div><h1 id="synthetic-preview" style="margin:24px;font-size:36px;font-weight:900">Synthetic preview page (frame 1)</h1></body>\n';
+const PREVIEW_HTML_FRAME2 = '<!doctype html><title>Synthetic preview</title><body style="margin:0;background:#ffffff;color:#000000;font-family:sans-serif"><div style="width:100%;height:120px;background:#008844"></div><h1 id="synthetic-preview" style="margin:24px;font-size:36px;font-weight:900">Synthetic preview page (frame 2)</h1></body>\n';
+
+/**
+ * Classifies an RGBA sample from the active preview canvas against the two synthetic fixture
+ * markers (frame 1 blue band #0066cc, frame 2 green band #008844, each over a white page with
+ * dark heading pixels). Blank, transparent, or non-fixture frames classify as "blank" or "other".
+ */
+export function classifyPreviewPixels(rgba, width, height) {
+  const total = width * height;
+  if (!(total > 0) || !rgba || rgba.length < total * 4) return { marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
+  let blue = 0;
+  let green = 0;
+  let white = 0;
+  let dark = 0;
+  for (let i = 0; i < total * 4; i += 4) {
+    const r = rgba[i];
+    const g = rgba[i + 1];
+    const b = rgba[i + 2];
+    const a = rgba[i + 3];
+    if (a < 200) continue;
+    if (r < 70 && g >= 60 && g <= 155 && b > 155 && b - r >= 90) blue += 1;
+    else if (r < 70 && g > 95 && b >= 25 && b <= 115 && g - r >= 50) green += 1;
+    else if (r > 220 && g > 220 && b > 220) white += 1;
+    else if (r < 70 && g < 70 && b < 70) dark += 1;
+  }
+  const round = (n) => Number((n / total).toFixed(4));
+  const blueRatio = round(blue);
+  const greenRatio = round(green);
+  const whiteRatio = round(white);
+  const darkRatio = round(dark);
+  let marker = "other";
+  if (blueRatio >= 0.05 && greenRatio < 0.01 && whiteRatio >= 0.25 && darkRatio >= 0.002) marker = "frame1";
+  else if (greenRatio >= 0.05 && blueRatio < 0.01 && whiteRatio >= 0.25 && darkRatio >= 0.002) marker = "frame2";
+  else if (blueRatio < 0.01 && greenRatio < 0.01 && darkRatio < 0.002) marker = "blank";
+  return { marker, blueRatio, greenRatio, whiteRatio, darkRatio };
+}
+
+async function samplePreviewCanvas(page) {
+  const sampled = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+    };
+    const canvas = [...document.querySelectorAll("[data-server-browser-surface] canvas")].find((el) => visible(el) && el.width > 0 && el.height > 0) ?? null;
+    if (!canvas) return { found: false, width: 0, height: 0, rgba: null };
+    const sampleW = Math.min(320, canvas.width);
+    const sampleH = Math.min(240, canvas.height);
+    const scratch = document.createElement("canvas");
+    scratch.width = sampleW;
+    scratch.height = sampleH;
+    const ctx = scratch.getContext("2d");
+    ctx.drawImage(canvas, 0, 0, sampleW, sampleH);
+    const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
+    return { found: true, width: canvas.width, height: canvas.height, sampleW, sampleH, rgba: Array.from(data) };
+  });
+  if (!sampled.found) return { found: false, width: 0, height: 0, marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
+  const classified = classifyPreviewPixels(sampled.rgba, sampled.sampleW, sampled.sampleH);
+  return { found: true, width: sampled.width, height: sampled.height, ...classified };
+}
 const SETTINGS_REGION = '[role="dialog"][aria-label="Settings"] [role="region"]';
 const TITLES = {
   existing: "Synthetic existing thread",
@@ -600,13 +663,33 @@ export const STEPS = [
       const field = page.getByPlaceholder("Search or enter URL").first();
       await field.waitFor({ state: "visible", timeout: 15_000 });
       for (let attempt = 0; attempt < 60 && !(await field.isEnabled()); attempt += 1) await sleep(500);
-      const before = Number(context.environment.desktopShell("wc -l < /home/t3/preview/requests.log 2>/dev/null || echo 0"));
-      await field.fill(PREVIEW_URL);
-      await field.press("Enter");
-      const loaded = await waitFor(() => Number(context.environment.desktopShell("wc -l < /home/t3/preview/requests.log 2>/dev/null || echo 0")) > before, "The preview did not load the page", 30_000, 500).then(() => true, () => false);
-      check(step, "the server browser loaded the page", loaded, PREVIEW_URL);
-      await sleep(1500);
+      const writePreviewHtml = (html) => context.environment.desktopShell(`cat <<'KIROSHI_PREVIEW_EOF' > /home/t3/preview/index.html\n${html}KIROSHI_PREVIEW_EOF`);
+      const navigateAndSample = async (url, html, expectedMarker) => {
+        writePreviewHtml(html);
+        const before = Number(context.environment.desktopShell("wc -l < /home/t3/preview/requests.log 2>/dev/null || echo 0"));
+        await field.fill(url);
+        await field.press("Enter");
+        const loaded = await waitFor(() => Number(context.environment.desktopShell("wc -l < /home/t3/preview/requests.log 2>/dev/null || echo 0")) > before, `The preview did not request ${url}`, 30_000, 500).then(() => true, () => false);
+        let sample = await samplePreviewCanvas(page);
+        if (loaded && sample.marker !== expectedMarker) {
+          const deadline = Date.now() + 15_000;
+          while (Date.now() < deadline && sample.marker !== expectedMarker) {
+            await sleep(500);
+            sample = await samplePreviewCanvas(page);
+          }
+        }
+        return { loaded, sample };
+      };
+      const first = await navigateAndSample(PREVIEW_URL, PREVIEW_HTML_FRAME1, "frame1");
+      check(step, "the server browser loaded fixture frame 1", first.loaded, PREVIEW_URL);
+      check(step, "the active preview canvas painted fixture frame 1", first.sample.found && first.sample.marker === "frame1", first.sample);
+      const second = await navigateAndSample(PREVIEW_URL_FRAME2, PREVIEW_HTML_FRAME2, "frame2");
+      check(step, "the server browser loaded fixture frame 2", second.loaded, PREVIEW_URL_FRAME2);
+      check(step, "the active preview canvas updated to fixture frame 2 (not stale)", second.sample.found && second.sample.marker === "frame2", second.sample);
+      await sleep(1000);
       step.facts.address = await field.inputValue();
+      step.facts.previewMarkers = [first.sample.marker, second.sample.marker];
+      step.facts._previewFrames = { frame1: first.sample, frame2: second.sample };
       const facts = await read(context, step, "browser preview", { regions: [] });
       step.facts.tabs = facts.controls.filter((control) => /Synthetic preview|127\.0\.0\.1|Browser|Close /u.test(control));
     },
@@ -727,7 +810,7 @@ export const STEPS = [
         const entry = { route: facts.route, lines: lines(facts, "dialog"), controls: facts.controls };
         if (!entry.lines.join("\n").includes(SETTINGS_VIEWS[target].text)) missing.push(name);
         if (target === "diagnostics") {
-          step.facts.settings[name] = diagnosticsView(entry);
+          step.facts.settings[name] = diagnosticsView(entry, context.hostname);
           continue;
         }
         step.facts.settings[name] = VOLATILE.has(target) ? volatileView(entry, context.hostname) : entry;

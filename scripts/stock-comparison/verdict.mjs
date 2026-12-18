@@ -51,17 +51,35 @@ export function volatileView(entry, host) {
 // The sections of Settings → Diagnostics, in the order the stock page shows them.
 export const DIAGNOSTICS_SECTIONS = ["Resource monitor", "Resource History", "Trace Diagnostics", "Latest Failures"];
 
+// Per-process and per-failure-row controls whose count depends on live OS processes and server
+// trace failures; every other control on Settings → Diagnostics (such as Close, scope pickers,
+// range buttons, Refresh, details buttons, Open logs folder, and environment buttons) is stable
+// and compared with its state.
+const DIAGNOSTICS_DYNAMIC_CONTROL = /^button: (?:Collapse |Expand |Send SIGINT\b|Send SIGKILL\b|Show full (?:error|message)\b|Hide full (?:error|message)\b|Copy trace ID\b)/u;
+
 /**
  * Settings → Diagnostics is a live view of the machine: its processes, the samples the server took
- * when the machine was busy, and the server's own trace failures, with a control per process. The
- * same window lists different processes and samples from one moment to the next, so the view is
- * compared by what the page says before its first section and which sections it shows, in order;
- * its other lines and its controls are recorded under `_lines` and `_controls`.
+ * when the machine was busy, and the server's own trace failures, with a control per process or
+ * failure row. The view is compared by what the page says before its first section, which sections
+ * it shows in order, and all stable controls with their states; live process/failure rows and
+ * their per-row controls are recorded under `_lines`, `_controls` and `_dynamicControls`.
  */
-export function diagnosticsView(entry) {
+export function diagnosticsView(entry, host) {
   const start = entry.lines.indexOf(DIAGNOSTICS_SECTIONS[0]);
   const lead = start >= 0 ? entry.lines.slice(0, start) : entry.lines;
-  return { route: entry.route, lead, sections: entry.lines.filter((line) => DIAGNOSTICS_SECTIONS.includes(line)), _lines: start >= 0 ? entry.lines.slice(start) : [], _controls: entry.controls };
+  const named = (text) => (host ? text.split(host).join("<local-host>") : text);
+  const allControls = (entry.controls ?? []).map(named);
+  const controls = allControls.filter((control) => !DIAGNOSTICS_DYNAMIC_CONTROL.test(control));
+  const dynamicControls = allControls.filter((control) => DIAGNOSTICS_DYNAMIC_CONTROL.test(control));
+  return {
+    route: entry.route,
+    lead,
+    sections: entry.lines.filter((line) => DIAGNOSTICS_SECTIONS.includes(line)),
+    controls,
+    _lines: start >= 0 ? entry.lines.slice(start) : [],
+    _controls: allControls,
+    _dynamicControls: dynamicControls,
+  };
 }
 
 // Kiroshi's identity, which parity sets aside and the identity audit records. In the bundled
@@ -178,10 +196,15 @@ export function identityAudit(steps, review) {
   const unreviewed = [...distinct.values()].filter((row) => !own(row) && !row.reason && !row.question);
   const unknownReasons = review.contexts.filter((entry) => (entry.reason || !entry.question) && !review.reasons.includes(entry.reason));
   const approvedNoticeExceptions = new Set((review.noticeExceptions ?? []).map((entry) => entry.surface));
-  const withoutNotice = steps.filter((step) => step.kiroshi?.frontend === "kiroshi").flatMap((step) => (step.kiroshi.identity ?? []).filter((surface) => !surface.notice).map((surface) => `${step.id} (${surface.surface})`));
+  const kiroshiSurfaces = steps
+    .filter((step) => step.kiroshi?.frontend === "kiroshi")
+    .flatMap((step) => (step.kiroshi.identity ?? []).map((surface) => ({ label: `${step.id} (${surface.surface})`, ...surface })));
+  const offscreenSidebar = kiroshiSurfaces.filter((surface) => !surface.notice && surface.sidebarOffscreen && surface.offscreenNotice).map((surface) => surface.label);
+  const withoutNotice = kiroshiSurfaces.filter((surface) => !surface.notice && !(surface.sidebarOffscreen && surface.offscreenNotice)).map((surface) => surface.label);
   const unexpectedWithoutNotice = withoutNotice.filter((surface) => !approvedNoticeExceptions.has(surface));
   return {
-    surfaces: steps.filter((step) => step.kiroshi?.frontend === "kiroshi").reduce((count, step) => count + (step.kiroshi.identity?.length ?? 0), 0),
+    surfaces: kiroshiSurfaces.length,
+    offscreenSidebar,
     withoutNotice,
     approvedNoticeExceptions: withoutNotice.filter((surface) => approvedNoticeExceptions.has(surface)),
     unexpectedWithoutNotice,
@@ -203,7 +226,7 @@ export const worst = (results) => results.reduce((current, next) => (RANK[next] 
  * the worst of the steps and the audit; `gaps` lists what the comparison did not cover, which the
  * report names and which never counts as a pass.
  */
-export function settle({ steps, review, gaps = [], hosts = {} }) {
+export function settle({ steps, review, gaps = [], hosts = {}, expectedSteps = null, stepsFilter = null, notes = [] }) {
   const settled = steps.map((step) => {
     const failures = [];
     for (const arm of ARMS) {
@@ -220,17 +243,24 @@ export function settle({ steps, review, gaps = [], hosts = {} }) {
     return { id: step.id, title: step.title, surfaces: step.surfaces ?? [], result, failures, mismatches };
   });
   const identity = identityAudit(steps, review);
-  const results = [...settled.map((step) => step.result), identity.passed ? "passed" : "pending-decision"];
-  return { result: worst(results), steps: settled, identity, gaps, passed: settled.filter((step) => step.result === "passed").length, total: settled.length };
+  const incompleteReasons = [];
+  if (stepsFilter) incompleteReasons.push(`filtered by --steps ${stepsFilter}`);
+  if (steps.length === 0) incompleteReasons.push("no steps ran");
+  else if (expectedSteps !== null && steps.length !== expectedSteps) incompleteReasons.push(`only ${steps.length} of ${expectedSteps} steps ran`);
+  if (notes.some((note) => note.startsWith("Stopped"))) incompleteReasons.push("stopped before completion");
+  const results = [...settled.map((step) => step.result), identity.passed ? "passed" : "pending-decision", ...(incompleteReasons.length ? ["failed"] : [])];
+  return { result: worst(results), incompleteReasons, steps: settled, identity, gaps, passed: settled.filter((step) => step.result === "passed").length, total: settled.length };
 }
 
 const cell = (value) => String(value ?? "").replace(/\|/gu, "\\|").replace(/\n/gu, " ");
 
 /** The report a reviewer reads: inputs, each step, mismatches, the identity audit and gaps. */
 export function reportMarkdown(results, settled) {
-  const lines = [`# Stock comparison: ${settled.result}`, ""];
+  const verdict = results.result ?? settled.result;
+  const lines = [`# Stock comparison: ${verdict}`, ""];
   const provenance = results.provenance ?? {};
   lines.push(`Kiroshi revision \`${provenance.kiroshiRevision ?? "unknown"}\`, release input \`${provenance.releaseInput?.tag ?? "?"}\` at \`${provenance.releaseInput?.commit ?? "?"}\`. Started ${results.startedAt}, finished ${results.finishedAt ?? "?"}.`, "");
+  if (settled.incompleteReasons?.length) lines.push(`Incomplete run (${settled.incompleteReasons.join("; ")}).`, "");
   if (provenance.builds) lines.push(`Build: \`${provenance.builds.kiroshi?.listingSha256}\` (${provenance.builds.kiroshi?.files} files, built at \`${provenance.builds.kiroshi?.revision}\`${provenance.builds.kiroshi?.sameRevision ? "" : ", same build inputs"}). Image \`${provenance.image?.name}\` with Desktop and server \`${provenance.releaseInput?.version}\`.`, "");
   for (const arm of ARMS) {
     const setup = results.arms?.[arm];
@@ -250,9 +280,11 @@ export function reportMarkdown(results, settled) {
   for (const [notice, where] of byNotice) lines.push(`| ${cell(notice)} | ${where.length} surfaces: ${cell(where.join(", "))} |`);
   const surfacesRead = settled.identity.surfaces;
   if (surfacesRead) {
+    const offscreen = settled.identity.offscreenSidebar ?? [];
     const approved = settled.identity.approvedNoticeExceptions ?? [];
     const unexpected = settled.identity.unexpectedWithoutNotice ?? [];
-    const parts = [`Kiroshi surfaces read: ${surfacesRead}; with a notice: ${settled.identity.notices.length}.`];
+    const parts = [`Kiroshi surfaces read: ${surfacesRead}; with a visible notice: ${settled.identity.notices.length}.`];
+    if (offscreen.length) parts.push(`Sidebar collapsed offscreen (notice present on collapsed sidebar, not on screen): ${offscreen.length} (${offscreen.join(", ")}).`);
     if (approved.length) parts.push(`Approved exception: ${approved.join(", ")}.`);
     if (unexpected.length) parts.push(`**Unexpected surfaces without a notice**: ${unexpected.join(", ")}.`);
     else if (settled.identity.withoutNotice.length === 0) parts.push("Without one: none.");

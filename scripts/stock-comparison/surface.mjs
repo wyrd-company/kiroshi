@@ -19,6 +19,12 @@ export async function surface(page, { regions = Object.keys(REGIONS), controlsIn
   return page.evaluate(
     ({ regions: wanted, selectors, controlsIn: scope, notice: noticeText }) => {
       const shown = (element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
+      const inViewport = (element) => {
+        if (!shown(element)) return false;
+        if (getComputedStyle(element).opacity === "0") return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+      };
       const box = (element) => {
         const rect = element.getBoundingClientRect();
         return [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)];
@@ -61,9 +67,9 @@ export async function surface(page, { regions = Object.keys(REGIONS), controlsIn
           });
       }
       // Every mention of the app's name the surface shows: its text, labels and title, including
-      // the home link's, and where the unofficial-build notice shows.
+      // the home link's, and where an actual unofficial-build notice is visibly shown in the
+      // viewport (distinguishing a collapsed offscreen sidebar from missing notice text).
       const labels = [...document.querySelectorAll("[aria-label], [title], img[alt]")].filter(shown).map((element) => `${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""} ${element.getAttribute("alt") ?? ""}`.trim());
-      const notices = [];
       // The words of an element's text nodes, each apart, as a reader sees "Kiroshi unofficial".
       const words = (element) => {
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -71,10 +77,38 @@ export async function surface(page, { regions = Object.keys(REGIONS), controlsIn
         while (walker.nextNode()) if (walker.currentNode.textContent.trim()) found.push(walker.currentNode.textContent.trim());
         return found.join(" ");
       };
-      if (brand) notices.push(`sidebar home link "${words(brand)}"${brand.getAttribute("title") === noticeText ? " with the full notice as its title" : ""}`);
-      if ([...document.querySelectorAll("[data-kiroshi-unofficial]")].some(shown)) notices.push("unofficial label beside the name");
-      if (document.body.innerText.includes(noticeText)) notices.push("full notice in the page text");
-      out.identity = { text: [document.title, brand ? brand.innerText : "", ...Object.values(out.regions).flatMap((items) => items.flatMap((item) => item.lines)), ...labels].join("\n"), brand: brand ? { label: brand.getAttribute("aria-label"), text: words(brand), title: brand.getAttribute("title") } : null, notices };
+      const sidebarElement = [...document.querySelectorAll(selectors.sidebar)].find(shown) ?? null;
+      const sidebarOffscreen = Boolean(sidebarElement && !inViewport(sidebarElement));
+      const brandVisible = Boolean(brand && inViewport(brand));
+      const collectSidebarNotices = (predicate) => {
+        const found = [];
+        if (brand && predicate(brand) && noticeText && brand.getAttribute("title") === noticeText) {
+          found.push("sidebar home link title: full unofficial-build notice");
+        }
+        const unofficial = [...document.querySelectorAll("[data-kiroshi-unofficial]")].find((element) => predicate(element) && /\bunofficial\b/iu.test(element.textContent ?? ""));
+        if (unofficial) found.push(`sidebar unofficial label: "${words(unofficial)}"`);
+        return found;
+      };
+      const notices = collectSidebarNotices(inViewport);
+      const offscreenNotices = sidebarOffscreen ? collectSidebarNotices((element) => shown(element) && !inViewport(element)) : [];
+      const hasVisibleFullNotice = (() => {
+        if (!noticeText) return false;
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let visibleText = "";
+        while (walker.nextNode()) {
+          const parent = walker.currentNode.parentElement;
+          if (parent && inViewport(parent)) visibleText += `${walker.currentNode.textContent ?? ""}\n`;
+        }
+        return visibleText.includes(noticeText);
+      })();
+      if (hasVisibleFullNotice) notices.push("page text: full unofficial-build notice");
+      out.identity = {
+        text: [document.title, brand ? brand.innerText : "", ...Object.values(out.regions).flatMap((items) => items.flatMap((item) => item.lines)), ...labels].join("\n"),
+        brand: brand ? { label: brand.getAttribute("aria-label"), text: words(brand), title: brand.getAttribute("title"), visible: brandVisible, box: box(brand) } : null,
+        notices,
+        sidebarOffscreen,
+        offscreenNotices,
+      };
       return out;
     },
     { regions, selectors: REGIONS, controlsIn, notice },
@@ -84,5 +118,15 @@ export async function surface(page, { regions = Object.keys(REGIONS), controlsIn
 /** Splits a surface into what parity compares and what the identity audit reads. */
 export function split(read, { surfaceName, occurrences }) {
   const { identity, ...facts } = read;
-  return { facts, identity: { surface: surfaceName, occurrences: occurrences(identity.text), notice: identity.notices.join("; ") || null, brand: identity.brand } };
+  return {
+    facts,
+    identity: {
+      surface: surfaceName,
+      occurrences: occurrences(identity.text),
+      notice: identity.notices.join("; ") || null,
+      sidebarOffscreen: Boolean(identity.sidebarOffscreen),
+      offscreenNotice: (identity.offscreenNotices ?? []).join("; ") || null,
+      brand: identity.brand,
+    },
+  };
 }
