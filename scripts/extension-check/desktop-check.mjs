@@ -144,8 +144,9 @@ async function setup() {
   await waitFor(() => environment.exec(names.desktop, "test -f /tmp/ready && echo yes || true") === "yes", "The Desktop container did not become ready", 60_000, 500);
 
   // Register the stock Replay agent on the remote server so we can trigger real thread events on it.
-  // Wait for start.sh's background setup to finish naming the environment and adding the project first.
-  await waitFor(() => environment.desktopShell("/opt/t3-server/t3 project list --base-dir /home/t3/remote-env --json 2>/dev/null | grep -q remote-sandbox && echo ready || true") === "ready", "Remote server did not finish initial setup", 60_000, 500);
+  // Wait for start.sh's background setup to name the environment, then restart remote-env with devReplay.
+  await waitFor(() => environment.desktopShell(`/opt/node/bin/node -e 'fetch("${REMOTE}/.well-known/t3/environment").then((r) => r.json()).then((d) => process.exit(d.label === "synthetic-remote" ? 0 : 1), () => process.exit(1))' && echo ready || true`) === "ready", "Remote server did not finish initial setup", 60_000, 500);
+  await sleep(1500);
   environment.desktopShell(`mkdir -p /home/t3/remote-env/userdata && cat >/home/t3/remote-env/userdata/settings.json <<'JSON'
 {"providerInstances": {"devReplay": {"displayName": "Replay (dev)", "driver": "acpRegistry", "config": {"source": "local", "commandPath": "/opt/node/bin/node", "commandArgs": ["/work/t3code/apps/server/scripts/dev-replay-agent.ts"]}}}}
 JSON
@@ -153,6 +154,7 @@ pkill -f 't3 serve --port 3790' || true`);
   await sleep(1000);
   run("docker", ["exec", "-d", names.desktop, "bash", "-c", "export DISPLAY=:99; . /tmp/session.env 2>/dev/null; exec /opt/t3-server/t3 serve --port 3790 --host 127.0.0.1 --base-dir /home/t3/remote-env --no-browser /home/t3/remote-sandbox >/tmp/remote-server.log 2>&1"]);
   await waitFor(() => environment.desktopShell("grep -q 'Pairing URL' /tmp/remote-server.log && echo up || true") === "up", "Remote server did not restart with Replay agent", 30_000, 500);
+  environment.desktopShell("/opt/t3-server/t3 project add --base-dir /home/t3/remote-env /home/t3/remote-sandbox >/dev/null 2>&1 || true");
 
   // Loopback service and Dex share Desktop's network namespace.
   run("docker", ["run", "-d", "--name", names.dex, "--network", `container:${names.desktop}`, ...mounts([[dex.folder, "/etc/dex/check"]]), options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
