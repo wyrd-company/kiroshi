@@ -77,10 +77,10 @@ function provenance() {
   const input = JSON.parse(readFileSync(resolve(root, options.input), "utf8"));
   const report = JSON.parse(readFileSync(join(kiroshi, "report.json"), "utf8"));
   const revision = git("rev-parse", "HEAD");
-  const changed = BUILD_INPUTS.filter((path) => git("rev-parse", `${report.revision}:${path}`) !== git("rev-parse", `HEAD:${path}`));
+  const changed = BUILD_INPUTS.filter((path) => git("rev-parse", `${report.kiroshi?.revision}:${path}`) !== git("rev-parse", `HEAD:${path}`));
   const listing = run("sh", ["-c", `cd '${join(kiroshi, "source", "apps", "web", "dist")}' && sha256sum -c --quiet --strict '${join(kiroshi, "dist.sha256")}' >/dev/null && echo ok || echo mismatch`]);
   const labels = JSON.parse(run("docker", ["image", "inspect", options.image, "--format", "{{json .Config.Labels}}"]));
-  results.provenance = { revision, clean: git("status", "--porcelain") === "", build: { revision: report.revision, result: report.result, inputSha256: report.inputSha256, unchangedInputs: changed.length === 0, changedInputs: changed, listing }, image: { name: options.image, id: run("docker", ["image", "inspect", options.image, "--format", "{{.Id}}"]), labels }, dex: options["dex-image"], service: options["service-image"] };
+  results.provenance = { revision, clean: git("status", "--porcelain") === "", build: { revision: report.kiroshi?.revision, result: report.result, inputSha256: report.inputSha256, unchangedInputs: changed.length === 0, changedInputs: changed, listing }, image: { name: options.image, id: run("docker", ["image", "inspect", options.image, "--format", "{{.Id}}"]), labels }, dex: options["dex-image"], service: options["service-image"] };
   check("setup", "the Kiroshi build is a passed build of this release whose inputs match this revision, and its files match its listing", report.result === "passed" && report.input?.version === input.version && changed.length === 0 && listing === "ok", results.provenance.build);
   check("setup", "the image holds the release's verified Desktop and server", labels["dev.kiroshi.desktop.sha256"] === input.desktop.assets["linux-x64"].sha256 && labels["dev.kiroshi.server.sha256"] === input.server.assets["linux-x64"].sha256, labels);
 }
