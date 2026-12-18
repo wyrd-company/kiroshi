@@ -35,3 +35,23 @@ It writes `results.json` and `report.md`, with every check, what it observed and
 | `lifecycle` | Sessions and pairings survive a service restart. Signing out refuses the session on HTTP and closes its WebSocket, while stock actions and the other user's pairing continue. |
 | `expiry` | A session past its lifetime is refused on HTTP and its WebSocket closes, while stock actions continue. |
 | `stock` | Stock actions with the stock client credentials, an authenticated read, an RPC call and a shell snapshot, work before Kiroshi is involved and at the end. |
+
+## Desktop check
+
+[`desktop-check.mjs`](desktop-check.mjs) shows the same separation in unmodified Desktop, as a user meets it. It reuses the [signed Desktop check](../signed-check/README.md)'s image, container start script and Desktop driver, and needs a Kiroshi build of the release whose build inputs match this revision, as that check describes. Desktop, the provider and the service share one network namespace, as a personal service on Desktop's computer does.
+
+```sh
+pnpm --dir packages/service install --frozen-lockfile
+flock -x /workspace/t3code/kiroshi node scripts/extension-check/desktop-check.mjs --input release-inputs/v0.1.16.json \
+  --kiroshi <kiroshi build> --image <signed-check image> --out <new evidence folder> [--prefix <name>] [--cdp-port 19731] [--keep]
+```
+
+Take the workspace's Desktop lock, as above, wherever other Desktop runs share the host. The check takes about ten minutes. It:
+
+1. sets up bundled Desktop as a user leaves it, with a project and a paired remote environment;
+2. switches to the Kiroshi frontend from a service with sign-in configured and, without any Kiroshi sign-in, makes stock work in the window: a pending approval, a running turn, an unsent draft and a command running in a terminal;
+3. from the window's own origin, `t3code://app`, calls the extension API without a session, signs in (the window starts the attempt and polls; a scripted browser signs in at Dex inside the namespace) and opens the event WebSocket with the session;
+4. pairs the remote environment for extensions through a port only the service uses, and compares the server's session list with Desktop's own sessions;
+5. makes that port unreachable, signs out from the window, signs in again and lets that session expire.
+
+After each of steps 2 to 5 it checks the stock work again: the route and draft in the window, the turn and approval in the backend, the background command's output and new input in the terminal, and takes a screenshot. It writes `results.json`, `report.md`, `shots/`, the service's and Dex's logs and `actions.jsonl`. It passes only when it reaches its end and every check held.
