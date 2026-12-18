@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // kiroshi-service: serves a Kiroshi frontend build to T3 Code Desktop as signed assets.
 // See ../README.md for operator instructions.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { resolveAgentConfiguration } from "../src/agent/config.mjs";
+import { loadEd25519Identity } from "../src/agent/crypto.mjs";
+import { AGENT_KEY_FILE } from "../src/agent/store.mjs";
 import { loadIdentity } from "../src/identity.mjs";
 import { ConfigurationError, resolveConfiguration, startService } from "../src/main.mjs";
 
@@ -14,14 +17,22 @@ const USAGE = `Usage:
                         [--plugin-bundles <dir>] [--staging-control <host:port> [--hold-listen]]
                         [--oidc-issuer <url> --oidc-client-id <id> [--oidc-client-secret-file <file>]
                          [--oidc-redirect-uri <url>] [--owners <json array>]
-                         [--pairing-origins <json array>] [--session-ttl <seconds>]]
+                         [--pairing-origins <json array>] [--session-ttl <seconds>]
+                         [--agent-server <url> [--agent-state <dir>]
+                          [--agent-enroll-code <code> | --agent-enroll-code-file <file>]]]
+  kiroshi-service agent --state <dir> --controller <origin> --server <url>
+                        [--enroll-code <code> | --enroll-code-file <file>]
+                        [--ca-cert <pem>] [--heartbeat-ms <ms>] [--enroll-only]
   kiroshi-service fingerprint --state <dir>
   kiroshi-service status --state <dir>
 
 Environment: KIROSHI_STATE, KIROSHI_BUILD, KIROSHI_ORIGIN, KIROSHI_LISTEN, KIROSHI_TLS_CERT,
 KIROSHI_TLS_KEY, KIROSHI_PLUGIN_BUNDLES, KIROSHI_OIDC_ISSUER, KIROSHI_OIDC_CLIENT_ID,
 KIROSHI_OIDC_CLIENT_SECRET_FILE, KIROSHI_OIDC_REDIRECT_URI, KIROSHI_OWNERS,
-KIROSHI_PAIRING_ORIGINS, KIROSHI_SESSION_TTL.
+KIROSHI_PAIRING_ORIGINS, KIROSHI_SESSION_TTL, KIROSHI_AGENT_SERVER, KIROSHI_AGENT_STATE,
+KIROSHI_AGENT_ENROLL_CODE, KIROSHI_AGENT_ENROLL_CODE_FILE, KIROSHI_CONTROLLER_ORIGIN,
+KIROSHI_SERVER_URL, KIROSHI_ENROLL_CODE, KIROSHI_ENROLL_CODE_FILE, KIROSHI_CA_CERT,
+KIROSHI_AGENT_HEARTBEAT_MS.
 Options override them.
 `;
 
@@ -53,6 +64,17 @@ try {
       owners: { type: "string" },
       "pairing-origins": { type: "string" },
       "session-ttl": { type: "string" },
+      "agent-server": { type: "string" },
+      "agent-state": { type: "string" },
+      "agent-enroll-code": { type: "string" },
+      "agent-enroll-code-file": { type: "string" },
+      controller: { type: "string" },
+      server: { type: "string" },
+      "enroll-code": { type: "string" },
+      "enroll-code-file": { type: "string" },
+      "ca-cert": { type: "string" },
+      "heartbeat-ms": { type: "string" },
+      "enroll-only": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -70,6 +92,11 @@ const state = options.state ?? process.env.KIROSHI_STATE;
 if (command === "fingerprint" || command === "status") {
   if (!state) fail(2, "Set --state or KIROSHI_STATE.");
   try {
+    if (command === "fingerprint" && existsSync(join(state, AGENT_KEY_FILE))) {
+      const identity = loadEd25519Identity(join(state, AGENT_KEY_FILE), { create: false });
+      process.stdout.write(`fingerprint: ${identity.fingerprint}\npublic key: ${identity.publicKey}\n`);
+      process.exit(0);
+    }
     const identity = loadIdentity(state, { create: false });
     if (command === "fingerprint") {
       process.stdout.write(`fingerprint: ${identity.fingerprint}\npublic key: ${identity.publicKey}\n`);
@@ -85,6 +112,37 @@ if (command === "fingerprint" || command === "status") {
     fail(3, error.message);
   }
 }
+if (command === "agent") {
+  let agentConfig;
+  try {
+    agentConfig = resolveAgentConfiguration(options);
+  } catch (error) {
+    fail(2, error.message);
+  }
+  const { startAgent } = await import("../src/agent/runtime.mjs");
+  let runningAgent;
+  try {
+    runningAgent = await startAgent(agentConfig, { log });
+  } catch (error) {
+    fail(3, error.message);
+  }
+  if (agentConfig.enrollOnly) {
+    await runningAgent.stop();
+    process.exit(0);
+  }
+  let stopping = false;
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      if (stopping) return;
+      stopping = true;
+      log("stopping", { signal });
+      runningAgent.stop().then(() => {
+        log("stopped");
+        process.exit(0);
+      });
+    });
+  }
+} else {
 if (command !== "serve") fail(2, `Unknown command ${command}.\n\n${USAGE}`);
 
 let configuration;
@@ -111,4 +169,5 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
       process.exit(0);
     });
   });
+}
 }

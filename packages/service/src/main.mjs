@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 
+import { resolveCombinedAgent } from "./agent/config.mjs";
 import { selectBuild } from "./builds.mjs";
 import { resolveSignIn } from "./extensions/config.mjs";
 import { loadIdentity, restrictDirectory } from "./identity.mjs";
@@ -52,6 +53,12 @@ export function resolveConfiguration(options, env = process.env) {
   } catch (error) {
     throw new ConfigurationError(error.message);
   }
+  let combinedAgent;
+  try {
+    combinedAgent = resolveCombinedAgent(pick, state, origin, signIn);
+  } catch (error) {
+    throw new ConfigurationError(error.message);
+  }
   return {
     state: resolve(state),
     build: pick("build", "KIROSHI_BUILD") ? resolve(pick("build", "KIROSHI_BUILD")) : null,
@@ -63,6 +70,7 @@ export function resolveConfiguration(options, env = process.env) {
     staging,
     holdListen: Boolean(options["hold-listen"]),
     signIn,
+    combinedAgent,
   };
 }
 
@@ -115,7 +123,7 @@ function startControl(service, address, release, log) {
  * `connector` and `discover` replace the extension component's T3 Code and identity provider
  * clients in tests.
  */
-export async function startService(configuration, { log = () => {}, connector, discover, resolver } = {}) {
+export async function startService(configuration, { log = () => {}, connector, discover, resolver, agentOptions = {}, localAgentOptions = {} } = {}) {
   restrictDirectory(configuration.state);
   const identity = loadIdentity(configuration.state);
   const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback });
@@ -123,6 +131,7 @@ export async function startService(configuration, { log = () => {}, connector, d
   // The extension component and its packages load only when sign-in is configured.
   let service = null;
   let extensions = null;
+  let localAgent = null;
   if (configuration.signIn) {
     const { createExtensions } = await import("./extensions/index.mjs");
     extensions = createExtensions({
@@ -131,6 +140,8 @@ export async function startService(configuration, { log = () => {}, connector, d
       listen: configuration.listen,
       boundAddress: () => service?.server?.address?.() ?? null,
       settings: configuration.signIn,
+      combined: Boolean(configuration.combinedAgent),
+      agentOptions,
       log,
       connector,
       discover,
@@ -148,15 +159,35 @@ export async function startService(configuration, { log = () => {}, connector, d
     change: selected.change,
     instance: service.instance,
     signIn: configuration.signIn ? { issuer: configuration.signIn.oidc.issuer, redirectUri: configuration.signIn.oidc.redirectUri } : "off",
+    combinedMode: Boolean(configuration.combinedAgent),
   });
   let control = null;
   let listening = null;
+  const startCombinedAgent = async (address) => {
+    if (!configuration.combinedAgent || localAgent) return;
+    const { startAgent } = await import("./agent/runtime.mjs");
+    const host = address.address === "::" ? "[::1]" : "127.0.0.1";
+    const scheme = tls ? "wss" : "ws";
+    localAgent = await startAgent(configuration.combinedAgent, {
+      reach: ["controller", "agent"],
+      connectUrl: `${scheme}://${host}:${address.port}/ws/agent`,
+      hostHeader: configuration.origin.host,
+      tlsOptions: tls ? { ca: tls.cert, servername: configuration.origin.hostname } : {},
+      connector,
+      listen: configuration.listen,
+      boundAddress: () => service?.server?.address?.() ?? null,
+      resolver,
+      log,
+      ...localAgentOptions,
+    });
+  };
   // The state records the new build only once the listener is bound, so a start that fails leaves
   // the builds a restart or rollback serves as they were.
   const listen = () => {
-    listening ??= service.listen(configuration.listen.host, configuration.listen.port).then((address) => {
+    listening ??= service.listen(configuration.listen.host, configuration.listen.port).then(async (address) => {
       const recorded = selected.activate();
       log("activated", { build: recorded.active, knownGood: recorded.knownGood, change: selected.change });
+      await startCombinedAgent(address);
       return address;
     });
     return listening.then((address) => ({ listening: true, port: address.port }));
@@ -171,7 +202,9 @@ export async function startService(configuration, { log = () => {}, connector, d
     control,
     listening: () => listening,
     extensions,
+    localAgent: () => localAgent,
     async stop() {
+      await localAgent?.stop();
       await extensions?.close();
       await service.close();
       if (control) await new Promise((done) => control.close(() => done()));
