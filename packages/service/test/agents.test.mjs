@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -864,6 +864,31 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
 
     const fp = await exec(process.execPath, [BIN, "fingerprint", "--state", cliState]);
     assert.match(fp.stdout, /^fingerprint: SHA256:[A-Za-z0-9_-]{43}\npublic key: [A-Za-z0-9_-]+\n$/u);
+
+    // Standalone CLI process stays alive across `pending` authentication failures, reconnects once
+    // approved, and shuts down cleanly on SIGTERM.
+    const daemonCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "CLI Daemon" } })).body.code;
+    const daemonState = join(scratch, "cli-agent-daemon");
+    const child = spawn(process.execPath, [BIN, "agent", "--state", daemonState, "--controller", controller.origin, "--server", t3Url, "--enroll-code", daemonCode, "--heartbeat-ms", "200"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let daemonOut = "";
+    child.stdout.on("data", (chunk) => (daemonOut += chunk.toString()));
+    try {
+      await waitFor(() => daemonOut.includes('"event":"agent-auth-failed"') && daemonOut.includes('"reason":"pending"'), { label: "CLI Agent hit pending" });
+      assert.equal(child.exitCode, null, "standalone Agent process stays alive while waiting for approval");
+      const pendingAgent = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.name === "CLI Daemon");
+      await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: pendingAgent.agentId } } });
+      await waitFor(async () => {
+        const a = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === pendingAgent.agentId);
+        return a?.connected && a?.reason === "server_unconfirmed";
+      }, { label: "standalone CLI Agent reconnected after approval" });
+      assert.equal(child.exitCode, null);
+    } finally {
+      const exited = new Promise((done) => child.once("exit", done));
+      child.kill("SIGTERM");
+      await exited;
+    }
     assertAllTranscriptsClean(controller);
   } finally {
     await controller.stop();

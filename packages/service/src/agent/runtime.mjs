@@ -252,11 +252,12 @@ export async function startAgent(
     if (stopped || revoked || !enrollment || reconnectTimer) return;
     const delay = backoffMs;
     backoffMs = Math.min(backoffMs * 2, backoffMaxMs);
+    // Keep reconnectTimer ref'd so a standalone `kiroshi-service agent` process stays alive while
+    // waiting for owner approval or Controller recovery; `stop()` explicitly clears it.
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connectOnce();
     }, delay);
-    reconnectTimer.unref?.();
   };
 
   function connectOnce() {
