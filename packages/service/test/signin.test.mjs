@@ -177,38 +177,72 @@ test("a confidential client authenticates to the provider with its secret file",
   }
 });
 
-test("requests from other pages and hosts are refused on HTTP and on the WebSocket", async () => {
+test("requests from other, null, or empty origins and other hosts are refused on HTTP and on the WebSocket", async () => {
   const service = await start();
   try {
     const { done } = await signIn(service, provider);
     const session = done.body.session;
-    const foreign = await service.api("auth/session", { session, origin: "https://attacker.example" });
-    assert.deepEqual([foreign.status, foreign.body.error.code, foreign.body.error.reason], [401, "unauthenticated", "origin"]);
-    assert.equal(foreign.headers.get("access-control-allow-origin"), null);
+    for (const badOrigin of ["https://attacker.example", "null", ""]) {
+      const refused = await get(service.origin, "/api/auth/session", { Origin: badOrigin, Authorization: `Bearer ${session}` });
+      const parsed = JSON.parse(refused.body.toString("utf8"));
+      assert.deepEqual([refused.status, parsed.error.code, parsed.error.reason], [401, "unauthenticated", "origin"], `HTTP GET must reject Origin=${JSON.stringify(badOrigin)}`);
+      assert.equal(refused.headers["access-control-allow-origin"], undefined);
+      assert.equal(refused.headers["access-control-allow-credentials"], undefined);
+      assert.equal(refused.headers["set-cookie"], undefined);
+
+      const refusedPreflight = await new Promise((resolve, reject) => {
+        const req = httpRequest(
+          new URL("/api/auth/session", service.origin),
+          { method: "OPTIONS", headers: { Origin: badOrigin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Private-Network": "true" } },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve({ status: res.statusCode, headers: res.headers }));
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      assert.deepEqual([refusedPreflight.status, refusedPreflight.headers["access-control-allow-origin"], refusedPreflight.headers["access-control-allow-private-network"]], [401, undefined, undefined], `OPTIONS must reject Origin=${JSON.stringify(badOrigin)}`);
+
+      await assert.rejects(openEvents(service, { origin: badOrigin }), (error) => error.status === 403, `WS must reject Origin=${JSON.stringify(badOrigin)}`);
+    }
+
     const own = await service.api("auth/session", { session, origin: service.origin });
     assert.equal(own.status, 200, "the service's own origin may call");
+    assert.equal(own.headers.get("access-control-allow-origin"), service.origin);
+    assert.equal(own.headers.get("access-control-allow-credentials"), null);
+    assert.equal(own.headers.get("set-cookie"), null);
+
     const none = await service.api("auth/session", { session, origin: null });
     assert.equal(none.status, 200, "a caller with no Origin header may call");
-    assert.equal(none.headers.get("access-control-allow-origin"), "*", "Desktop's window can send no Origin header, as the stock server's CORS layer allows for");
+    assert.equal(none.headers.get("access-control-allow-origin"), APP, "absent Origin gets explicit t3code://app, never wildcard");
+    assert.equal(none.headers.get("vary"), "Origin");
+    assert.equal(none.headers.get("access-control-allow-credentials"), null);
+    assert.equal(none.headers.get("set-cookie"), null);
+
     const rebound = await get(service.origin, "/api/auth/session", { Host: "rebound.example:80", Authorization: `Bearer ${session}` });
     assert.equal(rebound.status, 421, "a request for another host name is refused");
 
     const preflight = await fetch(`${service.origin}/api/auth/session`, { method: "OPTIONS", headers: { Origin: APP, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization" } });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-origin"), APP);
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), null);
     assert.match(preflight.headers.get("access-control-allow-headers"), /Authorization/u);
-    const originless = await fetch(`${service.origin}/api/auth/session`, { method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization", "Access-Control-Request-Private-Network": "true" } });
-    assert.equal(originless.headers.get("access-control-allow-origin"), "*");
-    assert.equal(originless.headers.get("access-control-allow-private-network"), "true", "a private network preflight is answered");
-    const foreignPreflight = await fetch(`${service.origin}/api/auth/session`, { method: "OPTIONS", headers: { Origin: "https://attacker.example", "Access-Control-Request-Method": "GET", "Access-Control-Request-Private-Network": "true" } });
-    assert.deepEqual([foreignPreflight.status, foreignPreflight.headers.get("access-control-allow-origin"), foreignPreflight.headers.get("access-control-allow-private-network")], [401, null, null], "another page's preflight gets no CORS or private network grant");
 
-    await assert.rejects(openEvents(service, { origin: "https://attacker.example" }), (error) => error.status === 403);
+    const originless = await fetch(`${service.origin}/api/auth/session`, { method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization", "Access-Control-Request-Private-Network": "true" } });
+    assert.equal(originless.headers.get("access-control-allow-origin"), APP, "absent Origin preflight gets explicit t3code://app");
+    assert.equal(originless.headers.get("access-control-allow-credentials"), null);
+    assert.equal(originless.headers.get("access-control-allow-private-network"), "true", "a private network preflight is answered");
+
     await assert.rejects(openEvents(service, { host: "rebound.example" }), (error) => error.status === 421);
     const events = await openEvents(service);
     events.send({ type: "hello", apiVersion: "1.0", session });
     assert.deepEqual(await events.next((message) => message.type === "welcome"), { type: "welcome", apiVersion: "1.0" });
     events.socket.close();
+    const originlessEvents = await openEvents(service, { origin: null });
+    originlessEvents.send({ type: "hello", apiVersion: "1.0", session });
+    assert.deepEqual(await originlessEvents.next((message) => message.type === "welcome"), { type: "welcome", apiVersion: "1.0" });
+    originlessEvents.socket.close();
   } finally {
     await service.stop();
   }

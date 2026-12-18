@@ -126,7 +126,7 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
     upgrade(request, socket, head) {
       const host = (request.headers.host ?? "").toLowerCase();
       if (host !== origin.host.toLowerCase()) return refuseUpgrade(socket, 421, "Misdirected Request");
-      if (!allowedCaller(request.headers, origin)) {
+      if (!allowedCaller(request, origin)) {
         log("request-refused", { url: request.url, reason: `origin ${request.headers.origin}` });
         return refuseUpgrade(socket, 403, "Forbidden");
       }

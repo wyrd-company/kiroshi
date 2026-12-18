@@ -60,10 +60,22 @@ async function readJson(request) {
 const recordedSession = ({ userId, environmentId, sessionId, state, tokenExpiry }) => ({ userId, environmentId, sessionId, state, ...(tokenExpiry ? { tokenExpiry } : {}) });
 
 /**
- * Whether a request's Origin header may call the API: no browser page, Desktop's app origin or the
- * service's own origin.
+ * Whether a request's Origin header may call the API or event WebSocket: no Origin header (as
+ * Desktop's window sends), Desktop's app origin (`t3code://app`), or the service's own origin.
+ * Explicitly rejects `null`, empty, untrusted, or duplicate Origin headers.
  */
-export const allowedCaller = (headers, origin) => headers.origin === undefined || headers.origin === DESKTOP_APP_ORIGIN || headers.origin === origin.origin;
+export function allowedCaller(requestOrHeaders, origin) {
+  const headers = requestOrHeaders?.headers ?? requestOrHeaders ?? {};
+  const raw = requestOrHeaders?.rawHeaders;
+  if (Array.isArray(raw)) {
+    let originHeaders = 0;
+    for (let i = 0; i < raw.length; i += 2) if (raw[i].toLowerCase() === "origin") originHeaders += 1;
+    if (originHeaders > 1) return false;
+  }
+  if (headers.origin === undefined) return true;
+  if (typeof headers.origin !== "string" || headers.origin === "" || headers.origin === "null") return false;
+  return headers.origin === DESKTOP_APP_ORIGIN || headers.origin === origin.origin;
+}
 
 /**
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
@@ -168,16 +180,15 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
         response.writeHead(421, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end(`host ${request.headers.host ?? "(none)"} is not ${origin.host}\n`);
         return;
       }
-      if (!allowedCaller(request.headers, origin)) {
+      if (!allowedCaller(request, origin)) {
         log("request-refused", { method: request.method, url: url.pathname, reason: `origin ${request.headers.origin}` });
         send(response, 401, { error: unauthenticated("origin").error }, {}, request);
         return;
       }
-      // Desktop's window calls from t3code://app, and its requests can carry that origin or none at
-      // all, which the stock server's own CORS layer answers with a wildcard too. A web page's
-      // cross-origin request always names its origin, which the check above has already refused,
-      // so the wildcard reaches only callers without a page. No response sets a cookie.
-      const cors = { "Access-Control-Allow-Origin": request.headers.origin ?? "*", Vary: "Origin" };
+      // Desktop's window calls from t3code://app and its requests can carry that origin or omit the
+      // Origin header. Answer absent Origin explicitly with t3code://app rather than a wildcard,
+      // keep bearer authorization only, and never send cookies or Access-Control-Allow-Credentials.
+      const cors = { "Access-Control-Allow-Origin": request.headers.origin ?? DESKTOP_APP_ORIGIN, Vary: "Origin" };
       if (request.method === "OPTIONS") {
         const privateNetwork = request.headers["access-control-request-private-network"] === "true" ? { "Access-Control-Allow-Private-Network": "true" } : {};
         response.writeHead(204, { ...cors, ...privateNetwork, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();

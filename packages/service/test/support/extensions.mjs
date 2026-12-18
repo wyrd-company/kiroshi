@@ -57,7 +57,7 @@ export function openEvents(service, { origin = APP, host } = {}) {
   const url = new URL("/ws", service.origin);
   url.protocol = "ws:";
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, { headers: { ...(origin ? { Origin: origin } : {}), ...(host ? { Host: host } : {}) } });
+    const socket = new WebSocket(url, { headers: { ...(origin !== null && origin !== undefined ? { Origin: origin } : {}), ...(host ? { Host: host } : {}) } });
     const messages = [];
     const waiters = [];
     const closed = new Promise((done) => socket.on("close", (code, reason) => done({ code, reason: reason.toString() })));
