@@ -1,7 +1,7 @@
 // Disposable owner subprocess driver for deterministic OS `SIGKILL` crash-point tests on both the
 // Controller and Agent roles. Runs a real `createWorkerHost`, emits JSON phase events on stdout,
-// and optionally holds at a named phase so the parent test harness can SIGKILL this owner process
-// at the exact transition being tested.
+// and optionally holds at a named startup transition OR after startup recovery before
+// acknowledgement so the parent test harness can SIGKILL the owner process at each exact boundary.
 import { createWorkerHost } from "../../src/runtime/index.mjs";
 
 const config = JSON.parse(process.argv[2]);
@@ -27,8 +27,33 @@ async function main() {
     },
   });
 
-  await host.recover({ applyController: config.applyController ?? false });
-  emit({ event: "recovered", ownerPid: process.pid });
+  const recovery = await host.recover({ applyController: config.applyController ?? false });
+  emit({
+    event: "recovered",
+    ownerPid: process.pid,
+    reports: recovery.reports,
+    terminated: recovery.terminated,
+  });
+
+  if (config.mode === "recover_only") {
+    if (config.holdBeforeAck) {
+      emit({ event: "holding_before_ack", ownerPid: process.pid, reports: recovery.reports, terminated: recovery.terminated });
+      await holdForever();
+    }
+    if (config.acknowledgeAll) {
+      if (config.role === "controller") {
+        const applied = host.applyControllerRecovery();
+        emit({ event: "acknowledged", ownerPid: process.pid, applied, pending: host.pendingJournalReports() });
+      } else {
+        const ids = recovery.reports.map((r) => r.entryId);
+        host.acknowledgeJournalReports(ids);
+        emit({ event: "acknowledged", ownerPid: process.pid, acknowledged: ids, pending: host.pendingJournalReports() });
+      }
+    }
+    await host.close();
+    emit({ event: "done", ownerPid: process.pid });
+    return;
+  }
 
   await host.invoke({
     invocationId: config.invocationId,
