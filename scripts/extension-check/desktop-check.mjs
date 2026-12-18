@@ -45,7 +45,7 @@ const LOOP_ORIGIN = "http://127.0.0.1:3780";
 const ISSUER = "http://127.0.0.1:5556/dex";
 const REMOTE = "http://127.0.0.1:3790";
 const FORWARD = "http://127.0.0.1:3791";
-const SESSION_TTL = 120;
+const SESSION_TTL = 180;
 const USER = { email: "alice@example.invalid", password: "alice-synthetic-password", hash: "$2b$10$ZycDXCuYpNFakorkox/W5uRpLtYkMJfmrtG4b7asDPaU65WkdMAiG" };
 // The build inputs signed-check ties a build to; a build made at another revision counts when each is unchanged.
 const BUILD_INPUTS = ["derivation", "packages/frontend-extensions", "release-inputs", "scripts/kiroshi-build.mjs", "scripts/change-set.mjs", "scripts/stock-reference.mjs", "scripts/release-input.mjs", "scripts/upstream-build.mjs", "scripts/identity.mjs", "scripts/retention.mjs", "scripts/branding.mjs", "scripts/compare-output.mjs", "packages/service/src/protocol.mjs"];
@@ -175,9 +175,9 @@ async function signIn(tag) {
 const remoteSessions = () => JSON.parse(environment.desktopShell("/opt/t3-server/t3 auth session list --base-dir /home/t3/remote-env --json")).map((session) => ({ id: session.sessionId ?? session.id, label: session.client?.label ?? null, method: session.method }));
 
 /** The stock work in the window, read from the window, the backend and the terminal's file. */
-async function stockWork(area, label, work) {
-  const result = await checkWork(desktop, work);
-  const typed = await terminalTakesInput(desktop, work, label);
+async function stockWork(area, label, stock) {
+  const result = await checkWork(desktop, stock);
+  const typed = await terminalTakesInput(desktop, stock, label);
   const shot = environment.screenshot(`${area}-${label}`);
   check(area, `stock work in the Kiroshi window stays usable ${label.replaceAll("-", " ")}: route, unsent draft, running turn, pending approval, background command and new terminal input`, result.passed && typed.ok, { items: result.items, terminal: typed.ok ? "pass" : typed.observed }, shot);
 }
@@ -220,8 +220,8 @@ async function main() {
   const load = await desktop.waitUsable(since, { kind: "kiroshi", after: previous });
   const retention = await desktop.waitRetention();
   check("stock", "the Kiroshi frontend loads from the service in Desktop without any Kiroshi sign-in", picker.dialog === null && load.usable && load.state.customFrontend === true && retention.state === "complete", { usable: load.usable, href: load.state?.href, kiroshi: load.state?.kiroshi, retention: retention.state }, environment.screenshot("kiroshi-loaded"));
-  const work = await buildWork(desktop, "ext");
-  await stockWork("stock", "without-kiroshi-sign-in", work);
+  const stock = await buildWork(desktop, "ext");
+  await stockWork("stock", "without-kiroshi-sign-in", stock);
   const controller = readdirSync(join(work, "state", "controller"));
   check("stock", "the stock work used no Kiroshi session: the service has issued none", !controller.includes("sessions.json"), { controllerStore: controller });
 
@@ -247,20 +247,20 @@ async function main() {
   const afterPairing = remoteSessions();
   const added = afterPairing.filter((entry) => !desktopSessions.some((before) => before.id === entry.id));
   check("pairing", "Desktop's own sessions on that server are unchanged; Kiroshi's pairing is one more, proof-bound session", desktopSessions.every((before) => afterPairing.some((entry) => entry.id === before.id)) && added.length === 1 && added[0].id === paired.body?.sessionId && added[0].method === "dpop-access-token", { desktop: desktopSessions, added });
-  await stockWork("pairing", "after-sign-in-and-pairing", work);
+  await stockWork("pairing", "after-sign-in-and-pairing", stock);
 
   environment.exec(names.loop, "kill $(cat /logs/forward.pid)");
   await sleep(500);
   const unreachable = await windowApi(`pairings/${environmentId}`, { session });
   check("unreachable", "with the paired server unreachable from the service, the pairing is held and reported unavailable", unreachable.body?.state === "unavailable" && unreachable.body?.reason === "server_unavailable", unreachable.body);
-  await stockWork("unreachable", "with-the-paired-server-unreachable", work);
+  await stockWork("unreachable", "with-the-paired-server-unreachable", stock);
 
   const signedOut = await windowApi("auth/sign-out", { method: "POST", session });
   await sleep(500);
   const socket = await socketState();
   const after = await windowApi("auth/session", { session });
   check("sign-out", "signing out from the window revokes the session on HTTP and closes the window's WebSocket", signedOut.status === 200 && after.status === 401 && after.body?.error?.reason === "revoked" && socket?.messages?.some((message) => message.type === "error" && message.error?.reason === "revoked") && socket?.closed?.code === 1008, { signOut: signedOut.status, after: after.body?.error, socket });
-  await stockWork("sign-out", "after-sign-out", work);
+  await stockWork("sign-out", "after-sign-out", stock);
 
   const second = await signIn("second sign-in");
   const reopened = await windowSocket(second);
@@ -270,7 +270,7 @@ async function main() {
   }, "The WebSocket did not close at the session's expiry", (SESSION_TTL + 30) * 1000, 2000);
   const expired = await windowApi("auth/session", { session: second });
   check("expiry", "a session past its lifetime is refused on HTTP and its WebSocket closes", reopened.first?.type === "welcome" && expired.status === 401 && expired.body?.error?.reason === "expired" && expiredSocket.messages.some((message) => message.error?.reason === "expired"), { http: expired.body?.error, socket: expiredSocket });
-  await stockWork("expiry", "after-the-kiroshi-session-expired", work);
+  await stockWork("expiry", "after-the-kiroshi-session-expired", stock);
 
   const final = remoteSessions();
   const held = readdirSync(join(work, "state", "controller", "credentials"));
