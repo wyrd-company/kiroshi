@@ -475,7 +475,7 @@ async function restoreFromMismatch(entry, side, work, trigger, sequence, { expec
   if (workCheck) record.gates.work = check(entry, workCheck.passed, `${label}: work ${JSON.stringify(workCheck.items)}`);
   record.passed = Object.values(record.gates).every(Boolean);
   // The watches each Desktop holds after the restore: none on this one. Filled from the logs at the end.
-  record.checkpoint = { label: `after ${side.side}'s Restore Bundled Frontend`, fromMs: since, atMs: Date.now(), expected, restoredAtMs: Object.fromEntries(Object.values(sides).map((item) => [item.side, item.restoredAtMs])), held: null, lingering: null, requested: null, serviceOpen: service.control(serviceProcess, "GET", "/status").watches.open };
+  record.checkpoint = { label: `after ${side.side}'s Restore Bundled Frontend`, side: side.side, fromMs: since, atMs: Date.now(), expected, restoredAtMs: Object.fromEntries(Object.values(sides).map((item) => [item.side, item.restoredAtMs])), held: null, lingering: null, requested: null, serviceOpen: service.control(serviceProcess, "GET", "/status").watches.open };
   step(entry, sequence, side.side, `${trigger}: Restore Bundled Frontend on the mismatch page; the bundled frontend in ${seconds(landing.load.domReadyMs)}, saved source ${saved === null ? "cleared" : JSON.stringify(saved)}${workCheck ? `; work ${workCheck.passed ? "intact" : JSON.stringify(workCheck.items)}` : ""}`);
   return record;
 }
@@ -834,8 +834,19 @@ function attributeWatches() {
       const states = Object.fromEntries(Object.keys(checkpoint.expected).map((name) => [name, stateOf(name, { fromMs: checkpoint.fromMs, toMs: checkpoint.atMs, restoredAtMs: checkpoint.restoredAtMs?.[name] ?? null })]));
       for (const key of ["held", "lingering", "requested"]) checkpoint[key] = Object.fromEntries(Object.entries(states).map(([name, state]) => [name, state[key]]));
     }
-    return { at: checkpoint.atMs, problems: checkpointProblems(checkpoint), text: `${checkpoint.label}: ${Object.keys(checkpoint.expected).map((name) => `${name} asked for ${checkpoint.requested[name] ?? "?"} since, ${holds(checkpoint.held[name], checkpoint.lingering[name])}`).join("; ")}; the service holds ${checkpoint.serviceOpen}`, gate: "watchesAfter" };
+    return { at: checkpoint.atMs, problems: checkpointProblems(checkpoint), text: `${checkpoint.label}: ${Object.keys(checkpoint.expected).map((name) => `${name} asked for ${checkpoint.requested[name] ?? "?"} since, ${holds(checkpoint.held[name], checkpoint.lingering[name])}`).join("; ")}; the service holds ${checkpoint.serviceOpen}; ${checkpoint.side} asked for ${checkpoint.quiet?.requested ?? "?"} watches in the ${seconds(checkpoint.quiet?.untilMs - checkpoint.fromMs)} until its user chose the service again or the run ended`, gate: "watchesAfter" };
   };
+  // Each restored Desktop must ask for no watch until its user chooses the service again, or the run
+  // ends: the choices of the service each Desktop made, by start time.
+  const records = results.parts.flatMap((part) => [part.selection, part.restore, ...(part.selections ?? []), ...(part.trials ?? []).flatMap((trial) => [trial.olderSelection, trial.olderRestore, trial.newerReturn, trial.newerRestore, trial.olderReturn])]).filter(Boolean);
+  const choices = records.filter((record) => record.watchEvidence && record.trigger).map((record) => ({ side: Object.entries(record.watchEvidence.desktops).find(([, desk]) => desk.follows)?.[0], fromMs: record.watchEvidence.fromMs }));
+  const endMs = Date.parse(results.finishedAt ?? now());
+  for (const record of new Set(records.filter((item) => item.checkpoint))) {
+    const checkpoint = record.checkpoint;
+    const untilMs = Math.min(endMs, ...choices.filter((choice) => choice.side === checkpoint.side && choice.fromMs > checkpoint.fromMs).map((choice) => choice.fromMs));
+    const watches = sides[checkpoint.side]?.watches;
+    checkpoint.quiet = { untilMs, requested: watches ? watches.filter((watch) => watch.startMs >= checkpoint.fromMs && watch.startMs < untilMs).length : null };
+  }
   const settle = (part, record, sequence) => {
     if (!record || (!record.watchEvidence && !record.checkpoint)) return;
     const label = record.label ?? record.trigger ?? "transition";

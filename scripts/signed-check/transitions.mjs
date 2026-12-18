@@ -136,8 +136,11 @@ export function watchProblems(evidence) {
  * the Desktop that restored, besides any stream it left open, and the service holds as many open
  * watches as the Desktops together.
  *
- *   { label, fromMs, atMs, expected: { <side>: n }, held: { <side>: n }, lingering: { <side>: n },
- *     requested: { <side>: n }, serviceOpen }
+ *   { label, side, fromMs, atMs, expected: { <side>: n }, held: { <side>: n }, lingering: { <side>: n },
+ *     requested: { <side>: n }, serviceOpen, quiet: { untilMs, requested } }
+ *
+ * `quiet` covers the restored Desktop from its restore until its user chose the service again, or
+ * the run ended: it must ask for no watch in all that time, as it has no watcher.
  */
 export function checkpointProblems(checkpoint) {
   if (!checkpoint?.expected) return ["no checkpoint was recorded"];
@@ -154,6 +157,8 @@ export function checkpointProblems(checkpoint) {
     if (actual - lingering !== expected) problems.push(`${side} follows with ${actual - lingering} watch${actual - lingering === 1 ? "" : "es"}, not ${expected}`);
   }
   if (checkpoint.serviceOpen !== held) problems.push(`the service holds ${checkpoint.serviceOpen} open watches and the Desktops ${held}`);
+  if (typeof checkpoint.quiet?.requested !== "number") problems.push(`${checkpoint.side ?? "the restored Desktop"}: whether it asked for a watch before its user chose the service again was not recorded`);
+  else if (checkpoint.quiet.requested) problems.push(`${checkpoint.side} asked for ${checkpoint.quiet.requested} watch${checkpoint.quiet.requested === 1 ? "" : "es"} after its restore and before its user chose the service again`);
   return problems;
 }
 

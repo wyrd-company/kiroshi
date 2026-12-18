@@ -108,7 +108,7 @@ test("each Desktop's own watch must be accepted before its own document, and eac
 
 test("after Restore Bundled Frontend no Desktop asks for a watch, and each follows with what the case expects", () => {
   const zero = { older: 0, newer: 0 };
-  const afterRestore = { label: "after restore", fromMs: 5, atMs: 10, expected: { older: 0, newer: 0 }, held: zero, lingering: zero, requested: zero, serviceOpen: 0 };
+  const afterRestore = { label: "after restore", side: "older", fromMs: 5, atMs: 10, expected: { older: 0, newer: 0 }, held: zero, lingering: zero, requested: zero, serviceOpen: 0, quiet: { untilMs: 90, requested: 0 } };
   assert.deepEqual(checkpointProblems(afterRestore), []);
   assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: 1, newer: 0 }, lingering: { older: 1, newer: 0 }, serviceOpen: 1 }), [], "the stream stock Desktop leaves open at its restore");
   assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: 1, newer: 0 }, serviceOpen: 1 }), ["older follows with 1 watch, not 0"], "a watch accepted after the restore");
@@ -118,6 +118,8 @@ test("after Restore Bundled Frontend no Desktop asks for a watch, and each follo
   assert.deepEqual(checkpointProblems({ ...variant, held: { older: 0, newer: 1 }, serviceOpen: 1 }), ["older follows with 0 watches, not 1"], "the variant's end state with the older Desktop's watch missing");
   assert.deepEqual(checkpointProblems({ ...variant, serviceOpen: 1 }), ["the service holds 1 open watches and the Desktops 2"]);
   assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: null, newer: 0 } }), ["older: its network log was not read, so its watches are unknown"]);
+  assert.deepEqual(checkpointProblems({ ...afterRestore, quiet: { untilMs: 90, requested: 2 } }), ["older asked for 2 watches after its restore and before its user chose the service again"], "a watcher that came back before the user chose the service");
+  assert.deepEqual(checkpointProblems({ ...afterRestore, quiet: undefined }), ["older: whether it asked for a watch before its user chose the service again was not recorded"]);
 });
 
 test("every new document needs both its DOM check time and its visible frame time", () => {
@@ -139,7 +141,7 @@ const evidence = (sides) => {
   const values = Object.values(desktops);
   return { fromMs: 0, toMs: 3000, service: { accepted: values.reduce((sum, desk) => sum + desk.accepted.length, 0), open: values.reduce((sum, desk) => sum + desk.held, 0) }, desktops };
 };
-const checkpoint = (older, newer) => ({ label: "after restore", fromMs: 0, atMs: 1, expected: { older, newer }, held: { older, newer }, lingering: { older: 0, newer: 0 }, requested: { older: 0, newer: 0 }, serviceOpen: older + newer });
+const checkpoint = (older, newer) => ({ label: "after restore", side: "newer", fromMs: 0, atMs: 1, expected: { older, newer }, held: { older, newer }, lingering: { older: 0, newer: 0 }, requested: { older: 0, newer: 0 }, serviceOpen: older + newer, quiet: { untilMs: 50, requested: 0 } });
 // A handover record with every gate held and the order shown.
 const handover = (sides, { probe = null, interval = null } = {}) => ({
   label: "handover",
