@@ -755,6 +755,138 @@ test("each transition happens inside its part, after the one before it", () => {
   assert.match(partOf(settle(run), "cross-version-rollback").violations.map((item) => item.message).join("\n"), /the end-state restart: it lies outside the cross-version-rollback part/u);
 });
 
+// ---- Each rule on its own ----
+//
+// Several rules can catch the same alteration, so a test that only expects the run not to pass
+// cannot show that each rule works. Each alteration below is aimed at one rule and expects that
+// rule's own finding.
+const promotionOf = (run, key) => trialOf(run, "cross-version-promotion", key).promotion;
+const bothCopies = (run, key, field) => ["cross-version-promotion", "cross-version-rollback"].map((name) => trialOf(run, name, key)[field]);
+const eventIn = (run, desktop, ms) => run.documentEvents[desktop].push({ ms, at: new Date(ms).toISOString(), path: ROUTES[desktop] });
+const setMoment = (record, key, ms) => {
+  record.timelineMs[key] = ms;
+  record.timeline[TIMELINE[key]] = new Date(ms).toISOString();
+};
+const RULES = [
+  ["the rollback part's copy differs", (run) => (trialOf(run, "cross-version-rollback", "variant").rollback.statusAfter.open = 1), "cross-version-rollback", /trial variant: its rollback differs from the one cross-version-promotion recorded/u],
+  ["the rollback part's end state differs", (run) => (trialOf(run, "cross-version-rollback", "navigate-1").endState.newer.saved = STAGING), "cross-version-rollback", /trial navigate-1: its endState differs/u],
+  ["a duplicate row", CONTROLS["duplicate-row"], "version-mismatch", /2 rows for the newer Desktop's selection document/u],
+  ["a Reload probe's row that is not the unavailable page", (run) => (rowOf(run, "older", "reload-1: reload probe").unavailable = false), "cross-version-promotion", /reload-1: reload probe document was not Desktop's unavailable page/u],
+  ["an untagged row", (run) => delete rowOf(run, "newer", "restore").step, "version-mismatch", /each of the newer Desktop's 1 untagged rows/u],
+  ["a row of a step the case does not prescribe", (run) => (rowOf(run, "newer", "restore").step = "another step"), "version-mismatch", /a newer Desktop row the case does not prescribe here/u],
+  ["rows out of order", (run) => {
+    const [promoted, restored] = [rowOf(run, "older", "navigate-1: promotion"), rowOf(run, "older", "navigate-1: older restores")];
+    [promoted.step, restored.step] = [restored.step, promoted.step];
+  }, "cross-version-promotion", /the older Desktop's documents are not in the prescribed order/u],
+  ["a record's row of another kind", (run) => (partOf(run, "version-mismatch").selection.load.kind = "kiroshi"), "version-mismatch", /a record refers to document row 3, which is another document/u],
+  ["a record that refers to another document", (run) => (partOf(run, "version-mismatch").restore.load = structuredClone(rowOf(run, "newer", "selection"))), "version-mismatch", /Restore Bundled Frontend: .*its record does not refer to the newer Desktop's restore row/u],
+  ["a part without its end", (run) => delete partOf(run, "cross-version-promotion").finishedAt, "cross-version-promotion", /the cross-version-promotion part's start and end/u],
+  ["no record of a Desktop's documents", (run) => delete run.documentEvents.older, "cross-version-promotion", /the older Desktop's own record of the documents it loaded/u],
+  ["a document no row records", CONTROLS["unrecorded-document"], "version-mismatch", /the newer Desktop loaded 3 documents in version-mismatch and the case prescribes 2/u],
+  ["a document before any of the Desktop's rows", (run) => eventIn(run, "older", Date.parse(partOf(run, "version-mismatch").startedAt) + 1), "version-mismatch", /the older Desktop loaded a document at .* that none of its rows in version-mismatch began/u],
+  ["a document between parts", (run) => eventIn(run, "newer", Date.parse(partOf(run, "version-mismatch").finishedAt) + 50), "cross-version-promotion", /the newer Desktop loaded a document at .*, outside every part/u],
+  ["a record saved as failed", (run) => (partOf(run, "version-mismatch").selection.passed = false), "version-mismatch", /the live run recorded it as failed/u],
+  ["a check saved as failed", (run) => (partOf(run, "version-mismatch").restore.gates.work = false), "version-mismatch", /the live run recorded failed checks: work/u],
+  ["a restore whose document began before it", (run) => (partOf(run, "version-mismatch").restore.checkpoint.fromMs = rowOf(run, "newer", "restore").timeOrigin + 1), "version-mismatch", /its bundled document began outside the restore/u],
+  ["moments out of order", (run) => setMoment(promotionOf(run, "navigate-1"), "answering", promotionOf(run, "navigate-1").timelineMs.listening - 1), "cross-version-promotion", /replacement answering came before replacement listening/u],
+  ["a window that ends before the release", (run) => (promotionOf(run, "variant").watchEvidence.toMs = promotionOf(run, "variant").timelineMs.released - 1), "cross-version-promotion", /its watch window ends before the release/u],
+  ["a chronology with another release", (run) => (promotionOf(run, "navigate-2").chronology.releasedAt = new Date(0).toISOString()), "cross-version-promotion", /its chronology gives the release at 1970/u],
+  ["a summary with another interval length", (run) => (promotionOf(run, "navigate-1").summary.noListenerMs += 1), "cross-version-promotion", /its summary saved noListenerMs/u],
+  ["a saved interval length", (run) => (promotionOf(run, "navigate-1").secondIntervalMs += 1), "cross-version-promotion", /it saved secondIntervalMs/u],
+  ["saved page problems", (run) => (promotionOf(run, "navigate-1").desktops.older.pageProblems = ["another problem"]), "cross-version-promotion", /older: it saved the page's problems/u],
+  ["a second document after the release", (run) => eventIn(run, "older", promotionOf(run, "navigate-1").desktops.older.load.timeOrigin + 60), "cross-version-promotion", /older: its own record shows 2 documents from the old process's stop to the end, not 1/u],
+  ["a document before the release", (run) => eventIn(run, "older", promotionOf(run, "navigate-1").timelineMs.stopped + 1), "cross-version-promotion", /older: its own record shows 1 documents before the release, not 0/u],
+  ["a saved out-of-order landing", (run) => (promotionOf(run, "navigate-1").desktops.older.inOrder = false), "cross-version-promotion", /older: the live run found its release, watch and document out of order/u],
+  ["an idle Desktop's document changed", (run) => Object.assign(promotionOf(run, "navigate-1").desktops.newer, { after: { ...promotionOf(run, "navigate-1").desktops.newer.after, marker: "another" }, untouched: false }), "cross-version-promotion", /newer: its document changed though it has no watcher/u],
+  ["an idle Desktop's new document", (run) => eventIn(run, "newer", promotionOf(run, "navigate-1").timelineMs.released + 1), "cross-version-promotion", /newer: its own record shows 1 documents though it has no watcher/u],
+  ["a saved order", (run) => (promotionOf(run, "navigate-1").chronology.inOrder = false), "cross-version-promotion", /the live run found its order to be false/u],
+  ["a probe where none is prescribed", (run) => bothCopies(run, "navigate-1", "rollback").forEach((record) => (record.probe = structuredClone(promotionOf(run, "navigate-1").probe))), "cross-version-rollback", /it recorded a navigate probe, which the case does not prescribe here/u],
+  ["an interval where no probe is prescribed", (run) => bothCopies(run, "navigate-1", "rollback").forEach((record) => (record.interval = 2)), "cross-version-rollback", /it recorded interval 2, though no probe is prescribed here/u],
+  ["a navigation that left its document", (run) => Object.assign(promotionOf(run, "navigate-1").probe, { after: { ...promotionOf(run, "navigate-1").probe.after, marker: "another" }, sameDocument: false }), "cross-version-promotion", /its navigation left the document it began in/u],
+  ["a document during a navigation", (run) => eventIn(run, "older", promotionOf(run, "navigate-1").probe.startedMs + 1), "cross-version-promotion", /the older Desktop's own record shows 1 documents during its navigation/u],
+  ["a saved same-document verdict", (run) => (promotionOf(run, "navigate-1").probe.sameDocument = false), "cross-version-promotion", /it saved sameDocument false/u],
+  ["a navigation in a document no row shows", (run) => {
+    const probe = promotionOf(run, "navigate-2").probe;
+    probe.before.timeOrigin += 1;
+    probe.after.timeOrigin += 1;
+  }, "cross-version-promotion", /its navigation began in a document none of the older Desktop's rows shows/u],
+  ["a Reload probe without the unavailable page", (run) => (promotionOf(run, "reload-1").probe.intermediate.unavailable = false), "cross-version-promotion", /its Reload probe did not record Desktop's unavailable page/u],
+  ["a Reload probe whose document began before it", (run) => (promotionOf(run, "reload-2").probe.startedMs = rowOf(run, "older", "reload-2: reload probe").timeOrigin + 1), "cross-version-promotion", /its Reload probe's document began at .*, outside the probe/u],
+  ["a Reload probe's document with another title", (run) => (rowOf(run, "older", "reload-2: reload probe").title = "Kiroshi"), "cross-version-promotion", /its Reload probe's document is titled "Kiroshi"/u],
+  ["a Reload probe's document loaded after it", (run) => (promotionOf(run, "reload-1").probe.endedMs = rowOf(run, "older", "reload-1: reload probe").timeOrigin + 49), "cross-version-promotion", /its Reload probe's document loaded at .*, outside the probe/u],
+  ["a summary with other checks", (run) => (promotionOf(run, "navigate-1").summary.gates = { ...promotionOf(run, "navigate-1").gates, extra: true }), "cross-version-promotion", /its summary's checks are not its record's/u],
+  ["a summary with another chronology", (run) => (promotionOf(run, "navigate-1").summary.chronology = { ...promotionOf(run, "navigate-1").chronology, watchAcceptedAt: "another" }), "cross-version-promotion", /its summary's chronology is not its record's/u],
+  ["a choice that ends before it begins", (run) => (partOf(run, "version-mismatch").selection.watchEvidence.toMs = partOf(run, "version-mismatch").selection.watchEvidence.fromMs - 1), "version-mismatch", /the newer Desktop's first selection: it ended before it began/u],
+  ["a handover without a Desktop's documents", (run) => delete run.documentEvents.newer, "version-mismatch", /the restart no Desktop follows: the newer Desktop's own record of its documents/u],
+  ["a handover without its follower's row", (run) => run.loads.splice(rowIndex(run, "older", "end restart"), 1), "cross-version-rollback", /the end-state restart: the timed older document its watch must precede/u],
+  ["a document outside its choice", (run) => (partOf(run, "version-mismatch").selection.watchEvidence.toMs = rowOf(run, "newer", "selection").timeOrigin - 1), "version-mismatch", /newer: its document began outside the transition's window/u],
+  ["a third Desktop", (run) => (partOf(run, "version-mismatch").selection.watchEvidence.desktops.third = structuredClone(partOf(run, "version-mismatch").selection.watchEvidence.desktops.older)), "version-mismatch", /the saved record names Desktops the case does not have: third/u],
+  ["a missing start state", (run) => delete trialOf(run, "cross-version-promotion", "navigate-2").start, "cross-version-promotion", /navigate-2: the start/u],
+  ["a start on another build", (run) => (trialOf(run, "cross-version-promotion", "navigate-2").start.served = "candidate"), "cross-version-promotion", /navigate-2: the start: the service served "candidate", not the known-good build/u],
+  // The boundaries of each interval, exactly.
+  ["a first-interval probe before the old process ended", (run) => (promotionOf(run, "navigate-1").probe.startedMs = promotionOf(run, "navigate-1").timelineMs.ended - 1), "cross-version-promotion", /navigate-1: .*outside interval 1/u],
+  ["a first-interval probe after the replacement listened", (run) => (promotionOf(run, "reload-1").probe.endedMs = promotionOf(run, "reload-1").timelineMs.listening + 1), "cross-version-promotion", /reload-1: .*outside interval 1/u],
+  ["a second-interval probe before the replacement answered", (run) => (promotionOf(run, "navigate-2").probe.startedMs = promotionOf(run, "navigate-2").timelineMs.answering - 1), "cross-version-promotion", /navigate-2: .*outside interval 2/u],
+  ["a second-interval probe after the release", (run) => (promotionOf(run, "reload-2").probe.endedMs = promotionOf(run, "reload-2").timelineMs.released + 1), "cross-version-promotion", /reload-2: .*outside interval 2/u],
+];
+
+test("each rule finds the alteration aimed at it, in both modes, and the part takes no decision", () => {
+  for (const [name, alter, partName, message] of RULES) {
+    for (const finalAcceptance of MODES) {
+      const run = syntheticRun();
+      alter(run);
+      const part = partOf(settle(run, finalAcceptance), partName);
+      assert.ok(["failed", "blocked"].includes(part.result), `${name}: ${part.result}`);
+      assert.match([...part.violations, ...part.blocked].map((item) => item.message).join("\n"), message, `${name}: ${JSON.stringify([...part.violations, ...part.blocked].map((item) => item.message))}`);
+      assert.deepEqual(part.accepted, [], `${name}: a decision applied`);
+    }
+  }
+});
+
+test("a required observation recorded as null is missing", () => {
+  const base = syntheticRun();
+  for (const transition of prescribedTransitions()) {
+    for (const path of observationsOf(transition).filter((item) => !item.endsWith("?"))) {
+      const run = structuredClone(base);
+      for (const record of recordsOf(run, transition)) change(record, path, (holder, key) => (holder[key] = null));
+      const part = partOf(settle(run), transition.part);
+      assert.ok(part.blocked.some((item) => item.message.includes(`${transition.label}: `) && item.message.includes(path)), `${transition.label} with ${path} null: ${part.result}`);
+      assert.deepEqual(part.accepted, []);
+    }
+  }
+});
+
+// What each kind of transition must hold, written out here rather than read from the rules, so a rule
+// that stops requiring an observation fails this test.
+const CHOICE = ["served", "kind", "picker.dialog.decision", "fingerprintPrompt", "savedFingerprint", "serviceFingerprint", "savedServer", "servedBuild", "load.index", "load.timeOrigin", "load.desktop", "watchEvidence.fromMs", "watchEvidence.toMs", "watchEvidence.service.accepted", "watchEvidence.service.open"];
+const PAGE = (prefix) => ["builtFor", "installed", "action", "stockApp", "extensionRuntime"].map((key) => `${prefix}.${key}`);
+const WORK_OF = (prefix, items = ["route", "draft", "turn", "approval", "terminalCommand"]) => items.map((key) => `${prefix}.${key}`);
+const ON_MISMATCH = ["route", "turn", "approval", "terminalCommand"];
+const HANDOVER = ["served", "replacementReady.build", "replacementReady.fingerprint", "timelineMs.stopped", "timelineMs.ended", "timelineMs.listening", "timelineMs.answering", "timelineMs.released", "timeline.old process stopped", "timeline.old process ended", "timeline.replacement listening", "timeline.replacement answering", "timeline.watch released", "statusAfter.open", "statusAfter.held", "statusAfter.holding", "statusAfter.stalled", "watchEvidence.fromMs", "watchEvidence.toMs", "watchEvidence.service.accepted", "watchEvidence.service.open", "chronology.releasedAt"];
+const IDLE = (side) => [`desktops.${side}.landing`, `desktops.${side}.customFrontend`, `desktops.${side}.saved?`, `desktops.${side}.before.timeOrigin`, `desktops.${side}.before.marker`, `desktops.${side}.after.timeOrigin`, `desktops.${side}.after.marker`, `desktops.${side}.after.unavailable`];
+const FOLLOWER = (side) => [`desktops.${side}.landing`, `desktops.${side}.servedBuild`, `desktops.${side}.reloadProbe`, `desktops.${side}.load.index`, `desktops.${side}.load.timeOrigin`, `desktops.${side}.load.desktop`];
+const PROBE = ["interval", "probe.probe", "probe.interval", "probe.desktop", "probe.action", "probe.startedMs", "probe.endedMs"];
+const REQUIRED = {
+  "the newer Desktop's first selection": [...CHOICE, ...PAGE("page"), ...WORK_OF("work", ON_MISMATCH)],
+  "navigate-1: the older Desktop's first selection": [...CHOICE, "retention"],
+  "navigate-2: the older Desktop chooses the service": [...CHOICE, "retention", ...WORK_OF("work")],
+  "the newer Desktop's Restore Bundled Frontend": [...PAGE("pageBefore"), "saved?", "customFrontend", "load.index", "load.timeOrigin", "load.desktop", ...WORK_OF("work"), "checkpoint.fromMs", "checkpoint.atMs", "checkpoint.serviceOpen"],
+  "the restart no Desktop follows": [...HANDOVER, ...IDLE("older"), ...IDLE("newer"), ...WORK_OF("desktops.newer.work")],
+  "cross-version promotion, navigate-1": [...HANDOVER, ...FOLLOWER("older"), ...PAGE("desktops.older.page"), ...WORK_OF("desktops.older.work", ON_MISMATCH), ...IDLE("newer"), ...WORK_OF("desktops.newer.work"), ...PROBE, "probe.target", "probe.view.ok", "probe.unavailable", "probe.before.timeOrigin", "probe.before.marker", "probe.after.timeOrigin", "probe.after.marker", "probe.after.unavailable"],
+  "cross-version promotion, reload-2": [...HANDOVER, ...FOLLOWER("older"), ...PAGE("desktops.older.page"), ...WORK_OF("desktops.older.work", ON_MISMATCH), ...IDLE("newer"), ...WORK_OF("desktops.newer.work"), ...PROBE, "probe.intermediate.unavailable", "probe.intermediate.timeOrigin", "probe.intermediate.load.index", "probe.intermediate.load.timeOrigin", "probe.intermediate.load.desktop"],
+  "cross-version rollback after variant": [...HANDOVER, ...FOLLOWER("older"), ...WORK_OF("desktops.older.work"), ...FOLLOWER("newer"), ...PAGE("desktops.newer.page"), ...WORK_OF("desktops.newer.work", ON_MISMATCH)],
+  "the end-state restart": [...HANDOVER, ...FOLLOWER("older"), ...WORK_OF("desktops.older.work"), ...IDLE("newer")],
+};
+
+test("each kind of transition requires the observations its case needs, as written out here", () => {
+  const transitions = prescribedTransitions();
+  for (const [label, expected] of Object.entries(REQUIRED)) {
+    const transition = transitions.find((item) => item.label === label);
+    assert.ok(transition, label);
+    assert.deepEqual([...observationsOf(transition)].sort(), [...expected].sort(), label);
+  }
+});
+
 test("the cross-release report names both releases, the accepted upstream CI failure with its reason, the staging service and each sequence", () => {
   const release = (tag, version, desktop, accepted = []) => ({ desktop, releaseInput: { tag, commit: "c".repeat(40), sha256: "d".repeat(64), version }, build: { kind: "kiroshi-build", revision: "e".repeat(40), sameRevision: true, files: 2028, listingSha256: "f".repeat(64) }, downloads: [{ kind: "desktop", name: "T3-Code.AppImage", size: 1, sha256: "a".repeat(64) }], downloadsVerifiedAt: "e".repeat(40), image: { name: "image", id: "sha256:1" }, upstreamCi: { status: accepted.length ? "accepted" : "passed", accepted } });
   const run = settle(syntheticRun());
