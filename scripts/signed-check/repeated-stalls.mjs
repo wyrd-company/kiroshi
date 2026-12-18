@@ -274,10 +274,13 @@ ${saveSourceScript(home, saved)}`;
 // used. Inside a Desktop container the groups are by session and Desktop process type; on the host
 // running the check, which sees every container's processes, by process type or command alone. It
 // reads /proc only and writes one JSON line per interval to the file it is given.
-const SAMPLER = `
+export const SAMPLER = `
 const fs = require("node:fs");
 const out = process.argv[1];
 const host = process.argv[2] === "host";
+// Split, so that this script's own command line never names Desktop's folder, which desktop.sh
+// counts to tell whether Desktop has quit.
+const desktopDir = "/opt/t3code" + "-desktop/";
 const labels = new Map();
 const label = (pid) => {
   if (labels.has(pid)) return labels.get(pid);
@@ -287,7 +290,7 @@ const label = (pid) => {
     const gid = /Gid:\\s+(\\d+)/.exec(fs.readFileSync("/proc/" + pid + "/status", "utf8"))?.[1];
     const text = args.join(" ");
     const session = host ? "host" : gid === "1002" ? "session 2" : "session 1";
-    if ((args[0] ?? "").includes("/opt/t3code-desktop/")) {
+    if ((args[0] ?? "").includes(desktopDir)) {
       const type = /--type=([\\w-]+)/.exec(text)?.[1];
       const sub = /--utility-sub-type=([\\w.]+)/.exec(text)?.[1];
       value = session + " " + (type ? type + (sub ? " " + sub.split(".").at(-1) : "") : "browser");

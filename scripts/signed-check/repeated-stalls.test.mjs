@@ -261,3 +261,9 @@ test("diagnostics place each probe sample among the service's answer, Desktop's 
   });
   assert.deepEqual(context, { tag: "loopback-stall-8-second-1", ms: 21, at: new Date(10_000).toISOString(), serviceAnsweredAfterMs: 15, networkStackMs: 4, networkStackStartAfterMs: 12, resource: null, hostBusyPct: 92, cpuPressureMs: 40, cpu: { host: ["host renderer 150 ms", "host node 30 ms"] } });
 });
+
+test("the CPU sampler's command line never names Desktop's folder, which desktop.sh counts to see Desktop quit", async () => {
+  const { SAMPLER } = await import("./repeated-stalls.mjs");
+  assert.doesNotMatch(SAMPLER, /\/opt\/t3code-desktop\//u, "pgrep -f /opt/t3code-desktop/ would count the sampler as a Desktop process");
+  assert.match(SAMPLER, /"\/opt\/t3code" \+ "-desktop\/"/u);
+});
