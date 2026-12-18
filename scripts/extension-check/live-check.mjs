@@ -78,9 +78,10 @@ function start(name, command, args, opts = {}) {
   const log = join(out, "logs", `${name}.log`);
   const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], ...opts });
   const chunks = [];
+  // The stock server prints a pairing link at startup; its token never reaches the evidence.
   const write = (chunk) => {
     chunks.push(chunk);
-    writeFileSync(log, Buffer.concat(chunks));
+    writeFileSync(log, Buffer.concat(chunks).toString().replace(/token=[^\s"'&#]+/gu, "token=[redacted]"));
   };
   child.stdout.on("data", write);
   child.stderr.on("data", write);
