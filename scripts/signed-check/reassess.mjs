@@ -48,6 +48,6 @@ writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`
 const note = options["report-only"]
   ? `Re-rendered ${results.reassessed.at} from a saved run (results.json sha256 \`${results.reassessed.from.sha256}\`, recorded result ${results.reassessed.from.result}) in the report's current wording, with nothing settled again: every part's result is the run's own. Screenshots and logs are the saved run's.\n\n`
   : `Reassessed ${results.reassessed.at} from a saved run (results.json sha256 \`${results.reassessed.from.sha256}\`, recorded result ${results.reassessed.from.result}) against the decisions recorded in scripts/signed-check/decisions.mjs. No observation, failure, error or skip was changed; screenshots and logs are the saved run's.\n\n`;
-writeFileSync(join(out, "report.md"), summary.markdown.replace(/^(# Signed Desktop check: \S+\n\n)/u, `$1${note}`));
+writeFileSync(join(out, "report.md"), summary.markdown.replace(/^(# [^\n]+: \S+\n\n)/u, `$1${note}`));
 process.stdout.write(`${summary.result}: ${summary.passed}/${summary.total} parts\n`);
 process.exit(summary.result === "passed" ? 0 : summary.result === "deferred" ? 3 : 1);

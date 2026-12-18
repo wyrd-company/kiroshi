@@ -334,6 +334,8 @@ PY`;
     this.launchedAt = Date.now();
     this.environment.log("desktop-launch", { detail: `${this.environment.desktopShell(`/harness/desktop.sh launch ${switches.join(" ")}`)} ${switches.join(" ")}`.trim() });
     await this.connect(60_000);
+    // DevTools can answer before the X server shows the window, which placing it needs.
+    await waitFor(() => this.environment.desktopShell('xdotool search --onlyvisible --classname "com.t3tools.t3code" | head -1 || true') !== "", "Desktop's window did not appear on the display", 30_000, 250);
     this.placeWindow();
     this.releaseHeldKeys("Desktop start");
     return this.launchedAt;

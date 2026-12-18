@@ -12,6 +12,7 @@
 //
 // Part results, worst first: failed, blocked, pending-decision, deferred, passed.
 
+import { CROSS_PARTS, CROSS_RELEASE_KIND, crossReleaseFindings } from "./cross-release-rules.mjs";
 import { stallEvidenceProblems } from "./stall-evidence.mjs";
 import { assessTiming } from "./timing-validity.mjs";
 
@@ -79,6 +80,28 @@ export function chronologyOf(record) {
   return watch >= 0 && document >= released + watch - 1;
 }
 
+/**
+ * The items of a part of cross-release.mjs, from crossReleaseFindings: the run is held to the
+ * prescribed parts, trials, documents and transitions, and each transition's case is derived again
+ * from its own recorded observations, whatever verdicts and summaries the run saved. A contradiction
+ * or observed failure fails the part, missing proof blocks it, and a decision applies only to a
+ * handover the rules settled, in a part with neither, for the probe its trial prescribes.
+ * version-mismatch ends on the bundled frontend, which is stock, so it needs no decision.
+ */
+const findingsCache = new WeakMap();
+function crossReleaseItems(part, results, raise) {
+  if (!findingsCache.has(results)) findingsCache.set(results, crossReleaseFindings(results));
+  const found = findingsCache.get(results)[part.part];
+  if (!found) return;
+  for (const violation of found.violations) raise("cross-release-violation", "violation", violation);
+  if (found.missing.length) raise("cross-release-evidence", "evidence", `not recorded, so no decision applies to what depends on it: ${found.missing.join("; ")}`);
+  for (const { label, probe } of found.settle) {
+    raise("handover-single-reload", "judgment", `${label}: Desktop reloaded the window once by itself after the replacement's watch was accepted, with the work intact`);
+    if (probe?.probe === "reload" && probe.interval === 2) raise("handover-reload-before-acceptance", "judgment", `${label}: Reload while the replacement answered but before Desktop accepted it showed Desktop's unavailable page, and the window recovered by itself with the work intact`);
+    if (probe?.probe === "reload" && probe.interval === 1) raise("handover-reload-no-listener", "judgment", `${label}: Reload while no process listened showed Desktop's unavailable page, and the window recovered by itself with the work intact`);
+  }
+}
+
 const allTrue = (gates) => Boolean(gates) && Object.values(gates).every(Boolean);
 const workKept = (items, except = []) => Boolean(items) && Object.entries(items).every(([item, value]) => except.includes(item) || value === "pass");
 const pssOf = (median) => median?.rendererPssMiB ?? median?.rendererPssMb ?? null;
@@ -140,6 +163,10 @@ export function itemsFor(part, results, { wayland = null } = {}) {
       if (interval === 1) raise("handover-reload-no-listener", "judgment", `${label}: Reload while no process listened showed Desktop's unavailable page, and the window recovered by itself with the work intact`);
     }
   };
+  if (results.kind === CROSS_RELEASE_KIND) {
+    crossReleaseItems(part, results, raise);
+    return items;
+  }
   switch (part.part) {
     case "sign-in":
       if (part.kiroshi?.modal) raise("sign-in-completion", "evidence", "Completing stock T3 Connect sign-in through Kiroshi, without Kiroshi authentication, was not exercised; the matching signed-out sign-in step does not establish it");
@@ -248,6 +275,11 @@ export function itemsFor(part, results, { wayland = null } = {}) {
  * deferred or accepted lists already there.
  */
 export function assess(results, { finalAcceptance = false, wayland = null } = {}) {
+  // A cross-release run must hold every prescribed part: a missing one is settled as blocked.
+  if (results.kind === CROSS_RELEASE_KIND) {
+    findingsCache.delete(results);
+    for (const name of CROSS_PARTS) if (!(results.parts ?? []).some((part) => part.part === name)) (results.parts ??= []).push({ part: name, case: "prescribed for a cross-release run, but not in its results", result: "blocked", missingPart: true });
+  }
   for (const part of results.parts ?? []) {
     part.blocked = [];
     part.pending = [];
