@@ -108,7 +108,7 @@ Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https
 - adds `NOTICE.txt` to the build with the unofficial-build statement, where the build came from, how Kiroshi refers to T3 Code, and T3 Code's MIT License as the release ships it, which the license asks every copy to carry;
 - shows the unofficial-build statement where the app starts and where it is used: on the splash screen, on the startup error and Desktop recovery pages, as the first row of Settings → About → Legal, and in every window beside the sidebar's name, which reads `Kiroshi unofficial` and carries the full statement as the home link's description.
 
-The default theme is named Kiroshi in Appearance; its `default` identifier and stock light and dark colors remain unchanged. The branding review fails if the stock label returns.
+The default theme is named Kiroshi in Appearance; its `default` identifier and stock light and dark colors remain unchanged. The inherited T3 Chat preset is named Rose; its `t3-chat` identifier and stock light and dark colors remain unchanged, so saved selections continue to work. Checks catch a return to either stock label.
 
 Where the stock app speaks as itself, Kiroshi uses its own name: the startup error page, the first-run welcome, the star prompt, the read-aloud preview, the notice about hidden characters removed from a linked prompt, and the client name a browser session reports to the server. The star prompt and the startup error page's bug report link still lead to T3 Code's repository, and say so.
 
