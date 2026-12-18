@@ -287,11 +287,11 @@ const label = (pid) => {
     const gid = /Gid:\\s+(\\d+)/.exec(fs.readFileSync("/proc/" + pid + "/status", "utf8"))?.[1];
     const text = args.join(" ");
     const session = host ? "host" : gid === "1002" ? "session 2" : "session 1";
-    if (text.includes("/opt/t3code-desktop/")) {
+    if ((args[0] ?? "").includes("/opt/t3code-desktop/")) {
       const type = /--type=([\\w-]+)/.exec(text)?.[1];
       const sub = /--utility-sub-type=([\\w.]+)/.exec(text)?.[1];
       value = session + " " + (type ? type + (sub ? " " + sub.split(".").at(-1) : "") : "browser");
-    } else if (text.includes("kiroshi-service")) value = "service " + (/--origin (\\S+)/.exec(text)?.[1] ?? "");
+    } else if ((args[1] ?? "").includes("kiroshi-service")) value = "service " + (/--origin (\\S+)/.exec(text)?.[1] ?? "");
     else value = session + " " + (args[0] ?? "?").split("/").at(-1) + (args[1] ? " " + args[1].split("/").at(-1) : "");
   } catch {}
   labels.set(pid, value);
@@ -299,9 +299,12 @@ const label = (pid) => {
 };
 const read = () => {
   const cpu = fs.readFileSync("/proc/stat", "utf8").split("\\n")[0].trim().split(/\\s+/).slice(1).map(Number);
-  const pressure = Number(/some [^\\n]*total=(\\d+)/.exec(fs.readFileSync("/proc/pressure/cpu", "utf8"))?.[1] ?? Number.NaN);
+  let pressure = Number.NaN;
+  try {
+    pressure = Number(/some [^\\n]*total=(\\d+)/.exec(fs.readFileSync("/proc/pressure/cpu", "utf8"))?.[1] ?? Number.NaN);
+  } catch {}
   const ticks = {};
-  for (const pid of fs.readdirSync("/proc").filter((name) => /^\\d+$/.test(name))) {
+  for (const pid of fs.readdirSync("/proc").filter((name) => /^\\d+$/.test(name) && Number(name) !== process.pid)) {
     try {
       const stat = fs.readFileSync("/proc/" + pid + "/stat", "utf8");
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
