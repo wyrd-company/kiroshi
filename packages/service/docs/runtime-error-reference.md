@@ -20,7 +20,7 @@ Every error crosses the runtime boundary as an `ApiError` conforming to `service
 | `unavailable` | `503` | The named target cannot run the operation now (`not_assigned`, `incompatible`, `exposure_unconfirmed`, `no_agent`, `agent_pending`, `agent_disconnected`, `agent_revoked`, `server_unavailable`, `server_unconfirmed`, `server_changed`, `reconciling`). Nothing ran. |
 | `interrupted` | `502` | A running or queued invocation stopped because its authority or target was lost. Carries `reason` and `target`. |
 | `backend_failed` | `502` | A JavaScript backend threw during loading or execution, a WebAssembly backend trapped during instantiation or execution, a worker process exhausted its V8 old-space or RSS memory limit, a worker process exited unexpectedly or an invocation exceeded `maxHostOperations`. |
-| `invalid_reply` | `502` | A backend returned a Promise or thenable, returned a malformed step tuple or unknown tag, returned non-JSON data, exceeded `maxMessageBytes`, violated WebAssembly memory bounds or UTF-8 decoding, failed export or Wasm contract validation, returned an invalid host operation name, returned an unqualified or foreign plugin error code or returned a result that failed the operation's declared result JSON Schema. |
+| `invalid_reply` | `502` | A backend returned a Promise or thenable, returned a malformed step tuple or unknown tag, returned non-JSON data, exceeded `maxMessageBytes` (including on a host-operation response before resuming either JavaScript or WebAssembly), violated WebAssembly memory bounds or UTF-8 decoding, failed export or single-memory Wasm contract validation, returned an invalid host operation name, returned an unqualified or foreign plugin error code or returned a result that failed the operation's declared result JSON Schema. |
 | `timeout` | `504` | The Controller's authoritative deadline expired while waiting for a concurrency slot, waiting for the worker bootstrap to arm, validating/loading the module, running in the worker or waiting on a host operation, or the bounded wait queue reached its saturation ceiling. Any crossing or late worker reply is discarded. |
 | `<plugin ID>/<code>` | `422` | A caller-safe error explicitly returned by the plugin via step tag `2`, where the code matches `^[a-z0-9]+(?:[.-][a-z0-9]+)*/[a-z][a-z0-9_]*$`, begins with `<plugin ID>/` for the invoked plugin and has a message of 1 to 500 characters. Any other tag `2` payload is mapped to `invalid_reply`. |
 
@@ -50,7 +50,7 @@ Every `interrupted` error includes the resolved `target` (`{ "kind": "controller
 
 ## Completed external effects and termination progress
 
-Stopping a worker process on `cancelled`, `timeout` or `interrupted` terminates the worker immediately with `SIGKILL`, aborts pending host operations via their `AbortSignal` where possible, discards any late worker replies and never calls `resume` again. Kiroshi does not roll back external effects. Each invocation result carries an `effects` list recording every host operation that started (`completed`, `failed`, `cancelled` or `in_flight`), so effects that completed before termination remain reported accurately while operations aborted before completion are reported as `cancelled`.
+Stopping a worker process on `cancelled`, `timeout` or `interrupted` terminates the worker immediately with `SIGKILL`, aborts pending host operations via their `AbortSignal` where possible, discards any late worker replies and never calls `resume` again. Kiroshi does not roll back external effects. Each invocation result carries an `effects` list recording every host operation that started: `completed` when acknowledged before stop (including when a subsequent oversized response fails before `resume`), `failed` when the host operation returned or threw a confirmed failure, or `unconfirmed` when the local wait ended via cancellation, timeout, interruption or an independent `AbortError` before remote acknowledgement arrived (because a remote write may already have completed). When a host operation aborts independently while the invocation is still active, the plugin is resumed with a caller-safe `backend_failed` error rather than `null`, while an explicitly returned `{ "result": null }` remains a valid successful result.
 
 When an Agent or Controller terminates a live worker explicitly, it reports the invocation's contract `TerminationReport` progress (`in_worker`, `waiting_host_operation`, `result_unreported`, or `ended` when already finished).
 
@@ -70,12 +70,12 @@ Reports stay persisted across repeated crashes until the Controller applies its 
 
 | Limit | Default | Scope |
 | --- | --- | --- |
-| `maxMemoryBytes` | `67108864` (64 MiB) | Per-invocation V8 old space (minimum 16 MiB for Node.js bootstrap) and WebAssembly declared linear memory maximum. |
+| `maxMemoryBytes` | `67108864` (64 MiB) | Per-invocation V8 old space (minimum 16 MiB for Node.js bootstrap) and whole-module WebAssembly declared 32-bit linear memory maximum (exactly one linear memory). |
 | `maxRssBytes` | `268435456` (256 MiB) | Per-worker Linux RSS ceiling covering off-heap `Buffer` and `ArrayBuffer` allocations. |
-| `maxMessageBytes` | `262144` (256 KiB) | Maximum UTF-8 JSON byte length per framed owner-worker message and Wasm step buffer. |
+| `maxMessageBytes` | `262144` (256 KiB) | Maximum serialized UTF-8 JSON payload byte length for invocation inputs, host-operation responses before `resume`, step replies and Wasm step buffers in both JavaScript and WebAssembly. |
 | `maxModuleBytes` | `16777216` (16 MiB) | Maximum WebAssembly module binary size read from disk. |
 | `maxHostOperations` | `64` | Maximum host operation round-trips per invocation. |
-| `defaultDeadlineMs` | `30000` (30 s) | Default Controller-authoritative deadline when the caller does not specify a shorter one (capped at `3600000` ms). |
+| `defaultDeadlineMs` | `30000` (30 s) | Default Controller-authoritative deadline when the caller does not specify a shorter one (both `deadlineMs` and `deadlineAt` are capped identically at `maxDeadlineMs`, up to `3600000` ms, for validation and invocation). |
 | `startupTimeoutMs` | `5000` (5 s) | Maximum time a worker bootstrap has to arm its watchdog and report `(pid, startTime)`. |
 | `maxConcurrentPerUser` | `4` | Active workers allowed concurrently for one user. |
 | `maxConcurrentPerPlugin` | `4` | Active workers allowed concurrently for one plugin. |

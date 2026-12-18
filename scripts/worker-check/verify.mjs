@@ -312,37 +312,65 @@ async function verifyCrashPointsBothRoles() {
     sHost.acknowledgeJournalReports(sRec.reports.map((r) => r.entryId));
     await sHost.close();
 
-    // After running and before module delivery -> unknown across second crash before acknowledgement
+    // After running and before module delivery -> unknown across an actual second owner process SIGKILL before acknowledgement
     const runningRun = await runOwnerUntilEvent(
       { role, storeDir, invocationId: `inv-${role}-running`, runtime: "javascript", modulePath: mod, holdAtPhase: "after_commit_running" },
       (e) => e.event === "holding" && e.phase === "after_commit_running",
     );
+    const owner1Pid = runningRun.child.pid;
     const rEntry = runningRun.event.info.entry;
-    process.kill(runningRun.child.pid, "SIGKILL");
-    await new Promise((r) => runningRun.child.once("exit", r));
+    process.kill(owner1Pid, "SIGKILL");
+    const exit1 = await new Promise((r) => runningRun.child.once("exit", (code, signal) => r({ code, signal })));
     const rDead = await waitForExit(rEntry.pid, rEntry.startTime, 1000);
 
-    const rHost1 = createWorkerHost({ role, storeDir });
-    const rRec1 = await rHost1.recover({ applyController: false });
-    const rHost2 = createWorkerHost({ role, storeDir });
-    const rRec2 = await rHost2.recover({ applyController: false });
+    // Second real owner OS process recovers and holds before acknowledgement, then receives real OS SIGKILL.
+    const secondOwner = await runOwnerUntilEvent(
+      { role, storeDir, mode: "recover_only", holdBeforeAck: true },
+      (e) => e.event === "holding_before_ack",
+    );
+    const owner2Pid = secondOwner.child.pid;
+    const firstReports = secondOwner.event.reports;
+    process.kill(owner2Pid, "SIGKILL");
+    const exit2 = await new Promise((r) => secondOwner.child.once("exit", (code, signal) => r({ code, signal })));
+
+    // Third real owner OS process recovers after the second owner was SIGKILLed and acknowledges.
+    const thirdOwner = await runOwnerUntilEvent(
+      { role, storeDir, mode: "recover_only", holdBeforeAck: false, acknowledgeAll: true },
+      (e) => e.event === "done",
+    );
+    await new Promise((r) => thirdOwner.child.once("exit", r));
+    const owner3Pid = thirdOwner.event.ownerPid;
+    const secondReports = thirdOwner.events.find((e) => e.event === "recovered")?.reports ?? [];
+    const ackEvent = thirdOwner.events.find((e) => e.event === "acknowledged");
+
     const rOk =
+      exit1.signal === "SIGKILL" &&
+      exit2.signal === "SIGKILL" &&
+      owner1Pid !== owner2Pid &&
+      owner2Pid !== owner3Pid &&
+      owner1Pid !== owner3Pid &&
       rDead &&
       !existsSync(marker) &&
-      rRec1.reports.length === 1 &&
-      rRec1.reports[0].progress === "unknown" &&
-      rRec2.reports.length === 1 &&
-      rRec2.reports[0].outcome === "ended_before_restart" &&
-      rRec2.reports[0].progress === "unknown";
+      firstReports.length === 1 &&
+      firstReports[0].progress === "unknown" &&
+      secondReports.length === 1 &&
+      secondReports[0].outcome === "ended_before_restart" &&
+      secondReports[0].progress === "unknown" &&
+      Array.isArray(ackEvent?.pending) &&
+      ackEvent.pending.length === 0;
     check(
       `crash-${role}`,
-      `${role} SIGKILL after running commit before module delivery keeps progress unknown across a second crash before acknowledgement`,
+      `${role} SIGKILL after running commit before module delivery and real second-owner SIGKILL before acknowledgement preserve progress unknown`,
       rOk,
-      { workerExited: rDead, markerExists: existsSync(marker), firstReport: rRec1.reports[0], secondReport: rRec2.reports[0] },
+      {
+        ownerPids: [owner1Pid, owner2Pid, owner3Pid],
+        ownerSignals: [exit1.signal, exit2.signal],
+        workerExited: rDead,
+        markerExists: existsSync(marker),
+        firstReport: firstReports[0],
+        secondReport: secondReports[0],
+      },
     );
-    rHost2.acknowledgeJournalReports(rRec2.reports.map((r) => r.entryId));
-    await rHost1.close();
-    await rHost2.close();
 
     // Active Wasm busy-loop SIGKILL -> watchdog kills within 1s
     const wasmLoop = join(dir, "loop.wasm");
@@ -379,13 +407,17 @@ async function verifyEffectsAndCallers() {
   mkdirSync(dir, { recursive: true });
   const committed = [];
   let slowAborted = false;
+  let slowReached;
+  const slowReachedP = new Promise((r) => (slowReached = r));
   const extServer = createServer((req, res) => {
     if (req.url === "/write") {
-      committed.push("effect-1");
+      committed.push("effect-1-acked");
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
     if (req.url === "/slow") {
+      committed.push("effect-2-unacked");
+      slowReached();
       req.on("close", () => {
         if (!res.writableEnded) slowAborted = true;
       });
@@ -422,10 +454,8 @@ async function verifyEffectsAndCallers() {
     await controllerHost.recover();
     await agentHost.recover();
 
-    // External effects accuracy on cancel.
+    // External effects accuracy on cancel: acknowledged write stays `completed`, unacknowledged remote write reports `unconfirmed`.
     const abort = new AbortController();
-    let slowStarted;
-    const slowReady = new Promise((r) => (slowStarted = r));
     const p = controllerHost.invoke({
       userId: "ana",
       pluginId: "example.effects",
@@ -435,25 +465,23 @@ async function verifyEffectsAndCallers() {
       input: {},
       signal: abort.signal,
       hostOperation: async ({ input, signal }) => {
-        if (input.path === "/slow") slowStarted();
         const r = await fetch(`${extUrl}${input.path}`, { signal });
         return { result: await r.json() };
       },
     });
-    await slowReady;
-    await sleep(30);
+    await slowReachedP;
     abort.abort();
     const res = await p;
     await sleep(30);
     check(
       "effects",
-      "cancellation cancels pending host op, preserves completed external effect and reports both accurately",
+      "cancellation ends local wait, preserves acknowledged external write as completed and reports unacknowledged remote write as unconfirmed without replay",
       res.outcome === "error" &&
         res.error.code === "cancelled" &&
-        committed.length === 1 &&
+        committed.length === 2 &&
         slowAborted === true &&
         res.effects[0]?.status === "completed" &&
-        res.effects[1]?.status === "cancelled",
+        res.effects[1]?.status === "unconfirmed",
       { error: res.error, committed, slowAborted, effects: res.effects },
     );
 
