@@ -439,6 +439,7 @@ function renderWorkspace(populateEditors = false) {
 
   // Timing banner: published revisions apply at next sign-in.
   const pendingBanner = $("pending-update-banner");
+  const pendingList = $("pending-conflicts-list");
   if (session.updatePending) {
     pendingBanner.hidden = false;
     $("pending-update-text").textContent =
@@ -446,22 +447,28 @@ function renderWorkspace(populateEditors = false) {
       (pendingConflicts.length > 0
         ? ` Preview detected ${pendingConflicts.length} conflict(s) with your current personal layers.`
         : "");
-    const pendingList = $("pending-conflicts-list");
     pendingList.hidden = pendingConflicts.length === 0;
     if (pendingConflicts.length > 0) renderConflictList(pendingList, pendingConflicts);
+    else pendingList.replaceChildren();
   } else {
     pendingBanner.hidden = true;
+    $("pending-update-text").textContent = "";
+    pendingList.hidden = true;
+    pendingList.replaceChildren();
   }
 
   // Rollback banner: target base revision failed combined validation with personal layers.
   const rollbackBanner = $("rollback-banner");
+  const rollbackList = $("rollback-conflicts-list");
   if (session.rolledBack) {
     rollbackBanner.hidden = false;
     $("rollback-text").textContent =
       `Team base revision ${session.targetBaseRevision} conflicts with your personal layers. Your last valid revision (base rev ${session.activeBaseRevision}) remains active until you resolve the conflict(s) below:`;
-    renderConflictList($("rollback-conflicts-list"), conflicts);
+    renderConflictList(rollbackList, conflicts);
   } else {
     rollbackBanner.hidden = true;
+    $("rollback-text").textContent = "";
+    rollbackList.replaceChildren();
   }
 
   if (populateEditors || !state.personalDirty) {

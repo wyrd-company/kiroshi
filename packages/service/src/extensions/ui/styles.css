@@ -79,6 +79,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   font-size: 16px;
   color-scheme: light dark;
@@ -791,6 +795,10 @@ textarea {
     font-weight: 700;
     color: var(--text-muted);
     margin-block-end: var(--space-1);
+  }
+
+  .badge {
+    white-space: normal;
   }
 }
 
