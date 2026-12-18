@@ -4,7 +4,9 @@ The Kiroshi service serves a [base Kiroshi](../../derivation/README.md) build to
 
 Ordinary T3 Code work never depends on the service beyond these assets: Desktop keeps its own bridge, servers, sign-in and connections. The [frontend transitions](../../docs/technical-designs/frontend-transitions.yml) design describes what an open window does when the service stops, restarts, is promoted or rolled back.
 
-You need Node.js 26.14.0 or later. The service has no dependencies.
+When you configure an OpenID Connect provider, the service also signs users in to Kiroshi and pairs their T3 Code servers for extensions, as [Sign in and pair for extensions](#sign-in-and-pair-for-extensions) describes. Both are separate from every stock T3 Code credential, and stock work never needs them.
+
+You need Node.js 26.14.0 or later. Serving the frontend needs no other package. Sign-in and pairing need the packages in [package.json](package.json): run `pnpm install --frozen-lockfile` in this folder first.
 
 ## Start it
 
@@ -54,8 +56,14 @@ Each option has an environment variable; an option wins over its variable.
 | `--listen` | `KIROSHI_LISTEN` | `host:port` to listen on. Default: the origin's host and port. |
 | `--tls-cert`, `--tls-key` | `KIROSHI_TLS_CERT`, `KIROSHI_TLS_KEY` | PEM files for HTTPS. |
 | `--plugin-bundles` | `KIROSHI_PLUGIN_BUNDLES` | A folder of approved plugin browser bundles, served signed below `/plugins/`. |
+| `--oidc-issuer` | `KIROSHI_OIDC_ISSUER` | The OpenID Connect issuer users sign in to Kiroshi with. Setting it turns on sign-in and pairing. It must be `https`, or `http` on a loopback host. |
+| `--oidc-client-id` | `KIROSHI_OIDC_CLIENT_ID` | The client ID the provider registered for this service. Required with `--oidc-issuer`. |
+| `--oidc-client-secret-file` | `KIROSHI_OIDC_CLIENT_SECRET_FILE` | A file, readable only by the service account, that holds the secret of a confidential client. Omit it for a public client. |
+| `--oidc-redirect-uri` | `KIROSHI_OIDC_REDIRECT_URI` | The callback registered at the provider, whose path is `/oauth/callback`. Default: the origin followed by `/oauth/callback`. |
+| `--owners` | `KIROSHI_OWNERS` | A JSON array of the service owners' subjects at the issuer, such as `'["248289761001"]'`. Default: none. |
+| `--session-ttl` | `KIROSHI_SESSION_TTL` | How many seconds a Kiroshi session lasts from sign-in. Default 43200, twelve hours. |
 
-No option carries a secret. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again. Desktop never adopts a new identity on its own. An open window keeps the page it loaded, **View → Reload** shows Desktop's unavailable page only after about 30 seconds, and choosing the service again in the same session can fail, because Desktop holds its connections to the rejected service open. Restart Desktop, choose the service again and approve the new fingerprint, or choose **View → Restore Bundled Frontend**.
+No option carries a secret; a client secret is read from its file. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again. Desktop never adopts a new identity on its own. An open window keeps the page it loaded, **View → Reload** shows Desktop's unavailable page only after about 30 seconds, and choosing the service again in the same session can fail, because Desktop holds its connections to the rejected service open. Restart Desktop, choose the service again and approve the new fingerprint, or choose **View → Restore Bundled Frontend**.
 
 The frontend reads `/kiroshi-config.json`, signed like every asset:
 
@@ -70,8 +78,103 @@ It names where the frontend reaches the service and nothing else. `apiUrl` and `
 
 - A request with Desktop's challenge header gets a response signed with the service's key and the process's instance id. Desktop checks both, the status, the content type and the exact bytes, and refuses anything else, so a changed byte in transit reaches no window.
 - Every request must name the origin's host. A page origin other than Desktop's `t3code://app` or the service's own gets 403.
-- Without the challenge header, the service answers only `GET /healthz`, from any address, with its status, fingerprint and builds.
+- Without the challenge header, the service answers only `GET /healthz`, from any address, with its status, fingerprint and builds, and, with sign-in configured, the extension API below `/api/`, the event WebSocket at `/ws` and the sign-in callback at `/oauth/callback`. Desktop never forwards those paths as frontend assets, so a request with the challenge header still gets an unsigned 404 there.
 - Each start of the service is a new instance. Desktop follows it through its watch stream, which reconnects every second and reloads the window once the same key answers again.
+
+## Sign in and pair for extensions
+
+Extensions act for a Kiroshi user. A user signs in to Kiroshi with the team's OpenID Connect provider and pairs the T3 Code servers whose threads extensions may read or change. Neither touches the stock path: Desktop keeps its own sign-in, its saved environments and their credentials, and the window's stock features never send a Kiroshi session or need a pairing. The service never reads, stores or forwards a stock credential.
+
+### Set up sign-in
+
+Register the service with your provider as an OpenID Connect client that uses the authorization code flow, then start it with the issuer and client ID. The service asks for the `openid profile email` scopes, sends an S256 PKCE challenge, a state and a nonce with every sign-in, and checks the ID token's issuer, audience and nonce. It accepts a plain HTTP issuer only on a loopback host, for local testing. Register the callback exactly as the service sends it:
+
+| Service | Callback to register | Client |
+| --- | --- | --- |
+| Personal, on loopback, such as `http://127.0.0.1:3780` | `http://127.0.0.1:3780/oauth/callback`, the default | A native or public client with PKCE and no secret. The provider must allow an HTTP loopback redirect, as [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3) describes. |
+| Personal, in a container or development container whose port is forwarded to a loopback port on Desktop's computer, such as `--origin http://127.0.0.1:43780 --listen 0.0.0.0:3780` | `http://127.0.0.1:43780/oauth/callback`, the forwarded port | As above. The callback reaches the service only through the forward. |
+| Shared, on an HTTPS origin such as `https://kiroshi.lan:8443` | `https://kiroshi.lan:8443/oauth/callback` | A confidential client: put its secret in a file only the service account can read and pass `--oidc-client-secret-file`. |
+
+The service refuses to start with a plain HTTP callback on any host but a loopback IP literal, such as `http://192.168.1.20:3780/oauth/callback`, because the authorization code would cross the network unencrypted: serve HTTPS, or forward a loopback port and pass `--oidc-redirect-uri http://127.0.0.1:<port>/oauth/callback`. `localhost` is refused too; RFC 8252 asks for the IP literal.
+
+```sh
+node packages/service/bin/kiroshi-service.mjs serve --state ~/.kiroshi/service --build <dist> \
+  --oidc-issuer https://idp.example.com/realms/team --oidc-client-id kiroshi
+```
+
+The `ready` line names the issuer and callback, or `"signIn": "off"`. The service reads the provider's discovery document at the first sign-in, not at startup, so a provider that is down costs only sign-in: Desktop still loads the frontend, and a sign-in answers `sign_in_unavailable` until the provider is back.
+
+### Sign in
+
+Sign-in runs in the system browser, so the provider's scripts and forms never run in Desktop:
+
+1. The frontend calls `POST /api/auth/sign-in` and gets `{ attemptId, authorizationUrl, secret, expiresAt }`. The secret is bound to this attempt and is never sent to the provider.
+2. It opens `authorizationUrl` in the system browser. The user signs in at the provider, which returns the browser to the callback. The callback page says **Signed in to Kiroshi** and leaks no referrer.
+3. The frontend polls `POST /api/auth/sign-in/<attemptId>` with `{ "secret": … }`. It gets `{ "status": "pending" }` until the browser returns, then `{ "status": "signed_in", "session", "expiresAt", "user" }` once. Every later poll, a wrong secret and an unknown attempt all get the same 404, `unknown_sign_in`. A sign-in the provider refused answers `sign_in_failed` with the reason `access_denied`, `provider_error` or `provider_rejected`.
+
+An attempt lasts ten minutes and lives only in memory, so a restart ends the sign-ins in flight. The callback accepts each attempt's state once: a replayed or unknown callback shows **Sign-in link already used** without contacting the provider. An issuer and subject are one Kiroshi account, whose `userId` stays the same across sign-ins.
+
+### Routes
+
+Paths are relative to the `apiUrl` of the [configuration asset](#configuration), `/api/`. Each request must name the origin's host and come from Desktop's `t3code://app`, the service's own origin or no page at all; `t3code://app` gets CORS headers. Each route marked *session* needs `Authorization: Bearer <Kiroshi session>` and otherwise answers 401 `unauthenticated` with the reason `missing`, `invalid`, `expired`, `revoked` or, for another page origin, `origin`. The `v1/` routes are the [service contract](../../docs/specifications/service-contract.yml)'s and also need `Kiroshi-Api-Version: 1.0`; the others are this service's own and outside the contract.
+
+| Request | Needs | Answer |
+| --- | --- | --- |
+| `POST auth/sign-in` | | The attempt, as above |
+| `POST auth/sign-in/<attemptId>` | the attempt's secret | `pending`, or the session once |
+| `GET auth/session` | session | `{ user: { userId, name, email, issuer, subject, owner }, expiresAt }` |
+| `POST auth/sign-out` | session | `{ signedOut: true }`; the session is revoked and every WebSocket it opened closes |
+| `GET pairings` | session | `{ pairings }`: the caller's own, without credentials |
+| `POST pairings` | session | `{ link, environmentId }` pairs that server; see below |
+| `GET pairings/<environmentId>` | session | The pairing, checked now through its own session: `confirmed`, `unavailable`, `changed` or `ended` |
+| `DELETE pairings/<environmentId>` | session | Ends the pairing and answers its recorded session |
+| `GET v1/sessions` | session, version | The contract's `SessionList`: the stock sessions of ended pairings not yet `marked_revoked`, every one for a service owner, the caller's own otherwise |
+| `POST v1/sessions/mark-revoked` | session, version | The contract's `SessionMark`; records a session `marked_revoked` |
+
+The event WebSocket at `eventsUrl`, `/ws`, takes the same host and origin checks before it upgrades. Its first message is the contract's `hello` with the session; the answer is `welcome`, or an `error` and a closed socket. Signing out or reaching the session's expiry sends an `error` with the reason `revoked` or `expired` and closes the socket. A `thread` subscription needs the caller's own pairing with that server (otherwise `denied`, `no_pairing`) and a confirmed server (otherwise `unavailable`), and then carries the server's thread changes, observed through that pairing alone. An `availability` subscription is accepted and stays quiet until plugins exist.
+
+### Pair a T3 Code server
+
+1. On the T3 Code server's host, create a pairing link with `t3 auth pairing create --base-url <server URL>`. Any stock pairing link works. It looks like `http://10.0.0.11:3773/pair#token=…`, works once and expires.
+2. Read the environment ID you mean to pair from the server, for example with `curl <server URL>/.well-known/t3/environment`.
+3. Send both: `POST /api/pairings` with `{ "link": "…", "environmentId": "…" }`.
+
+The service checks the server's public descriptor first and refuses a link to another environment, `identity_mismatch` naming both IDs, before the token is spent. Then it exchanges the token through [`@wyrd-company/t3code-lib`](https://github.com/wyrd-company/t3code-client) with a new proof key used by this pairing alone, opens an authenticated connection and reads the environment ID from the server configuration it returns. The public descriptor proves nothing, so a server that only claims the environment is caught here: the service ends the new session as below, records it, and refuses the pairing with `identity_mismatch`. A spent or expired link answers `exchange_rejected`, and a server it cannot reach `server_unreachable`. Each user has one pairing per server, `already_paired` otherwise, and only that user can see, use or end it: another user's request answers `denied`, `no_pairing`. A link reaches the service, so the service must reach the server's address too.
+
+The server lists each pairing as its own client session, labelled **Kiroshi** unless the link had a label, with the proof-bound `dpop-access-token` method, beside the sessions of Desktop and other clients. The service renews the session's access token as it uses it. The `tokenExpiry` it records is that token's; the server's own deadline for the session is later and only the server knows it.
+
+This is the Controller's own pairing, for a server it reaches over its own network. A server that runs a Kiroshi Agent is paired through that Agent, which keeps the session beside its server, as the [service roles](../../docs/technical-designs/service-roles.yml) design describes; Agents are not built yet.
+
+### End a pairing
+
+Removing a pairing, a definitive rejection by the server and a failed identity check all end it in one order: the service stops making requests with the session and stops renewing it, closes every connection it authenticated with it, deletes the token and proof key, and only then records the session `deleted`. If a step fails it records `deletion_unconfirmed`. Signing out ends the Kiroshi session, not the user's pairings.
+
+Kiroshi never ends the session at the server: the stock server lets a session revoke only others, and only the server's owner should do that. The session stays in the server's list, and in `GET v1/sessions`, until its owner revokes it with `t3 auth session revoke <session ID>` and the user or a service owner records that with `POST v1/sessions/mark-revoked`. A proof-bound session is useless without its deleted key in the meantime.
+
+### When something fails
+
+| What happens | Extensions | Stock work |
+| --- | --- | --- |
+| The provider is down | Sign-in answers `sign_in_unavailable`; existing sessions keep working | Unaffected |
+| The Kiroshi session expires or the user signs out | Requests answer 401 `expired` or `revoked`, and its WebSockets close | Unaffected |
+| A paired server stops or cannot be reached | The pairing stays held and reports `unavailable`; it is `confirmed` again once the same server answers | Unaffected elsewhere |
+| A paired server answers with another environment | The pairing reports `changed` and is not used | Unaffected |
+| The server's owner revokes the pairing's session, or it expires there | The next check reads the stock `session_revoked` or `session_expired`, ends the pairing and records the session | Unaffected; other clients' sessions stay |
+| Any other refusal, a timeout or a closed connection | Treated as `unavailable`, never as a rejection, so the pairing is kept | Unaffected |
+
+### Private state
+
+Sign-in and pairing keep their state in `<state>/controller/`, a folder only the service account can open. Every file in it has mode 600 and is written whole, replacing the old one only once the new one is complete. The service refuses to start when other accounts can read one of its records.
+
+| File | Holds |
+| --- | --- |
+| `users.json` | Each account's issuer, subject, name and email |
+| `sessions.json` | The SHA-256 digest of each Kiroshi session, its user and its expiry and revocation time; never the session itself. Ended sessions are kept a day so a caller learns why one stopped working. |
+| `pairings.json` | Each pairing's user, environment, server address, stock session ID and last known token expiry; no credential |
+| `credentials/<pairing>.json` | One pairing's access token and proof key, in a folder with mode 700 |
+| `ended-sessions.json` | The stock session of every ended pairing, with its state |
+
+Back the folder up with the rest of the state. A copy holds the pairings' credentials: treat it as you treat the servers' own access. Sign-in attempts and the client secret never reach it.
 
 ## Promote and roll back
 
@@ -103,4 +206,4 @@ The release routine's transition check runs a staging service with `--staging-co
 node --test packages/service/test/
 ```
 
-The tests check every response with a client that follows Desktop v0.1.16's own checks, including tampered bytes, another instance, another key, an origin Desktop refuses, HTTPS on a private name, promotion and rollback. The [signed Desktop check](../../scripts/signed-check/README.md) runs the service with unmodified Desktop.
+Run `pnpm install --frozen-lockfile` here first. The tests check every response with a client that follows Desktop v0.1.16's own checks, including tampered bytes, another instance, another key, an origin Desktop refuses, HTTPS on a private name, promotion and rollback. The sign-in and pairing tests run the service against a synthetic OpenID Connect provider and synthetic T3 Code servers: PKCE, single-use completion and callbacks, tampered ID tokens, origins and hosts on HTTP and the WebSocket, sign-out and expiry, two users and two servers, wrong and spoofed environments, revoked sessions, restarts and private state. The [signed Desktop check](../../scripts/signed-check/README.md) runs the service with unmodified Desktop, and the [extension check](../../scripts/extension-check/README.md) runs sign-in and pairing live with unmodified servers, an independent provider and a browser.
