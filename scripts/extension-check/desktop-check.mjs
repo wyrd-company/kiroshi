@@ -154,7 +154,7 @@ pkill -f '[t]3 serve --port 3790' || true`);
   await sleep(1000);
   run("docker", ["exec", "-d", names.desktop, "bash", "-c", "export DISPLAY=:99; . /tmp/session.env 2>/dev/null; exec /opt/t3-server/t3 serve --port 3790 --host 127.0.0.1 --base-dir /home/t3/remote-env --no-browser /home/t3/remote-sandbox >/tmp/remote-server.log 2>&1"]);
   await waitFor(() => environment.desktopShell("grep -q 'Pairing URL' /tmp/remote-server.log && echo up || true") === "up", "Remote server did not restart with Replay agent", 30_000, 500);
-  environment.desktopShell("/opt/t3-server/t3 project add --base-dir /home/t3/remote-env /home/t3/remote-sandbox >/dev/null 2>&1 || true");
+  environment.desktopShell("/opt/t3-server/t3 environment name --base-dir /home/t3/remote-env synthetic-remote >/dev/null 2>&1; /opt/t3-server/t3 project add --base-dir /home/t3/remote-env /home/t3/remote-sandbox >/dev/null 2>&1 || true");
 
   // Loopback service and Dex share Desktop's network namespace.
   run("docker", ["run", "-d", "--name", names.dex, "--network", `container:${names.desktop}`, ...mounts([[dex.folder, "/etc/dex/check"]]), options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
