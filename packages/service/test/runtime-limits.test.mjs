@@ -606,6 +606,20 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
     assert.equal(loopCallRes.error.code, "interrupted");
     assert.equal(loopCallRes.error.reason, "server_lost");
 
+    // 2d. Timeout or cancellation while bootstrap is still arming must settle promptly without hanging.
+    const shortTimeout = await host.invoke({
+      userId: "ana",
+      pluginId: "example.loop",
+      runtime: "javascript",
+      modulePath: jsLoop,
+      operation: ANY_OP,
+      input: {},
+      deadlineMs: 5,
+    });
+    assert.equal(shortTimeout.outcome, "error");
+    assert.equal(shortTimeout.error.code, "timeout");
+    assert.equal(host.stats().activeTotal, 0);
+
     // 3. Deadline expiry kills both JS and Wasm infinite loops cleanly.
     for (const [runtime, modulePath] of [
       ["javascript", jsLoop],

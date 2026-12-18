@@ -158,6 +158,7 @@ export function createWorkerHost({
     let journalEntry = null;
     let exitPromise = null;
     let waiterHandle = null;
+    let wakeInbox = null;
 
     const donePromise = new Promise((resolve) => {
       resolveDone = resolve;
@@ -201,6 +202,7 @@ export function createWorkerHost({
         rssInterval = null;
       }
       killWorkerNow();
+      wakeInbox?.(new Error("settled"));
       resolveDone(result);
     };
 
@@ -313,6 +315,7 @@ export function createWorkerHost({
           reject(err);
         }
       };
+      wakeInbox = failInbox;
 
       const nextWorkerMessage = () => {
         if (inbox.length > 0) return Promise.resolve(inbox.shift());
