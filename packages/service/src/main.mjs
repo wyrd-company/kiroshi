@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 
 import { selectBuild } from "./builds.mjs";
+import { resolveSignIn } from "./extensions/config.mjs";
 import { loadIdentity, restrictDirectory } from "./identity.mjs";
 import { asksForFingerprint, desktopOrigin, isLoopbackHost } from "./origin.mjs";
 import { createFrontendServer } from "./server.mjs";
@@ -45,6 +46,12 @@ export function resolveConfiguration(options, env = process.env) {
   const staging = options["staging-control"] ? parseAddress(options["staging-control"], "--staging-control") : null;
   if (staging && !isLoopbackHost(staging.host)) throw new ConfigurationError("--staging-control must listen on a loopback address.");
   if (options["hold-listen"] && !staging) throw new ConfigurationError("--hold-listen needs --staging-control, which releases it.");
+  let signIn;
+  try {
+    signIn = resolveSignIn(pick, origin);
+  } catch (error) {
+    throw new ConfigurationError(error.message);
+  }
   return {
     state: resolve(state),
     build: pick("build", "KIROSHI_BUILD") ? resolve(pick("build", "KIROSHI_BUILD")) : null,
@@ -55,6 +62,7 @@ export function resolveConfiguration(options, env = process.env) {
     pluginBundles: pick("plugin-bundles", "KIROSHI_PLUGIN_BUNDLES") ? resolve(pick("plugin-bundles", "KIROSHI_PLUGIN_BUNDLES")) : null,
     staging,
     holdListen: Boolean(options["hold-listen"]),
+    signIn,
   };
 }
 
@@ -104,13 +112,32 @@ function startControl(service, address, release, log) {
 /**
  * Starts the service. Resolves once it listens, or once the staging control listens when
  * `holdListen` is set. Returns the running service, its identity and a `stop()` function.
+ * `connector` and `discover` replace the extension component's T3 Code and identity provider
+ * clients in tests.
  */
-export async function startService(configuration, { log = () => {} } = {}) {
+export async function startService(configuration, { log = () => {}, connector, discover, resolver } = {}) {
   restrictDirectory(configuration.state);
   const identity = loadIdentity(configuration.state);
   const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback });
   const tls = configuration.tls ? { cert: readFileSync(configuration.tls.certFile), key: readFileSync(configuration.tls.keyFile) } : null;
-  const service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log });
+  // The extension component and its packages load only when sign-in is configured.
+  let service = null;
+  let extensions = null;
+  if (configuration.signIn) {
+    const { createExtensions } = await import("./extensions/index.mjs");
+    extensions = createExtensions({
+      state: configuration.state,
+      origin: configuration.origin,
+      listen: configuration.listen,
+      boundAddress: () => service?.server?.address?.() ?? null,
+      settings: configuration.signIn,
+      log,
+      connector,
+      discover,
+      resolver,
+    });
+  }
+  service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
   log("ready", {
     origin: configuration.origin.origin,
     fingerprint: identity.fingerprint,
@@ -120,6 +147,7 @@ export async function startService(configuration, { log = () => {} } = {}) {
     knownGood: selected.knownGood,
     change: selected.change,
     instance: service.instance,
+    signIn: configuration.signIn ? { issuer: configuration.signIn.oidc.issuer, redirectUri: configuration.signIn.oidc.redirectUri } : "off",
   });
   let control = null;
   let listening = null;
@@ -142,7 +170,9 @@ export async function startService(configuration, { log = () => {} } = {}) {
     build: selected,
     control,
     listening: () => listening,
+    extensions,
     async stop() {
+      await extensions?.close();
       await service.close();
       if (control) await new Promise((done) => control.close(() => done()));
     },
