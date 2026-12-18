@@ -579,10 +579,11 @@ export const STEPS = [
       const facts = await read(context, step, "terminal", { regions: [] });
       step.facts.focusAfterShortcut = facts.focus;
       check(step, "Ctrl+G opened the terminal", open === 0 && (await page.locator("textarea.t3-ghostty-input").count()) > 0, { before: open });
-      const ran = await runInTerminal(page, desktopFiles(context.environment), `cd ${PROJECT} && /opt/node/bin/node --test test/ > /tmp/compare-test.log 2>&1; echo "exit=$?" > /tmp/compare-test-exit.txt`, "/tmp/compare-test-exit.txt", "exit=0");
+      const ran = await runInTerminal(page, desktopFiles(context.environment), `cd ${PROJECT} && /opt/node/bin/node --test --test-reporter=tap test/ > /tmp/compare-test.log 2>&1; echo "exit=$?" > /tmp/compare-test-exit.txt`, "/tmp/compare-test-exit.txt", "exit=0");
       check(step, "the test ran in the terminal and passed", ran.ok, ran.observed);
       const log = context.environment.desktopShell("cat /tmp/compare-test.log");
-      step.facts.testSummary = log.split("\n").filter((line) => /^# (tests|pass|fail)/u.test(line));
+      step.facts.testSummary = log.split("\n").filter((line) => /^# (tests|pass|fail) /u.test(line));
+      check(step, "the test summary reports passing tests and no failures", step.facts.testSummary.includes("# tests 1") && step.facts.testSummary.includes("# pass 1") && step.facts.testSummary.includes("# fail 0"), step.facts.testSummary);
       await page.keyboard.press("Control+g");
       await sleep(1000);
       step.facts.terminalAfterSecondPress = await page.locator("textarea.t3-ghostty-input:visible").count();

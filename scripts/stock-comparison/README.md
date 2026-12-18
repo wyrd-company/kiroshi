@@ -36,7 +36,7 @@ Both arms run every step through the window's own controls and Desktop's menus.
 | `sidebar-search` | Searches the sidebar's threads |
 | `review-file` | Opens a source file with Ctrl+P and reads the right panel's launcher |
 | `diff-feedback` | Opens the diff, comments on a changed line and sends the comment to the agent |
-| `terminal-test` | Opens the terminal with the configured Ctrl+G and runs the project's test |
+| `terminal-test` | Opens the terminal with the configured Ctrl+G and runs the project's test with TAP output, asserting exit 0 and the `# tests` / `# pass` / `# fail` summary |
 | `browser-preview` | Loads a page in the browser preview |
 | `git-and-remote` | In the paired server's project: creates and switches to a branch, and runs a command in its terminal |
 | `reload-and-return` | Leaves a draft, reloads with **View → Reload** on the streaming thread and returns; the route, draft, turn and waiting approval survive |
