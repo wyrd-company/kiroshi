@@ -155,6 +155,7 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
   const records = readRecord(recordsFile, {});
   let ended = readRecord(endedFile, []);
   const live = new Map();
+  const making = new Set();
   const now = () => new Date(clock()).toISOString();
   const credentialFile = (pairingId) => join(credentials, `${pairingId}.json`);
 
@@ -221,6 +222,58 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
     writeRecord(recordsFile, records);
   };
 
+  // Pairs the user with the server at `serverUrl` once it proves to be the environment they named.
+  const pairWith = async (user, environmentId, serverUrl, token) => {
+    let descriptor;
+    try {
+      descriptor = await connector.descriptor(serverUrl, AbortSignal.timeout(PROBE_MS));
+    } catch (error) {
+      log("pairing-failed", { user: user.userId, serverUrl, reason: "server_unreachable", message: error.message });
+      throw new PairingError(503, "server_unreachable", "The T3 Code server at that link cannot be reached from the Kiroshi service.", { serverUrl });
+    }
+    if (descriptor.environmentId !== environmentId) {
+      log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "descriptor", expected: environmentId, reported: descriptor.environmentId });
+      throw new PairingError(409, "identity_mismatch", `The server at that link is ${descriptor.environmentId}, not ${environmentId}. Nothing was paired.`, { expected: environmentId, reported: descriptor.environmentId });
+    }
+
+    const pairingId = `pairing-${randomUUID()}`;
+    const store = holderStore(credentialFile(pairingId), false);
+    const holder = { store, connection: connector.open({ serverUrl, store, label: CLIENT_LABEL }), inFlight: new Set(), ending: false };
+    try {
+      await use(holder, () => holder.connection.exchange(token, generateDpopKey()));
+    } catch (error) {
+      await holder.connection.close();
+      await store.clear();
+      const reason = typeof error.status === "number" ? "exchange_rejected" : "server_unreachable";
+      log("pairing-failed", { user: user.userId, serverUrl, reason, status: error.status });
+      throw new PairingError(reason === "exchange_rejected" ? 409 : 503, reason, reason === "exchange_rejected" ? "The server refused the pairing link. Pairing links work once and expire; create a new one." : "The T3 Code server stopped answering while pairing.", { serverUrl });
+    }
+
+    let reported;
+    let session;
+    try {
+      session = await use(holder, (signal) => holder.connection.session(signal));
+      reported = await use(holder, (signal) => holder.connection.environmentId(signal));
+    } catch (error) {
+      const recorded = await end(holder, { pairingId, userId: user.userId, environmentId, sessionId: session?.sessionId ?? "unknown", tokenExpiry: session?.expiresAt }, "unconfirmed");
+      log("pairing-failed", { user: user.userId, serverUrl, reason: "unconfirmed", message: error.message });
+      throw new PairingError(503, "server_unreachable", "The server issued a session but did not confirm its identity. Kiroshi deleted the session's credential.", { session: recorded });
+    }
+    if (reported !== environmentId) {
+      const recorded = await end(holder, { pairingId, userId: user.userId, environmentId: reported, sessionId: session.sessionId, tokenExpiry: session.expiresAt }, "identity_mismatch");
+      log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "authenticated", expected: environmentId, reported });
+      throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${reported}, not ${environmentId}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported, session: recorded });
+    }
+
+    await store.commit();
+    const record = { pairingId, userId: user.userId, environmentId, label: descriptor.label ?? environmentId, serverUrl, sessionId: session.sessionId, tokenExpiry: session.expiresAt ?? null, pairedAt: now() };
+    records[pairingId] = record;
+    writeRecord(recordsFile, records);
+    live.set(pairingId, holder);
+    log("paired", { pairing: pairingId, user: user.userId, environmentId, sessionId: session.sessionId });
+    return view(record);
+  };
+
   return {
     /** The user's own pairings, without credentials. */
     list(user) {
@@ -235,56 +288,15 @@ export function createPairings({ dir, connector = libraryConnector, log = () => 
       if (typeof environmentId !== "string" || !IDENTIFIER.test(environmentId)) {
         throw new PairingError(400, "invalid_input", "Name the environment ID of the server you mean to pair.", { reason: "malformed_request" });
       }
-      if (find(user, environmentId)) throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
-
-      let descriptor;
+      // A pairing in the making counts too, so two requests at once cannot both pair.
+      const key = `${user.userId}\n${environmentId}`;
+      if (find(user, environmentId) || making.has(key)) throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
+      making.add(key);
       try {
-        descriptor = await connector.descriptor(serverUrl, AbortSignal.timeout(PROBE_MS));
-      } catch (error) {
-        log("pairing-failed", { user: user.userId, serverUrl, reason: "server_unreachable", message: error.message });
-        throw new PairingError(503, "server_unreachable", "The T3 Code server at that link cannot be reached from the Kiroshi service.", { serverUrl });
+        return await pairWith(user, environmentId, serverUrl, token);
+      } finally {
+        making.delete(key);
       }
-      if (descriptor.environmentId !== environmentId) {
-        log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "descriptor", expected: environmentId, reported: descriptor.environmentId });
-        throw new PairingError(409, "identity_mismatch", `The server at that link is ${descriptor.environmentId}, not ${environmentId}. Nothing was paired.`, { expected: environmentId, reported: descriptor.environmentId });
-      }
-
-      const pairingId = `pairing-${randomUUID()}`;
-      const store = holderStore(credentialFile(pairingId), false);
-      const holder = { store, connection: connector.open({ serverUrl, store, label: CLIENT_LABEL }), inFlight: new Set(), ending: false };
-      try {
-        await use(holder, () => holder.connection.exchange(token, generateDpopKey()));
-      } catch (error) {
-        await holder.connection.close();
-        await store.clear();
-        const reason = typeof error.status === "number" ? "exchange_rejected" : "server_unreachable";
-        log("pairing-failed", { user: user.userId, serverUrl, reason, status: error.status });
-        throw new PairingError(reason === "exchange_rejected" ? 409 : 503, reason, reason === "exchange_rejected" ? "The server refused the pairing link. Pairing links work once and expire; create a new one." : "The T3 Code server stopped answering while pairing.", { serverUrl });
-      }
-
-      let reported;
-      let session;
-      try {
-        session = await use(holder, (signal) => holder.connection.session(signal));
-        reported = await use(holder, (signal) => holder.connection.environmentId(signal));
-      } catch (error) {
-        const recorded = await end(holder, { pairingId, userId: user.userId, environmentId, sessionId: session?.sessionId ?? "unknown", tokenExpiry: session?.expiresAt }, "unconfirmed");
-        log("pairing-failed", { user: user.userId, serverUrl, reason: "unconfirmed", message: error.message });
-        throw new PairingError(503, "server_unreachable", "The server issued a session but did not confirm its identity. Kiroshi deleted the session's credential.", { session: recorded });
-      }
-      if (reported !== environmentId) {
-        const recorded = await end(holder, { pairingId, userId: user.userId, environmentId: reported, sessionId: session.sessionId, tokenExpiry: session.expiresAt }, "identity_mismatch");
-        log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "authenticated", expected: environmentId, reported });
-        throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${reported}, not ${environmentId}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported, session: recorded });
-      }
-
-      await store.commit();
-      const record = { pairingId, userId: user.userId, environmentId, label: descriptor.label ?? environmentId, serverUrl, sessionId: session.sessionId, tokenExpiry: session.expiresAt ?? null, pairedAt: now() };
-      records[pairingId] = record;
-      writeRecord(recordsFile, records);
-      live.set(pairingId, holder);
-      log("paired", { pairing: pairingId, user: user.userId, environmentId, sessionId: session.sessionId });
-      return view(record);
     },
 
     /**

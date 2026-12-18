@@ -224,3 +224,19 @@ test("pairings and recorded sessions survive a restart, and signing out leaves t
     await service.stop();
   }
 });
+
+test("two pairing requests for the same environment at once pair it once", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A);
+  const service = await start({ fake });
+  try {
+    const alice = await as(service, ALICE);
+    const both = await Promise.all([fake.link(SERVER_A), fake.link(SERVER_A)].map((link) => service.api("pairings", { method: "POST", session: alice.session, body: { link, environmentId: ENV_A } })));
+    assert.deepEqual(both.map((answer) => answer.status).sort(), [201, 409]);
+    assert.equal(both.find((answer) => answer.status === 409).body.error.code, "already_paired");
+    assert.equal(fake.sessions(SERVER_A).length, 1, "only one link was exchanged");
+    assert.equal((await service.api("pairings", { session: alice.session })).body.pairings.length, 1);
+  } finally {
+    await service.stop();
+  }
+});
