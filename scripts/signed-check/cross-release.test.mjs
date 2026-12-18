@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { assess } from "./decisions.mjs";
 import { summarize } from "./summary.mjs";
-import { fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, workItems } from "./transitions.mjs";
+import { checkpointProblems, fingerprintOf, landingInOrder, MISMATCH_WORK, mismatchProblems, untimedLoads, watchesAcceptedIn, watchesHeldAt, watchProblems, watchRequests, workItems } from "./transitions.mjs";
 
 test("a watching Desktop's handover is in order only as release, watch acceptance, then its document", () => {
   const base = { releasedMs: 1000, watchAcceptedMs: 1150, documentMs: 1156, documentsBeforeRelease: 0 };
@@ -40,6 +40,76 @@ test("work on the mismatch page counts the route, turn, approval and terminal co
 test("the fingerprint is the one Desktop's trust dialog shows for the saved key", () => {
   assert.equal(fingerprintOf(createHash, "key"), createHash("sha256").update("key").digest("hex").slice(0, 24).replace(/(.{4})(?=.)/gu, "$1 "));
   assert.match(fingerprintOf(createHash, "key"), /^([0-9a-f]{4} ){5}[0-9a-f]{4}$/u);
+});
+
+// The rollback's variant start as the run at 4514efd recorded it, with each Desktop's own watch: the
+// release at 0, the older Desktop's watch accepted at 120 and its document at 1050, the newer
+// Desktop's at 118 and 125; both follow the service afterwards.
+const variantEvidence = () => ({
+  fromMs: 0,
+  toMs: 3000,
+  service: { accepted: 2, open: 2 },
+  desktops: {
+    older: { follows: true, documentMs: 1050, expectedHeld: 1, accepted: [{ startMs: 100, headersMs: 120 }], held: 1 },
+    newer: { follows: true, documentMs: 125, expectedHeld: 1, accepted: [{ startMs: 101, headersMs: 118 }], held: 1 },
+  },
+});
+
+test("each Desktop's network log gives its own watch requests, which it accepted and which it still holds", () => {
+  const fetches = [
+    { path: "/assets/index.js", startMs: 5, headersMs: 6, endMs: 7, status: 200, netError: null },
+    { path: "/@t3code/desktop-frontend", startMs: 10, headersMs: 12, endMs: 50, status: 200, netError: null },
+    { path: "/@t3code/desktop-frontend", startMs: 51, headersMs: null, endMs: 52, status: null, netError: "ERR_CONNECTION_REFUSED" },
+    { path: "/@t3code/desktop-frontend", startMs: 60, headersMs: 63, endMs: 64, status: 503, netError: null },
+    { path: "/@t3code/desktop-frontend", startMs: 70, headersMs: 75, endMs: null, status: 200, netError: null },
+  ];
+  const watches = watchRequests(fetches);
+  assert.equal(watches.length, 4, "only the watch path counts");
+  assert.equal(watchesHeldAt(watches, 30), 1);
+  assert.equal(watchesHeldAt(watches, 55), 0, "an ended watch is not held, and a refused one never was");
+  assert.equal(watchesHeldAt(watches, 80), 1);
+  assert.deepEqual(watchesAcceptedIn(watches, 51, 100), [{ startMs: 70, headersMs: 75 }], "a 503 answer is not acceptance");
+});
+
+test("each Desktop's own watch must be accepted before its own document, and each must hold what the case expects", () => {
+  assert.deepEqual(watchProblems(variantEvidence()), []);
+  const broken = (change) => {
+    const evidence = variantEvidence();
+    change(evidence);
+    return watchProblems(evidence);
+  };
+  // The reviewer's control: the first service-wide watch stood in for both Desktops. With each
+  // Desktop's own watch, the older Desktop's watch accepted after its document is late.
+  assert.match(broken((e) => (e.desktops.older.accepted = [{ startMs: 1060, headersMs: 1070 }])).join("; "), /older: its document started 20\.0 ms before its own watch was accepted/u);
+  assert.match(broken((e) => (e.desktops.newer.documentMs = 100)).join("; "), /newer: its document started 18\.0 ms before its own watch/u, "an early document");
+  assert.match(broken((e) => (e.desktops.older.accepted = [])).join("; "), /older: no watch of its own was accepted/u, "a missing watch");
+  assert.match(broken((e) => (e.desktops.older.accepted = [], e.desktops.newer.accepted.push({ startMs: 102, headersMs: 119 }))).join("; "), /older: no watch of its own[\s\S]*newer: accepted 2 watches, not one/u, "the older Desktop's watch attributed to the newer one");
+  assert.match(broken((e) => (e.desktops.older.follows = false, e.desktops.older.expectedHeld = 0)).join("; "), /older: accepted 1 watch though it does not follow/u, "a Desktop without a watcher that accepted one");
+  // The reviewer's control: the end state with one or no open watch instead of two.
+  assert.match(broken((e) => (e.desktops.older.held = 0, e.service.open = 1)).join("; "), /older: holds 0 watches afterwards, not 1/u);
+  assert.match(broken((e) => (e.service.open = 1)).join("; "), /the service holds 1 open watches and the Desktops 2/u);
+  assert.match(broken((e) => (e.service.open = 0)).join("; "), /the service holds 0 open watches/u);
+  assert.match(broken((e) => (e.service.accepted = 1)).join("; "), /the service accepted 1 watches and the Desktops 2/u);
+  assert.match(broken((e) => (e.desktops.newer.accepted = null)).join("; "), /newer: its network log was not read/u);
+  assert.deepEqual(watchProblems(undefined), ["no watch evidence was recorded"]);
+});
+
+test("watch checkpoints after restore and reselection require the expected watches on each Desktop and the service", () => {
+  const afterRestore = { label: "after restore", atMs: 10, expected: { older: 0, newer: 0 }, held: { older: 0, newer: 0 }, serviceOpen: 0 };
+  assert.deepEqual(checkpointProblems(afterRestore), []);
+  assert.deepEqual(checkpointProblems({ ...afterRestore, held: { older: 1, newer: 0 }, serviceOpen: 1 }), ["older holds 1 watch, not 0"], "a watch that outlived the restore");
+  const afterReselection = { label: "after reselection", atMs: 20, expected: { older: 1, newer: 0 }, held: { older: 1, newer: 0 }, serviceOpen: 1 };
+  assert.deepEqual(checkpointProblems(afterReselection), []);
+  assert.deepEqual(checkpointProblems({ ...afterReselection, held: { older: 0, newer: 0 } }), ["older holds 0 watches, not 1", "the service holds 1 open watches and the Desktops 0"], "a reselection that left no watch");
+  assert.deepEqual(checkpointProblems({ ...afterReselection, held: { older: null, newer: 0 } }), ["older: its network log was not read, so its watches are unknown", "the service holds 1 open watches and the Desktops 0"]);
+});
+
+test("every new document needs both its DOM check time and its visible frame time", () => {
+  const load = { trigger: "older: Reload probe in interval 1", usable: true, domReadyMs: 210, visibleMs: 300 };
+  assert.deepEqual(untimedLoads([load]), []);
+  assert.deepEqual(untimedLoads([{ ...load, visibleMs: null }]), ["older: Reload probe in interval 1: no visible frame"], "missing visibility");
+  assert.deepEqual(untimedLoads([{ ...load, domReadyMs: null }]), ["older: Reload probe in interval 1: no DOM check time"]);
+  assert.deepEqual(untimedLoads([{ ...load, usable: false }]), ["older: Reload probe in interval 1: never shown"]);
 });
 
 // A handover record as cross-release.mjs saves it, with every gate held.
