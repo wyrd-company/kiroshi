@@ -1,0 +1,514 @@
+// Verifies the layered configuration JSON Schema 2020-12 contract and pure rules: explicit
+// enablement, ordered layering, inheritance, whole-value replacement, field provenance, timing,
+// combined per-user validation, invalid revision rollback, visible conflict details, two-user
+// isolation, and separation from permission grants and target placement.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+import {
+  BASE_LAYER_ID,
+  decideCall,
+  emptyBaseRevision,
+  emptyPersonalState,
+  enabledPluginIds,
+  evaluateSessionConfiguration,
+  publishBaseRevision,
+  resolveEffectiveConfiguration,
+  SYNTHETIC_CONFIGURATION_EXAMPLES,
+  updatePersonalConfiguration,
+} from "../src/index.ts";
+import type { CallerModel, ControllerModel } from "../src/index.ts";
+
+const SCHEMA_FILE = fileURLToPath(new URL("../../../docs/specifications/layered-configuration.schema.v1.json", import.meta.url));
+const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { readonly $id: string };
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+ajv.addSchema(schema);
+
+const assertSchema = (definition: string, value: unknown): void => {
+  const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
+  assert.ok(validate, `schema definition ${definition} must exist`);
+  assert.ok(validate(value), `${definition} rejected ${JSON.stringify(value)}: ${JSON.stringify(validate.errors)}`);
+};
+
+const owner = { userId: "user-ana", name: "Ana Example", email: "ana@example.invalid", subject: "ana" };
+
+describe("layered configuration schema and rules", () => {
+  it("compiles as strict JSON Schema 2020-12 and validates base, personal, effective and conflict values", () => {
+    assert.ok(ajv.getSchema(schema.$id));
+    const publishReq = {
+      expectedRevision: 0,
+      summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.summary,
+      layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+      schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+    };
+    assertSchema("PublishBaseRequest", publishReq);
+
+    const published = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: publishReq,
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(published.outcome, "published");
+    assertSchema("BaseConfigurationRevision", published.base);
+
+    const personalReq = {
+      expectedRevision: 0,
+      layers: SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers,
+    };
+    assertSchema("UpdatePersonalLayersRequest", personalReq);
+
+    const updated = updatePersonalConfiguration({
+      targetBase: published.base,
+      currentPersonal: emptyPersonalState(),
+      request: personalReq,
+      now: "2026-12-18T10:01:00Z",
+    });
+    assert.equal(updated.outcome, "updated");
+    assertSchema("PersonalConfigurationState", updated.personal);
+    assertSchema("EffectiveConfiguration", updated.effective);
+  });
+
+  it("applies base then ordered personal layers with inheritance, last-declaration-wins, whole-value list replacement and exact provenance", () => {
+    const published = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: {
+        expectedRevision: 0,
+        summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.summary,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(published.outcome, "published");
+
+    const updated = updatePersonalConfiguration({
+      targetBase: published.base,
+      currentPersonal: emptyPersonalState(),
+      request: {
+        expectedRevision: 0,
+        layers: SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers,
+      },
+      now: "2026-12-18T10:02:00Z",
+    });
+    assert.equal(updated.outcome, "updated");
+
+    const notes = updated.effective.plugins["example.notes"]!;
+    const probe = updated.effective.plugins["example.probe"]!;
+
+    // Last declaration wins for enabled.
+    assert.equal(notes.enabled, true);
+    assert.deepEqual(notes.provenance.enabled, { layerId: "focus", layerName: "Focus mode", layerKind: "personal", revision: 1 });
+    assert.equal(probe.enabled, true);
+    assert.deepEqual(probe.provenance.enabled, { layerId: "workstation", layerName: "Workstation defaults", layerKind: "personal", revision: 1 });
+
+    // Omission inherits previous value (from base or earlier personal layer).
+    assert.equal(notes.settings.strictMode, false);
+    assert.deepEqual(notes.provenance.settings.strictMode, { layerId: BASE_LAYER_ID, layerName: "Team base", layerKind: "base", revision: 1 });
+    assert.equal(notes.settings.defaultFormat, "plain");
+    assert.deepEqual(notes.provenance.settings.defaultFormat, { layerId: "workstation", layerName: "Workstation defaults", layerKind: "personal", revision: 1 });
+    assert.equal(probe.settings.timeoutMs, 5000);
+    assert.deepEqual(probe.provenance.settings.timeoutMs, { layerId: BASE_LAYER_ID, layerName: "Team base", layerKind: "base", revision: 1 });
+    assert.equal(probe.settings.verbosity, "verbose");
+    assert.deepEqual(probe.provenance.settings.verbosity, { layerId: "workstation", layerName: "Workstation defaults", layerKind: "personal", revision: 1 });
+
+    // Whole-value replacement for lists (never concatenated with base ["team", "daily"] or workstation ["local", "review"]).
+    assert.deepEqual(notes.settings.tags, ["urgent"]);
+    assert.deepEqual(notes.provenance.settings.tags, { layerId: "focus", layerName: "Focus mode", layerKind: "personal", revision: 1 });
+    // Inherited list stays intact when omitted.
+    assert.deepEqual(probe.settings.checks, ["status", "latency"]);
+    assert.deepEqual(probe.provenance.settings.checks, { layerId: BASE_LAYER_ID, layerName: "Team base", layerKind: "base", revision: 1 });
+
+    // Reordering personal layers changes which declaration wins.
+    const reordered = updatePersonalConfiguration({
+      targetBase: published.base,
+      currentPersonal: updated.personal,
+      request: {
+        expectedRevision: 1,
+        layers: [SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers[1]!, SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers[0]!],
+      },
+      now: "2026-12-18T10:03:00Z",
+    });
+    assert.equal(reordered.outcome, "updated");
+    assert.deepEqual(reordered.effective.plugins["example.notes"]!.settings.tags, ["local", "review"]);
+    assert.equal(reordered.effective.plugins["example.notes"]!.provenance.settings.tags!.layerId, "workstation");
+  });
+
+  it("requires explicit boolean enabled on every declared plugin entry and rolls back invalid revisions", () => {
+    const v1 = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: {
+        expectedRevision: 0,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(v1.outcome, "published");
+
+    // Missing enabled on base publish is rejected and keeps revision 1.
+    const invalidBase = publishBaseRevision({
+      current: v1.base,
+      request: {
+        expectedRevision: 1,
+        layer: {
+          id: BASE_LAYER_ID,
+          name: "Team base",
+          plugins: {
+            "example.notes": { settings: { maxItems: 10 } } as unknown as { enabled: boolean },
+          },
+        },
+      },
+      publisher: owner,
+      now: "2026-12-18T10:04:00Z",
+    });
+    assert.equal(invalidBase.outcome, "invalid");
+    assert.equal(invalidBase.keptRevision, 1);
+    assert.equal(invalidBase.conflicts[0]!.code, "missing_enabled");
+    assert.equal(invalidBase.conflicts[0]!.pluginId, "example.notes");
+    assertSchema("ConfigurationConflict", invalidBase.conflicts[0]);
+
+    // Non-boolean enabled on personal layer is rejected and keeps personal revision 0.
+    const invalidPersonal = updatePersonalConfiguration({
+      targetBase: v1.base,
+      currentPersonal: emptyPersonalState(),
+      request: {
+        expectedRevision: 0,
+        layers: [
+          {
+            id: "broken",
+            name: "Broken layer",
+            plugins: {
+              "example.notes": { enabled: "yes" as unknown as boolean },
+            },
+          },
+        ],
+      },
+      now: "2026-12-18T10:05:00Z",
+    });
+    assert.equal(invalidPersonal.outcome, "invalid");
+    assert.equal(invalidPersonal.keptRevision, 0);
+    assert.equal(invalidPersonal.conflicts[0]!.code, "invalid_enabled");
+    assert.equal(invalidPersonal.conflicts[0]!.layerId, "broken");
+    assertSchema("ConfigurationConflict", invalidPersonal.conflicts[0]);
+
+    // Reserved layer id "base" and duplicate personal layer ids are rejected.
+    const reservedPersonal = updatePersonalConfiguration({
+      targetBase: v1.base,
+      currentPersonal: emptyPersonalState(),
+      request: {
+        expectedRevision: 0,
+        layers: [
+          { id: BASE_LAYER_ID, name: "Fake base", plugins: {} },
+          { id: "dup", name: "First", plugins: {} },
+          { id: "dup", name: "Second", plugins: {} },
+        ],
+      },
+      now: "2026-12-18T10:06:00Z",
+    });
+    assert.equal(reservedPersonal.outcome, "invalid");
+    assert.ok(reservedPersonal.conflicts.some((c) => c.code === "reserved_layer_id"));
+    assert.ok(reservedPersonal.conflicts.some((c) => c.code === "duplicate_layer_id"));
+  });
+
+  it("enforces optimistic concurrency revision conflicts on both base and personal updates", () => {
+    const v1 = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: {
+        expectedRevision: 0,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(v1.outcome, "published");
+
+    const staleBase = publishBaseRevision({
+      current: v1.base,
+      request: {
+        expectedRevision: 0,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:01:00Z",
+    });
+    assert.equal(staleBase.outcome, "revision_conflict");
+    assert.equal(staleBase.currentRevision, 1);
+    assert.equal(staleBase.expectedRevision, 0);
+    assertSchema("ConfigurationConflict", staleBase.conflicts[0]);
+
+    const p1 = updatePersonalConfiguration({
+      targetBase: v1.base,
+      currentPersonal: emptyPersonalState(),
+      request: { expectedRevision: 0, layers: [SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers[0]!] },
+      now: "2026-12-18T10:02:00Z",
+    });
+    assert.equal(p1.outcome, "updated");
+
+    const stalePersonal = updatePersonalConfiguration({
+      targetBase: v1.base,
+      currentPersonal: p1.personal,
+      request: { expectedRevision: 0, layers: [] },
+      now: "2026-12-18T10:03:00Z",
+    });
+    assert.equal(stalePersonal.outcome, "revision_conflict");
+    assert.equal(stalePersonal.currentRevision, 1);
+    assertSchema("ConfigurationConflict", stalePersonal.conflicts[0]);
+  });
+
+  it("applies published base at next sign-in, rolls back conflicting combined revisions with visible details, and resolves cleanly", () => {
+    const v1 = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: {
+        expectedRevision: 0,
+        summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.summary,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(v1.outcome, "published");
+
+    // Ben saves personal layers valid under v1 (defaultFormat: "plain", maxItems: 40).
+    const benPersonal = updatePersonalConfiguration({
+      targetBase: v1.base,
+      currentPersonal: emptyPersonalState(),
+      request: { expectedRevision: 0, layers: SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers },
+      now: "2026-12-18T10:01:00Z",
+    });
+    assert.equal(benPersonal.outcome, "updated");
+
+    // Owner publishes v2 tightening allowedFormats to ["markdown"] and maxItemsLimit to 15.
+    const v2 = publishBaseRevision({
+      current: v1.base,
+      request: {
+        expectedRevision: 1,
+        summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.summary,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:02:00Z",
+    });
+    assert.equal(v2.outcome, "published");
+
+    // Ben's existing session (pinned at v1) keeps v1 active and sees updatePending + pendingConflicts.
+    const existingSession = evaluateSessionConfiguration({
+      targetBase: v1.base,
+      latestBase: v2.base,
+      personal: benPersonal.personal,
+      lastValidBase: v1.base,
+    });
+    assert.equal(existingSession.activeBaseRevision, 1);
+    assert.equal(existingSession.updatePending, true);
+    assert.equal(existingSession.rolledBack, false);
+    assert.equal(existingSession.conflicts.length, 0);
+    assert.equal(existingSession.pendingConflicts.length, 2);
+    assert.equal(existingSession.effective.plugins["example.notes"]!.settings.defaultFormat, "plain");
+
+    // Ben signs in again: new session targets v2 -> combined validation fails -> rolls back to v1 with visible conflicts!
+    const nextSignIn = evaluateSessionConfiguration({
+      targetBase: v2.base,
+      latestBase: v2.base,
+      personal: benPersonal.personal,
+      lastValidBase: v1.base,
+    });
+    assert.equal(nextSignIn.rolledBack, true);
+    assert.equal(nextSignIn.activeBaseRevision, 1);
+    assert.equal(nextSignIn.targetBaseRevision, 2);
+    assert.equal(nextSignIn.effective.baseRevision, 1);
+    assert.equal(nextSignIn.conflicts.length, 2);
+    for (const conflict of nextSignIn.conflicts) assertSchema("ConfigurationConflict", conflict);
+    const formatConflict = nextSignIn.conflicts.find((c) => c.setting === "defaultFormat")!;
+    assert.equal(formatConflict.layerId, "workstation");
+    assert.equal(formatConflict.relatedLayerId, BASE_LAYER_ID);
+    assert.equal(formatConflict.relatedSetting, "allowedFormats");
+    const limitConflict = nextSignIn.conflicts.find((c) => c.setting === "maxItems")!;
+    assert.equal(limitConflict.layerId, "workstation");
+    assert.equal(limitConflict.relatedLayerId, BASE_LAYER_ID);
+    assert.equal(limitConflict.relatedSetting, "maxItemsLimit");
+
+    // Ben updates personal layer to satisfy v2 -> immediately valid and advances to v2.
+    const fixed = updatePersonalConfiguration({
+      targetBase: v2.base,
+      currentPersonal: benPersonal.personal,
+      request: {
+        expectedRevision: 1,
+        layers: [
+          {
+            id: "workstation",
+            name: "Workstation defaults",
+            plugins: {
+              "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 12 } },
+            },
+          },
+        ],
+      },
+      now: "2026-12-18T10:05:00Z",
+    });
+    assert.equal(fixed.outcome, "updated");
+    assert.equal(fixed.effective.baseRevision, 2);
+    assert.equal(fixed.effective.plugins["example.notes"]!.settings.maxItems, 12);
+  });
+
+  it("proves two-user isolation and that enabling a plugin never grants permission or assigns it to a target", () => {
+    const v1 = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: {
+        expectedRevision: 0,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(v1.outcome, "published");
+
+    // Ana disables example.notes in her personal layer; Ben enables example.probe in his personal layer.
+    const anaEffective = resolveEffectiveConfiguration({
+      base: v1.base,
+      personal: {
+        revision: 1,
+        updatedAt: "2026-12-18T10:01:00Z",
+        layers: [{ id: "ana-quiet", name: "Ana quiet", plugins: { "example.notes": { enabled: false } } }],
+      },
+    });
+    const benEffective = resolveEffectiveConfiguration({
+      base: v1.base,
+      personal: {
+        revision: 1,
+        updatedAt: "2026-12-18T10:01:00Z",
+        layers: [{ id: "ben-tools", name: "Ben tools", plugins: { "example.probe": { enabled: true } } }],
+      },
+    });
+    assert.equal(anaEffective.outcome, "valid");
+    assert.equal(benEffective.outcome, "valid");
+
+    // Enabling never adds grants or target assignments.
+    assert.deepEqual(benEffective.effective.plugins["example.probe"]!.grants, []);
+    assert.deepEqual(benEffective.effective.plugins["example.probe"]!.assignedTargets, []);
+    assert.deepEqual(benEffective.effective.plugins["example.notes"]!.grants, []);
+
+    // Verify with decideCall from the service contract:
+    const controllerModel: ControllerModel = {
+      revision: 1,
+      owners: ["user-ana"],
+      controller: {
+        runtime: { platform: "linux", arch: "x64", node: "26.14.0", kiroshi: "0.1.0", hostApi: "1.0.0", backendContracts: ["1.0"] },
+        reach: ["controller"],
+        active: [{ pluginId: "example.notes", version: "1.0.0" }, { pluginId: "example.probe", version: "1.0.0" }],
+      },
+      confirmedReach: { controller: ["controller"] },
+      plugins: [
+        {
+          pluginId: "example.notes",
+          version: "1.0.0",
+          releases: [
+            {
+              version: "1.0.0",
+              runtime: "javascript",
+              requirements: { hostApi: "^1.0.0", backendContract: "1.0" },
+              operations: [
+                {
+                  name: "example.notes/v1/summarize",
+                  pluginId: "example.notes",
+                  version: "1.0.0",
+                  access: ["thread.read"],
+                  thread: "none",
+                  input: { type: "object" },
+                  result: { type: "object" },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          pluginId: "example.probe",
+          version: "1.0.0",
+          releases: [
+            {
+              version: "1.0.0",
+              runtime: "wasm",
+              requirements: { hostApi: "^1.0.0", backendContract: "1.0" },
+              operations: [
+                {
+                  name: "example.probe/v1/inspect",
+                  pluginId: "example.probe",
+                  version: "1.0.0",
+                  access: ["thread.read"],
+                  thread: "none",
+                  input: { type: "object" },
+                  result: { type: "object" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      policies: [],
+      bindings: [],
+      agents: [],
+      pairings: [],
+      sessions: [],
+    };
+
+    const anaCaller: CallerModel = {
+      kind: "user",
+      userId: "user-ana",
+      authentication: "ok",
+      enabled: enabledPluginIds(anaEffective.effective),
+      grants: {},
+      pairings: [],
+    };
+    const benCaller: CallerModel = {
+      kind: "user",
+      userId: "user-ben",
+      authentication: "ok",
+      enabled: enabledPluginIds(benEffective.effective),
+      grants: {},
+      pairings: [],
+    };
+
+    // Ana disabled example.notes -> denied(plugin_disabled).
+    const anaCall = decideCall(
+      controllerModel,
+      anaCaller,
+      { callId: "call-ana-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} },
+      { apiVersion: "1.0" },
+    );
+    assert.equal(anaCall.outcome, "error");
+    assert.equal(anaCall.error.code, "denied");
+    assert.equal("reason" in anaCall.error ? anaCall.error.reason : undefined, "plugin_disabled");
+
+    // Ben enabled example.probe, but has NO grants -> denied(grant_missing)! Enabling never grants permission!
+    const benProbeNoGrant = decideCall(
+      controllerModel,
+      benCaller,
+      { callId: "call-ben-1", operation: "example.probe/v1/inspect", target: { kind: "controller" }, input: {} },
+      { apiVersion: "1.0" },
+    );
+    assert.equal(benProbeNoGrant.outcome, "error");
+    assert.equal(benProbeNoGrant.error.code, "denied");
+    assert.equal("reason" in benProbeNoGrant.error ? benProbeNoGrant.error.reason : undefined, "grant_missing");
+
+    // Ben STILL has example.notes enabled (unaffected by Ana disabling it), and even if Ben had grants,
+    // enabling never assigned the plugin to a target -> unavailable(not_assigned).
+    const benWithGrant: CallerModel = { ...benCaller, grants: { "example.notes": ["thread.read"] } };
+    const benNotesUnassigned = decideCall(
+      controllerModel,
+      benWithGrant,
+      { callId: "call-ben-2", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} },
+      { apiVersion: "1.0" },
+    );
+    assert.equal(benNotesUnassigned.outcome, "error");
+    assert.equal(benNotesUnassigned.error.code, "unavailable");
+    assert.equal("reason" in benNotesUnassigned.error ? benNotesUnassigned.error.reason : undefined, "not_assigned");
+  });
+});
