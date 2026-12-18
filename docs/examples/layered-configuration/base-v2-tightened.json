@@ -1,0 +1,30 @@
+{
+  "expectedRevision": 1,
+  "summary": "Tighten Team Notes to markdown-only, strict mode, and 15-item limit",
+  "layer": {
+    "id": "base",
+    "name": "Team base",
+    "plugins": {
+      "example.notes": {
+        "enabled": true,
+        "settings": {
+          "defaultFormat": "markdown",
+          "allowedFormats": ["markdown"],
+          "maxItems": 10,
+          "maxItemsLimit": 15,
+          "tags": ["team"],
+          "strictMode": true,
+          "autoShare": false
+        }
+      },
+      "example.probe": {
+        "enabled": false,
+        "settings": {
+          "verbosity": "normal",
+          "timeoutMs": 5000,
+          "checks": ["status", "latency"]
+        }
+      }
+    }
+  }
+}

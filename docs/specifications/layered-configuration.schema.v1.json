@@ -1,0 +1,345 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1",
+  "title": "Kiroshi layered configuration 1.0",
+  "description": "Every value for Kiroshi layered configuration: versioned base layers, ordered personal layers, plugin configuration schemas, field-level provenance, effective configurations, structured conflict details, and revisioned update requests.",
+  "$defs": {
+    "PluginId": {
+      "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+    },
+    "LayerId": {
+      "description": "A stable layer identifier: lowercase letters and digits in runs joined by single `.`, `_` or `-`, at most 64 characters.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    },
+    "SettingKey": {
+      "description": "A named plugin setting key.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
+    "Revision": {
+      "description": "A non-negative monotonic revision number. 0 is the initial empty state.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "Timestamp": {
+      "description": "An RFC 3339 timestamp in UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$"
+    },
+    "JsonValue": {
+      "description": "Any JSON value."
+    },
+    "SettingType": {
+      "type": "string",
+      "enum": ["string", "number", "integer", "boolean", "array", "object"]
+    },
+    "SettingItemSchema": {
+      "type": "object",
+      "properties": {
+        "type": { "$ref": "#/$defs/SettingType" },
+        "enum": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/JsonValue" },
+          "minItems": 1
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "SettingSchema": {
+      "description": "Validation rules for one named plugin setting.",
+      "type": "object",
+      "properties": {
+        "type": { "$ref": "#/$defs/SettingType" },
+        "description": { "type": "string", "maxLength": 300 },
+        "enum": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/JsonValue" },
+          "minItems": 1
+        },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "minLength": { "type": "integer", "minimum": 0 },
+        "maxLength": { "type": "integer", "minimum": 0 },
+        "minItems": { "type": "integer", "minimum": 0 },
+        "maxItems": { "type": "integer", "minimum": 0 },
+        "items": { "$ref": "#/$defs/SettingItemSchema" }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "InListConstraint": {
+      "description": "Requires `setting` to equal one element of `listSetting` in the merged plugin settings.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "in_list" },
+        "setting": { "$ref": "#/$defs/SettingKey" },
+        "listSetting": { "$ref": "#/$defs/SettingKey" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 }
+      },
+      "required": ["kind", "setting", "listSetting"],
+      "additionalProperties": false
+    },
+    "LteConstraint": {
+      "description": "Requires numeric `setting` to be less than or equal to numeric `limitSetting` in the merged plugin settings.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "lte" },
+        "setting": { "$ref": "#/$defs/SettingKey" },
+        "limitSetting": { "$ref": "#/$defs/SettingKey" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 }
+      },
+      "required": ["kind", "setting", "limitSetting"],
+      "additionalProperties": false
+    },
+    "ForbidWhenConstraint": {
+      "description": "Forbids `setting` from equaling `forbiddenValue` when `whenSetting` equals `equals`.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "forbid_when" },
+        "setting": { "$ref": "#/$defs/SettingKey" },
+        "forbiddenValue": { "$ref": "#/$defs/JsonValue" },
+        "whenSetting": { "$ref": "#/$defs/SettingKey" },
+        "equals": { "$ref": "#/$defs/JsonValue" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 }
+      },
+      "required": ["kind", "setting", "forbiddenValue", "whenSetting", "equals"],
+      "additionalProperties": false
+    },
+    "SettingConstraint": {
+      "description": "A cross-setting validation rule evaluated on a plugin's merged effective settings.",
+      "oneOf": [
+        { "$ref": "#/$defs/InListConstraint" },
+        { "$ref": "#/$defs/LteConstraint" },
+        { "$ref": "#/$defs/ForbidWhenConstraint" }
+      ]
+    },
+    "PluginConfigurationSchema": {
+      "description": "Schema and cross-setting constraints for one plugin's settings.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "settings": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/SettingSchema" }
+        },
+        "constraints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SettingConstraint" }
+        }
+      },
+      "required": ["settings"],
+      "additionalProperties": false
+    },
+    "PluginLayerEntry": {
+      "description": "One plugin's declaration inside a configuration layer. `enabled` is always required.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "settings": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+        }
+      },
+      "required": ["enabled"],
+      "additionalProperties": false
+    },
+    "ConfigurationLayer": {
+      "description": "A named set of plugin declarations applied together.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/LayerId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "plugins": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/PluginLayerEntry" }
+        }
+      },
+      "required": ["id", "name", "plugins"],
+      "additionalProperties": false
+    },
+    "LayerKind": {
+      "type": "string",
+      "enum": ["base", "personal"]
+    },
+    "LayerSource": {
+      "description": "Provenance of one effective value: which layer and revision supplied it.",
+      "type": "object",
+      "properties": {
+        "layerId": { "$ref": "#/$defs/LayerId" },
+        "layerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "layerKind": { "$ref": "#/$defs/LayerKind" },
+        "revision": { "$ref": "#/$defs/Revision" }
+      },
+      "required": ["layerId", "layerName", "layerKind", "revision"],
+      "additionalProperties": false
+    },
+    "Publisher": {
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": ["string", "null"] },
+        "email": { "type": ["string", "null"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "required": ["userId", "name", "email", "subject"],
+      "additionalProperties": false
+    },
+    "BaseConfigurationRevision": {
+      "description": "One immutable published revision of the team's base layer.",
+      "type": "object",
+      "properties": {
+        "revision": { "$ref": "#/$defs/Revision" },
+        "publishedAt": {
+          "oneOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }]
+        },
+        "publishedBy": {
+          "oneOf": [{ "$ref": "#/$defs/Publisher" }, { "type": "null" }]
+        },
+        "summary": { "type": "string", "maxLength": 200 },
+        "layer": { "$ref": "#/$defs/ConfigurationLayer" },
+        "schemas": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/PluginConfigurationSchema" }
+        }
+      },
+      "required": ["revision", "publishedAt", "publishedBy", "summary", "layer", "schemas"],
+      "additionalProperties": false
+    },
+    "PersonalConfigurationState": {
+      "description": "One user's ordered personal layers.",
+      "type": "object",
+      "properties": {
+        "revision": { "$ref": "#/$defs/Revision" },
+        "updatedAt": {
+          "oneOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }]
+        },
+        "layers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ConfigurationLayer" }
+        }
+      },
+      "required": ["revision", "updatedAt", "layers"],
+      "additionalProperties": false
+    },
+    "PluginProvenance": {
+      "type": "object",
+      "properties": {
+        "enabled": { "$ref": "#/$defs/LayerSource" },
+        "settings": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/LayerSource" }
+        }
+      },
+      "required": ["enabled", "settings"],
+      "additionalProperties": false
+    },
+    "EffectivePluginConfiguration": {
+      "description": "Resolved state of one plugin for a user, with field-level provenance and separate grants and assignments.",
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "enabled": { "type": "boolean" },
+        "settings": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+        },
+        "provenance": { "$ref": "#/$defs/PluginProvenance" },
+        "grants": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "assignedTargets": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["pluginId", "enabled", "settings", "provenance", "grants", "assignedTargets"],
+      "additionalProperties": false
+    },
+    "EffectiveConfiguration": {
+      "description": "A user's effective configuration after applying their active base revision and ordered personal layers.",
+      "type": "object",
+      "properties": {
+        "baseRevision": { "$ref": "#/$defs/Revision" },
+        "personalRevision": { "$ref": "#/$defs/Revision" },
+        "plugins": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/EffectivePluginConfiguration" }
+        }
+      },
+      "required": ["baseRevision", "personalRevision", "plugins"],
+      "additionalProperties": false
+    },
+    "ConflictCode": {
+      "type": "string",
+      "enum": [
+        "missing_enabled",
+        "invalid_enabled",
+        "invalid_plugin_id",
+        "invalid_layer",
+        "duplicate_layer_id",
+        "reserved_layer_id",
+        "invalid_setting_key",
+        "invalid_setting_type",
+        "invalid_setting_value",
+        "invalid_schema",
+        "constraint_violation",
+        "revision_conflict"
+      ]
+    },
+    "ConfigurationConflict": {
+      "description": "Visible conflict detail identifying which layer, plugin and setting failed validation or conflicted with another layer.",
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/ConflictCode" },
+        "layerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "layerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "layerKind": { "$ref": "#/$defs/LayerKind" },
+        "pluginId": { "type": "string", "maxLength": 64 },
+        "setting": { "type": "string", "maxLength": 64 },
+        "relatedLayerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "relatedLayerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "relatedLayerKind": { "$ref": "#/$defs/LayerKind" },
+        "relatedSetting": { "type": "string", "maxLength": 64 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 }
+      },
+      "required": ["code", "layerId", "layerName", "layerKind", "message"],
+      "additionalProperties": false
+    },
+    "PublishBaseRequest": {
+      "type": "object",
+      "properties": {
+        "expectedRevision": { "$ref": "#/$defs/Revision" },
+        "summary": { "type": "string", "maxLength": 200 },
+        "layer": { "$ref": "#/$defs/ConfigurationLayer" },
+        "schemas": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/PluginConfigurationSchema" }
+        }
+      },
+      "required": ["expectedRevision", "layer"],
+      "additionalProperties": false
+    },
+    "UpdatePersonalLayersRequest": {
+      "type": "object",
+      "properties": {
+        "expectedRevision": { "$ref": "#/$defs/Revision" },
+        "layers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ConfigurationLayer" }
+        }
+      },
+      "required": ["expectedRevision", "layers"],
+      "additionalProperties": false
+    }
+  }
+}
