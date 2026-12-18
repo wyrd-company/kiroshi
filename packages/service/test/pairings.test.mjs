@@ -250,3 +250,139 @@ test("two pairing requests for the same environment at once pair it once", async
     await service.stop();
   }
 });
+
+test("owner grants are scoped to the configured issuer and subject across restarts and provider changes", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A);
+  const state = join(scratch, "owner-issuer-state");
+  const secondProvider = await startProvider({ clients: { "kiroshi-personal": { redirectUris: [] } } });
+  try {
+    // 1. First run under provider A: Alice pairs and ends a session; Bob signs in with subject BOB.sub.
+    const first = await start({ fake, state, owners: [BOB.sub] });
+    let alice;
+    let oldBob;
+    let endedSession;
+    try {
+      alice = await as(first, ALICE);
+      oldBob = await as(first, BOB);
+      assert.equal(oldBob.user.owner, true, "matching configured issuer and subject grants owner");
+      await first.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
+      endedSession = (await first.api(`pairings/${ENV_A}`, { method: "DELETE", session: alice.session })).body.session;
+      assert.equal((await first.api("v1/sessions", { session: oldBob.session, headers: V1 })).body.sessions.length, 1);
+    } finally {
+      await first.stop();
+    }
+
+    // 2. Restart with the same Controller state but a DIFFERENT OIDC issuer that happens to share BOB.sub in --owners.
+    const port = await freePort();
+    secondProvider.clients["kiroshi-personal"].redirectUris.push(`http://127.0.0.1:${port}/oauth/callback`);
+    const second = await startSignedIn({
+      scratch,
+      provider: secondProvider,
+      port,
+      connector: fake.connector,
+      options: { state, owners: JSON.stringify([BOB.sub]), "pairing-origins": JSON.stringify([SERVER_A]) },
+    });
+    try {
+      // Old-issuer persisted session still authenticates, but MUST NOT receive owner privileges under the new issuer.
+      const oldSessionInfo = await second.api("auth/session", { session: oldBob.session });
+      assert.equal(oldSessionInfo.status, 200);
+      assert.equal(oldSessionInfo.body.user.owner, false, "persisted session from old issuer must not be owner");
+      assert.equal(second.extensions.accounts.isOwner(oldSessionInfo.body.user), false);
+      const oldVisible = await second.api("v1/sessions", { session: oldBob.session, headers: V1 });
+      assert.deepEqual(oldVisible.body.sessions, [], "old-issuer non-owner cannot list another user's ended sessions");
+      const oldMark = await second.api("v1/sessions/mark-revoked", {
+        method: "POST",
+        session: oldBob.session,
+        headers: V1,
+        body: { environmentId: ENV_A, sessionId: endedSession.sessionId },
+      });
+      assert.deepEqual([oldMark.status, oldMark.body.error.code, oldMark.body.error.reason], [403, "denied", "not_owner"]);
+
+      // A user signing in from the NEW configured issuer with BOB.sub DOES get owner access.
+      secondProvider.state.user = BOB;
+      const newBob = (await signIn(second, secondProvider)).done.body;
+      assert.equal(newBob.user.owner, true, "new-issuer account with matching subject is owner");
+      assert.notEqual(newBob.user.userId, oldBob.user.userId, "distinct issuers remain distinct accounts");
+      const newVisible = await second.api("v1/sessions", { session: newBob.session, headers: V1 });
+      assert.equal(newVisible.body.sessions.length, 1);
+      const newMark = await second.api("v1/sessions/mark-revoked", {
+        method: "POST",
+        session: newBob.session,
+        headers: V1,
+        body: { environmentId: ENV_A, sessionId: endedSession.sessionId },
+      });
+      assert.deepEqual([newMark.status, newMark.body.state], [200, "marked_revoked"]);
+    } finally {
+      await second.stop();
+    }
+  } finally {
+    await secondProvider.close();
+  }
+});
+
+test("paired server loss ends affected active subscriptions with server_lost, requires fresh environment confirmation on resubscription, and keeps unrelated work live", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A);
+  fake.add(SERVER_B, ENV_B);
+  const service = await start({ fake });
+  try {
+    const alice = await as(service, ALICE);
+    await service.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
+    await service.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_B), environmentId: ENV_B } });
+
+    const events = await openEvents(service);
+    events.send({ type: "hello", apiVersion: "1.0", session: alice.session });
+    assert.ok(await events.next((m) => m.type === "welcome"));
+    events.send({ type: "subscribe", subscriptionId: "sub-a1", topic: "thread", environmentId: ENV_A });
+    events.send({ type: "subscribe", subscriptionId: "sub-a2", topic: "thread", environmentId: ENV_A });
+    events.send({ type: "subscribe", subscriptionId: "sub-b", topic: "thread", environmentId: ENV_B });
+    events.send({ type: "subscribe", subscriptionId: "sub-avail", topic: "availability" });
+    for (const id of ["sub-a1", "sub-a2", "sub-b", "sub-avail"]) {
+      assert.ok(await events.next((m) => m.type === "subscribed" && m.subscriptionId === id));
+    }
+
+    // Stop SERVER_A: both ENV_A subscriptions end with interrupted/server_lost; ENV_B & WS stay live.
+    fake.stop(SERVER_A);
+    const endedA1 = await events.next((m) => m.type === "subscription_ended" && m.subscriptionId === "sub-a1", 2000);
+    const endedA2 = await events.next((m) => m.type === "subscription_ended" && m.subscriptionId === "sub-a2", 2000);
+    assert.deepEqual([endedA1?.error?.code, endedA1?.error?.reason, endedA1?.error?.target?.kind], ["interrupted", "server_lost", "controller"]);
+    assert.deepEqual([endedA2?.error?.code, endedA2?.error?.reason, endedA2?.error?.target?.kind], ["interrupted", "server_lost", "controller"]);
+
+    // Unrelated subscription on SERVER_B still receives live events on the same WebSocket.
+    fake.emit(SERVER_B, { threadId: "thread-b1", kind: "thread.updated", data: { threadId: "thread-b1" } });
+    const eventB = await events.next((m) => m.type === "event" && m.subscriptionId === "sub-b", 2000);
+    assert.equal(eventB?.event?.threadId, "thread-b1");
+    assert.equal(events.messages.some((m) => m.type === "subscription_ended" && (m.subscriptionId === "sub-b" || m.subscriptionId === "sub-avail")), false);
+
+    // Resubscribing while SERVER_A is down reports server_unavailable.
+    events.send({ type: "subscribe", subscriptionId: "sub-a-down", topic: "thread", environmentId: ENV_A });
+    const downResub = await events.next((m) => m.type === "subscription_ended" && m.subscriptionId === "sub-a-down", 2000);
+    assert.deepEqual([downResub?.error?.code, downResub?.error?.reason], ["unavailable", "server_unavailable"]);
+
+    // If another environment answers at SERVER_A's address, resubscription fails authenticated confirmation with server_changed.
+    fake.replaceEnvironment(SERVER_A, "env-impostor");
+    fake.start(SERVER_A);
+    events.send({ type: "subscribe", subscriptionId: "sub-a-changed", topic: "thread", environmentId: ENV_A });
+    const changedResub = await events.next((m) => m.type === "subscription_ended" && m.subscriptionId === "sub-a-changed", 2000);
+    assert.deepEqual([changedResub?.error?.code, changedResub?.error?.reason], ["unavailable", "server_changed"]);
+
+    // Once the real ENV_A returns, fresh resubscription confirms and streams live events again.
+    fake.replaceEnvironment(SERVER_A, ENV_A);
+    events.send({ type: "subscribe", subscriptionId: "sub-a-back", topic: "thread", environmentId: ENV_A });
+    assert.ok(await events.next((m) => m.type === "subscribed" && m.subscriptionId === "sub-a-back", 2000));
+    fake.emit(SERVER_A, { threadId: "thread-a2", kind: "thread.updated", data: { threadId: "thread-a2" } });
+    const eventA = await events.next((m) => m.type === "event" && m.subscriptionId === "sub-a-back", 2000);
+    assert.equal(eventA?.event?.threadId, "thread-a2");
+
+    // Removing the pairing ends its active subscription with access_revoked (distinct from server_lost).
+    const removed = await service.api(`pairings/${ENV_A}`, { method: "DELETE", session: alice.session });
+    assert.equal(removed.status, 200);
+    const revokedSub = await events.next((m) => m.type === "subscription_ended" && m.subscriptionId === "sub-a-back", 2000);
+    assert.deepEqual([revokedSub?.error?.code, revokedSub?.error?.reason], ["interrupted", "access_revoked"]);
+
+    events.socket.close();
+  } finally {
+    await service.stop();
+  }
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -8,10 +8,11 @@ import { after, before, test } from "node:test";
 import { generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 import { WebSocketServer } from "ws";
 
-import { classify, createLibraryConnector } from "../src/extensions/pairings.mjs";
+import { classify, createLibraryConnector, createPairings, PairingError } from "../src/extensions/pairings.mjs";
 import { classifyIpAddress, createPairingPolicy, DestinationError, parsePairingOrigin } from "../src/extensions/pairing-policy.mjs";
 import { createSafeFetch, createSafeWebSocket } from "../src/extensions/transport.mjs";
 import { ConfigurationError, resolveConfiguration } from "../src/main.mjs";
+import { desktopOrigin } from "../src/origin.mjs";
 import { freePort, signIn, startSignedIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
@@ -461,5 +462,84 @@ test("service authorizes destinations before any connector call and enforces nar
     assert.equal(removed.body.session.state, "deleted");
   } finally {
     await service.stop();
+  }
+});
+
+test("stalled stock OAuth pairing exchange aborts at its deadline and releases the in-progress pairing for safe retry", async () => {
+  const openSockets = new Set();
+  let mode = "stall-headers";
+  let exchangeHits = 0;
+  const fixture = createServer((req, res) => {
+    if (req.url === "/.well-known/t3/environment") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          environmentId: "env-stalled",
+          label: "Stalled",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.1.16",
+          capabilities: { repositoryIdentity: false },
+        }),
+      );
+      return;
+    }
+    if (req.url === "/oauth/token") {
+      exchangeHits += 1;
+      if (mode === "stall-headers") return;
+      if (mode === "stall-body") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.write("{");
+        return;
+      }
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ code: "auth_invalid", reason: "invalid_pairing_token" }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  fixture.on("connection", (socket) => {
+    openSockets.add(socket);
+    socket.on("close", () => openSockets.delete(socket));
+  });
+  await new Promise((done) => fixture.listen(0, "127.0.0.1", done));
+  const { port } = fixture.address();
+  const serverUrl = `http://127.0.0.1:${port}`;
+  const dir = join(scratch, "stalled-exchange-store");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    const policy = createPairingPolicy({ origin: desktopOrigin("http://127.0.0.1:3780"), allowedOrigins: [serverUrl] });
+    const pairings = createPairings({ dir, policy, probeMs: 350 });
+    const user = { userId: "user-stalled" };
+
+    // 1. Stalled headers abort promptly near probeMs (never hanging) and clear in-progress state.
+    const startHeaders = Date.now();
+    await assert.rejects(
+      pairings.pair(user, { link: `${serverUrl}/pair#token=tok-1`, environmentId: "env-stalled" }),
+      (error) => error instanceof PairingError && error.status === 503 && error.code === "server_unreachable",
+    );
+    assert.equal(exchangeHits, 1, "reached /oauth/token before timing out");
+    assert.ok(Date.now() - startHeaders < 2000, "stalled headers aborted promptly at the exchange deadline");
+
+    // 2. Stalled response body also aborts promptly and leaves no lingering credential files.
+    mode = "stall-body";
+    const startBody = Date.now();
+    await assert.rejects(
+      pairings.pair(user, { link: `${serverUrl}/pair#token=tok-2`, environmentId: "env-stalled" }),
+      (error) => error instanceof PairingError && error.status === 503 && error.code === "server_unreachable",
+    );
+    assert.equal(exchangeHits, 2, "retry after stalled headers was not stuck on already_paired");
+    assert.ok(Date.now() - startBody < 2000, "stalled body aborted promptly at the exchange deadline");
+
+    // 3. Immediate safe retry once the server answers reaches /oauth/token cleanly (409 exchange_rejected, never 409 already_paired).
+    mode = "reject";
+    await assert.rejects(
+      pairings.pair(user, { link: `${serverUrl}/pair#token=tok-3`, environmentId: "env-stalled" }),
+      (error) => error instanceof PairingError && error.status === 409 && error.code === "exchange_rejected",
+    );
+    assert.equal(exchangeHits, 3);
+    assert.deepEqual(pairings.list(user), []);
+  } finally {
+    for (const socket of openSockets) socket.destroy();
+    await new Promise((done) => fixture.close(done));
   }
 });

@@ -9,8 +9,44 @@ import { WebSocketServer } from "ws";
 import { allowedCaller } from "./api.mjs";
 
 export const EVENTS_PATH = "/ws";
+/** Node.js clamps setTimeout delays above 2^31 - 1 ms (~24.85 days) to 1 ms. */
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const HELLO_MS = 10_000;
 const CONTROLLER = { kind: "controller" };
+
+/**
+ * Schedules `onExpire` at `deadlineMs` using bounded `setTimeout` steps so configured session
+ * lifetimes up to 30 days never overflow Node's 32-bit timer limit.
+ */
+export function scheduleExpiry(deadlineMs, onExpire, { clock = Date.now, maxDelayMs = MAX_TIMEOUT_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let timer = null;
+  let cancelled = false;
+  const arm = () => {
+    if (cancelled) return;
+    const remaining = deadlineMs - clock();
+    if (remaining <= 0) {
+      timer = null;
+      onExpire();
+      return;
+    }
+    const delay = Math.min(remaining, maxDelayMs);
+    timer = setTimer(() => {
+      timer = null;
+      arm();
+    }, delay);
+    timer?.unref?.();
+  };
+  arm();
+  return {
+    cancel() {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimer(timer);
+        timer = null;
+      }
+    },
+  };
+}
 
 const refuseUpgrade = (socket, status, reason) => {
   socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -61,10 +97,15 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
       }
       const subscription = subscriptions.get(id);
       if (!subscription) return;
+      let ready = false;
+      let endCode = "interrupted";
+      let endReason = "server_lost";
+      let endMessage = "The paired server disconnected.";
       try {
         for await (const event of pairings.watch(entry.user, environmentId, subscription.abort.signal)) {
           // Subscribed only once the server's own stream is live, so no event falls between.
           if (event.ready) {
+            ready = true;
             send({ type: "subscribed", subscriptionId: id });
             continue;
           }
@@ -76,9 +117,32 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
           send(message);
         }
       } catch (error) {
-        if (!subscription.abort.signal.aborted) log("events-watch-ended", { environmentId, message: error.message });
+        if (!subscription.abort.signal.aborted) {
+          const reason = error?.details?.reason;
+          if (reason === "access_revoked") {
+            endCode = "interrupted";
+            endReason = "access_revoked";
+            endMessage = "The pairing ended.";
+          } else if (!ready) {
+            endCode = "unavailable";
+            endReason = "server_unavailable";
+            endMessage = "The paired server cannot be reached.";
+          } else {
+            endCode = "interrupted";
+            endReason = "server_lost";
+            endMessage = "The paired server disconnected.";
+          }
+          log("events-watch-ended", { environmentId, reason: endReason, message: error.message });
+        }
       }
-      if (subscriptions.has(id)) endSubscription(id, { code: "interrupted", message: "The pairing ended or its server was lost.", reason: "access_revoked", target: CONTROLLER });
+      if (subscriptions.has(id)) {
+        if (!ready && endCode === "interrupted" && endReason === "server_lost") {
+          endCode = "unavailable";
+          endReason = "server_unavailable";
+          endMessage = "The paired server cannot be reached.";
+        }
+        endSubscription(id, { code: endCode, message: endMessage, reason: endReason, target: CONTROLLER });
+      }
     }
 
     function onMessage(message) {
@@ -102,7 +166,11 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
         if (!acceptsVersion(API_VERSION, message.apiVersion)) return fail(socket, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
         const verified = accounts.verify(message.session);
         if (!verified.ok) return fail(socket, { code: "unauthenticated", message: "The Kiroshi session is not valid.", reason: verified.reason });
-        entry = { key: verified.key, user: verified.user, timer: setTimeout(() => fail(socket, { code: "unauthenticated", message: "This Kiroshi session expired.", reason: "expired" }), Math.max(0, verified.expiresAtMs - Date.now())) };
+        entry = {
+          key: verified.key,
+          user: verified.user,
+          expiry: scheduleExpiry(verified.expiresAtMs, () => fail(socket, { code: "unauthenticated", message: "This Kiroshi session expired.", reason: "expired" })),
+        };
         sessions.set(socket, entry);
         log("events-open", { user: verified.user.userId, open: sessions.size });
         return send({ type: "welcome", apiVersion: message.apiVersion });
@@ -113,7 +181,7 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
 
     socket.on("close", () => {
       clearTimeout(helloTimer);
-      if (entry) clearTimeout(entry.timer);
+      if (entry) entry.expiry.cancel();
       for (const subscription of subscriptions.values()) subscription.abort.abort();
       if (sessions.delete(socket)) log("events-close", { open: sessions.size });
     });

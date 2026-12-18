@@ -60,7 +60,7 @@ Each option has an environment variable; an option wins over its variable.
 | `--oidc-client-id` | `KIROSHI_OIDC_CLIENT_ID` | The client ID the provider registered for this service. Required with `--oidc-issuer`. |
 | `--oidc-client-secret-file` | `KIROSHI_OIDC_CLIENT_SECRET_FILE` | A file, readable only by the service account, that holds the secret of a confidential client. Omit it for a public client. |
 | `--oidc-redirect-uri` | `KIROSHI_OIDC_REDIRECT_URI` | The callback registered at the provider, whose path is `/oauth/callback`. Default: the origin followed by `/oauth/callback`. |
-| `--owners` | `KIROSHI_OWNERS` | A JSON array of the service owners' subjects at the issuer, such as `'["248289761001"]'`. Default: none. |
+| `--owners` | `KIROSHI_OWNERS` | A JSON array of the service owners' subjects at the configured `--oidc-issuer`, such as `'["248289761001"]'`. Default: none. Owner grants match issuer and subject together. |
 | `--pairing-origins` | `KIROSHI_PAIRING_ORIGINS` | A JSON array of bare `http://` or `https://` origins this Controller may pair with directly, such as `'["https://t3.example.lan:3773"]'`. Shared Controllers fail closed by default (empty list); personal loopback Controllers allow loopback servers (excluding self) by default plus any origins listed here. |
 | `--session-ttl` | `KIROSHI_SESSION_TTL` | How many seconds a Kiroshi session lasts from sign-in. Default 43200, twelve hours. |
 
@@ -96,7 +96,7 @@ Register the service with your provider as an OpenID Connect client that uses th
 | Personal, in a container or development container whose port is forwarded to a loopback port on Desktop's computer, such as `--origin http://127.0.0.1:43780 --listen 0.0.0.0:3780` | `http://127.0.0.1:43780/oauth/callback`, the forwarded port | As above. The callback reaches the service only through the forward. |
 | Shared, on an HTTPS origin such as `https://kiroshi.lan:8443` | `https://kiroshi.lan:8443/oauth/callback` | A confidential client: put its secret in a file only the service account can read and pass `--oidc-client-secret-file`. |
 
-The service refuses to start with a plain HTTP callback on any host but a loopback IP literal, such as `http://192.168.1.20:3780/oauth/callback`, because the authorization code would cross the network unencrypted: serve HTTPS, or forward a loopback port and pass `--oidc-redirect-uri http://127.0.0.1:<port>/oauth/callback`. `localhost` is refused too; RFC 8252 asks for the IP literal.
+The service refuses to start with a plain HTTP `--origin` or callback on any host outside loopback, such as `http://192.168.1.20:3780`, because both the extension API (sign-in poll secrets, bearer sessions and the event WebSocket) and the authorization code would cross the network unencrypted: serve HTTPS (directly or behind a TLS-terminating proxy with an `https://` `--origin`), or forward a loopback port to the service and pass that loopback `--origin` (such as `--origin http://127.0.0.1:43780 --listen 0.0.0.0:3780`). A plain HTTP callback on `localhost` is refused too; RFC 8252 asks for a loopback IP literal.
 
 ```sh
 node packages/service/bin/kiroshi-service.mjs serve --state ~/.kiroshi/service --build <dist> \
@@ -136,7 +136,7 @@ Paths are relative to the `apiUrl` of the [configuration asset](#configuration),
 | `GET v1/sessions` | session, version | The contract's `SessionList`: the stock sessions of ended pairings not yet `marked_revoked`, every one for a service owner, the caller's own otherwise |
 | `POST v1/sessions/mark-revoked` | session, version | The contract's `SessionMark`; records a session `marked_revoked` |
 
-The event WebSocket at `eventsUrl`, `/ws`, takes the same host and origin checks before it upgrades. Its first message is the contract's `hello` with the session; the answer is `welcome`, or an `error` and a closed socket. Signing out or reaching the session's expiry sends an `error` with the reason `revoked` or `expired` and closes the socket. A `thread` subscription needs the caller's own pairing with that server (otherwise `denied`, `no_pairing`) and a confirmed server (otherwise `unavailable`), and then carries the server's thread changes, observed through that pairing alone. An `availability` subscription is accepted and stays quiet until plugins exist.
+The event WebSocket at `eventsUrl`, `/ws`, takes the same host and origin checks before it upgrades. Its first message is the contract's `hello` with the session; the answer is `welcome`, or an `error` and a closed socket. Signing out or reaching the session's expiry (including lifetimes up to 30 days) sends an `error` with the reason `revoked` or `expired` and closes the socket. A `thread` subscription needs the caller's own pairing with that server (otherwise `denied`, `no_pairing`) and a confirmed server (otherwise `unavailable`), and then carries the server's thread changes, observed through that pairing alone. If the paired server disconnects, every affected active subscription ends with `interrupted` (`server_lost`) while the WebSocket and unrelated subscriptions stay open, and a fresh resubscription reconfirms the authenticated environment before streaming again. An `availability` subscription is accepted and stays quiet until plugins exist.
 
 ### Pair a T3 Code server
 

@@ -33,12 +33,19 @@ async function serializeBody(body, headers) {
  * Authorizes every URL before any network activity, pins DNS via the policy's `lookup` callback,
  * disables connection pooling so policy/DNS checks apply to every connection, and refuses redirects.
  */
-export function createSafeFetch(policy, { maxResponseBytes = 10 * 1024 * 1024 } = {}) {
+export function createSafeFetch(policy, { maxResponseBytes = 10 * 1024 * 1024, defaultTimeoutMs = null } = {}) {
   return async function safeFetch(input, init = {}) {
     const rawUrl = typeof input === "string" || input instanceof URL ? input : input.url;
     const authorized = policy.authorizeUrl(rawUrl);
     if (authorized.url.protocol !== "http:" && authorized.url.protocol !== "https:") {
       throw new DestinationError("destination_invalid", "HTTP requests require an http or https URL.");
+    }
+    let effectiveSignal = init.signal ?? null;
+    if (!effectiveSignal && typeof defaultTimeoutMs === "number" && defaultTimeoutMs > 0) {
+      effectiveSignal = AbortSignal.timeout(defaultTimeoutMs);
+    }
+    if (effectiveSignal?.aborted) {
+      throw effectiveSignal.reason ?? Object.assign(new Error("The request was aborted."), { name: "AbortError" });
     }
     const method = (init.method ?? (typeof input === "object" && "method" in input ? input.method : undefined) ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? (typeof input === "object" && "headers" in input ? input.headers : undefined));
@@ -51,6 +58,20 @@ export function createSafeFetch(policy, { maxResponseBytes = 10 * 1024 * 1024 } 
     const lookup = policy.createLookup(authorized);
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let activeResponse = null;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        effectiveSignal?.removeEventListener("abort", onAbort);
+        fn(value);
+      };
+      const onAbort = () => {
+        const reason = effectiveSignal?.reason ?? Object.assign(new Error("The request was aborted."), { name: "AbortError" });
+        activeResponse?.destroy(reason);
+        request.destroy(reason);
+        finish(reject, reason);
+      };
       const request = send(
         authorized.url,
         {
@@ -58,13 +79,14 @@ export function createSafeFetch(policy, { maxResponseBytes = 10 * 1024 * 1024 } 
           headers: outgoingHeaders,
           lookup,
           agent: false,
-          ...(init.signal ? { signal: init.signal } : {}),
+          ...(effectiveSignal ? { signal: effectiveSignal } : {}),
         },
         (response) => {
+          activeResponse = response;
           const status = response.statusCode ?? 0;
           if (status >= 300 && status < 400) {
             response.resume();
-            reject(new DestinationError("redirect_not_allowed", `Redirects are not allowed for pairing destinations (HTTP ${status}).`));
+            finish(reject, new DestinationError("redirect_not_allowed", `Redirects are not allowed for pairing destinations (HTTP ${status}).`));
             return;
           }
           const chunks = [];
@@ -73,7 +95,7 @@ export function createSafeFetch(policy, { maxResponseBytes = 10 * 1024 * 1024 } 
             total += chunk.length;
             if (total > maxResponseBytes) {
               response.destroy();
-              reject(new Error(`Response exceeded ${maxResponseBytes} bytes.`));
+              finish(reject, new Error(`Response exceeded ${maxResponseBytes} bytes.`));
               return;
             }
             chunks.push(chunk);
@@ -85,12 +107,13 @@ export function createSafeFetch(policy, { maxResponseBytes = 10 * 1024 * 1024 } 
               else if (value !== undefined) responseHeaders.set(key, value);
             }
             const noBody = status === 204 || status === 205 || status === 304 || method === "HEAD";
-            resolve(new Response(noBody ? null : Buffer.concat(chunks), { status, statusText: response.statusMessage ?? "", headers: responseHeaders }));
+            finish(resolve, new Response(noBody ? null : Buffer.concat(chunks), { status, statusText: response.statusMessage ?? "", headers: responseHeaders }));
           });
-          response.on("error", reject);
+          response.on("error", (error) => finish(reject, error));
         },
       );
-      request.on("error", reject);
+      effectiveSignal?.addEventListener("abort", onAbort, { once: true });
+      request.on("error", (error) => finish(reject, error));
       if (payload !== undefined) request.end(payload);
       else request.end();
     });

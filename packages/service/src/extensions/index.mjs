@@ -32,7 +32,7 @@ function readSecret(file) {
 export function createExtensions({ state, origin, listen = null, boundAddress = () => null, settings, log = () => {}, connector, discover, resolver }) {
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
   const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
-  const accounts = createAccounts({ dir, owners: settings.owners, ttlMs: settings.sessionTtlMs });
+  const accounts = createAccounts({ dir, issuer: settings.oidc.issuer, owners: settings.owners, ttlMs: settings.sessionTtlMs });
   const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
   const pairings = createPairings({ dir, policy: pairingPolicy, log, ...(connector ? { connector } : {}) });

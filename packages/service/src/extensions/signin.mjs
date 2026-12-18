@@ -84,6 +84,7 @@ export function createSignIn({
 }) {
   const serviceOrigin = origin instanceof URL ? origin : new URL(origin);
   const attempts = new Map();
+  const reservations = new Map();
   const byState = new Map();
   const byConfirmToken = new Map();
   let provider = null;
@@ -169,7 +170,7 @@ export function createSignIn({
       let peerCount = 0;
       let earliestPeerExpiry = Infinity;
       let earliestGlobalExpiry = Infinity;
-      for (const existing of attempts.values()) {
+      for (const existing of [...attempts.values(), ...reservations.values()]) {
         if (existing.expiresAt < earliestGlobalExpiry) earliestGlobalExpiry = existing.expiresAt;
         if (existing.peer === peer) {
           peerCount += 1;
@@ -181,7 +182,7 @@ export function createSignIn({
         log("sign-in-rate-limited", { reason: "peer_limit", retryAfter });
         throw new SignInError(429, "sign_in_rate_limited", "Too many sign-ins are already in progress from this address. Finish or wait for one to expire.", "peer_limit", { retryAfter });
       }
-      if (attempts.size >= maxAttempts) {
+      if (attempts.size + reservations.size >= maxAttempts) {
         const retryAfter = Math.max(1, Math.ceil((earliestGlobalExpiry - now) / 1000));
         log("sign-in-rate-limited", { reason: "global_limit", retryAfter });
         throw new SignInError(503, "sign_in_busy", "Too many sign-ins are in progress. Try again in a few minutes.", "global_limit", { retryAfter });
@@ -191,51 +192,58 @@ export function createSignIn({
         if (oldestKey !== undefined) peerStarts.delete(oldestKey);
       }
       peerStarts.set(peer, [...history, now]);
+      // Reserve both per-peer and global capacity synchronously before any async work; release on error.
+      const reservationId = randomUUID();
+      reservations.set(reservationId, { id: reservationId, peer, expiresAt: now + attemptMs });
 
-      let config;
       try {
-        config = await configuration();
-      } catch (error) {
-        log("sign-in-provider-unavailable", { issuer: settings.issuer, message: error.message });
-        throw new SignInError(503, "sign_in_unavailable", "The identity provider cannot be reached. Stock T3 Code work is unaffected; try signing in to Kiroshi again later.");
+        let config;
+        try {
+          config = await configuration();
+        } catch (error) {
+          log("sign-in-provider-unavailable", { issuer: settings.issuer, message: error.message });
+          throw new SignInError(503, "sign_in_unavailable", "The identity provider cannot be reached. Stock T3 Code work is unaffected; try signing in to Kiroshi again later.");
+        }
+        const verifier = oidc.randomPKCECodeVerifier();
+        const secret = randomBytes(32).toString("base64url");
+        const code = generateConfirmationCode();
+        const attempt = {
+          id: randomUUID(),
+          peer,
+          secret: digest(secret),
+          codeDigest: digest(code.raw),
+          state: oidc.randomState(),
+          nonce: oidc.randomNonce(),
+          verifier,
+          expiresAt: clock() + attemptMs,
+          confirmExpiresAt: 0,
+          confirmTokenDigest: null,
+          confirmTries: 0,
+          verifiedIdentity: null,
+          status: "pending",
+        };
+        const url = oidc.buildAuthorizationUrl(config, {
+          redirect_uri: settings.redirectUri,
+          scope: SCOPES,
+          response_type: "code",
+          code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
+          code_challenge_method: "S256",
+          state: attempt.state,
+          nonce: attempt.nonce,
+        });
+        attempts.set(attempt.id, attempt);
+        byState.set(attempt.state, attempt);
+        log("sign-in-started", { attempt: attempt.id });
+        return {
+          attemptId: attempt.id,
+          authorizationUrl: url.href,
+          secret,
+          confirmation: { mode: "enter_code_in_browser", code: code.formatted },
+          expiresAt: new Date(attempt.expiresAt).toISOString(),
+        };
+      } finally {
+        reservations.delete(reservationId);
       }
-      const verifier = oidc.randomPKCECodeVerifier();
-      const secret = randomBytes(32).toString("base64url");
-      const code = generateConfirmationCode();
-      const attempt = {
-        id: randomUUID(),
-        peer,
-        secret: digest(secret),
-        codeDigest: digest(code.raw),
-        state: oidc.randomState(),
-        nonce: oidc.randomNonce(),
-        verifier,
-        expiresAt: clock() + attemptMs,
-        confirmExpiresAt: 0,
-        confirmTokenDigest: null,
-        confirmTries: 0,
-        verifiedIdentity: null,
-        status: "pending",
-      };
-      const url = oidc.buildAuthorizationUrl(config, {
-        redirect_uri: settings.redirectUri,
-        scope: SCOPES,
-        response_type: "code",
-        code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
-        code_challenge_method: "S256",
-        state: attempt.state,
-        nonce: attempt.nonce,
-      });
-      attempts.set(attempt.id, attempt);
-      byState.set(attempt.state, attempt);
-      log("sign-in-started", { attempt: attempt.id });
-      return {
-        attemptId: attempt.id,
-        authorizationUrl: url.href,
-        secret,
-        confirmation: { mode: "enter_code_in_browser", code: code.formatted },
-        expiresAt: new Date(attempt.expiresAt).toISOString(),
-      };
     },
 
     /**

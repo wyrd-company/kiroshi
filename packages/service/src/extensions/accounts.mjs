@@ -14,15 +14,18 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
 
 /**
  * - `dir` is the Controller store folder.
+ * - `issuer` is the configured OpenID Connect issuer; owner grants apply only to accounts at this issuer.
  * - `owners` lists the OpenID Connect subjects, at the configured issuer, who are service owners.
  * - `ttlMs` is how long a session lasts from sign-in.
  */
-export function createAccounts({ dir, owners = [], ttlMs, clock = Date.now }) {
+export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now }) {
   const usersFile = join(dir, "users.json");
   const sessionsFile = join(dir, "sessions.json");
   const users = readRecord(usersFile, {});
   const sessions = readRecord(sessionsFile, {});
   const listeners = new Set();
+  const ownerSubjects = new Set(owners);
+  const isConfiguredOwner = (user) => Boolean(issuer && user && user.issuer === issuer && ownerSubjects.has(user.subject));
 
   const saveSessions = () => {
     const now = clock();
@@ -31,7 +34,7 @@ export function createAccounts({ dir, owners = [], ttlMs, clock = Date.now }) {
     }
     writeRecord(sessionsFile, sessions);
   };
-  const publicUser = (user) => ({ userId: user.userId, name: user.name ?? null, email: user.email ?? null, issuer: user.issuer, subject: user.subject, owner: owners.includes(user.subject) });
+  const publicUser = (user) => ({ userId: user.userId, name: user.name ?? null, email: user.email ?? null, issuer: user.issuer, subject: user.subject, owner: isConfiguredOwner(user) });
 
   return {
     /** Finds or creates the account for an issuer and subject and opens a new session for it. */
@@ -85,7 +88,7 @@ export function createAccounts({ dir, owners = [], ttlMs, clock = Date.now }) {
     },
 
     isOwner(user) {
-      return owners.includes(user.subject);
+      return isConfiguredOwner(user);
     },
   };
 }

@@ -39,6 +39,12 @@ export function resolveSignIn(pick, origin) {
   const clientId = pick("oidc-client-id", "KIROSHI_OIDC_CLIENT_ID");
   if (!clientId) throw new Error("Set --oidc-client-id to the client ID the identity provider registered for this service.");
 
+  if (origin.protocol !== "https:" && !isLoopbackHost(origin.hostname)) {
+    throw new Error(
+      `The extension API origin ${origin.origin} would carry Kiroshi sign-in secrets and sessions over plain HTTP beyond loopback. Serve HTTPS (or terminate TLS at a proxy with an https --origin), or use a loopback --origin such as http://127.0.0.1:<port> for a forwarded personal service.`,
+    );
+  }
+
   const redirectText = pick("oidc-redirect-uri", "KIROSHI_OIDC_REDIRECT_URI") ?? new URL(CALLBACK_PATH, origin).href;
   const redirect = URL.parse(redirectText);
   if (!redirect || redirect.pathname !== CALLBACK_PATH || redirect.search || redirect.hash || redirect.username || redirect.password) {

@@ -87,9 +87,9 @@ async function server401Classification(serverUrl, store, signal, safeFetch) {
  * destination policy consistently across descriptor reads, pairing exchanges, authenticated HTTP,
  * automatic renewals, WebSocket upgrades and 401 classification probes.
  */
-export function createLibraryConnector(policy) {
-  const safeFetch = createSafeFetch(policy);
-  const safeRefusalFetch = createSafeFetch(policy, { maxResponseBytes: REFUSAL_MAX_BYTES });
+export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
+  const safeFetch = createSafeFetch(policy, { defaultTimeoutMs: probeMs });
+  const safeRefusalFetch = createSafeFetch(policy, { maxResponseBytes: REFUSAL_MAX_BYTES, defaultTimeoutMs: probeMs });
   const SafeWebSocket = createSafeWebSocket(policy);
   return {
     async descriptor(serverUrl, signal) {
@@ -103,9 +103,24 @@ export function createLibraryConnector(policy) {
     },
     open({ serverUrl, store, label }) {
       policy.authorizeUrl(serverUrl);
-      const client = T3Client.create({ baseUrl: serverUrl, credentials: store, renewPairingSessions: true, clientLabel: label, openTimeoutMs: PROBE_MS, fetch: safeFetch, webSocket: SafeWebSocket });
+      // Bind the actual OAuth exchange HTTP transport to our deadline signal because
+      // @wyrd-company/t3code-lib 0.11.0's exchangePairingToken does not accept a signal option.
+      let exchangeSignal = null;
+      const boundFetch = (input, init = {}) => {
+        const extra = exchangeSignal;
+        const signal = init.signal && extra ? AbortSignal.any([init.signal, extra]) : (init.signal ?? extra);
+        return safeFetch(input, signal ? { ...init, signal } : init);
+      };
+      const client = T3Client.create({ baseUrl: serverUrl, credentials: store, renewPairingSessions: true, clientLabel: label, openTimeoutMs: probeMs, fetch: boundFetch, webSocket: SafeWebSocket });
       return {
-        exchange: (token, dpopKey) => client.auth.exchangePairingToken(token, { dpopKey, clientLabel: label, clientDeviceType: "bot" }),
+        async exchange(token, dpopKey, signal) {
+          exchangeSignal = signal ?? null;
+          try {
+            return await client.auth.exchangePairingToken(token, { dpopKey, clientLabel: label, clientDeviceType: "bot" });
+          } finally {
+            exchangeSignal = null;
+          }
+        },
         environmentId: async (signal) => (await client.server.getConfig(signal)).environment.environmentId,
         session: (signal) => client.auth.sessionState(signal),
         // An authenticated request, which also lets the library renew a token that is due.
@@ -117,7 +132,9 @@ export function createLibraryConnector(policy) {
             throw (await server401Classification(serverUrl, store, signal, safeRefusalFetch)) ?? error;
           }
         },
-        watchThreads: (signal) => threadEvents(client.shell.watch({ signal })),
+        // Use the single-connection RPC stream directly so server disconnect ends the stream
+        // immediately rather than silently reconnecting without environment reconfirmation.
+        watchThreads: (signal) => threadEvents(client.rpc.stream("orchestration.subscribeShell", { requestCompletionMarker: true }, { signal })),
         close: () => client.close(),
       };
     },
@@ -130,7 +147,10 @@ export function createLibraryConnector(policy) {
  */
 async function* threadEvents(items) {
   let ready = false;
-  for await (const item of items) {
+  for await (const entry of items) {
+    if (entry?.kind === "decode-error") continue;
+    const item = entry?.kind === "item" ? entry.value : entry;
+    if (!item || typeof item !== "object") continue;
     if (!ready && item.kind === "snapshot") {
       ready = true;
       yield { ready: true };
@@ -170,7 +190,7 @@ function holderStore(file, committed) {
  * - `policy` authorizes direct pairing destinations before any network activity.
  * - `connector` reaches T3 Code servers; the default uses `@wyrd-company/t3code-lib` with `policy`.
  */
-export function createPairings({ dir, policy, connector = createLibraryConnector(policy), log = () => {}, clock = Date.now }) {
+export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = createLibraryConnector(policy, { probeMs }), log = () => {}, clock = Date.now }) {
   const recordsFile = join(dir, "pairings.json");
   const endedFile = join(dir, "ended-sessions.json");
   const credentials = privateDirectory(join(dir, "credentials"));
@@ -212,11 +232,22 @@ export function createPairings({ dir, policy, connector = createLibraryConnector
   // ones and wait for those in flight before it closes the connection.
   const use = (holder, work) => {
     if (holder.ending) return Promise.reject(new PairingError(409, "pairing_ending", "This pairing is ending."));
-    const running = work(AbortSignal.timeout(PROBE_MS));
+    const running = work(AbortSignal.timeout(probeMs));
     holder.inFlight.add(running);
     const settle = () => holder.inFlight.delete(running);
     running.then(settle, settle);
     return running;
+  };
+
+  // Drops a live holder after server loss so affected subscriptions end immediately and the next
+  // check or resubscription opens a fresh connection and reconfirms the authenticated environment.
+  const dropHolder = (pairingId, holder, reason) => {
+    if (live.get(pairingId) === holder) live.delete(pairingId);
+    for (const watcher of [...(holder.watchers ?? [])]) {
+      watcher.reason ??= reason;
+      watcher.abort.abort();
+    }
+    void holder.connection.close().catch(() => {});
   };
 
   // Ends a held session in the contract's order and records it. Returns the recorded session.
@@ -227,7 +258,10 @@ export function createPairings({ dir, policy, connector = createLibraryConnector
         {
           async stopRequests() {
             holder.ending = true;
-            for (const watcher of holder.watchers ?? []) watcher.abort();
+            for (const watcher of [...(holder.watchers ?? [])]) {
+              watcher.reason = "access_revoked";
+              watcher.abort.abort();
+            }
             await Promise.allSettled([...holder.inFlight]);
           },
           // The library renews a session only inside a request the holder makes, and the previous
@@ -261,7 +295,7 @@ export function createPairings({ dir, policy, connector = createLibraryConnector
   const pairWith = async (user, environmentId, serverUrl, token) => {
     let descriptor;
     try {
-      descriptor = await connector.descriptor(serverUrl, AbortSignal.timeout(PROBE_MS));
+      descriptor = await connector.descriptor(serverUrl, AbortSignal.timeout(probeMs));
     } catch (error) {
       log("pairing-failed", { user: user.userId, serverUrl, reason: "server_unreachable", message: error.message });
       throw new PairingError(503, "server_unreachable", "The T3 Code server at that link cannot be reached from the Kiroshi service.", { serverUrl });
@@ -275,7 +309,7 @@ export function createPairings({ dir, policy, connector = createLibraryConnector
     const store = holderStore(credentialFile(pairingId), false);
     const holder = { store, connection: connector.open({ serverUrl, store, label: CLIENT_LABEL }), inFlight: new Set(), ending: false };
     try {
-      await use(holder, () => holder.connection.exchange(token, generateDpopKey()));
+      await use(holder, (signal) => holder.connection.exchange(token, generateDpopKey(), signal));
     } catch (error) {
       await holder.connection.close();
       await store.clear();
@@ -363,29 +397,46 @@ export function createPairings({ dir, policy, connector = createLibraryConnector
           const recorded = await end(holder, record, "session_rejected");
           return { ...view(record), state: "ended", reason: "session_rejected", cause: effect.cause, session: recorded };
         }
+        dropHolder(record.pairingId, holder, "server_lost");
         log("pairing-unavailable", { pairing: record.pairingId, environmentId, error: error.name, status: error.status });
         return { ...view(record), state: "unavailable", reason: "server_unavailable" };
       }
     },
 
     /**
-     * The thread events the user's pairing with a server observes, until `signal` aborts or the
-     * pairing ends, after `{ ready: true }` once the server's stream is live. Only the pairing's
-     * own user reaches them.
+     * The thread events the user's pairing with a server observes, until `signal` aborts, the
+     * paired server disconnects (`server_lost`), or the pairing ends (`access_revoked`), after
+     * `{ ready: true }` once the server's stream is live. Only the pairing's own user reaches them.
      */
     async *watch(user, environmentId, signal) {
       const record = find(user, environmentId);
       if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
       authorizeDestination(record.serverUrl, user);
       const holder = holderFor(record);
-      if (holder.ending) return;
-      const ended = new AbortController();
+      if (holder.ending) throw new PairingError(409, "interrupted", "The pairing ended.", { reason: "access_revoked" });
+      const watcher = { abort: new AbortController(), reason: null };
       holder.watchers ??= new Set();
-      holder.watchers.add(ended);
+      holder.watchers.add(watcher);
+      let lost = false;
       try {
-        yield* holder.connection.watchThreads(AbortSignal.any([signal, ended.signal]));
+        yield* holder.connection.watchThreads(AbortSignal.any([signal, watcher.abort.signal]));
+        if (!signal.aborted && !watcher.abort.signal.aborted && !holder.ending) lost = true;
+      } catch {
+        if (signal.aborted) return;
+        if (watcher.reason === "access_revoked" || holder.ending) {
+          throw new PairingError(409, "interrupted", "The pairing ended.", { reason: "access_revoked" });
+        }
+        lost = true;
       } finally {
-        holder.watchers.delete(ended);
+        holder.watchers.delete(watcher);
+      }
+      if (signal.aborted) return;
+      if (watcher.reason === "access_revoked" || holder.ending) {
+        throw new PairingError(409, "interrupted", "The pairing ended.", { reason: "access_revoked" });
+      }
+      if (lost || watcher.reason === "server_lost") {
+        dropHolder(record.pairingId, holder, "server_lost");
+        throw new PairingError(503, "interrupted", "The paired server disconnected.", { reason: "server_lost" });
       }
     },
 

@@ -57,20 +57,29 @@ export function createFakeServers() {
           const { server } = await authorized();
           const queue = [];
           let wake = null;
-          const push = (event) => {
-            queue.push(event);
-            wake?.();
+          let disconnected = false;
+          const entry = {
+            push(event) {
+              queue.push(event);
+              wake?.();
+            },
+            disconnect() {
+              disconnected = true;
+              wake?.();
+            },
           };
-          server.watchers.add(push);
+          server.watchers.add(entry);
           yield { ready: true };
           const aborted = new Promise((done) => signal.addEventListener("abort", done, { once: true }));
           try {
             while (!signal.aborted && !connection.closed) {
+              if (disconnected) throw networkError();
               if (queue.length === 0) await Promise.race([new Promise((done) => (wake = done)), aborted]);
+              if (disconnected && !signal.aborted) throw networkError();
               while (queue.length > 0 && !signal.aborted) yield queue.shift();
             }
           } finally {
-            server.watchers.delete(push);
+            server.watchers.delete(entry);
           }
         },
         async close() {
@@ -93,14 +102,22 @@ export function createFakeServers() {
       servers.get(serverUrl).tokens.add(token);
       return `${serverUrl}/pair#token=${token}`;
     },
-    stop: (serverUrl) => void (servers.get(serverUrl).up = false),
+    stop(serverUrl) {
+      const server = servers.get(serverUrl);
+      server.up = false;
+      for (const watcher of [...server.watchers]) watcher.disconnect();
+    },
     start: (serverUrl) => void (servers.get(serverUrl).up = true),
+    /** Changes the environment ID a server reports, as if another server took its address. */
+    replaceEnvironment(serverUrl, environmentId) {
+      servers.get(serverUrl).environmentId = environmentId;
+    },
     /** Revokes a session as the server's owner does with `t3 auth session revoke`. */
     revoke(serverUrl, sessionId) {
       for (const session of servers.get(serverUrl).sessions.values()) if (session.sessionId === sessionId) session.revoked = true;
     },
     sessions: (serverUrl) => [...servers.get(serverUrl).sessions.values()],
-    emit: (serverUrl, event) => servers.get(serverUrl).watchers.forEach((push) => push(event)),
+    emit: (serverUrl, event) => servers.get(serverUrl).watchers.forEach((watcher) => watcher.push(event)),
     /** Connections the service holds open to a server. */
     open: (serverUrl) => [...connections].filter((connection) => connection.serverUrl === serverUrl).length,
   };

@@ -8,9 +8,12 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { ATTEMPT_MS, CONFIRM_MS, createSignIn, discoverProvider, MAX_ATTEMPTS_PER_PEER, MAX_CONFIRM_TRIES, MAX_STARTS_PER_PEER, SignInError } from "../src/extensions/signin.mjs";
+import { createAccounts } from "../src/extensions/accounts.mjs";
+import { MAX_TIMEOUT_MS, scheduleExpiry } from "../src/extensions/events.mjs";
 import { createExtensions } from "../src/extensions/index.mjs";
 import { loadIdentity } from "../src/identity.mjs";
 import { ConfigurationError, resolveConfiguration } from "../src/main.mjs";
+import { desktopOrigin } from "../src/origin.mjs";
 import { CHALLENGE_HEADER } from "../src/protocol.mjs";
 import { createFrontendServer } from "../src/server.mjs";
 import WebSocket from "ws";
@@ -51,7 +54,12 @@ test("sign-in settings that would leak the code or cannot work are refused at st
   assert.throws(
     () => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", origin: "http://192.168.1.20:3780" }),
     (error) => error instanceof ConfigurationError && /plain HTTP beyond loopback/u.test(error.message),
-    "a plain HTTP callback on a private network address is refused",
+    "a plain HTTP extension API origin on a private network address is refused",
+  );
+  assert.throws(
+    () => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", origin: "http://192.168.1.20:3780", "oidc-redirect-uri": "http://127.0.0.1:43780/oauth/callback" }),
+    (error) => error instanceof ConfigurationError && /plain HTTP beyond loopback/u.test(error.message),
+    "a non-loopback HTTP extension API origin is refused even when a forwarded loopback callback is configured",
   );
   assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "oidc-redirect-uri": "http://localhost:3780/oauth/callback" }), /plain HTTP beyond loopback/u, "RFC 8252 asks for a loopback IP literal, not localhost");
   assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "oidc-redirect-uri": "http://127.0.0.1:3780/other" }), /path is \/oauth\/callback/u);
@@ -61,8 +69,14 @@ test("sign-in settings that would leak the code or cannot work are refused at st
   const personal = resolve({ "oidc-issuer": issuer, "oidc-client-id": "kiroshi" }).signIn;
   assert.equal(personal.oidc.redirectUri, "http://127.0.0.1:3780/oauth/callback", "a loopback service's callback defaults to its own origin");
   assert.equal(personal.oidc.insecure, true);
-  const forwarded = resolve({ "oidc-issuer": issuer, "oidc-client-id": "kiroshi", origin: "http://192.168.1.20:3780", "oidc-redirect-uri": "http://127.0.0.1:43780/oauth/callback" }).signIn;
-  assert.equal(forwarded.oidc.redirectUri, "http://127.0.0.1:43780/oauth/callback", "a forwarded loopback callback is accepted");
+  const forwarded = resolve({ "oidc-issuer": issuer, "oidc-client-id": "kiroshi", origin: "http://127.0.0.1:43780", listen: "0.0.0.0:3780" });
+  assert.equal(forwarded.origin.origin, "http://127.0.0.1:43780");
+  assert.deepEqual(forwarded.listen, { host: "0.0.0.0", port: 3780 });
+  assert.equal(forwarded.signIn.oidc.redirectUri, "http://127.0.0.1:43780/oauth/callback", "a forwarded personal service with a loopback Desktop-facing origin is accepted");
+  const proxyTls = resolve({ "oidc-issuer": "https://idp.example.com/realms/team", "oidc-client-id": "kiroshi", origin: "https://kiroshi.lan:8443", listen: "127.0.0.1:3780" });
+  assert.equal(proxyTls.origin.origin, "https://kiroshi.lan:8443");
+  assert.equal(proxyTls.tls, null, "external TLS termination at a proxy keeps working without local --tls-cert/--tls-key");
+  assert.equal(proxyTls.signIn.oidc.redirectUri, "https://kiroshi.lan:8443/oauth/callback");
   const shared = resolve({ "oidc-issuer": "https://idp.example.com/realms/team", "oidc-client-id": "kiroshi", origin: "https://kiroshi.lan:8443", owners: '["alice"]', "session-ttl": "60" }).signIn;
   assert.deepEqual([shared.oidc.redirectUri, shared.oidc.insecure, shared.owners, shared.sessionTtlMs], ["https://kiroshi.lan:8443/oauth/callback", false, ["alice"], 60_000]);
 });
@@ -838,5 +852,161 @@ test("over HTTPS with sign-in enabled, resetting a given-up watch preserves exte
   } finally {
     await extensions.close();
     await server.close();
+  }
+});
+
+test("concurrent sign-in starts reserve per-peer and global capacity atomically before async work and release on errors", async () => {
+  const dir = mkdtempSync(join(scratch, "concurrent-quota-"));
+  const accounts = createAccounts({ dir, issuer: provider.issuer, owners: [], ttlMs: 60_000 });
+  const oidcOpts = { issuer: provider.issuer, clientId: "kiroshi-personal", redirectUri: "http://127.0.0.1:3780/oauth/callback", insecure: true };
+  const realConfig = await discoverProvider(oidcOpts);
+
+  // 1. Single peer burst during delayed async discovery never exceeds maxAttemptsPerPeer.
+  let discoverCalls = 0;
+  const peerModel = createSignIn({
+    oidc: oidcOpts,
+    origin: desktopOrigin("http://127.0.0.1:3780"),
+    accounts,
+    maxAttempts: 20,
+    maxAttemptsPerPeer: 4,
+    maxStartsPerPeer: 20,
+    discover: async () => {
+      discoverCalls += 1;
+      await new Promise((r) => setTimeout(r, 50));
+      return realConfig;
+    },
+  });
+  const peerBurst = await Promise.allSettled(Array.from({ length: 10 }, () => peerModel.begin("10.0.0.1")));
+  assert.equal(peerBurst.filter((r) => r.status === "fulfilled").length, 4, "per-peer ceiling enforced atomically under concurrency");
+  const peerRejected = peerBurst.filter((r) => r.status === "rejected").map((r) => r.reason);
+  assert.equal(peerRejected.length, 6);
+  assert.ok(peerRejected.every((e) => e instanceof SignInError && e.status === 429 && e.reason === "peer_limit" && e.retryAfter >= 1));
+  assert.equal(discoverCalls, 1, "shared discovery promise ran once while reservations blocked excess starts");
+
+  // 2. Multi-peer concurrent burst never exceeds global maxAttempts.
+  const globalModel = createSignIn({
+    oidc: oidcOpts,
+    origin: desktopOrigin("http://127.0.0.1:3780"),
+    accounts,
+    maxAttempts: 6,
+    maxAttemptsPerPeer: 4,
+    maxStartsPerPeer: 20,
+    discover: async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      return realConfig;
+    },
+  });
+  const globalBurst = await Promise.allSettled([
+    ...Array.from({ length: 5 }, () => globalModel.begin("10.0.0.10")),
+    ...Array.from({ length: 5 }, () => globalModel.begin("10.0.0.11")),
+  ]);
+  assert.equal(globalBurst.filter((r) => r.status === "fulfilled").length, 6, "global ceiling enforced atomically across concurrent peers");
+  const globalReasons = globalBurst.filter((r) => r.status === "rejected").map((r) => r.reason);
+  assert.ok(globalReasons.some((e) => e instanceof SignInError && e.status === 503 && e.reason === "global_limit" && e.retryAfter >= 1));
+
+  // 3. Discovery failures release all active reservations so retries succeed once the provider recovers.
+  let shouldFail = true;
+  const recoverModel = createSignIn({
+    oidc: oidcOpts,
+    origin: desktopOrigin("http://127.0.0.1:3780"),
+    accounts,
+    maxAttempts: 4,
+    maxAttemptsPerPeer: 4,
+    maxStartsPerPeer: 20,
+    discover: async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      if (shouldFail) throw new Error("provider temporarily down");
+      return realConfig;
+    },
+  });
+  const failedBurst = await Promise.allSettled(Array.from({ length: 4 }, () => recoverModel.begin("10.0.0.20")));
+  assert.equal(failedBurst.filter((r) => r.status === "rejected").length, 4);
+  assert.ok(failedBurst.every((r) => r.reason instanceof SignInError && r.reason.status === 503 && r.reason.code === "sign_in_unavailable"));
+  shouldFail = false;
+  const recoveredBurst = await Promise.allSettled(Array.from({ length: 4 }, () => recoverModel.begin("10.0.0.20")));
+  assert.equal(recoveredBurst.filter((r) => r.status === "fulfilled").length, 4, "failed discovery released all reservations for retry");
+});
+
+test("bounded expiry timers step cleanly past Node's 32-bit delay cap and preserve 30-day WebSocket sessions with prompt revocation", async () => {
+  // 1. Direct timer-boundary unit checks: multi-chunk stepping, immediate expiry, and cancellation.
+  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+  assert.ok(thirtyDaysMs > MAX_TIMEOUT_MS, "30 days exceeds Node's 32-bit signed setTimeout limit");
+  let fakeNow = 1_000;
+  const scheduled = [];
+  let fired = 0;
+  const handle = scheduleExpiry(fakeNow + thirtyDaysMs, () => (fired += 1), {
+    clock: () => fakeNow,
+    maxDelayMs: MAX_TIMEOUT_MS,
+    setTimer: (fn, delay) => {
+      const entry = { fn, delay, cleared: false };
+      scheduled.push(entry);
+      return entry;
+    },
+    clearTimer: (entry) => {
+      entry.cleared = true;
+    },
+  });
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].delay, MAX_TIMEOUT_MS, "first chunk is clamped to MAX_TIMEOUT_MS");
+  assert.equal(fired, 0);
+  fakeNow += scheduled[0].delay;
+  scheduled[0].fn();
+  assert.equal(fired, 0, "does not fire early after first chunk");
+  assert.equal(scheduled.length, 2);
+  assert.equal(scheduled[1].delay, thirtyDaysMs - MAX_TIMEOUT_MS, "second chunk covers the exact remaining lifetime");
+  fakeNow += scheduled[1].delay;
+  scheduled[1].fn();
+  assert.equal(fired, 1, "fires right when deadline is reached");
+  handle.cancel();
+
+  // Past-deadline fires immediately; cancelled handle clears its timer and never fires.
+  let immediate = 0;
+  scheduleExpiry(fakeNow, () => (immediate += 1), { clock: () => fakeNow });
+  assert.equal(immediate, 1);
+  let afterCancel = 0;
+  const cancelList = [];
+  const cancellable = scheduleExpiry(fakeNow + 10_000, () => (afterCancel += 1), {
+    clock: () => fakeNow,
+    setTimer: (fn, delay) => {
+      const entry = { fn, delay, cleared: false };
+      cancelList.push(entry);
+      return entry;
+    },
+    clearTimer: (entry) => {
+      entry.cleared = true;
+    },
+  });
+  cancellable.cancel();
+  assert.equal(cancelList[0].cleared, true);
+  fakeNow += 20_000;
+  cancelList[0].fn();
+  assert.equal(afterCancel, 0);
+
+  // 2. End-to-end 30-day session on real HTTP + event WebSocket with zero TimeoutOverflowWarning and prompt sign-out revocation.
+  const service = await start({ "session-ttl": "2592000" });
+  const warnings = [];
+  const onWarning = (w) => warnings.push(w.name);
+  process.on("warning", onWarning);
+  try {
+    const { done } = await signIn(service, provider);
+    const session = done.body.session;
+    const httpSession = await service.api("auth/session", { session });
+    assert.equal(httpSession.status, 200);
+    const events = await openEvents(service);
+    events.send({ type: "hello", apiVersion: "1.0", session });
+    assert.ok(await events.next((m) => m.type === "welcome"));
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(events.messages.some((m) => m.type === "error"), false, "30-day WebSocket stays open after welcome");
+    assert.equal(warnings.includes("TimeoutOverflowWarning"), false, "no TimeoutOverflowWarning emitted");
+
+    // Prompt revocation still closes the 30-day WebSocket immediately.
+    const out = await service.api("auth/sign-out", { method: "POST", session });
+    assert.equal(out.status, 200);
+    const revoked = await events.next((m) => m.type === "error", 2000);
+    assert.equal(revoked?.error?.reason, "revoked");
+    assert.equal((await events.closed).code, 1008);
+  } finally {
+    process.off("warning", onWarning);
+    await service.stop();
   }
 });
