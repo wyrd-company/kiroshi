@@ -19,9 +19,10 @@ function parse(text) {
 }
 
 /**
- * The fetches to `origin` in the log, each `{ path, startMs, endMs, netError, status }`, with times
- * in Unix milliseconds. `netError` is Chromium's error name, such as ERR_CONNECTION_REFUSED, or
- * null; `status` is the HTTP status when a response arrived.
+ * The fetches to `origin` in the log, each `{ path, startMs, headersMs, endMs, netError, status }`,
+ * with times in Unix milliseconds. `headersMs` is when the response headers arrived, or null.
+ * `netError` is Chromium's error name, such as ERR_CONNECTION_REFUSED, or null; `status` is the HTTP
+ * status when a response arrived.
  */
 export function proxyFetches(text, origin) {
   const log = parse(text);
@@ -36,7 +37,7 @@ export function proxyFetches(text, origin) {
     if (id === undefined) continue;
     const at = Number(event.time) + offset;
     if (type === "URL_REQUEST_START_JOB" && event.params?.url?.startsWith(origin)) {
-      const entry = sources.get(id) ?? { path: null, startMs: at, endMs: null, netError: null, status: null };
+      const entry = sources.get(id) ?? { path: null, startMs: at, headersMs: null, endMs: null, netError: null, status: null };
       entry.path ??= new URL(event.params.url).pathname;
       sources.set(id, entry);
     }
@@ -45,6 +46,7 @@ export function proxyFetches(text, origin) {
     if (type === "HTTP_TRANSACTION_READ_RESPONSE_HEADERS" && event.params?.headers) {
       const line = Array.isArray(event.params.headers) ? event.params.headers[0] : String(event.params.headers).split("\n")[0];
       entry.status = Number(/\s(\d{3})(?:\s|$)/u.exec(line ?? "")?.[1] ?? Number.NaN) || entry.status;
+      entry.headersMs ??= at;
     }
     if (type === "REQUEST_ALIVE" && event.phase === phases.PHASE_END) {
       entry.endMs = at;

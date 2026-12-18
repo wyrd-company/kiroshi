@@ -107,8 +107,8 @@ test("Desktop's network log yields each fetch from the service with its time and
   // A log still being written has no closing brackets.
   const text = JSON.stringify(log).replace(/\]\}$/u, "");
   assert.deepEqual(proxyFetches(text, "http://127.0.0.1:3780"), [
-    { path: "/assets/pcmWorklet-ClyX_HQW.js", startMs: 1700000000011, endMs: 1700000000013, netError: "ERR_CONNECTION_REFUSED", status: null },
-    { path: "/assets/index.js", startMs: 1700000000020, endMs: 1700000000022, netError: null, status: 200 },
+    { path: "/assets/pcmWorklet-ClyX_HQW.js", startMs: 1700000000011, headersMs: null, endMs: 1700000000013, netError: "ERR_CONNECTION_REFUSED", status: null },
+    { path: "/assets/index.js", startMs: 1700000000020, headersMs: 1700000000021, endMs: 1700000000022, netError: null, status: 200 },
   ]);
 });
 
