@@ -38,7 +38,7 @@ It writes `results.json` and `report.md`, with every check, what it observed and
 
 ## Desktop check
 
-[`desktop-check.mjs`](desktop-check.mjs) shows the same separation in unmodified Desktop, as a user meets it. It reuses the [signed Desktop check](../signed-check/README.md)'s image, container start script and Desktop driver, and needs a Kiroshi build of the release whose build inputs match this revision, as that check describes. Desktop, the provider and the service share one network namespace, as a personal service on Desktop's computer does.
+[`desktop-check.mjs`](desktop-check.mjs) shows the same separation in unmodified Desktop, as a user meets it. It reuses the [signed Desktop check](../signed-check/README.md)'s image, container start script and Desktop driver, and needs what that check needs: Node.js 26.14.0 first on `PATH`, whose folder the Desktop container mounts, the image built from the current [Dockerfile](../signed-check/Dockerfile), and a Kiroshi build of the release whose build inputs match this revision. Desktop, the provider and the service share one network namespace, as a personal service on Desktop's computer does.
 
 ```sh
 pnpm --dir packages/service install --frozen-lockfile
