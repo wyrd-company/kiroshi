@@ -30,6 +30,36 @@ function releaseLines(provenance) {
   return lines;
 }
 
+/**
+ * Each Desktop's own watches in a cross-release run, from its network log: per choice, handover and
+ * restore, whether it follows, when it accepted its own watch and when its document began after
+ * that, and the watches it and the service hold afterwards.
+ */
+function watchLines(parts) {
+  const records = parts.flatMap((part) => {
+    const trials = part.part === "cross-version-promotion" ? (part.trials ?? []).flatMap((trial) => [["first selection", trial.olderSelection], ["promotion", trial.promotion], ["older restores", trial.olderRestore], ["newer chooses", trial.newerReturn], ["rollback", trial.rollback], ["newer restores", trial.newerRestore], ["older chooses", trial.olderReturn]].filter(([, record]) => record).map(([what, record]) => [`${trialName(trial)}: ${what}`, record])) : [];
+    const own = [["selection", part.selection], ["restore", part.restore], ["handover", part.handover]].filter(([, record]) => record).map(([what, record]) => [record.label ?? record.trigger ?? what, record]);
+    return [...own, ...trials].filter(([, record]) => record.watchEvidence || record.checkpoint).map(([what, record]) => ({ part: part.part, what, record }));
+  });
+  if (!records.length) return [];
+  const lines = ["## Each Desktop's own watches", "", "From each Desktop's own network log. A Desktop that follows the service must accept one watch of its own before its own document; one that does not must accept none; afterwards each holds the watches the case expects, and the service as many as the Desktops together. Times run from the release, or from opening the picker for a choice of the service.", "", "| Part | Transition | Desktop | Follows | Own watch accepted | Its document after its watch | Holds after | Service accepted / holds | Problems |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
+  for (const { part, what, record } of records) {
+    const evidence = record.watchEvidence;
+    if (evidence) {
+      const problems = record.gates?.ownWatch === false || !Object.values(evidence.desktops).every((desk) => Array.isArray(desk.accepted)) ? "see failures" : "none";
+      for (const [side, desk] of Object.entries(evidence.desktops)) {
+        const own = desk.accepted?.[0];
+        lines.push(`| ${cell(part)} | ${cell(what)} | ${side} | ${desk.follows ? "yes" : "no"} | ${desk.accepted === null ? "log not read" : own ? ms(own.headersMs - evidence.fromMs) : "none"} | ${own && typeof desk.documentMs === "number" ? ms(desk.documentMs - own.headersMs) : "—"} | ${desk.held ?? "—"} of ${desk.expectedHeld} | ${evidence.service.accepted} / ${evidence.service.open} | ${problems} |`);
+      }
+    } else {
+      const checkpoint = record.checkpoint;
+      lines.push(`| ${cell(part)} | ${cell(what)} | ${Object.keys(checkpoint.expected).join(", ")} | — | — | — | ${Object.entries(checkpoint.expected).map(([side, expected]) => `${side} ${checkpoint.held?.[side] ?? "—"} of ${expected}`).join(", ")} | — / ${checkpoint.serviceOpen} | ${record.gates?.watchesAfter === false ? "see failures" : "none"} |`);
+    }
+  }
+  lines.push("");
+  return lines;
+}
+
 export function summarize(results) {
   const parts = results.parts ?? [];
   const counts = Object.fromEntries([...ORDER, "skipped"].map((name) => [name, parts.filter((part) => part.result === name).length]));
@@ -82,6 +112,7 @@ export function summarize(results) {
     for (const handover of handovers) lines.push(`| ${cell(handover.part)} | ${ms(handover.noListenerMs)} | ${ms(handover.secondIntervalMs)} | ${ms(handover.watchAcceptedAfterReleaseMs)} | ${ms(handover.windowShowsBuildAfterReleaseMs)} | ${handover.documentsLoaded ?? "—"} | ${handover.chronology ? (handover.chronology.inOrder === null ? "no Desktop follows" : handover.chronology.inOrder ? "yes" : "no") : "not recorded"} | ${cell(handover.probe ? `${handover.probe.probe} in interval ${handover.probe.interval}: ${handover.probe.probe === "reload" ? (handover.probe.intermediate?.unavailable ? "unavailable page, then the replacement" : `intermediate ${JSON.stringify(handover.probe.intermediate)}`) : handover.probe.unavailable ? "unavailable page" : handover.probe.sameDocument ? `same document; ${handover.probe.view?.ok ? "view checked" : `view failed: ${handover.probe.view?.observed}`}` : "new document"}` : "none")} | ${handover.workCheck ? Object.values(handover.workCheck).every((value) => value === "pass") : "—"} |`);
     lines.push("");
   }
+  if (results.kind === "kiroshi-signed-cross-release-check") lines.push(...watchLines(parts));
   const sequences = parts.flatMap((part) => [...(part.sequence?.length ? [{ name: part.part, sequence: part.sequence }] : []), ...(part.trials ?? []).filter((trial) => trial.sequence?.length).map((trial) => ({ name: `${part.part}, ${trial.label ?? trialName(trial)}`, sequence: trial.sequence }))]);
   if (sequences.length) {
     lines.push("## Observed sequences", "", "What each Desktop and the service did, in order, as the run recorded it.", "");

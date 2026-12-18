@@ -243,4 +243,6 @@ test("the cross-release report names both releases, the accepted upstream CI fai
   assert.match(markdown, /Staging service: https:\/\/kiroshi\.lan:8443/u);
   assert.match(markdown, /\| cross-version-promotion variant \|/u, "a trial without a probe is named by its label");
   assert.match(markdown, /### cross-version-promotion, variant\n\n\| Time \| Who \| Observed \|[\s\S]*\| 12:00:00\.000 \| older \| the candidate build's mismatch page \|/u);
+  assert.match(markdown, /## Each Desktop's own watches[\s\S]*\| cross-version-promotion \| variant: rollback \| older \| yes \| 120 ms \| 80 ms \| 1 of 1 \| 2 \/ 2 \| none \|/u, "each Desktop's own watch in the variant's rollback");
+  assert.match(markdown, /\| cross-version-promotion \| variant: newer restores \| older, newer \| — \| — \| — \| older 1 of 1, newer 0 of 0 \| — \/ 1 \| none \|/u);
 });
