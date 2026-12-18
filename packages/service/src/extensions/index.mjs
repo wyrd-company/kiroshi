@@ -36,7 +36,7 @@ export function createExtensions({ state, origin, listen = null, boundAddress = 
   const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
   const pairings = createPairings({ dir, policy: pairingPolicy, log, ...(connector ? { connector } : {}) });
-  const api = createApi({ origin, callbackHost: new URL(settings.oidc.redirectUri).host, accounts, signIn, pairings, log });
+  const api = createApi({ origin, callbackOrigin: new URL(settings.oidc.redirectUri).origin, callbackHost: new URL(settings.oidc.redirectUri).host, accounts, signIn, pairings, log });
   const events = createEvents({ origin, accounts, pairings, log });
 
   return {

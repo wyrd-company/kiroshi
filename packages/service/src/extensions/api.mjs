@@ -81,7 +81,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackHost, accounts, signIn, pairings, log = () => {} }) {
+export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, log = () => {} }) {
   const authenticate = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -146,18 +146,61 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
     if (request) log("api-request", { method: request.method, path: request.url.split("?")[0], origin: request.headers.origin ?? null, status });
   };
 
-  async function callback(request, response, search) {
-    const page = await signIn.callback(search);
-    const html = `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto"><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.message)}</p></body>\n`;
-    response.writeHead(page.status, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      // The callback URL carries the authorization code; no other page may read or embed it.
-      "Referrer-Policy": "no-referrer",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-      "X-Content-Type-Options": "nosniff",
-    });
-    response.end(html);
+  const callbackHeaders = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    // The callback URL carries the authorization code; no other page may read or embed it, and the
+    // confirmation form submits only to this origin.
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  };
+
+  function renderCallbackPage(page) {
+    if (page.kind === "confirm") {
+      const accountSummary = [page.account.name, page.account.email].filter(Boolean).join(" — ") || page.account.subject;
+      const errorHtml = page.error ? `<p role="alert" style="color:#b00020;font-weight:600">${escapeHtml(page.error)}</p>` : "";
+      return `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(page.title)}</h1><p><strong>Account:</strong> ${escapeHtml(accountSummary)}<br><strong>Subject:</strong> <code>${escapeHtml(page.account.subject)}</code><br><strong>Issuer:</strong> <code>${escapeHtml(page.account.issuer)}</code><br><strong>Service:</strong> <code>${escapeHtml(page.serviceOrigin)}</code></p><p style="background:#fff4e5;border:1px solid #d9822b;padding:0.75rem 1rem"><strong>Warning:</strong> Only confirm if you started signing in from T3 Code yourself. Close this tab or choose Cancel if someone else sent you this link.</p>${errorHtml}<form method="POST" action="${CALLBACK_PATH}"><input type="hidden" name="token" value="${escapeHtml(page.confirmToken)}"><label for="code" style="display:block;font-weight:600;margin-top:1rem">Confirmation code shown in T3 Code</label><input id="code" name="code" type="text" autocomplete="off" spellcheck="false" required style="font-size:1.1rem;padding:0.4rem 0.6rem;margin-top:0.25rem;width:14rem;letter-spacing:0.08em"><div style="margin-top:1rem;display:flex;gap:0.75rem"><button type="submit" name="action" value="confirm" style="padding:0.5rem 1rem">Confirm sign-in</button><button type="submit" name="action" value="cancel" formnovalidate style="padding:0.5rem 1rem">Cancel</button></div></form></body>\n`;
+    }
+    return `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.message)}</p></body>\n`;
+  }
+
+  async function callback(request, response, search, expectedOrigin) {
+    if (request.method === "GET") {
+      const page = await signIn.callback(search);
+      response.writeHead(page.status, callbackHeaders);
+      response.end(renderCallbackPage(page));
+      return;
+    }
+    // Safe same-origin POST only: require matching Origin header, same-origin Sec-Fetch-Site when
+    // sent by a browser, and application/x-www-form-urlencoded body.
+    const requestOrigin = request.headers.origin;
+    const fetchSite = request.headers["sec-fetch-site"];
+    if (requestOrigin !== expectedOrigin || (fetchSite !== undefined && fetchSite !== "same-origin")) {
+      log("sign-in-confirmation-refused", { reason: "cross_origin_post" });
+      response.writeHead(403, callbackHeaders);
+      response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "Sign-in confirmation requires a same-origin form submission." }));
+      return;
+    }
+    const contentType = (request.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "application/x-www-form-urlencoded") {
+      response.writeHead(415, callbackHeaders);
+      response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "Submit the sign-in confirmation form directly." }));
+      return;
+    }
+    let text;
+    try {
+      text = await readBody(request);
+    } catch {
+      response.writeHead(400, callbackHeaders);
+      response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "The confirmation request was invalid." }));
+      return;
+    }
+    const form = new URLSearchParams(text);
+    const page = signIn.confirm({ token: form.get("token"), code: form.get("code"), action: form.get("action") ?? "confirm" });
+    response.writeHead(page.status, callbackHeaders);
+    response.end(renderCallbackPage(page));
   }
 
   return {
@@ -168,11 +211,16 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, lo
       const url = new URL(request.url ?? "/", "http://service");
       const host = (request.headers.host ?? "").toLowerCase();
       if (url.pathname === CALLBACK_PATH) {
-        if (request.method !== "GET" || (host !== origin.host.toLowerCase() && host !== callbackHost.toLowerCase())) {
-          response.writeHead(request.method === "GET" ? 421 : 405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not here\n");
+        const expectedOrigin = host === callbackHost.toLowerCase() ? callbackOrigin : host === origin.host.toLowerCase() ? origin.origin : null;
+        if (!expectedOrigin) {
+          response.writeHead(421, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not here\n");
           return;
         }
-        await callback(request, response, url.search);
+        if (request.method !== "GET" && request.method !== "POST") {
+          response.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Allow: "GET, POST" }).end("Method not allowed\n");
+          return;
+        }
+        await callback(request, response, url.search, expectedOrigin);
         return;
       }
       if (host !== origin.host.toLowerCase()) {

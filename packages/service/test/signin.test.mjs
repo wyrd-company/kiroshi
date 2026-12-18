@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { ATTEMPT_MS, createSignIn, discoverProvider, MAX_ATTEMPTS_PER_PEER, MAX_STARTS_PER_PEER, SignInError } from "../src/extensions/signin.mjs";
+import { ATTEMPT_MS, CONFIRM_MS, createSignIn, discoverProvider, MAX_ATTEMPTS_PER_PEER, MAX_CONFIRM_TRIES, MAX_STARTS_PER_PEER, SignInError } from "../src/extensions/signin.mjs";
 import { ConfigurationError, resolveConfiguration } from "../src/main.mjs";
 import { CHALLENGE_HEADER } from "../src/protocol.mjs";
 import { fetchAsset, get, openWatch } from "./support/desktop.mjs";
-import { APP, freePort, openEvents, signIn, startSignedIn } from "./support/extensions.mjs";
+import { APP, extractConfirmToken, freePort, openEvents, signIn, startSignedIn } from "./support/extensions.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-service-signin-"));
@@ -60,22 +60,79 @@ test("sign-in settings that would leak the code or cannot work are refused at st
   assert.deepEqual([shared.oidc.redirectUri, shared.oidc.insecure, shared.owners, shared.sessionTtlMs], ["https://kiroshi.lan:8443/oauth/callback", false, ["alice"], 60_000]);
 });
 
-test("a user signs in with PKCE through the system browser and receives the session once", async () => {
+test("a user signs in with PKCE and explicit POST confirmation and receives the session once with no secret logs", async () => {
   const service = await start();
   try {
-    const { started, callback, landed, done } = await signIn(service, provider);
+    const startedRes = await service.api("auth/sign-in", { method: "POST" });
+    assert.equal(startedRes.status, 201);
+    const started = startedRes.body;
+    assert.equal(started.confirmation.mode, "enter_code_in_browser");
+    assert.match(started.confirmation.code, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/u);
+    assert.ok(!started.authorizationUrl.includes(started.secret), "the poll secret never goes to the provider");
+    assert.ok(!started.authorizationUrl.includes(started.confirmation.code.replace("-", "")), "the confirmation code never goes to the provider");
+
+    const callback = await provider.authorize(started.authorizationUrl);
     const authorization = provider.state.authorizations.at(-1);
     assert.equal(authorization.code_challenge_method, "S256");
     assert.match(authorization.code_challenge, /^[A-Za-z0-9_-]{43}$/u);
     assert.equal(authorization.redirect_uri, `${service.origin}/oauth/callback`);
     assert.ok(authorization.state && authorization.nonce && authorization.scope.split(" ").includes("openid"));
-    assert.ok(!started.authorizationUrl.includes(started.secret), "the poll secret never goes to the provider");
+
+    // GET callback exchanges OIDC code and shows the protected confirmation page, but mints NO session.
+    const landedRes = await fetch(callback);
+    const landedPage = await landedRes.text();
     const tokenRequest = provider.state.tokenRequests.at(-1);
     assert.match(tokenRequest.code_verifier, /^[A-Za-z0-9_-]{43,128}$/u, "the code is exchanged with the attempt's verifier");
+    assert.equal(landedRes.status, 200);
+    assert.match(landedPage, /Confirm Kiroshi sign-in/u);
+    assert.match(landedPage, /Alice Example/u);
+    assert.match(landedPage, /alice@example\.invalid/u);
+    assert.match(landedPage, /alice-subject/u);
+    assert.ok(landedPage.includes(service.origin), "confirmation page identifies the service");
+    assert.match(landedPage, /unsolicited|someone else sent you this link/iu, "confirmation page warns about unsolicited links");
+    assert.equal(landedRes.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(landedRes.headers.get("x-frame-options"), "DENY");
+    assert.match(landedRes.headers.get("content-security-policy") ?? "", /form-action 'self'/u);
+    assert.match(landedRes.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/u);
 
-    assert.equal(landed.status, 200);
-    assert.match(landed.page, /Signed in to Kiroshi/u);
-    assert.equal(landed.headers.get("referrer-policy"), "no-referrer", "the page that holds the code leaks no referrer");
+    // Crucial invariant: GET callback MUST NOT mint or deliver a session.
+    const beforeConfirm = await service.api(`auth/sign-in/${started.attemptId}`, { method: "POST", body: { secret: started.secret } });
+    assert.deepEqual([beforeConfirm.status, beforeConfirm.body.status], [200, "pending"], "poll stays pending before explicit POST confirmation");
+    assert.ok(!readdirSync(join(service.state, "controller")).includes("sessions.json"), "GET callback wrote no session to disk");
+
+    // Cross-origin, missing-origin, cross-site and wrong-content-type POSTs are refused without spending the token.
+    const confirmToken = extractConfirmToken(landedPage);
+    assert.ok(confirmToken);
+    const formBody = new URLSearchParams({ token: confirmToken, code: started.confirmation.code, action: "confirm" }).toString();
+    const crossOrigin = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: "https://attacker.example", "Content-Type": "application/x-www-form-urlencoded" }, body: formBody });
+    assert.equal(crossOrigin.status, 403);
+    const noOrigin = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: formBody });
+    assert.equal(noOrigin.status, 403);
+    const crossSite = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: service.origin, "Sec-Fetch-Site": "cross-site", "Content-Type": "application/x-www-form-urlencoded" }, body: formBody });
+    assert.equal(crossSite.status, 403);
+    const jsonPost = await fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify({ token: confirmToken, code: started.confirmation.code }) });
+    assert.equal(jsonPost.status, 415);
+
+    // Explicit same-origin POST with confirmation code (accepting lowercase without hyphen) confirms the attempt.
+    const confirmed = await fetch(`${service.origin}/oauth/callback`, {
+      method: "POST",
+      headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: confirmToken, code: started.confirmation.code.replace("-", "").toLowerCase(), action: "confirm" }).toString(),
+    });
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.headers.get("referrer-policy"), "no-referrer");
+    assert.match(await confirmed.text(), /Signed in to Kiroshi/u);
+
+    // Confirmation token is single-use: replaying POST is refused.
+    const postReplay = await fetch(`${service.origin}/oauth/callback`, {
+      method: "POST",
+      headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+      body: formBody,
+    });
+    assert.equal(postReplay.status, 400);
+
+    // Initiating client polls with its bound secret to mint and receive the session once.
+    const done = await service.api(`auth/sign-in/${started.attemptId}`, { method: "POST", body: { secret: started.secret } });
     assert.equal(done.status, 200);
     assert.equal(done.body.status, "signed_in");
     assert.match(done.body.session, /^kiroshi_[A-Za-z0-9_-]{43}$/u);
@@ -93,6 +150,12 @@ test("a user signs in with PKCE through the system browser and receives the sess
     assert.equal(me.status, 200);
     assert.equal(me.body.user.userId, done.body.user.userId);
     assert.equal(me.headers.get("access-control-allow-origin"), APP, "Desktop's app origin may read the answer");
+
+    // No secret, confirmation code, confirmToken, OIDC code or session token appears in any log entry.
+    const allLogs = JSON.stringify(service.events);
+    for (const secretValue of [started.secret, started.confirmation.code, started.confirmation.code.replace("-", ""), confirmToken, done.body.session, done.body.session.slice(8), tokenRequest.code]) {
+      assert.equal(allLogs.includes(secretValue), false, "logs must never contain sign-in secrets or tokens");
+    }
 
     // The store keeps a digest of the session, never the session itself, in private files.
     const store = join(service.state, "controller");
@@ -359,7 +422,14 @@ test("sign-in bounds outstanding attempts and start rate per direct peer with 5 
     const peerB = await postFromPeer(service.origin, "auth/sign-in", { localAddress: "127.0.0.2" });
     assert.equal(peerB.status, 201, "peer A cannot exhaust peer B's capacity");
     const callback = await provider.authorize(peerB.body.authorizationUrl);
-    assert.equal((await fetch(callback)).status, 200);
+    const confirmPage = await (await fetch(callback)).text();
+    const confirmToken = extractConfirmToken(confirmPage);
+    const confirmed = await fetch(`${service.origin}/oauth/callback`, {
+      method: "POST",
+      headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: confirmToken, code: peerB.body.confirmation.code, action: "confirm" }).toString(),
+    });
+    assert.equal(confirmed.status, 200);
     const done = await postFromPeer(service.origin, `auth/sign-in/${peerB.body.attemptId}`, { localAddress: "127.0.0.2", body: { secret: peerB.body.secret } });
     assert.deepEqual([done.status, done.body.status], [200, "signed_in"]);
 
@@ -423,4 +493,100 @@ test("sign-in bounds outstanding attempts and start rate per direct peer with 5 
   const otherPeer = await rateModel.begin("198.51.100.11");
   assert.ok(otherPeer.attemptId, "other peer is unaffected by peer 10's rate limit");
   assert.ok(r1.attemptId && r2.attemptId);
+});
+
+test("confirmation enforces bounded retries, token rotation, cancel, short expiry, and shared Controllers fail closed pending direction choice", async () => {
+  const service = await start();
+  try {
+    // 1. Wrong confirmation codes rotate the single-use token and fail the attempt after MAX_CONFIRM_TRIES.
+    const started = (await service.api("auth/sign-in", { method: "POST" })).body;
+    const callback = await provider.authorize(started.authorizationUrl);
+    let page = await (await fetch(callback)).text();
+    let token = extractConfirmToken(page);
+    const firstToken = token;
+    for (let i = 1; i <= MAX_CONFIRM_TRIES; i += 1) {
+      const attempt = await fetch(`${service.origin}/oauth/callback`, {
+        method: "POST",
+        headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token, code: "ZZZZ-ZZZZ", action: "confirm" }).toString(),
+      });
+      assert.equal(attempt.status, 400);
+      page = await attempt.text();
+      if (i === 1) {
+        // Replaying the consumed first token fails without granting extra retries.
+        const replayOld = await fetch(`${service.origin}/oauth/callback`, {
+          method: "POST",
+          headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ token: firstToken, code: started.confirmation.code, action: "confirm" }).toString(),
+        });
+        assert.equal(replayOld.status, 400);
+        assert.match(await replayOld.text(), /expired or already used/u);
+      }
+      if (i < MAX_CONFIRM_TRIES) {
+        token = extractConfirmToken(page);
+        assert.ok(token && token !== firstToken, "each retry gets a fresh single-use token");
+      } else {
+        assert.match(page, /Too many incorrect confirmation codes/u);
+      }
+    }
+    const failed = await service.api(`auth/sign-in/${started.attemptId}`, { method: "POST", body: { secret: started.secret } });
+    assert.deepEqual([failed.status, failed.body.error.code, failed.body.error.reason], [400, "sign_in_failed", "confirmation_failed"]);
+
+    // 2. Explicit cancel invalidates the attempt and mints no session.
+    const cancelled = await signIn(service, provider, { action: "cancel" });
+    assert.equal(cancelled.confirmed.status, 200);
+    assert.match(cancelled.confirmed.page, /Sign-in cancelled/u);
+    assert.deepEqual([cancelled.done.status, cancelled.done.body.error.reason], [400, "cancelled"]);
+  } finally {
+    await service.stop();
+  }
+
+  // 3. Short confirmation expiry invalidates unconfirmed attempts without minting a session.
+  let now = 1_700_000_000_000;
+  let signedInCount = 0;
+  const fakeAccounts = {
+    signIn: (u) => {
+      signedInCount += 1;
+      return { token: "kiroshi_t", expiresAt: new Date(now + 60_000).toISOString(), user: { userId: "u1", ...u } };
+    },
+  };
+  const port = await freePort();
+  const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;
+  provider.clients["kiroshi-personal"].redirectUris.push(redirectUri);
+  const expModel = createSignIn({
+    oidc: { issuer: provider.issuer, clientId: "kiroshi-personal", redirectUri, insecure: true },
+    origin: new URL(`http://127.0.0.1:${port}`),
+    accounts: fakeAccounts,
+    clock: () => now,
+    discover: discoverProvider,
+  });
+  const expStart = await expModel.begin("127.0.0.1");
+  const expCb = new URL(await provider.authorize(expStart.authorizationUrl));
+  const expPage = await expModel.callback(expCb.search);
+  assert.equal(expPage.kind, "confirm");
+  assert.equal(signedInCount, 0, "GET callback never calls accounts.signIn");
+  now += CONFIRM_MS + 1;
+  const tooLate = expModel.confirm({ token: expPage.confirmToken, code: expStart.confirmation.code });
+  assert.equal(tooLate.status, 400);
+  assert.throws(
+    () => expModel.complete(expStart.attemptId, expStart.secret),
+    (error) => error instanceof SignInError && error.reason === "confirmation_expired",
+  );
+  assert.equal(signedInCount, 0, "expired confirmation never mints a session");
+
+  // 4. Shared Controller fails closed on sign-in until Bob decides the shared code-transfer direction.
+  const sharedModel = createSignIn({
+    oidc: { issuer: provider.issuer, clientId: "kiroshi-shared", redirectUri: "https://kiroshi.lan:8443/oauth/callback", insecure: true },
+    origin: new URL("https://kiroshi.lan:8443"),
+    accounts: fakeAccounts,
+    clock: () => now,
+    discover: discoverProvider,
+  });
+  await assert.rejects(
+    sharedModel.begin("10.0.0.5"),
+    (error) => error instanceof SignInError && error.status === 501 && error.code === "sign_in_confirmation_pending",
+  );
+  assert.equal((await sharedModel.callback("?code=x&state=y")).status, 501);
+  assert.equal(sharedModel.confirm({ token: "t", code: "AAAA-BBBB" }).status, 501);
+  assert.equal(signedInCount, 0);
 });
