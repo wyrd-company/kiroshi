@@ -18,7 +18,7 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
  * - `owners` lists the OpenID Connect subjects, at the configured issuer, who are service owners.
  * - `ttlMs` is how long a session lasts from sign-in.
  */
-export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now }) {
+export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, onSessionCreate = () => ({}) }) {
   const usersFile = join(dir, "users.json");
   const sessionsFile = join(dir, "sessions.json");
   const users = readRecord(usersFile, {});
@@ -48,7 +48,13 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       writeRecord(usersFile, users);
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
-      sessions[digest(token)] = { userId: user.userId, createdAt: now, expiresAt: now + ttlMs };
+      const extra = onSessionCreate({ user: publicUser(user), createdAt: now }) ?? {};
+      sessions[digest(token)] = {
+        userId: user.userId,
+        createdAt: now,
+        expiresAt: now + ttlMs,
+        ...(typeof extra.baseRevision === "number" ? { baseRevision: extra.baseRevision } : {}),
+      };
       saveSessions();
       return { token, expiresAt: new Date(now + ttlMs).toISOString(), user: publicUser(user) };
     },
@@ -64,7 +70,14 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       if (!session || !users[session.userId]) return { ok: false, reason: "invalid" };
       if (session.revokedAt !== undefined) return { ok: false, reason: "revoked" };
       if (session.expiresAt <= clock()) return { ok: false, reason: "expired" };
-      return { ok: true, key, user: publicUser(users[session.userId]), expiresAt: new Date(session.expiresAt).toISOString(), expiresAtMs: session.expiresAt };
+      return {
+        ok: true,
+        key,
+        user: publicUser(users[session.userId]),
+        expiresAt: new Date(session.expiresAt).toISOString(),
+        expiresAtMs: session.expiresAt,
+        baseRevision: typeof session.baseRevision === "number" ? session.baseRevision : 0,
+      };
     },
 
     /** Revokes a session; every connection authenticated with it is told to close. */
