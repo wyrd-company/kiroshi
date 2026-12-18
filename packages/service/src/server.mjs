@@ -152,14 +152,54 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   let sampler = null;
   let sampling = false;
 
+  // A watch Desktop gave up is ended with a TCP reset of its own connection, not a close. A close
+  // waits behind the heartbeat bytes Desktop has not acknowledged, which after a blocked network
+  // path can reach Desktop a minute later, while the connection still holds one of the six Desktop
+  // allows the host. A reset reaches Desktop at once; Desktop treats it as it treats the close.
+  // The connection carries only that watch: HTTP/1 and the watch's response never ends, so no
+  // other request can follow on it. Serving watches over HTTP/2 would need this revisited.
+  // Over HTTP the request's socket is the TCP connection. Over HTTPS it is the TLS socket, so the
+  // TCP connection under it is taken from the server's 'connection' event, by its exact endpoints,
+  // when the watch opens: while that request is answered, its endpoints name that connection
+  // alone. The watch keeps the connection itself, so a later connection that reuses the endpoints
+  // is never the one reset. An entry is removed when its own connection closes.
+  const connections = new Map();
+  const endpoints = (socket) => `${socket.localAddress}|${socket.localPort}|${socket.remoteAddress}|${socket.remotePort}`;
+  const trackConnection = (socket) => {
+    const key = endpoints(socket);
+    connections.set(key, socket);
+    socket.once("close", () => {
+      if (connections.get(key) === socket) connections.delete(key);
+    });
+  };
+
+  // Ends a given-up watch with a reset of its TCP connection; where that is not possible, closes
+  // it as before and logs why. Returns how it ended.
+  function resetGivenUp(watch) {
+    const connection = watch.connection;
+    let reason = connection ? "its connection has closed" : "no TCP connection was found for it";
+    if (connection && !connection.destroyed && connection.remoteAddress === watch.remoteAddress && connection.remotePort === watch.remotePort) {
+      try {
+        connection.resetAndDestroy();
+        return "reset";
+      } catch (error) {
+        reason = error.code ?? error.message;
+      }
+    }
+    log("watch-reset-unavailable", { watch: watch.id, reason });
+    watch.response.destroy();
+    return "close";
+  }
+
   function endGivenUp() {
     for (const watch of [...watches]) {
       if (watch.silentFrom === null || watch.ending) continue;
       const newer = [...watches].find((other) => other !== watch && other.remoteAddress === watch.remoteAddress && other.opened > watch.silentFrom + silentAfter);
       if (!newer) continue;
-      log("watch-given-up", { watch: watch.id, newer: newer.id, silentMs: Math.round(clock() - watch.silentFrom), remoteAddress: watch.remoteAddress, remotePort: watch.remotePort });
       watch.ending = true;
-      watch.response.destroy();
+      const silentMs = Math.round(clock() - watch.silentFrom);
+      const ended = resetGivenUp(watch);
+      log("watch-given-up", { watch: watch.id, newer: newer.id, silentMs, remoteAddress: watch.remoteAddress, remotePort: watch.remotePort, ended });
     }
   }
 
@@ -209,7 +249,8 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     watchesOpened += 1;
     const { remoteAddress, remotePort, localPort } = request.socket;
     const opened = clock();
-    const watch = { id: `watch-${watchesOpened}`, response, remoteAddress, remotePort, localPort, openedAt: new Date().toISOString(), lastWriteAt: new Date().toISOString(), stalled: false, opened, wrote: opened, pending: true, deliveredBy: opened, silentFrom: null, recovered: null };
+    const connection = tls ? (connections.get(endpoints(request.socket)) ?? null) : request.socket;
+    const watch = { id: `watch-${watchesOpened}`, response, connection, remoteAddress, remotePort, localPort, openedAt: new Date().toISOString(), lastWriteAt: new Date().toISOString(), stalled: false, opened, wrote: opened, pending: true, deliveredBy: opened, silentFrom: null, recovered: null };
     const heartbeat = setInterval(() => {
       if (staging.stalled || watch.stalled) return;
       response.write(": ping\n\n");
@@ -306,6 +347,7 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   };
   const server = tls ? createHttpsServer({ cert: tls.cert, key: tls.key }, listener) : createHttpServer(listener);
   server.keepAliveTimeout = 5_000;
+  if (tls) server.on("connection", trackConnection);
 
   return {
     instance,
@@ -364,6 +406,10 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     /** Staging: the open watch streams, with the address each came from. */
     watches() {
       return [...watches].map(({ id, remoteAddress, remotePort, openedAt, lastWriteAt, stalled }) => ({ id, remoteAddress, remotePort, openedAt, lastWriteAt, stalled: stalled || staging.stalled }));
+    },
+    /** For tests: how many open TCP connections the HTTPS server tracks; each leaves when it closes. */
+    trackedConnections() {
+      return connections.size;
     },
     status() {
       return { instance, build, knownGood, listening: server.listening, watches: { open: watches.size, held: held.size, stalled: staging.stalled, holding: staging.holdWatches }, requests: totals.requests, signedRequests: totals.signedRequests };

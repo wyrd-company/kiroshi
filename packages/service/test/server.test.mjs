@@ -332,21 +332,46 @@ test("a stalled watch sends no heartbeat until resumed", async () => {
   }
 });
 
-async function watchServer(options = {}) {
+// A certificate for kiroshi.lan, made once, for the services the tests run over HTTPS.
+let testTls = null;
+function tlsForTests() {
+  if (testTls) return testTls;
+  const dir = join(scratch, "watch-tls");
+  mkdirSync(dir);
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=kiroshi.lan", "-addext", "subjectAltName=DNS:kiroshi.lan", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+  testTls = { cert: readFileSync(join(dir, "cert.pem")), key: readFileSync(join(dir, "key.pem")) };
+  return testTls;
+}
+
+async function watchServer(options = {}, { https = false } = {}) {
   const { createFrontendServer } = await import("../src/server.mjs");
   const { loadIdentity } = await import("../src/identity.mjs");
   const { desktopOrigin } = await import("../src/origin.mjs");
   const port = await freePort();
-  const origin = desktopOrigin(`http://127.0.0.1:${port}`);
+  const origin = desktopOrigin(https ? `https://kiroshi.lan:${port}` : `http://127.0.0.1:${port}`);
+  const tls = https ? tlsForTests() : null;
   const events = [];
-  const server = createFrontendServer({ folder: one, build: "test", identity: loadIdentity(join(scratch, "given-up")), origin, heartbeatMs: 50, log: (event, fields) => events.push({ event, ...fields }), ...options });
+  const server = createFrontendServer({ folder: one, build: "test", identity: loadIdentity(join(scratch, "given-up")), origin, heartbeatMs: 50, log: (event, fields) => events.push({ event, ...fields }), tls, ...options });
   await server.listen("127.0.0.1", port);
-  // Each watch as Desktop holds it: open while its stream has not ended.
+  // Each watch as Desktop holds it: open while its stream has not ended. How it ended is kept: the
+  // response completes when the service ends it as an HTTP response; otherwise the client's own
+  // socket sees an end when the service closed the connection, and a read error ECONNRESET when it
+  // reset it. The response itself reports ECONNRESET for either.
   const watch = async (from) => {
-    const opened = await openWatch(origin.href, { localAddress: from });
-    const state = { ...opened, ended: false, beats: 0 };
+    const opened = await openWatch(origin.href, { localAddress: from, ...(https ? { ca: tls.cert, address: "127.0.0.1" } : {}) });
+    const state = { ...opened, ended: false, complete: false, end: false, error: null, beats: 0 };
     opened.stream.on("data", (chunk) => {
       if (chunk.toString() === ": ping\n\n") state.beats += 1;
+    });
+    opened.stream.on("error", () => {});
+    opened.stream.on("end", () => {
+      state.complete = true;
+    });
+    opened.stream.socket.on("end", () => {
+      state.end = true;
+    });
+    opened.stream.socket.on("error", (error) => {
+      state.error = error.code ?? error.message;
     });
     opened.stream.on("close", () => {
       state.ended = true;
@@ -387,6 +412,56 @@ test("the service ends a watch Desktop gave up, once Desktop opens a newer one, 
     await server.close();
   }
 });
+
+for (const protocol of ["HTTP", "HTTPS"]) {
+  test(`over ${protocol}, a watch Desktop gave up is ended with a reset of its own connection, and the newer watch and the followed one keep going`, async () => {
+    const { server, watch, idOf, events } = await watchServer({}, { https: protocol === "HTTPS" });
+    try {
+      const followed = await watch();
+      const stalled = await watch();
+      const stalledId = idOf(stalled);
+      server.stallWatches(true, stalledId);
+      await sleep(300);
+      const reopened = await watch();
+      const reopenedId = idOf(reopened);
+      await waitUntil(() => stalled.ended, 1000);
+      assert.deepEqual({ error: stalled.error, end: stalled.end, complete: stalled.complete }, { error: "ECONNRESET", end: false, complete: false }, "Desktop's connection for the given-up watch is reset, not closed, which would wait behind unacknowledged bytes");
+      const givenUp = events.filter((event) => event.event === "watch-given-up");
+      assert.deepEqual(givenUp.map(({ watch: id, newer, ended }) => ({ id, newer, ended })), [{ id: stalledId, newer: reopenedId, ended: "reset" }], "only the given-up watch is reset");
+      await waitUntil(() => events.some((event) => event.event === "watch-close" && event.watch === stalledId), 1000);
+      const beats = [followed.beats, reopened.beats];
+      await sleep(150);
+      assert.ok(followed.beats > beats[0] && reopened.beats > beats[1], "the followed watch and the newer one keep their heartbeat");
+      for (const state of [followed, reopened]) assert.deepEqual({ ended: state.ended, error: state.error }, { ended: false, error: null });
+      assert.deepEqual(server.watches().map((listed) => listed.id), [idOf(followed), reopenedId]);
+      assert.equal(events.filter((event) => event.event === "watch-reset-unavailable").length, 0, "no watch fell back to a close");
+      followed.close();
+      reopened.close();
+      if (protocol === "HTTPS") await waitUntil(() => server.trackedConnections() === 0, 2000);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test(`over ${protocol}, a watch the service ends for any other reason is closed as before, never reset`, async () => {
+    const { server, watch, events } = await watchServer({}, { https: protocol === "HTTPS" });
+    try {
+      const first = await watch();
+      const second = await watch();
+      assert.equal(server.endWatches(), 2);
+      await waitUntil(() => first.ended && second.ended, 1000);
+      for (const state of [first, second]) assert.deepEqual({ complete: state.complete, error: state.error }, { complete: true, error: null }, "the staging end completes the response");
+      const third = await watch();
+      await server.close();
+      await waitUntil(() => third.ended, 1000);
+      assert.deepEqual({ complete: third.complete, error: third.error }, { complete: true, error: null }, "stopping the service completes the response");
+      assert.equal(events.filter((event) => event.event === "watch-given-up" || event.event === "watch-reset-unavailable").length, 0);
+      if (protocol === "HTTPS") await waitUntil(() => server.trackedConnections() === 0, 2000);
+    } finally {
+      await server.close().catch(() => {});
+    }
+  });
+}
 
 test("a newer watch from another address does not end a silent one", { skip: process.platform !== "linux" && "binds 127.0.0.2, which Linux routes on loopback" }, async () => {
   const { server, watch, idOf } = await watchServer();
