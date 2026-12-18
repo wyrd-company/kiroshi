@@ -886,9 +886,11 @@ export function createAgents({
       stored.confirmedReach = { ...after.confirmedReach };
       saveAgents();
 
-      // Side effects for revoked/replaced Agents: record ended pairings as deletion_unconfirmed,
-      // then ask any connected Agent to end them within a bounded wait before closing.
+      // Side effects for revoked/replaced Agents: notify active subscribers with `agent_revoked`
+      // first, then record ended pairings as deletion_unconfirmed and ask any connected Agent to
+      // end them within a bounded wait before closing.
       for (const { agent } of revokedAgents) {
+        eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
         const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_revoked") : [];
         if (ended.length > 0) {
           agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
@@ -900,10 +902,12 @@ export function createAgents({
         rt.reconciled = false;
       }
 
-      // Side effects for re-identified Agents (`agent.identity`): end old server pairings, reset
-      // confirmation to unconfirmed, and close the existing connection so the Agent reconciles
-      // with its new approved `environmentId` and `endPairings`.
+      // Side effects for re-identified Agents (`agent.identity`): notify active subscribers with
+      // `server_lost`, end old server pairings, reset confirmation to unconfirmed, and disconnect
+      // the old connection immediately so the Agent cannot appear connected for the new identity
+      // until it reconnects and reconciles with its new approved `environmentId` and `endPairings`.
       for (const { agent, oldEnvId } of reidentifiedAgents) {
+        eventsBridge?.notifyHolderLost(oldEnvId, "server_lost");
         const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_identity_changed") : [];
         if (ended.length > 0) {
           agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
@@ -912,9 +916,14 @@ export function createAgents({
         const rt = getRuntime(agent.agentId);
         rt.serverState = "unconfirmed";
         rt.observedServer = undefined;
-        eventsBridge?.notifyHolderLost(oldEnvId, "server_lost");
+        rt.connected = false;
+        rt.reconciled = false;
         const conn = connections.get(agent.agentId);
-        if (conn) conn.closeNormally(1000, "identity_changed");
+        if (conn) {
+          connections.delete(agent.agentId);
+          router = disconnectAgent(router, conn.connectionId).router;
+          conn.closeNormally(1000, "identity_changed");
+        }
       }
 
       log("change-applied", { kind: request.change.kind, revision: stored.revision, user: user.userId });
