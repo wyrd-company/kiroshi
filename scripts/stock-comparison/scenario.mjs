@@ -31,16 +31,18 @@ const PREVIEW_HTML_FRAME2 = '<!doctype html><title>Synthetic preview</title><bod
  */
 export function classifyPreviewPixels(pixels, width, height, { stride = 4 } = {}) {
   const total = width * height;
-  if (!(total > 0) || !pixels || pixels.length < total * stride) return { marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
+  const channelBytes = stride === 3 && pixels?.length === total * 6 ? 2 : 1;
+  const step = stride * channelBytes;
+  if (!(total > 0) || !pixels || pixels.length < total * step) return { marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
   let blue = 0;
   let green = 0;
   let white = 0;
   let dark = 0;
-  for (let i = 0; i < total * stride; i += stride) {
+  for (let i = 0; i < total * step; i += step) {
     const r = pixels[i];
-    const g = pixels[i + 1];
-    const b = pixels[i + 2];
-    const a = stride >= 4 ? pixels[i + 3] : 255;
+    const g = pixels[i + channelBytes];
+    const b = pixels[i + 2 * channelBytes];
+    const a = stride >= 4 ? pixels[i + 3 * channelBytes] : 255;
     if (a < 200) continue;
     if (r < 70 && g >= 60 && g <= 155 && b > 155 && b - r >= 90) blue += 1;
     else if (r < 70 && g > 95 && b >= 25 && b <= 115 && g - r >= 50) green += 1;
