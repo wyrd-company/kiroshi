@@ -65,25 +65,28 @@ const readBody = (request) =>
   });
 
 function startControl(service, address, release, log) {
+  // `watch` names one open watch stream from GET /watches; without it a stall applies to all.
   const routes = {
     "GET /status": () => service.status(),
     "GET /requests": () => service.requests,
+    "GET /watches": () => service.watches(),
     "POST /listen": () => release(),
     "POST /watches/end": () => ({ ended: service.endWatches() }),
     "POST /watches/hold": () => service.holdWatches(),
     "POST /watches/release": () => ({ answered: service.releaseWatches() }),
-    "POST /watches/stall": () => service.stallWatches(true),
-    "POST /watches/resume": () => service.stallWatches(false),
+    "POST /watches/stall": (query) => ({ stalled: service.stallWatches(true, query.get("watch")) }),
+    "POST /watches/resume": (query) => ({ resumed: service.stallWatches(false, query.get("watch")) }),
   };
   const control = createServer(async (request, response) => {
     await readBody(request);
-    const route = routes[`${request.method} ${request.url}`];
+    const url = new URL(request.url, "http://control");
+    const route = routes[`${request.method} ${url.pathname}`];
     if (!route) {
       response.writeHead(404).end();
       return;
     }
     try {
-      const value = (await route()) ?? { ok: true };
+      const value = (await route(url.searchParams)) ?? { ok: true };
       response.writeHead(200, { "Content-Type": "application/json" }).end(`${JSON.stringify(value)}\n`);
     } catch (error) {
       response.writeHead(409, { "Content-Type": "application/json" }).end(`${JSON.stringify({ error: error.message })}\n`);

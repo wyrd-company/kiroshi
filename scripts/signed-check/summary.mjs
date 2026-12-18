@@ -6,6 +6,8 @@
 // deferred evidence, pending and accepted judgments and feature exceptions are listed apart from
 // failures, with the startup and memory figures.
 
+import { assessTiming } from "./timing-validity.mjs";
+
 const cell = (value) => String(value ?? "—").replaceAll("|", "\\|").replaceAll("\n", " ");
 const ms = (value) => (typeof value === "number" ? `${Math.round(value)} ms` : "—");
 // Renderer PSS is in MiB. Runs before 6a141d2 named the field rendererPssMb.
@@ -122,6 +124,43 @@ export function summarize(results) {
       lines.push("");
     }
   }
+  const stalls = parts.find((part) => part.part === "repeated-stalls");
+  for (const run of stalls?.runs ?? []) {
+    // A usable document: DOM check and visible frame from its trigger, and where it landed.
+    const shown = (document, from) => document?.outcome === "usable" ? `DOM ${ms(document.domReadyMs)}, visible ${ms(document.visibleMs)} ${from}; ${document.landing ? (document.landing.matches ? "landed on the route shown before" : `landed on ${document.landing.hash}, not ${document.landing.expected}`) : "landing not recorded"}` : cell(document?.outcome);
+    const baseline = (run.baseline?.session1 ?? []).map((sample, index) => `${index + 1}: ${shown(sample.reload, "after the click")}`).join("; ");
+    lines.push(`## Repeated watch stalls: ${run.origin}`, "", `Session 2: ${cell(run.session2?.placement ?? "not started")}. Healthy native Reloads in session 1: ${cell(baseline || "not recorded")}. Healthy baseline: native Reload up to ${ms(run.limits?.reloadMs)}, signed probe up to ${ms(run.limits?.probeMs)}, session 2's probe up to ${ms(run.limits?.session2ProbeMs)}; automatic reload after the first stall ${ms(run.limits?.automaticMs)}.${run.stoppedEarly ? ` Stopped ${run.stoppedEarly}.` : ""}${run.error ? ` Stopped by an error: ${cell(run.error.split("\n")[0])}` : ""}`, "");
+    // Timing as the rule judges it from the run's own records, not from anything the run concluded.
+    const timing = assessTiming(run);
+    const limitText = (name, limit) => `${name} ${limit.ms === null ? "none" : `twice ${ms(limit.ms)}`} (${limit.setBy ?? "no measurement"}${limit.load?.covered ? `, outside load ${limit.load.meanOutsidePct}% mean, ${limit.load.peakOutsidePct}% peak` : ""}${limit.valid ? "" : `; no valid basis: ${limit.reason}`})`;
+    const rounds = (run.baseline?.session1 ?? []).length;
+    const waits = run.waits ?? [];
+    lines.push(
+      `Timing rule ${stalls.timingRule?.version ?? "not recorded by the run"}, judged now under rule ${timing.rule.version} (timing-validity.mjs): a measurement is invalid when CPU outside the check averaged ${timing.rule.meanOutsidePct}% of the host or more, or reached ${timing.rule.peakOutsidePct}% in any 200 ms, from ${timing.rule.leadMs} ms before it to its end. Host load record: ${timing.hostLoad}. Healthy rounds: ${rounds}. Limits: ${[limitText("native Reload", timing.limits.reload), limitText("signed probe", timing.limits.probe), limitText("session 2's probe", timing.limits.session2Probe), limitText("automatic reload", timing.limits.automatic)].join("; ")}. Waits before timed actions: ${waits.length}, ${waits.filter((wait) => wait.waitedMs >= 1000).length} of them 1 s or longer, ${ms(waits.reduce((sum, wait) => sum + wait.waitedMs, 0))} in all, ${waits.filter((wait) => wait.capped).length} at the cap. Comparisons: ${["pass", "fail", "invalid", "no-data", "no-limit"].map((verdict) => `${timing.comparisons.filter((comparison) => comparison.verdict === verdict).length} ${verdict}`).join(", ")}.`,
+      "",
+    );
+    const timingCell = (index) =>
+      timing.comparisons
+        .filter((comparison) => comparison.cycle === index)
+        .map((comparison) => `${{ automatic: "automatic", probe: "probe", reload: "Reload", session2Probe: "session 2 probe" }[comparison.key]} ${comparison.verdict}${comparison.load?.covered && comparison.verdict !== "pass" && comparison.verdict !== "fail" ? ` (${comparison.load.meanOutsidePct}%/${comparison.load.peakOutsidePct}%)` : ""}`)
+        .join(", ");
+    lines.push("| Stall | Kind | New watch after the stall began | Automatic reload after the new watch | Signed probe | Native Reload | Work | Session 1's watches on the service | Session 2 | Direct controls | Timing |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const cycle of run.cycles ?? []) {
+      const s1 = cycle.session1 ?? {};
+      const s2 = cycle.session2 ?? {};
+      const session2 = s2.state ? `${s2.sameDocument && s2.documentLoads === 0 ? "same document" : "disturbed"}, watch ${s2.watchOpen ? "open" : "closed"}, probe ${s2.probe?.status === 200 ? ms(s2.probe.ms) : (s2.probe?.status ?? s2.probe?.error)}, work ${s2.work?.passed ? "intact" : "lost"}` : "—";
+      lines.push(`| ${cycle.index} | ${cycle.kind} | ${ms(s1.reconnect?.afterStallMs)} | ${cell(shown(s1.automatic, "after the new watch"))} | ${s1.probe?.status === 200 ? ms(s1.probe.ms) : cell(s1.probe?.status ?? s1.probe?.error)} | ${s1.reload?.outcome === "usable" ? cell(shown(s1.reload, "after the click")) : cell(`${s1.reload?.outcome} after ${ms(s1.reload?.ms)}`)} | ${s1.work ? (s1.work.passed ? "intact" : "lost") : "—"} | ${cycle.service?.session1Watches ?? "—"} | ${cell(session2)} | ${cycle.service ? (cycle.service.controlsOk ? "200" : "failed") : "—"} | ${cell(timingCell(cycle.index) || "—")} |`);
+    }
+    const log = run.networkLog;
+    if (log) {
+      const connected = log.watches.filter((watch) => watch.socket !== null && watch.socket !== undefined);
+      const kept = connected.map((watch) => watch.keptAfterNextMs).filter((value) => typeof value === "number").sort((a, b) => a - b);
+      const slow = log.others.filter((request) => request.ms === null || request.ms > 25_000);
+      const waited = [...log.watches, ...log.others].filter((request) => request.stalledOnPool && request.streamMs > 5000);
+      lines.push("", `Session 1's network log (\`${log.switch}\`): ${log.watches.length} watch requests, ${connected.length} of them with a connection; Desktop's network stack kept each watch it gave up open for a median ${ms(kept[Math.floor(kept.length / 2)])}, at most ${ms(kept.at(-1))}, after its next watch got a connection; ${log.others.length} other requests to the service, ${slow.length} of them unfinished or longer than 25 s; ${waited.length} requests waited more than 5 s for a connection because the host's six were in use.`);
+    }
+    lines.push("");
+  }
   const atUse = parts.find((part) => part.part === "at-use");
   if (atUse?.coverage) {
     lines.push("## Features that fetch assets at use", "", "Each group of the build's inventory, the step that is its first use, the group's files that step requested while the service was stopped, and what happened then and after the service returned.", "", "| Group | Status | Step | During the outage | Files requested | After the service returned |", "| --- | --- | --- | --- | --- | --- |");
@@ -152,6 +191,8 @@ export function summarize(results) {
     lines.push("", "Requests are the signed requests the variant's service answered from just before Desktop launched until five seconds after the window was usable and retention, if any, had finished. The bundled frontend uses no service.");
     const cost = results.measurements.retentionCost;
     if (cost) lines.push("", `What retention adds, as medians of Kiroshi with its retained list minus the same build with an empty one: ${cost.heapMb?.toFixed(1)} MB JS heap, ${pss(cost)?.toFixed(0) ?? "—"} MiB renderer PSS, ${cost.requests} signed requests.`);
+    const valid = results.measurements.validMedians;
+    if (valid) lines.push("", `Diagnostic only, with the host's load judged as timing-validity.mjs judges a timed measurement: ${Object.entries(valid).map(([name, median]) => `${name} ${median.samples} of ${results.measurements.samples?.[name]?.length ?? "?"} cold starts without load outside the check, DOM ready ${ms(median.domReadyMs)}, visible ${ms(median.visibleMs)}`).join("; ")}.`);
     lines.push("");
   }
   if (results.notes?.length) lines.push("## Notes", "", ...results.notes.map((note) => `- ${cell(note.split("\n")[0])}`), "");
