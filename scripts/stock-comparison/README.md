@@ -37,7 +37,7 @@ Both arms run every step through the window's own controls and Desktop's menus.
 | `review-file` | Opens a source file with Ctrl+P and reads the right panel's launcher |
 | `diff-feedback` | Opens the diff, comments on a changed line and sends the comment to the agent |
 | `terminal-test` | Opens the terminal with the configured Ctrl+G and runs the project's test with TAP output, asserting exit 0 and the `# tests` / `# pass` / `# fail` summary |
-| `browser-preview` | Loads two distinct synthetic fixture frames in the browser preview and asserts the active preview canvas paints each fixture marker, rejecting blank and stale frames |
+| `browser-preview` | Loads two distinct synthetic fixture frames in the browser preview and asserts the active preview surface (native Desktop webview slot or server canvas) paints each fixture marker, rejecting blank and stale frames |
 | `git-and-remote` | In the paired server's project: creates and switches to a branch, and runs a command in its terminal |
 | `reload-and-return` | Leaves a draft, reloads with **View → Reload** on the streaming thread and returns; the route, draft, turn and waiting approval survive |
 | `shortcuts` | Presses default shortcuts and records what opened and where focus went |

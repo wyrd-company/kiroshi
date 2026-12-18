@@ -312,6 +312,15 @@ test("preview canvas classification rejects blank and stale frames and recognize
   assert.equal(classifyPreviewPixels(frame2.rgba, frame2.width, frame2.height).marker, "frame2");
   // Stale check: frame 1 does not satisfy frame 2.
   assert.notEqual(classifyPreviewPixels(frame1.rgba, frame1.width, frame1.height).marker, "frame2");
+  // 3-byte RGB buffers (from Desktop Xvfb region captures of native webview slots) classify identically.
+  const rgbFrom = ({ rgba, width, height }) => {
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) (rgb[j] = rgba[i], rgb[j + 1] = rgba[i + 1], rgb[j + 2] = rgba[i + 2]);
+    return rgb;
+  };
+  assert.equal(classifyPreviewPixels(rgbFrom(blankWhite), blankWhite.width, blankWhite.height, { stride: 3 }).marker, "blank");
+  assert.equal(classifyPreviewPixels(rgbFrom(frame1), frame1.width, frame1.height, { stride: 3 }).marker, "frame1");
+  assert.equal(classifyPreviewPixels(rgbFrom(frame2), frame2.width, frame2.height, { stride: 3 }).marker, "frame2");
 });
 
 test("incomplete and preflight-failed runs fail in settled result, JSON, Markdown report and CLI exit code", () => {

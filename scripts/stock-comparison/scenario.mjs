@@ -29,18 +29,18 @@ const PREVIEW_HTML_FRAME2 = '<!doctype html><title>Synthetic preview</title><bod
  * markers (frame 1 blue band #0066cc, frame 2 green band #008844, each over a white page with
  * dark heading pixels). Blank, transparent, or non-fixture frames classify as "blank" or "other".
  */
-export function classifyPreviewPixels(rgba, width, height) {
+export function classifyPreviewPixels(pixels, width, height, { stride = 4 } = {}) {
   const total = width * height;
-  if (!(total > 0) || !rgba || rgba.length < total * 4) return { marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
+  if (!(total > 0) || !pixels || pixels.length < total * stride) return { marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
   let blue = 0;
   let green = 0;
   let white = 0;
   let dark = 0;
-  for (let i = 0; i < total * 4; i += 4) {
-    const r = rgba[i];
-    const g = rgba[i + 1];
-    const b = rgba[i + 2];
-    const a = rgba[i + 3];
+  for (let i = 0; i < total * stride; i += stride) {
+    const r = pixels[i];
+    const g = pixels[i + 1];
+    const b = pixels[i + 2];
+    const a = stride >= 4 ? pixels[i + 3] : 255;
     if (a < 200) continue;
     if (r < 70 && g >= 60 && g <= 155 && b > 155 && b - r >= 90) blue += 1;
     else if (r < 70 && g > 95 && b >= 25 && b <= 115 && g - r >= 50) green += 1;
@@ -59,28 +59,55 @@ export function classifyPreviewPixels(rgba, width, height) {
   return { marker, blueRatio, greenRatio, whiteRatio, darkRatio };
 }
 
-async function samplePreviewCanvas(page) {
-  const sampled = await page.evaluate(() => {
-    const visible = (el) => {
-      if (!el || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") return false;
+async function samplePreviewSurface(context) {
+  const { page, environment } = context;
+  const located = await page.evaluate(() => {
+    const visibleRect = (el) => {
+      if (!el || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") return null;
       const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.top >= window.innerHeight) return null;
+      const left = Math.max(0, Math.round(rect.left));
+      const top = Math.max(0, Math.round(rect.top));
+      const right = Math.min(window.innerWidth, Math.round(rect.right));
+      const bottom = Math.min(window.innerHeight, Math.round(rect.bottom));
+      return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
     };
-    const canvas = [...document.querySelectorAll("[data-server-browser-surface] canvas")].find((el) => visible(el) && el.width > 0 && el.height > 0) ?? null;
-    if (!canvas) return { found: false, width: 0, height: 0, rgba: null };
-    const sampleW = Math.min(320, canvas.width);
-    const sampleH = Math.min(240, canvas.height);
-    const scratch = document.createElement("canvas");
-    scratch.width = sampleW;
-    scratch.height = sampleH;
-    const ctx = scratch.getContext("2d");
-    ctx.drawImage(canvas, 0, 0, sampleW, sampleH);
-    const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
-    return { found: true, width: canvas.width, height: canvas.height, sampleW, sampleH, rgba: Array.from(data) };
+    const canvas = [...document.querySelectorAll("[data-server-browser-surface] canvas")].find((el) => visibleRect(el) && el.width > 0 && el.height > 0) ?? null;
+    if (canvas) {
+      const sampleW = Math.min(320, canvas.width);
+      const sampleH = Math.min(240, canvas.height);
+      const scratch = document.createElement("canvas");
+      scratch.width = sampleW;
+      scratch.height = sampleH;
+      const ctx = scratch.getContext("2d");
+      ctx.drawImage(canvas, 0, 0, sampleW, sampleH);
+      const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
+      return { source: "canvas", width: canvas.width, height: canvas.height, sampleW, sampleH, rgba: Array.from(data) };
+    }
+    const slot = [...document.querySelectorAll("[data-browser-surface-slot], webview")].map((el) => ({ box: visibleRect(el) })).find((item) => item.box && item.box.width >= 32 && item.box.height >= 32) ?? null;
+    if (slot) {
+      return {
+        source: "webview-slot",
+        box: {
+          x: Math.max(0, Math.round((window.screenX ?? 0) + slot.box.x)),
+          y: Math.max(0, Math.round((window.screenY ?? 0) + slot.box.y)),
+          width: slot.box.width,
+          height: slot.box.height,
+        },
+      };
+    }
+    return { source: null };
   });
-  if (!sampled.found) return { found: false, width: 0, height: 0, marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
-  const classified = classifyPreviewPixels(sampled.rgba, sampled.sampleW, sampled.sampleH);
-  return { found: true, width: sampled.width, height: sampled.height, ...classified };
+  if (located.source === "canvas") {
+    return { found: true, source: "canvas", width: located.width, height: located.height, ...classifyPreviewPixels(located.rgba, located.sampleW, located.sampleH, { stride: 4 }) };
+  }
+  if (located.source === "webview-slot" && typeof environment?.region === "function") {
+    const { x, y, width, height } = located.box;
+    const rgb = environment.region(x, y, width, height);
+    return { found: true, source: "webview-slot", width, height, ...classifyPreviewPixels(rgb, width, height, { stride: 3 }) };
+  }
+  return { found: false, source: located.source, width: 0, height: 0, marker: "blank", blueRatio: 0, greenRatio: 0, whiteRatio: 0, darkRatio: 0 };
 }
 const SETTINGS_REGION = '[role="dialog"][aria-label="Settings"] [role="region"]';
 const TITLES = {
@@ -670,22 +697,22 @@ export const STEPS = [
         await field.fill(url);
         await field.press("Enter");
         const loaded = await waitFor(() => Number(context.environment.desktopShell("wc -l < /home/t3/preview/requests.log 2>/dev/null || echo 0")) > before, `The preview did not request ${url}`, 30_000, 500).then(() => true, () => false);
-        let sample = await samplePreviewCanvas(page);
+        let sample = await samplePreviewSurface(context);
         if (loaded && sample.marker !== expectedMarker) {
           const deadline = Date.now() + 15_000;
           while (Date.now() < deadline && sample.marker !== expectedMarker) {
             await sleep(500);
-            sample = await samplePreviewCanvas(page);
+            sample = await samplePreviewSurface(context);
           }
         }
         return { loaded, sample };
       };
       const first = await navigateAndSample(PREVIEW_URL, PREVIEW_HTML_FRAME1, "frame1");
       check(step, "the server browser loaded fixture frame 1", first.loaded, PREVIEW_URL);
-      check(step, "the active preview canvas painted fixture frame 1", first.sample.found && first.sample.marker === "frame1", first.sample);
+      check(step, "the active preview painted fixture frame 1", first.sample.found && first.sample.marker === "frame1", first.sample);
       const second = await navigateAndSample(PREVIEW_URL_FRAME2, PREVIEW_HTML_FRAME2, "frame2");
       check(step, "the server browser loaded fixture frame 2", second.loaded, PREVIEW_URL_FRAME2);
-      check(step, "the active preview canvas updated to fixture frame 2 (not stale)", second.sample.found && second.sample.marker === "frame2", second.sample);
+      check(step, "the active preview updated to fixture frame 2 (not stale)", second.sample.found && second.sample.marker === "frame2", second.sample);
       await sleep(1000);
       step.facts.address = await field.inputValue();
       step.facts.previewMarkers = [first.sample.marker, second.sample.marker];
