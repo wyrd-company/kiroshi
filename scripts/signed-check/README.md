@@ -158,7 +158,16 @@ The service logs how many watches it answered, not whose. Desktop opens its watc
 
 **Restore Bundled Frontend** stops Desktop's watcher, but stock Desktop leaves that watcher's stream open until the serving process ends it. In the first runs that stream stayed open for several seconds, until the next handover stopped the process. Desktop asked for no further watch and loaded no document when it ended. The check counts such a stream as held and left open at that Desktop's restore, not as following, and the report lists it.
 
-A missing, misattributed or late watch fails the part, and no decision applies to that handover. The same rules settle the run on reassessment, where a saved run without each Desktop's own watches blocks. Every new document needs its DOM check time and visible frame time, including each Desktop's first start on its bundled frontend and the unavailable page each native **Reload** probe meets. A document no frame showed fails its part, and each Desktop's documents in each part, counted from its window's load events, must all be recorded.
+A missing, misattributed or late watch fails the part, and no decision applies to that handover. Every new document needs its DOM check time and visible frame time, including each Desktop's first start on its bundled frontend and the unavailable page each native **Reload** probe meets. A document no frame showed fails its part.
+
+[`cross-release-rules.mjs`](cross-release-rules.mjs) settles the run, live and on reassessment, against the matrix the case prescribes, whatever arrays the run saved:
+
+- The run must hold every part, and the promotion and rollback parts every trial: navigation and native **Reload**, each in the first and in the second interval, then the rollback's variant start, each once.
+- Every prescribed document must have exactly one timed row of its kind, named by its step, in order. The rows of each Desktop in each part must number what that Desktop's own record of the documents its window loaded shows; the run saves that record as `documentEvents`.
+- Every prescribed choice, handover, restore and the final restart is recounted from each Desktop's own watch requests, as `watchRequests` saves them, with the roles, documents and expected watches the matrix gives.
+- What the run saved about each of these must equal what its sources give, and each record must refer to its own row.
+
+A missing part, trial, row, record or source is missing proof and blocks; a missing part is settled as blocked. A duplicate, a substitution or any contradiction fails. No decision applies to anything that depends on either. A saved run from before these sources were recorded blocks.
 
 | Part | What it does |
 | --- | --- |
