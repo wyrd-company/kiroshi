@@ -18,7 +18,7 @@
 //   enrollment + owner approval + pairing confirmation, `reach: ["controller", "agent"]`, server
 //   requirement, and revocation parity.
 // - `checkTranscript` asserts zero Agent protocol violations on every recorded connection.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
@@ -26,7 +26,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
+
+const execAsync = promisify(execFile);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const servicePackage = join(root, "packages", "service");
@@ -183,8 +185,8 @@ function openEvents(origin) {
 async function signInViaDex(origin, user) {
   const call = api(origin);
   const started = await call("auth/sign-in", { method: "POST" });
-  const landed = JSON.parse(run(process.execPath, [join(root, "scripts", "extension-check", "form-sign-in.mjs"), started.body.authorizationUrl, user.email, user.password]));
-  const confirmed = JSON.parse(run(process.execPath, [join(root, "scripts", "extension-check", "form-sign-in.mjs"), "--confirm", landed.landed, landed.token, started.body.confirmation.code]));
+  const landed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "extension-check", "form-sign-in.mjs"), started.body.authorizationUrl, user.email, user.password])).stdout);
+  const confirmed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "extension-check", "form-sign-in.mjs"), "--confirm", landed.landed, landed.token, started.body.confirmation.code])).stdout);
   const done = await call(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
   if (confirmed.status !== 200 || done.status !== 200 || done.body?.status !== "signed_in") {
     throw new Error(`Sign-in failed for ${user.email}: ${JSON.stringify({ landed, confirmed, done: done.body })}`);
