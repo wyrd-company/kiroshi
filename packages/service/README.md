@@ -135,6 +135,12 @@ Paths are relative to the `apiUrl` of the [configuration asset](#configuration),
 | `DELETE pairings/<environmentId>` | session | Ends the pairing and answers its recorded session |
 | `GET v1/sessions` | session, version | The contract's `SessionList`: the stock sessions of ended pairings not yet `marked_revoked`, every one for a service owner, the caller's own otherwise |
 | `POST v1/sessions/mark-revoked` | session, version | The contract's `SessionMark`; records a session `marked_revoked` |
+| `GET v1/agents` | session, version | The contract's `AgentList`: every Agent for a service owner, or Agents whose servers the caller paired through them |
+| `POST v1/changes` | session, version | The contract's `ChangeRequest`: service-owner changes including `agent.approve`, `agent.revoke`, `agent.identity`, `agent.tags`, and `reach.confirm` |
+| `POST agents/enrollment-codes` | owner session | Creates a single-use, expiring enrollment code for a new Kiroshi Agent |
+| `PATCH agents/<agentId>` | owner session | Renames an Agent's display name |
+
+The Agent protocol WebSocket listens at `/ws/agent` on the Controller's origin and accepts only Ed25519 Agent keys; see [Kiroshi Agents](docs/agents.md).
 
 The event WebSocket at `eventsUrl`, `/ws`, takes the same host and origin checks before it upgrades. Its first message is the contract's `hello` with the session; the answer is `welcome`, or an `error` and a closed socket. Signing out or reaching the session's expiry (including lifetimes up to 30 days) sends an `error` with the reason `revoked` or `expired` and closes the socket. A `thread` subscription needs the caller's own pairing with that server (otherwise `denied`, `no_pairing`) and a confirmed server (otherwise `unavailable`), and then carries the server's thread changes, observed through that pairing alone. If the paired server disconnects, every affected active subscription ends with `interrupted` (`server_lost`) while the WebSocket and unrelated subscriptions stay open, and a fresh resubscription reconfirms the authenticated environment before streaming again. An `availability` subscription is accepted and stays quiet until plugins exist.
 
@@ -150,7 +156,7 @@ After authorization, the service checks the server's public descriptor first and
 
 The server lists each pairing as its own client session, labelled **Kiroshi** unless the link had a label, with the proof-bound `dpop-access-token` method, beside the sessions of Desktop and other clients. The service renews the session's access token as it uses it. The `tokenExpiry` it records is that token's; the server's own deadline for the session is later and only the server knows it.
 
-This is the Controller's own pairing, for a server it reaches over its own network. A server that runs a Kiroshi Agent is paired through that Agent, which keeps the session beside its server, as the [service roles](../../docs/technical-designs/service-roles.yml) design describes; Agents are not built yet.
+This is the Controller's own pairing, for a server it reaches over its own network. A server that runs an approved Kiroshi Agent is paired through that Agent, which keeps the session beside its server; see [Kiroshi Agents](docs/agents.md) for standalone Agent setup, enrollment, combined mode, recovery, and revocation.
 
 ### End a pairing
 

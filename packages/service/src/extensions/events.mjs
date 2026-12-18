@@ -52,9 +52,10 @@ const refuseUpgrade = (socket, status, reason) => {
   socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 };
 
-export function createEvents({ origin, accounts, pairings, log = () => {} }) {
+export function createEvents({ origin, accounts, pairings, agents = null, log = () => {} }) {
   const server = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const sessions = new Map();
+  const agentSubs = new Set();
 
   const fail = (socket, error) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "error", error }));
@@ -77,12 +78,50 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
       const subscription = subscriptions.get(id);
       if (!subscription) return;
       subscriptions.delete(id);
+      if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
       subscription.abort.abort();
       send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
     };
 
     async function subscribeThread(message) {
       const { subscriptionId: id, environmentId, threadId } = message;
+      const record = pairings.findForUser?.(entry.user, environmentId);
+      if (record && (record.holder ?? "controller") !== "controller" && agents) {
+        const readinessReason = agents.readiness(record.holder);
+        if (readinessReason !== null) {
+          endSubscription(id, {
+            code: "unavailable",
+            message: "The server's Kiroshi Agent is not ready.",
+            reason: readinessReason,
+            target: { kind: "server", environmentId },
+          });
+          return;
+        }
+        const subscription = subscriptions.get(id);
+        if (!subscription) return;
+        const agentSub = {
+          id,
+          userId: entry.user.userId,
+          environmentId,
+          pairingId: record.pairingId,
+          threadId,
+          deliver(threadEvent) {
+            if (!subscriptions.has(id)) return;
+            if (threadId !== undefined && threadEvent.threadId !== threadId) return;
+            const outbound = { type: "event", subscriptionId: id, seq: subscription.seq + 1, event: threadEvent };
+            if (!isApiValue("EventMessage", outbound)) return;
+            subscription.seq = outbound.seq;
+            send(outbound);
+          },
+          end(error) {
+            endSubscription(id, error);
+          },
+        };
+        subscription.agentSub = agentSub;
+        agentSubs.add(agentSub);
+        send({ type: "subscribed", subscriptionId: id });
+        return;
+      }
       let status;
       try {
         status = await pairings.status(entry.user, environmentId);
@@ -182,13 +221,45 @@ export function createEvents({ origin, accounts, pairings, log = () => {} }) {
     socket.on("close", () => {
       clearTimeout(helloTimer);
       if (entry) entry.expiry.cancel();
-      for (const subscription of subscriptions.values()) subscription.abort.abort();
+      for (const subscription of subscriptions.values()) {
+        if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
+        subscription.abort.abort();
+      }
       if (sessions.delete(socket)) log("events-close", { open: sessions.size });
     });
   }
 
   return {
     handles: (pathname) => pathname === EVENTS_PATH,
+
+    /** Delivers a thread event forwarded by an Agent through a pairing it holds. */
+    deliverAgentThreadEvent(pairingId, threadEvent) {
+      const pairing = pairings.getById?.(pairingId);
+      if (!pairing) return;
+      for (const sub of [...agentSubs]) {
+        if (sub.userId === pairing.userId && sub.environmentId === pairing.environmentId && threadEvent.environmentId === pairing.environmentId) {
+          sub.deliver(threadEvent);
+        }
+      }
+    },
+
+    /** Ends active Agent thread subscriptions when their Agent or server is lost. */
+    notifyHolderLost(environmentId, reason) {
+      for (const sub of [...agentSubs]) {
+        if (sub.environmentId === environmentId) {
+          sub.end({ code: "interrupted", message: "The server's events stopped.", reason, target: { kind: "server", environmentId } });
+        }
+      }
+    },
+
+    /** Ends active Agent thread subscriptions when a user's pairing ends. */
+    notifyPairingEnded(pairingId) {
+      for (const sub of [...agentSubs]) {
+        if (sub.pairingId === pairingId) {
+          sub.end({ code: "interrupted", message: "Your access to this server's events ended.", reason: "access_revoked", target: { kind: "server", environmentId: sub.environmentId } });
+        }
+      }
+    },
 
     /** Answers an HTTP upgrade to the event WebSocket, after the same host and origin checks as the API. */
     upgrade(request, socket, head) {
