@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { createAccounts } from "./accounts.mjs";
 import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
+import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
@@ -45,6 +46,7 @@ export function createExtensions({ state, origin, listen = null, boundAddress = 
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
   const pairings = createPairings({ dir, policy: pairingPolicy, log, ...(connector ? { connector } : {}) });
   const api = createApi({ origin, callbackOrigin: new URL(settings.oidc.redirectUri).origin, callbackHost: new URL(settings.oidc.redirectUri).host, accounts, signIn, pairings, configuration, log });
+  const controllerUi = createControllerUi({ origin, log });
   const events = createEvents({ origin, accounts, pairings, log });
 
   return {
@@ -52,11 +54,15 @@ export function createExtensions({ state, origin, listen = null, boundAddress = 
     pairings,
     pairingPolicy,
     configuration,
-    handles: (pathname) => api.handles(pathname) || events.handles(pathname),
+    handles: (pathname) => api.handles(pathname) || controllerUi.handles(pathname) || events.handles(pathname),
     handle(request, response) {
       const pathname = (request.url ?? "/").split("?")[0];
       if (events.handles(pathname)) {
         response.writeHead(426, { Upgrade: "websocket", Connection: "Upgrade", "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Open the event WebSocket here.\n");
+        return Promise.resolve();
+      }
+      if (controllerUi.handles(pathname)) {
+        controllerUi.handle(request, response);
         return Promise.resolve();
       }
       return api.handle(request, response);

@@ -1,0 +1,827 @@
+// Kiroshi Controller configuration web UI client.
+// Uses bearer sessions stored in sessionStorage (never cookies) and same-origin /api/* routes.
+const SESSION_KEY = "kiroshi.controller.session";
+
+const state = {
+  session: sessionStorage.getItem(SESSION_KEY) || "",
+  data: null,
+  personalDraft: [],
+  personalDirty: false,
+  editingLayerIndex: null,
+  pollTimer: null,
+  activeAttempt: null,
+  busy: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function announce(text) {
+  const node = $("live-announcer");
+  node.textContent = "";
+  setTimeout(() => {
+    node.textContent = text;
+  }, 50);
+}
+
+let toastTimer = null;
+function showToast(message, isError = false) {
+  clearTimeout(toastTimer);
+  const box = $("toast-region");
+  const text = $("toast-message");
+  text.textContent = message;
+  box.classList.toggle("toast-error", isError);
+  box.hidden = false;
+  announce(message);
+  if (!isError) {
+    toastTimer = setTimeout(() => {
+      box.hidden = true;
+    }, 5000);
+  }
+}
+
+function clearToast() {
+  clearTimeout(toastTimer);
+  $("toast-region").hidden = true;
+}
+
+async function api(path, { method = "GET", body, auth = true } = {}) {
+  const headers = {};
+  if (auth && state.session) headers.Authorization = `Bearer ${state.session}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(`/api/${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => null);
+  return { status: response.status, ok: response.ok, body: payload };
+}
+
+function formatSource(source) {
+  if (!source) return "—";
+  const kindLabel = source.layerKind === "base" ? `Team base · rev ${source.revision}` : `${source.layerName} · personal rev ${source.revision}`;
+  return kindLabel;
+}
+
+function renderConflictList(listEl, conflicts) {
+  listEl.replaceChildren();
+  for (const conflict of conflicts) {
+    const li = document.createElement("li");
+    const parts = [
+      `[${conflict.code}]`,
+      `Layer "${conflict.layerName}" (${conflict.layerId})`,
+      conflict.pluginId ? `plugin "${conflict.pluginId}"` : null,
+      conflict.setting ? `setting "${conflict.setting}"` : null,
+      conflict.relatedLayerName && conflict.relatedSetting
+        ? `vs "${conflict.relatedSetting}" from "${conflict.relatedLayerName}"`
+        : null,
+    ].filter(Boolean);
+    const strong = document.createElement("strong");
+    strong.textContent = `${parts.join(" · ")}: `;
+    li.append(strong, document.createTextNode(conflict.message));
+    listEl.append(li);
+  }
+}
+
+function selectTab(tabId, moveFocus = false) {
+  const tabs = [...document.querySelectorAll("#section-tablist [role='tab']")];
+  for (const tab of tabs) {
+    const selected = tab.id === tabId;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    const panel = $(tab.dataset.panel);
+    if (panel) panel.hidden = !selected;
+    if (selected && moveFocus) tab.focus();
+  }
+  const activeTab = $(tabId);
+  if (activeTab) {
+    document.title = `${activeTab.textContent.trim()} — Kiroshi Controller`;
+  }
+}
+
+function wireTabs() {
+  const tablist = $("section-tablist");
+  const tabs = [...tablist.querySelectorAll("[role='tab']")];
+  tablist.addEventListener("click", (event) => {
+    const tab = event.target.closest("[role='tab']");
+    if (tab) selectTab(tab.id, false);
+  });
+  tablist.addEventListener("keydown", (event) => {
+    const current = document.activeElement?.closest?.("[role='tab']");
+    if (!current) return;
+    const index = tabs.indexOf(current);
+    if (index === -1) return;
+    let nextIndex = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
+    if (nextIndex !== null) {
+      event.preventDefault();
+      selectTab(tabs[nextIndex].id, true);
+    }
+  });
+}
+
+function renderSignedOut() {
+  clearPolling();
+  $("account-bar").hidden = true;
+  $("workspace-view").hidden = true;
+  $("signin-view").hidden = false;
+  $("signin-start-area").hidden = false;
+  $("signin-pending-area").hidden = true;
+  $("signin-error").hidden = true;
+  document.title = "Sign in — Kiroshi Controller";
+}
+
+function renderEffective() {
+  const { effective } = state.data;
+  const plugins = Object.values(effective.plugins);
+  $("effective-empty").hidden = plugins.length > 0;
+  $("effective-table-wrap").hidden = plugins.length === 0;
+  const tbody = $("effective-tbody");
+  tbody.replaceChildren();
+
+  for (const plugin of plugins) {
+    const tr = document.createElement("tr");
+
+    const th = document.createElement("th");
+    th.scope = "row";
+    const idCode = document.createElement("code");
+    idCode.textContent = plugin.pluginId;
+    th.append(idCode);
+    tr.append(th);
+
+    const enabledTd = document.createElement("td");
+    enabledTd.dataset.label = "Enabled & Source";
+    const enabledStack = document.createElement("div");
+    enabledStack.className = "stack-sm";
+    const statusBadge = document.createElement("span");
+    statusBadge.className = plugin.enabled ? "badge badge-success" : "badge badge-neutral";
+    statusBadge.textContent = plugin.enabled ? "Enabled (true)" : "Disabled (false)";
+    const enabledProv = document.createElement("span");
+    enabledProv.className = "provenance-chip";
+    enabledProv.textContent = formatSource(plugin.provenance.enabled);
+    enabledStack.append(statusBadge, enabledProv);
+    enabledTd.append(enabledStack);
+    tr.append(enabledTd);
+
+    const settingsTd = document.createElement("td");
+    settingsTd.dataset.label = "Effective Settings & Provenance";
+    const entries = Object.entries(plugin.settings);
+    if (entries.length === 0) {
+      const dash = document.createElement("span");
+      dash.className = "muted";
+      dash.textContent = "—";
+      settingsTd.append(dash);
+    } else {
+      const list = document.createElement("div");
+      list.className = "settings-dl";
+      for (const [key, value] of entries) {
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        const keySpan = document.createElement("span");
+        keySpan.className = "setting-key";
+        keySpan.textContent = `${key}:`;
+        const valSpan = document.createElement("span");
+        valSpan.className = "setting-val";
+        valSpan.textContent = JSON.stringify(value);
+        const provSpan = document.createElement("span");
+        provSpan.className = "provenance-chip";
+        provSpan.textContent = formatSource(plugin.provenance.settings[key]);
+        row.append(keySpan, valSpan, provSpan);
+        list.append(row);
+      }
+      settingsTd.append(list);
+    }
+    tr.append(settingsTd);
+
+    const grantsTd = document.createElement("td");
+    grantsTd.dataset.label = "Grants & Placement";
+    const grantsStack = document.createElement("div");
+    grantsStack.className = "stack-sm";
+    const grantBadge = document.createElement("span");
+    grantBadge.className = "badge badge-neutral";
+    grantBadge.textContent = plugin.grants.length === 0 ? "Grants: none (enabling grants none)" : `Grants: ${plugin.grants.join(", ")}`;
+    const targetBadge = document.createElement("span");
+    targetBadge.className = "badge badge-neutral";
+    targetBadge.textContent = plugin.assignedTargets.length === 0 ? "Targets: none (managed by policies)" : `Targets: ${plugin.assignedTargets.join(", ")}`;
+    grantsStack.append(grantBadge, targetBadge);
+    grantsTd.append(grantsStack);
+    tr.append(grantsTd);
+
+    tbody.append(tr);
+  }
+}
+
+function renderPersonalLayers() {
+  const list = $("personal-layers-list");
+  list.replaceChildren();
+  $("personal-layers-empty").hidden = state.personalDraft.length > 0;
+  $("personal-dirty-note").hidden = !state.personalDirty;
+
+  state.personalDraft.forEach((layer, index) => {
+    const li = document.createElement("li");
+    li.className = "layer-item";
+    li.dataset.layerId = layer.id;
+
+    const meta = document.createElement("div");
+    meta.className = "layer-meta";
+    const titleLine = document.createElement("div");
+    titleLine.className = "layer-title-line";
+    const order = document.createElement("span");
+    order.className = "layer-order";
+    order.textContent = `#${index + 1}`;
+    const name = document.createElement("strong");
+    name.textContent = layer.name;
+    const idBadge = document.createElement("code");
+    idBadge.textContent = layer.id;
+    titleLine.append(order, name, idBadge);
+
+    const pluginIds = Object.keys(layer.plugins ?? {});
+    const summary = document.createElement("div");
+    summary.className = "muted";
+    summary.textContent =
+      pluginIds.length === 0
+        ? "No plugin declarations"
+        : pluginIds
+            .map((pid) => {
+              const entry = layer.plugins[pid];
+              const settingKeys = Object.keys(entry?.settings ?? {});
+              const stateText = typeof entry?.enabled === "boolean" ? (entry.enabled ? "enabled" : "disabled") : "missing enabled";
+              return `${pid} (${stateText}${settingKeys.length ? `; ${settingKeys.join(", ")}` : ""})`;
+            })
+            .join(" · ");
+    meta.append(titleLine, summary);
+
+    const actions = document.createElement("div");
+    actions.className = "action-row";
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "btn btn-secondary";
+    upBtn.textContent = "Move up";
+    upBtn.setAttribute("aria-label", `Move layer ${layer.name} up`);
+    upBtn.disabled = index === 0;
+    upBtn.addEventListener("click", () => {
+      const next = [...state.personalDraft];
+      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+      state.personalDraft = next;
+      state.personalDirty = true;
+      renderPersonalLayers();
+    });
+
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "btn btn-secondary";
+    downBtn.textContent = "Move down";
+    downBtn.setAttribute("aria-label", `Move layer ${layer.name} down`);
+    downBtn.disabled = index === state.personalDraft.length - 1;
+    downBtn.addEventListener("click", () => {
+      const next = [...state.personalDraft];
+      [next[index + 1], next[index]] = [next[index], next[index + 1]];
+      state.personalDraft = next;
+      state.personalDirty = true;
+      renderPersonalLayers();
+    });
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-secondary";
+    editBtn.textContent = "Edit";
+    editBtn.setAttribute("aria-label", `Edit layer ${layer.name}`);
+    editBtn.addEventListener("click", () => openPersonalEditor(index));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-danger";
+    delBtn.textContent = "Remove";
+    delBtn.setAttribute("aria-label", `Remove layer ${layer.name}`);
+    delBtn.addEventListener("click", () => {
+      state.personalDraft = state.personalDraft.filter((_, i) => i !== index);
+      state.personalDirty = true;
+      if (state.editingLayerIndex === index) closePersonalEditor();
+      renderPersonalLayers();
+    });
+
+    actions.append(upBtn, downBtn, editBtn, delBtn);
+    li.append(meta, actions);
+    list.append(li);
+  });
+}
+
+function openPersonalEditor(index = null) {
+  state.editingLayerIndex = index;
+  const form = $("personal-layer-editor");
+  const isNew = index === null;
+  $("personal-editor-heading").textContent = isNew ? "Add personal layer" : `Edit personal layer #${index + 1}`;
+  if (isNew) {
+    $("personal-layer-id").value = "";
+    $("personal-layer-name").value = "";
+    $("personal-layer-plugins").value = JSON.stringify(
+      {
+        "example.notes": {
+          enabled: true,
+          settings: {},
+        },
+      },
+      null,
+      2,
+    );
+  } else {
+    const layer = state.personalDraft[index];
+    $("personal-layer-id").value = layer.id;
+    $("personal-layer-name").value = layer.name;
+    $("personal-layer-plugins").value = JSON.stringify(layer.plugins, null, 2);
+  }
+  form.hidden = false;
+  $("personal-layer-id").focus();
+}
+
+function closePersonalEditor() {
+  state.editingLayerIndex = null;
+  $("personal-layer-editor").hidden = true;
+}
+
+function renderBaseTab(populateFields = false) {
+  const { user, base } = state.data;
+  const badge = $("base-owner-badge");
+  if (user.owner) {
+    badge.className = "badge badge-info";
+    badge.textContent = "Service owner controls";
+    $("base-readonly-view").hidden = true;
+    $("base-owner-form").hidden = false;
+    if (populateFields) {
+      $("base-expected-rev").value = String(base.latest.revision);
+      $("base-summary").value = "";
+      $("base-layer-json").value = JSON.stringify(base.latest.layer, null, 2);
+      $("base-schemas-json").value = JSON.stringify(base.latest.schemas, null, 2);
+    }
+  } else {
+    badge.className = "badge badge-neutral";
+    badge.textContent = "Read-only (Member)";
+    $("base-owner-form").hidden = true;
+    $("base-readonly-view").hidden = false;
+    $("base-ro-rev").textContent = `rev ${base.latest.revision}`;
+    $("base-ro-summary").textContent = base.latest.summary || "—";
+    $("base-ro-json").textContent = JSON.stringify({ layer: base.latest.layer, schemas: base.latest.schemas }, null, 2);
+  }
+}
+
+function renderHistory() {
+  const { base, session } = state.data;
+  const tbody = $("history-tbody");
+  tbody.replaceChildren();
+  for (const item of base.history) {
+    const tr = document.createElement("tr");
+
+    const revTh = document.createElement("th");
+    revTh.scope = "row";
+    revTh.textContent = `rev ${item.revision}`;
+    tr.append(revTh);
+
+    const statusTd = document.createElement("td");
+    statusTd.dataset.label = "Status";
+    const statusBadge = document.createElement("span");
+    if (item.revision === session.activeBaseRevision) {
+      statusBadge.className = "badge badge-success";
+      statusBadge.textContent = "Active in session";
+    } else if (session.rolledBack && item.revision === session.targetBaseRevision) {
+      statusBadge.className = "badge badge-error";
+      statusBadge.textContent = "Rolled back (conflict)";
+    } else if (item.revision > session.pinnedBaseRevision) {
+      statusBadge.className = "badge badge-info";
+      statusBadge.textContent = "Pending next sign-in";
+    } else {
+      statusBadge.className = "badge badge-neutral";
+      statusBadge.textContent = "Historical";
+    }
+    statusTd.append(statusBadge);
+    tr.append(statusTd);
+
+    const sumTd = document.createElement("td");
+    sumTd.dataset.label = "Summary";
+    sumTd.textContent = item.summary || "—";
+    tr.append(sumTd);
+
+    const pubTd = document.createElement("td");
+    pubTd.dataset.label = "Published by";
+    pubTd.textContent = item.publishedBy ? item.publishedBy.name || item.publishedBy.email || item.publishedBy.subject : "—";
+    tr.append(pubTd);
+
+    const timeTd = document.createElement("td");
+    timeTd.dataset.label = "Published at (UTC)";
+    timeTd.textContent = item.publishedAt ?? "—";
+    tr.append(timeTd);
+
+    const countTd = document.createElement("td");
+    countTd.dataset.label = "Plugins";
+    countTd.textContent = String(item.pluginCount);
+    tr.append(countTd);
+
+    tbody.append(tr);
+  }
+}
+
+function renderWorkspace(populateEditors = false) {
+  const { user, session, personal, conflicts, pendingConflicts } = state.data;
+  $("signin-view").hidden = true;
+  $("workspace-view").hidden = false;
+  $("account-bar").hidden = false;
+  $("account-name").textContent = user.name || user.email || user.subject;
+  $("account-role").textContent = user.owner ? "Service owner" : "Member";
+  $("account-role").className = user.owner ? "badge badge-info" : "badge badge-neutral";
+
+  $("stat-active-base").textContent = `rev ${session.activeBaseRevision}`;
+  $("stat-latest-base").textContent = `rev ${session.latestBaseRevision}`;
+  $("stat-personal-rev").textContent = `rev ${personal.revision}`;
+  $("stat-conflicts").textContent = String(conflicts.length);
+
+  // Timing banner: published revisions apply at next sign-in.
+  const pendingBanner = $("pending-update-banner");
+  if (session.updatePending) {
+    pendingBanner.hidden = false;
+    $("pending-update-text").textContent =
+      `Your current session is pinned to base revision ${session.pinnedBaseRevision}. Published team base revision ${session.latestBaseRevision} will apply at your next sign-in.` +
+      (pendingConflicts.length > 0
+        ? ` Preview detected ${pendingConflicts.length} conflict(s) with your current personal layers.`
+        : "");
+    const pendingList = $("pending-conflicts-list");
+    pendingList.hidden = pendingConflicts.length === 0;
+    if (pendingConflicts.length > 0) renderConflictList(pendingList, pendingConflicts);
+  } else {
+    pendingBanner.hidden = true;
+  }
+
+  // Rollback banner: target base revision failed combined validation with personal layers.
+  const rollbackBanner = $("rollback-banner");
+  if (session.rolledBack) {
+    rollbackBanner.hidden = false;
+    $("rollback-text").textContent =
+      `Team base revision ${session.targetBaseRevision} conflicts with your personal layers. Your last valid revision (base rev ${session.activeBaseRevision}) remains active until you resolve the conflict(s) below:`;
+    renderConflictList($("rollback-conflicts-list"), conflicts);
+  } else {
+    rollbackBanner.hidden = true;
+  }
+
+  if (populateEditors || !state.personalDirty) {
+    state.personalDraft = structuredClone(personal.layers);
+    state.personalDirty = false;
+  }
+
+  renderEffective();
+  renderPersonalLayers();
+  renderBaseTab(populateEditors);
+  renderHistory();
+}
+
+async function loadConfiguration(populateEditors = false) {
+  const res = await api("configuration");
+  if (res.status === 401) {
+    state.session = "";
+    sessionStorage.removeItem(SESSION_KEY);
+    renderSignedOut();
+    return false;
+  }
+  if (!res.ok) {
+    showToast(res.body?.error?.message || "Failed to load configuration.", true);
+    return false;
+  }
+  state.data = res.body;
+  renderWorkspace(populateEditors);
+  return true;
+}
+
+function clearPolling() {
+  if (state.pollTimer !== null) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
+  state.activeAttempt = null;
+}
+
+async function pollSignIn() {
+  const attempt = state.activeAttempt;
+  if (!attempt) return;
+  const res = await api(`auth/sign-in/${attempt.attemptId}`, {
+    method: "POST",
+    body: { secret: attempt.secret },
+    auth: false,
+  });
+  if (!state.activeAttempt || state.activeAttempt.attemptId !== attempt.attemptId) return;
+  if (res.ok && res.body?.status === "pending") {
+    state.pollTimer = setTimeout(pollSignIn, 1200);
+    return;
+  }
+  if (res.ok && res.body?.status === "signed_in") {
+    clearPolling();
+    state.session = res.body.session;
+    sessionStorage.setItem(SESSION_KEY, state.session);
+    const loaded = await loadConfiguration(true);
+    if (loaded) {
+      showToast(`Signed in as ${res.body.user.name || res.body.user.email || res.body.user.subject}.`);
+      $("workspace-heading").focus();
+    }
+    return;
+  }
+  clearPolling();
+  $("signin-start-area").hidden = false;
+  $("signin-pending-area").hidden = true;
+  $("signin-error").textContent = res.body?.error?.message || "Sign-in did not complete. Start a new sign-in to try again.";
+  $("signin-error").hidden = false;
+}
+
+async function beginSignIn() {
+  const btn = $("start-signin-btn");
+  btn.disabled = true;
+  $("signin-error").hidden = true;
+  try {
+    const res = await api("auth/sign-in", { method: "POST", auth: false });
+    if (!res.ok) {
+      $("signin-error").textContent = res.body?.error?.message || "Could not start sign-in.";
+      $("signin-error").hidden = false;
+      return;
+    }
+    state.activeAttempt = res.body;
+    $("signin-code").textContent = res.body.confirmation.code;
+    $("signin-provider-link").href = res.body.authorizationUrl;
+    $("signin-start-area").hidden = true;
+    $("signin-pending-area").hidden = false;
+    $("signin-poll-status").textContent = "Waiting for confirmation on the identity provider callback…";
+    state.pollTimer = setTimeout(pollSignIn, 1000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function signOut() {
+  const btn = $("sign-out-btn");
+  btn.disabled = true;
+  try {
+    if (state.session) {
+      await api("auth/sign-out", { method: "POST" });
+    }
+  } finally {
+    btn.disabled = false;
+    state.session = "";
+    state.data = null;
+    state.personalDraft = [];
+    state.personalDirty = false;
+    sessionStorage.removeItem(SESSION_KEY);
+    renderSignedOut();
+    showToast("Signed out of Kiroshi Controller.");
+    $("signin-heading").focus();
+  }
+}
+
+function wireEvents() {
+  wireTabs();
+  $("toast-dismiss").addEventListener("click", clearToast);
+  $("start-signin-btn").addEventListener("click", beginSignIn);
+  $("cancel-signin-btn").addEventListener("click", () => {
+    clearPolling();
+    $("signin-start-area").hidden = false;
+    $("signin-pending-area").hidden = true;
+  });
+  $("copy-code-btn").addEventListener("click", async () => {
+    const code = $("signin-code").textContent;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast("Confirmation code copied.");
+    } catch {
+      showToast("Copy the code directly from the box above.");
+    }
+  });
+  $("sign-out-btn").addEventListener("click", signOut);
+  $("reauth-apply-btn").addEventListener("click", async () => {
+    await signOut();
+    await beginSignIn();
+  });
+  $("goto-personal-btn").addEventListener("click", () => selectTab("tab-personal", true));
+  $("refresh-btn").addEventListener("click", async () => {
+    const ok = await loadConfiguration(true);
+    if (ok) showToast("Reloaded latest configuration.");
+  });
+
+  // Personal layers controls
+  $("personal-add-layer-btn").addEventListener("click", () => openPersonalEditor(null));
+  $("personal-editor-cancel").addEventListener("click", closePersonalEditor);
+  $("personal-load-example-btn").addEventListener("click", () => {
+    state.personalDraft = structuredClone(state.data.examples.personalLayers);
+    state.personalDirty = true;
+    closePersonalEditor();
+    $("personal-error-box").hidden = true;
+    renderPersonalLayers();
+    showToast("Loaded synthetic personal layers into draft. Choose Save personal layers to apply.");
+  });
+  $("personal-reset-btn").addEventListener("click", () => {
+    state.personalDraft = structuredClone(state.data.personal.layers);
+    state.personalDirty = false;
+    closePersonalEditor();
+    $("personal-error-box").hidden = true;
+    renderPersonalLayers();
+    showToast("Discarded unsaved personal draft.");
+  });
+
+  $("personal-layer-editor").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const id = $("personal-layer-id").value.trim();
+    const name = $("personal-layer-name").value.trim();
+    let plugins;
+    try {
+      plugins = JSON.parse($("personal-layer-plugins").value);
+    } catch {
+      $("personal-error-box").hidden = false;
+      $("personal-error-title").textContent = "Invalid JSON in plugin declarations";
+      $("personal-error-message").textContent = "Fix the JSON syntax in Plugin declarations before applying the layer.";
+      $("personal-error-conflicts").replaceChildren();
+      $("personal-layer-plugins").focus();
+      return;
+    }
+    const layer = { id, name, plugins };
+    if (state.editingLayerIndex === null) state.personalDraft = [...state.personalDraft, layer];
+    else {
+      const next = [...state.personalDraft];
+      next[state.editingLayerIndex] = layer;
+      state.personalDraft = next;
+    }
+    state.personalDirty = true;
+    $("personal-error-box").hidden = true;
+    closePersonalEditor();
+    renderPersonalLayers();
+  });
+
+  $("personal-preview-btn").addEventListener("click", async () => {
+    const res = await api("configuration/preview", {
+      method: "POST",
+      body: { kind: "personal", layers: state.personalDraft },
+    });
+    if (!res.ok) {
+      showToast(res.body?.error?.message || "Validation preview failed.", true);
+      return;
+    }
+    if (res.body.valid) {
+      $("personal-error-box").hidden = true;
+      showToast("Personal layer draft is valid against your session's target base revision.");
+    } else {
+      $("personal-error-box").hidden = false;
+      $("personal-error-title").textContent = "Draft has validation conflicts";
+      $("personal-error-message").textContent = "Resolve the conflicts below before saving.";
+      renderConflictList($("personal-error-conflicts"), res.body.conflicts);
+    }
+  });
+
+  $("personal-save-btn").addEventListener("click", async () => {
+    const btn = $("personal-save-btn");
+    btn.disabled = true;
+    try {
+      const res = await api("configuration/personal", {
+        method: "PUT",
+        body: {
+          expectedRevision: state.data.personal.revision,
+          layers: state.personalDraft,
+        },
+      });
+      if (!res.ok) {
+        const err = res.body?.error ?? {};
+        $("personal-error-box").hidden = false;
+        $("personal-error-title").textContent =
+          err.code === "revision_conflict" ? "Personal revision conflict" : "Personal layer update rejected (last valid revision kept)";
+        $("personal-error-message").textContent =
+          err.keptRevision !== undefined
+            ? `${err.message} Kept personal revision ${err.keptRevision}.`
+            : err.message || "Update failed.";
+        renderConflictList($("personal-error-conflicts"), err.conflicts ?? []);
+        showToast("Personal layers were not saved; last valid revision kept.", true);
+        return;
+      }
+      $("personal-error-box").hidden = true;
+      state.data = res.body.configuration;
+      state.personalDirty = false;
+      renderWorkspace(false);
+      showToast(`Saved personal layers (rev ${state.data.personal.revision}). Changes applied immediately.`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Owner Team Base controls
+  $("base-load-v1-btn").addEventListener("click", () => {
+    const ex = state.data.examples;
+    $("base-summary").value = ex.baseV1.summary;
+    $("base-layer-json").value = JSON.stringify(ex.baseV1.layer, null, 2);
+    $("base-schemas-json").value = JSON.stringify(ex.schemas, null, 2);
+    $("base-error-box").hidden = true;
+    showToast("Loaded synthetic Team Base v1 into editor.");
+  });
+
+  $("base-load-v2-btn").addEventListener("click", () => {
+    const ex = state.data.examples;
+    $("base-summary").value = ex.baseV2Tightened.summary;
+    $("base-layer-json").value = JSON.stringify(ex.baseV2Tightened.layer, null, 2);
+    $("base-schemas-json").value = JSON.stringify(ex.schemas, null, 2);
+    $("base-error-box").hidden = true;
+    showToast("Loaded synthetic Tightened Base v2 into editor.");
+  });
+
+  $("base-reload-latest-btn").addEventListener("click", async () => {
+    $("base-error-box").hidden = true;
+    await loadConfiguration(true);
+    showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
+  });
+
+  const parseBaseForm = () => {
+    const expectedRevision = Number($("base-expected-rev").value);
+    const summary = $("base-summary").value.trim();
+    const layer = JSON.parse($("base-layer-json").value);
+    const schemasText = $("base-schemas-json").value.trim();
+    const schemas = schemasText ? JSON.parse(schemasText) : undefined;
+    return { expectedRevision, summary, layer, ...(schemas !== undefined ? { schemas } : {}) };
+  };
+
+  $("base-preview-btn").addEventListener("click", async () => {
+    let parsed;
+    try {
+      parsed = parseBaseForm();
+    } catch {
+      $("base-error-box").hidden = false;
+      $("base-error-title").textContent = "Invalid JSON in base editor";
+      $("base-error-message").textContent = "Check the Base layer JSON and Schemas JSON syntax.";
+      $("base-error-conflicts").replaceChildren();
+      return;
+    }
+    const res = await api("configuration/preview", {
+      method: "POST",
+      body: { kind: "base", layer: parsed.layer, schemas: parsed.schemas },
+    });
+    if (!res.ok) {
+      showToast(res.body?.error?.message || "Base preview failed.", true);
+      return;
+    }
+    if (res.body.valid) {
+      $("base-error-box").hidden = true;
+      showToast("Base configuration draft is valid.");
+    } else {
+      $("base-error-box").hidden = false;
+      $("base-error-title").textContent = "Base draft has validation errors";
+      $("base-error-message").textContent = "Fix the errors below before publishing.";
+      $("base-reload-latest-btn").hidden = true;
+      renderConflictList($("base-error-conflicts"), res.body.conflicts);
+    }
+  });
+
+  $("base-owner-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    let parsed;
+    try {
+      parsed = parseBaseForm();
+    } catch {
+      $("base-error-box").hidden = false;
+      $("base-error-title").textContent = "Invalid JSON in base editor";
+      $("base-error-message").textContent = "Check the Base layer JSON and Schemas JSON syntax before publishing.";
+      $("base-error-conflicts").replaceChildren();
+      $("base-layer-json").focus();
+      return;
+    }
+    const btn = $("base-publish-btn");
+    btn.disabled = true;
+    try {
+      const res = await api("configuration/base", { method: "POST", body: parsed });
+      if (!res.ok) {
+        const err = res.body?.error ?? {};
+        $("base-error-box").hidden = false;
+        $("base-error-title").textContent =
+          err.code === "revision_conflict"
+            ? "Base revision conflict"
+            : "Base publication rejected (last valid revision kept)";
+        $("base-error-message").textContent =
+          err.keptRevision !== undefined
+            ? `${err.message} Kept base revision ${err.keptRevision}.`
+            : err.message || "Base publication failed.";
+        $("base-reload-latest-btn").hidden = err.code !== "revision_conflict";
+        renderConflictList($("base-error-conflicts"), err.conflicts ?? []);
+        showToast("Base publication rejected; last valid revision kept.", true);
+        return;
+      }
+      $("base-error-box").hidden = true;
+      state.data = res.body.configuration;
+      renderWorkspace(true);
+      showToast(`Published team base revision ${res.body.published.revision}. Applies to users at next sign-in.`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+async function init() {
+  wireEvents();
+  if (state.session) {
+    const ok = await loadConfiguration(true);
+    if (!ok) renderSignedOut();
+  } else {
+    renderSignedOut();
+  }
+}
+
+void init();
