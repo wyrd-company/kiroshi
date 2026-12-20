@@ -132,7 +132,7 @@ To add or change a change:
 1. Edit [`change-set.mjs`](change-set.mjs). Give the change an `id`, a `purpose` and a `reason`. Choose the smallest anchor that is distinctive in its file; the check fails when it is missing or occurs more than once, so a move upstream stops the build instead of editing the wrong place. Insert before or after an anchor rather than replacing stock code where you can.
 2. Run `node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json`, then `node --test scripts/`.
 3. Build with `--stock` and read the source difference and the output comparison in the report.
-4. Run upstream checks (`--checks typecheck,boot,unit` or include `browser`) and focused unit tests in `scripts/` and `packages/`.
+4. Run the full derivation build with upstream checks (`--checks boot,unit,browser`, or `--checks typecheck,boot,unit,browser`) per [AGENTS.md](../AGENTS.md#three-tier-compatibility-check-triggers), plus focused unit tests in `scripts/` and `packages/`.
 
 ## Refresh the release input
 
@@ -141,7 +141,7 @@ When upstream publishes a release:
 1. Write its release input as [Release inputs](../release-inputs/README.md) describes, and build and verify its stock reference and downloads with `scripts/stock-reference.mjs`.
 2. Run `kiroshi-build.mjs check` with the new input. For each failed change, read the upstream difference at its file. Move the anchor to the same place in the new code, or, for `changed-file`, review the upstream change, update the replacement and record the new SHA-256. Never weaken an anchor to make it match. Where both releases contain the same distinctive text once, anchor there, so the earlier release keeps its source difference. Review each new or removed line the branding check reports.
 3. Build with `--stock` and review the report: the source difference, the output comparison and the inventory of assets fetched at use, which lists new workers, WebAssembly or models.
-4. Run the upstream web checks (`typecheck,boot,unit,browser`) and verify broken-target refusal as described in the [upgrade rehearsal guide](../scripts/upgrade-rehearsal/README.md). Reserve live Electron Desktop verification for a single thin smoke check at final acceptance.
+4. Run the upstream web checks (`--checks typecheck,boot,unit,browser`), verify broken-target refusal as described in the [upgrade rehearsal guide](../scripts/upgrade-rehearsal/README.md), and run one thin live Electron Desktop smoke check confirming unmodified matching Desktop loads the signed bundle and renders an extension point (required at a Desktop version bump and at final epic acceptance, per [AGENTS.md](../AGENTS.md#three-tier-compatibility-check-triggers)).
 
 ## Check a build
 
@@ -153,7 +153,7 @@ During `kiroshi-build.mjs build`, `scripts/version-check/built-check.mjs` runs h
 
 The [thread contribution edits](thread-contributions.mjs) add a widget region after the stock details controls and place contributed tabs in the stock panel. The panel stores a thread's contributed tabs and their selection under `kiroshi:right-panel-tabs:v1`. Plugin tabs in another thread get fresh instances. Restoring the saved selection without its plugin shows the saved tab and a close control.
 
-The default build has an empty registry and no synthetic fixture API. `node --test scripts/thread-panel-focus.test.mjs scripts/thread-panel-storage.test.mjs scripts/frontend-registry.test.mjs` verifies panel focus, persistence, and registry behavior. For a synthetic extension build (for example, during a thin final acceptance smoke check), build with `--change-set derivation/fixtures/thread-panels-change-set.mjs` or `--change-set derivation/fixtures/combined-change-set.mjs`.
+The default build has an empty registry and no synthetic fixture API. `node --test scripts/thread-panel-focus.test.mjs scripts/thread-panel-storage.test.mjs scripts/frontend-registry.test.mjs` verifies panel focus, persistence, and registry behavior. For a synthetic extension build (for example, during a thin Desktop version-bump or final epic acceptance smoke check), build with `--change-set derivation/fixtures/thread-panels-change-set.mjs` or `--change-set derivation/fixtures/combined-change-set.mjs`.
 
 ### Sidebar extensions
 
