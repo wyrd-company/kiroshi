@@ -12,6 +12,7 @@ import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wy
 import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
 import { createAgentRoutes } from "./agent-routes.mjs";
 import { AgentApiError } from "./agents.mjs";
+import { ConfigurationRequestError } from "./configuration.mjs";
 import { PairingError } from "./pairings.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
 import { SignInError } from "./signin.mjs";
@@ -83,7 +84,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, log = () => {} }) {
+export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, log = () => {} }) {
   const authenticate = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -126,6 +127,29 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
     }],
     ["GET", /^pairings\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/u, async (request, [environmentId]) => [200, await pairings.status(authenticate(request).user, environmentId)]],
     ["DELETE", /^pairings\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/u, async (request, [environmentId]) => [200, { session: recordedSession(await pairings.unpair(authenticate(request).user, environmentId)) }]],
+    ...(configuration
+      ? [
+          ["GET", /^configuration$/u, (request) => {
+            const { user, baseRevision } = authenticate(request);
+            return [200, configuration.get(user, baseRevision)];
+          }],
+          ["POST", /^configuration\/base$/u, async (request) => {
+            const { user, baseRevision } = authenticate(request);
+            const body = await readJson(request);
+            return [201, configuration.publishBase(user, baseRevision, body)];
+          }],
+          ["PUT", /^configuration\/personal$/u, async (request) => {
+            const { user, baseRevision } = authenticate(request);
+            const body = await readJson(request);
+            return [200, configuration.updatePersonal(user, baseRevision, body)];
+          }],
+          ["POST", /^configuration\/preview$/u, async (request) => {
+            const { user, baseRevision } = authenticate(request);
+            const body = await readJson(request);
+            return [200, configuration.preview(user, baseRevision, body)];
+          }],
+        ]
+      : []),
     // The service contract's routes: the API version first, then the credential, then the request.
     ["GET", /^v1\/sessions$/u, (request) => {
       const { user } = contractCaller(request);
@@ -247,7 +271,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       const cors = { "Access-Control-Allow-Origin": request.headers.origin ?? DESKTOP_APP_ORIGIN, Vary: "Origin" };
       if (request.method === "OPTIONS") {
         const privateNetwork = request.headers["access-control-request-private-network"] === "true" ? { "Access-Control-Allow-Private-Network": "true" } : {};
-        response.writeHead(204, { ...cors, ...privateNetwork, "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
+        response.writeHead(204, { ...cors, ...privateNetwork, "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE", "Access-Control-Allow-Headers": `Authorization, Content-Type, ${API_VERSION_HEADER}`, "Access-Control-Max-Age": "600", "Cache-Control": "no-store" }).end();
         log("api-request", { method: "OPTIONS", path: url.pathname, origin: request.headers.origin ?? null, status: 204 });
         return;
       }
@@ -264,6 +288,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
             const extra = error.retryAfter !== undefined ? { "Retry-After": String(error.retryAfter), "Access-Control-Expose-Headers": "Retry-After" } : {};
             send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request, extra);
           } else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
+          else if (error instanceof ConfigurationRequestError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else {
             log("request-error", { url: url.pathname, message: error.message });
             send(response, 500, { error: { code: "internal", message: "The Kiroshi service failed to answer. Stock T3 Code work is unaffected." } }, cors, request);

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kiroshi Controller — Layered Configuration</title>
+  <link rel="stylesheet" href="/controller/styles.css">
+  <script type="module" src="/controller/app.js"></script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <svg class="brand-mark" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="Kiroshi">
+          <path d="M12 10L24 10L24 54L12 54ZM24 26L40 10L56 10L24 42ZM32 32L54 54L38 54L24 40Z" fill="currentColor" />
+        </svg>
+        <div>
+          <div class="brand-title">Kiroshi Controller</div>
+          <div class="brand-subtitle">Extension configuration · Separate from stock T3 Code Desktop</div>
+        </div>
+      </div>
+
+      <div id="account-bar" class="account-bar" hidden>
+        <div class="account-summary">
+          <span id="account-name" class="account-name"></span>
+          <span id="account-role" class="badge badge-neutral"></span>
+        </div>
+        <button id="sign-out-btn" type="button" class="btn btn-secondary">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="page-main">
+    <div id="live-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite" hidden>
+      <span id="toast-message"></span>
+      <button id="toast-dismiss" type="button" class="btn-icon" aria-label="Dismiss message">Close</button>
+    </div>
+
+    <section id="signin-view" class="panel signin-panel" aria-labelledby="signin-heading">
+      <h1 id="signin-heading" tabindex="-1">Sign in to Kiroshi Controller</h1>
+      <p class="lead">Manage shared team base defaults and your personal extension configuration layers. Stock T3 Code Desktop features work without signing in here.</p>
+
+      <div class="notice notice-info">
+        <strong>Extension identity stays separate:</strong> Signing in here authorizes only Kiroshi extension configuration on this Controller. Your stock Desktop connections and credentials are never read or shared.
+      </div>
+
+      <div id="signin-error" class="alert alert-error" role="alert" hidden></div>
+
+      <div id="signin-start-area" class="action-row">
+        <button id="start-signin-btn" type="button" class="btn btn-primary">Sign in with Kiroshi</button>
+      </div>
+
+      <div id="signin-pending-area" class="signin-pending" hidden>
+        <h2>Complete sign-in in your browser</h2>
+        <p>Open your identity provider below, sign in, and enter this confirmation code on the Kiroshi confirmation page:</p>
+        <div class="code-box">
+          <span class="code-label">Confirmation code</span>
+          <code id="signin-code" class="confirm-code"></code>
+          <button id="copy-code-btn" type="button" class="btn btn-secondary">Copy code</button>
+        </div>
+        <div class="action-row">
+          <a id="signin-provider-link" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer">Open identity provider sign-in</a>
+          <button id="cancel-signin-btn" type="button" class="btn btn-secondary">Cancel sign-in</button>
+        </div>
+        <p id="signin-poll-status" class="muted">Waiting for confirmation…</p>
+      </div>
+    </section>
+
+    <section id="workspace-view" class="workspace" hidden aria-labelledby="workspace-heading">
+      <div class="workspace-head">
+        <div>
+          <h1 id="workspace-heading" tabindex="-1">Layered Configuration</h1>
+          <p class="lead">Shared team defaults apply first, followed by your personal layers in order. Enabling a plugin never grants permission or assigns it to a target.</p>
+        </div>
+        <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+      </div>
+
+      <div class="status-grid" aria-label="Configuration revision summary">
+        <div class="stat-card">
+          <span class="stat-label">Active base revision</span>
+          <span id="stat-active-base" class="stat-value">rev 0</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Latest published base</span>
+          <span id="stat-latest-base" class="stat-value">rev 0</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Your personal revision</span>
+          <span id="stat-personal-rev" class="stat-value">rev 0</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Active conflicts</span>
+          <span id="stat-conflicts" class="stat-value">0</span>
+        </div>
+      </div>
+
+      <div id="pending-update-banner" class="alert alert-info" role="status" hidden>
+        <div class="alert-body">
+          <strong id="pending-update-title">Newer team base revision published</strong>
+          <p id="pending-update-text"></p>
+          <ul id="pending-conflicts-list" class="conflict-list" hidden></ul>
+        </div>
+        <button id="reauth-apply-btn" type="button" class="btn btn-primary">Sign out and sign in again</button>
+      </div>
+
+      <div id="rollback-banner" class="alert alert-error" role="alert" hidden>
+        <div class="alert-body">
+          <strong id="rollback-title">Rolled back to last valid revision</strong>
+          <p id="rollback-text"></p>
+          <ul id="rollback-conflicts-list" class="conflict-list"></ul>
+        </div>
+        <button id="goto-personal-btn" type="button" class="btn btn-secondary">Fix personal layers</button>
+      </div>
+
+      <div class="tabs-shell">
+        <div id="section-tablist" class="tablist" role="tablist" aria-label="Controller configuration sections">
+          <button type="button" role="tab" id="tab-effective" aria-selected="true" tabindex="0" data-panel="panel-effective">Effective &amp; Provenance</button>
+          <button type="button" role="tab" id="tab-personal" aria-selected="false" tabindex="-1" data-panel="panel-personal">Personal Layers</button>
+          <button type="button" role="tab" id="tab-base" aria-selected="false" tabindex="-1" data-panel="panel-base">Team Base</button>
+          <button type="button" role="tab" id="tab-history" aria-selected="false" tabindex="-1" data-panel="panel-history">Revision History</button>
+        </div>
+
+        <div id="panel-effective" role="tabpanel" aria-labelledby="tab-effective">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Effective Configuration &amp; Provenance</h2>
+                <p class="muted">Resolved by applying the active team base first, then your ordered personal layers. Omitted values inherit; declared settings replace as a whole, including lists.</p>
+              </div>
+            </div>
+            <div id="effective-empty" class="empty-state" hidden>
+              <h3>No plugins configured yet</h3>
+              <p>Publish a team base layer or add a personal configuration layer to see resolved values and provenance here.</p>
+            </div>
+            <div id="effective-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="effective-caption" hidden>
+              <table class="data-table effective-table">
+                <caption id="effective-caption" class="visually-hidden">Effective plugin configuration, values, provenance, permission grants and target assignments</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Plugin</th>
+                    <th scope="col">Enabled &amp; Source</th>
+                    <th scope="col">Effective Settings &amp; Provenance</th>
+                    <th scope="col">Grants &amp; Placement</th>
+                  </tr>
+                </thead>
+                <tbody id="effective-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-personal" role="tabpanel" aria-labelledby="tab-personal" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Personal Configuration Layers</h2>
+                <p class="muted">Private to your account. Applied in order after the team base; updates apply immediately and never affect other users or service owner defaults.</p>
+              </div>
+              <div class="action-row">
+                <button id="personal-load-example-btn" type="button" class="btn btn-secondary">Load synthetic example</button>
+                <button id="personal-add-layer-btn" type="button" class="btn btn-secondary">Add layer</button>
+              </div>
+            </div>
+
+            <div id="personal-error-box" class="alert alert-error" role="alert" hidden>
+              <div class="alert-body">
+                <strong id="personal-error-title">Personal layer update rejected</strong>
+                <p id="personal-error-message"></p>
+                <ul id="personal-error-conflicts" class="conflict-list"></ul>
+              </div>
+            </div>
+
+            <div id="personal-layers-empty" class="empty-state" hidden>
+              <h3>No personal layers</h3>
+              <p>You currently inherit the team base revision unchanged. Add a personal layer to customize enablement or settings for your account alone.</p>
+            </div>
+
+            <ol id="personal-layers-list" class="layer-list"></ol>
+
+            <form id="personal-layer-editor" class="editor-card" aria-labelledby="personal-editor-heading" hidden>
+              <h3 id="personal-editor-heading">Edit personal layer</h3>
+              <div class="form-row">
+                <div class="field">
+                  <label for="personal-layer-id">Layer ID (required)</label>
+                  <span id="personal-layer-id-hint" class="hint">Lowercase letters, digits, dots, underscores, or hyphens. Cannot be "base".</span>
+                  <input id="personal-layer-id" name="layerId" type="text" required pattern="[a-z0-9]+([._-][a-z0-9]+)*" maxlength="64" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="personal-layer-id-hint">
+                </div>
+                <div class="field">
+                  <label for="personal-layer-name">Layer name (required)</label>
+                  <span id="personal-layer-name-hint" class="hint">Human-readable label shown in provenance badges.</span>
+                  <input id="personal-layer-name" name="layerName" type="text" required maxlength="80" aria-describedby="personal-layer-name-hint">
+                </div>
+              </div>
+              <div class="field">
+                <label for="personal-layer-plugins">Plugin declarations JSON (required)</label>
+                <span id="personal-layer-plugins-hint" class="hint">Map of plugin ID to {"enabled": true|false, "settings": { ... }}. Every declared plugin requires an explicit boolean "enabled".</span>
+                <textarea id="personal-layer-plugins" name="pluginsJson" rows="10" class="code-input" required spellcheck="false" aria-describedby="personal-layer-plugins-hint"></textarea>
+              </div>
+              <div class="action-row">
+                <button type="submit" class="btn btn-primary">Apply layer to draft</button>
+                <button id="personal-editor-cancel" type="button" class="btn btn-secondary">Cancel</button>
+              </div>
+            </form>
+
+            <div class="panel-footer">
+              <div class="unsaved-indicator" id="personal-dirty-note" hidden>Unsaved personal layer changes</div>
+              <div class="action-row">
+                <button id="personal-preview-btn" type="button" class="btn btn-secondary">Validate draft</button>
+                <button id="personal-reset-btn" type="button" class="btn btn-secondary">Discard draft</button>
+                <button id="personal-save-btn" type="button" class="btn btn-primary">Save personal layers</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-base" role="tabpanel" aria-labelledby="tab-base" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 id="base-panel-heading">Team Base Configuration</h2>
+                <p id="base-panel-subtitle" class="muted">Service owner controls are kept separate from personal layers. Published base revisions take effect at each user's next sign-in.</p>
+              </div>
+              <span id="base-owner-badge" class="badge badge-neutral"></span>
+            </div>
+
+            <div id="base-readonly-view" hidden>
+              <div class="notice notice-info">
+                <strong>Read-only view:</strong> Only service owners can publish team base revisions. You can inspect the shared defaults below and customize your own settings under <strong>Personal Layers</strong>.
+              </div>
+              <div class="readonly-meta">
+                <div><span class="meta-label">Latest published revision:</span> <strong id="base-ro-rev"></strong></div>
+                <div><span class="meta-label">Summary:</span> <span id="base-ro-summary"></span></div>
+              </div>
+              <pre class="code-block" role="region" aria-label="Published team base layer JSON" tabindex="0"><code id="base-ro-json"></code></pre>
+            </div>
+
+            <form id="base-owner-form" aria-labelledby="base-panel-heading" hidden>
+              <div class="action-row preset-row">
+                <span class="muted">Synthetic examples:</span>
+                <button id="base-load-v1-btn" type="button" class="btn btn-secondary">Load Team Base v1</button>
+                <button id="base-load-v2-btn" type="button" class="btn btn-secondary">Load Tightened Base v2</button>
+              </div>
+
+              <div id="base-error-box" class="alert alert-error" role="alert" hidden>
+                <div class="alert-body">
+                  <strong id="base-error-title">Base publication rejected</strong>
+                  <p id="base-error-message"></p>
+                  <ul id="base-error-conflicts" class="conflict-list"></ul>
+                </div>
+                <button id="base-reload-latest-btn" type="button" class="btn btn-secondary" hidden>Reload latest revision</button>
+              </div>
+
+              <div class="form-row">
+                <div class="field">
+                  <label for="base-expected-rev">Expected base revision</label>
+                  <span id="base-expected-rev-hint" class="hint">Optimistic concurrency check against the latest published revision.</span>
+                  <input id="base-expected-rev" name="expectedRevision" type="number" min="0" step="1" required aria-describedby="base-expected-rev-hint">
+                </div>
+                <div class="field field-wide">
+                  <label for="base-summary">Revision summary</label>
+                  <span id="base-summary-hint" class="hint">Short note recorded in Revision History.</span>
+                  <input id="base-summary" name="summary" type="text" maxlength="200" aria-describedby="base-summary-hint">
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="base-layer-json">Base layer JSON (required)</label>
+                <span id="base-layer-json-hint" class="hint">Layer ID must be "base". Every declared plugin entry requires an explicit boolean "enabled" field.</span>
+                <textarea id="base-layer-json" name="layerJson" rows="12" class="code-input" required spellcheck="false" aria-describedby="base-layer-json-hint"></textarea>
+              </div>
+
+              <div class="field">
+                <label for="base-schemas-json">Plugin settings schemas JSON (optional)</label>
+                <span id="base-schemas-json-hint" class="hint">Declares setting types, bounds, enums and cross-setting constraints validated on every user's combined result.</span>
+                <textarea id="base-schemas-json" name="schemasJson" rows="10" class="code-input" spellcheck="false" aria-describedby="base-schemas-json-hint"></textarea>
+              </div>
+
+              <div class="panel-footer">
+                <div class="muted">Invalid revisions are rejected and keep the last valid revision intact.</div>
+                <div class="action-row">
+                  <button id="base-preview-btn" type="button" class="btn btn-secondary">Validate draft</button>
+                  <button id="base-publish-btn" type="submit" class="btn btn-primary">Publish base revision</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Base Revision History</h2>
+                <p class="muted">Every valid team base revision published by a service owner. Rejected revisions are never added.</p>
+              </div>
+            </div>
+            <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="history-caption">
+              <table class="data-table history-table">
+                <caption id="history-caption" class="visually-hidden">Published team base revisions</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Revision</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Summary</th>
+                    <th scope="col">Published by</th>
+                    <th scope="col">Published at (UTC)</th>
+                    <th scope="col">Plugins</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>Kiroshi Controller configuration web UI — extension settings only; stock T3 Code Desktop remains independent.</span>
+    </div>
+  </footer>
+</body>
+</html>

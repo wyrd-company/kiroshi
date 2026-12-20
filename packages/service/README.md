@@ -79,7 +79,7 @@ It names where the frontend reaches the service and nothing else. `apiUrl` and `
 
 - A request with Desktop's challenge header gets a response signed with the service's key and the process's instance id. Desktop checks both, the status, the content type and the exact bytes, and refuses anything else, so a changed byte in transit reaches no window.
 - Every request must name the origin's host. A page origin other than Desktop's `t3code://app` or the service's own gets 403.
-- Without the challenge header, the service answers only `GET /healthz`, from any address, with its status, fingerprint and builds, and, with sign-in configured, the extension API below `/api/`, the event WebSocket at `/ws` and the sign-in callback at `/oauth/callback`. Desktop never forwards those paths as frontend assets, so a request with the challenge header still gets an unsigned 404 there.
+- Without the challenge header, the service answers only `GET /healthz`, from any address, with its status, fingerprint and builds, and, with sign-in configured, the extension API below `/api/`, the Controller configuration web UI at `/controller`, the event WebSocket at `/ws` and the sign-in callback at `/oauth/callback`. Desktop never forwards `/api`, `/ws` or `/oauth` as frontend assets, and signed requests to `/controller` continue to serve the signed frontend build.
 - Each start of the service is a new instance. Desktop follows it through its watch stream, which reconnects every second and reloads the window once the same key answers again.
 
 ## Sign in and pair for extensions
@@ -133,6 +133,10 @@ Paths are relative to the `apiUrl` of the [configuration asset](#configuration),
 | `POST pairings` | session | `{ link, environmentId }` pairs that server; see below |
 | `GET pairings/<environmentId>` | session | The pairing, checked now through its own session: `confirmed`, `unavailable`, `changed` or `ended` |
 | `DELETE pairings/<environmentId>` | session | Ends the pairing and answers its recorded session |
+| `GET configuration` | session | The caller's effective configuration, field provenance, active vs latest base revision timing, personal layers, revision history and any visible conflicts |
+| `POST configuration/base` | session, owner | Publishes a new versioned team base layer; non-owners get 403 `denied` (`not_owner`); invalid revisions roll back keeping the last valid revision (422); stale `expectedRevision` gets 409 `revision_conflict` |
+| `PUT configuration/personal` | session | Validates and saves the caller's ordered personal layers immediately; invalid updates roll back keeping the caller's last valid personal revision (422); never affects other users |
+| `POST configuration/preview` | session | Validates a candidate base (owner-only) or personal layer stack without saving |
 | `GET v1/sessions` | session, version | The contract's `SessionList`: the stock sessions of ended pairings not yet `marked_revoked`, every one for a service owner, the caller's own otherwise |
 | `POST v1/sessions/mark-revoked` | session, version | The contract's `SessionMark`; records a session `marked_revoked` |
 | `GET v1/agents` | session, version | The contract's `AgentList`: every Agent for a service owner, or Agents whose servers the caller paired through them |
@@ -175,6 +179,12 @@ Kiroshi never ends the session at the server: the stock server lets a session re
 | The server's owner revokes the pairing's session, or it expires there | The next check reads the stock `session_revoked` or `session_expired`, ends the pairing and records the session | Unaffected; other clients' sessions stay |
 | Any other refusal, a timeout or a closed connection | Treated as `unavailable`, never as a rejection, so the pairing is kept | Unaffected |
 
+### Controller configuration web UI and layered configuration
+
+When sign-in is configured, the Controller serves its configuration web UI at `/controller` from the Controller's own origin with a strict Content Security Policy (no inline scripts or styles) and bearer session authentication in `sessionStorage` (no cookies). Signing in uses the same browser OIDC authorization code flow with PKCE and explicit POST confirmation as Desktop sign-in, and remains completely separate from stock T3 Code Desktop connections.
+
+Service owners publish versioned team base layers under **Team Base** (kept separate from personal controls); members see a read-only view of the published base and manage only their own ordered layers under **Personal Layers**. Every declared plugin entry requires an explicit boolean `enabled` field. The Controller applies the active base first and personal layers in order: last declaration wins, omission inherits the previous value, named settings replace as a whole (including lists), and **Effective & Provenance** shows the exact source layer and revision for every field. Published base revisions apply at a user's next sign-in, whereas personal layer changes validate and apply immediately. If validation fails — including when a newly published base revision conflicts with a user's existing personal layers at next sign-in — the Controller keeps the last valid revision (rollback) and shows structured conflict details naming the conflicting layer, plugin, setting and interacting base setting. Enabling a plugin in configuration never grants any permission grant and never assigns the plugin to a target. See the [layered configuration contract](../../docs/specifications/layered-configuration.yml) and [synthetic examples](../../docs/examples/layered-configuration/README.md).
+
 ### Private state
 
 Sign-in and pairing keep their state in `<state>/controller/`, a folder only the service account can open. Every file in it has mode 600 and is written whole, replacing the old one only once the new one is complete. The service refuses to start when other accounts can read one of its records.
@@ -186,6 +196,7 @@ Sign-in and pairing keep their state in `<state>/controller/`, a folder only the
 | `pairings.json` | Each pairing's user, environment, server address, stock session ID and last known token expiry; no credential |
 | `credentials/<pairing>.json` | One pairing's access token and proof key, in a folder with mode 700 |
 | `ended-sessions.json` | The stock session of every ended pairing, with its state |
+| `configuration.json` | Published team base revisions, schemas and each user's isolated personal layer stack and last valid base revision |
 
 Back the folder up with the rest of the state. A copy holds the pairings' credentials: treat it as you treat the servers' own access. Sign-in attempts and the client secret never reach it.
 

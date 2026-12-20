@@ -10,7 +10,8 @@
   },
   "exports": {
     ".": "./src/main.mjs",
-    "./protocol": "./src/protocol.mjs"
+    "./protocol": "./src/protocol.mjs",
+    "./runtime": "./src/runtime/index.mjs"
   },
   "scripts": {
     "test": "node --test test/"

@@ -18,3 +18,4 @@ export * from "./jobs.ts";
 export * from "./events.ts";
 export * from "./routing.ts";
 export * from "./protocol.ts";
+export * from "./configuration.ts";

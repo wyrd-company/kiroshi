@@ -1,0 +1,68 @@
+// Serves the Kiroshi Controller configuration web UI from the Controller's own origin.
+// Reached only on unsigned browser requests when sign-in is configured; Desktop's signed frontend
+// requests never enter this handler. Enforces strict host matching and a strict Content-Security-
+// Policy with no inline scripts or styles.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const CONTROLLER_UI_PREFIX = "/controller";
+
+const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "ui");
+
+const ASSETS = new Map([
+  ["/controller", { file: "index.html", type: "text/html; charset=utf-8" }],
+  ["/controller/", { file: "index.html", type: "text/html; charset=utf-8" }],
+  ["/controller/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
+  ["/controller/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
+]);
+
+const SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+};
+
+export function createControllerUi({ origin, log = () => {} }) {
+  const loaded = new Map();
+  for (const [route, meta] of ASSETS.entries()) {
+    loaded.set(route, {
+      type: meta.type,
+      body: readFileSync(join(UI_DIR, meta.file)),
+    });
+  }
+
+  return {
+    handles: (pathname) => pathname === CONTROLLER_UI_PREFIX || pathname.startsWith(`${CONTROLLER_UI_PREFIX}/`),
+
+    handle(request, response) {
+      const pathname = (request.url ?? "/").split("?")[0];
+      const host = (request.headers.host ?? "").toLowerCase();
+      if (host !== origin.host.toLowerCase()) {
+        log("request-refused", { method: request.method, url: pathname, reason: `host ${request.headers.host ?? "(none)"}` });
+        response.writeHead(421, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end(`host ${request.headers.host ?? "(none)"} is not ${origin.host}\n`);
+        return;
+      }
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        response.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Allow: "GET, HEAD" }).end("Method not allowed\n");
+        return;
+      }
+      const asset = loaded.get(pathname);
+      if (!asset) {
+        response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", ...SECURITY_HEADERS }).end("Not found\n");
+        return;
+      }
+      response.writeHead(200, {
+        ...SECURITY_HEADERS,
+        "Content-Type": asset.type,
+        "Content-Length": asset.body.length,
+      });
+      if (request.method === "HEAD") response.end();
+      else response.end(asset.body);
+      log("controller-ui-request", { method: request.method, path: pathname, status: 200 });
+    },
+  };
+}
