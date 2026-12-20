@@ -4,6 +4,7 @@
 import { API_VERSION_HEADER, authorizeRead, availability, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
+import { createAdapterRoutes } from "./adapter-routes.mjs";
 import { filterUsableToolOperations } from "./mcp.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
@@ -378,5 +379,6 @@ export function createPluginRoutes({
         return [200, hostOperations.removeConnection(user, name)];
       },
     ],
+    ...createAdapterRoutes({ accounts, pairings, authenticate, readJson, malformed, RequestError }),
   ];
 }

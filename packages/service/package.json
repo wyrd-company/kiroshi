@@ -12,7 +12,8 @@
     ".": "./src/main.mjs",
     "./protocol": "./src/protocol.mjs",
     "./runtime": "./src/runtime/index.mjs",
-    "./plugins": "./src/plugins/index.mjs"
+    "./plugins": "./src/plugins/index.mjs",
+    "./mcp": "./src/mcp/index.mjs"
   },
   "scripts": {
     "test": "node --test test/"

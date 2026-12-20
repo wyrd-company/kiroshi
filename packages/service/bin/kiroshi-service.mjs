@@ -23,6 +23,8 @@ const USAGE = `Usage:
   kiroshi-service agent --state <dir> --controller <origin> --server <url>
                         [--enroll-code <code> | --enroll-code-file <file>]
                         [--ca-cert <pem>] [--enroll-only]
+  kiroshi-service mcp-adapter --controller <origin> --adapter-id <id>
+                              [--keychain <file>]
   kiroshi-service fingerprint --state <dir>
   kiroshi-service status --state <dir>
 
@@ -73,6 +75,8 @@ try {
       "enroll-code-file": { type: "string" },
       "ca-cert": { type: "string" },
       "enroll-only": { type: "boolean" },
+      "adapter-id": { type: "string" },
+      keychain: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -110,7 +114,26 @@ if (command === "fingerprint" || command === "status") {
     fail(3, error.message);
   }
 }
-if (command === "agent") {
+if (command === "mcp-adapter") {
+  const controllerOrigin = options.controller ?? process.env.KIROSHI_CONTROLLER_ORIGIN;
+  const adapterId = options["adapter-id"] ?? process.env.KIROSHI_ADAPTER_ID;
+  const keychainFile = options.keychain ?? process.env.KIROSHI_KEYCHAIN_FILE;
+  if (!controllerOrigin || !adapterId) fail(2, "Set --controller and --adapter-id (or KIROSHI_CONTROLLER_ORIGIN and KIROSHI_ADAPTER_ID).");
+  const { createCodexStdioAdapter, createFileKeychain, createOsKeychain } = await import("../src/mcp/index.mjs");
+  const keychain = keychainFile ? createFileKeychain(keychainFile) : createOsKeychain();
+  const adapter = createCodexStdioAdapter({
+    controllerOrigin,
+    adapterId,
+    keychain,
+    threadId: process.env.T3CODE_THREAD_ID ?? "",
+  });
+  await adapter.loadSession();
+  const handle = adapter.attachStdio(process.stdin, process.stdout);
+  process.stdin.on("end", () => {
+    handle.close();
+    process.exit(0);
+  });
+} else if (command === "agent") {
   let agentConfig;
   try {
     agentConfig = resolveAgentConfiguration(options);
