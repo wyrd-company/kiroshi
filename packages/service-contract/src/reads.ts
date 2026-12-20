@@ -5,7 +5,9 @@
 // configuration, and a user sees their effect on the targets they can use through **Assignment**.
 import type { AgentModel, CallerModel, ControllerModel } from "./model.ts";
 import { pinnedRelease } from "./assignment.ts";
+import { decideCall } from "./decide.ts";
 import type { ApiError, Identifier, OperationDescriptor, RecordedSession } from "./schema.generated.ts";
+import { API_VERSION } from "./versions.ts";
 
 /** A read endpoint of the API. */
 export type ReadResource = "operations" | "availability" | "assignment" | "policies" | "agents" | "sessions" | "job-records";
@@ -25,12 +27,46 @@ export function authorizeRead(state: ControllerModel, caller: CallerModel, resou
   return { outcome: "allowed", scope: "caller" };
 }
 
-/** The operations a caller sees: all of them for a service owner, those of plugins enabled for a user, and those of a thread session's approved tools. */
+function isUsableTool(state: ControllerModel, caller: CallerModel, operation: OperationDescriptor): boolean {
+  if (operation.tool === undefined) return false;
+  const decision = decideCall(
+    state,
+    caller,
+    { callId: "discover", operation: operation.name, target: { kind: operation.tool.target }, input: {} },
+    { apiVersion: API_VERSION, validateRequest: () => true },
+  );
+  return decision.outcome === "dispatch";
+}
+
+/**
+ * The operations a caller sees: all of them for a service owner, those of plugins enabled for a
+ * user, and for a thread session ONLY its usable approved tools (enabled, granted, paired,
+ * assigned, compatible and active on their declared target).
+ */
 export function visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[] {
   return state.plugins.flatMap((plugin) =>
     pinnedRelease(plugin).operations.filter((operation) => {
-      if (caller.kind === "thread-session") return operation.tool !== undefined && (caller.tools ?? []).some((grant) => grant.pluginId === plugin.pluginId && grant.tool === operation.tool?.name);
+      if (caller.kind === "thread-session") return isUsableTool(state, caller, operation);
       return state.owners.includes(caller.userId) || caller.enabled.includes(plugin.pluginId);
+    }),
+  );
+}
+
+/**
+ * The MCP tools discoverable by an authenticated caller:
+ * - For a thread session: only its usable approved tools (identical to `visibleOperations`).
+ * - For a context-free user session (lacking verified thread scope): only usable, explicitly
+ *   registered context-free tools (`thread === "none"` and `tool.target === "controller"`).
+ */
+export function visibleMcpTools(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[] {
+  if (caller.authentication !== "ok") return [];
+  return state.plugins.flatMap((plugin) =>
+    pinnedRelease(plugin).operations.filter((operation) => {
+      if (operation.tool === undefined) return false;
+      if (caller.kind !== "thread-session") {
+        if (operation.thread !== "none" || operation.tool.target !== "controller") return false;
+      }
+      return isUsableTool(state, caller, operation);
     }),
   );
 }

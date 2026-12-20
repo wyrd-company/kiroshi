@@ -376,4 +376,58 @@ describe("plugin package schema and rules", () => {
     assert.equal(validateHostOperationRequest("state.read", { key: "" }).ok, false);
     assert.equal(validateHostOperationRequest("unknown.op", {}).ok, false);
   });
+
+  it("validates optional backend job declarations against schema and operation references", () => {
+    const withJobs = validPkg();
+    const backendWithJobs = {
+      ...withJobs.kiroshi.backend,
+      jobs: [
+        {
+          name: "sync-notes",
+          operation: "example.notes/v1/echo",
+          schedule: { intervalMs: 60_000 },
+          scope: "user",
+          target: "controller",
+          input: { text: "scheduled" },
+        },
+        {
+          name: "agent-sweep",
+          operation: "example.notes/v1/echo",
+          schedule: { intervalMs: 30_000 },
+          scope: "shared",
+          target: "assigned-agents",
+        },
+      ],
+    };
+    const manifestWithJobs = { ...withJobs.kiroshi, backend: backendWithJobs };
+    assertSchema("KiroshiManifest", manifestWithJobs);
+
+    const parsed = validatePluginManifest({ ...withJobs, kiroshi: manifestWithJobs });
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.manifest.backend?.jobs?.length, 2);
+      assert.deepEqual(parsed.manifest.backend?.jobs?.[0]?.input, { text: "scheduled" });
+      assert.deepEqual(parsed.manifest.backend?.jobs?.[1]?.input, {});
+    }
+
+    const badOpJob = validatePluginManifest({
+      ...withJobs,
+      kiroshi: {
+        ...withJobs.kiroshi,
+        backend: {
+          ...withJobs.kiroshi.backend,
+          jobs: [
+            {
+              name: "dangling",
+              operation: "example.notes/v1/nonexistent",
+              schedule: { intervalMs: 5_000 },
+              scope: "user",
+              target: "server",
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(badOpJob.ok, false);
+  });
 });

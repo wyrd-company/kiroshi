@@ -36,6 +36,9 @@ export const viewCases = {
     { caller: ana, expect: ["example.notes/v1/summarize", "example.probe/v1/inspect"] },
     { caller: { ...ben, enabled: ["example.notes"] }, expect: ["example.notes/v1/summarize"] },
     { caller: threadSession, expect: ["example.probe/v1/inspect"] },
+    { caller: { ...threadSession, enabled: [] }, expect: [] },
+    { caller: { ...threadSession, grants: {} }, expect: [] },
+    { caller: { ...threadSession, pairings: [] }, expect: [] },
   ],
   agents: [
     { caller: ana, expect: ["agent-a", "agent-b"] },

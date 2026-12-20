@@ -24,11 +24,16 @@ import type {
   HostOperationName,
   Identifier,
   Integrity,
+  JobScope,
+  JobTargetKind,
   JsonSchemaObject,
+  JsonValue,
   OperationDescriptor,
+  OperationName,
   PackageRef,
   PackageVersion,
   PluginId,
+  QualifiedOperationName,
   Runtime,
   RuntimeRequirements,
   Store,
@@ -73,12 +78,22 @@ export interface FrontendEntryPoint {
   readonly module: string;
 }
 
+export interface ManifestJob {
+  readonly name: OperationName;
+  readonly operation: QualifiedOperationName;
+  readonly schedule: { readonly intervalMs: number };
+  readonly scope: JobScope;
+  readonly target: JobTargetKind;
+  readonly input: JsonValue;
+}
+
 export interface BackendEntryPoint {
   readonly runtime: BackendRuntime;
   readonly module: string;
   readonly backendContract: ApiVersion;
   readonly requires: readonly Capability[];
   readonly operations: readonly OperationDescriptor[];
+  readonly jobs?: readonly ManifestJob[];
 }
 
 export interface ParsedPluginManifest {
@@ -415,7 +430,7 @@ export function validatePluginManifest(
     if (!isRecord(k.backend)) {
       issues.push({ field: "kiroshi.backend", message: "`kiroshi.backend` must be an object." });
     } else {
-      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations"]);
+      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs"]);
       for (const key of Object.keys(k.backend)) {
         if (!allowedBackendKeys.has(key)) issues.push({ field: `kiroshi.backend.${key}`, message: `Unknown backend field \`${key}\`.` });
       }
@@ -518,6 +533,69 @@ export function validatePluginManifest(
         }
       }
 
+      const jobs: ManifestJob[] = [];
+      if (k.backend.jobs !== undefined) {
+        if (!Array.isArray(k.backend.jobs)) {
+          issues.push({ field: "kiroshi.backend.jobs", message: "`kiroshi.backend.jobs` must be an array." });
+        } else {
+          const opNames = new Set(operations.map((op) => op.name));
+          const seenJobs = new Set<string>();
+          const allowedJobKeys = new Set(["name", "operation", "schedule", "scope", "target", "input"]);
+          for (let i = 0; i < k.backend.jobs.length; i += 1) {
+            const rawJob = k.backend.jobs[i];
+            const prefix = `kiroshi.backend.jobs[${i}]`;
+            if (!isRecord(rawJob)) {
+              issues.push({ field: prefix, message: "Job declaration must be an object." });
+              continue;
+            }
+            for (const key of Object.keys(rawJob)) {
+              if (!allowedJobKeys.has(key)) issues.push({ field: `${prefix}.${key}`, message: `Unknown job field \`${key}\`.` });
+            }
+            const jobName = typeof rawJob.name === "string" && OPERATION_NAME_PATTERN.test(rawJob.name) ? (rawJob.name as OperationName) : "";
+            if (!jobName) issues.push({ field: `${prefix}.name`, message: "Invalid job name." });
+            else if (seenJobs.has(jobName)) issues.push({ field: `${prefix}.name`, message: `Duplicate job name \`${jobName}\`.` });
+            else seenJobs.add(jobName);
+
+            const jobOp = typeof rawJob.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawJob.operation) ? (rawJob.operation as QualifiedOperationName) : "";
+            if (!jobOp || !opNames.has(jobOp)) {
+              issues.push({ field: `${prefix}.operation`, message: "Job `operation` must reference a declared operation of this plugin." });
+            }
+
+            let intervalMs = 0;
+            if (!isRecord(rawJob.schedule)) {
+              issues.push({ field: `${prefix}.schedule`, message: "Job `schedule` must be an object with `intervalMs`." });
+            } else {
+              for (const key of Object.keys(rawJob.schedule)) {
+                if (key !== "intervalMs") issues.push({ field: `${prefix}.schedule.${key}`, message: `Unknown schedule field \`${key}\`.` });
+              }
+              const ms = rawJob.schedule.intervalMs;
+              if (typeof ms !== "number" || !Number.isInteger(ms) || ms < 1_000 || ms > 86_400_000) {
+                issues.push({ field: `${prefix}.schedule.intervalMs`, message: "Job `schedule.intervalMs` must be an integer between 1000 and 86400000." });
+              } else {
+                intervalMs = ms;
+              }
+            }
+
+            const scope = rawJob.scope === "shared" || rawJob.scope === "user" ? (rawJob.scope as JobScope) : null;
+            if (!scope) issues.push({ field: `${prefix}.scope`, message: "Job `scope` must be `shared` or `user`." });
+
+            const target = rawJob.target === "controller" || rawJob.target === "server" || rawJob.target === "assigned-agents" ? (rawJob.target as JobTargetKind) : null;
+            if (!target) issues.push({ field: `${prefix}.target`, message: "Job `target` must be `controller`, `server` or `assigned-agents`." });
+
+            if (jobName && jobOp && opNames.has(jobOp) && intervalMs > 0 && scope && target) {
+              jobs.push({
+                name: jobName,
+                operation: jobOp,
+                schedule: { intervalMs },
+                scope,
+                target,
+                input: Object.hasOwn(rawJob, "input") ? (rawJob.input as JsonValue) : {},
+              });
+            }
+          }
+        }
+      }
+
       if (runtime && modulePath && backendContract) {
         backend = {
           runtime,
@@ -525,6 +603,7 @@ export function validatePluginManifest(
           backendContract,
           requires,
           operations,
+          ...(jobs.length > 0 ? { jobs } : {}),
         };
       }
     }

@@ -135,6 +135,33 @@
       "required": ["name", "input", "result", "access", "thread"],
       "additionalProperties": false
     },
+    "ManifestJob": {
+      "description": "A background job declared by a plugin's backend manifest.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/OperationName" },
+        "operation": { "$ref": "#/$defs/QualifiedOperationName" },
+        "schedule": {
+          "type": "object",
+          "properties": {
+            "intervalMs": { "type": "integer", "minimum": 1000, "maximum": 86400000 }
+          },
+          "required": ["intervalMs"],
+          "additionalProperties": false
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["shared", "user"]
+        },
+        "target": {
+          "type": "string",
+          "enum": ["controller", "server", "assigned-agents"]
+        },
+        "input": {}
+      },
+      "required": ["name", "operation", "schedule", "scope", "target"],
+      "additionalProperties": false
+    },
     "BackendEntryPoint": {
       "description": "Optional backend entry point run inside a disposable worker process.",
       "type": "object",
@@ -150,6 +177,10 @@
         "operations": {
           "type": "array",
           "items": { "$ref": "#/$defs/ManifestOperation" }
+        },
+        "jobs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestJob" }
         }
       },
       "required": ["runtime", "module", "backendContract", "operations"],
