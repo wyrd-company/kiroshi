@@ -290,6 +290,18 @@ export async function runSupervisor({
         return;
       }
 
+      if (!childReady && code === 2) {
+        persistState({
+          state: "failed",
+          childPid: null,
+          childPgid: null,
+          lastExit: exitInfo,
+        });
+        emit("supervisor-config-error", { role, code });
+        resolveExit(2);
+        return;
+      }
+
       const now = Date.now();
       recentFailures = recentFailures.filter((ts) => now - ts <= restartWindowMs);
       recentFailures.push(now);

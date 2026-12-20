@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -168,21 +169,60 @@ test("supervisor enforces bounded restart retries and stops in failed state when
   assert.match(logText, /supervisor-retries-exhausted/u);
 });
 
-test("supervisor runs agent-only role with no frontend port, reuses one supervisor, and recovers after child kill", async (t) => {
-  const state = join(scratch, "sup-agent");
-  const unusedPort = await freePort();
-  const controllerOrigin = `http://127.0.0.1:${unusedPort}`;
+test("unenrolled standalone Agent without an enrollment code fails with actionable error instead of reporting ready", async (t) => {
+  const state = join(scratch, "sup-agent-no-code");
+  const controllerOrigin = `http://127.0.0.1:${await freePort()}`;
   const serverUrl = `http://127.0.0.1:${await freePort()}`;
-
   t.after(async () => {
     await stopSupervised(state).catch(() => {});
   });
 
-  // Agent starts cleanly even while Controller is offline, loading state and logging agent-ready.
+  // Direct CLI exits 2 with actionable message.
+  const direct = cli("run", "--role", "agent", "--state", state, "--controller", controllerOrigin, "--server", serverUrl, "--retry-enroll");
+  assert.equal(direct.status, 2);
+  assert.match(direct.stderr, /not enrolled yet/u);
+
+  // Supervisor also fails fast without reporting ready.
+  await assert.rejects(
+    () =>
+      startSupervised({
+        stateDir: state,
+        role: "agent",
+        childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--retry-enroll"],
+        readyTimeoutMs: 5_000,
+        maxRestarts: 3,
+      }),
+    /exited before becoming ready/u,
+  );
+  const st = readSupervisorStatus(state);
+  assert.equal(st.running, false);
+  assert.equal(st.state, "failed");
+  assert.equal(st.restarts, 0, "config error exit 2 should fail fast without retrying");
+});
+
+test("supervisor runs agent-only role with active enrollment retry, no frontend port, reuses one supervisor, and recovers after child kill", async (t) => {
+  const state = join(scratch, "sup-agent");
+  const unusedPort = await freePort();
+  const controllerOrigin = `http://127.0.0.1:${unusedPort}`;
+  let descriptorHits = 0;
+  const serverProbe = createHttpServer((req, res) => {
+    if (req.url === "/.well-known/t3/environment") descriptorHits += 1;
+    res.writeHead(503).end();
+  });
+  await new Promise((done) => serverProbe.listen(0, "127.0.0.1", done));
+  const serverUrl = `http://127.0.0.1:${serverProbe.address().port}`;
+
+  t.after(async () => {
+    await stopSupervised(state).catch(() => {});
+    await new Promise((done) => serverProbe.close(() => done()));
+  });
+
+  // Agent with enrollment code starts cleanly even while Controller/server are offline, actively
+  // retrying enrollment and reporting ready without serving a frontend or scheduler.
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", controllerOrigin, "--server", serverUrl],
+    childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--enroll-code", "synthetic-enroll-code", "--retry-enroll"],
     readyTimeoutMs: 10_000,
     backoffBaseMs: 100,
     backoffMaxMs: 400,
@@ -192,6 +232,7 @@ test("supervisor runs agent-only role with no frontend port, reuses one supervis
   assert.equal(started.role, "agent");
   assert.equal(started.state, "ready");
   assert.ok(existsSync(join(state, "agent-key.pem")));
+  await waitUntil(() => descriptorHits > 0, 5_000);
 
   // No frontend HTTP server or scheduler store is created in agent-only mode.
   assert.equal(existsSync(join(state, "controller")), false);
@@ -201,7 +242,7 @@ test("supervisor runs agent-only role with no frontend port, reuses one supervis
   const again = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", controllerOrigin, "--server", serverUrl],
+    childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--enroll-code", "synthetic-enroll-code", "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(again.reused, true);
@@ -308,7 +349,7 @@ test("supervisor reclaims stale lock left by a destroyed container even when PID
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", `http://127.0.0.1:${await freePort()}`, "--server", `http://127.0.0.1:${await freePort()}`],
+    childArgs: ["--controller", `http://127.0.0.1:${await freePort()}`, "--server", `http://127.0.0.1:${await freePort()}`, "--enroll-code", "synthetic-rebuild-code", "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(started.running, true);

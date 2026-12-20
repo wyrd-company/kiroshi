@@ -61,6 +61,7 @@ export async function startAgent(
     protocolVersion = AGENT_PROTOCOL_VERSION,
     autoConnect = true,
     retryInitialEnroll = false,
+    requireEnrollmentOrCode = false,
     recordTranscripts = false,
     workerLimits = {},
     connectionExecutor = null,
@@ -1090,25 +1091,37 @@ export async function startAgent(
     }
   }
 
+  let enrollAttemptActive = false;
   if (!enrollment && configuration.enrollCode) {
     if (retryInitialEnroll) {
-      // Keep combined-mode Controller serving while waiting for the local T3 Code server to come up.
+      // Keep combined-mode Controller serving or supervised Agent retrying while waiting for the server/Controller.
+      enrollAttemptActive = true;
       void tryInitialEnroll(configuration.enrollCode);
     } else {
       await enroll(configuration.enrollCode);
     }
+  } else if (!enrollment && requireEnrollmentOrCode) {
+    throw Object.assign(
+      new Error(
+        `Agent at ${configuration.state} is not enrolled yet. Create a single-use enrollment code on the Controller (POST /api/agents/enrollment-codes) and pass --enroll-code or --enroll-code-file (or KIROSHI_ENROLL_CODE_FILE) on first start.`,
+      ),
+      { code: "ENROLLMENT_REQUIRED" },
+    );
   }
   if (enrollment && !configuration.enrollOnly && autoConnect) {
     connectOnce();
   }
-  log("agent-ready", {
-    version: serviceVersion(),
-    enrolled: Boolean(enrollment),
-    agentId: enrollment?.agentId ?? null,
-    fingerprint: store.identity.fingerprint,
-    controller: configuration.controller.origin,
-    server: configuration.server,
-  });
+  if (enrollment || enrollAttemptActive) {
+    log("agent-ready", {
+      version: serviceVersion(),
+      enrolled: Boolean(enrollment),
+      enrolling: !enrollment && enrollAttemptActive,
+      agentId: enrollment?.agentId ?? null,
+      fingerprint: store.identity.fingerprint,
+      controller: configuration.controller.origin,
+      server: configuration.server,
+    });
+  }
 
   return {
     identity: store.identity,

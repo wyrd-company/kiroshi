@@ -36,7 +36,20 @@ if [ "${ROLE}" = "agent" ]; then
 
   CHILD_ARGS+=(--controller "${CONTROLLER}" --server "${SERVER}" --retry-enroll)
   [ -n "${CA_CERT}" ] && CHILD_ARGS+=(--ca-cert "${CA_CERT}")
-  [ -n "${ENROLL_FILE}" ] && [ -f "${ENROLL_FILE}" ] && CHILD_ARGS+=(--enroll-code-file "${ENROLL_FILE}")
+  if [ ! -f "${STATE}/identity.json" ]; then
+    if [ -n "${ENROLL_FILE}" ]; then
+      if [ ! -f "${ENROLL_FILE}" ]; then
+        echo "kiroshi post-start: Agent at ${STATE} is not enrolled and configured enrollCodeFile '${ENROLL_FILE}' does not exist. Mint a single-use code on the Controller (POST /api/agents/enrollment-codes) and write it to ${ENROLL_FILE} (mode 0600)." >&2
+        exit 2
+      fi
+      CHILD_ARGS+=(--enroll-code-file "${ENROLL_FILE}")
+    elif [ -z "${KIROSHI_ENROLL_CODE:-}" ]; then
+      echo "kiroshi post-start: Agent at ${STATE} is not enrolled yet. Configure enrollCodeFile (or set KIROSHI_ENROLL_CODE_FILE / KIROSHI_ENROLL_CODE) with a single-use code from the Controller (POST /api/agents/enrollment-codes)." >&2
+      exit 2
+    fi
+  elif [ -n "${ENROLL_FILE}" ] && [ -f "${ENROLL_FILE}" ]; then
+    CHILD_ARGS+=(--enroll-code-file "${ENROLL_FILE}")
+  fi
 else
   # Combined or controller role: listens on 0.0.0.0:<port> inside container for Dev Container port forwarding.
   PORT="${KIROSHI_PORT:-${KIROSHI_FEATURE_PORT:-3780}}"

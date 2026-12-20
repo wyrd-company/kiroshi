@@ -49,19 +49,24 @@ docker run -d --name kiroshi-controller \
 
 ## Separate Agent role and combined mode
 
-- **Separate Agent (`KIROSHI_ROLE=agent`):** run the Agent container in the same network namespace as its T3 Code server (`--network container:<t3-server-container>`) so it reaches the loopback T3 Code server at `http://127.0.0.1:3773` and connects outbound to the Controller's HTTPS origin without exposing any inbound port, frontend, or scheduler.
+- **Separate Agent (`KIROSHI_ROLE=agent`):** run the Agent container in the same network namespace as its T3 Code server (`--network container:<t3-server-container>`) so it reaches the loopback T3 Code server at `http://127.0.0.1:3773` and connects outbound to the Controller's HTTPS origin without exposing any inbound port, frontend, or scheduler. On first start with an empty state volume, mint a single-use enrollment code on the Controller (`POST /api/agents/enrollment-codes`), write it to a mode-`0600` file owned by UID `10001`, mount it as `KIROSHI_ENROLL_CODE_FILE`, and approve the pending Agent (`POST /api/v1/changes` with `agent.approve`). Starting an unenrolled Agent without an enrollment code fails with exit code `2`. Once enrolled (`/var/lib/kiroshi/identity.json` persisted), remove the single-use file and omit `KIROSHI_ENROLL_CODE_FILE` on later container replacements.
 
 ```sh
+# First start (enrollment): mount a mode-0600 single-use enrollment code file owned by UID 10001.
 docker run -d --name kiroshi-agent \
   --network container:<t3-server-container> \
   -v kiroshi-agent-state:/var/lib/kiroshi \
   -v /etc/kiroshi/ca.pem:/tls/ca.pem:ro \
+  -v /etc/kiroshi/enroll.code:/run/secrets/enroll.code:ro \
   -e KIROSHI_ROLE=agent \
   -e KIROSHI_CONTROLLER_ORIGIN=https://kiroshi.lan:8443 \
   -e KIROSHI_SERVER_URL=http://127.0.0.1:3773 \
   -e KIROSHI_CA_CERT=/tls/ca.pem \
+  -e KIROSHI_ENROLL_CODE_FILE=/run/secrets/enroll.code \
   ghcr.io/wyrd-company/kiroshi:<version>
 ```
+
+After approval, subsequent container replacements reuse `/var/lib/kiroshi/identity.json` and `agent-key.pem` without `KIROSHI_ENROLL_CODE_FILE`.
 
 - **Combined mode (`KIROSHI_ROLE=combined`):** set `KIROSHI_OIDC_ISSUER`, `KIROSHI_OIDC_CLIENT_ID`, and `KIROSHI_AGENT_SERVER` while sharing the T3 Code server's network namespace.
 
