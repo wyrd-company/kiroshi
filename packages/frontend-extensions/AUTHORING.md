@@ -4,7 +4,7 @@ This guide explains how to author, package, register, and wire a Kiroshi fronten
 
 ## Package manifest
 
-Declare your browser entry point under `kiroshi.frontend.module` in `package.json`, alongside your optional `kiroshi.backend` (JavaScript or standalone WebAssembly) and requested `kiroshi.access`:
+Declare your browser entry point under `kiroshi.frontend.module` in `package.json`, alongside `kiroshi.backend` (JavaScript or standalone WebAssembly) and requested `kiroshi.access`. Note that the Controller's policy model currently binds packages that declare a `kiroshi.backend` release, so include a backend entry point when binding a plugin through policies.
 
 ```json
 {
@@ -39,7 +39,7 @@ Declare your browser entry point under `kiroshi.frontend.module` in `package.jso
 }
 ```
 
-A browser bundle must be a self-contained ES module whose default export satisfies `FrontendPluginDefinition`. Import only types (`import type { FrontendPluginDefinition } from "@wyrd-company/kiroshi-frontend-extensions";`) so the emitted JavaScript has zero runtime imports of upstream T3 Code modules, Node built-ins, or credentials.
+A browser bundle must be a self-contained ES module whose default export satisfies `FrontendPluginDefinition`. The Controller serves only the declared `kiroshi.frontend.module` file from the verified tarball (undeclared helper files in the package are not served). Import only types (`import type { FrontendPluginDefinition } from "@wyrd-company/kiroshi-frontend-extensions";`) so the emitted JavaScript has zero runtime imports of upstream T3 Code modules, Node built-ins, or credentials.
 
 ## When a bundle loads
 
@@ -85,10 +85,17 @@ export default {
       id: "probe-details",
       title: "Server probe",
       async mount({ element, scope, signal, host }) {
-        const render = async (thread: { environmentId: string; threadId: string }) => {
+        let currentThread = scope.thread;
+        let requestSeq = 0;
+
+        const render = async () => {
+          const seq = ++requestSeq;
+          const thread = currentThread;
           const target = host.activeTargets ? targetForThread(thread.environmentId, host.activeTargets) : null;
           if (!target) {
-            element.textContent = "This plugin is not active on the thread's server.";
+            if (seq === requestSeq && !signal.aborted) {
+              element.textContent = "This plugin is not active on the thread's server.";
+            }
             return;
           }
           try {
@@ -98,19 +105,22 @@ export default {
               thread,
               signal,
             });
+            if (seq !== requestSeq || signal.aborted) return;
             element.textContent = reply.result.text;
           } catch (error) {
+            if (seq !== requestSeq || signal.aborted) return;
             element.textContent = error instanceof Error ? error.message : "Operation unavailable.";
           }
         };
 
-        await render(scope.thread);
+        await render();
         host.onActiveTargetsChange?.(() => {
-          void render(scope.thread);
+          void render();
         });
         return {
           update(next) {
-            void render(next.thread);
+            currentThread = next.thread;
+            void render();
           },
         };
       },
