@@ -19,7 +19,7 @@ import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFile
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { acquireStoreLock, isLockHolderAlive, isProcessAlive } from "./extensions/store.mjs";
+import { acquireStoreLock, isLockHolderAlive, isProcessAlive, isStoreLockHeld } from "./extensions/store.mjs";
 import { restrictDirectory } from "./identity.mjs";
 import { serviceVersion } from "./version.mjs";
 
@@ -75,14 +75,17 @@ export function readSupervisorStatus(stateDir) {
   const dir = resolve(stateDir);
   const lock = readJsonSafe(join(dir, SUPERVISOR_LOCK_FILE));
   const record = readJsonSafe(join(dir, SUPERVISOR_STATE_FILE));
-  const running = Boolean(lock && isLockHolderAlive(lock));
-  const supervisorPid = running ? lock.pid : null;
-  const childPid = running && record?.supervisorPid === supervisorPid ? (record?.childPid ?? null) : null;
+  const lockHeld = isStoreLockHeld(dir, SUPERVISOR_LOCK_FILE);
+  const localHolder = Boolean(lock && isLockHolderAlive(lock));
+  const running = lockHeld;
+  const supervisorPid = running && localHolder ? lock.pid : null;
+  const childPid = running && localHolder && record?.supervisorPid === supervisorPid ? (record?.childPid ?? null) : null;
   const childRunning = Boolean(running && childPid && isAlive(childPid));
   return {
     running,
     supervisorPid,
     childPid: childRunning ? childPid : null,
+    remoteHolder: Boolean(running && !localHolder),
     role: record?.role ?? null,
     state: running ? (record?.state ?? "starting") : (record?.state === "failed" ? "failed" : "stopped"),
     restarts: record?.restarts ?? 0,
@@ -370,6 +373,9 @@ export async function startSupervised({
   let spawnedPid = null;
 
   if (existing.running) {
+    if (existing.remoteHolder) {
+      throw new Error(`A Kiroshi supervisor is already running for ${dir} in another container or host. Stop it before starting a replacement.`);
+    }
     if (existing.role && existing.role !== role) {
       throw new Error(`A Kiroshi supervisor is already running for ${dir} in role ${existing.role}, not ${role}. Stop it first.`);
     }
@@ -451,7 +457,7 @@ export async function stopSupervised(stateDir, { timeoutMs = DEFAULT_STOP_TIMEOU
   }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!isAlive(pid)) {
+    if (!isStoreLockHeld(dir, SUPERVISOR_LOCK_FILE) && !isAlive(pid)) {
       return { stopped: true, alreadyStopped: false, supervisorPid: pid };
     }
     await sleep(50);

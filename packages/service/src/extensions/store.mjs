@@ -1,11 +1,123 @@
 // The Controller store's private files: JSON records that only the service account can read,
 // written whole and durably so a crash leaves either the old or the new record.
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 const ACTIVE_LOCKS = new Set();
+const WAIT_SAB = new Int32Array(new SharedArrayBuffer(4));
+
+const HAS_FLOCK = (() => {
+  if (process.platform !== "linux") return false;
+  try {
+    return spawnSync("flock", ["--version"], { stdio: "ignore" }).status === 0;
+  } catch {
+    return false;
+  }
+})();
+
+function killGroupQuiet(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+}
+
+/**
+ * Acquires a kernel-enforced exclusive `flock(2)` on `flockPath` (which is never unlinked so all
+ * processes and containers sharing the mounted volume contend on the same inode).
+ * The lock stays held by a tiny child blocked on our stdin pipe: closing or killing it releases
+ * synchronously in `release()`, and abrupt process or container death closes the pipe and all FDs
+ * in the kernel, releasing the lock automatically.
+ */
+function acquireKernelFlock(flockPath) {
+  const fd = openSync(flockPath, constants.O_CREAT | constants.O_RDWR, 0o600);
+  closeSync(fd);
+  const statusFile = `${flockPath}.${process.pid}.${randomUUID()}.status`;
+  const holder = spawn(
+    "sh",
+    [
+      "-c",
+      'flock -n "$1" sh -c \'printf OK > "$1.tmp" && mv "$1.tmp" "$1"; exec cat\' _ "$2" || (printf BUSY > "$2.tmp" && mv "$2.tmp" "$2")',
+      "_",
+      flockPath,
+      statusFile,
+    ],
+    {
+      stdio: ["pipe", "ignore", "ignore"],
+      detached: true,
+    },
+  );
+  holder.stdin?.on("error", () => {});
+  holder.unref();
+
+  let status = null;
+  const deadline = Date.now() + 5_000;
+  try {
+    while (Date.now() < deadline) {
+      if (existsSync(statusFile)) {
+        status = readFileSync(statusFile, "utf8").trim();
+        break;
+      }
+      Atomics.wait(WAIT_SAB, 0, 0, 5);
+    }
+  } finally {
+    rmSync(statusFile, { force: true });
+    rmSync(`${statusFile}.tmp`, { force: true });
+  }
+
+  if (status !== "OK") {
+    killGroupQuiet(holder.pid);
+    try {
+      holder.stdin?.destroy();
+    } catch {}
+    if (status === "BUSY") return null;
+    throw new Error(`Timed out acquiring kernel flock on ${flockPath}.`);
+  }
+
+  let released = false;
+  return {
+    release() {
+      if (released) return;
+      released = true;
+      killGroupQuiet(holder.pid);
+      try {
+        holder.stdin?.destroy();
+      } catch {}
+      // Confirm kernel release synchronously before returning so immediate re-acquisition succeeds.
+      for (let i = 0; i < 40; i += 1) {
+        if (spawnSync("flock", ["-n", flockPath, "true"], { stdio: "ignore" }).status === 0) break;
+        Atomics.wait(WAIT_SAB, 0, 0, 5);
+      }
+    },
+  };
+}
+
+/**
+ * Reports whether `dir/filename` is currently held by a live owner (across processes and containers
+ * sharing the same volume on Linux via `flock(2)`).
+ */
+export function isStoreLockHeld(dir, filename = "controller.lock") {
+  const lockPath = join(resolve(dir), filename);
+  if (ACTIVE_LOCKS.has(lockPath)) return true;
+  if (HAS_FLOCK) {
+    const flockPath = `${lockPath}.flock`;
+    if (!existsSync(flockPath)) return false;
+    try {
+      return spawnSync("flock", ["-n", flockPath, "true"], { stdio: "ignore" }).status !== 0;
+    } catch {
+      return false;
+    }
+  }
+  const existing = readLockPayload(lockPath);
+  return Boolean(existing && existing !== "missing" && isLockHolderAlive(existing));
+}
 
 /** Reads Linux `/proc/<pid>/stat` state and start-time tick (field 22), or null if unavailable. */
 export function readLinuxProcStat(pid) {
@@ -103,6 +215,64 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
 
   if (ACTIVE_LOCKS.has(lockPath)) {
     throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+  }
+
+  if (HAS_FLOCK) {
+    const checkReclaimGate = () => {
+      const reclaimHolder = readLockPayload(reclaimPath);
+      if (reclaimHolder !== "missing") {
+        if (reclaimHolder !== null && isLockHolderAlive(reclaimHolder)) {
+          throw new Error(`Controller store ${folder} is already locked (recovery in progress by PID ${reclaimHolder.pid}).`);
+        }
+        throw new Error(
+          `Controller store ${folder} is already locked by an abandoned recovery gate (${reclaimPath}); verify no Controller is running and remove the stale lock files before restarting.`,
+        );
+      }
+    };
+
+    checkReclaimGate();
+    const kernelLock = acquireKernelFlock(`${lockPath}.flock`);
+    if (!kernelLock) {
+      const existing = readLockPayload(lockPath);
+      const pidNote = existing && existing !== "missing" ? ` (PID ${existing.pid})` : "";
+      throw new Error(`Controller store ${folder} is already locked by another running instance${pidNote}.`);
+    }
+
+    try {
+      checkReclaimGate();
+      const existing = readLockPayload(lockPath);
+      if (existing === null) {
+        throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+      }
+      const tempPath = writeTempLockPayload(folder, filename, localLockIdentity(lockId));
+      try {
+        renameSync(tempPath, lockPath);
+      } catch (renameErr) {
+        try {
+          unlinkSync(tempPath);
+        } catch {}
+        throw renameErr;
+      }
+      ACTIVE_LOCKS.add(lockPath);
+    } catch (error) {
+      kernelLock.release();
+      throw error;
+    }
+
+    let released = false;
+    return {
+      path: lockPath,
+      release() {
+        if (released) return;
+        released = true;
+        ACTIVE_LOCKS.delete(lockPath);
+        try {
+          const current = readLockPayload(lockPath);
+          if (current && current !== "missing" && current.lockId === lockId) unlinkSync(lockPath);
+        } catch {}
+        kernelLock.release();
+      },
+    };
   }
 
   const tempPath = writeTempLockPayload(folder, filename, localLockIdentity(lockId));
