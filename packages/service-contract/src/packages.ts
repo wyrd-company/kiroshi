@@ -514,6 +514,9 @@ export function validatePluginManifest(
               else if (seenTools.has(tName)) issues.push({ field: `${prefix}.tool.name`, message: `Duplicate tool name \`${tName}\`.` });
               else seenTools.add(tName);
               if (!tTarget) issues.push({ field: `${prefix}.tool.target`, message: "Tool target must be `controller` or `thread-server`." });
+              if (!isRecord(rawOp.input) || rawOp.input.type !== "object") {
+                issues.push({ field: `${prefix}.input`, message: "MCP tool `input` schema must declare `type: \"object\"` at its root." });
+              }
               if (tName && tTarget) tool = { name: tName, target: tTarget };
             }
           }

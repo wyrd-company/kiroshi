@@ -430,4 +430,31 @@ describe("plugin package schema and rules", () => {
     });
     assert.equal(badOpJob.ok, false);
   });
+
+  it("rejects registered MCP tools whose input schema does not declare an object root", () => {
+    const scalarTool = validPkg();
+    const res = validatePluginManifest({
+      ...scalarTool,
+      kiroshi: {
+        ...scalarTool.kiroshi,
+        backend: {
+          ...scalarTool.kiroshi.backend,
+          operations: [
+            {
+              name: "example.notes/v1/scalar",
+              input: { type: "string" },
+              result: { type: "object" },
+              access: ["state.read"],
+              thread: "none",
+              tool: { name: "scalar", target: "controller" },
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.issues.some((issue) => issue.field === "kiroshi.backend.operations[0].input"));
+    }
+  });
 });

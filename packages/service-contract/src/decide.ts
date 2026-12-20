@@ -178,7 +178,12 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
   const granted = caller.grants[plugin.pluginId] ?? [];
   if (!operation.access.every((access) => granted.includes(access))) return fail({ code: "denied", message: message("grant_missing"), reason: "grant_missing" });
   if (agent !== undefined && pairingThrough(caller.pairings, agent) === undefined) return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
-  if (operation.thread === "required" && thread === undefined) return fail({ code: "denied", message: message("thread_context_required"), reason: "thread_context_required" });
+  if (operation.thread === "required") {
+    if (thread === undefined) return fail({ code: "denied", message: message("thread_context_required"), reason: "thread_context_required" });
+    if (!caller.pairings.some((pairing) => pairing.environmentId === thread.environmentId)) {
+      return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
+    }
+  }
 
   if (!assignedPlugins(state, agent).has(plugin.pluginId)) return fail({ code: "unavailable", message: message("not_assigned"), reason: "not_assigned", target: named });
   const status = placementStatus(state, plugin, target, agent);

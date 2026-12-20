@@ -177,6 +177,13 @@ export const callCases: readonly CallCase[] = [
     expect: denied("no_pairing"),
   },
   { name: "an operation that needs a thread is denied without one", state: bound, caller: ana, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: denied("thread_context_required") },
+  {
+    name: "a thread-required Controller tool is denied once the user removes their pairing for its environment",
+    state: retooled({ name: "inspect", target: "controller" }),
+    caller: { ...threadSession, pairings: [] },
+    request: bare(probe({ kind: "controller" })),
+    expect: denied("no_pairing"),
+  },
 
   // The target. The call never moves elsewhere.
   { name: "an operation that needs a thread is denied on the Controller before assignment is checked", state: bound, caller: ana, request: bare(probe({ kind: "controller" })), expect: { outcome: "error", error: { code: "denied", reason: "thread_context_required" } } },
