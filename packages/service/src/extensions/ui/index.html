@@ -115,6 +115,18 @@
         <button id="goto-personal-btn" type="button" class="btn btn-secondary">Fix personal layers</button>
       </div>
 
+      <div id="exposure-confirm-box" class="alert alert-info" role="region" aria-label="Exposure confirmation required" hidden>
+        <div class="alert-body">
+          <strong id="exposure-confirm-title">Owner exposure confirmation required</strong>
+          <p id="exposure-confirm-text">Review what this change exposes on each newly placed target before committing:</p>
+          <ul id="exposure-confirm-list" class="conflict-list"></ul>
+        </div>
+        <div class="action-row">
+          <button id="exposure-confirm-btn" type="button" class="btn btn-primary">Confirm &amp; apply</button>
+          <button id="exposure-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+        </div>
+      </div>
+
       <div class="tabs-shell">
         <div id="section-tablist" class="tablist" role="tablist" aria-label="Controller configuration sections">
           <button type="button" role="tab" id="tab-effective" aria-selected="true" tabindex="0" data-panel="panel-effective">Effective &amp; Provenance</button>
@@ -378,6 +390,11 @@
               <h3>Staged Package Review</h3>
               <p id="plugin-staged-summary"></p>
               <p id="plugin-staged-exposure" class="muted"></p>
+              <ul id="plugin-staged-targets" class="conflict-list" hidden></ul>
+              <div id="plugin-exposure-confirm-wrap" class="checkbox-row" hidden>
+                <input id="plugin-exposure-confirm" type="checkbox">
+                <label for="plugin-exposure-confirm">I confirm activating this plugin version on the targets and stores listed above.</label>
+              </div>
               <div id="plugin-runtime-confirm-wrap" class="checkbox-row" hidden>
                 <input id="plugin-runtime-confirm" type="checkbox">
                 <label for="plugin-runtime-confirm">I confirm the backend runtime change and its exposure.</label>
@@ -424,18 +441,6 @@
               <div class="alert-body">
                 <strong id="policies-error-title">Placement change refused</strong>
                 <p id="policies-error-message"></p>
-              </div>
-            </div>
-
-            <div id="exposure-confirm-box" class="alert alert-info" role="region" aria-label="Exposure confirmation required" hidden>
-              <div class="alert-body">
-                <strong id="exposure-confirm-title">Owner exposure confirmation required</strong>
-                <p id="exposure-confirm-text">Review what this change exposes on each newly placed target before committing:</p>
-                <ul id="exposure-confirm-list" class="conflict-list"></ul>
-              </div>
-              <div class="action-row">
-                <button id="exposure-confirm-btn" type="button" class="btn btn-primary">Confirm &amp; apply</button>
-                <button id="exposure-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
               </div>
             </div>
 
@@ -608,6 +613,13 @@
                 <p class="muted">Each target runs only the plugins assigned to it at the current revision, with every binding that explains why it applies. Bindings never grant caller access.</p>
               </div>
               <span id="assignment-rev-badge" class="badge badge-info">rev 0</span>
+            </div>
+
+            <div id="assignment-error-box" class="alert alert-error" role="alert" hidden>
+              <div class="alert-body">
+                <strong id="assignment-error-title">Reach confirmation refused</strong>
+                <p id="assignment-error-message"></p>
+              </div>
             </div>
 
             <div id="assignment-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="assignment-caption">

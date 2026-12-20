@@ -28,6 +28,7 @@ import {
   validateHostOperationRequest,
 } from "@wyrd-company/kiroshi-service-contract";
 
+import { scheduleExpiry } from "../extensions/events.mjs";
 import { validateJsonSchema } from "../runtime/json-schema.mjs";
 import { cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
 
@@ -153,13 +154,19 @@ export function createOperationDispatcher({
     interruptMatching((entry) => entry.pluginId === pluginId && (version === undefined || entry.version === version), "access_revoked");
   });
 
-  const unsubSession = accounts.onSessionEnd?.((_key, _reason, meta) => {
-    if (!meta) return;
-    if (meta.kind === "thread-session" && meta.sessionId) {
+  const unsubSession = accounts.onSessionEnd?.((key, _reason, meta) => {
+    if (meta?.kind === "thread-session" && meta.sessionId) {
       interruptMatching(
-        (entry) => entry.threadSessionId === meta.sessionId || entry.callerSessionId === meta.sessionId,
+        (entry) =>
+          entry.threadSessionId === meta.sessionId ||
+          entry.callerSessionId === meta.sessionId ||
+          (key !== undefined && entry.callerSessionKey === key),
         "access_revoked",
       );
+      return;
+    }
+    if (key) {
+      interruptMatching((entry) => entry.callerSessionKey === key, "access_revoked");
     }
   });
 
@@ -190,7 +197,10 @@ export function createOperationDispatcher({
     apiVersion = API_VERSION,
     admitInLedger = true,
     nestedFromApprovedTool = false,
+    parentSessionKey = null,
+    parentSessionExpiresAtMs = null,
     parentThreadSessionId = null,
+    parentThreadSessionExpiresAtMs = null,
     parentThread = null,
     explicitDeadlineAt = null,
     signal = null,
@@ -198,6 +208,65 @@ export function createOperationDispatcher({
   }) {
     const callerModel = buildCallerModel(caller);
     const now = clock();
+
+    const originThreadSessionId =
+      callerModel.kind === "thread-session" ? callerModel.sessionId ?? null : parentThreadSessionId ?? null;
+    const originUserSessionKey =
+      originThreadSessionId === null ? caller.sessionKey ?? parentSessionKey ?? null : null;
+    const originSessionKey = caller.sessionKey ?? parentSessionKey ?? null;
+    const explicitUserExpiresAtMs =
+      originThreadSessionId === null && typeof (caller.sessionExpiresAtMs ?? parentSessionExpiresAtMs) === "number"
+        ? (caller.sessionExpiresAtMs ?? parentSessionExpiresAtMs)
+        : null;
+    const explicitThreadExpiresAtMs =
+      originThreadSessionId !== null && typeof (caller.sessionExpiresAtMs ?? parentThreadSessionExpiresAtMs) === "number"
+        ? (caller.sessionExpiresAtMs ?? parentThreadSessionExpiresAtMs)
+        : null;
+
+    const checkOriginatingSession = () => {
+      if (originThreadSessionId) {
+        if (typeof accounts.getSessionState === "function") {
+          const st = accounts.getSessionState({ kind: "thread-session", sessionId: originThreadSessionId });
+          if (!st.active) return st;
+          const expiresAtMs =
+            explicitThreadExpiresAtMs !== null && st.expiresAtMs !== null
+              ? Math.min(explicitThreadExpiresAtMs, st.expiresAtMs)
+              : (st.expiresAtMs ?? explicitThreadExpiresAtMs);
+          if (expiresAtMs !== null && expiresAtMs <= clock()) return { active: false, reason: "expired", expiresAtMs };
+          return { active: true, reason: null, expiresAtMs };
+        }
+        if (!accounts.isThreadSessionActive(originThreadSessionId)) {
+          return { active: false, reason: "revoked", expiresAtMs: explicitThreadExpiresAtMs };
+        }
+        if (explicitThreadExpiresAtMs !== null && explicitThreadExpiresAtMs <= clock()) {
+          return { active: false, reason: "expired", expiresAtMs: explicitThreadExpiresAtMs };
+        }
+        return { active: true, reason: null, expiresAtMs: explicitThreadExpiresAtMs };
+      }
+      if (originUserSessionKey) {
+        if (typeof accounts.getSessionState === "function") {
+          const st = accounts.getSessionState({ kind: "user", sessionKey: originUserSessionKey });
+          if (!st.active) return st;
+          const expiresAtMs =
+            explicitUserExpiresAtMs !== null && st.expiresAtMs !== null
+              ? Math.min(explicitUserExpiresAtMs, st.expiresAtMs)
+              : (st.expiresAtMs ?? explicitUserExpiresAtMs);
+          if (expiresAtMs !== null && expiresAtMs <= clock()) return { active: false, reason: "expired", expiresAtMs };
+          return { active: true, reason: null, expiresAtMs };
+        }
+        if (typeof accounts.isUserSessionActive === "function" && !accounts.isUserSessionActive(originUserSessionKey)) {
+          return { active: false, reason: "revoked", expiresAtMs: explicitUserExpiresAtMs };
+        }
+        if (explicitUserExpiresAtMs !== null && explicitUserExpiresAtMs <= clock()) {
+          return { active: false, reason: "expired", expiresAtMs: explicitUserExpiresAtMs };
+        }
+        return { active: true, reason: null, expiresAtMs: explicitUserExpiresAtMs };
+      }
+      if (explicitUserExpiresAtMs !== null && explicitUserExpiresAtMs <= clock()) {
+        return { active: false, reason: "expired", expiresAtMs: explicitUserExpiresAtMs };
+      }
+      return { active: true, reason: null, expiresAtMs: explicitUserExpiresAtMs };
+    };
 
     // Steps 1-3 + CallLedger admission for top-level calls.
     let request;
@@ -235,21 +304,23 @@ export function createOperationDispatcher({
         };
       }
 
-      // If this is a nested call from an approved thread session, verify the parent thread session
-      // is still active and enforce the session's target confinement before running decideCall.
+      // Recheck originating user or thread session validity before deciding or dispatching.
+      const preSession = checkOriginatingSession();
+      if (!preSession.active) {
+        return {
+          outcome: "error",
+          error: {
+            code: "unauthenticated",
+            reason: preSession.reason ?? "revoked",
+            message: preSession.reason === "expired" ? "This Kiroshi session expired." : "This Kiroshi session is no longer active.",
+          },
+          effects: [],
+          progress: "not_started",
+        };
+      }
+
+      // If this is a nested call from an approved thread session, enforce target confinement before decideCall.
       if (nestedFromApprovedTool) {
-        if (parentThreadSessionId && !accounts.isThreadSessionActive(parentThreadSessionId)) {
-          return {
-            outcome: "error",
-            error: {
-              code: "unauthenticated",
-              reason: "revoked",
-              message: "The approved thread session is no longer active.",
-            },
-            effects: [],
-            progress: "not_started",
-          };
-        }
         if (parentThread && request.target?.kind === "server" && request.target.environmentId !== parentThread.environmentId) {
           return {
             outcome: "error",
@@ -354,7 +425,8 @@ export function createOperationDispatcher({
         requiredAccess,
         inFlightHostAccess: null,
         callerSessionId: callerModel.sessionId ?? null,
-        threadSessionId: callerModel.kind === "thread-session" ? callerModel.sessionId ?? null : parentThreadSessionId,
+        callerSessionKey: originSessionKey,
+        threadSessionId: originThreadSessionId,
         stop(kind, reason) {
           if (settled) return;
           settled = true;
@@ -382,13 +454,19 @@ export function createOperationDispatcher({
       }, Math.max(1, deadlineAt - clock()));
       deadlineTimer.unref?.();
 
+      const sessionExpiresAtMs = preSession.expiresAtMs;
+      const sessionExpiryHandle =
+        typeof sessionExpiresAtMs === "number" && Number.isFinite(sessionExpiresAtMs)
+          ? scheduleExpiry(sessionExpiresAtMs, () => entry.stop("interrupted", "access_revoked"), { clock })
+          : null;
+
       activeByInvocation.set(invocationId, entry);
       if (callKey) activeByCallKey.set(callKey, entry);
 
       // Live authority recheck used before EVERY host operation, EVERY resume, and EVERY result —
       // identical on both Controller and Agent invocations.
       const recheckInvocationAuthority = () => {
-        if (entry.threadSessionId && !accounts.isThreadSessionActive(entry.threadSessionId)) {
+        if (!checkOriginatingSession().active) {
           return { ok: false, reason: "access_revoked" };
         }
         const ownRelease = pluginManager.getRelease(plugin.pluginId, invocationVersion);
@@ -462,8 +540,11 @@ export function createOperationDispatcher({
           kind: callerModel.kind,
           userId: callerModel.userId,
           sessionId: callerModel.sessionId ?? null,
+          sessionKey: originSessionKey,
+          sessionExpiresAtMs: originThreadSessionId === null ? sessionExpiresAtMs : null,
           baseRevision: caller.baseRevision,
-          threadSessionId: entry.threadSessionId,
+          threadSessionId: originThreadSessionId,
+          threadSessionExpiresAtMs: originThreadSessionId !== null ? sessionExpiresAtMs : null,
           nestedFromApprovedTool: nestedFromApprovedTool || callerModel.kind === "thread-session",
         },
         invokeNested: ({ parentUserId, callerContext, parentThread: pThread, operation: nestedOp, target: nestedTarget, input: nestedInput, requestedThread, deadlineAt: nestedDeadline, signal: nestedSignal, depth: nextDepth }) =>
@@ -484,7 +565,10 @@ export function createOperationDispatcher({
             apiVersion,
             admitInLedger: false,
             nestedFromApprovedTool: Boolean(callerContext?.nestedFromApprovedTool),
+            parentSessionKey: callerContext?.sessionKey ?? null,
+            parentSessionExpiresAtMs: callerContext?.sessionExpiresAtMs ?? null,
             parentThreadSessionId: callerContext?.threadSessionId ?? null,
+            parentThreadSessionExpiresAtMs: callerContext?.threadSessionExpiresAtMs ?? null,
             parentThread: pThread ?? null,
             explicitDeadlineAt: nestedDeadline,
             signal: nestedSignal ? AbortSignal.any([abortController.signal, nestedSignal]) : abortController.signal,
@@ -515,6 +599,19 @@ export function createOperationDispatcher({
       };
 
       try {
+        const dispatchSessionCheck = checkOriginatingSession();
+        if (!dispatchSessionCheck.active) {
+          return {
+            outcome: "error",
+            error: {
+              code: "unauthenticated",
+              reason: dispatchSessionCheck.reason ?? "revoked",
+              message: dispatchSessionCheck.reason === "expired" ? "This Kiroshi session expired." : "This Kiroshi session is no longer active.",
+            },
+            effects: [],
+            progress: "not_started",
+          };
+        }
         if (target.kind === "controller") {
           return await controllerWorkerHost.invoke({
             invocationId,
@@ -571,6 +668,7 @@ export function createOperationDispatcher({
       } finally {
         settled = true;
         clearTimeout(deadlineTimer);
+        sessionExpiryHandle?.cancel();
         if (signal) signal.removeEventListener("abort", onExternalAbort);
         entry.inFlightHostAccess = null;
         activeByInvocation.delete(invocationId);

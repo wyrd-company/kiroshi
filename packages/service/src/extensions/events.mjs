@@ -304,10 +304,11 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       availabilityProvider = provider;
     },
 
-    /** Notifies all availability subscribers whose visible active targets changed. */
-    notifyAvailabilityChanged() {
+    /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */
+    notifyAvailabilityChanged(userId = null) {
       if (!availabilityProvider) return;
       for (const sub of [...availabilitySubs]) {
+        if (userId !== null && sub.user.userId !== userId) continue;
         const view = availabilityProvider(sub.user, sub.baseRevision);
         if (view) sub.push(view);
       }

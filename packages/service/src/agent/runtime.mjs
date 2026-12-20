@@ -9,6 +9,7 @@ import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion } from "@wyrd-co
 import WebSocket from "ws";
 
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
+import { createPairingPolicy, createSafeFetch } from "../extensions/transport.mjs";
 import { createAgentPackageStore } from "../plugins/manager.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
@@ -316,6 +317,7 @@ export async function startAgent(
       assignmentQueue: Promise.resolve(),
       packageRequests: new Map(), // integrity -> { chunks: Map<offset, Buffer>, resolve, reject, timer }
       invocations: new Map(), // invocationId -> running invocation entry
+      pendingThreadOps: new Map(), // requestId -> AbortController
       completedInvocations: new Set(), // invocationIds that sent `result` (awaiting possible crossing `cancel`)
       terminatedInvocations: new Set(), // invocationIds that already sent `terminated`
       sendFrame(message) {
@@ -339,6 +341,10 @@ export async function startAgent(
         for (const inv of [...conn.invocations.values()]) {
           inv.triggerStop("server_lost");
         }
+        for (const ac of [...conn.pendingThreadOps.values()]) {
+          if (!ac.signal.aborted) ac.abort();
+        }
+        conn.pendingThreadOps.clear();
       },
       stopTimers() {
         if (conn.handshakeTimer) {
@@ -419,7 +425,24 @@ export async function startAgent(
           }
           return { result: res === undefined ? null : res };
         }
-        const response = await fetch(authorization.url, {
+        const parsed = URL.parse(String(authorization.url ?? ""));
+        if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password || parsed.port === "0") {
+          return { error: { code: "denied", reason: "grant_missing", message: "External connection destination is not valid." } };
+        }
+        let safeFetch;
+        try {
+          const connPolicy = createPairingPolicy({
+            origin: new URL("https://agent-connection.invalid"),
+            listen,
+            boundAddress,
+            allowedOrigins: [parsed.origin],
+            ...(resolver ? { resolver } : {}),
+          });
+          safeFetch = createSafeFetch(connPolicy, { defaultTimeoutMs: Math.max(1, remainingMs) });
+        } catch {
+          return { error: { code: "denied", reason: "grant_missing", message: "External connection destination is not permitted by Agent destination policy." } };
+        }
+        const response = await safeFetch(authorization.url, {
           method: "POST",
           headers,
           body: JSON.stringify({ action: authorization.action, payload: authorization.payload }),
@@ -901,7 +924,11 @@ export async function startAgent(
         }
         case "revoke": {
           revoked = true;
-          // Terminate every running worker and send `terminated` before ending pairings.
+          // Abort any Controller-originated thread ops and terminate every running worker before ending pairings.
+          for (const ac of [...conn.pendingThreadOps.values()]) {
+            if (!ac.signal.aborted) ac.abort();
+          }
+          conn.pendingThreadOps.clear();
           const running = [...conn.invocations.values()];
           for (const inv of running) inv.triggerStop("agent_revoked");
           await Promise.allSettled(running.map((inv) => inv.finishedPromise));
@@ -962,6 +989,28 @@ export async function startAgent(
           inv?.onHostPerform(message.requestId, message.authorization);
           return;
         }
+        case "thread_perform": {
+          const ac = new AbortController();
+          conn.pendingThreadOps.set(message.requestId, ac);
+          void (async () => {
+            try {
+              const outcome = await serverSessions.performThreadHostOp({
+                pairingId: message.pairingId,
+                operation: message.operation,
+                threadId: message.threadId,
+                command: message.command,
+                args: message.args,
+                signal: ac.signal,
+              });
+              if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
+                conn.sendFrame({ type: "thread_outcome", requestId: message.requestId, outcome });
+              }
+            } finally {
+              conn.pendingThreadOps.delete(message.requestId);
+            }
+          })();
+          return;
+        }
         case "resume": {
           const inv = conn.invocations.get(message.invocationId);
           inv?.onResume(message.requestId, message.outcome);
@@ -1001,6 +1050,10 @@ export async function startAgent(
       for (const inv of [...conn.invocations.values()]) {
         inv.triggerStop("connection_lost");
       }
+      for (const ac of [...conn.pendingThreadOps.values()]) {
+        if (!ac.signal.aborted) ac.abort();
+      }
+      conn.pendingThreadOps.clear();
       if (activeConn === conn) activeConn = null;
       if (!stopped && !revoked) scheduleReconnect();
     });

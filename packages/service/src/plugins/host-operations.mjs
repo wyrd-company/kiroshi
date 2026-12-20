@@ -155,6 +155,7 @@ export function createHostOperations({
         method: "POST",
         headers: reqHeaders,
         body: JSON.stringify({ action: authorization.action, payload: authorization.payload }),
+        redirect: "error",
         signal: combinedSignal,
       });
       if (!response.ok) {
@@ -183,6 +184,14 @@ export function createHostOperations({
     }
     if (input.threadId !== undefined && input.threadId !== thread.threadId) {
       return { ok: false, outcome: sanitizeError("invalid_input", "The requested thread differs from the verified thread context.", { reason: "target_conflict" }) };
+    }
+    if (input.args && typeof input.args === "object" && !Array.isArray(input.args)) {
+      if (input.args.environmentId !== undefined && input.args.environmentId !== thread.environmentId) {
+        return { ok: false, outcome: sanitizeError("invalid_input", "The requested server differs from the verified thread context.", { reason: "target_conflict" }) };
+      }
+      if (input.args.threadId !== undefined && input.args.threadId !== thread.threadId) {
+        return { ok: false, outcome: sanitizeError("invalid_input", "The requested thread differs from the verified thread context.", { reason: "target_conflict" }) };
+      }
     }
     return { ok: true, thread };
   }

@@ -26,6 +26,7 @@ import {
   checkPinCompatibility,
   checkPluginRemoval,
   describeBackendExposure,
+  exposure as computeModelExposure,
   satisfiesRange,
   toInstalledPluginsModel,
   validateInstalledSet,
@@ -230,6 +231,71 @@ export function createPluginManager({
       };
     });
 
+  const sameExposure = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b);
+
+  /** Computes the exact contract `ExposureItem[]` that pinning `manifest` would activate on bound targets. */
+  const computeCandidatePinExposure = (controllerModel, manifest) => {
+    if (!controllerModel || !manifest?.release) return [];
+    const normalizedModel = {
+      revision: 0,
+      owners: [],
+      policies: [],
+      bindings: [],
+      pairings: [],
+      sessions: [],
+      ...controllerModel,
+      confirmedReach: controllerModel.confirmedReach ?? {},
+      controller: {
+        runtime: controllerRuntime,
+        reach,
+        active: [],
+        ...(controllerModel.controller ?? {}),
+      },
+      agents: (controllerModel.agents ?? []).map((agent) => ({
+        tags: [],
+        reach: ["agent"],
+        active: [],
+        ...agent,
+      })),
+    };
+    const existingRecord = pluginStore.plugins[manifest.pluginId];
+    const existingPinned = existingRecord?.releases?.[existingRecord.version];
+    const existingRevoked = Boolean(existingPinned && existingPinned.trust.revokedAt !== null);
+
+    // If the currently pinned release has had trust revoked, treat it as non-runnable prior state
+    // so re-trusting even the same version still lists every bound target for fresh confirmation.
+    const beforePlugins = existingRevoked
+      ? normalizedModel.plugins.map((plugin) =>
+          plugin.pluginId === manifest.pluginId
+            ? {
+                ...plugin,
+                version: "0.0.0-revoked",
+                releases: [
+                  ...plugin.releases,
+                  { ...manifest.release, version: "0.0.0-revoked", operations: [] },
+                ],
+              }
+            : plugin,
+        )
+      : normalizedModel.plugins;
+    const beforeModel = existingRevoked ? { ...normalizedModel, plugins: beforePlugins } : normalizedModel;
+
+    const existingModelPlugin = beforeModel.plugins.find((candidate) => candidate.pluginId === manifest.pluginId);
+    const nextPluginModel = {
+      pluginId: manifest.pluginId,
+      version: manifest.version,
+      releases: [
+        ...(existingModelPlugin?.releases ?? []).filter((rel) => rel.version !== manifest.version),
+        manifest.release,
+      ],
+    };
+    const afterPlugins = existingModelPlugin
+      ? beforeModel.plugins.map((candidate) => (candidate.pluginId === manifest.pluginId ? nextPluginModel : candidate))
+      : [...beforeModel.plugins, nextPluginModel];
+
+    return [...computeModelExposure(beforeModel, { ...beforeModel, plugins: afterPlugins })];
+  };
+
   function clearStagedEntry(stagedId) {
     const entry = staged.get(stagedId);
     if (!entry) return;
@@ -260,7 +326,7 @@ export function createPluginManager({
      * ANY JavaScript or WebAssembly code, and returns the trust inspection report.
      * Nothing is executed, installed, trusted or activated yet.
      */
-    async stagePackage(actor, source) {
+    async stagePackage(actor, source, { controllerModel = null } = {}) {
       assertOwner(actor, "stage a plugin package");
       const fetched = await fetchPackageSource(source);
       const stagedId = `stage-${randomUUID()}`;
@@ -322,6 +388,8 @@ export function createPluginManager({
         const existingManifest = existingRecord ? existingRecord.releases[existingRecord.version]?.manifest ?? null : null;
         const trustChange = assessTrustChange(existingManifest, manifest);
         const exposure = describeBackendExposure(manifest.backend?.runtime ?? null, reach);
+        const targetExposure = computeCandidatePinExposure(controllerModel, manifest);
+        const activatedTargets = targetExposure.map((item) => item.target);
 
         const packages = [
           { name: manifest.packageName, version: manifest.version, integrity: fetched.primary.integrity },
@@ -338,6 +406,7 @@ export function createPluginManager({
           dependencies: fetched.dependencies,
           packages,
           exposure,
+          targetExposure,
         };
         staged.set(stagedId, entry);
         log("plugin-staged", {
@@ -346,6 +415,7 @@ export function createPluginManager({
           version: manifest.version,
           runtime: manifest.backend?.runtime ?? null,
           runtimeChanged: trustChange.runtimeChanged,
+          activatedTargets: activatedTargets.length,
         });
 
         return {
@@ -360,7 +430,8 @@ export function createPluginManager({
           lifecycleScriptsDetected: manifest.lifecycleScriptsDetected,
           trustChange,
           exposure,
-          activatedTargets: [],
+          targetExposure,
+          activatedTargets,
         };
       } catch (error) {
         rmSync(stageDir, { recursive: true, force: true });
@@ -380,7 +451,7 @@ export function createPluginManager({
      * the working pin. Never reopens a failed/unvalidated startup gate. Installation alone activates
      * NOTHING on any target.
      */
-    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, controllerModel, getControllerModel = null, deadlineMs } = {}) {
+    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = null, deadlineMs } = {}) {
       assertOwner(actor, "trust and pin a plugin package");
       const entry = staged.get(stagedId);
       if (!entry) {
@@ -424,6 +495,32 @@ export function createPluginManager({
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
       }
 
+      const initialExposure = computeCandidatePinExposure(initialModel, manifest);
+      if (initialExposure.length > 0 && !sameExposure(confirm, initialExposure)) {
+        throw new PluginLifecycleError(
+          409,
+          "refused",
+          `Activating \`${manifest.pluginId}@${manifest.version}\` on bound targets requires exact owner exposure confirmation.`,
+          {
+            reason: "stale_confirmation",
+            names: [manifest.pluginId],
+            exposure: initialExposure,
+          },
+        );
+      }
+      if (initialExposure.length === 0 && confirm !== undefined && !sameExposure(confirm, [])) {
+        throw new PluginLifecycleError(
+          409,
+          "refused",
+          "What this upgrade exposes differs from what was confirmed. Review it again.",
+          {
+            reason: "stale_confirmation",
+            names: [manifest.pluginId],
+            exposure: [],
+          },
+        );
+      }
+
       // Now that the owner explicitly trusted this package (and confirmed any runtime transition),
       // validate backend exports inside the disposable worker BEFORE replacing the working pin.
       let backendValidation = null;
@@ -446,8 +543,9 @@ export function createPluginManager({
         backendValidation = check;
       }
 
-      // Re-check live pin and compatibility synchronously after the async worker await so an
-      // overlapping rollback, re-pin, removal or stage discard can never be silently overwritten.
+      // Re-check live pin, target exposure, and compatibility synchronously after the async worker
+      // await so an overlapping rollback, re-pin, removal, stage discard, or newly added target can
+      // never commit without matching confirmation.
       if (staged.get(stagedId) !== entry) {
         throw new PluginLifecycleError(409, "refused", "Staged plugin package is no longer active.", {
           reason: "stale_confirmation",
@@ -475,6 +573,19 @@ export function createPluginManager({
         );
       }
       const liveModel = typeof getControllerModel === "function" ? getControllerModel() : controllerModel;
+      const postExposure = computeCandidatePinExposure(liveModel, manifest);
+      if ((postExposure.length > 0 && !sameExposure(confirm, postExposure)) || (confirm !== undefined && !sameExposure(confirm, postExposure))) {
+        throw new PluginLifecycleError(
+          409,
+          "refused",
+          `What \`${manifest.pluginId}@${manifest.version}\` exposes changed while validation was in flight; review and confirm the updated targets again.`,
+          {
+            reason: "stale_confirmation",
+            names: [manifest.pluginId],
+            exposure: postExposure,
+          },
+        );
+      }
       const placementMoved = Boolean(liveModel && initialModel && liveModel.revision !== initialModel.revision);
       if (pinEpoch !== snapshotEpoch || placementMoved) {
         const postCompat = checkPinCompatibility({
@@ -548,18 +659,19 @@ export function createPluginManager({
         packages: entry.packages,
         backendValidation,
         retainedVersions: Object.keys(nextReleases).sort(),
-        activatedTargets: [],
+        confirmedExposure: postExposure,
+        activatedTargets: postExposure.map((item) => item.target),
       };
     },
 
     /**
      * Switches a plugin's single pin to a previously trusted retained release (offline rollback or
      * re-pin without registry access). Verifies retained SHA-512 tarballs, trust state, fresh
-     * runtime confirmation if runtime differs, dependencies, cycles, and assigned targets, then
-     * ALWAYS reconstructs the executable tree from the verified tarballs so unchecked on-disk
-     * edits are never reused.
+     * runtime confirmation if runtime differs, exact target exposure confirmation, dependencies,
+     * cycles, and assigned targets, then ALWAYS reconstructs the executable tree from the verified
+     * tarballs so unchecked on-disk edits are never reused.
      */
-    pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, controllerModel } = {}) {
+    pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, confirm = undefined, controllerModel } = {}) {
       assertOwner(actor, "change a plugin version pin");
       const record = pluginStore.plugins[pluginId];
       if (!record) {
@@ -617,6 +729,20 @@ export function createPluginManager({
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
       }
 
+      const pinExposure = computeCandidatePinExposure(controllerModel, targetRelease.manifest);
+      if ((pinExposure.length > 0 && !sameExposure(confirm, pinExposure)) || (confirm !== undefined && !sameExposure(confirm, pinExposure))) {
+        throw new PluginLifecycleError(
+          409,
+          "refused",
+          `Pinning \`${pluginId}@${version}\` activates it on bound targets; review and confirm the exact target exposure before committing.`,
+          {
+            reason: "stale_confirmation",
+            names: [pluginId],
+            exposure: pinExposure,
+          },
+        );
+      }
+
       // Always reconstruct the executable tree from the verified tarballs (never reuse unchecked files).
       const destDir = releaseDir(pluginId, version);
       extractPackageWithDependencies(destDir, loaded.primaryBytes, loaded.depEntries);
@@ -631,6 +757,8 @@ export function createPluginManager({
         integrity: targetRelease.integrity,
         packages: targetRelease.packages,
         offlineRollback: true,
+        confirmedExposure: pinExposure,
+        activatedTargets: pinExposure.map((item) => item.target),
       };
     },
 
@@ -827,15 +955,26 @@ export function createPluginManager({
         .map((pluginId) => this.getInstalledPlugin(pluginId));
     },
 
-    /** Projects installed, currently trusted backend plugins into `service-contract`'s `InstalledPlugin[]`. */
+    /**
+     * Projects installed backend plugins into `service-contract`'s `InstalledPlugin[]`.
+     * Keeps a revoked pin represented (with zero runnable operations) so policies still naming it
+     * never fail assignment/availability reads, while Controller/Agent activation keeps it stopped.
+     */
     toControllerPlugins() {
       const entries = [];
       for (const record of Object.values(pluginStore.plugins)) {
         const pinned = record.releases[record.version];
-        if (!pinned || pinned.trust.revokedAt !== null || !pinned.manifest.release) continue;
-        const releases = Object.values(record.releases)
-          .filter((rel) => rel.trust.revokedAt === null && rel.manifest.release !== null)
-          .map((rel) => rel.manifest.release);
+        if (!pinned || !pinned.manifest.release) continue;
+        const isRevoked = pinned.trust.revokedAt !== null;
+        const releases = [];
+        for (const rel of Object.values(record.releases)) {
+          if (!rel.manifest.release) continue;
+          if (rel.version === record.version) {
+            releases.push(isRevoked ? { ...rel.manifest.release, operations: [] } : rel.manifest.release);
+          } else if (rel.trust.revokedAt === null) {
+            releases.push(rel.manifest.release);
+          }
+        }
         entries.push({
           pluginId: record.pluginId,
           version: record.version,

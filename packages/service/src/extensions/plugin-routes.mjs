@@ -60,6 +60,8 @@ export function createPluginRoutes({
         const caller = {
           kind: verified.kind ?? "user",
           userId: verified.user.userId,
+          sessionKey: verified.key,
+          sessionExpiresAtMs: verified.expiresAtMs,
           ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
           ...(verified.thread ? { thread: verified.thread } : {}),
           ...(verified.tools ? { tools: verified.tools } : {}),
@@ -170,7 +172,25 @@ export function createPluginRoutes({
             assignedTargets,
           };
         });
-        return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed }];
+        const targetReach = assignment.targets.map((entry) => {
+          const isController = entry.target.kind === "controller";
+          const key = isController ? "controller" : entry.target.agentId;
+          const ownStore = isController ? "controller" : "agent";
+          const reach = isController
+            ? [...model.controller.reach]
+            : [...(model.agents.find((candidate) => candidate.agentId === entry.target.agentId)?.reach ?? ["agent"])];
+          const confirmedStores = [...(model.confirmedReach?.[key] ?? [])];
+          const additionalStores = reach.filter((store) => store !== ownStore);
+          return {
+            key,
+            target: entry.target,
+            ownStore,
+            reach,
+            additionalStores,
+            confirmedStores,
+          };
+        });
+        return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed, targetReach }];
       },
     ],
     [
@@ -182,7 +202,7 @@ export function createPluginRoutes({
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send a plugin source object, such as { kind: 'local', directory } or { kind: 'public-registry', packageName, version, registryUrl }.");
         }
-        return [201, await plugins.stagePackage(user, body)];
+        return [201, await plugins.stagePackage(user, body, { controllerModel: agents.getControllerModel(user.userId) })];
       },
     ],
     [
@@ -192,14 +212,15 @@ export function createPluginRoutes({
         const { user } = authenticate(request);
         const body = await readJson(request);
         if (typeof body !== "object" || body === null || typeof body.stagedId !== "string") {
-          throw malformed("Send { stagedId, confirmRuntimeChange? }.");
+          throw malformed("Send { stagedId, confirmRuntimeChange?, confirm? }.");
         }
         const result = await plugins.trustAndPin(user, {
           stagedId: body.stagedId,
           confirmRuntimeChange: body.confirmRuntimeChange === true,
+          ...(body.confirm !== undefined ? { confirm: body.confirm } : {}),
           getControllerModel: () => agents.getControllerModel(user.userId),
         });
-        agents.syncAfterPluginMutation(user, "plugin.trust", result.pluginId);
+        agents.syncAfterPluginMutation(user, "plugin.trust", result.pluginId, result.confirmedExposure);
         return [201, result];
       },
     ],
@@ -210,16 +231,17 @@ export function createPluginRoutes({
         const { user } = authenticate(request);
         const body = await readJson(request);
         if (typeof body !== "object" || body === null || typeof body.pluginId !== "string" || typeof body.version !== "string") {
-          throw malformed("Send { pluginId, version, confirmRuntimeChange? }.");
+          throw malformed("Send { pluginId, version, confirmRuntimeChange?, confirm? }.");
         }
         const controllerModel = agents.getControllerModel(user.userId);
         const result = plugins.pinVersion(user, {
           pluginId: body.pluginId,
           version: body.version,
           confirmRuntimeChange: body.confirmRuntimeChange === true,
+          ...(body.confirm !== undefined ? { confirm: body.confirm } : {}),
           controllerModel,
         });
-        agents.syncAfterPluginMutation(user, "plugin.pin", result.pluginId);
+        agents.syncAfterPluginMutation(user, "plugin.pin", result.pluginId, result.confirmedExposure);
         return [200, result];
       },
     ],

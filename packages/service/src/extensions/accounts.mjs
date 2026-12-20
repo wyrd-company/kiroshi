@@ -132,6 +132,37 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       return session.expiresAt > clock();
     },
 
+    /** Checks whether a user session key (SHA-256 digest) is currently active (not revoked or expired). */
+    isUserSessionActive(key) {
+      const session = sessions[key];
+      if (!session || !users[session.userId]) return false;
+      if (session.revokedAt !== undefined) return false;
+      return session.expiresAt > clock();
+    },
+
+    /** Returns live validity and expiry timestamp for a user session key or approved thread session ID. */
+    getSessionState({ kind, sessionKey, sessionId } = {}) {
+      if (kind === "thread-session" || sessionId) {
+        const session = sessionId
+          ? Object.values(threadSessions).find((candidate) => candidate.sessionId === sessionId)
+          : sessionKey
+            ? threadSessions[sessionKey]
+            : null;
+        if (!session || !users[session.userId]) return { active: false, reason: "invalid", expiresAtMs: null };
+        if (session.revokedAt !== undefined) return { active: false, reason: "revoked", expiresAtMs: session.expiresAt };
+        if (session.expiresAt <= clock()) return { active: false, reason: "expired", expiresAtMs: session.expiresAt };
+        return { active: true, reason: null, expiresAtMs: session.expiresAt };
+      }
+      if (sessionKey) {
+        const session = sessions[sessionKey];
+        if (!session || !users[session.userId]) return { active: false, reason: "invalid", expiresAtMs: null };
+        if (session.revokedAt !== undefined) return { active: false, reason: "revoked", expiresAtMs: session.expiresAt };
+        if (session.expiresAt <= clock()) return { active: false, reason: "expired", expiresAtMs: session.expiresAt };
+        return { active: true, reason: null, expiresAtMs: session.expiresAt };
+      }
+      return { active: true, reason: null, expiresAtMs: null };
+    },
+
     /**
      * Checks a bearer credential (either a Kiroshi user session or an approved thread session).
      * Returns the caller, or the contract's authentication reason: `missing`, `invalid`, `expired` or `revoked`.

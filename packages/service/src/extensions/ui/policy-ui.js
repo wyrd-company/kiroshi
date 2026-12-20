@@ -8,6 +8,7 @@ const API_VERSION = "1.0";
 export function createPolicyUi({ $, api, showToast, getUser }) {
   const pState = {
     plugins: [],
+    targetReach: [],
     policies: [],
     bindings: [],
     agents: [],
@@ -17,6 +18,8 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     staged: null,
     pendingChange: null,
   };
+
+  const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);
 
   const contractApi = (path, opts = {}) =>
     api(path, {
@@ -54,8 +57,8 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     if (box) box.hidden = true;
   }
 
-  function showExposureConfirmation(change, exposure) {
-    pState.pendingChange = { change, exposure };
+  function showExposureConfirmation(change, exposure, errorPrefix = "policies") {
+    pState.pendingChange = { change, exposure, errorPrefix };
     const box = $("exposure-confirm-box");
     const list = $("exposure-confirm-list");
     list.replaceChildren();
@@ -86,7 +89,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       return false;
     }
     if (res.body.outcome === "confirmation_required") {
-      showExposureConfirmation(change, res.body.exposure);
+      showExposureConfirmation(change, res.body.exposure, errorPrefix);
       showToast("Review and confirm exposure before committing this placement change.");
       return false;
     }
@@ -458,7 +461,9 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       currentTd.append(curStack);
       tr.append(currentTd);
 
-      // Last confirmed Agent state (explicitly distinguished as stale when disconnected or lagging).
+      // Last confirmed Agent state: stale ONLY when disconnected or when this Agent still owes
+      // an acknowledgement for its own assignment (unrelated global revisions never make an
+      // unaffected connected Agent stale).
       const ackTd = document.createElement("td");
       ackTd.dataset.label = "Last Confirmed Agent State";
       const ackStack = document.createElement("div");
@@ -469,12 +474,28 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
         never.textContent = "Never reconciled";
         ackStack.append(never);
       } else {
-        const isStale = !agent.connected || agent.acknowledged.revision < currentRev;
+        const isDisconnected = !agent.connected;
+        const owesAck =
+          agent.reason === "reconciling" ||
+          assignedList.some((p) => p.status === "inactive" && p.reason === "reconciling") ||
+          agent.acknowledged.active.some(
+            (ackPlugin) =>
+              !assignedList.some(
+                (assigned) =>
+                  assigned.pluginId === ackPlugin.pluginId &&
+                  assigned.version === ackPlugin.version &&
+                  assigned.reason !== "incompatible" &&
+                  assigned.reason !== "exposure_unconfirmed",
+              ),
+          );
+        const isStale = isDisconnected || owesAck;
         const ackBadge = document.createElement("span");
         ackBadge.className = isStale ? "badge badge-warning" : "badge badge-success";
-        ackBadge.textContent = isStale
-          ? `Stale report · rev ${agent.acknowledged.revision} (last confirmed before disconnect/change)`
-          : `Confirmed · rev ${agent.acknowledged.revision}`;
+        ackBadge.textContent = isDisconnected
+          ? `Stale report · rev ${agent.acknowledged.revision} (last confirmed before disconnect)`
+          : owesAck
+            ? `Pending acknowledgement · rev ${agent.acknowledged.revision} (awaiting this Agent's update)`
+            : `Confirmed · rev ${agent.acknowledged.revision}`;
         ackStack.append(ackBadge);
         const activeText = document.createElement("span");
         activeText.className = "muted";
@@ -582,12 +603,17 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
 
   function renderAssignmentAndHistory() {
     const view = pState.assignment;
+    const user = getUser();
+    const isOwner = Boolean(user?.owner);
+    const reachByKey = new Map((pState.targetReach ?? []).map((item) => [item.key, item]));
     $("assignment-rev-badge").textContent = `rev ${view.revision}`;
     const tbody = $("assignment-tbody");
     tbody.replaceChildren();
 
     for (const entry of view.targets) {
       const tr = document.createElement("tr");
+      const tKey = targetKey(entry.target);
+      tr.dataset.targetKey = tKey;
       const targetTh = document.createElement("th");
       targetTh.scope = "row";
       targetTh.textContent = targetLabel(entry.target);
@@ -618,14 +644,49 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
           row.append(code, status, bindingsChip);
           stack.append(row);
         }
+        const hasUnconfirmedExposure = entry.plugins.some((p) => p.status === "inactive" && p.reason === "exposure_unconfirmed");
+        if (hasUnconfirmedExposure) {
+          const reachInfo = reachByKey.get(tKey);
+          const additional = reachInfo?.additionalStores ?? [];
+          const fullReach = reachInfo?.reach ?? [];
+          const reachRow = document.createElement("div");
+          reachRow.className = "setting-row";
+          const reachNote = document.createElement("span");
+          reachNote.className = "muted";
+          reachNote.textContent =
+            additional.length > 0
+              ? `Additional stores reachable on this target: ${additional.join(", ")} (full reach: ${fullReach.join(", ")})`
+              : "Additional target store exposure requires owner confirmation.";
+          reachRow.append(reachNote);
+          if (isOwner && fullReach.length > 0) {
+            const confirmReachBtn = document.createElement("button");
+            confirmReachBtn.type = "button";
+            confirmReachBtn.className = "btn btn-primary";
+            confirmReachBtn.dataset.action = "confirm-reach";
+            confirmReachBtn.dataset.targetKey = tKey;
+            confirmReachBtn.textContent = `Confirm reach (${fullReach.join(", ")})`;
+            confirmReachBtn.addEventListener("click", () => {
+              void submitChange(
+                { kind: "reach.confirm", target: entry.target, stores: fullReach },
+                undefined,
+                "assignment",
+              );
+            });
+            reachRow.append(confirmReachBtn);
+          } else {
+            const ownerOnlyNote = document.createElement("span");
+            ownerOnlyNote.className = "badge badge-neutral";
+            ownerOnlyNote.textContent = "Owner confirmation required";
+            reachRow.append(ownerOnlyNote);
+          }
+          stack.append(reachRow);
+        }
         pluginsTd.append(stack);
       }
       tr.append(pluginsTd);
       tbody.append(tr);
     }
 
-    const user = getUser();
-    const isOwner = Boolean(user?.owner);
     $("placement-history-section").hidden = !isOwner;
     if (isOwner) {
       const hBody = $("placement-history-tbody");
@@ -674,7 +735,10 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       user.owner ? api("controller/history") : Promise.resolve({ ok: false }),
     ]);
 
-    if (pluginsRes.ok) pState.plugins = pluginsRes.body.plugins ?? [];
+    if (pluginsRes.ok) {
+      pState.plugins = pluginsRes.body.plugins ?? [];
+      pState.targetReach = pluginsRes.body.targetReach ?? [];
+    }
     if (agentsRes.ok) pState.agents = agentsRes.body.agents ?? [];
     if (assignRes.ok) pState.assignment = assignRes.body ?? { revision: 0, targets: [] };
     if (sessionsRes.ok) pState.sessions = sessionsRes.body.sessions ?? [];
@@ -724,6 +788,17 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       pState.staged = res.body;
       $("plugin-staged-summary").textContent = `${res.body.pluginId}@${res.body.version} (${res.body.integrity}) — lifecycle scripts permanently disabled.`;
       $("plugin-staged-exposure").textContent = res.body.exposure?.summary ?? "";
+      const targetExposure = Array.isArray(res.body.targetExposure) ? res.body.targetExposure : [];
+      const targetsList = $("plugin-staged-targets");
+      targetsList.replaceChildren();
+      for (const item of targetExposure) {
+        const li = document.createElement("li");
+        li.textContent = formatExposure(item);
+        targetsList.append(li);
+      }
+      targetsList.hidden = targetExposure.length === 0;
+      $("plugin-exposure-confirm-wrap").hidden = targetExposure.length === 0;
+      $("plugin-exposure-confirm").checked = false;
       const needsRtConfirm = Boolean(res.body.trustChange?.runtimeChanged);
       $("plugin-runtime-confirm-wrap").hidden = !needsRtConfirm;
       $("plugin-runtime-confirm").checked = false;
@@ -734,22 +809,46 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     $("plugin-trust-btn").addEventListener("click", async () => {
       if (!pState.staged) return;
       clearSectionError("plugins");
+      const stagedExposure = Array.isArray(pState.staged.targetExposure) ? pState.staged.targetExposure : [];
+      if (stagedExposure.length > 0 && !$("plugin-exposure-confirm").checked) {
+        showSectionError("plugins", "Exposure confirmation required", "Review and check the target exposure confirmation box before activating this upgrade on bound targets.");
+        return;
+      }
       const res = await api("plugins/trust", {
         method: "POST",
         body: {
           stagedId: pState.staged.stagedId,
           confirmRuntimeChange: $("plugin-runtime-confirm").checked,
+          ...(stagedExposure.length > 0 ? { confirm: stagedExposure } : {}),
         },
       });
       if (!res.ok) {
-        showSectionError("plugins", "Trust & pin refused", res.body?.error?.message || "Could not trust package.");
+        const err = res.body?.error ?? {};
+        if (Array.isArray(err.exposure) && err.exposure.length > 0) {
+          pState.staged = { ...pState.staged, targetExposure: err.exposure };
+          const targetsList = $("plugin-staged-targets");
+          targetsList.replaceChildren();
+          for (const item of err.exposure) {
+            const li = document.createElement("li");
+            li.textContent = formatExposure(item);
+            targetsList.append(li);
+          }
+          targetsList.hidden = false;
+          $("plugin-exposure-confirm-wrap").hidden = false;
+          $("plugin-exposure-confirm").checked = false;
+        }
+        showSectionError("plugins", "Trust & pin refused", err.message || "Could not trust package.");
         return;
       }
       const pinned = res.body;
       pState.staged = null;
       $("plugin-staged-card").hidden = true;
       await loadAll();
-      showToast(`Trusted and pinned ${pinned.pluginId}@${pinned.version}. Bind it in a policy to run it.`);
+      showToast(
+        pinned.activatedTargets?.length > 0
+          ? `Trusted and pinned ${pinned.pluginId}@${pinned.version} across ${pinned.activatedTargets.length} bound target(s).`
+          : `Trusted and pinned ${pinned.pluginId}@${pinned.version}. Bind it in a policy to run it.`,
+      );
     });
 
     $("plugin-discard-btn").addEventListener("click", () => {
@@ -786,8 +885,8 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
 
     $("exposure-confirm-btn").addEventListener("click", async () => {
       if (!pState.pendingChange) return;
-      const { change, exposure } = pState.pendingChange;
-      await submitChange(change, exposure, "policies");
+      const { change, exposure, errorPrefix } = pState.pendingChange;
+      await submitChange(change, exposure, errorPrefix ?? "policies");
     });
 
     $("exposure-cancel-btn").addEventListener("click", clearExposureConfirmation);
@@ -817,6 +916,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     loadAll,
     reset() {
       pState.plugins = [];
+      pState.targetReach = [];
       pState.policies = [];
       pState.bindings = [];
       pState.agents = [];

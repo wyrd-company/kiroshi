@@ -100,6 +100,9 @@ export function createExtensions({
   });
   pairings.attachEvents(events);
   agents.attach({ pairings, events, plugins, dispatcher });
+  const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
+    events.notifyAvailabilityChanged(userId);
+  });
   events.attachAvailabilityProvider((user, baseRevision) => {
     const model = agents.getControllerModel(user.userId);
     const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
@@ -167,6 +170,7 @@ export function createExtensions({
       else socket.destroy();
     },
     async close() {
+      unsubConfigAvailability?.();
       dispatcher.close();
       await agents.close();
       await events.close();

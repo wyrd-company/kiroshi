@@ -573,6 +573,18 @@ export function createAgentServerSessions({
         });
         return { result };
       } catch (error) {
+        if (signal?.aborted) {
+          return { error: { code: "cancelled", message: "The thread host operation was cancelled." } };
+        }
+        if (error?.name === "T3PreconditionError") {
+          return {
+            error: {
+              code: "invalid_input",
+              reason: "malformed_request",
+              message: "The thread command or payload is not supported by the T3 Code server.",
+            },
+          };
+        }
         if (error?.kiroshiReason === "server_changed") {
           entry.open = false;
           entry.reportedEnvironmentId = null;

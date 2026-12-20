@@ -11,7 +11,7 @@
 //   `agent.tags`, `reach.confirm`) executed through the contract's `applyChange`.
 // - Agent-mediated pairing (`pair`), pairing removal (`end_pairing`), definitive stock rejection
 //   (`session_rejected`), revocation (`revoke`), and thread event routing (`routeFromAgent`).
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import {
@@ -47,6 +47,7 @@ import {
   verifyChallenge,
 } from "../agent/crypto.mjs";
 import { cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
+import { PairingError } from "./pairings.mjs";
 import { readRecord, writeRecord } from "./store.mjs";
 
 export const AGENT_WS_PATH = "/ws/agent";
@@ -341,6 +342,7 @@ export function createAgents({
       heldPairings: new Set(),
       pendingPairs: new Map(), // pairingId -> { resolve, reject, timer }
       pendingEnds: new Map(), // pairingId -> { resolve, timer }
+      pendingThreadOps: new Map(), // requestId -> { resolve, reject, timer, cleanup }
       revokeWaiter: null,
       controllerSeq: 0,
       agentSeq: 0,
@@ -432,6 +434,11 @@ export function createAgents({
         eventsBridge?.notifyHolderLost(agent.server.environmentId, "server_lost");
         for (const inv of [...conn.invocations.values()]) {
           inv.markServerLost();
+        }
+        for (const [requestId, pending] of [...conn.pendingThreadOps.entries()]) {
+          conn.pendingThreadOps.delete(requestId);
+          pending.cleanup();
+          pending.reject(new PairingError(503, "unavailable", "The server alongside this Agent became unavailable.", { reason: "server_unavailable", target: { kind: "server", environmentId: agent.server.environmentId } }));
         }
         eventsBridge?.notifyAvailabilityChanged?.();
       }
@@ -816,6 +823,20 @@ export function createAgents({
           inv?.onHostOutcome(message.requestId, message.outcome);
           return;
         }
+        case "thread_outcome": {
+          const pending = conn.pendingThreadOps.get(message.requestId);
+          if (!pending) return;
+          conn.pendingThreadOps.delete(message.requestId);
+          pending.cleanup();
+          if (Object.hasOwn(message.outcome, "result")) {
+            pending.resolve(message.outcome.result);
+          } else {
+            const err = message.outcome.error ?? { code: "backend_failed", message: "The Agent could not complete the thread operation." };
+            const { code, message: errMessage, ...details } = err;
+            pending.reject(new PairingError(502, code, errMessage, details));
+          }
+          return;
+        }
         case "result": {
           const inv = conn.invocations.get(message.invocationId);
           inv?.onResult(message.outcome);
@@ -924,6 +945,11 @@ export function createAgents({
         conn.invocations.delete(invocationId);
         inv.onConnectionLost();
       }
+      for (const [requestId, pending] of [...conn.pendingThreadOps.entries()]) {
+        conn.pendingThreadOps.delete(requestId);
+        pending.cleanup();
+        pending.reject(new PairingError(503, "unavailable", "The Kiroshi Agent disconnected during the thread operation.", { reason: "agent_disconnected", target: { kind: "server", environmentId: conn.environmentId ?? "unknown" } }));
+      }
       if (conn.revokeWaiter) {
         const finish = conn.revokeWaiter;
         conn.revokeWaiter = null;
@@ -945,15 +971,27 @@ export function createAgents({
     });
   };
 
-  /** Sends `revoke` to a connected Agent and waits a bounded time for terminations and deletion acks. */
-  async function revokeLiveConnection(agent) {
+  /** Marks a live Agent connection as revoking and settles its active invocations/thread ops as revoked before pairing listeners run. */
+  function markLiveConnectionRevoking(agent) {
     const conn = connections.get(agent.agentId);
-    if (!conn) return;
+    if (!conn) return null;
     conn.revoking = true;
-    eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
     for (const inv of [...conn.invocations.values()]) {
       inv.markRevoked();
     }
+    for (const [requestId, pending] of [...conn.pendingThreadOps.entries()]) {
+      conn.pendingThreadOps.delete(requestId);
+      pending.cleanup();
+      pending.reject(new PairingError(503, "unavailable", "The server's Kiroshi Agent was revoked.", { reason: "agent_revoked", target: { kind: "server", environmentId: agent.server.environmentId } }));
+    }
+    return conn;
+  }
+
+  /** Sends `revoke` to a connected Agent and waits a bounded time for terminations and deletion acks. */
+  async function revokeLiveConnection(agent) {
+    const conn = markLiveConnectionRevoking(agent);
+    if (!conn) return;
+    eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
     if (conn.phase === "reconciled" && conn.socket.readyState === conn.socket.OPEN) {
       const wait =
         conn.heldPairings.size > 0 || conn.invocations.size > 0
@@ -1006,7 +1044,7 @@ export function createAgents({
     },
 
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
-    syncAfterPluginMutation(actor, kind, pluginId) {
+    syncAfterPluginMutation(actor, kind, pluginId, confirmedExposure = []) {
       const beforeRevision = stored.revision;
       if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust") {
         // Bump revision when an assigned plugin's pin or trust changes so connected Agents acknowledge the new revision.
@@ -1019,7 +1057,7 @@ export function createAgents({
             pluginId,
             owner: actor ? { userId: actor.userId, name: actor.name ?? null, email: actor.email ?? null, subject: actor.subject } : null,
             at: new Date(clock()).toISOString(),
-            exposure: [],
+            exposure: Array.isArray(confirmedExposure) ? [...confirmedExposure] : [],
           });
           saveAgents();
         }
@@ -1129,6 +1167,7 @@ export function createAgents({
               pluginId: request.change.pluginId,
               version: request.change.version,
               confirmRuntimeChange: true,
+              confirm: request.confirm,
               controllerModel: before,
             });
           } else if (request.change.kind === "plugin.remove") {
@@ -1177,6 +1216,9 @@ export function createAgents({
         saveAgents();
 
         for (const { agent } of revokedAgents) {
+          // Mark the Agent's active invocations revoked BEFORE ending pairings so pairing-ended
+          // listeners cannot emit a spurious `cancel(access_revoked)` ahead of `revoke`.
+          markLiveConnectionRevoking(agent);
           eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
           const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_revoked") : [];
           if (ended.length > 0) {
@@ -1515,6 +1557,71 @@ export function createAgents({
       if (reason === undefined) return { state: "confirmed" };
       if (reason === "server_changed") return { state: "changed", reason: "server_changed", reported: rt.observedServer?.environmentId };
       return { state: "unavailable", reason };
+    },
+
+    /** Routes a Controller-authorized `thread.read` or `thread.command` to the Agent holding the pairing. */
+    performThreadOp(agentId, { pairingId, environmentId, operation, threadId, command, args, signal }) {
+      const targetNamed = { kind: "server", environmentId };
+      const agent = findStored(agentId);
+      if (!agent || agent.state !== "approved" || agent.server.environmentId !== environmentId) {
+        return Promise.reject(new PairingError(503, "unavailable", "No approved Agent is registered for this server.", { reason: agent?.state === "revoked" ? "agent_revoked" : "no_agent", target: targetNamed }));
+      }
+      const conn = connections.get(agentId);
+      const rt = getRuntime(agentId);
+      if (!conn || conn.socket.readyState !== conn.socket.OPEN) {
+        return Promise.reject(new PairingError(503, "unavailable", "The server's Kiroshi Agent is disconnected.", { reason: "agent_disconnected", target: targetNamed }));
+      }
+      if (conn.phase !== "reconciled") {
+        return Promise.reject(new PairingError(503, "unavailable", "The server's Kiroshi Agent is still reconciling.", { reason: "reconciling", target: targetNamed }));
+      }
+      if (conn.revoking) {
+        return Promise.reject(new PairingError(503, "unavailable", "The server's Kiroshi Agent was revoked.", { reason: "agent_revoked", target: targetNamed }));
+      }
+      if (rt.serverState !== "confirmed") {
+        const reason = rt.serverState === "changed" ? "server_changed" : rt.serverState === "unavailable" ? "server_unavailable" : "server_unconfirmed";
+        return Promise.reject(new PairingError(503, "unavailable", "The server alongside this Kiroshi Agent is not confirmed.", { reason, target: targetNamed }));
+      }
+      if (!conn.heldPairings.has(pairingId)) {
+        return Promise.reject(new PairingError(403, "denied", "You do not hold an active pairing on this Agent.", { reason: "no_pairing" }));
+      }
+      if (signal?.aborted) {
+        return Promise.reject(new PairingError(409, "cancelled", "The thread operation was cancelled."));
+      }
+
+      const requestId = `thop-${randomUUID()}`;
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          conn.pendingThreadOps.delete(requestId);
+          cleanup();
+          reject(new PairingError(409, "cancelled", "The thread operation was cancelled."));
+        };
+        const timer = setTimeout(() => {
+          conn.pendingThreadOps.delete(requestId);
+          cleanup();
+          reject(new PairingError(504, "timeout", "The Agent did not complete the thread operation in time."));
+        }, pairTimeoutMs);
+        timer.unref?.();
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        conn.pendingThreadOps.set(requestId, { resolve, reject, timer, cleanup });
+        const sent = conn.sendFrame({
+          type: "thread_perform",
+          requestId,
+          pairingId,
+          operation,
+          threadId,
+          ...(command !== undefined ? { command } : {}),
+          ...(args !== undefined ? { args } : {}),
+        });
+        if (!sent) {
+          conn.pendingThreadOps.delete(requestId);
+          cleanup();
+          reject(new PairingError(503, "unavailable", "The server's Kiroshi Agent is disconnected.", { reason: "agent_disconnected", target: targetNamed }));
+        }
+      });
     },
 
     /** Requests an approved, connected, reconciled Agent (before or after readiness) to pair. */
