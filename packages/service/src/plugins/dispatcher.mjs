@@ -646,6 +646,7 @@ export function createOperationDispatcher({
         // Remote Agent dispatch over live Controller <-> Agent WebSocket channel.
         const dispatched = agents.dispatchRemoteInvocation({
           invocationId,
+          ...(recordId !== undefined ? { recordId } : {}),
           callId: request.callId,
           target,
           plugin,

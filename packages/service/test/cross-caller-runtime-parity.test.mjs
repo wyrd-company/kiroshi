@@ -340,6 +340,7 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     connector: fakeServers.connector,
     owners: ["owner-1"],
     clock,
+    jobOptions: { tickIntervalMs: 0 },
     extraOptions: { "pairing-origins": JSON.stringify(["https://dep.example"]) },
     connectionExecutor: sharedConnectionExecutor,
   });

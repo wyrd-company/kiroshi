@@ -526,6 +526,7 @@ export async function startAgent(
         try {
           const res = await workerHost.invoke({
             invocationId: message.invocationId,
+            ...(message.recordId !== undefined ? { recordId: message.recordId } : {}),
             callId: message.invocationId,
             userId: message.caller.userId,
             pluginId: message.plugin.pluginId,

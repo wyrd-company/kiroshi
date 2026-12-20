@@ -20,7 +20,7 @@ import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
-import { checkPrivate, privateDirectory } from "./store.mjs";
+import { acquireStoreLock, checkPrivate, privateDirectory } from "./store.mjs";
 
 /** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
 export const CONTROLLER_STORE = "controller";
@@ -57,6 +57,8 @@ export function createExtensions({
   resolver,
 }) {
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
+  const storeLock = acquireStoreLock(dir);
+  try {
   const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
   const configuration = createConfiguration({ dir, log });
   const accounts = createAccounts({
@@ -112,7 +114,8 @@ export function createExtensions({
     plugins,
     dispatcher,
     clock,
-    tickIntervalMs: jobOptions.tickIntervalMs ?? 0,
+    tickIntervalMs: jobOptions.tickIntervalMs ?? 1_000,
+    storeLockHeld: true,
     log,
   });
   pairings.attachEvents(events);
@@ -200,8 +203,13 @@ export function createExtensions({
       await agents.close();
       await events.close();
       await pairings.close();
+      storeLock.release();
     },
   };
+  } catch (error) {
+    storeLock.release();
+    throw error;
+  }
 }
 
 export { AGENT_WS_PATH, EVENTS_PATH, MCP_PATH };

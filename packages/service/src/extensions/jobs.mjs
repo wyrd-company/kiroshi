@@ -1,13 +1,14 @@
 // Controller-owned background job scheduler and durable occurrence/record ledger.
 //
 // Enforces the service roles & service contract scheduling invariants:
-// - Scheduling lives strictly on the Controller (Kiroshi Agents never schedule jobs).
-// - Supports `shared` (owner-enabled, one installation instance) and `user` (per-user instance)
+// - Scheduling lives strictly on the Controller (Kiroshi Agents never schedule jobs), guarded
+//   by an exclusive Controller store lock (`controller.lock`) held from startup through shutdown.
+// - Supports `shared` (one installation instance, owner-only) and `user` (one instance per user)
 //   scopes independently of `controller`, `server` (one named environmentId, never redirected),
 //   and `assigned-agents` (deduplicated union of direct & tag bindings for user-paired Agents) targets.
-// - Retains timestamped assignment, pairing, and instance history back to the earliest uncommitted
-//   due time and uses the exact same `computeAsOfTargetSet` computation for timely ticks, delayed
-//   ticks, and crash/restart recovery.
+// - Retains timestamped assignment, pairing, and instance history (including acting principal)
+//   back to the earliest uncommitted due time and uses the exact same `computeAsOfTargetSet`
+//   computation for timely ticks, delayed ticks, and crash/restart recovery.
 // - Persists each occurrence's entire target set (`pending`) and advanced scheduling position
 //   atomically BEFORE dispatching any target, marks each record `dispatching` atomically BEFORE
 //   sending, checks live use conditions immediately before dispatch, and sends each record at most
@@ -31,9 +32,13 @@ import {
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { validateJsonSchema } from "../runtime/json-schema.mjs";
-import { readRecord, writeRecord } from "./store.mjs";
+import { acquireStoreLock, readRecord, writeRecord } from "./store.mjs";
 
 export const JOBS_FILE = "jobs.json";
+export const DEFAULT_TICK_INTERVAL_MS = 1_000;
+const MIN_SCHEDULE_MS = 0; // 1970-01-01T00:00:00.000Z
+const MAX_SCHEDULE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+const RESERVED_SERVER_ENV_ID = "controller";
 
 export class JobError extends Error {
   constructor(status, code, message, details = {}) {
@@ -45,8 +50,27 @@ export class JobError extends Error {
   }
 }
 
-const targetFromKey = (targetKey) =>
-  targetKey === "controller" ? { kind: "controller" } : { kind: "server", environmentId: targetKey };
+/**
+ * Resolves the contract `NamedTarget` for a job record while keeping `targetKind` strictly
+ * separate from `environmentId`, so a `server` or `assigned-agents` job can NEVER fall back
+ * locally to `{ kind: "controller" }`.
+ */
+function targetForRecord(record, instance) {
+  if (instance?.targetKind === "controller") {
+    return { kind: "controller" };
+  }
+  if (instance?.targetKind === "server" || instance?.targetKind === "assigned-agents") {
+    return { kind: "server", environmentId: record.targetKey };
+  }
+  return record.targetKey === "controller" ? { kind: "controller" } : { kind: "server", environmentId: record.targetKey };
+}
+
+function isValidScheduleTimestamp(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return false;
+  if (ms < MIN_SCHEDULE_MS || ms > MAX_SCHEDULE_MS) return false;
+  const iso = new Date(ms).toISOString();
+  return typeof iso === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/u.test(iso);
+}
 
 function validateSchema(schema, value) {
   if (!schema || typeof schema !== "object") return true;
@@ -57,11 +81,16 @@ function validateSchema(schema, value) {
   }
 }
 
-function makeInstanceId({ scope, userId, pluginId, jobName, targetKind, environmentId }) {
+/**
+ * Enforces one instance per scope:
+ * - `shared`: one installation instance per `(pluginId, jobName)`
+ * - `user`: one instance per `(userId, pluginId, jobName)`
+ * The named `environmentId` for `server` jobs is the instance's target setting, never a key multiplier.
+ */
+function makeInstanceId({ scope, userId, pluginId, jobName }) {
   const safe = (text) => String(text).replace(/[^A-Za-z0-9._-]/gu, "_");
   const ownerPart = scope === "shared" ? "shared" : safe(userId);
-  const envPart = targetKind === "server" && environmentId ? `-${safe(environmentId)}` : "";
-  return `job-${ownerPart}-${safe(pluginId)}-${safe(jobName)}${envPart}`.slice(0, 128);
+  return `job-${ownerPart}-${safe(pluginId)}-${safe(jobName)}`.slice(0, 128);
 }
 
 /**
@@ -92,20 +121,30 @@ export function createJobScheduler({
   plugins,
   dispatcher,
   clock = Date.now,
-  tickIntervalMs = 0,
+  tickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
+  storeLockHeld = false,
   log = () => {},
 }) {
+  const ownLock = storeLockHeld ? null : acquireStoreLock(dir);
+  let stored;
   const file = join(dir, JOBS_FILE);
-  const stored = readRecord(file, {
-    instances: {},
-    records: [],
-    invocationToRecord: {},
-    assignmentHistory: [],
-    pairingHistory: [],
-  });
+  try {
+    stored = readRecord(file, {
+      instances: {},
+      records: [],
+      invocationToRecord: {},
+      recordPrincipal: {},
+      assignmentHistory: [],
+      pairingHistory: [],
+    });
+  } catch (error) {
+    ownLock?.release();
+    throw error;
+  }
   if (!stored.instances || typeof stored.instances !== "object") stored.instances = {};
   if (!Array.isArray(stored.records)) stored.records = [];
   if (!stored.invocationToRecord || typeof stored.invocationToRecord !== "object") stored.invocationToRecord = {};
+  if (!stored.recordPrincipal || typeof stored.recordPrincipal !== "object") stored.recordPrincipal = {};
   if (!Array.isArray(stored.assignmentHistory)) stored.assignmentHistory = [];
   if (!Array.isArray(stored.pairingHistory)) stored.pairingHistory = [];
 
@@ -119,13 +158,12 @@ export function createJobScheduler({
 
   /** Prunes history entries strictly superseded before the earliest uncommitted due time. */
   const pruneHistory = () => {
-    const enabledDueTimes = Object.values(stored.instances)
-      .filter((inst) => inst.enabled && typeof inst.nextDueAt === "number")
+    const dueTimes = Object.values(stored.instances)
+      .filter((inst) => typeof inst.nextDueAt === "number" && (inst.enabled || inst.history?.some((h) => h.enabled && h.at <= inst.nextDueAt)))
       .map((inst) => inst.nextDueAt);
-    if (enabledDueTimes.length === 0) return;
-    const baseline = Math.min(...enabledDueTimes);
+    if (dueTimes.length === 0) return;
+    const baseline = Math.min(...dueTimes);
 
-    // Keep the latest assignment snapshot at or before baseline, plus everything after baseline.
     let latestBefore = -1;
     for (let i = 0; i < stored.assignmentHistory.length; i += 1) {
       if (stored.assignmentHistory[i].at <= baseline) latestBefore = i;
@@ -134,7 +172,6 @@ export function createJobScheduler({
       stored.assignmentHistory = stored.assignmentHistory.slice(latestBefore);
     }
 
-    // For pairing history, keep the latest event per `(userId, environmentId)` at or before baseline.
     const latestPairingIdx = new Map();
     for (let i = 0; i < stored.pairingHistory.length; i += 1) {
       const ev = stored.pairingHistory[i];
@@ -164,7 +201,6 @@ export function createJobScheduler({
     save();
   };
 
-  // Seed initial snapshots if the store is fresh so history always has a baseline <= any due time.
   const seedInitialHistory = () => {
     const now = clock();
     if (stored.assignmentHistory.length === 0) {
@@ -198,21 +234,20 @@ export function createJobScheduler({
   });
 
   /**
-   * Computes the exact as-of target set and assignment revision for `instance` at `dueAt`
-   * from retained instance, assignment, and pairing history. Identical on timely ticks,
-   * delayed ticks, and startup recovery.
+   * Computes the exact as-of target set, assignment revision, principal userId, and input for
+   * `instance` at `dueAt` from retained instance, assignment, and pairing history. Identical on
+   * timely ticks, delayed ticks, and startup recovery.
    */
   function computeAsOfTargetSet(instance, dueAt) {
-    // 1. Instance state as of `dueAt`.
     let instState = null;
     for (const entry of instance.history ?? []) {
       if (entry.at <= dueAt) instState = entry;
     }
     if (!instState || !instState.enabled) {
-      return { enabled: false, revision: 0, targetKeys: [] };
+      return { enabled: false, revision: 0, targetKeys: [], userId: instState?.userId ?? instance.userId, input: instState?.input ?? instance.input, intervalMs: instState?.intervalMs ?? instance.intervalMs };
     }
 
-    // 2. Assignment snapshot as of `dueAt`.
+    const effectiveUserId = instState.userId ?? instance.userId;
     let assign = stored.assignmentHistory[0] ?? snapshotAssignment(agents.getControllerModel(null), dueAt);
     for (const entry of stored.assignmentHistory) {
       if (entry.at <= dueAt) assign = entry;
@@ -220,18 +255,18 @@ export function createJobScheduler({
 
     const targetKind = instState.targetKind;
     if (targetKind === "controller") {
-      return { enabled: true, revision: assign.revision, targetKeys: ["controller"] };
+      return { enabled: true, revision: assign.revision, targetKeys: ["controller"], userId: effectiveUserId, input: instState.input, intervalMs: instState.intervalMs };
     }
     if (targetKind === "server") {
-      return { enabled: true, revision: assign.revision, targetKeys: [instState.environmentId] };
+      return { enabled: true, revision: assign.revision, targetKeys: [instState.environmentId], userId: effectiveUserId, input: instState.input, intervalMs: instState.intervalMs };
     }
 
     // `assigned-agents`: deduplicated sorted list of server environment IDs where at `dueAt`
     // the server's approved Agent had `instance.pluginId` assigned AND the job's user held
     // an active pairing through that Agent.
-    const activePairingsAsOf = new Map(); // environmentId -> { holder, active }
+    const activePairingsAsOf = new Map();
     for (const ev of stored.pairingHistory) {
-      if (ev.at <= dueAt && ev.userId === instance.userId) {
+      if (ev.at <= dueAt && ev.userId === effectiveUserId) {
         activePairingsAsOf.set(ev.environmentId, { holder: ev.holder, active: ev.active });
       }
     }
@@ -244,7 +279,61 @@ export function createJobScheduler({
       }
     }
     targetKeys.sort();
-    return { enabled: true, revision: assign.revision, targetKeys };
+    return { enabled: true, revision: assign.revision, targetKeys, userId: effectiveUserId, input: instState.input, intervalMs: instState.intervalMs };
+  }
+
+  /**
+   * Accounts for any uncommitted due times `<= upToMs` under the instance's retained history before
+   * disablement or schedule/target replacement, so due occurrences are never silently erased.
+   */
+  function settleUncommittedDueTimes(instance, upToMs, { disabledStop }) {
+    if (typeof instance.nextDueAt !== "number" || !isValidScheduleTimestamp(instance.nextDueAt)) return false;
+    let changed = false;
+    const existingKeys = new Set(stored.records.map((r) => `${r.instanceId}\0${r.dueAt}\0${r.targetKey}`));
+    while (instance.nextDueAt <= upToMs) {
+      const dueAt = instance.nextDueAt;
+      if (!isValidScheduleTimestamp(dueAt)) break;
+      const dueAtIso = new Date(dueAt).toISOString();
+      const asOf = computeAsOfTargetSet(instance, dueAt);
+      if (asOf.enabled) {
+        for (const targetKey of asOf.targetKeys) {
+          const key = `${instance.instanceId}\0${dueAtIso}\0${targetKey}`;
+          if (existingKeys.has(key)) continue;
+          existingKeys.add(key);
+          const recordId = `rec-${randomUUID()}`;
+          stored.recordPrincipal[recordId] = { userId: asOf.userId, input: asOf.input };
+          if (disabledStop) {
+            stored.records.push({
+              recordId,
+              instanceId: instance.instanceId,
+              dueAt: dueAtIso,
+              targetKey,
+              revision: asOf.revision,
+              state: "denied",
+              error: {
+                code: "denied",
+                reason: "plugin_disabled",
+                message: "The job was disabled before this occurrence ran.",
+              },
+            });
+          } else {
+            stored.records.push({
+              recordId,
+              instanceId: instance.instanceId,
+              dueAt: dueAtIso,
+              targetKey,
+              revision: asOf.revision,
+              state: "pending",
+            });
+          }
+        }
+      }
+      const step = asOf.intervalMs || instance.intervalMs;
+      instance.nextDueAt = dueAt + step;
+      changed = true;
+      if (!asOf.enabled) break;
+    }
+    return changed;
   }
 
   /** Attaches a journal or termination report to its settled `JobRecord` idempotently. */
@@ -257,7 +346,6 @@ export function createJobScheduler({
     const current = stored.records[idx];
     if (isOpen(current)) return false;
 
-    // Deduplicate identical reports (e.g. re-delivered journal reports after crash before ack).
     const existing = current.reports ?? [];
     const duplicate = existing.some((item) =>
       report.entryId !== undefined
@@ -285,7 +373,8 @@ export function createJobScheduler({
     for (let i = 0; i < stored.records.length; i += 1) {
       const rec = stored.records[i];
       if (!isOpen(rec)) continue;
-      stored.records[i] = recoverRecord(rec, targetFromKey(rec.targetKey));
+      const instance = stored.instances[rec.instanceId];
+      stored.records[i] = recoverRecord(rec, targetForRecord(rec, instance));
       changed = true;
     }
 
@@ -295,13 +384,14 @@ export function createJobScheduler({
 
     const existingKeys = new Set(stored.records.map((r) => `${r.instanceId}\0${r.dueAt}\0${r.targetKey}`));
     for (const instance of Object.values(stored.instances)) {
-      if (typeof instance.nextDueAt !== "number") continue;
+      if (typeof instance.nextDueAt !== "number" || !isValidScheduleTimestamp(instance.nextDueAt)) continue;
       while (instance.nextDueAt <= now) {
         const dueAt = instance.nextDueAt;
+        if (!isValidScheduleTimestamp(dueAt)) break;
         const dueAtIso = new Date(dueAt).toISOString();
-        const { enabled, revision, targetKeys } = computeAsOfTargetSet(instance, dueAt);
-        if (enabled) {
-          for (const targetKey of targetKeys) {
+        const asOf = computeAsOfTargetSet(instance, dueAt);
+        if (asOf.enabled) {
+          for (const targetKey of asOf.targetKeys) {
             const key = `${instance.instanceId}\0${dueAtIso}\0${targetKey}`;
             if (existingKeys.has(key)) continue;
             existingKeys.add(key);
@@ -310,16 +400,16 @@ export function createJobScheduler({
               instanceId: instance.instanceId,
               dueAt: dueAtIso,
               targetKey,
-              revision,
+              revision: asOf.revision,
               state: "missed",
               missedReason: "controller_restart",
             });
           }
         }
-        instance.nextDueAt = dueAt + instance.intervalMs;
+        const step = asOf.intervalMs || instance.intervalMs;
+        instance.nextDueAt = dueAt + step;
         changed = true;
-        // If disabled at this due time and no future enablement exists in history, stop advancing.
-        if (!enabled && !instance.enabled) break;
+        if (!asOf.enabled && !instance.enabled) break;
       }
     }
 
@@ -333,25 +423,29 @@ export function createJobScheduler({
 
   /**
    * Evaluates current use conditions immediately before dispatching a `pending` record.
-   * Returns `{ ok: true }` or `{ ok: false, event }` (`denied` or `unavailable`).
+   * Returns `{ ok: true, userId, input }` or `{ ok: false, event }` (`denied` or `unavailable`).
    */
   function checkPreDispatch(instance, record) {
-    const target = targetFromKey(record.targetKey);
-    const user = accounts.user(instance.userId);
+    const target = targetForRecord(record, instance);
+    const principal = stored.recordPrincipal[record.recordId];
+    const effectiveUserId = principal?.userId ?? instance.userId;
+    const effectiveInput = principal !== undefined ? principal.input : instance.input;
+
+    const user = accounts.user(effectiveUserId);
     if (!user) {
       return { ok: false, event: { kind: "denied", reason: "plugin_disabled" } };
     }
     if (!plugins.isStartupValidated()) {
       return { ok: false, event: { kind: "unavailable", reason: "reconciling", target } };
     }
-    const model = agents.getControllerModel(instance.userId);
+    const model = agents.getControllerModel(effectiveUserId);
     const callerModel = {
       kind: "job",
-      userId: instance.userId,
+      userId: effectiveUserId,
       authentication: "ok",
-      enabled: dispatcher.getUserEnabled(instance.userId),
-      grants: plugins.getUserGrantMap(instance.userId),
-      pairings: pairings.contractPairingsForUser(instance.userId),
+      enabled: dispatcher.getUserEnabled(effectiveUserId),
+      grants: plugins.getUserGrantMap(effectiveUserId),
+      pairings: pairings.contractPairingsForUser(effectiveUserId),
     };
     const decision = decideCall(
       model,
@@ -360,7 +454,7 @@ export function createJobScheduler({
         callId: record.recordId,
         operation: instance.operation,
         target,
-        input: instance.input,
+        input: effectiveInput,
       },
       {
         apiVersion: API_VERSION,
@@ -383,11 +477,11 @@ export function createJobScheduler({
     }
     const manifest = installed.pinned.manifest;
     const required = [...new Set([...manifest.access.required, ...decision.operation.access])];
-    const granted = plugins.getUserGrants(instance.userId, decision.plugin.pluginId).granted;
+    const granted = plugins.getUserGrants(effectiveUserId, decision.plugin.pluginId).granted;
     if (!required.every((req) => hasHostOperationAccess(req, granted))) {
       return { ok: false, event: { kind: "denied", reason: "grant_missing" } };
     }
-    return { ok: true };
+    return { ok: true, userId: effectiveUserId, input: effectiveInput };
   }
 
   /** Dispatches a single `pending` record at most once, persisting `dispatching` BEFORE sending. */
@@ -404,7 +498,6 @@ export function createJobScheduler({
         save();
         return stored.records[recordIndex];
       }
-      // Schema/operation error before worker start -> record as failed cleanly.
       rec = transitionRecord(rec, { kind: "dispatch" });
       rec = transitionRecord(rec, { kind: "accepted" });
       rec = transitionRecord(rec, { kind: "failed", error: pre.directError });
@@ -426,7 +519,7 @@ export function createJobScheduler({
     }
     set.add(ac);
 
-    const target = targetFromKey(rec.targetKey);
+    const target = targetForRecord(rec, instance);
     const updateIfOpen = (updater) => {
       const latest = stored.records[recordIndex];
       if (!latest || !isOpen(latest)) return null;
@@ -438,10 +531,10 @@ export function createJobScheduler({
 
     try {
       const outcome = await dispatcher.invokeJob({
-        userId: instance.userId,
+        userId: pre.userId,
         operation: instance.operation,
         target,
-        input: instance.input,
+        input: pre.input,
         callId: rec.recordId,
         recordId: rec.recordId,
         signal: ac.signal,
@@ -491,30 +584,42 @@ export function createJobScheduler({
 
     // Phase A: commit every due occurrence atomically BEFORE any dispatch.
     for (const instance of Object.values(stored.instances)) {
-      if (!instance.enabled || typeof instance.nextDueAt !== "number") continue;
+      if (typeof instance.nextDueAt !== "number" || !isValidScheduleTimestamp(instance.nextDueAt)) continue;
+      if (!instance.enabled) {
+        // Delayed tick after disablement: settle any due times that fell while enabled as `denied`.
+        if (settleUncommittedDueTimes(instance, now, { disabledStop: true })) {
+          pruneHistory();
+          save();
+        }
+        continue;
+      }
       while (instance.nextDueAt <= now) {
         const dueAt = instance.nextDueAt;
+        if (!isValidScheduleTimestamp(dueAt)) break;
         const dueAtIso = new Date(dueAt).toISOString();
-        const { enabled, revision, targetKeys } = computeAsOfTargetSet(instance, dueAt);
+        const asOf = computeAsOfTargetSet(instance, dueAt);
         const batch = [];
-        if (enabled) {
-          for (const targetKey of targetKeys) {
+        if (asOf.enabled) {
+          for (const targetKey of asOf.targetKeys) {
             const key = `${instance.instanceId}\0${dueAtIso}\0${targetKey}`;
             if (existingKeys.has(key)) continue;
             existingKeys.add(key);
+            const recordId = `rec-${randomUUID()}`;
+            stored.recordPrincipal[recordId] = { userId: asOf.userId, input: asOf.input };
             batch.push({
-              recordId: `rec-${randomUUID()}`,
+              recordId,
               instanceId: instance.instanceId,
               dueAt: dueAtIso,
               targetKey,
-              revision,
+              revision: asOf.revision,
               state: "pending",
             });
           }
         }
         onBeforeOccurrenceCommit?.({ instanceId: instance.instanceId, dueAt, records: batch });
         for (const rec of batch) stored.records.push(rec);
-        instance.nextDueAt = dueAt + instance.intervalMs;
+        const step = asOf.intervalMs || instance.intervalMs;
+        instance.nextDueAt = dueAt + step;
         pruneHistory();
         save();
       }
@@ -568,7 +673,7 @@ export function createJobScheduler({
       return computeAsOfTargetSet(instance, dueAt);
     },
 
-    /** Enables or creates a job instance (`shared` owner-only, `user` per-user). */
+    /** Enables or updates a job instance (`shared` owner-only, `user` per-user; one instance per scope). */
     enableJob(actor, { pluginId, job, environmentId, input, intervalMs, startAt } = {}) {
       if (!actor) {
         throw new JobError(401, "unauthenticated", "Sign in to Kiroshi first.", { reason: "missing" });
@@ -588,26 +693,54 @@ export function createJobScheduler({
       if (decl.scope === "shared" && actor.owner !== true) {
         throw new JobError(403, "denied", "Only a service owner can enable a shared job.", { reason: "not_owner" });
       }
-      if (decl.target === "server" && (typeof environmentId !== "string" || environmentId.trim().length === 0)) {
-        throw new JobError(400, "invalid_input", "A `server` job requires an `environmentId`.", { reason: "missing_target" });
+
+      let envId = null;
+      if (decl.target === "server") {
+        if (typeof environmentId !== "string" || environmentId.trim().length === 0) {
+          throw new JobError(400, "invalid_input", "A `server` job requires an `environmentId`.", { reason: "missing_target" });
+        }
+        envId = environmentId.trim();
+        if (envId === RESERVED_SERVER_ENV_ID) {
+          throw new JobError(400, "invalid_input", "A `server` job cannot target reserved environmentId `controller`.", { reason: "malformed_request" });
+        }
       }
 
       const effectiveInterval = intervalMs !== undefined ? Number(intervalMs) : decl.schedule.intervalMs;
       if (!Number.isInteger(effectiveInterval) || effectiveInterval < 100 || effectiveInterval > 86_400_000) {
         throw new JobError(400, "invalid_input", "intervalMs must be an integer between 100 and 86400000.", { reason: "malformed_request" });
       }
+
       const now = clock();
-      const firstDueAt = typeof startAt === "number" && Number.isFinite(startAt) ? startAt : now + effectiveInterval;
+      if (startAt !== undefined && (typeof startAt !== "number" || !Number.isFinite(startAt) || !isValidScheduleTimestamp(startAt))) {
+        throw new JobError(400, "invalid_input", "startAt must be a valid UTC epoch millisecond timestamp within the ISO 8601 Date range.", {
+          reason: "malformed_request",
+        });
+      }
+      const firstDueAt = startAt !== undefined ? startAt : now + effectiveInterval;
+      if (!isValidScheduleTimestamp(firstDueAt) || !isValidScheduleTimestamp(firstDueAt + effectiveInterval)) {
+        throw new JobError(400, "invalid_input", "Job schedule timestamps must fall within the valid ISO 8601 Date range.", {
+          reason: "malformed_request",
+        });
+      }
+
       const effectiveInput = input !== undefined ? input : decl.input;
-      const envId = decl.target === "server" ? environmentId.trim() : null;
       const instanceId = makeInstanceId({
         scope: decl.scope,
         userId: actor.userId,
         pluginId,
         jobName: decl.name,
-        targetKind: decl.target,
-        environmentId: envId,
       });
+
+      const existing = stored.instances[instanceId];
+      // Finding 1 (P0): never let a second owner overwrite input/schedule while running under the
+      // first owner's identity. Reject conflicting active enablements under another principal;
+      // once disabled, re-enabling switches the instance cleanly to the acting owner's identity.
+      if (existing && existing.enabled && existing.userId !== actor.userId) {
+        throw new JobError(409, "refused", "This shared job is already enabled under another service owner; disable it first before re-enabling under your account.", {
+          reason: "policy_in_use",
+          names: [instanceId],
+        });
+      }
 
       // Ensure assignment & pairing history have a baseline <= Math.min(now, firstDueAt).
       const historyAt = Math.min(now, firstDueAt);
@@ -622,23 +755,28 @@ export function createJobScheduler({
         }
       }
 
-      const existing = stored.instances[instanceId];
-      const historyEntry = {
-        at: historyAt,
-        enabled: true,
-        intervalMs: effectiveInterval,
-        targetKind: decl.target,
-        environmentId: envId,
-        input: effectiveInput,
-      };
       if (existing) {
+        // Account for any due occurrences under the prior schedule/target before updating position!
+        settleUncommittedDueTimes(existing, now, { disabledStop: !existing.enabled });
+        const changeAt = Math.max(now, ...existing.history.map((h) => h.at));
+        const effectiveHistoryAt = Math.min(changeAt, firstDueAt);
+        existing.userId = actor.userId;
         existing.enabled = true;
         existing.operation = decl.operation;
         existing.intervalMs = effectiveInterval;
         existing.input = effectiveInput;
-        existing.environmentId = envId;
+        if (envId) existing.environmentId = envId;
+        else delete existing.environmentId;
         existing.nextDueAt = firstDueAt;
-        existing.history.push(historyEntry);
+        existing.history.push({
+          at: effectiveHistoryAt,
+          userId: actor.userId,
+          enabled: true,
+          intervalMs: effectiveInterval,
+          targetKind: decl.target,
+          environmentId: envId,
+          input: effectiveInput,
+        });
       } else {
         stored.instances[instanceId] = {
           instanceId,
@@ -654,7 +792,17 @@ export function createJobScheduler({
           enabled: true,
           nextDueAt: firstDueAt,
           createdAt: new Date(now).toISOString(),
-          history: [historyEntry],
+          history: [
+            {
+              at: historyAt,
+              userId: actor.userId,
+              enabled: true,
+              intervalMs: effectiveInterval,
+              targetKind: decl.target,
+              environmentId: envId,
+              input: effectiveInput,
+            },
+          ],
         };
       }
       save();
@@ -674,7 +822,7 @@ export function createJobScheduler({
       };
     },
 
-    /** Disables a job instance and aborts any currently running invocations of it. */
+    /** Disables a job instance, accounting for any already-due occurrences and aborting in-flight runs. */
     disableJob(actor, instanceId) {
       const inst = stored.instances[instanceId];
       if (!inst) {
@@ -683,9 +831,13 @@ export function createJobScheduler({
       if (!actor || (!actor.owner && actor.userId !== inst.userId)) {
         throw new JobError(403, "denied", "Only a service owner or the job's owner can disable this job.", { reason: "not_owner" });
       }
+      const now = clock();
+      // Account for any due times that passed before disablement with a non-running outcome (`denied`).
+      settleUncommittedDueTimes(inst, now, { disabledStop: true });
       inst.enabled = false;
       inst.history.push({
-        at: clock(),
+        at: now,
+        userId: inst.userId,
         enabled: false,
         intervalMs: inst.intervalMs,
         targetKind: inst.targetKind,
@@ -741,7 +893,7 @@ export function createJobScheduler({
     /** Runs due occurrences and dispatches pending records. */
     tick,
 
-    /** Stops the background timer and unsubscribes hooks (without marking records failed, simulating clean/abrupt stop). */
+    /** Stops the background timer, unsubscribes hooks, and releases any self-acquired store lock. */
     close() {
       closed = true;
       if (timer !== null) {
@@ -752,6 +904,7 @@ export function createJobScheduler({
       unsubPairingCreated?.();
       unsubPairingEnded?.();
       unsubReports?.();
+      ownLock?.release();
     },
   };
 }

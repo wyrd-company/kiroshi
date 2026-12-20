@@ -211,6 +211,7 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
     connector: fakeServers.connector,
     owners: ["owner-1"],
     clock,
+    jobOptions: { tickIntervalMs: 0 },
     extraOptions: { "pairing-origins": JSON.stringify(["https://jobhook.example"]) },
     connectionExecutor: async ({ payload, signal }) =>
       new Promise((resolve, reject) => {
@@ -478,6 +479,7 @@ test("durable job recovery handles pairing removal after due time (denied dispat
     connector: fakeServers.connector,
     owners: ["owner-1"],
     clock,
+    jobOptions: { tickIntervalMs: 0 },
   });
   const savedState = controller.state;
   const savedPort = controller.port;
@@ -574,6 +576,7 @@ test("durable job recovery handles pairing removal after due time (denied dispat
       connector: fakeServers.connector,
       owners: ["owner-1"],
       clock,
+      jobOptions: { tickIntervalMs: 0 },
       stateDir: savedState,
       buildDir: savedBuild,
       listenPort: savedPort,

@@ -151,7 +151,12 @@ export async function startService(configuration, { log = () => {}, connector, d
       discover,
       resolver,
     });
-    await extensions.initialize();
+    try {
+      await extensions.initialize();
+    } catch (error) {
+      await extensions.close().catch(() => {});
+      throw error;
+    }
   }
   service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
   log("ready", {
@@ -205,9 +210,17 @@ export async function startService(configuration, { log = () => {}, connector, d
     });
     return listening.then((address) => ({ listening: true, port: address.port }));
   };
-  if (configuration.staging) control = await startControl(service, configuration.staging, listen, log);
-  if (configuration.holdListen) log("holding", { reason: "waiting for POST /listen on the staging control" });
-  else await listen();
+  try {
+    if (configuration.staging) control = await startControl(service, configuration.staging, listen, log);
+    if (configuration.holdListen) log("holding", { reason: "waiting for POST /listen on the staging control" });
+    else await listen();
+  } catch (error) {
+    await localAgent?.stop().catch(() => {});
+    await extensions?.close().catch(() => {});
+    await service.close().catch(() => {});
+    if (control) await new Promise((done) => control.close(() => done()));
+    throw error;
+  }
   return {
     service,
     identity,

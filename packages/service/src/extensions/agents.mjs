@@ -1288,6 +1288,7 @@ export function createAgents({
      */
     dispatchRemoteInvocation({
       invocationId,
+      recordId = undefined,
       callId,
       target,
       plugin,
@@ -1554,6 +1555,7 @@ export function createAgents({
         caller,
         ...(thread ? { thread } : {}),
         deadlineAt: new Date(deadlineAt).toISOString(),
+        ...(recordId !== undefined ? { recordId } : {}),
       });
 
       return { stop: inv.stop, promise };
