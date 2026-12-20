@@ -132,8 +132,10 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     if (pathname === CONFIG_PATH) return { status: 200, type: "application/json; charset=utf-8", body: configuration, source: "configuration" };
     if (pathname.startsWith(PLUGIN_PREFIX)) {
       const file = bundles ? fileBelow(bundles, pathname.slice(PLUGIN_PREFIX.length - 1)) : null;
-      if (!file) return { status: 404, type: "text/plain; charset=utf-8", body: Buffer.from("Not found\n"), source: "plugin" };
-      return { status: 200, type: typeOf(file), body: await readFile(file), source: "plugin" };
+      if (file) return { status: 200, type: typeOf(file), body: await readFile(file), source: "plugin" };
+      const resolved = extensions?.resolveFrontendAsset?.(pathname) ?? null;
+      if (resolved) return resolved;
+      return { status: 404, type: "text/plain; charset=utf-8", body: Buffer.from("Not found\n"), source: "plugin" };
     }
     let file = fileBelow(root, pathname);
     if (!file && (extname(pathname) === "" || isDocumentRequest(request.headers))) file = join(root, "index.html");

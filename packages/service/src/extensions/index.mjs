@@ -15,6 +15,7 @@ import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
 import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
+import { createFrontendActivation } from "./frontend-activation.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
@@ -103,6 +104,16 @@ export function createExtensions({
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
     events.notifyAvailabilityChanged(userId);
   });
+  const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
+    events.notifyAvailabilityChanged(userId, { force: true });
+  });
+  const frontendActivation = createFrontendActivation({
+    plugins,
+    agents,
+    pairings,
+    configuration,
+    dispatcher,
+  });
   events.attachAvailabilityProvider((user, baseRevision) => {
     const model = agents.getControllerModel(user.userId);
     const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
@@ -121,6 +132,7 @@ export function createExtensions({
     plugins,
     dispatcher,
     hostOperations,
+    frontendActivation,
     log,
   });
   const controllerUi = createControllerUi({ origin, log });
@@ -136,6 +148,8 @@ export function createExtensions({
     controllerWorkerHost,
     hostOperations,
     dispatcher,
+    frontendActivation,
+    resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
     /** Recovers the Controller worker journal and validates installed plugins before accepting calls. */
     initialize() {
       initPromise ??= (async () => {
@@ -171,6 +185,7 @@ export function createExtensions({
     },
     async close() {
       unsubConfigAvailability?.();
+      unsubGrantAvailability?.();
       dispatcher.close();
       await agents.close();
       await events.close();
