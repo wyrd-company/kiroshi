@@ -470,7 +470,7 @@ try {
       must("approve", await applyChange(origin, session, { kind: "agent.approve", agentId: localAgent.agentId }), [200]);
       for (let i = 0; i < 60; i += 1) {
         const list = (await apiCall(origin, "v1/agents", { session, v1: true })).body;
-        if (list.agents?.find((a) => a.agentId === localAgent.agentId && a.connected)) break;
+        if (list.agents?.find((a) => a.agentId === localAgent.agentId && a.connected && typeof a.acknowledged?.revision === "number")) break;
         await new Promise((d) => setTimeout(d, 150));
       }
       must("pair", await apiCall(origin, "pairings", {
@@ -781,7 +781,7 @@ try {
     must("approve", await applyChange(origin, session, { kind: "agent.approve", agentId }), [200]);
     for (let i = 0; i < 60; i += 1) {
       const list = (await apiCall(origin, "v1/agents", { session, v1: true })).body;
-      if (list.agents?.find((a) => a.agentId === agentId && a.connected)) break;
+      if (list.agents?.find((a) => a.agentId === agentId && a.connected && typeof a.acknowledged?.revision === "number")) break;
       await new Promise((d) => setTimeout(d, 150));
     }
     must("pair", await apiCall(origin, "pairings", {

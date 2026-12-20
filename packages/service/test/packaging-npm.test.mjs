@@ -481,7 +481,12 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     agentId: localPending.agentId,
   });
   assert.equal(approveLocal.status, 200, JSON.stringify(approveLocal.body));
-  await waitAgent(combinedOrigin, signedIn.session, (a) => a.agentId === localPending.agentId && a.connected, "local Agent connected");
+  await waitAgent(
+    combinedOrigin,
+    signedIn.session,
+    (a) => a.agentId === localPending.agentId && a.connected && typeof a.acknowledged?.revision === "number",
+    "local Agent connected and reconciled",
+  );
 
   const pairLocal = await apiCall(combinedOrigin, "pairings", {
     method: "POST",
@@ -514,7 +519,12 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     agentId: enrolledEv.agentId,
   });
   assert.equal(approveRemote.status, 200, JSON.stringify(approveRemote.body));
-  await waitAgent(combinedOrigin, signedIn.session, (a) => a.agentId === enrolledEv.agentId && a.connected, "remote Agent connected");
+  await waitAgent(
+    combinedOrigin,
+    signedIn.session,
+    (a) => a.agentId === enrolledEv.agentId && a.connected && typeof a.acknowledged?.revision === "number",
+    "remote Agent connected and reconciled",
+  );
 
   const pairRemote = await apiCall(combinedOrigin, "pairings", {
     method: "POST",
