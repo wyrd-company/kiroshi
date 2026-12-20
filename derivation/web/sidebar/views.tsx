@@ -15,7 +15,14 @@ import {
   type SidebarWidgetScope,
   type ProjectRef,
   type ThreadRef,
+  type UnavailableReason,
 } from "../frontend-extensions/index.ts";
+import { getKiroshiActivation } from "../host/activation.ts";
+import {
+  useContributionHostBridge,
+  useKiroshiActivationState,
+  usePluginSuspensionReason,
+} from "../host/activation-react.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { SidebarInset, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
@@ -73,11 +80,12 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
   const notice = useRef<HTMLDivElement>(null);
   const instance = useRef<HostedView<P> | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
+  const suspendedReason = usePluginSuspensionReason(contribution.pluginId);
   const shouldFocus = useRef(focusOnOpen === true);
   const focusNotice = useRef(false);
-  const latest = useRef({ scope, host, restoreFocus });
+  const latest = useRef({ scope, host, restoreFocus, suspendedReason });
   useLayoutEffect(() => {
-    latest.current = { scope, host, restoreFocus };
+    latest.current = { scope, host, restoreFocus, suspendedReason };
   });
   useLayoutEffect(() => {
     if (!container.current) return;
@@ -99,6 +107,7 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
         else focusNotice.current = true;
       },
     });
+    if (latest.current.suspendedReason !== null) owner.suspend(latest.current.suspendedReason);
     instance.current = owner;
     return () => {
       disposing = true;
@@ -106,6 +115,17 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
       instance.current = null;
     };
   }, [contribution]);
+  useLayoutEffect(() => {
+    const owner = instance.current;
+    if (!owner) return;
+    if (suspendedReason !== null) {
+      if (owner.state.status !== "unavailable" || owner.state.reason !== suspendedReason) {
+        owner.suspend(suspendedReason);
+      }
+    } else if (owner.state.status === "unavailable") {
+      owner.resume();
+    }
+  }, [suspendedReason]);
   useEffect(() => {
     if (instance.current?.scope !== scope) instance.current?.update(scope);
   }, [scope]);
@@ -140,21 +160,31 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
   );
 }
 
-function SidebarWidget({ contribution, scope, restoreFocus, closeMobile }: {
+function SidebarWidget({ contribution, scope, restoreFocus, closeMobile, onHide }: {
   readonly contribution: RegisteredContribution<"sidebar-widget">;
   readonly scope: SidebarWidgetScope;
   readonly restoreFocus: () => void;
   readonly closeMobile: () => void;
+  readonly onHide: () => void;
 }) {
   const navigation = useContributionNavigation(contribution.pluginId, closeMobile);
+  const hostBridge = useContributionHostBridge(contribution.pluginId);
   return (
-    <section aria-label={contribution.title}>
+    <section aria-label={contribution.title} data-kiroshi-sidebar-widget={contribution.qualifiedId}>
       <MountedView<"sidebar-widget">
         contribution={contribution}
         scope={scope}
-        host={{ ...navigation, reportError: () => {} }}
+        host={{ ...navigation, ...hostBridge, reportError: () => {} }}
         restoreFocus={restoreFocus}
       />
+      <button
+        type="button"
+        className="px-2 text-xs text-sidebar-muted-foreground underline"
+        aria-label={`Hide ${contribution.title}`}
+        onClick={onHide}
+      >
+        Hide widget
+      </button>
     </section>
   );
 }
@@ -184,6 +214,10 @@ function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages
 }) {
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
+  const { hiddenContributions } = useKiroshiActivationState();
+  const activation = getKiroshiActivation();
+  const visibleWidgets = widgets.filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
+  const hiddenWidgets = widgets.filter((widget) => hiddenContributions.includes(widget.qualifiedId));
   const group = useRef<HTMLDivElement>(null);
   const current = parsePageHref(href);
   const activeProject = useQuietThreadShell(activeThread) ?? draftProject;
@@ -219,15 +253,30 @@ function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages
           })}
         </SidebarMenu>
       ) : null}
-      {widgets.map((widget) => (
+      {visibleWidgets.map((widget) => (
         <SidebarWidget
           key={widget.qualifiedId}
           contribution={widget}
           scope={scope}
           restoreFocus={() => focusStockSidebar(group.current ?? document.querySelector('[data-sidebar="sidebar"]'))}
           closeMobile={closeMobile}
+          onHide={() => activation.hideContribution(widget.qualifiedId)}
         />
       ))}
+      {hiddenWidgets.length > 0 ? (
+        <div className="px-2 py-1 text-xs text-sidebar-muted-foreground" data-kiroshi-hidden-sidebar-widgets="">
+          <span>{hiddenWidgets.length} hidden widget(s). </span>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              for (const widget of hiddenWidgets) activation.showContribution(widget.qualifiedId);
+            }}
+          >
+            Show hidden widgets
+          </button>
+        </div>
+      ) : null}
     </SidebarGroup>
   );
 }
@@ -238,6 +287,7 @@ function KiroshiPageView({ page, contribution }: {
 }) {
   const router = useRouter();
   const navigation = useContributionNavigation(page.pluginId);
+  const hostBridge = useContributionHostBridge(page.pluginId);
   const scope = useMemo(() => createScope("sidebar-page", { location: page.location }), [page.location]);
   return (
     <MountedView<"sidebar-page">
@@ -245,6 +295,7 @@ function KiroshiPageView({ page, contribution }: {
       scope={scope}
       host={{
         ...navigation,
+        ...hostBridge,
         reportError: () => {},
         navigate: (location, options) => {
           void router.navigate({ href: pageHref(page.pluginId, page.pageId, location), replace: options?.replace ?? false });
@@ -259,7 +310,7 @@ function KiroshiPageView({ page, contribution }: {
   );
 }
 
-function UnavailablePage({ leave }: { readonly leave: () => void }) {
+function UnavailablePage({ reason, leave }: { readonly reason: UnavailableReason; readonly leave: () => void }) {
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     // Removing a focused page leaves focus on the body. If another control owns
@@ -268,9 +319,9 @@ function UnavailablePage({ leave }: { readonly leave: () => void }) {
     if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
   }, []);
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-kiroshi-unavailable={reason}>
       <h1 className="text-lg font-semibold">Extension page unavailable</h1>
-      <p>{contributionMessage({ status: "unavailable", reason: "not-installed" })}</p>
+      <p>{contributionMessage({ status: "unavailable", reason })}</p>
       <button type="button" className="min-h-6 underline" onClick={leave} ref={back}>
         Back to threads
       </button>
@@ -284,6 +335,7 @@ export function KiroshiSidebarPage() {
   const href = useLocation({ select: (location) => location.href });
   const page = useMemo(() => parsePageHref(href), [href]);
   const contribution = page && registry.find("sidebar-page", page.pluginId, page.pageId);
+  const suspendedReason = usePluginSuspensionReason(page?.pluginId ?? "");
   return (
     <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden" data-kiroshi-page="">
       {isElectron ? <WorkspacePageHeader electron /> : null}
@@ -294,7 +346,7 @@ export function KiroshiSidebarPage() {
             <KiroshiPageView key={contribution.qualifiedId} page={page} contribution={contribution} />
           </>
         ) : (
-          <UnavailablePage leave={() => void router.navigate({ to: "/" })} />
+          <UnavailablePage reason={suspendedReason ?? "not-installed"} leave={() => void router.navigate({ to: "/" })} />
         )}
       </div>
     </SidebarInset>

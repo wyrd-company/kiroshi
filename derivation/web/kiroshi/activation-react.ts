@@ -1,0 +1,39 @@
+import { useMemo, useSyncExternalStore } from "react";
+import type { ActiveTarget, OperationCallOptions, OperationCallResult, UnavailableReason } from "../frontend-extensions/index.ts";
+import { getKiroshiActivation, type LiveActivationState, type SuspendedPluginDescriptor } from "./activation.ts";
+
+export function useKiroshiActivationState(): LiveActivationState {
+  const controller = getKiroshiActivation();
+  return useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
+}
+
+export function usePluginSuspension(pluginId: string): SuspendedPluginDescriptor | null {
+  const state = useKiroshiActivationState();
+  return state.suspendedByPlugin[pluginId] ?? null;
+}
+
+export function usePluginSuspensionReason(pluginId: string): UnavailableReason | null {
+  return usePluginSuspension(pluginId)?.reason ?? null;
+}
+
+export function useIsContributionHidden(qualifiedId: string): boolean {
+  const state = useKiroshiActivationState();
+  return state.hiddenContributions.includes(qualifiedId);
+}
+
+export function useContributionHostBridge(pluginId: string) {
+  return useMemo(() => {
+    const controller = getKiroshiActivation();
+    return {
+      callOperation<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>> {
+        return controller.callOperation<Result>(pluginId, operation, options);
+      },
+      activeTargets(): readonly ActiveTarget[] {
+        return controller.activeTargets(pluginId);
+      },
+      onActiveTargetsChange(listener: (targets: readonly ActiveTarget[]) => void): () => void {
+        return controller.onActiveTargetsChange(pluginId, listener);
+      },
+    };
+  }, [pluginId]);
+}

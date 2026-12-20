@@ -22,7 +22,14 @@ import {
   type RegisteredContribution,
   type ScopeByPoint,
   type ThreadScope,
+  type UnavailableReason,
 } from "../frontend-extensions/index.ts";
+import { getKiroshiActivation } from "./activation.ts";
+import {
+  useContributionHostBridge,
+  useKiroshiActivationState,
+  usePluginSuspensionReason,
+} from "./activation-react.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
 import {
@@ -31,6 +38,14 @@ import {
 } from "../../rightPanelStore";
 
 type Point = "thread-details-widget" | "right-panel-tab";
+
+const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
+  "not-installed": "is no longer installed.",
+  "plugin-disabled": "is disabled.",
+  "signed-out": "requires signing in to Kiroshi.",
+  "grant-revoked": "no longer has required access.",
+  "server-unreachable": "cannot reach its paired server right now.",
+};
 
 function useViewNavigation(
   pluginId: string,
@@ -67,6 +82,8 @@ function ContributionView<P extends Point>({
   const pendingFailureFocus = useRef<ContributionState | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
   const navigation = useViewNavigation(contribution.pluginId);
+  const hostBridge = useContributionHostBridge(contribution.pluginId);
+  const suspendedReason = usePluginSuspensionReason(contribution.pluginId);
   const mount = useEffectEvent((element: HTMLDivElement) => {
     let disposed = false;
     let latestState: ContributionState | undefined;
@@ -75,6 +92,7 @@ function ContributionView<P extends Point>({
       scope,
       host: {
         ...navigation,
+        ...hostBridge,
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
       } as HostByPoint[P],
@@ -84,7 +102,7 @@ function ContributionView<P extends Point>({
         if (!disposed) setState(next);
       },
       onFocusLeave: () => {
-        if (latestState?.status === "failed") {
+        if (latestState?.status === "failed" || latestState?.status === "unavailable") {
           // The notice belongs to React and may not exist until the next commit.
           pendingFailureFocus.current = latestState;
           const doc = element.ownerDocument;
@@ -100,6 +118,7 @@ function ContributionView<P extends Point>({
         });
       },
     });
+    if (suspendedReason !== null) hosted.suspend(suspendedReason);
     view.current = hosted;
     return () => {
       disposed = true;
@@ -111,6 +130,18 @@ function ContributionView<P extends Point>({
   useLayoutEffect(() => {
     if (container.current) return mount(container.current);
   }, [contribution]);
+
+  useLayoutEffect(() => {
+    const hosted = view.current;
+    if (!hosted) return;
+    if (suspendedReason !== null) {
+      if (hosted.state.status !== "unavailable" || hosted.state.reason !== suspendedReason) {
+        hosted.suspend(suspendedReason);
+      }
+    } else if (hosted.state.status === "unavailable") {
+      hosted.resume();
+    }
+  }, [suspendedReason]);
 
   useLayoutEffect(() => {
     if (view.current?.scope !== scope) view.current?.update(scope);
@@ -140,7 +171,7 @@ function ContributionView<P extends Point>({
     if (hosted?.state.status === "mounted" && focusRequest.take()) {
       hosted.focus();
     } else if (
-      hosted?.state.status === "failed" &&
+      (hosted?.state.status === "failed" || hosted?.state.status === "unavailable") &&
       notice.current &&
       focusRequest.take()
     ) {
@@ -149,11 +180,19 @@ function ContributionView<P extends Point>({
   }, [contribution, focusRequest, state.status]);
 
   const failure = state.status === "failed" ? state : null;
+  const unavailable = state.status === "unavailable" ? state : null;
   return (
     <>
       <div ref={container} tabIndex={-1} />
       {state.status === "mounting" ? (
         <p role="status">Loading {contribution.title}…</p>
+      ) : null}
+      {unavailable ? (
+        <div ref={notice} tabIndex={-1} role="status" data-kiroshi-unavailable={unavailable.reason}>
+          <p>
+            {contribution.title} {UNAVAILABLE_TEXT[unavailable.reason]}
+          </p>
+        </div>
       ) : null}
       {failure ? (
         <div ref={notice} tabIndex={-1} role="status">
@@ -193,6 +232,10 @@ export function KiroshiDetailsWidgets({
   isServerThread: boolean;
 }) {
   const widgets = useKiroshiRegistry().contributions("thread-details-widget");
+  const { hiddenContributions } = useKiroshiActivationState();
+  const activation = getKiroshiActivation();
+  const visibleWidgets = widgets.filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
+  const hiddenWidgets = widgets.filter((widget) => hiddenContributions.includes(widget.qualifiedId));
   const { environmentId, threadId } = thread;
   const scope = useMemo(
     () =>
@@ -207,20 +250,43 @@ export function KiroshiDetailsWidgets({
   if (widgets.length === 0) return null;
   return (
     <div className="space-y-2 border-t p-2" data-kiroshi-details-widgets>
-      {widgets.map((widget) => (
-        <ContributionView<"thread-details-widget">
-          key={widget.qualifiedId}
-          contribution={widget}
-          scope={scope}
-          onFocusLeave={(element) =>
-            element.ownerDocument
-              .querySelector<HTMLElement>(
-                "[data-thread-details-panel] button:not([disabled])",
-              )
-              ?.focus()
-          }
-        />
+      {visibleWidgets.map((widget) => (
+        <div key={widget.qualifiedId} data-kiroshi-details-widget={widget.qualifiedId}>
+          <ContributionView<"thread-details-widget">
+            contribution={widget}
+            scope={scope}
+            onFocusLeave={(element) =>
+              element.ownerDocument
+                .querySelector<HTMLElement>(
+                  "[data-thread-details-panel] button:not([disabled])",
+                )
+                ?.focus()
+            }
+          />
+          <button
+            type="button"
+            className="mt-1 text-xs text-muted-foreground underline"
+            aria-label={`Hide ${widget.title}`}
+            onClick={() => activation.hideContribution(widget.qualifiedId)}
+          >
+            Hide widget
+          </button>
+        </div>
       ))}
+      {hiddenWidgets.length > 0 ? (
+        <div className="text-xs text-muted-foreground" data-kiroshi-hidden-details-widgets="">
+          <span>{hiddenWidgets.length} hidden widget(s). </span>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              for (const widget of hiddenWidgets) activation.showContribution(widget.qualifiedId);
+            }}
+          >
+            Show hidden widgets
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -243,6 +309,7 @@ function KiroshiPanelView({
     surface.pluginId,
     surface.contributionId,
   );
+  const missingReason = usePluginSuspensionReason(surface.pluginId) ?? "not-installed";
   const scope = useMemo(
     () => createRightPanelTabScope({ ...threadScope, visible }),
     [threadScope, visible],
@@ -290,8 +357,8 @@ function KiroshiPanelView({
           }}
         />
       ) : (
-        <div ref={unavailable} role="status" tabIndex={-1}>
-          <p>{surface.title} is no longer installed.</p>
+        <div ref={unavailable} role="status" tabIndex={-1} data-kiroshi-unavailable={missingReason}>
+          <p>{surface.title} {UNAVAILABLE_TEXT[missingReason]}</p>
           <button type="button" className="underline" onClick={onClose}>
             Close tab
           </button>
