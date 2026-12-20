@@ -10,7 +10,7 @@
 //   runtime failure containment, policy withdrawal, trust revocation, sign-out, and Controller
 //   restart + session restore.
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -222,6 +222,7 @@ export function resume(outcome) {
     {
       "frontend.mjs": frontendSource,
       "backend.mjs": backendSource,
+      "server-helpers.mjs": "export const internalSecretHelper = () => 'server-only';\n",
     },
   );
 }
@@ -594,8 +595,8 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   await installLocalPlugin(controller, aliceAuth.session, wasmDir);
 
   // Installed-only (no policy binding) must NOT serve frontend bundles or activate anything!
-  const unboundSignedJs = await fetchAsset(controller.origin, "/plugins/example.notes/1.0.0/frontend.mjs", watch.identity);
-  assert.equal(unboundSignedJs.status, 404, "unbound plugin bundle must not be served on signed /plugins/ path");
+  const unboundSignedJs = await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity);
+  assert.equal(unboundSignedJs.status, 404, "unbound plugin bundle must not be served on signed /plugins/managed/ path");
   const unboundAuthedJs = await controller.api("frontend/bundles/example.notes/1.0.0/frontend.mjs", { session: aliceAuth.session });
   assert.equal(unboundAuthedJs.status, 404, "unbound plugin bundle must not be served on authenticated path");
 
@@ -619,16 +620,22 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
     assert.equal((await controller.api("plugins/example.probe/grants", { method: "POST", session, body: { access: ["state.read"] } })).status, 200);
   }
 
-  // Verify backend files, package.json, and traversal paths are NEVER served from `/plugins/` or `/api/frontend/bundles/`.
+  // Verify backend files, undeclared helpers (server-helpers.mjs), package.json, and traversal paths are NEVER served!
   for (const forbidden of [
-    "/plugins/example.notes/1.0.0/backend.mjs",
-    "/plugins/example.notes/1.0.0/package.json",
-    "/plugins/example.probe/1.0.0/backend.wasm",
-    "/plugins/example.notes/1.0.0/..%2fpackage.json",
+    "/plugins/managed/example.notes/1.0.0/backend.mjs",
+    "/plugins/managed/example.notes/1.0.0/server-helpers.mjs",
+    "/plugins/managed/example.notes/1.0.0/package.json",
+    "/plugins/managed/example.probe/1.0.0/backend.wasm",
+    "/plugins/managed/example.notes/1.0.0/..%2fpackage.json",
   ]) {
     const res = await fetchAsset(controller.origin, forbidden, watch.identity);
     assert.equal(res.status, 404, `forbidden signed path ${forbidden} must return 404`);
   }
+  assert.equal(
+    (await controller.api("frontend/bundles/example.notes/1.0.0/server-helpers.mjs", { session: aliceAuth.session })).status,
+    404,
+    "undeclared server-helpers.mjs must return 404 on authenticated bundle route",
+  );
 
   // Write distinct per-user state for Alice and Bob to prove multi-user isolation in UI views.
   assert.equal(
@@ -753,8 +760,12 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
     { label: "Bob receives live plugin-disabled via WebSocket" },
   );
   assert.equal(bobHarness.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"), undefined, "Bob's stale contributions are removed");
-  bobJs.hosted.rightPanelTab.suspend(bobHarness.activation.suspensionReason("example.notes"));
-  assert.deepEqual(bobJs.hosted.rightPanelTab.state, { status: "unavailable", reason: "plugin-disabled" });
+  assert.ok(
+    bobHarness.activation.getState().suspendedContributions.some(
+      (item) => item.qualifiedId === "example.notes/notes-details" && item.reason === "plugin-disabled",
+    ),
+    "Bob's host retains display metadata for suspended details widget without running disabled plugin code",
+  );
   assert.equal(
     (await controller.api("frontend/bundles/example.notes/1.0.0/frontend.mjs", { session: bobAuth.session })).status,
     403,
@@ -779,8 +790,12 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
     { label: "Bob receives live grant-revoked via WebSocket" },
   );
   assert.equal(bobHarness.getRegistry().find("thread-details-widget", "example.probe", "probe-details"), undefined);
-  bobWasm.hosted.detailsWidget.suspend(bobHarness.activation.suspensionReason("example.probe"));
-  assert.deepEqual(bobWasm.hosted.detailsWidget.state, { status: "unavailable", reason: "grant-revoked" });
+  assert.ok(
+    bobHarness.activation.getState().suspendedContributions.some(
+      (item) => item.qualifiedId === "example.probe/probe-details" && item.reason === "grant-revoked",
+    ),
+    "Bob's host retains display metadata for grant-revoked Wasm widget",
+  );
   // Alice's Wasm plugin on Agent A stays active and callable!
   assert.equal(aliceHarness.activation.suspensionReason("example.probe"), null);
   const aliceWasmReply = await aliceHarness.activation.callOperation("example.probe", "example.probe/v1/echo", {
@@ -789,7 +804,7 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   });
   assert.equal(aliceWasmReply.result.text, "still-live");
 
-  // 9. Policy withdrawal: remove `agent-ui` binding -> `example.probe` withdrawn for Alice too & signed `/plugins/` returns 404!
+  // 9. Policy withdrawal: remove `agent-ui` binding -> `example.probe` withdrawn for Alice too & signed `/plugins/managed/` returns 404!
   assert.equal(
     (await applyOwnerChange(controller, aliceAuth.session, { kind: "binding.remove", id: `agent-ui:agent:${enrolled.agentId}` })).status,
     200,
@@ -799,7 +814,7 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
     { label: "Alice receives live withdrawal of example.probe" },
   );
   assert.equal(aliceHarness.getRegistry().find("sidebar-widget", "example.probe", "probe-widget"), undefined);
-  assert.equal((await fetchAsset(controller.origin, "/plugins/example.probe/1.0.0/frontend.mjs", watch.identity)).status, 404);
+  assert.equal((await fetchAsset(controller.origin, "/plugins/managed/example.probe/1.0.0/frontend.mjs", watch.identity)).status, 404);
 
   // 10. Controller restart + signed-in reload: persisted session restores cleanly and only active plugins load!
   const savedStateDir = controller.state;
@@ -864,19 +879,298 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   assert.ok(reloadedAlice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"), "still-bound example.notes restores after restart");
   assert.equal(reloadedAlice.getRegistry().find("sidebar-widget", "example.probe", "probe-widget"), undefined, "withdrawn example.probe stays absent after restart");
 
-  // 11. Trust revocation removes stale contributions and blocks signed `/plugins/` immediately!
-  assert.equal((await controller.api("plugins/example.notes/revoke-trust", { method: "POST", session: aliceAuth.session, body: {} })).status, 200);
+  // 11. Active sign-out while `example.notes` is mounted clears session, empties registry, and populates `signed-out` display notices!
+  await reloadedAlice.activation.signOut();
+  assert.equal(reloadedAlice.activation.getState().status, "signed-out");
+  assert.equal(reloadedAlice.activation.suspensionReason("example.notes"), "signed-out");
+  assert.ok(
+    reloadedAlice.activation.getState().suspendedContributions.some(
+      (item) => item.qualifiedId === "example.notes/notes-widget" && item.reason === "signed-out",
+    ),
+    "active sign-out retains host-owned display metadata with signed-out reason",
+  );
+  assert.equal(reloadedAlice.getRegistry().isEmpty(), true);
+  assert.equal(aliceStorage.getItem("kiroshi:extension-session:v1"), null);
+
+  // Re-sign in Alice so we also verify live trust revocation removes stale contributions and blocks `/plugins/managed/`.
+  provider.setUser({ sub: "alice", name: "Alice Owner", email: "alice@example.test" });
+  const aliceAuth2 = (await signIn(controller, provider)).done.body;
+  assert.equal(await reloadedAlice.activation.setSession(aliceAuth2.session), true);
+  await waitFor(() => reloadedAlice.activation.getState().eventsConnected, { label: "re-signed-in Alice WS subscribed" });
+  assert.ok(reloadedAlice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"));
+
+  assert.equal((await controller.api("plugins/example.notes/revoke-trust", { method: "POST", session: aliceAuth2.session, body: {} })).status, 200);
   await waitFor(
     () => reloadedAlice.activation.suspensionReason("example.notes") === "grant-revoked",
     { label: "Alice receives live trust revocation for example.notes" },
   );
   assert.equal(reloadedAlice.getRegistry().isEmpty(), true);
-  assert.equal((await fetchAsset(controller.origin, "/plugins/example.notes/1.0.0/frontend.mjs", watch.identity)).status, 404);
+  assert.equal((await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity)).status, 404);
+});
 
-  // 12. Sign-out clears session storage, empties registry, and suspends dependents with `signed-out`.
-  await reloadedAlice.activation.signOut();
-  assert.equal(reloadedAlice.activation.getState().status, "signed-out");
-  assert.equal(reloadedAlice.activation.suspensionReason("example.notes"), "signed-out");
-  assert.equal(reloadedAlice.getRegistry().isEmpty(), true);
-  assert.equal(aliceStorage.getItem("kiroshi:extension-session:v1"), null);
+test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgrade/rollback pushes live invalidation, mid-import revocation reconciles on subscribed, and required dependency suspension propagates", async (t) => {
+  const scratch = makeScratch();
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const { fe, createLiveActivation } = await loadFrontendRuntime(scratch);
+  const provider = await startOidcProvider();
+  t.after(() => provider.close());
+
+  const servers = createFakeServers();
+  // Create a `--plugin-bundles` directory attempting to shadow `/plugins/managed/example.notes/1.0.0/frontend.mjs`.
+  const legacyBundlesDir = join(scratch, "legacy-bundles");
+  mkdirSync(join(legacyBundlesDir, "managed", "example.notes", "1.0.0"), { recursive: true });
+  writeFileSync(
+    join(legacyBundlesDir, "managed", "example.notes", "1.0.0", "frontend.mjs"),
+    'export default { pluginId: "example.notes", tampered: true };\n',
+  );
+
+  const controller = await startController({
+    scratch,
+    provider,
+    connector: servers.connector,
+    owners: ["alice"],
+    extraOptions: { "plugin-bundles": legacyBundlesDir },
+  });
+  t.after(() => controller.stop());
+
+  const watch = await openWatch(controller.origin);
+  t.after(() => watch.close());
+
+  provider.setUser({ sub: "alice", name: "Alice Owner", email: "alice@example.test" });
+  const aliceAuth = (await signIn(controller, provider)).done.body;
+
+  // Install `example.notes@1.0.0` and `example.child@1.0.0` (requiring `example.notes@^1.0.0`).
+  const notesV1Dir = createJsFivePointPlugin(scratch);
+  await installLocalPlugin(controller, aliceAuth.session, notesV1Dir);
+
+  // Finding 2: Before binding, `/plugins/managed/...` MUST return 404 and never fall through to `--plugin-bundles`!
+  const unboundManaged = await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity);
+  assert.equal(unboundManaged.status, 404, "--plugin-bundles must never shadow unbound managed plugin path");
+
+  const childDir = writePluginPackage(
+    join(scratch, "pkg-child-js"),
+    {
+      name: "@example/child-live",
+      version: "1.0.0",
+      type: "module",
+      engines: { node: ">=26.0.0" },
+      kiroshi: {
+        pluginId: "example.child",
+        hostApi: "^1.0.0",
+        dependencies: { "example.notes": "^1.0.0" },
+        access: { required: ["state.read"], optional: [] },
+        frontend: { module: "frontend.mjs" },
+        backend: {
+          runtime: "javascript",
+          module: "backend.mjs",
+          backendContract: "1.0",
+          operations: [
+            {
+              name: "example.child/v1/ping",
+              input: { type: "object", properties: {}, additionalProperties: false },
+              result: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+              access: ["state.read"],
+              thread: "none",
+            },
+          ],
+        },
+      },
+    },
+    {
+      "frontend.mjs": `export default { pluginId: "example.child", contractVersion: "1.0", contributions: [{ point: "sidebar-widget", id: "child-widget", title: "Child widget", mount() {} }] };\n`,
+      "backend.mjs": `export function invoke() { return [0, { ok: true }]; }\nexport function resume() { return [0, { ok: true }]; }\n`,
+    },
+  );
+  await installLocalPlugin(controller, aliceAuth.session, childDir);
+
+  // Bind both to Controller, enable both, and grant `state.read`.
+  assert.equal((await applyOwnerChange(controller, aliceAuth.session, { kind: "policy.put", policy: "team", plugins: ["example.notes", "example.child"] })).status, 200);
+  assert.equal((await applyOwnerChange(controller, aliceAuth.session, { kind: "binding.create", policy: "team", selector: { kind: "controller" } })).status, 200);
+  await setPersonalPluginEnabled(controller, aliceAuth.session, { "example.notes": true, "example.child": true });
+  assert.equal((await controller.api("plugins/example.notes/grants", { method: "POST", session: aliceAuth.session, body: { access: ["state.read"] } })).status, 200);
+  assert.equal((await controller.api("plugins/example.child/grants", { method: "POST", session: aliceAuth.session, body: { access: ["state.read"] } })).status, 200);
+
+  // Finding 2: After binding, `/plugins/managed/...` serves the verified tarball bytes, NEVER the `--plugin-bundles` shadow file!
+  const boundManaged = await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity);
+  assert.equal(boundManaged.status, 200);
+  assert.doesNotMatch(boundManaged.body.toString(), /tampered:\s*true/u);
+
+  const alice = createUserFrontendHarness({ scratch, label: "alice-reg", controller, watch, fe, createLiveActivation });
+  t.after(() => alice.activation.close());
+  await alice.activation.start();
+  assert.equal(await alice.activation.setSession(aliceAuth.session), true);
+  await waitFor(() => alice.activation.getState().eventsConnected, { label: "alice WS subscribed" });
+  assert.ok(alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"));
+  assert.ok(alice.getRegistry().find("sidebar-widget", "example.child", "child-widget"));
+
+  // Finding 9: Disabling `example.notes` suspends dependent `example.child` live with cause, blocks its bundle, and re-enabling restores both!
+  await setPersonalPluginEnabled(controller, aliceAuth.session, { "example.notes": false, "example.child": true });
+  await waitFor(
+    () =>
+      alice.activation.suspensionReason("example.notes") === "plugin-disabled" &&
+      alice.activation.suspensionReason("example.child") === "plugin-disabled",
+    { label: "dependent example.child suspended when example.notes disabled" },
+  );
+  assert.equal(alice.activation.suspensionDetail("example.child")?.dependency, "example.notes");
+  assert.equal(alice.getRegistry().find("sidebar-widget", "example.child", "child-widget"), undefined);
+  assert.ok(
+    alice.activation.getState().suspendedContributions.some(
+      (item) => item.qualifiedId === "example.child/child-widget" && item.reason === "plugin-disabled",
+    ),
+  );
+  assert.equal(
+    (await controller.api("frontend/bundles/example.child/1.0.0/frontend.mjs", { session: aliceAuth.session })).status,
+    403,
+    "dependent plugin bundle must be refused while its required dependency is disabled",
+  );
+
+  // Re-enable `example.notes` -> both restore live!
+  await setPersonalPluginEnabled(controller, aliceAuth.session, { "example.notes": true, "example.child": true });
+  await waitFor(
+    () =>
+      alice.activation.suspensionReason("example.notes") === null &&
+      alice.activation.suspensionReason("example.child") === null &&
+      alice.getRegistry().find("sidebar-widget", "example.child", "child-widget") !== undefined,
+    { label: "both example.notes and example.child restore when dependency returns" },
+  );
+
+  // Finding 4: Upgrade `example.notes` 1.0.0 -> 1.1.0 (preserving same Controller target, requiring additional `state.write` grant) -> live WS suspends old UI!
+  const notesV11Dir = writePluginPackage(
+    join(scratch, "pkg-notes-js-110"),
+    {
+      name: "@example/notes-live",
+      version: "1.1.0",
+      type: "module",
+      engines: { node: ">=26.0.0" },
+      kiroshi: {
+        pluginId: "example.notes",
+        hostApi: "^1.0.0",
+        access: { required: ["state.read", "state.write"], optional: [] },
+        frontend: { module: "frontend.mjs" },
+        backend: {
+          runtime: "javascript",
+          module: "backend.mjs",
+          backendContract: "1.0",
+          operations: [
+            {
+              name: "example.notes/v1/work",
+              input: { type: "object", properties: { mode: { type: "string" }, key: { type: "string" } }, required: ["mode", "key"] },
+              result: { type: "object", properties: { value: { type: "string" }, backend: { type: "string" } }, required: ["value", "backend"] },
+              access: ["state.read"],
+              thread: "none",
+            },
+          ],
+        },
+      },
+    },
+    {
+      "frontend.mjs": `export default { pluginId: "example.notes", contractVersion: "1.0", contributions: [{ point: "sidebar-widget", id: "notes-widget", title: "Notes v1.1", mount() {} }] };\n`,
+      "backend.mjs": `export function invoke() { return [0, { value: "v1.1", backend: "javascript" }]; }\nexport function resume() { return [0, { value: "v1.1", backend: "javascript" }]; }\n`,
+    },
+  );
+  const staged11 = await controller.api("plugins/stage", { method: "POST", session: aliceAuth.session, body: { kind: "local", directory: notesV11Dir } });
+  assert.equal(staged11.status, 201);
+  const trustAttempt = await controller.api("plugins/trust", {
+    method: "POST",
+    session: aliceAuth.session,
+    body: { stagedId: staged11.body.stagedId },
+  });
+  const trustConfirmed =
+    trustAttempt.status === 409 && trustAttempt.body?.error?.exposure
+      ? await controller.api("plugins/trust", {
+          method: "POST",
+          session: aliceAuth.session,
+          body: { stagedId: staged11.body.stagedId, confirm: trustAttempt.body.error.exposure },
+        })
+      : trustAttempt;
+  assert.equal(trustConfirmed.status, 201);
+
+  // Without manual refresh, Alice's WS receives pin-change invalidation and suspends old 1.0.0 UI because 1.1.0 requires `state.write`!
+  await waitFor(
+    () =>
+      alice.activation.suspensionReason("example.notes") === "grant-revoked" &&
+      alice.activation.suspensionReason("example.child") === "grant-revoked",
+    { label: "pin upgrade to 1.1.0 requiring additional grant suspends old UI live via WebSocket" },
+  );
+  assert.equal(alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"), undefined);
+
+  // Roll back pin 1.1.0 -> 1.0.0 -> live WS automatically restores 1.0.0 without manual refresh!
+  const pinAttempt = await controller.api("plugins/pin", {
+    method: "POST",
+    session: aliceAuth.session,
+    body: { pluginId: "example.notes", version: "1.0.0" },
+  });
+  const pinConfirmed =
+    pinAttempt.status === 409 && pinAttempt.body?.error?.exposure
+      ? await controller.api("plugins/pin", {
+          method: "POST",
+          session: aliceAuth.session,
+          body: { pluginId: "example.notes", version: "1.0.0", confirm: pinAttempt.body.error.exposure },
+        })
+      : pinAttempt;
+  assert.equal(pinConfirmed.status, 200);
+  await waitFor(
+    () =>
+      alice.activation.suspensionReason("example.notes") === null &&
+      alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget") !== undefined,
+    { label: "pin rollback to 1.0.0 restores UI live via WebSocket" },
+  );
+
+  // Finding 5: Revoking `state.read` mid-import BEFORE `subscribed` reconciles automatically once `subscribed` arrives!
+  let releaseImport = null;
+  let midImportTriggered = false;
+  let midImportRegistry = fe.createRegistry([]);
+  const midImportActivation = createLiveActivation({
+    storage: memoryStorage(),
+    fetch: (input, init = {}) => {
+      const url = typeof input === "string" ? input : input.href;
+      if (url === "/kiroshi-config.json") {
+        return fetchAsset(controller.origin, "/kiroshi-config.json", watch.identity).then(
+          (asset) => new Response(asset.body, { status: asset.status, headers: { "Content-Type": asset.type } }),
+        );
+      }
+      return fetch(url, { ...init, headers: { Origin: APP, ...(init.headers ?? {}) } });
+    },
+    webSocket: (url) => new WebSocket(url, { headers: { Origin: APP } }),
+    loadModule: async (plugin) => {
+      if (!midImportTriggered && plugin.pluginId === "example.notes") {
+        midImportTriggered = true;
+        await new Promise((resolve) => {
+          releaseImport = resolve;
+        });
+      }
+      return {
+        default: {
+          pluginId: plugin.pluginId,
+          contractVersion: "1.0",
+          contributions: [{ point: "sidebar-widget", id: "mid-widget", title: "Mid widget", mount() {} }],
+        },
+      };
+    },
+    onDefinitionsChange: (entries) => {
+      midImportRegistry = fe.createRegistry(entries);
+    },
+  });
+  t.after(() => midImportActivation.close());
+
+  await midImportActivation.start();
+  const activating = midImportActivation.setSession(aliceAuth.session);
+  await waitFor(() => releaseImport !== null, { label: "initial loadModule paused mid-import" });
+  // Revoke `state.read` BEFORE loadModule resolves and BEFORE WebSocket subscribes!
+  assert.equal(
+    (await controller.api("plugins/example.notes/grants", { method: "DELETE", session: aliceAuth.session, body: { access: ["state.read"] } })).status,
+    200,
+  );
+  releaseImport();
+  await activating;
+
+  // Upon `subscribed`, activation must reconcile automatically and drop `example.notes` with `grant-revoked`!
+  await waitFor(
+    () =>
+      midImportActivation.getState().eventsConnected &&
+      midImportActivation.suspensionReason("example.notes") === "grant-revoked" &&
+      midImportRegistry.find("sidebar-widget", "example.notes", "mid-widget") === undefined,
+    { label: "mid-import grant revocation reconciled automatically on subscribed" },
+  );
 });
