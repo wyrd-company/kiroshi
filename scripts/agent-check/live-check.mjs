@@ -359,8 +359,8 @@ async function main() {
   const codeB = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Env B Agent" } })).body.code;
   const agentAState = join(work, "agent-a-state");
   const agentBState = join(work, "agent-b-state");
-  let agentA = await startAgent(resolveAgentConfiguration({ state: agentAState, controller: controllerOrigin, server: serverA.url, "enroll-code": codeA, "heartbeat-ms": "500" }, {}), { backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
-  let agentB = await startAgent(resolveAgentConfiguration({ state: agentBState, controller: controllerOrigin, server: serverB.url, "enroll-code": codeB, "heartbeat-ms": "500" }, {}), { backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
+  let agentA = await startAgent(resolveAgentConfiguration({ state: agentAState, controller: controllerOrigin, server: serverA.url, "enroll-code": codeA }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
+  let agentB = await startAgent(resolveAgentConfiguration({ state: agentBState, controller: controllerOrigin, server: serverB.url, "enroll-code": codeB }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
   stopCallbacks.push(() => agentA?.stop(), () => agentB?.stop());
 
   const idA = agentA.enrollment().agentId;
@@ -465,7 +465,7 @@ async function main() {
   stopCallbacks.push(() => new Promise((done) => spoofProxy.close(() => done())));
   const codeSpoof = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
   const spoofState = join(work, "agent-spoof-state");
-  const agentSpoof = await startAgent(resolveAgentConfiguration({ state: spoofState, controller: controllerOrigin, server: `http://127.0.0.1:${ports.spoof}`, "enroll-code": codeSpoof, "heartbeat-ms": "500" }, {}), { backoffBaseMs: 100, backoffMaxMs: 400 });
+  const agentSpoof = await startAgent(resolveAgentConfiguration({ state: spoofState, controller: controllerOrigin, server: `http://127.0.0.1:${ports.spoof}`, "enroll-code": codeSpoof }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
   stopCallbacks.push(() => agentSpoof.stop());
   const idSpoof = agentSpoof.enrollment().agentId;
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idSpoof } } });
@@ -507,7 +507,7 @@ async function main() {
   await agentA.stop();
   await waitFor("Agent A disconnected", async () => !(await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA)?.connected);
   const offlineUnpair = await ctrlApi(`pairings/${serverA.environmentId}`, { method: "DELETE", session: bob.session });
-  agentA = await startAgent(resolveAgentConfiguration({ state: agentAState, controller: controllerOrigin, server: serverA.url, "heartbeat-ms": "500" }, {}), { backoffBaseMs: 100, backoffMaxMs: 400 });
+  agentA = await startAgent(resolveAgentConfiguration({ state: agentAState, controller: controllerOrigin, server: serverA.url }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
   await waitFor("Agent A reconciled offline unpair", async () => {
     const sess = (await ctrlApi("v1/sessions", { session: bob.session, headers: V1 })).body.sessions.find((s) => s.sessionId === bobPairA.body.sessionId);
     const a = (await ctrlApi("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idA);
@@ -520,7 +520,7 @@ async function main() {
   await agentA.stop();
   const codeA2 = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Env A Replacement" } })).body.code;
   const agentA2State = join(work, "agent-a2-state");
-  let agentA2 = await startAgent(resolveAgentConfiguration({ state: agentA2State, controller: controllerOrigin, server: serverA.url, "enroll-code": codeA2, "heartbeat-ms": "500" }, {}), { backoffBaseMs: 100, backoffMaxMs: 400 });
+  let agentA2 = await startAgent(resolveAgentConfiguration({ state: agentA2State, controller: controllerOrigin, server: serverA.url, "enroll-code": codeA2 }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
   stopCallbacks.push(() => agentA2?.stop());
   const idA2 = agentA2.enrollment().agentId;
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA2 } } });
@@ -536,7 +536,7 @@ async function main() {
   const a2Pair = await ctrlApi("pairings", { method: "POST", session: alice.session, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
   await agentA2.stop();
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.revoke", agentId: idA2 } } });
-  const a2Retry = await startAgent(resolveAgentConfiguration({ state: agentA2State, controller: controllerOrigin, server: serverA.url, "heartbeat-ms": "500" }, {}), { backoffBaseMs: 100, backoffMaxMs: 400 });
+  const a2Retry = await startAgent(resolveAgentConfiguration({ state: agentA2State, controller: controllerOrigin, server: serverA.url }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
   await waitFor("revoked A2 refused", () => a2Retry.status().revoked && a2Retry.status().lastAuthReason === "revoked", 10_000);
   await a2Retry.stop();
   const a2Sess = (await ctrlApi("v1/sessions", { session: owner.session, headers: V1 })).body.sessions.find((s) => s.sessionId === a2Pair.body.sessionId);

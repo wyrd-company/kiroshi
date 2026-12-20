@@ -42,10 +42,10 @@ import {
 import { readRecord, writeRecord } from "./store.mjs";
 
 export const AGENT_WS_PATH = "/ws/agent";
+export const AGENT_HEARTBEAT_MS = 15_000;
 export const CONTROLLER_KEY_FILE = join("identity", "controller-key.pem");
 const SUPPORTED_AGENT_VERSIONS = [AGENT_PROTOCOL_VERSION];
 const DEFAULT_HANDSHAKE_MS = 10_000;
-const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_PAIR_TIMEOUT_MS = 15_000;
 const DEFAULT_END_WAIT_MS = 5_000;
 const DEFAULT_REVOKE_WAIT_MS = 2_000;
@@ -78,7 +78,7 @@ export function createAgents({
   origin,
   accounts,
   combined = false,
-  heartbeatMs = DEFAULT_HEARTBEAT_MS,
+  heartbeatMs = AGENT_HEARTBEAT_MS,
   handshakeMs = DEFAULT_HANDSHAKE_MS,
   pairTimeoutMs = DEFAULT_PAIR_TIMEOUT_MS,
   endWaitMs = DEFAULT_END_WAIT_MS,
@@ -608,6 +608,8 @@ export function createAgents({
         rt.reconciled = true;
         conn.phase = "reconciled";
         applyServerObservation(agent, message.server);
+        conn.controllerSeq += 1;
+        sendFrame({ type: "heartbeat", seq: conn.controllerSeq });
         startHeartbeatLoop();
         log("agent-reconciled", { agentId: agent.agentId, revision: message.revision, serverState: rt.serverState });
         return;

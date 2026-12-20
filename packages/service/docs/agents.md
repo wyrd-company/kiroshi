@@ -54,12 +54,13 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
 | `--enroll-code` | `KIROSHI_ENROLL_CODE` | Single-use enrollment code for initial enrollment. Never logged. |
 | `--enroll-code-file` | `KIROSHI_ENROLL_CODE_FILE` | Mode-600 file holding the single-use enrollment code. |
 | `--ca-cert` | `KIROSHI_CA_CERT` | PEM CA certificate used to verify a private HTTPS Controller. |
-| `--heartbeat-ms` | `KIROSHI_AGENT_HEARTBEAT_MS` | Heartbeat interval in milliseconds (50 to 300000; default 15000). Three missed heartbeats end the connection. |
 | `--enroll-only` | | Enroll, write the Agent's identity record, and exit 0 without opening a persistent connection. |
+
+Both the Controller and Agents share a fixed 15-second Agent protocol heartbeat interval; three missed heartbeats end the connection.
 
 ## Combined mode
 
-Combined mode runs the Controller and one local Agent in the same installation alongside a T3 Code server by passing `--agent-server <url>` to `kiroshi-service serve` (with `--oidc-issuer` configured). The local Agent keeps its own private store (`--agent-state`, defaulting to `<state>/agent`), enrolls with a single-use code over the Controller's loopback `/ws/agent` endpoint, waits for service owner approval, requires its T3 Code server to be confirmed through a pairing, and passes through the same authentication, reconciliation, and revocation checks as a separate Agent. Because both roles run under the same operating system account, the local Agent reports `["controller", "agent"]` in its reach during reconciliation. A Controller in combined mode also accepts separate remote Agents.
+Combined mode runs the Controller and one local Agent in the same installation alongside a T3 Code server by passing `--agent-server <url>` to `kiroshi-service serve` (with `--oidc-issuer` configured). The local Agent keeps its own private store (`--agent-state`, defaulting to `<state>/agent`), enrolls with a single-use code over the Controller's loopback `/ws/agent` endpoint, waits for service owner approval, requires its T3 Code server to be confirmed through a pairing, and passes through the same authentication, reconciliation, and revocation checks as a separate Agent. If the local T3 Code server is unavailable when combined mode starts with `--agent-enroll-code`, the Controller stays up serving its signed frontend and API while the local Agent retries enrollment with capped exponential backoff until the server is reachable. Because both roles run under the same operating system account, the local Agent reports `["controller", "agent"]` in its reach during reconciliation. A Controller in combined mode also accepts separate remote Agents.
 
 To enroll the local Agent before starting combined mode (or on a running Controller without auto-approving it):
 

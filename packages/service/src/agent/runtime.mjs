@@ -7,13 +7,12 @@ import { readFileSync } from "node:fs";
 import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
-import { AGENT_WS_PATH } from "../extensions/agents.mjs";
+import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
 import { openAgentStore } from "./store.mjs";
 
 const SUPPORTED_VERSIONS = [AGENT_PROTOCOL_VERSION];
-const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_BACKOFF_BASE_MS = 250;
 const DEFAULT_BACKOFF_MAX_MS = 10_000;
 const DEFAULT_HANDSHAKE_MS = 10_000;
@@ -44,7 +43,7 @@ export async function startAgent(
     listen = null,
     boundAddress = () => null,
     resolver = null,
-    heartbeatMs = configuration.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
+    heartbeatMs = AGENT_HEARTBEAT_MS,
     backoffBaseMs = DEFAULT_BACKOFF_BASE_MS,
     backoffMaxMs = DEFAULT_BACKOFF_MAX_MS,
     handshakeMs = DEFAULT_HANDSHAKE_MS,
@@ -53,6 +52,7 @@ export async function startAgent(
     retryMaxMs = 5_000,
     protocolVersion = AGENT_PROTOCOL_VERSION,
     autoConnect = true,
+    retryInitialEnroll = false,
     recordTranscripts = false,
     log = () => {},
   } = {},
@@ -65,10 +65,13 @@ export async function startAgent(
   let revoked = false;
   let activeConn = null;
   let reconnectTimer = null;
+  let enrollTimer = null;
   let backoffMs = backoffBaseMs;
+  let enrollBackoffMs = backoffBaseMs;
   let lastAuthReason = null;
   let protocolMismatch = null;
   let suppressObservationSend = false;
+  const pendingSessionRejections = new Map();
   const transcripts = [];
 
   const sendObservationHeartbeat = (observation) => {
@@ -95,6 +98,7 @@ export async function startAgent(
       }
     },
     onSessionRejected: ({ pairingId, sessionId, cause }) => {
+      pendingSessionRejections.set(pairingId, { pairingId, sessionId, cause });
       if (activeConn && activeConn.phase === "reconciled") {
         activeConn.sendFrame({ type: "session_rejected", pairingId, sessionId, cause });
       }
@@ -229,6 +233,9 @@ export async function startAgent(
       ws.on("close", () => finish(reject, new Error("Controller closed the connection before enrollment finished.")));
     });
 
+    if (stopped) {
+      throw new Error("Agent stopped before enrollment completed.");
+    }
     enrollment = {
       agentId: enrolled.agentId,
       fingerprint: enrolled.fingerprint,
@@ -463,13 +470,24 @@ export async function startAgent(
         }
         serverSessions.setApprovedEnvironmentId(message.environmentId);
 
-        // End every pairing the Controller instructed in strict 4-step order before reporting reconciled.
+        // End every pairing the Controller instructed AND any locally held pairing absent from the
+        // Controller's granted list in strict 4-step order before reporting reconciled and readiness.
+        const grantedIds = new Set(message.pairings.map((grant) => grant.pairingId));
+        const explicitEndIds = new Set(message.endPairings);
+        const ungrantedIds = serverSessions.heldPairingIds().filter((id) => !grantedIds.has(id) && !explicitEndIds.has(id));
         suppressObservationSend = true;
         const deletions = [];
         try {
           for (const pairingId of message.endPairings) {
             const ack = await serverSessions.endHeldPairing(pairingId);
+            pendingSessionRejections.delete(pairingId);
             deletions.push(ack);
+          }
+          for (const pairingId of ungrantedIds) {
+            const ack = await serverSessions.endHeldPairing(pairingId);
+            pendingSessionRejections.delete(pairingId);
+            deletions.push(ack);
+            log("agent-ungranted-pairing-ended", { agentId: enrollment.agentId, pairingId, sessionId: ack.sessionId });
           }
         } finally {
           suppressObservationSend = false;
@@ -492,6 +510,21 @@ export async function startAgent(
         // Send initial heartbeat immediately after reconciled so Controller has live sequence 1.
         conn.sendHeartbeat(serverObs);
         startHeartbeatLoop();
+        // Flush any definitive stock-session rejections learned while reconnecting or offline for
+        // pairings that the Controller still grants.
+        const heldAfterReconcile = new Set(serverSessions.heldPairingIds());
+        for (const [pairingId, rejection] of [...pendingSessionRejections.entries()]) {
+          if (!grantedIds.has(pairingId) || !heldAfterReconcile.has(pairingId)) {
+            pendingSessionRejections.delete(pairingId);
+            continue;
+          }
+          conn.sendFrame({
+            type: "session_rejected",
+            pairingId: rejection.pairingId,
+            sessionId: rejection.sessionId,
+            cause: rejection.cause,
+          });
+        }
         log("agent-reconciled", { agentId: enrollment.agentId, revision: message.revision, serverState: serverObs.state });
         return;
       }
@@ -512,7 +545,12 @@ export async function startAgent(
           } finally {
             suppressObservationSend = false;
           }
-          if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
+          if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) {
+            if (outcome.ok) {
+              await serverSessions.endHeldPairing(message.pairingId);
+            }
+            return;
+          }
           if (outcome.ok) {
             conn.sendFrame({
               type: "paired",
@@ -539,6 +577,7 @@ export async function startAgent(
           let ack;
           try {
             ack = await serverSessions.endHeldPairing(message.pairingId);
+            pendingSessionRejections.delete(message.pairingId);
           } finally {
             suppressObservationSend = false;
           }
@@ -557,6 +596,7 @@ export async function startAgent(
           try {
             for (const pairingId of serverSessions.heldPairingIds()) {
               const ack = await serverSessions.endHeldPairing(pairingId);
+              pendingSessionRejections.delete(pairingId);
               if (ws.readyState === WebSocket.OPEN) {
                 conn.sendFrame({ type: "pairing_ended", deletion: ack });
               }
@@ -605,8 +645,43 @@ export async function startAgent(
     });
   }
 
+  const scheduleEnrollRetry = (code) => {
+    if (stopped || revoked || enrollment || enrollTimer) return;
+    const delay = enrollBackoffMs;
+    enrollBackoffMs = Math.min(enrollBackoffMs * 2, backoffMaxMs);
+    enrollTimer = setTimeout(() => {
+      enrollTimer = null;
+      void tryInitialEnroll(code);
+    }, delay);
+    enrollTimer.unref?.();
+  };
+
+  async function tryInitialEnroll(code) {
+    if (stopped || revoked || enrollment) return;
+    try {
+      await enroll(code);
+      enrollBackoffMs = backoffBaseMs;
+      if (!stopped && !configuration.enrollOnly && autoConnect) {
+        connectOnce();
+      }
+    } catch (error) {
+      if (stopped) return;
+      if (error?.code === "enrollment_refused" || error?.code === "version_mismatch") {
+        log("agent-enroll-stopped", { code: error.code, reason: error.reason ?? error.message });
+        return;
+      }
+      log("agent-enroll-retry", { message: error.message, retryInMs: enrollBackoffMs });
+      scheduleEnrollRetry(code);
+    }
+  }
+
   if (!enrollment && configuration.enrollCode) {
-    await enroll(configuration.enrollCode);
+    if (retryInitialEnroll) {
+      // Keep combined-mode Controller serving while waiting for the local T3 Code server to come up.
+      void tryInitialEnroll(configuration.enrollCode);
+    } else {
+      await enroll(configuration.enrollCode);
+    }
   }
   if (enrollment && !configuration.enrollOnly && autoConnect) {
     connectOnce();
@@ -642,6 +717,10 @@ export async function startAgent(
     transcripts: () => transcripts,
     async stop() {
       stopped = true;
+      if (enrollTimer) {
+        clearTimeout(enrollTimer);
+        enrollTimer = null;
+      }
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;

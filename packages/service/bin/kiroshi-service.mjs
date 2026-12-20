@@ -22,7 +22,7 @@ const USAGE = `Usage:
                           [--agent-enroll-code <code> | --agent-enroll-code-file <file>]]]
   kiroshi-service agent --state <dir> --controller <origin> --server <url>
                         [--enroll-code <code> | --enroll-code-file <file>]
-                        [--ca-cert <pem>] [--heartbeat-ms <ms>] [--enroll-only]
+                        [--ca-cert <pem>] [--enroll-only]
   kiroshi-service fingerprint --state <dir>
   kiroshi-service status --state <dir>
 
@@ -31,8 +31,7 @@ KIROSHI_TLS_KEY, KIROSHI_PLUGIN_BUNDLES, KIROSHI_OIDC_ISSUER, KIROSHI_OIDC_CLIEN
 KIROSHI_OIDC_CLIENT_SECRET_FILE, KIROSHI_OIDC_REDIRECT_URI, KIROSHI_OWNERS,
 KIROSHI_PAIRING_ORIGINS, KIROSHI_SESSION_TTL, KIROSHI_AGENT_SERVER, KIROSHI_AGENT_STATE,
 KIROSHI_AGENT_ENROLL_CODE, KIROSHI_AGENT_ENROLL_CODE_FILE, KIROSHI_CONTROLLER_ORIGIN,
-KIROSHI_SERVER_URL, KIROSHI_ENROLL_CODE, KIROSHI_ENROLL_CODE_FILE, KIROSHI_CA_CERT,
-KIROSHI_AGENT_HEARTBEAT_MS.
+KIROSHI_SERVER_URL, KIROSHI_ENROLL_CODE, KIROSHI_ENROLL_CODE_FILE, KIROSHI_CA_CERT.
 Options override them.
 `;
 
@@ -73,7 +72,6 @@ try {
       "enroll-code": { type: "string" },
       "enroll-code-file": { type: "string" },
       "ca-cert": { type: "string" },
-      "heartbeat-ms": { type: "string" },
       "enroll-only": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },

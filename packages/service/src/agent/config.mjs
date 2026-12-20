@@ -8,7 +8,6 @@ import { checkPrivate } from "../extensions/store.mjs";
 import { desktopOrigin, isLoopbackHost } from "../origin.mjs";
 
 export const AGENT_STORE = "agent";
-const DEFAULT_HEARTBEAT_MS = 15_000;
 
 function readEnrollCode(codeOption, fileOption) {
   if (codeOption && fileOption) throw new Error("Pass either --enroll-code or --enroll-code-file, not both.");
@@ -40,15 +39,6 @@ function parseControllerOrigin(value) {
   return origin;
 }
 
-function parseHeartbeatMs(value) {
-  if (value === undefined) return DEFAULT_HEARTBEAT_MS;
-  const parsed = Number(value);
-  if (!/^\d+$/u.test(String(value)) || parsed < 50 || parsed > 300_000) {
-    throw new Error(`--heartbeat-ms must be an integer from 50 to 300000, not ${JSON.stringify(value)}.`);
-  }
-  return parsed;
-}
-
 /** Resolves configuration for `kiroshi-service agent`. */
 export function resolveAgentConfiguration(options, env = process.env) {
   const pick = (name, variable) => options[name] ?? env[variable];
@@ -58,14 +48,12 @@ export function resolveAgentConfiguration(options, env = process.env) {
   const server = parseServerUrl(pick("server", "KIROSHI_SERVER_URL"), "--server");
   const enrollCode = readEnrollCode(pick("enroll-code", "KIROSHI_ENROLL_CODE"), pick("enroll-code-file", "KIROSHI_ENROLL_CODE_FILE"));
   const caCert = pick("ca-cert", "KIROSHI_CA_CERT");
-  const heartbeatMs = parseHeartbeatMs(pick("heartbeat-ms", "KIROSHI_AGENT_HEARTBEAT_MS"));
   return {
     state: resolve(state),
     controller,
     server,
     enrollCode,
     caCertFile: caCert ? resolve(caCert) : null,
-    heartbeatMs,
     enrollOnly: Boolean(options["enroll-only"]),
   };
 }

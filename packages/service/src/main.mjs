@@ -168,18 +168,24 @@ export async function startService(configuration, { log = () => {}, connector, d
     const { startAgent } = await import("./agent/runtime.mjs");
     const host = address.address === "::" ? "[::1]" : "127.0.0.1";
     const scheme = tls ? "wss" : "ws";
-    localAgent = await startAgent(configuration.combinedAgent, {
-      reach: ["controller", "agent"],
-      connectUrl: `${scheme}://${host}:${address.port}/ws/agent`,
-      hostHeader: configuration.origin.host,
-      tlsOptions: tls ? { ca: tls.cert, servername: configuration.origin.hostname } : {},
-      connector,
-      listen: configuration.listen,
-      boundAddress: () => service?.server?.address?.() ?? null,
-      resolver,
-      log,
-      ...localAgentOptions,
-    });
+    try {
+      localAgent = await startAgent(configuration.combinedAgent, {
+        reach: ["controller", "agent"],
+        connectUrl: `${scheme}://${host}:${address.port}/ws/agent`,
+        hostHeader: configuration.origin.host,
+        tlsOptions: tls ? { ca: tls.cert, servername: configuration.origin.hostname } : {},
+        connector,
+        listen: configuration.listen,
+        boundAddress: () => service?.server?.address?.() ?? null,
+        resolver,
+        retryInitialEnroll: true,
+        log,
+        ...localAgentOptions,
+      });
+    } catch (error) {
+      // Keep the Controller serving its signed frontend if local Agent startup fails unexpectedly.
+      log("combined-agent-start-failed", { message: error.message });
+    }
   };
   // The state records the new build only once the listener is bound, so a start that fails leaves
   // the builds a restart or rollback serves as they were.

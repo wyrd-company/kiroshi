@@ -841,7 +841,7 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
   });
   await new Promise((done) => stubT3.listen(0, "127.0.0.1", done));
   const t3Url = `http://127.0.0.1:${stubT3.address().port}`;
-  const controller = await startController({});
+  const controller = await startController({ agentOptions: { heartbeatMs: 15_000 } });
   try {
     const owner = await as(controller, OWNER);
     const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
@@ -869,7 +869,7 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
     // approved, and shuts down cleanly on SIGTERM.
     const daemonCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "CLI Daemon" } })).body.code;
     const daemonState = join(scratch, "cli-agent-daemon");
-    const child = spawn(process.execPath, [BIN, "agent", "--state", daemonState, "--controller", controller.origin, "--server", t3Url, "--enroll-code", daemonCode, "--heartbeat-ms", "200"], {
+    const child = spawn(process.execPath, [BIN, "agent", "--state", daemonState, "--controller", controller.origin, "--server", t3Url, "--enroll-code", daemonCode], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let daemonOut = "";
