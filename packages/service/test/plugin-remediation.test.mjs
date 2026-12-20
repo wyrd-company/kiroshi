@@ -700,3 +700,171 @@ test("P1-7 & P1-12: trustAndPin compares runtime against live pin at commit and 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Round 2 P0 (#discussion_r4992980409): Agent runner refuses nonlocal Agent targets when localEnvironmentId is omitted across two Agents", async () => {
+  const dir = scratch();
+  const ctrlHost = createWorkerHost({ role: "controller", storeDir: join(dir, "ctrl-w") });
+  const agentBHost = createWorkerHost({ role: "agent", storeDir: join(dir, "agent-b-w"), target: { kind: "server", environmentId: "env-b" } });
+  try {
+    await ctrlHost.recover();
+    await agentBHost.recover();
+    const manager = createPluginManager({ storeDir: join(dir, "ctrl-p"), controllerRuntime: CONTROLLER_RUNTIME, workerHost: ctrlHost });
+    const agentBStore = createAgentPackageStore({ storeDir: join(dir, "agent-b-p"), workerHost: agentBHost });
+
+    const pkgDir = join(dir, "two-agent-pkg");
+    writeJsPluginDir(pkgDir, {
+      pluginId: "ex.twoagent",
+      version: "1.0.0",
+      backendCode: `export function invoke(m) { return [0, { echoed: "agent-b-ran:" + m.input.text }]; }\nexport function resume(o) { return [0, o]; }\n`,
+    });
+    const staged = await manager.stagePackage(OWNER, { kind: "local", directory: pkgDir });
+    await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
+    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.twoagent", access: ["state.read"] });
+
+    const entry = manager.buildAgentAssignmentEntry("ex.twoagent", { reachConfirmed: true });
+    const synced = await agentBStore.syncAssignment([entry], async (i) => manager.getTarballBytes(i));
+    assert.equal(synced.active.length, 1);
+
+    const model = () => ({
+      revision: 1,
+      owners: ["ana"],
+      controller: { runtime: CONTROLLER_RUNTIME, reach: ["controller"], active: [] },
+      confirmedReach: {},
+      plugins: manager.toControllerPlugins(),
+      policies: [{ name: "agents", plugins: ["ex.twoagent"] }],
+      bindings: [
+        { id: "agents:agent:agent-a", policy: "agents", selector: { kind: "agent", agentId: "agent-a" } },
+        { id: "agents:agent:agent-b", policy: "agents", selector: { kind: "agent", agentId: "agent-b" } },
+      ],
+      agents: [
+        {
+          agentId: "agent-a",
+          state: "approved",
+          server: { environmentId: "env-a", label: "A", platform: "linux" },
+          tags: [],
+          connected: true,
+          reconciled: true,
+          serverState: "confirmed",
+          runtime: CONTROLLER_RUNTIME,
+          reach: ["agent"],
+          active: [{ pluginId: "ex.twoagent", version: "1.0.0" }],
+        },
+        {
+          agentId: "agent-b",
+          state: "approved",
+          server: { environmentId: "env-b", label: "B", platform: "linux" },
+          tags: [],
+          connected: true,
+          reconciled: true,
+          serverState: "confirmed",
+          runtime: CONTROLLER_RUNTIME,
+          reach: ["agent"],
+          active: [{ pluginId: "ex.twoagent", version: "1.0.0" }],
+        },
+      ],
+      pairings: [
+        { pairingId: "p-a", userId: "ben", environmentId: "env-a", sessionId: "s-a", holder: "agent-a" },
+        { pairingId: "p-b", userId: "ben", environmentId: "env-b", sessionId: "s-b", holder: "agent-b" },
+      ],
+      sessions: [],
+    });
+
+    // Omitted `localEnvironmentId`: Agent runner MUST fail closed and NEVER run env-a on env-b's worker!
+    const omittedRunner = createPluginRunner({
+      pluginManager: manager,
+      workerHost: agentBHost,
+      getControllerModel: model,
+      getUserEnabled: () => ["ex.twoagent"],
+    });
+    const callAWithOmitted = await omittedRunner.invoke({
+      caller: { userId: "ben", pairings: [{ pairingId: "p-a", userId: "ben", environmentId: "env-a", sessionId: "s-a", holder: "agent-a" }] },
+      request: { callId: "r2-p0-omitted", operation: "ex.twoagent/v1/echo", target: { kind: "server", environmentId: "env-a" }, input: { text: "remote" } },
+      resolveBackend: (id, ver) => agentBStore.resolveBackend(id, ver),
+    });
+    assert.equal(callAWithOmitted.outcome, "error");
+    assert.equal(callAWithOmitted.error.code, "unavailable");
+    omittedRunner.close();
+
+    // Bound `localEnvironmentId: "env-b"`: rejects env-a, runs env-b locally.
+    const boundBRunner = createPluginRunner({
+      pluginManager: manager,
+      workerHost: agentBHost,
+      localEnvironmentId: "env-b",
+      getControllerModel: model,
+      getUserEnabled: () => ["ex.twoagent"],
+    });
+    const callAOnB = await boundBRunner.invoke({
+      caller: { userId: "ben", pairings: [{ pairingId: "p-a", userId: "ben", environmentId: "env-a", sessionId: "s-a", holder: "agent-a" }] },
+      request: { callId: "r2-p0-mismatch", operation: "ex.twoagent/v1/echo", target: { kind: "server", environmentId: "env-a" }, input: { text: "remote" } },
+      resolveBackend: (id, ver) => agentBStore.resolveBackend(id, ver),
+    });
+    assert.equal(callAOnB.outcome, "error");
+    assert.equal(callAOnB.error.code, "unavailable");
+
+    const callBOnB = await boundBRunner.invoke({
+      caller: { userId: "ben", pairings: [{ pairingId: "p-b", userId: "ben", environmentId: "env-b", sessionId: "s-b", holder: "agent-b" }] },
+      request: { callId: "r2-p0-match", operation: "ex.twoagent/v1/echo", target: { kind: "server", environmentId: "env-b" }, input: { text: "local" } },
+      resolveBackend: (id, ver) => agentBStore.resolveBackend(id, ver),
+    });
+    assert.equal(callBOnB.outcome, "result");
+    assert.deepEqual(callBOnB.result.result, { echoed: "agent-b-ran:local" });
+    boundBRunner.close();
+  } finally {
+    await agentBHost.close();
+    await ctrlHost.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Round 2 P1 (#discussion_r4992980596): overlapping pinVersion rollback during async worker validation prevents stale trustAndPin commit", async () => {
+  const dir = scratch();
+  const host = createWorkerHost({ role: "controller", storeDir: join(dir, "worker") });
+  try {
+    await host.recover();
+    const manager = createPluginManager({ storeDir: join(dir, "plugins"), controllerRuntime: CONTROLLER_RUNTIME, workerHost: host });
+
+    // Retain Wasm 1.1.0, then pin JS 1.0.0 as the live version.
+    const wasm11 = join(dir, "wasm11");
+    writeWasmPluginDir(wasm11, { pluginId: "ex.race", version: "1.1.0" });
+    const s11 = await manager.stagePackage(OWNER, { kind: "local", directory: wasm11 });
+    await manager.trustAndPin(OWNER, { stagedId: s11.stagedId });
+
+    const js10 = join(dir, "js10");
+    writeJsPluginDir(js10, { pluginId: "ex.race", version: "1.0.0" });
+    const s10 = await manager.stagePackage(OWNER, { kind: "local", directory: js10 });
+    await manager.trustAndPin(OWNER, { stagedId: s10.stagedId, confirmRuntimeChange: true });
+    assert.equal(manager.getInstalledPlugin("ex.race").version, "1.0.0");
+
+    // Stage JS 1.2.0 while JS 1.0.0 is pinned (no runtime change at start).
+    const js12 = join(dir, "js12");
+    writeJsPluginDir(js12, { pluginId: "ex.race", version: "1.2.0" });
+    const s12 = await manager.stagePackage(OWNER, { kind: "local", directory: js12 });
+
+    // Start async trustAndPin for JS 1.2.0 (spawns real disposable worker validation).
+    const pendingTrust = manager.trustAndPin(OWNER, { stagedId: s12.stagedId, confirmRuntimeChange: false });
+
+    // Before the worker validation finishes, roll back synchronously to Wasm 1.1.0 with confirmation.
+    manager.pinVersion(OWNER, { pluginId: "ex.race", version: "1.1.0", confirmRuntimeChange: true });
+    assert.equal(manager.getInstalledPlugin("ex.race").version, "1.1.0");
+
+    // The pending JS 1.2.0 commit MUST detect the live pin changed and refuse without overwriting Wasm 1.1.0!
+    await assert.rejects(
+      pendingTrust,
+      (err) =>
+        err instanceof PluginLifecycleError &&
+        err.details.reason === "stale_confirmation" &&
+        err.details.runtimeChanged === true &&
+        err.details.previousRuntime === "wasm" &&
+        err.details.nextRuntime === "javascript",
+    );
+    assert.equal(manager.getInstalledPlugin("ex.race").version, "1.1.0", "Wasm 1.1.0 rollback pin must not be overwritten");
+
+    // Explicit re-submission with fresh runtime confirmation commits cleanly with runtimeChanged: true.
+    const confirmed = await manager.trustAndPin(OWNER, { stagedId: s12.stagedId, confirmRuntimeChange: true });
+    assert.equal(confirmed.version, "1.2.0");
+    assert.equal(confirmed.trust.runtimeChanged, true);
+  } finally {
+    await host.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

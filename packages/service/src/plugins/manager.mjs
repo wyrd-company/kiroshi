@@ -175,6 +175,7 @@ export function createPluginManager({
   const staged = new Map();
   const accessRevokedListeners = new Set();
   const trustRevokedListeners = new Set();
+  let pinEpoch = 0;
   // A fresh empty store has no pre-existing installed packages to validate; any restarted store
   // with existing packages keeps the startup gate closed until `validateStartup()` succeeds.
   let startupValidated = Object.keys(pluginStore.plugins).length === 0;
@@ -387,8 +388,12 @@ export function createPluginManager({
       }
 
       const { manifest } = entry;
-      // Compare against the LIVE pin at commit (never stale staging state).
+      // Compare against the LIVE pin at commit (never stale staging state) and snapshot pin state
+      // so any overlapping pin mutation while worker validation awaits is detected before writing.
+      const snapshotEpoch = pinEpoch;
       const liveExisting = pluginStore.plugins[manifest.pluginId];
+      const snapshotVersion = liveExisting?.version ?? null;
+      const snapshotIntegrity = liveExisting ? liveExisting.releases[liveExisting.version]?.integrity ?? null : null;
       const liveManifest = liveExisting ? liveExisting.releases[liveExisting.version]?.manifest ?? null : null;
       const liveTrustChange = assessTrustChange(liveManifest, manifest);
 
@@ -440,6 +445,46 @@ export function createPluginManager({
         backendValidation = check;
       }
 
+      // Re-check live pin and compatibility synchronously after the async worker await so an
+      // overlapping rollback, re-pin, removal or stage discard can never be silently overwritten.
+      if (staged.get(stagedId) !== entry) {
+        throw new PluginLifecycleError(409, "refused", "Staged plugin package is no longer active.", {
+          reason: "stale_confirmation",
+          names: [manifest.pluginId],
+        });
+      }
+      const afterExisting = pluginStore.plugins[manifest.pluginId];
+      const afterVersion = afterExisting?.version ?? null;
+      const afterIntegrity = afterExisting ? afterExisting.releases[afterExisting.version]?.integrity ?? null : null;
+      const afterManifest = afterExisting ? afterExisting.releases[afterExisting.version]?.manifest ?? null : null;
+      const afterTrustChange = assessTrustChange(afterManifest, manifest);
+      if (afterVersion !== snapshotVersion || afterIntegrity !== snapshotIntegrity) {
+        throw new PluginLifecycleError(
+          409,
+          "refused",
+          `The live pin for \`${manifest.pluginId}\` changed while validation was in flight; review and confirm the transition again.`,
+          {
+            reason: "stale_confirmation",
+            names: [manifest.pluginId],
+            runtimeChanged: afterTrustChange.runtimeChanged,
+            previousRuntime: afterTrustChange.previousRuntime,
+            nextRuntime: afterTrustChange.nextRuntime,
+            exposure: entry.exposure,
+          },
+        );
+      }
+      if (pinEpoch !== snapshotEpoch) {
+        const postCompat = checkPinCompatibility({
+          controllerRuntime,
+          installed: installedSummaryList(),
+          candidate: manifest,
+          ...(controllerModel ? { controllerModel } : {}),
+        });
+        if (!postCompat.ok) {
+          throw new PluginLifecycleError(409, postCompat.error.code, postCompat.error.message, postCompat.error);
+        }
+      }
+
       // Persist hashed primary + locked dependency tarballs (retaining prior versions for rollback).
       persistTarball(entry.integrity, entry.primaryBytes);
       for (const dep of entry.dependencies) {
@@ -458,13 +503,13 @@ export function createPluginManager({
         hasFrontend: Boolean(manifest.frontend),
         trustedBy: actor.userId,
         trustedAt: nowIso(),
-        runtimeChanged: liveTrustChange.runtimeChanged,
+        runtimeChanged: afterTrustChange.runtimeChanged,
         revokedAt: null,
         revokedBy: null,
       };
 
       const nextReleases = {
-        ...(liveExisting?.releases ?? {}),
+        ...(afterExisting?.releases ?? {}),
         [manifest.version]: {
           version: manifest.version,
           integrity: entry.integrity,
@@ -480,6 +525,7 @@ export function createPluginManager({
         version: manifest.version,
         releases: nextReleases,
       };
+      pinEpoch += 1;
       savePlugins();
       clearStagedEntry(stagedId);
 
@@ -573,6 +619,7 @@ export function createPluginManager({
       extractPackageWithDependencies(destDir, loaded.primaryBytes, loaded.depEntries);
 
       record.version = version;
+      pinEpoch += 1;
       savePlugins();
       log("plugin-pin-changed", { owner: actor.userId, pluginId, version });
       return {
@@ -599,6 +646,7 @@ export function createPluginManager({
         throw new PluginLifecycleError(409, check.error.code, check.error.message, check.error);
       }
       delete pluginStore.plugins[pluginId];
+      pinEpoch += 1;
       savePlugins();
       rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
       log("plugin-removed", { owner: actor.userId, pluginId });
@@ -628,6 +676,7 @@ export function createPluginManager({
         revokedAt: nowIso(),
         revokedBy: actor.userId,
       };
+      pinEpoch += 1;
       savePlugins();
       onTrustRevoked?.(pluginId, targetVersion);
       for (const listener of [...trustRevokedListeners]) {

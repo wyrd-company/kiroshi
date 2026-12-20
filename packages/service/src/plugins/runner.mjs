@@ -73,7 +73,12 @@ export function createPluginRunner({
 
   const isLocalTarget = (target) => {
     if (target.kind === "controller") return workerHost.role === "controller";
-    return workerHost.role === "agent" && (localEnvironmentId === null || target.environmentId === localEnvironmentId);
+    return (
+      workerHost.role === "agent" &&
+      typeof localEnvironmentId === "string" &&
+      localEnvironmentId.length > 0 &&
+      target.environmentId === localEnvironmentId
+    );
   };
 
   return {
@@ -187,7 +192,9 @@ export function createPluginRunner({
             target: target.kind === "controller" ? target : { kind: "server", environmentId: target.environmentId },
             message:
               target.kind === "agent"
-                ? "Remote Agent dispatch is not configured on this Controller."
+                ? workerHost.role === "controller"
+                  ? "Remote Agent dispatch is not configured on this Controller."
+                  : "This Agent worker host is not bound to the requested server environment and no remote executor is configured."
                 : "This worker host cannot execute Controller-targeted operations.",
           },
           effects: [],
