@@ -186,8 +186,10 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idB } } });
     await waitFor(async () => {
       const agents = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents;
-      return agents.find((a) => a.agentId === idA)?.connected && agents.find((a) => a.agentId === idB)?.connected;
-    }, { label: "Agents A and B connected" });
+      const a = agents.find((entry) => entry.agentId === idA);
+      const b = agents.find((entry) => entry.agentId === idB);
+      return a?.connected && a?.reason !== "reconciling" && b?.connected && b?.reason !== "reconciling";
+    }, { label: "Agents A and B reconciled" });
 
     assert.equal((await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } })).status, 201);
     assert.equal((await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_B), environmentId: ENV_B } })).status, 201);
@@ -284,7 +286,10 @@ test("Finding 2: definitive stock session rejection learned during reconnect is 
     );
     const agentId = agent.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === agentId)?.connected);
+    await waitFor(async () => {
+      const a = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((entry) => entry.agentId === agentId);
+      return a?.connected && a?.reason !== "reconciling";
+    }, { label: "Agent reconciled" });
 
     const paired = await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
     assert.equal(paired.status, 201);
@@ -389,7 +394,10 @@ test("Finding 3: reconciliation ends locally held pairings absent from Controlle
     );
     const agentId = agent.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === agentId)?.connected);
+    await waitFor(async () => {
+      const a = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((entry) => entry.agentId === agentId);
+      return a?.connected && a?.reason !== "reconciling";
+    }, { label: "Agent reconciled" });
 
     // Pair Alice; the proxy drops `paired` after the Agent commits the credential locally.
     const failedPair = await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
