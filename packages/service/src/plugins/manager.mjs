@@ -175,6 +175,7 @@ export function createPluginManager({
 
   const staged = new Map();
   const accessRevokedListeners = new Set();
+  const grantChangedListeners = new Set();
   const trustRevokedListeners = new Set();
   let pinEpoch = 0;
   // A fresh empty store has no pre-existing installed packages to validate; any restarted store
@@ -311,6 +312,12 @@ export function createPluginManager({
     onAccessRevoked(listener) {
       accessRevokedListeners.add(listener);
       return () => accessRevokedListeners.delete(listener);
+    },
+
+    /** Registers a listener invoked whenever user permission grants are granted or revoked. Returns an unsubscribe fn. */
+    onGrantChanged(listener) {
+      grantChangedListeners.add(listener);
+      return () => grantChangedListeners.delete(listener);
     },
 
     /** Registers a listener invoked whenever owner trust is revoked. Returns an unsubscribe fn. */
@@ -858,6 +865,11 @@ export function createPluginManager({
       };
       grantStore.users[userId] = { ...userBucket, [pluginId]: updated };
       saveGrants();
+      for (const listener of [...grantChangedListeners]) {
+        try {
+          listener(userId, pluginId, updated.granted);
+        } catch {}
+      }
       log("plugin-user-grant-updated", { actor: actor.userId, userId, pluginId, granted: updated.granted });
       return updated;
     },
@@ -888,6 +900,11 @@ export function createPluginManager({
         for (const listener of [...accessRevokedListeners]) {
           try {
             listener(userId, pluginId, toRevoke);
+          } catch {}
+        }
+        for (const listener of [...grantChangedListeners]) {
+          try {
+            listener(userId, pluginId, updated.granted);
           } catch {}
         }
       }

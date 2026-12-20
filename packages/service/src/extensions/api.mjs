@@ -87,7 +87,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, dispatcher = null, hostOperations = null, jobs = null, log = () => {} }) {
+export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, dispatcher = null, hostOperations = null, jobs = null, frontendActivation = null, log = () => {} }) {
   const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -189,6 +189,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
     ...createPluginRoutes({ accounts, pairings, agents, plugins, dispatcher, hostOperations, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
+    ...(frontendActivation ? frontendActivation.createRoutes({ authenticate, RequestError }) : []),
   ];
 
   // Every API answer is logged with its route, status and the caller's Origin header, never a body.
@@ -305,8 +306,21 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         try {
-          const [status, body] = await route(request, match.slice(1));
-          send(response, status, body, cors, request);
+          const [status, body, meta] = await route(request, match.slice(1));
+          if (meta?.raw) {
+            const payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
+            response.writeHead(status, {
+              "Content-Type": meta.contentType ?? "application/octet-stream",
+              "Content-Length": payload.length,
+              "Cache-Control": "no-store",
+              ...cors,
+              ...(meta.headers ?? {}),
+            });
+            response.end(payload);
+            log("api-request", { method: request.method, path: url.pathname, origin: request.headers.origin ?? null, status });
+          } else {
+            send(response, status, body, cors, request);
+          }
         } catch (error) {
           if (error instanceof RequestError || error instanceof AgentApiError) send(response, error.status, { error: error.error }, cors, request);
           else if (error instanceof SignInError) {

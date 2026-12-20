@@ -12,6 +12,8 @@ import {
   type RegisteredField,
   type ThreadRef,
 } from "../frontend-extensions/index.ts";
+import { getKiroshiActivation } from "../host/activation.ts";
+import { useKiroshiActivationState, useSuspendedContributions } from "../host/activation-react.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { contributionMessage } from "./views.tsx";
 
@@ -62,6 +64,9 @@ function readFilter(field: RegisteredField, draft: FilterDraft): FieldFilter | n
 
 export function useSidebarFields<RowType extends Row>(getRows: () => readonly RowType[]) {
   const registered = useKiroshiRegistry().contributions("thread-field");
+  const suspendedFields = useSuspendedContributions("thread-field");
+  const { suspendedByPlugin } = useKiroshiActivationState();
+  const activation = getKiroshiActivation();
   const rows = registered.length > 0 ? getRows() : [];
   const threads = rows.length > 0 ? rows.map(asRef) : noThreads;
   const currentHosts = useRef(new Map<RegisteredField, HostedField>());
@@ -102,12 +107,35 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
       const notify = () => {
         if (mounted.has(registration)) publish();
       };
-      const host = hostThreadField(registration, { threads, onValues: notify, onStateChange: notify });
+      const host = hostThreadField(registration, {
+        threads,
+        onValues: notify,
+        onStateChange: notify,
+        callOperation: (operation, options) => activation.callOperation(registration.pluginId, operation, options),
+        activeTargets: () => activation.activeTargets(registration.pluginId),
+        onActiveTargetsChange: (listener) => activation.onActiveTargetsChange(registration.pluginId, listener),
+      });
+      const initialSuspension = suspendedByPlugin[registration.pluginId]?.reason ?? null;
+      if (initialSuspension !== null) host.suspend(initialSuspension);
       mounted.set(registration, host);
       changed = true;
     }
     if (changed) publish();
   }, [registered, threads]);
+
+  useEffect(() => {
+    const mounted = currentHosts.current;
+    for (const [registration, host] of mounted) {
+      const reason = suspendedByPlugin[registration.pluginId]?.reason ?? null;
+      if (reason !== null) {
+        if (host.state.status !== "unavailable" || host.state.reason !== reason) {
+          host.suspend(reason);
+        }
+      } else if (host.state.status === "unavailable") {
+        host.resume();
+      }
+    }
+  }, [suspendedByPlugin]);
 
   const [hiddenIds, setHiddenIds] = useState<readonly string[]>([]);
   const [groupId, setGroupId] = useState("");
@@ -138,7 +166,7 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
     return value === null ? [] : [{ id: host.field.qualifiedId, title: host.field.title, value }];
   });
 
-  const controls = registered.length > 0 ? (
+  const controls = registered.length > 0 || suspendedFields.length > 0 ? (
     <details className="px-2 text-sm" data-kiroshi-field-controls="">
       <summary className="min-h-6 cursor-pointer">Thread fields</summary>
       <div className="space-y-2 pb-2">
@@ -212,6 +240,16 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
             </div>
           ) : null;
         })}
+        {suspendedFields.map((item) => (
+          <div
+            key={item.qualifiedId}
+            role="status"
+            data-kiroshi-suspended={item.qualifiedId}
+            data-kiroshi-unavailable={item.reason}
+          >
+            {item.title} · {contributionMessage({ status: "unavailable", reason: item.reason })}
+          </div>
+        ))}
       </div>
     </details>
   ) : null;

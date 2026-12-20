@@ -232,10 +232,10 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           user: entry.user,
           baseRevision: entry.baseRevision,
           lastSerialized: currentView ? JSON.stringify(currentView.plugins) : null,
-          push(view) {
+          push(view, force = false) {
             if (!subscriptions.has(message.subscriptionId)) return;
             const serialized = JSON.stringify(view.plugins);
-            if (serialized === availSub.lastSerialized) return;
+            if (!force && serialized === availSub.lastSerialized) return;
             availSub.lastSerialized = serialized;
             const outbound = {
               type: "event",
@@ -305,12 +305,12 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     },
 
     /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */
-    notifyAvailabilityChanged(userId = null) {
+    notifyAvailabilityChanged(userId = null, { force = false } = {}) {
       if (!availabilityProvider) return;
       for (const sub of [...availabilitySubs]) {
         if (userId !== null && sub.user.userId !== userId) continue;
         const view = availabilityProvider(sub.user, sub.baseRevision);
-        if (view) sub.push(view);
+        if (view) sub.push(view, force);
       }
     },
 

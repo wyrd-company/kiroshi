@@ -553,3 +553,59 @@ describe("thenables and asynchronous callbacks", () => {
     assert.deepEqual(errors.map((event) => event.phase).sort(), ["dispose", "focus"]);
   });
 });
+
+describe("operation bridge and active targets", () => {
+  it("guards callOperation, activeTargets and onActiveTargetsChange across disposal and suspension", async () => {
+    const receivedSignals: AbortSignal[] = [];
+    const targetListeners = new Set<(targets: readonly { readonly kind: "controller" }[]) => void>();
+    let capturedHost: ContributionHost | undefined;
+    let unsubscribedCount = 0;
+    const seenTargetUpdates: number[] = [];
+
+    const { view } = start(
+      (context) => {
+        capturedHost = context.host;
+        context.host.onActiveTargetsChange?.((targets) => {
+          seenTargetUpdates.push(targets.length);
+        });
+      },
+      {
+        host: {
+          async callOperation<Result = unknown>(operation: string, opts: { readonly input: unknown; readonly signal?: AbortSignal }) {
+            receivedSignals.push(opts.signal!);
+            return { callId: `call:${operation}`, result: { echoed: opts.input } as Result };
+          },
+          activeTargets: () => [{ kind: "controller" }],
+          onActiveTargetsChange: (listener) => {
+            targetListeners.add(listener);
+            return () => {
+              targetListeners.delete(listener);
+              unsubscribedCount += 1;
+            };
+          },
+        },
+      },
+    );
+
+    assert.deepEqual(capturedHost?.activeTargets?.(), [{ kind: "controller" }]);
+    const reply = await capturedHost?.callOperation?.<{ echoed: unknown }>("example.notes/v1/list", {
+      target: { kind: "controller" },
+      input: { q: "all" },
+    });
+    assert.equal(reply?.callId, "call:example.notes/v1/list");
+    assert.deepEqual(reply?.result, { echoed: { q: "all" } });
+    assert.equal(receivedSignals[0]?.aborted, false);
+
+    for (const notify of targetListeners) notify([{ kind: "controller" }]);
+    assert.deepEqual(seenTargetUpdates, [1]);
+
+    view.suspend("plugin-disabled");
+    assert.equal(receivedSignals[0]?.aborted, true, "suspending aborts in-flight operation signals");
+    assert.equal(unsubscribedCount, 1, "suspending cleans up target listeners");
+    assert.deepEqual(capturedHost?.activeTargets?.(), []);
+    await assert.rejects(
+      () => capturedHost!.callOperation!("example.notes/v1/list", { target: { kind: "controller" }, input: {} }),
+      (error: { code?: string }) => error.code === "cancelled",
+    );
+  });
+});

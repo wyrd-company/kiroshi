@@ -15,6 +15,7 @@ import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
 import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
+import { createFrontendActivation } from "./frontend-activation.mjs";
 import { createJobScheduler } from "./jobs.mjs";
 import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
@@ -123,6 +124,19 @@ export function createExtensions({
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
     events.notifyAvailabilityChanged(userId);
   });
+  const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
+    events.notifyAvailabilityChanged(userId, { force: true });
+  });
+  const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
+    events.notifyAvailabilityChanged(null, { force: true });
+  });
+  const frontendActivation = createFrontendActivation({
+    plugins,
+    agents,
+    pairings,
+    configuration,
+    dispatcher,
+  });
   events.attachAvailabilityProvider((user, baseRevision) => {
     const model = agents.getControllerModel(user.userId);
     const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
@@ -142,6 +156,7 @@ export function createExtensions({
     dispatcher,
     hostOperations,
     jobs,
+    frontendActivation,
     log,
   });
   const controllerUi = createControllerUi({ origin, log });
@@ -159,6 +174,8 @@ export function createExtensions({
     hostOperations,
     dispatcher,
     jobs,
+    frontendActivation,
+    resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
     /** Recovers the Controller worker journal, validates installed plugins, and recovers background jobs before accepting calls. */
     initialize() {
       initPromise ??= (async () => {
@@ -198,6 +215,8 @@ export function createExtensions({
     },
     async close() {
       unsubConfigAvailability?.();
+      unsubGrantAvailability?.();
+      unsubTrustAvailability?.();
       jobs.close();
       dispatcher.close();
       await agents.close();

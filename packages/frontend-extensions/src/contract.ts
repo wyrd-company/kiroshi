@@ -8,6 +8,7 @@ import type {
   ChoiceFieldDeclaration,
   ContractVersion,
   FieldEntry,
+  Identifier,
   NumberFieldDeclaration,
   PageLocation,
   PluginDeclaration,
@@ -39,12 +40,42 @@ export interface ScopeByPoint {
 
 // Host calls available to a contribution
 
+/** Target for a live plugin operation call: the Controller or a paired T3 Code server. */
+export type OperationTarget =
+  | { readonly kind: "controller" }
+  | { readonly kind: "server"; readonly environmentId: Identifier };
+
+/** A target where a plugin is currently active and usable for the signed-in user. */
+export type ActiveTarget =
+  | { readonly kind: "controller" }
+  | { readonly kind: "agent"; readonly agentId: Identifier; readonly environmentId: Identifier };
+
+export interface OperationCallOptions {
+  readonly target: OperationTarget;
+  readonly input: unknown;
+  /** The active thread when an operation needs thread context. */
+  readonly thread?: ThreadRef;
+  readonly deadlineMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface OperationCallResult<Result = unknown> {
+  readonly callId: Identifier;
+  readonly result: Result;
+}
+
 export interface ContributionHost {
   /** Fails the contribution with `reported` and shows `message` in its place. */
   reportError(message: string): void;
   openThread(thread: ThreadRef): void;
   /** Opens one of the same plugin's sidebar pages. */
   openPage(pageId: string, location?: Partial<PageLocation>): void;
+  /** Calls a published Kiroshi plugin operation through the host runtime. */
+  callOperation?<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
+  /** Returns the targets where this contribution's plugin is currently active. */
+  activeTargets?(): readonly ActiveTarget[];
+  /** Subscribes to live changes in the targets where this plugin is active. */
+  onActiveTargetsChange?(listener: (targets: readonly ActiveTarget[]) => void): () => void;
 }
 
 export interface NavigateOptions {
@@ -118,6 +149,12 @@ export interface FieldContext {
   readonly sink: FieldSink;
   /** Aborted when the observation is disposed, fails or is suspended. */
   readonly signal: AbortSignal;
+  /** Calls a published Kiroshi plugin operation through the host runtime. */
+  readonly callOperation?: <Result = unknown>(operation: string, options: OperationCallOptions) => Promise<OperationCallResult<Result>>;
+  /** Returns the targets where this field's plugin is currently active. */
+  readonly activeTargets?: () => readonly ActiveTarget[];
+  /** Subscribes to live changes in the targets where this plugin is active. */
+  readonly onActiveTargetsChange?: (listener: (targets: readonly ActiveTarget[]) => void) => () => void;
 }
 
 /** A callback can be `async`, with the same handling as for `ViewInstance`. */

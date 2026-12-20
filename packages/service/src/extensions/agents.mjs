@@ -1083,6 +1083,9 @@ export function createAgents({
         }
       }
       syncConnectedAgents();
+      if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust" || kind === "plugin.remove") {
+        eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+      }
       if (stored.revision !== beforeRevision) {
         log("plugin-mutation-synced", { kind, pluginId, revision: stored.revision });
       }

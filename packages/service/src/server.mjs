@@ -21,6 +21,7 @@ import { CHALLENGE, CHALLENGE_HEADER, frontendProof, HEARTBEAT_MS, isExcludedPat
 
 export const CONFIG_PATH = "/kiroshi-config.json";
 export const PLUGIN_PREFIX = "/plugins/";
+export const MANAGED_PLUGIN_PREFIX = "/plugins/managed/";
 
 // The types the bundled frontend gets for the same files, so module scripts, stylesheets and
 // WebAssembly are accepted by the window as they are from the bundle.
@@ -130,6 +131,11 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
 
   async function asset(request, pathname) {
     if (pathname === CONFIG_PATH) return { status: 200, type: "application/json; charset=utf-8", body: configuration, source: "configuration" };
+    if (pathname.startsWith(MANAGED_PLUGIN_PREFIX)) {
+      const resolved = extensions?.resolveFrontendAsset?.(pathname) ?? null;
+      if (resolved) return resolved;
+      return { status: 404, type: "text/plain; charset=utf-8", body: Buffer.from("Not found\n"), source: "plugin" };
+    }
     if (pathname.startsWith(PLUGIN_PREFIX)) {
       const file = bundles ? fileBelow(bundles, pathname.slice(PLUGIN_PREFIX.length - 1)) : null;
       if (!file) return { status: 404, type: "text/plain; charset=utf-8", body: Buffer.from("Not found\n"), source: "plugin" };
