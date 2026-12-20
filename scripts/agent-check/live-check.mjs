@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Live end-to-end check of Kiroshi Agents alongside TWO unmodified T3 Code v0.1.16 servers.
+// Live end-to-end check of Kiroshi Agents alongside TWO unmodified T3 Code servers.
 //
 // Proves every requirement of task 35 against real stock binaries and real Dex OIDC:
 // - Two separate Agents, each alongside its own unmodified T3 Code server (env A and env B),
@@ -44,7 +44,7 @@ const { AGENT_WS_PATH } = await import(pathToFileURL(join(servicePackage, "src",
 
 const { values: options } = parseArgs({
   options: {
-    input: { type: "string", default: "release-inputs/v0.1.16.json" },
+    input: { type: "string", default: "release-inputs/v0.1.17.json" },
     "server-archive": { type: "string" },
     upstream: { type: "string" },
     "dex-image": { type: "string", default: "ghcr.io/dexidp/dex:v2.44.0@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86" },
@@ -56,7 +56,7 @@ const { values: options } = parseArgs({
 });
 
 if (!options["server-archive"] || !options.upstream || !options.out) {
-  process.stderr.write("Usage: live-check.mjs --server-archive <t3-0.1.16-linux-x64.tar.gz> --upstream <t3code.git> --out <new evidence dir> [--input release-inputs/v0.1.16.json] [--port-base 48200] [--prefix name] [--keep]\n");
+  process.stderr.write("Usage: live-check.mjs --server-archive <t3-0.1.17-linux-x64.tar.gz> --upstream <t3code.git> --out <new evidence dir> [--input release-inputs/v0.1.17.json] [--port-base 48200] [--prefix name] [--keep]\n");
   process.exit(2);
 }
 
@@ -188,8 +188,8 @@ function openEvents(origin) {
 async function signInViaDex(origin, user) {
   const call = api(origin);
   const started = await call("auth/sign-in", { method: "POST" });
-  const landed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "extension-check", "form-sign-in.mjs"), started.body.authorizationUrl, user.email, user.password])).stdout);
-  const confirmed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "extension-check", "form-sign-in.mjs"), "--confirm", landed.landed, landed.token, started.body.confirmation.code])).stdout);
+  const landed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "agent-check", "form-sign-in.mjs"), started.body.authorizationUrl, user.email, user.password])).stdout);
+  const confirmed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "agent-check", "form-sign-in.mjs"), "--confirm", landed.landed, landed.token, started.body.confirmation.code])).stdout);
   const done = await call(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
   if (confirmed.status !== 200 || done.status !== 200 || done.body?.status !== "signed_in") {
     throw new Error(`Sign-in failed for ${user.email}: ${JSON.stringify({ landed, confirmed, done: done.body })}`);
@@ -314,10 +314,10 @@ async function main() {
   run("docker", ["run", "-d", "--name", dexName, "-p", `127.0.0.1:${ports.dex}:${ports.dex}`, "-v", `${dexDir}:/etc/dex/check:ro`, options["dex-image"], "dex", "serve", "/etc/dex/check/config.yaml"]);
   await waitFor("Dex OIDC discovery", async () => (await httpJson(`${issuer}/.well-known/openid-configuration`)).status === 200, 30_000);
 
-  // Start TWO unmodified v0.1.16 T3 Code servers.
+  // Start TWO unmodified T3 Code servers.
   const serverA = await startStock("env-a", ports.serverA);
   const serverB = await startStock("env-b", ports.serverB);
-  check("setup", "two unmodified v0.1.16 T3 Code servers report distinct environmentIds", serverA.environmentId !== serverB.environmentId && report.versions.t3.includes(input.version), { envA: serverA.environmentId, envB: serverB.environmentId, version: report.versions.t3 });
+  check("setup", `two unmodified ${input.tag} T3 Code servers report distinct environmentIds`, serverA.environmentId !== serverB.environmentId && report.versions.t3.includes(input.version), { envA: serverA.environmentId, envB: serverB.environmentId, version: report.versions.t3 });
   const stockA = issueStockClient(serverA);
   const stockB = issueStockClient(serverB);
   check("stock", "stock client sessions work on both servers before Kiroshi", (await stockActions(serverA, stockA)).ok && (await stockActions(serverB, stockB)).ok, { envA: serverA.environmentId, envB: serverB.environmentId });
