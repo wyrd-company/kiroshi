@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Build-time install script for the Kiroshi Dev Container Feature
+# (ghcr.io/wyrd-company/kiroshi-features/kiroshi).
+#
+# - Provisions a compatible Node.js runtime (>=26.14.0) if not already installed.
+# - Verifies SHA-512 SRI integrity (when configured) and installs the exact pinned
+#   `@wyrd-company/kiroshi` npm package with lifecycle scripts disabled.
+# - Installs the postStartCommand supervisor hook and stop/status helpers under
+#   `/usr/local/share/kiroshi/`, storing only non-secret configuration.
+# - Prepares `/var/lib/kiroshi` owned by the development user (`_REMOTE_USER`) with mode 0700
+#   so the scoped Dev Container volume inherits private ownership.
+set -euo pipefail
+
+FEATURE_DIR="$(cd "$(dirname "$0")" && pwd)"
+KIROSHI_SHARE="/usr/local/share/kiroshi"
+KIROSHI_STATE_DIR="/var/lib/kiroshi"
+
+VERSION="${VERSION:-0.1.0}"
+PACKAGEINTEGRITY="${PACKAGEINTEGRITY:-}"
+NPMREGISTRY="${NPMREGISTRY:-https://registry.npmjs.org}"
+NODEVERSION="${NODEVERSION:-26.14.0}"
+ROLE="${ROLE:-combined}"
+PORT="${PORT:-3780}"
+ORIGIN="${ORIGIN:-http://127.0.0.1:3780}"
+CONTROLLERORIGIN="${CONTROLLERORIGIN:-}"
+SERVERURL="${SERVERURL:-http://127.0.0.1:3773}"
+OIDCISSUER="${OIDCISSUER:-}"
+OIDCCLIENTID="${OIDCCLIENTID:-}"
+OIDCCLIENTSECRETFILE="${OIDCCLIENTSECRETFILE:-}"
+OIDCREDIRECTURI="${OIDCREDIRECTURI:-}"
+OWNERS="${OWNERS:-}"
+PAIRINGORIGINS="${PAIRINGORIGINS:-}"
+CACERT="${CACERT:-}"
+ENROLLCODEFILE="${ENROLLCODEFILE:-}"
+READYTIMEOUTMS="${READYTIMEOUTMS:-30000}"
+MAXRESTARTS="${MAXRESTARTS:-5}"
+
+REMOTE_USER="${_REMOTE_USER:-root}"
+
+case "${ROLE}" in
+  combined|controller|agent) ;;
+  *)
+    echo "kiroshi feature: invalid role '${ROLE}' (expected combined, controller, or agent)." >&2
+    exit 2
+    ;;
+esac
+
+mkdir -p "${KIROSHI_SHARE}"
+
+# Ensure Node.js >= 26.14.0 is available; provision verified official Node.js tarball if needed.
+node_compatible() {
+  local bin="$1"
+  [ -x "${bin}" ] || return 1
+  "${bin}" -e 'const [ma,mi,pa]=process.versions.node.split(".").map(Number);process.exit((ma>26||(ma===26&&(mi>14||(mi===14&&pa>=0))))?0:1);' 2>/dev/null
+}
+
+NODE_BIN=""
+if command -v node >/dev/null 2>&1 && node_compatible "$(command -v node)"; then
+  NODE_BIN="$(command -v node)"
+else
+  ARCH="$(uname -m)"
+  case "${ARCH}" in
+    x86_64) NODE_ARCH="x64" ;;
+    aarch64|arm64) NODE_ARCH="arm64" ;;
+    *)
+      echo "kiroshi feature: unsupported architecture ${ARCH}" >&2
+      exit 1
+      ;;
+  esac
+  TMP_NODE="$(mktemp -d)"
+  trap 'rm -rf "${TMP_NODE}"' EXIT
+  TARBALL_NAME="node-v${NODEVERSION}-linux-${NODE_ARCH}.tar.xz"
+  curl -fsSL "https://nodejs.org/dist/v${NODEVERSION}/SHASUMS256.txt" -o "${TMP_NODE}/SHASUMS256.txt"
+  curl -fsSL "https://nodejs.org/dist/v${NODEVERSION}/${TARBALL_NAME}" -o "${TMP_NODE}/${TARBALL_NAME}"
+  (cd "${TMP_NODE}" && grep "  ${TARBALL_NAME}$" SHASUMS256.txt | sha256sum -c -)
+  mkdir -p "${KIROSHI_SHARE}/node"
+  tar -xJf "${TMP_NODE}/${TARBALL_NAME}" --strip-components=1 -C "${KIROSHI_SHARE}/node"
+  NODE_BIN="${KIROSHI_SHARE}/node/bin/node"
+  rm -rf "${TMP_NODE}"
+  trap - EXIT
+fi
+
+NODE_DIR="$(dirname "${NODE_BIN}")"
+NPM_BIN="${NODE_DIR}/npm"
+export PATH="${NODE_DIR}:${PATH}"
+
+# Fetch or locate exact pinned @wyrd-company/kiroshi tarball and verify SHA-512 SRI if provided.
+TMP_PKG="$(mktemp -d)"
+trap 'rm -rf "${TMP_PKG}"' EXIT
+
+if [[ "${VERSION}" == file://* ]]; then
+  TARBALL="${VERSION#file://}"
+  test -f "${TARBALL}"
+elif [[ "${VERSION}" == /* && -f "${VERSION}" ]]; then
+  TARBALL="${VERSION}"
+else
+  (cd "${TMP_PKG}" && "${NPM_BIN}" pack --registry="${NPMREGISTRY}" "@wyrd-company/kiroshi@${VERSION}" > "${TMP_PKG}/packed.txt")
+  PACKED_NAME="$(tail -n 1 "${TMP_PKG}/packed.txt")"
+  TARBALL="${TMP_PKG}/${PACKED_NAME}"
+  test -f "${TARBALL}"
+fi
+
+if [ -n "${PACKAGEINTEGRITY}" ]; then
+  "${NODE_BIN}" -e 'const fs=require("node:fs"),c=require("node:crypto"),[t,e]=process.argv.slice(1),a="sha512-"+c.createHash("sha512").update(fs.readFileSync(t)).digest("base64");if(a!==e){console.error("Package integrity mismatch: expected "+e+", got "+a);process.exit(1);}' "${TARBALL}" "${PACKAGEINTEGRITY}"
+fi
+
+# Install into a dedicated feature prefix so PATH and container Node versions stay clean.
+INSTALL_PREFIX="${KIROSHI_SHARE}/pkg"
+mkdir -p "${INSTALL_PREFIX}"
+"${NPM_BIN}" install --global --prefix "${INSTALL_PREFIX}" --omit=dev --ignore-scripts --no-audit --no-fund --registry="${NPMREGISTRY}" "${TARBALL}"
+
+ln -sf "${INSTALL_PREFIX}/bin/kiroshi" /usr/local/bin/kiroshi
+ln -sf "${INSTALL_PREFIX}/bin/kiroshi-service" /usr/local/bin/kiroshi-service
+
+rm -rf "${TMP_PKG}" /root/.npm
+trap - EXIT
+
+# Write non-secret Feature configuration for post-start.sh.
+{
+  printf 'KIROSHI_NODE_BIN=%q\n' "${NODE_BIN}"
+  printf 'KIROSHI_BIN=%q\n' "${INSTALL_PREFIX}/bin/kiroshi-service"
+  printf 'KIROSHI_STATE=%q\n' "${KIROSHI_STATE_DIR}"
+  printf 'KIROSHI_ROLE=%q\n' "${ROLE}"
+  printf 'KIROSHI_FEATURE_PORT=%q\n' "${PORT}"
+  printf 'KIROSHI_FEATURE_ORIGIN=%q\n' "${ORIGIN}"
+  printf 'KIROSHI_FEATURE_CONTROLLER_ORIGIN=%q\n' "${CONTROLLERORIGIN}"
+  printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${SERVERURL}"
+  printf 'KIROSHI_FEATURE_OIDC_ISSUER=%q\n' "${OIDCISSUER}"
+  printf 'KIROSHI_FEATURE_OIDC_CLIENT_ID=%q\n' "${OIDCCLIENTID}"
+  printf 'KIROSHI_FEATURE_OIDC_CLIENT_SECRET_FILE=%q\n' "${OIDCCLIENTSECRETFILE}"
+  printf 'KIROSHI_FEATURE_OIDC_REDIRECT_URI=%q\n' "${OIDCREDIRECTURI}"
+  printf 'KIROSHI_FEATURE_OWNERS=%q\n' "${OWNERS}"
+  printf 'KIROSHI_FEATURE_PAIRING_ORIGINS=%q\n' "${PAIRINGORIGINS}"
+  printf 'KIROSHI_FEATURE_CA_CERT=%q\n' "${CACERT}"
+  printf 'KIROSHI_FEATURE_ENROLL_CODE_FILE=%q\n' "${ENROLLCODEFILE}"
+  printf 'KIROSHI_FEATURE_READY_TIMEOUT_MS=%q\n' "${READYTIMEOUTMS}"
+  printf 'KIROSHI_FEATURE_MAX_RESTARTS=%q\n' "${MAXRESTARTS}"
+} > "${KIROSHI_SHARE}/config.env"
+chmod 0644 "${KIROSHI_SHARE}/config.env"
+
+install -m 0755 "${FEATURE_DIR}/post-start.sh" "${KIROSHI_SHARE}/post-start.sh"
+install -m 0755 "${FEATURE_DIR}/stop.sh" "${KIROSHI_SHARE}/stop.sh"
+install -m 0755 "${FEATURE_DIR}/status.sh" "${KIROSHI_SHARE}/status.sh"
+
+# Prepare persistent state directory owned by the development user so the named volume inherits it.
+mkdir -p "${KIROSHI_STATE_DIR}"
+if id -u "${REMOTE_USER}" >/dev/null 2>&1; then
+  REMOTE_UID="$(id -u "${REMOTE_USER}")"
+  REMOTE_GID="$(id -g "${REMOTE_USER}")"
+  chown "${REMOTE_UID}:${REMOTE_GID}" "${KIROSHI_STATE_DIR}"
+fi
+chmod 0700 "${KIROSHI_STATE_DIR}"

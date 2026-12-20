@@ -10,10 +10,20 @@ function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return error?.code === "EPERM";
   }
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const closeParen = stat.lastIndexOf(")");
+      if (closeParen !== -1) {
+        const state = stat.slice(closeParen + 2, closeParen + 3);
+        if (state === "Z" || state === "X") return false;
+      }
+    } catch {}
+  }
+  return true;
 }
 
 function writeTempLockPayload(folder, prefix, payload) {

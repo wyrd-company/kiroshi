@@ -1,0 +1,114 @@
+{
+  "id": "kiroshi",
+  "version": "0.1.0",
+  "name": "Kiroshi",
+  "documentationURL": "https://github.com/wyrd-company/kiroshi/blob/main/docs/packaging/devcontainer-feature.md",
+  "licenseURL": "https://github.com/wyrd-company/kiroshi/blob/main/LICENSE",
+  "description": "Installs a pinned Kiroshi service release and supervises a single standalone installation (combined mode) or Kiroshi Agent inside a development container.",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "0.1.0",
+      "description": "Pinned @wyrd-company/kiroshi npm package version to install."
+    },
+    "packageIntegrity": {
+      "type": "string",
+      "default": "",
+      "description": "Optional SHA-512 SRI integrity digest (sha512-...) verified against the downloaded npm tarball before installation."
+    },
+    "npmRegistry": {
+      "type": "string",
+      "default": "https://registry.npmjs.org",
+      "description": "npm registry URL used to fetch @wyrd-company/kiroshi (override for isolated test registries)."
+    },
+    "nodeVersion": {
+      "type": "string",
+      "default": "26.14.0",
+      "description": "Pinned Node.js runtime version provisioned when the container does not already provide Node.js >=26.14.0."
+    },
+    "role": {
+      "type": "string",
+      "enum": ["combined", "controller", "agent"],
+      "default": "combined",
+      "description": "Kiroshi service role: combined (default standalone installation), controller, or agent (Agent-only, no frontend or scheduler)."
+    },
+    "port": {
+      "type": "string",
+      "default": "3780",
+      "description": "Container listening port for combined or controller roles (ignored in agent role)."
+    },
+    "origin": {
+      "type": "string",
+      "default": "http://127.0.0.1:3780",
+      "description": "External Controller origin Desktop uses (including any forwarded loopback port; ignored in agent role)."
+    },
+    "controllerOrigin": {
+      "type": "string",
+      "default": "",
+      "description": "Shared Kiroshi Controller origin when role is agent."
+    },
+    "serverUrl": {
+      "type": "string",
+      "default": "http://127.0.0.1:3773",
+      "description": "Local T3 Code server URL inside the development container for combined and agent roles."
+    },
+    "oidcIssuer": {
+      "type": "string",
+      "default": "",
+      "description": "OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles."
+    },
+    "oidcClientId": {
+      "type": "string",
+      "default": "",
+      "description": "OpenID Connect client ID for Kiroshi sign-in."
+    },
+    "oidcClientSecretFile": {
+      "type": "string",
+      "default": "",
+      "description": "Runtime path to a mode-600 file holding the confidential OIDC client secret (never baked into the image)."
+    },
+    "oidcRedirectUri": {
+      "type": "string",
+      "default": "",
+      "description": "Optional registered OIDC callback URI (defaults to <origin>/oauth/callback)."
+    },
+    "owners": {
+      "type": "string",
+      "default": "",
+      "description": "JSON array of service owner OIDC subjects."
+    },
+    "pairingOrigins": {
+      "type": "string",
+      "default": "",
+      "description": "JSON array of additional allowed direct-pairing origins."
+    },
+    "caCert": {
+      "type": "string",
+      "default": "",
+      "description": "Path to a private CA certificate PEM file used by an Agent to verify a private HTTPS Controller."
+    },
+    "enrollCodeFile": {
+      "type": "string",
+      "default": "",
+      "description": "Runtime path to a mode-600 file holding a single-use Agent enrollment code."
+    },
+    "readyTimeoutMs": {
+      "type": "string",
+      "default": "30000",
+      "description": "Bounded startup readiness deadline in milliseconds."
+    },
+    "maxRestarts": {
+      "type": "string",
+      "default": "5",
+      "description": "Maximum bounded crash-restart retries within a 60-second window before the supervisor halts."
+    }
+  },
+  "mounts": [
+    {
+      "source": "kiroshi-state-${devcontainerId}",
+      "target": "/var/lib/kiroshi",
+      "type": "volume"
+    }
+  ],
+  "postStartCommand": "/usr/local/share/kiroshi/post-start.sh"
+}
