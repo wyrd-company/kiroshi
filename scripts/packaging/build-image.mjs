@@ -5,7 +5,10 @@
 //
 // Always stages a clean temporary Docker build context outside the repository so the working tree
 // is never dirtied.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -15,7 +18,7 @@ import { parseArgs } from "node:util";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CONTAINER_DIR = join(REPO_ROOT, "packaging", "container");
 
-export function buildKiroshiImage({
+function prepareDockerBuildContext({
   tag,
   npmArtifactFile = null,
   version = null,
@@ -28,64 +31,91 @@ export function buildKiroshiImage({
 }) {
   if (!tag) throw new Error("--tag is required.");
   const contextDir = mkdtempSync(join(tmpdir(), "kiroshi-docker-ctx-"));
-  try {
-    const containerSrc = join(repoRoot, "packaging", "container");
-    cpSync(join(containerSrc, "Dockerfile"), join(contextDir, "Dockerfile"));
-    cpSync(join(containerSrc, "entrypoint.sh"), join(contextDir, "entrypoint.sh"));
-    cpSync(join(containerSrc, ".dockerignore"), join(contextDir, ".dockerignore"));
-    mkdirSync(join(contextDir, "candidate"), { recursive: true });
+  const containerSrc = join(repoRoot, "packaging", "container");
+  cpSync(join(containerSrc, "Dockerfile"), join(contextDir, "Dockerfile"));
+  cpSync(join(containerSrc, "entrypoint.sh"), join(contextDir, "entrypoint.sh"));
+  cpSync(join(containerSrc, ".dockerignore"), join(contextDir, ".dockerignore"));
+  mkdirSync(join(contextDir, "candidate"), { recursive: true });
 
-    const buildArgs = [];
-    let resolvedVersion = version;
-    let resolvedRevision = revision;
-    let resolvedIntegrity = integrity;
+  const buildArgs = [];
+  let resolvedVersion = version;
+  let resolvedRevision = revision;
+  let resolvedIntegrity = integrity;
 
-    if (npmArtifactFile) {
-      const artifactPath = resolve(npmArtifactFile);
-      const artifact = JSON.parse(readFileSync(artifactPath, "utf8"));
-      const tarballPath = existsSync(artifact.tarballPath)
-        ? artifact.tarballPath
-        : join(dirname(artifactPath), artifact.tarball);
-      if (!existsSync(tarballPath)) {
-        throw new Error(`Candidate npm tarball not found at ${tarballPath}.`);
-      }
-      const tarballName = basename(tarballPath);
-      cpSync(tarballPath, join(contextDir, "candidate", tarballName));
-      resolvedVersion ??= artifact.version;
-      resolvedRevision ??= artifact.provenance?.kiroshiRevision ?? "";
-      resolvedIntegrity ??= artifact.integrity;
-      buildArgs.push(
-        "--build-arg",
-        `KIROSHI_TARBALL=${tarballName}`,
-        "--build-arg",
-        `KIROSHI_TARBALL_SHA256=${artifact.sha256}`,
-      );
-    } else {
-      if (!resolvedVersion) throw new Error("Provide either --npm-artifact or --version.");
+  if (npmArtifactFile) {
+    const artifactPath = resolve(npmArtifactFile);
+    const artifact = JSON.parse(readFileSync(artifactPath, "utf8"));
+    const tarballPath = existsSync(artifact.tarballPath)
+      ? artifact.tarballPath
+      : join(dirname(artifactPath), artifact.tarball);
+    if (!existsSync(tarballPath)) {
+      rmSync(contextDir, { recursive: true, force: true });
+      throw new Error(`Candidate npm tarball not found at ${tarballPath}.`);
     }
+    const tarballName = basename(tarballPath);
+    cpSync(tarballPath, join(contextDir, "candidate", tarballName));
+    resolvedVersion ??= artifact.version;
+    resolvedRevision ??= artifact.provenance?.kiroshiRevision ?? "";
+    resolvedIntegrity ??= artifact.integrity;
+    buildArgs.push(
+      "--build-arg",
+      `KIROSHI_TARBALL=${tarballName}`,
+      "--build-arg",
+      `KIROSHI_TARBALL_SHA256=${artifact.sha256}`,
+    );
+  } else if (!resolvedVersion) {
+    rmSync(contextDir, { recursive: true, force: true });
+    throw new Error("Provide either --npm-artifact or --version.");
+  }
 
-    if (resolvedVersion) buildArgs.push("--build-arg", `KIROSHI_VERSION=${resolvedVersion}`);
-    if (resolvedRevision) buildArgs.push("--build-arg", `KIROSHI_REVISION=${resolvedRevision}`);
-    if (resolvedIntegrity) buildArgs.push("--build-arg", `KIROSHI_PACKAGE_INTEGRITY=${resolvedIntegrity}`);
-    if (npmRegistry) buildArgs.push("--build-arg", `KIROSHI_NPM_REGISTRY=${npmRegistry}`);
-    if (network) buildArgs.push("--network", network);
-    buildArgs.push(...extraBuildArgs);
+  if (resolvedVersion) buildArgs.push("--build-arg", `KIROSHI_VERSION=${resolvedVersion}`);
+  if (resolvedRevision) buildArgs.push("--build-arg", `KIROSHI_REVISION=${resolvedRevision}`);
+  if (resolvedIntegrity) buildArgs.push("--build-arg", `KIROSHI_PACKAGE_INTEGRITY=${resolvedIntegrity}`);
+  if (npmRegistry) buildArgs.push("--build-arg", `KIROSHI_NPM_REGISTRY=${npmRegistry}`);
+  if (network) buildArgs.push("--network", network);
+  buildArgs.push(...extraBuildArgs);
 
-    const build = execFileSync("docker", ["build", ...buildArgs, "-t", tag, contextDir], {
+  return { contextDir, buildArgs, resolvedVersion, resolvedRevision, resolvedIntegrity };
+}
+
+export function buildKiroshiImage(options) {
+  const { contextDir, buildArgs, resolvedVersion, resolvedRevision, resolvedIntegrity } = prepareDockerBuildContext(options);
+  try {
+    const build = execFileSync("docker", ["build", ...buildArgs, "-t", options.tag, contextDir], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (process.env.KIROSHI_DOCKER_VERBOSE === "1" && build) {
       process.stdout.write(build);
     }
-
-    const imageId = execFileSync("docker", ["image", "inspect", "--format", "{{.Id}}", tag], {
+    const imageId = execFileSync("docker", ["image", "inspect", "--format", "{{.Id}}", options.tag], {
       encoding: "utf8",
     }).trim();
-
     return {
-      tag,
+      tag: options.tag,
       imageId,
+      version: resolvedVersion,
+      revision: resolvedRevision,
+      integrity: resolvedIntegrity,
+    };
+  } finally {
+    rmSync(contextDir, { recursive: true, force: true });
+  }
+}
+
+export async function buildKiroshiImageAsync(options) {
+  const { contextDir, buildArgs, resolvedVersion, resolvedRevision, resolvedIntegrity } = prepareDockerBuildContext(options);
+  try {
+    const { stdout } = await execFileAsync("docker", ["build", ...buildArgs, "-t", options.tag, contextDir], {
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (process.env.KIROSHI_DOCKER_VERBOSE === "1" && stdout) {
+      process.stdout.write(stdout);
+    }
+    const { stdout: idOut } = await execFileAsync("docker", ["image", "inspect", "--format", "{{.Id}}", options.tag]);
+    return {
+      tag: options.tag,
+      imageId: idOut.trim(),
       version: resolvedVersion,
       revision: resolvedRevision,
       integrity: resolvedIntegrity,

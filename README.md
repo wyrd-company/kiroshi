@@ -20,13 +20,13 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 
 ## Planned releases
 
-| Delivery format | Package or registry path |
-| --- | --- |
-| npm package | `@wyrd-company/kiroshi` |
-| GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` |
-| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` |
+| Delivery format | Package or registry path | Guide |
+| --- | --- | --- |
+| npm package | `@wyrd-company/kiroshi` | [npm packaging and operations](docs/packaging/npm.md) |
+| GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` | [GHCR container image deployment](docs/packaging/container-image.md) |
+| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` | [Dev Container Feature guide](docs/packaging/devcontainer-feature.md) |
 
-Each format runs the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server, or both in combined mode, which is the complete standalone installation.
+Each format runs the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server, or both in combined mode, which is the complete standalone installation. See the [release staging and publication runbook](docs/packaging/release-runbook.md) for binding one accepted revision across all three formats and rehearsing against isolated test registries.
 
 ## Checks
 
