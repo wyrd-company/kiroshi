@@ -961,12 +961,13 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     },
 
     async restoreSession() {
-      if (!state.config) {
-        const config = await discoverConfig();
+      let config = state.config;
+      if (!config) {
+        config = await discoverConfig();
         if (!config) return false;
         emitState({ config });
       }
-      const stored = readStoredSession(state.config.origin);
+      const stored = readStoredSession(config.origin);
       if (!stored) return false;
       const gen = ++authGeneration;
       return validateAndActivate(stored, gen, { allowNetworkRetry: true });
