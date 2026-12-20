@@ -200,7 +200,7 @@ test("only the external origin's host and Desktop's page origin are answered; ot
     assert.match(unsigned.body.toString(), /Use Custom Frontend/u);
     const health = await get(service.origin, "/healthz", { host: "anything:1" });
     assert.equal(health.status, 200);
-    assert.deepEqual(JSON.parse(health.body), { status: "ok", fingerprint: service.identity.fingerprint, build: service.build.id, knownGood: null });
+    assert.deepEqual(JSON.parse(health.body), { status: "ok", version: "0.1.0", fingerprint: service.identity.fingerprint, build: service.build.id, knownGood: null });
     const badChallenge = await get(service.origin, WATCH_PATH, { [CHALLENGE_HEADER]: "not-hex" });
     assert.equal(badChallenge.status, 404);
   } finally {
