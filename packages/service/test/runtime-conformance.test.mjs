@@ -40,7 +40,7 @@ async function runConformanceSuiteFor(fixtureDir, expectedRuntime) {
 
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: fixtureDir });
     assert.equal(staged.manifest.backend.runtime, expectedRuntime);
-    manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
     manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read", "state.write"] });
 
     const kv = new Map([["utf8-key-é", "value:café 日本語 🚀"]]);

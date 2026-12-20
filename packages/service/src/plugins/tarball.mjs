@@ -10,6 +10,15 @@ const BLOCK = 512;
 const DEFAULT_MAX_FILES = 2000;
 const DEFAULT_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const SKIP_DIRS = new Set([".git", "node_modules"]);
+const EXCLUDED_CREDENTIAL_FILES = new Set([".npmrc", "npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmrc", ".netrc"]);
+
+/** Returns true for package-manager credential or local environment files excluded from local archives. */
+export function isExcludedLocalFile(basename) {
+  const lower = String(basename).toLowerCase();
+  if (EXCLUDED_CREDENTIAL_FILES.has(lower)) return true;
+  if (lower === ".env" || lower.startsWith(".env.")) return true;
+  return false;
+}
 
 /** Computes the npm-compatible Subresource Integrity SHA-512 hash (`sha512-<base64>`). */
 export function sha512Integrity(bytes) {
@@ -142,7 +151,7 @@ export function packDirectoryToTarball(directoryPath) {
   const walk = (dir, relBase) => {
     const names = readdirSync(dir).sort();
     for (const name of names) {
-      if (SKIP_DIRS.has(name)) continue;
+      if (SKIP_DIRS.has(name) || isExcludedLocalFile(name)) continue;
       const full = join(dir, name);
       const stat = lstatSync(full);
       const rel = relBase ? `${relBase}/${name}` : name;
@@ -305,4 +314,103 @@ export function extractTarball(gzipBytes, targetDir, { stripPrefix = "package/",
   }
 
   return extracted;
+}
+
+/**
+ * Reads all regular files in a gzipped tarball into a Map<relativePath, Buffer> without touching disk,
+ * applying the exact same path and entry-type checks as `extractTarball`.
+ */
+export function readTarballEntries(gzipBytes, { stripPrefix = "package/", maxFiles = DEFAULT_MAX_FILES, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES } = {}) {
+  const tar = gunzipSync(gzipBytes, { maxOutputLength: maxTotalBytes + maxFiles * BLOCK * 2 });
+  const files = new Map();
+  let offset = 0;
+  let totalBytes = 0;
+  let nextPaxPath = null;
+  let nextGnuLongName = null;
+
+  while (offset + BLOCK <= tar.length) {
+    if (isZeroBlock(tar, offset)) break;
+    const header = tar.subarray(offset, offset + BLOCK);
+    offset += BLOCK;
+    const nameField = readCString(header, 0, 100);
+    const prefixField = readCString(header, 345, 155);
+    const typeFlag = String.fromCharCode(header[156] || 0x30);
+    const size = readOctal(header, 124, 12);
+    const padded = Math.ceil(size / BLOCK) * BLOCK;
+    if (offset + padded > tar.length) throw new Error("Truncated tar archive entry.");
+    const content = tar.subarray(offset, offset + size);
+    offset += padded;
+
+    if (typeFlag === "x") {
+      const pax = parsePaxHeaders(content);
+      if (typeof pax.path === "string") nextPaxPath = pax.path;
+      continue;
+    }
+    if (typeFlag === "g") continue;
+    if (typeFlag === "L") {
+      nextGnuLongName = content.toString("utf8").replace(/\0+$/, "");
+      continue;
+    }
+
+    const rawPath = nextPaxPath ?? nextGnuLongName ?? (prefixField ? `${prefixField}/${nameField}` : nameField);
+    nextPaxPath = null;
+    nextGnuLongName = null;
+
+    if (typeFlag === "5") {
+      normalizeEntryPath(rawPath.replace(/\/+$/, ""), stripPrefix);
+      continue;
+    }
+    if (typeFlag !== "0" && typeFlag !== "\0") {
+      throw new Error(`Unsupported tar entry type \`${typeFlag}\`: ${rawPath}`);
+    }
+    const rel = normalizeEntryPath(rawPath, stripPrefix);
+    if (!rel) continue;
+    if (files.size + 1 > maxFiles) throw new Error(`Archive exceeds maximum file count (${maxFiles}).`);
+    totalBytes += size;
+    if (totalBytes > maxTotalBytes) throw new Error(`Archive exceeds maximum extracted byte limit (${maxTotalBytes}).`);
+    files.set(posix.normalize(rel), Buffer.from(content));
+  }
+  return files;
+}
+
+/**
+ * Verifies that an extracted directory on disk matches an expected `Map<relativePath, Buffer>`
+ * bit-for-bit: no missing files, no modified bytes, no extra files, and no symbolic links.
+ */
+export function verifyDirectoryMatchesEntries(directoryPath, expectedFiles) {
+  const root = resolve(directoryPath);
+  const actual = new Map();
+
+  const walk = (dir, relBase) => {
+    const names = readdirSync(dir);
+    for (const name of names) {
+      const full = join(dir, name);
+      const stat = lstatSync(full);
+      const rel = relBase ? `${relBase}/${name}` : name;
+      if (stat.isSymbolicLink()) return false;
+      if (stat.isDirectory()) {
+        if (!walk(full, rel)) return false;
+      } else if (stat.isFile()) {
+        actual.set(rel, readFileSync(full));
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  try {
+    if (!walk(root, "")) return false;
+  } catch {
+    return false;
+  }
+
+  if (actual.size !== expectedFiles.size) return false;
+  for (const [rel, expectedBuf] of expectedFiles.entries()) {
+    const actualBuf = actual.get(rel);
+    if (!actualBuf || actualBuf.length !== expectedBuf.length || !actualBuf.equals(expectedBuf)) {
+      return false;
+    }
+  }
+  return true;
 }

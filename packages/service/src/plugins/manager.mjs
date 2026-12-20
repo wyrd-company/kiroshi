@@ -1,19 +1,23 @@
 // Controller plugin package lifecycle manager and registry-free Agent package store.
 //
 // Enforces:
-// - Owner-only staging, trust, pinning, upgrade, offline rollback, removal and trust revocation.
+// - Owner-only staging (strictly static, executing zero plugin code before explicit owner trust),
+//   trust/pinning (validating backend exports inside a disposable worker before replacing the
+//   working pin), upgrade, offline rollback, removal and trust revocation.
 // - Public registry, private registry (credentials kept on Controller only) and local directory
-//   sources with lifecycle scripts permanently disabled.
+//   sources with lifecycle scripts permanently disabled and credential files excluded.
 // - Single version pin across all targets, checked against every assigned target (connected,
 //   offline or never-reported) plus dependency & cycle checks before replacing the working pin.
 // - Retention of hashed backend and locked dependency tarballs (SHA-512 SRI) for offline rollback
-//   and registry-free Agent installation.
-// - Distinct owner trust vs per-user permission grants & revocation, plus fresh trust on runtime
-//   changes (`javascript` <-> `wasm`).
-// - Startup validation of the entire installed set before activation; installation alone activates
-//   nothing on any target.
+//   and registry-free Agent installation, with full executable-tree verification/reconstruction
+//   before loading any module on startup or pin switch.
+// - Distinct owner trust vs per-user permission grants (strictly self-consented) & revocation,
+//   live runtime comparison at commit, and fresh trust confirmation on runtime changes.
+// - Startup validation gate preserved across existing stores until the entire installed set passes.
+// - Agent-side JS exposure hold (`reachConfirmed: false` -> `exposure_unconfirmed` without loading
+//   or reusing JS, while Wasm remains usable) and full-hash cache identity checks.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 import {
@@ -29,8 +33,15 @@ import {
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { privateDirectory, readRecord, writeRecord } from "../extensions/store.mjs";
+import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
 import { fetchPackageSource } from "./sources.mjs";
-import { extractTarball, integrityFileKey, verifyIntegrity } from "./tarball.mjs";
+import {
+  extractTarball,
+  integrityFileKey,
+  readTarballEntries,
+  verifyDirectoryMatchesEntries,
+  verifyIntegrity,
+} from "./tarball.mjs";
 
 export const PLUGINS_FILE = "plugins.json";
 export const GRANTS_FILE = "grants.json";
@@ -69,16 +80,52 @@ function readJsonFile(path) {
 }
 
 function extractPackageWithDependencies(installDir, primaryBytes, dependencies) {
-  rmSync(installDir, { recursive: true, force: true });
-  mkdirSync(installDir, { recursive: true, mode: 0o700 });
-  extractTarball(primaryBytes, installDir);
+  const tempDir = `${installDir}.extract-${randomUUID()}`;
+  try {
+    mkdirSync(tempDir, { recursive: true, mode: 0o700 });
+    extractTarball(primaryBytes, tempDir);
+    const lockedMeta = [];
+    for (const dep of dependencies) {
+      const depDir = safeDepTarget(tempDir, dep.name);
+      extractTarball(dep.tarballBytes, depDir);
+      const depPkgPath = join(depDir, "package.json");
+      if (existsSync(depPkgPath)) {
+        const depPkg = readJsonFile(depPkgPath);
+        lockedMeta.push({
+          name: dep.name,
+          version: dep.version,
+          ...(Array.isArray(depPkg.os) ? { os: depPkg.os } : {}),
+          ...(Array.isArray(depPkg.cpu) ? { cpu: depPkg.cpu } : {}),
+          ...(depPkg.scripts && typeof depPkg.scripts === "object" ? { scripts: depPkg.scripts } : {}),
+        });
+      } else {
+        lockedMeta.push({ name: dep.name, version: dep.version });
+      }
+    }
+    rmSync(installDir, { recursive: true, force: true });
+    mkdirSync(resolve(installDir, ".."), { recursive: true, mode: 0o700 });
+    renameSync(tempDir, installDir);
+    return lockedMeta;
+  } catch (error) {
+    rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function buildExpectedFilesFromTarballs(primaryBytes, depEntries) {
+  const expected = readTarballEntries(primaryBytes);
   const lockedMeta = [];
-  for (const dep of dependencies) {
-    const depDir = safeDepTarget(installDir, dep.name);
-    extractTarball(dep.tarballBytes, depDir);
-    const depPkgPath = join(depDir, "package.json");
-    if (existsSync(depPkgPath)) {
-      const depPkg = readJsonFile(depPkgPath);
+  for (const dep of depEntries) {
+    if (typeof dep.name !== "string" || !SAFE_NPM_NAME.test(dep.name) || dep.name.includes("..")) {
+      throw new Error(`Invalid dependency package name: ${String(dep.name)}`);
+    }
+    const depFiles = readTarballEntries(dep.tarballBytes);
+    for (const [rel, buf] of depFiles.entries()) {
+      expected.set(`node_modules/${dep.name}/${rel}`, buf);
+    }
+    const depPkgBuf = depFiles.get("package.json");
+    if (depPkgBuf) {
+      const depPkg = JSON.parse(depPkgBuf.toString("utf8"));
       lockedMeta.push({
         name: dep.name,
         version: dep.version,
@@ -90,7 +137,7 @@ function extractPackageWithDependencies(installDir, primaryBytes, dependencies) 
       lockedMeta.push({ name: dep.name, version: dep.version });
     }
   }
-  return lockedMeta;
+  return { expected, lockedMeta };
 }
 
 /**
@@ -126,7 +173,11 @@ export function createPluginManager({
   };
 
   const staged = new Map();
-  let startupValidated = false;
+  const accessRevokedListeners = new Set();
+  const trustRevokedListeners = new Set();
+  // A fresh empty store has no pre-existing installed packages to validate; any restarted store
+  // with existing packages keeps the startup gate closed until `validateStartup()` succeeds.
+  let startupValidated = Object.keys(pluginStore.plugins).length === 0;
 
   const savePlugins = () => writeRecord(pluginsFile, pluginStore);
   const saveGrants = () => writeRecord(grantsFile, grantStore);
@@ -146,6 +197,26 @@ export function createPluginManager({
     if (!existsSync(file)) return "missing_tarball";
     const bytes = readFileSync(file);
     return verifyIntegrity(bytes, ref.integrity) ? "ok" : "integrity_mismatch";
+  };
+
+  const loadVerifiedReleaseTarballs = (releaseRecord) => {
+    const [primaryRef, ...depRefs] = releaseRecord.packages;
+    if (!primaryRef) return { ok: false, status: "missing_tarball", ref: { name: releaseRecord.manifest?.packageName ?? "unknown", version: releaseRecord.version } };
+    const primaryStatus = verifyStoredTarball(primaryRef);
+    if (primaryStatus !== "ok") return { ok: false, status: primaryStatus, ref: primaryRef };
+    const primaryBytes = readFileSync(tarballPath(primaryRef.integrity));
+    const depEntries = [];
+    for (const ref of depRefs) {
+      const status = verifyStoredTarball(ref);
+      if (status !== "ok") return { ok: false, status, ref };
+      depEntries.push({
+        name: ref.name,
+        version: ref.version,
+        integrity: ref.integrity,
+        tarballBytes: readFileSync(tarballPath(ref.integrity)),
+      });
+    }
+    return { ok: true, primaryBytes, depEntries };
   };
 
   const installedSummaryList = () =>
@@ -169,13 +240,26 @@ export function createPluginManager({
     storeDir: root,
     isStartupValidated: () => startupValidated,
 
+    /** Registers a listener invoked whenever user permission grants are revoked. Returns an unsubscribe fn. */
+    onAccessRevoked(listener) {
+      accessRevokedListeners.add(listener);
+      return () => accessRevokedListeners.delete(listener);
+    },
+
+    /** Registers a listener invoked whenever owner trust is revoked. Returns an unsubscribe fn. */
+    onTrustRevoked(listener) {
+      trustRevokedListeners.add(listener);
+      return () => trustRevokedListeners.delete(listener);
+    },
+
     /**
-     * Phase 1 (owner-only): fetches or packs a package from a public registry, private registry or
-     * local development directory with lifecycle scripts disabled, validates its manifest and
-     * backend exports inside a disposable worker, and returns the trust inspection report.
-     * Nothing is installed, trusted or activated yet.
+     * Phase 1 (owner-only): strictly static inspection. Fetches or packs a package from a public
+     * registry, private registry or local development directory with lifecycle scripts disabled
+     * and credential files excluded, validates its manifest and module containment without running
+     * ANY JavaScript or WebAssembly code, and returns the trust inspection report.
+     * Nothing is executed, installed, trusted or activated yet.
      */
-    async stagePackage(actor, source, { deadlineMs } = {}) {
+    async stagePackage(actor, source) {
       assertOwner(actor, "stage a plugin package");
       const fetched = await fetchPackageSource(source);
       const stagedId = `stage-${randomUUID()}`;
@@ -215,33 +299,22 @@ export function createPluginManager({
         }
 
         if (manifest.frontend) {
-          const fePath = resolve(stageDir, manifest.frontend.module);
-          if (!existsSync(fePath)) {
-            throw new PluginLifecycleError(422, "invalid_input", `Frontend module \`${manifest.frontend.module}\` is missing from package.`, {
+          const feResolved = resolveContainedModulePath(stageDir, manifest.frontend.module);
+          if (!feResolved.ok) {
+            throw new PluginLifecycleError(422, "invalid_input", feResolved.message, {
               reason: "malformed_request",
             });
           }
         }
 
-        // Validate backend exports inside the disposable worker host BEFORE trust or activation.
-        let backendValidation = null;
+        // Static containment check ONLY during staging: never import JS or instantiate Wasm before owner trust.
         if (manifest.backend) {
-          if (!workerHost) {
-            throw new Error("workerHost is required to validate backend plugin packages.");
-          }
-          const check = await workerHost.validateBackend({
-            pluginId: manifest.pluginId,
-            backend: manifest.backend,
-            packageDir: stageDir,
-            ...(deadlineMs !== undefined ? { deadlineMs } : {}),
-          });
-          if (!check.ok) {
-            throw new PluginLifecycleError(422, check.error?.code ?? "invalid_reply", check.error?.message ?? "Backend module failed validation.", {
-              reason: check.reason,
-              backendError: check.error,
+          const beResolved = resolveContainedModulePath(stageDir, manifest.backend.module);
+          if (!beResolved.ok) {
+            throw new PluginLifecycleError(422, "invalid_input", beResolved.message, {
+              reason: "malformed_request",
             });
           }
-          backendValidation = check;
         }
 
         const existingRecord = pluginStore.plugins[manifest.pluginId];
@@ -263,9 +336,7 @@ export function createPluginManager({
           primaryBytes: fetched.primary.tarballBytes,
           dependencies: fetched.dependencies,
           packages,
-          trustChange,
           exposure,
-          backendValidation,
         };
         staged.set(stagedId, entry);
         log("plugin-staged", {
@@ -288,7 +359,6 @@ export function createPluginManager({
           lifecycleScriptsDetected: manifest.lifecycleScriptsDetected,
           trustChange,
           exposure,
-          backendValidation,
           activatedTargets: [],
         };
       } catch (error) {
@@ -302,30 +372,37 @@ export function createPluginManager({
     },
 
     /**
-     * Phase 2 (owner-only): trusts and pins a staged package release. Enforces fresh trust on
-     * runtime changes, dependency & cycle validation, and target compatibility across all assigned
-     * targets (including offline and never-reported Agents). Retains previous tarballs for offline
-     * rollback. Installation alone activates NOTHING on any target.
+     * Phase 2 (owner-only): trusts and pins a staged package release. Recomputes runtime transitions
+     * against the live pin at commit, enforces fresh trust on runtime changes, checks dependencies,
+     * cycles and target compatibility across all assigned targets (including offline and never-reported
+     * Agents), and ONLY THEN validates backend exports inside the disposable worker before replacing
+     * the working pin. Never reopens a failed/unvalidated startup gate. Installation alone activates
+     * NOTHING on any target.
      */
-    trustAndPin(actor, { stagedId, confirmRuntimeChange = false, controllerModel } = {}) {
+    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, controllerModel, deadlineMs } = {}) {
       assertOwner(actor, "trust and pin a plugin package");
       const entry = staged.get(stagedId);
       if (!entry) {
         throw new PluginLifecycleError(404, "refused", "No such staged plugin package.", { reason: "unknown_version", names: [String(stagedId)] });
       }
 
-      const { manifest, trustChange } = entry;
-      if (trustChange.runtimeChanged && confirmRuntimeChange !== true) {
+      const { manifest } = entry;
+      // Compare against the LIVE pin at commit (never stale staging state).
+      const liveExisting = pluginStore.plugins[manifest.pluginId];
+      const liveManifest = liveExisting ? liveExisting.releases[liveExisting.version]?.manifest ?? null : null;
+      const liveTrustChange = assessTrustChange(liveManifest, manifest);
+
+      if (liveTrustChange.runtimeChanged && confirmRuntimeChange !== true) {
         throw new PluginLifecycleError(
           409,
           "refused",
-          `Backend runtime changed from ${trustChange.previousRuntime ?? "none"} to ${trustChange.nextRuntime ?? "none"}; fresh trust confirmation is required.`,
+          `Backend runtime changed from ${liveTrustChange.previousRuntime ?? "none"} to ${liveTrustChange.nextRuntime ?? "none"}; fresh trust confirmation is required.`,
           {
             reason: "stale_confirmation",
             names: [manifest.pluginId],
             runtimeChanged: true,
-            previousRuntime: trustChange.previousRuntime,
-            nextRuntime: trustChange.nextRuntime,
+            previousRuntime: liveTrustChange.previousRuntime,
+            nextRuntime: liveTrustChange.nextRuntime,
             exposure: entry.exposure,
           },
         );
@@ -339,6 +416,28 @@ export function createPluginManager({
       });
       if (!compat.ok) {
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
+      }
+
+      // Now that the owner explicitly trusted this package (and confirmed any runtime transition),
+      // validate backend exports inside the disposable worker BEFORE replacing the working pin.
+      let backendValidation = null;
+      if (manifest.backend) {
+        if (!workerHost) {
+          throw new Error("workerHost is required to validate backend plugin packages.");
+        }
+        const check = await workerHost.validateBackend({
+          pluginId: manifest.pluginId,
+          backend: manifest.backend,
+          packageDir: entry.stageDir,
+          ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+        });
+        if (!check.ok) {
+          throw new PluginLifecycleError(422, check.error?.code ?? "invalid_reply", check.error?.message ?? "Backend module failed validation.", {
+            reason: check.reason,
+            backendError: check.error,
+          });
+        }
+        backendValidation = check;
       }
 
       // Persist hashed primary + locked dependency tarballs (retaining prior versions for rollback).
@@ -359,14 +458,13 @@ export function createPluginManager({
         hasFrontend: Boolean(manifest.frontend),
         trustedBy: actor.userId,
         trustedAt: nowIso(),
-        runtimeChanged: trustChange.runtimeChanged,
+        runtimeChanged: liveTrustChange.runtimeChanged,
         revokedAt: null,
         revokedBy: null,
       };
 
-      const existing = pluginStore.plugins[manifest.pluginId];
       const nextReleases = {
-        ...(existing?.releases ?? {}),
+        ...(liveExisting?.releases ?? {}),
         [manifest.version]: {
           version: manifest.version,
           integrity: entry.integrity,
@@ -384,7 +482,6 @@ export function createPluginManager({
       };
       savePlugins();
       clearStagedEntry(stagedId);
-      startupValidated = true;
 
       log("plugin-trusted-and-pinned", {
         owner: actor.userId,
@@ -400,6 +497,7 @@ export function createPluginManager({
         integrity: entry.integrity,
         trust,
         packages: entry.packages,
+        backendValidation,
         retainedVersions: Object.keys(nextReleases).sort(),
         activatedTargets: [],
       };
@@ -408,7 +506,9 @@ export function createPluginManager({
     /**
      * Switches a plugin's single pin to a previously trusted retained release (offline rollback or
      * re-pin without registry access). Verifies retained SHA-512 tarballs, trust state, fresh
-     * runtime confirmation if runtime differs, dependencies, cycles, and assigned targets.
+     * runtime confirmation if runtime differs, dependencies, cycles, and assigned targets, then
+     * ALWAYS reconstructs the executable tree from the verified tarballs so unchecked on-disk
+     * edits are never reused.
      */
     pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, controllerModel } = {}) {
       assertOwner(actor, "change a plugin version pin");
@@ -431,14 +531,14 @@ export function createPluginManager({
       }
 
       // Verify every retained tarball hash offline before switching pin.
-      for (const ref of targetRelease.packages) {
-        const status = verifyStoredTarball(ref);
-        if (status !== "ok") {
-          throw new PluginLifecycleError(409, "refused", `Retained tarball for \`${ref.name}@${ref.version}\` failed verification (${status}).`, {
-            reason: "incompatible_upgrade",
-            names: [pluginId],
-          });
-        }
+      const loaded = loadVerifiedReleaseTarballs(targetRelease);
+      if (!loaded.ok) {
+        throw new PluginLifecycleError(
+          409,
+          "refused",
+          `Retained tarball for \`${loaded.ref.name}@${loaded.ref.version}\` failed verification (${loaded.status}).`,
+          { reason: "incompatible_upgrade", names: [pluginId] },
+        );
       }
 
       const currentRelease = record.releases[record.version];
@@ -468,17 +568,9 @@ export function createPluginManager({
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
       }
 
-      // Re-extract if directory was missing (using retained local tarballs only; no registry).
+      // Always reconstruct the executable tree from the verified tarballs (never reuse unchecked files).
       const destDir = releaseDir(pluginId, version);
-      if (!existsSync(join(destDir, "package.json"))) {
-        const primaryBytes = readFileSync(tarballPath(targetRelease.integrity));
-        const depEntries = targetRelease.packages.slice(1).map((ref) => ({
-          name: ref.name,
-          version: ref.version,
-          tarballBytes: readFileSync(tarballPath(ref.integrity)),
-        }));
-        extractPackageWithDependencies(destDir, primaryBytes, depEntries);
-      }
+      extractPackageWithDependencies(destDir, loaded.primaryBytes, loaded.depEntries);
 
       record.version = version;
       savePlugins();
@@ -538,17 +630,23 @@ export function createPluginManager({
       };
       savePlugins();
       onTrustRevoked?.(pluginId, targetVersion);
+      for (const listener of [...trustRevokedListeners]) {
+        try {
+          listener(pluginId, targetVersion);
+        } catch {}
+      }
       log("plugin-trust-revoked", { owner: actor.userId, pluginId, version: targetVersion });
       return { pluginId, version: targetVersion, trust: release.trust };
     },
 
     /**
      * Grants declared required or optional permissions for one user on one installed plugin.
-     * Distinct from owner trust and configuration enablement.
+     * Distinct from owner trust and configuration enablement: each user must consent to their own
+     * grants (even a service owner cannot supply consent on another user's behalf).
      */
     grantUserAccess(actor, { userId, pluginId, access } = {}) {
-      if (!actor || (!actor.owner && actor.userId !== userId)) {
-        throw new PluginLifecycleError(403, "denied", "Users can manage only their own permission grants.", { reason: "not_owner" });
+      if (!actor || actor.userId !== userId) {
+        throw new PluginLifecycleError(403, "denied", "Each user must approve their own permission grants.", { reason: "outside_session_scope" });
       }
       const record = pluginStore.plugins[pluginId];
       if (!record) {
@@ -586,8 +684,8 @@ export function createPluginManager({
 
     /**
      * Revokes specific or all permission grants for one user on one plugin.
-     * Leaves owner trust and other users' grants untouched, and immediately triggers
-     * `onAccessRevoked` so running invocations stop as `interrupted` (`access_revoked`).
+     * Leaves owner trust and other users' grants untouched, and immediately triggers revocation
+     * listeners so running invocations stop as `interrupted` (`access_revoked`).
      */
     revokeUserAccess(actor, { userId, pluginId, access } = {}) {
       if (!actor || (!actor.owner && actor.userId !== userId)) {
@@ -607,6 +705,11 @@ export function createPluginManager({
       saveGrants();
       if (toRevoke.length > 0) {
         onAccessRevoked?.(userId, pluginId, toRevoke);
+        for (const listener of [...accessRevokedListeners]) {
+          try {
+            listener(userId, pluginId, toRevoke);
+          } catch {}
+        }
       }
       log("plugin-user-grant-revoked", { actor: actor.userId, userId, pluginId, revoked: toRevoke });
       return updated;
@@ -652,6 +755,20 @@ export function createPluginManager({
       };
     },
 
+    /** Returns one retained release record (pinned or previous) and its directory for an in-flight call. */
+    getRelease(pluginId, version) {
+      const record = pluginStore.plugins[pluginId];
+      if (!record) return null;
+      const release = record.releases[version];
+      if (!release) return null;
+      return {
+        pluginId: record.pluginId,
+        version,
+        releaseDir: releaseDir(record.pluginId, version),
+        release,
+      };
+    },
+
     listInstalledPlugins() {
       return Object.keys(pluginStore.plugins)
         .sort()
@@ -693,8 +810,10 @@ export function createPluginManager({
 
     /**
      * Validates the entire installed set at startup BEFORE activation: checks retained tarballs,
-     * SHA-512 hashes, trust records, on-disk manifests, host API compatibility, dependency graph
-     * acyclicity, and backend module exports in disposable workers. Activates nothing.
+     * SHA-512 hashes, full bit-for-bit verification of each installed directory tree (including
+     * locked dependencies) against its trusted tarballs BEFORE loading any module, trust records,
+     * manifests, host API compatibility, dependency graph acyclicity, and backend exports in
+     * disposable workers. Activates nothing.
      */
     async validateStartup({ validateBackends = true, deadlineMs } = {}) {
       const installedStates = [];
@@ -703,33 +822,39 @@ export function createPluginManager({
       for (const record of Object.values(pluginStore.plugins)) {
         const pinned = record.releases[record.version];
         const pkgDir = releaseDir(record.pluginId, record.version);
-        const pkgJsonPath = join(pkgDir, "package.json");
         let manifestToCheck = pinned.manifest;
+        let treeVerified = false;
 
-        if (!existsSync(pkgJsonPath)) {
-          extraIssues.push({
-            pluginId: record.pluginId,
-            code: "invalid_manifest",
-            message: `Installed package directory for \`${record.pluginId}@${record.version}\` is missing package.json.`,
-          });
-        } else {
+        const loaded = loadVerifiedReleaseTarballs(pinned);
+        if (loaded.ok) {
           try {
-            const diskPkg = readJsonFile(pkgJsonPath);
-            const diskValidated = validatePluginManifest(diskPkg);
-            if (!diskValidated.ok) {
+            const { expected, lockedMeta } = buildExpectedFilesFromTarballs(loaded.primaryBytes, loaded.depEntries);
+            if (!verifyDirectoryMatchesEntries(pkgDir, expected)) {
               extraIssues.push({
                 pluginId: record.pluginId,
-                code: "invalid_manifest",
-                message: `On-disk manifest for \`${record.pluginId}@${record.version}\` is invalid: ${diskValidated.issues[0]?.message ?? "malformed"}.`,
+                code: "integrity_mismatch",
+                message: `Installed directory tree for \`${record.pluginId}@${record.version}\` does not match its trusted tarballs.`,
               });
             } else {
-              manifestToCheck = diskValidated.manifest;
+              treeVerified = true;
+              const pkgJsonPath = join(pkgDir, "package.json");
+              const diskPkg = readJsonFile(pkgJsonPath);
+              const diskValidated = validatePluginManifest(diskPkg, lockedMeta);
+              if (!diskValidated.ok) {
+                extraIssues.push({
+                  pluginId: record.pluginId,
+                  code: "invalid_manifest",
+                  message: `On-disk manifest for \`${record.pluginId}@${record.version}\` is invalid: ${diskValidated.issues[0]?.message ?? "malformed"}.`,
+                });
+              } else {
+                manifestToCheck = diskValidated.manifest;
+              }
             }
           } catch {
             extraIssues.push({
               pluginId: record.pluginId,
-              code: "invalid_manifest",
-              message: `On-disk package.json for \`${record.pluginId}@${record.version}\` is unreadable JSON.`,
+              code: "integrity_mismatch",
+              message: `Failed to verify installed package tree for \`${record.pluginId}@${record.version}\` against its trusted tarballs.`,
             });
           }
         }
@@ -742,6 +867,7 @@ export function createPluginManager({
           integrity: pinned.integrity,
           packages: pinned.packages,
           trust: pinned.trust,
+          treeVerified,
         });
       }
 
@@ -757,7 +883,8 @@ export function createPluginManager({
 
       if (validateBackends && workerHost) {
         for (const state of installedStates) {
-          if (!validSet.has(state.pluginId) || !state.manifest.backend) continue;
+          // NEVER load/import a module whose tarball or installed directory tree failed verification.
+          if (!state.treeVerified || !validSet.has(state.pluginId) || !state.manifest.backend) continue;
           const pkgDir = releaseDir(state.pluginId, state.version);
           const res = await workerHost.validateBackend({
             pluginId: state.pluginId,
@@ -789,15 +916,30 @@ export function createPluginManager({
   };
 }
 
+function assignmentFingerprint(assigned) {
+  return JSON.stringify({
+    pluginId: assigned.pluginId,
+    version: assigned.version,
+    runtime: assigned.runtime,
+    packages: (assigned.packages ?? []).map((ref) => ({
+      name: ref.name,
+      version: ref.version,
+      integrity: ref.integrity,
+    })),
+  });
+}
+
 /**
  * Registry-free Agent package store: installs assigned plugins solely from hashed tarballs supplied
  * by the Controller, verifying every SHA-512 integrity hash before extraction, disabling lifecycle
- * scripts, validating backends in the Agent's disposable worker host, and removing withdrawn plugins.
+ * scripts, enforcing JavaScript `reachConfirmed` holds before cache reuse or validation, comparing
+ * full package identities (hashes + runtime) before reusing cache, validating backends in the
+ * Agent's disposable worker host, and removing withdrawn or held plugins.
  */
 export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }) {
   const root = privateDirectory(resolve(storeDir));
   const packagesRoot = privateDirectory(join(root, "agent-packages"));
-  const installed = new Map(); // key: `${pluginId}@${version}` -> { pluginId, version, packageDir, manifest }
+  const installed = new Map(); // key: `${pluginId}@${version}` -> { pluginId, version, fingerprint, packageDir, manifest }
 
   return {
     storeDir: root,
@@ -809,9 +951,18 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
 
       for (const assigned of assignedPlugins) {
         const key = `${assigned.pluginId}@${assigned.version}`;
-        desiredKeys.add(key);
 
-        if (installed.has(key)) {
+        // Enforce JavaScript exposure hold BEFORE cache reuse or worker validation.
+        // WebAssembly backends act only through host operations and remain usable.
+        if (assigned.runtime === "javascript" && assigned.reachConfirmed === false) {
+          rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason: "exposure_unconfirmed" });
+          continue;
+        }
+
+        const fingerprint = assignmentFingerprint(assigned);
+        const existing = installed.get(key);
+        if (existing && existing.fingerprint === fingerprint) {
+          desiredKeys.add(key);
           active.push({ pluginId: assigned.pluginId, version: assigned.version });
           continue;
         }
@@ -844,17 +995,18 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
         }
 
         const pkgDir = join(packagesRoot, assigned.pluginId, assigned.version);
+        const stageDir = `${pkgDir}.sync-${randomUUID()}`;
         try {
-          const lockedMeta = extractPackageWithDependencies(pkgDir, primaryBytes, deps);
-          const pkgJson = readJsonFile(join(pkgDir, "package.json"));
+          const lockedMeta = extractPackageWithDependencies(stageDir, primaryBytes, deps);
+          const pkgJson = readJsonFile(join(stageDir, "package.json"));
           const validated = validatePluginManifest(pkgJson, lockedMeta);
           if (!validated.ok || !validated.manifest.backend || validated.manifest.pluginId !== assigned.pluginId || validated.manifest.version !== assigned.version) {
-            rmSync(pkgDir, { recursive: true, force: true });
+            rmSync(stageDir, { recursive: true, force: true });
             rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason: "invalid_manifest" });
             continue;
           }
           if (validated.manifest.backend.runtime !== assigned.runtime) {
-            rmSync(pkgDir, { recursive: true, force: true });
+            rmSync(stageDir, { recursive: true, force: true });
             rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason: "runtime_mismatch" });
             continue;
           }
@@ -862,29 +1014,35 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
             const check = await workerHost.validateBackend({
               pluginId: assigned.pluginId,
               backend: validated.manifest.backend,
-              packageDir: pkgDir,
+              packageDir: stageDir,
               ...(deadlineMs !== undefined ? { deadlineMs } : {}),
             });
             if (!check.ok) {
-              rmSync(pkgDir, { recursive: true, force: true });
+              rmSync(stageDir, { recursive: true, force: true });
               rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason: check.reason ?? "invalid_backend" });
               continue;
             }
           }
+          rmSync(pkgDir, { recursive: true, force: true });
+          mkdirSync(resolve(pkgDir, ".."), { recursive: true, mode: 0o700 });
+          renameSync(stageDir, pkgDir);
+          desiredKeys.add(key);
           installed.set(key, {
             pluginId: assigned.pluginId,
             version: assigned.version,
+            fingerprint,
             packageDir: pkgDir,
             manifest: validated.manifest,
           });
           active.push({ pluginId: assigned.pluginId, version: assigned.version });
         } catch {
-          rmSync(pkgDir, { recursive: true, force: true });
+          rmSync(stageDir, { recursive: true, force: true });
           rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason: "extraction_failed" });
         }
       }
 
-      // Remove any previously installed plugin versions no longer in the assignment.
+      // Remove any previously installed plugin versions withdrawn, held (`exposure_unconfirmed`),
+      // or failed to re-validate under a changed hash.
       for (const [key, entry] of [...installed.entries()]) {
         if (!desiredKeys.has(key)) {
           installed.delete(key);

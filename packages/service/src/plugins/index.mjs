@@ -12,8 +12,11 @@ export { fetchPackageSource, PackageSourceError } from "./sources.mjs";
 export {
   extractTarball,
   integrityFileKey,
+  isExcludedLocalFile,
   packDirectoryToTarball,
   packTarball,
+  readTarballEntries,
   sha512Integrity,
+  verifyDirectoryMatchesEntries,
   verifyIntegrity,
 } from "./tarball.mjs";

@@ -272,9 +272,9 @@ test("JavaScript exposure hold (`exposure_unconfirmed`) blocks JS backend while 
     writeFileSync(join(jsCopyDir, "backend.mjs"), readFileSync(join(JS_FIXTURE_DIR, "backend.mjs")));
 
     const jsStaged = await manager.stagePackage(OWNER, { kind: "local", directory: jsCopyDir });
-    manager.trustAndPin(OWNER, { stagedId: jsStaged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: jsStaged.stagedId });
     const wasmStaged = await manager.stagePackage(OWNER, { kind: "local", directory: WASM_FIXTURE_DIR });
-    manager.trustAndPin(OWNER, { stagedId: wasmStaged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: wasmStaged.stagedId });
 
     manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.js-only", access: ["state.read"] });
     manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read"] });

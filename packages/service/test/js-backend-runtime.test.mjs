@@ -90,7 +90,7 @@ test("approved packed JS backend runs synchronous steps, multi-step yield/resume
     });
 
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: FIXTURE_DIR });
-    manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
     manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read", "state.write"] });
 
     const kv = new Map([["café-key", "stored:café 🚀"]]);

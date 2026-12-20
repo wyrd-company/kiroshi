@@ -240,7 +240,7 @@ test("installs from public registry, private registry and local directory with l
     assert.deepEqual(pubStaged.activatedTargets, []);
     assert.equal(existsSync(canary), false, "public registry install script must never execute");
 
-    const pubPinned = manager.trustAndPin(OWNER, { stagedId: pubStaged.stagedId });
+    const pubPinned = await manager.trustAndPin(OWNER, { stagedId: pubStaged.stagedId });
     assert.equal(pubPinned.version, "1.0.0");
     assert.deepEqual(pubPinned.activatedTargets, [], "installing and trusting activates nothing");
     assert.equal(existsSync(canary), false);
@@ -268,7 +268,7 @@ test("installs from public registry, private registry and local directory with l
       authToken: "secret-private-token-99",
     });
     assert.equal(privateReg.getLastAuthHeader(), "Bearer secret-private-token-99");
-    manager.trustAndPin(OWNER, { stagedId: privStaged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: privStaged.stagedId });
     assert.equal(existsSync(canary), false, "private registry install script must never execute");
 
     // Verify private auth token is NEVER persisted in plugins.json.
@@ -284,7 +284,7 @@ test("installs from public registry, private registry and local directory with l
     const localStaged = await manager.stagePackage(OWNER, { kind: "local", directory: localDir });
     assert.equal(localStaged.lifecycleScriptsDisabled, true);
     assert.ok(localStaged.lifecycleScriptsDetected.includes("postinstall"));
-    const localPinned = manager.trustAndPin(OWNER, { stagedId: localStaged.stagedId });
+    const localPinned = await manager.trustAndPin(OWNER, { stagedId: localStaged.stagedId });
     assert.equal(localPinned.version, "0.2.0");
     assert.deepEqual(localPinned.activatedTargets, []);
     assert.equal(existsSync(canary), false, "local directory install script must never execute");
@@ -321,7 +321,7 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
     const coreV1Tar = packTarball(makeWasmPluginFiles({ name: "@ex/core", version: "1.0.0", pluginId: "ex.core", os: ["linux", "darwin"] }));
     reg.publish("@ex/core", "1.0.0", coreV1Tar);
     const coreV1Stage = await manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: reg.registryUrl, packageName: "@ex/core", version: "1.0.0" });
-    manager.trustAndPin(OWNER, { stagedId: coreV1Stage.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: coreV1Stage.stagedId });
 
     // Install dependent plugin `ex.consumer@1.0.0` depending on `ex.core@^1.0.0`.
     const consumerTar = packTarball(
@@ -329,7 +329,7 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
     );
     reg.publish("@ex/consumer", "1.0.0", consumerTar);
     const consumerStage = await manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: reg.registryUrl, packageName: "@ex/consumer", version: "1.0.0" });
-    manager.trustAndPin(OWNER, { stagedId: consumerStage.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: consumerStage.stagedId });
 
     // Reject cycle: upgrading `ex.core` to depend back on `ex.consumer` is refused and keeps v1.0.0 pinned.
     const coreCycleTar = packTarball(
@@ -337,8 +337,8 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
     );
     reg.publish("@ex/core", "1.0.1", coreCycleTar);
     const cycleStage = await manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: reg.registryUrl, packageName: "@ex/core", version: "1.0.1" });
-    assert.throws(
-      () => manager.trustAndPin(OWNER, { stagedId: cycleStage.stagedId }),
+    await assert.rejects(
+      manager.trustAndPin(OWNER, { stagedId: cycleStage.stagedId }),
       (err) => err instanceof PluginLifecycleError && err.code === "refused" && err.message.includes("cycle"),
     );
     assert.equal(manager.getInstalledPlugin("ex.core").version, "1.0.0", "working pin preserved after cycle refusal");
@@ -373,8 +373,8 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
     assert.equal(coreV2Stage.exposure.kind, "account");
 
     // Refused without confirmRuntimeChange.
-    assert.throws(
-      () => manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: false }),
+    await assert.rejects(
+      manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: false }),
       (err) => err instanceof PluginLifecycleError && err.details.runtimeChanged === true,
     );
     assert.equal(manager.getInstalledPlugin("ex.core").version, "1.0.0");
@@ -400,8 +400,8 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
         },
       ],
     };
-    assert.throws(
-      () => manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: true, controllerModel: offlineMacModel }),
+    await assert.rejects(
+      manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: true, controllerModel: offlineMacModel }),
       (err) => err instanceof PluginLifecycleError && err.details.reason === "incompatible_upgrade" && err.details.names.includes("agent-mac"),
     );
     assert.equal(manager.getInstalledPlugin("ex.core").version, "1.0.0", "working pin preserved on offline Agent incompatibility");
@@ -411,15 +411,15 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
       ...offlineMacModel,
       agents: [{ ...offlineMacModel.agents[0], runtime: undefined }],
     };
-    assert.throws(
-      () => manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: true, controllerModel: unknownAgentModel }),
+    await assert.rejects(
+      manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: true, controllerModel: unknownAgentModel }),
       (err) => err instanceof PluginLifecycleError && err.details.reason === "runtime_unknown" && err.details.names.includes("agent-mac"),
     );
     assert.equal(manager.getInstalledPlugin("ex.core").version, "1.0.0");
 
     // Withdrawn from agent-mac: upgrade succeeds with fresh runtime trust confirmation!
     const linuxOnlyModel = { ...offlineMacModel, bindings: [] };
-    const upgraded = manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: true, controllerModel: linuxOnlyModel });
+    const upgraded = await manager.trustAndPin(OWNER, { stagedId: coreV2Stage.stagedId, confirmRuntimeChange: true, controllerModel: linuxOnlyModel });
     assert.equal(upgraded.version, "1.1.0");
     assert.deepEqual(upgraded.retainedVersions, ["1.0.0", "1.1.0"]);
 
@@ -494,7 +494,7 @@ export function resume(outcome) { return [0, outcome]; }`,
     });
     assert.equal(staged.packages.length, 2);
     assert.ok(staged.lifecycleScriptsDetected.includes("@ex/helper:postinstall"));
-    manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
 
     // Shut down registry: Agent installation must succeed completely registry-free from Controller tarballs!
     await reg.close();
@@ -575,11 +575,11 @@ export function resume(outcome) { return [0, outcome]; }`,
     assert.deepEqual(startupOk.validatedPlugins, ["ex.withdep"]);
     assert.deepEqual(startupOk.activatedTargets, []);
 
-    // Tamper with an installed package.json on disk -> startup validation fails closed!
+    // Tamper with an installed package.json on disk -> startup validation catches tree mismatch BEFORE loading!
     writeFileSync(join(dir, "controller-plugins", "installed", "ex.withdep", "1.0.0", "package.json"), "{broken json");
     const startupTampered = await restarted.validateStartup();
     assert.equal(startupTampered.ok, false);
-    assert.equal(startupTampered.issues[0]?.code, "invalid_manifest");
+    assert.equal(startupTampered.issues[0]?.code, "integrity_mismatch");
   } finally {
     await agentHost.close();
     await ctrlHost.close();
@@ -624,7 +624,7 @@ export function resume(outcome) {
     }
 
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: localDir });
-    manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
+    await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
 
     // Owner trust grants NO user any access!
     assert.deepEqual(manager.getUserGrants("ben", "ex.grants").granted, []);

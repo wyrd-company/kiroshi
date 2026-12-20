@@ -1,10 +1,16 @@
 // Unified backend invocation bridge connecting approved installed packages, user permission grants,
 // target placement/exposure holds (JS exposure hold leaves Wasm unaffected), declared host-operation
-// enforcement, and the disposable worker host for both JavaScript and WebAssembly backends.
+// enforcement, default revocation interruption, and the disposable worker host for both JavaScript
+// and WebAssembly backends.
+import { randomUUID } from "node:crypto";
+
 import {
   API_VERSION,
+  assignedPlugins,
   decideCall,
   hasHostOperationAccess,
+  pairingThrough,
+  reachConfirmed,
   validateHostOperationRequest,
 } from "@wyrd-company/kiroshi-service-contract";
 
@@ -22,12 +28,16 @@ function validateSchema(schema, value) {
 /**
  * Creates a unified plugin execution runner over `pluginManager` and `workerHost`.
  *
- * - Evaluates every call through `service-contract`'s `decideCall` (version, auth, target,
+ * - Evaluates every new call through `service-contract`'s `decideCall` (version, auth, target,
  *   enabled, user grants, pairing, thread context, assignment, compatibility, JS exposure hold,
- *   readiness, input schema).
- * - Checks owner trust and startup validation before loading any backend code.
- * - Enforces declared host operations and current user grants on every host-op yield, before
- *   resuming, and before releasing the final result.
+ *   readiness, input schema) and enforces package-level `kiroshi.access.required` grants.
+ * - Rejects nonlocal targets unless a `dispatchRemote` executor is configured (never silently runs
+ *   an Agent-targeted operation locally on the Controller).
+ * - Automatically subscribes to `pluginManager` grant & trust revocation events so matching active
+ *   invocations are interrupted immediately, even while an async host-operation handler is blocked.
+ * - Rechecks live authority, withdrawal, and outstanding host-operation permissions against the
+ *   invocation's own release so compatible re-pins let already-running invocations finish while
+ *   new calls wait for reconciliation.
  */
 export function createPluginRunner({
   pluginManager,
@@ -35,8 +45,43 @@ export function createPluginRunner({
   getControllerModel,
   getUserEnabled = () => [],
   hostHandlers = {},
+  localEnvironmentId = null,
+  dispatchRemote = null,
 }) {
+  const activeCalls = new Map(); // invocationId -> { invocationId, userId, pluginId, version, requiredAccess, inFlightHostAccess }
+
+  const unsubAccess = pluginManager.onAccessRevoked?.((userId, pluginId) => {
+    const currentGrants = pluginManager.getUserGrants(userId, pluginId).granted;
+    for (const call of [...activeCalls.values()]) {
+      if (call.userId !== userId || call.pluginId !== pluginId) continue;
+      const missingRequired = !call.requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants));
+      const missingInFlight = call.inFlightHostAccess !== null && !hasHostOperationAccess(call.inFlightHostAccess, currentGrants);
+      if (missingRequired || missingInFlight) {
+        workerHost.interrupt(call.invocationId, "access_revoked");
+      }
+    }
+  });
+
+  const unsubTrust = pluginManager.onTrustRevoked?.((pluginId, version) => {
+    for (const call of [...activeCalls.values()]) {
+      if (call.pluginId !== pluginId) continue;
+      if (version === undefined || call.version === version) {
+        workerHost.interrupt(call.invocationId, "access_revoked");
+      }
+    }
+  });
+
+  const isLocalTarget = (target) => {
+    if (target.kind === "controller") return workerHost.role === "controller";
+    return workerHost.role === "agent" && (localEnvironmentId === null || target.environmentId === localEnvironmentId);
+  };
+
   return {
+    close() {
+      unsubAccess?.();
+      unsubTrust?.();
+    },
+
     async invoke({
       caller,
       request,
@@ -112,6 +157,44 @@ export function createPluginRunner({
         };
       }
 
+      // Enforce package-level `kiroshi.access.required` in addition to operation-specific `access`,
+      // leaving `kiroshi.access.optional` checked on demand.
+      const requiredAccess = [...new Set([...manifest.access.required, ...operation.access])];
+      const initialGrants = pluginManager.getUserGrants(caller.userId, plugin.pluginId).granted;
+      if (!requiredAccess.every((req) => hasHostOperationAccess(req, initialGrants))) {
+        return {
+          outcome: "error",
+          error: {
+            code: "denied",
+            reason: "grant_missing",
+            message: "Your grants do not cover this plugin's required access.",
+          },
+          effects: [],
+          progress: "not_started",
+        };
+      }
+
+      // Never run a nonlocal target locally on the Controller (or vice versa).
+      if (!isLocalTarget(target)) {
+        if (typeof dispatchRemote === "function") {
+          return dispatchRemote({ target, plugin, operation, caller: callerModel, request, decision, signal, deadlineMs, deadlineAt });
+        }
+        return {
+          outcome: "error",
+          error: {
+            code: "unavailable",
+            reason: target.kind === "agent" ? "agent_disconnected" : "not_assigned",
+            target: target.kind === "controller" ? target : { kind: "server", environmentId: target.environmentId },
+            message:
+              target.kind === "agent"
+                ? "Remote Agent dispatch is not configured on this Controller."
+                : "This worker host cannot execute Controller-targeted operations.",
+          },
+          effects: [],
+          progress: "not_started",
+        };
+      }
+
       const declaredAccess = [...manifest.access.required, ...manifest.access.optional];
       const backendLoc = resolveBackend
         ? resolveBackend(plugin.pluginId, plugin.version, target)
@@ -130,9 +213,23 @@ export function createPluginRunner({
         };
       }
 
-      const recheckCurrentAccess = () => {
-        const latestRecord = pluginManager.getInstalledPlugin(plugin.pluginId);
-        if (!latestRecord || latestRecord.pinned.trust.revokedAt !== null) {
+      const invocationId = `inv-${randomUUID()}`;
+      const invocationVersion = plugin.version;
+      const callState = {
+        invocationId,
+        userId: caller.userId,
+        pluginId: plugin.pluginId,
+        version: invocationVersion,
+        requiredAccess,
+        inFlightHostAccess: null,
+      };
+      activeCalls.set(invocationId, callState);
+
+      // Checks live authority and withdrawal against THIS running invocation's own release
+      // (so a compatible re-pin lets already-running work finish on its original release).
+      const recheckInvocationAuthority = () => {
+        const ownRelease = pluginManager.getRelease(plugin.pluginId, invocationVersion);
+        if (!ownRelease || ownRelease.release.trust.revokedAt !== null) {
           return { ok: false, reason: "access_revoked" };
         }
         const currentEnabled = getUserEnabled(caller.userId);
@@ -140,76 +237,102 @@ export function createPluginRunner({
           return { ok: false, reason: "access_revoked" };
         }
         const currentGrants = pluginManager.getUserGrants(caller.userId, plugin.pluginId).granted;
-        if (!operation.access.every((req) => currentGrants.includes(req))) {
+        if (!requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants))) {
           return { ok: false, reason: "access_revoked" };
         }
         const latestModel = getControllerModel();
-        const latestCheck = decideCall(
-          latestModel,
-          { ...callerModel, enabled: currentEnabled, grants: pluginManager.getUserGrantMap(caller.userId) },
-          request,
-          { apiVersion },
-        );
-        if (latestCheck.outcome === "error") {
-          return { ok: false, reason: latestCheck.error.code === "unavailable" && latestCheck.error.reason === "not_assigned" ? "withdrawn" : "access_revoked" };
+        let targetAgent;
+        if (target.kind === "agent") {
+          targetAgent = latestModel.agents.find((candidate) => candidate.agentId === target.agentId);
+          if (!targetAgent || targetAgent.state === "revoked") return { ok: false, reason: "agent_revoked" };
+          if (!targetAgent.connected) return { ok: false, reason: "connection_lost" };
+          if (targetAgent.serverState !== "confirmed" || targetAgent.server.environmentId !== target.environmentId) {
+            return { ok: false, reason: "server_lost" };
+          }
+          if (!pairingThrough(callerModel.pairings, targetAgent)) {
+            return { ok: false, reason: "access_revoked" };
+          }
         }
-        return { ok: true };
+        if (!assignedPlugins(latestModel, targetAgent).has(plugin.pluginId)) {
+          return { ok: false, reason: "withdrawn" };
+        }
+        const targetReach = target.kind === "agent" ? targetAgent.reach : latestModel.controller.reach;
+        if (backendLoc.runtime === "javascript" && !reachConfirmed(latestModel, target, targetReach)) {
+          return { ok: false, reason: "access_revoked" };
+        }
+        return { ok: true, currentGrants };
       };
 
-      return workerHost.invoke({
-        callId: request.callId,
-        userId: caller.userId,
-        pluginId: plugin.pluginId,
-        runtime: backendLoc.runtime,
-        packageDir: backendLoc.packageDir,
-        modulePath: backendLoc.modulePath,
-        operation,
-        input: request.input,
-        targetResolved: target,
-        ...(signal ? { signal } : {}),
-        ...(deadlineMs !== undefined ? { deadlineMs } : {}),
-        ...(deadlineAt !== undefined ? { deadlineAt } : {}),
-        validateInput: (op, value) => validateSchema(op.input, value),
-        validateResult: (op, value) => validateSchema(op.result, value),
-        async recheckAccess(stage, details) {
-          const baseCheck = recheckCurrentAccess();
-          if (!baseCheck.ok) return baseCheck;
-          if (stage === "host_operation") {
-            const reqCheck = validateHostOperationRequest(details.operation, details.input);
+      try {
+        return await workerHost.invoke({
+          invocationId,
+          callId: request.callId,
+          userId: caller.userId,
+          pluginId: plugin.pluginId,
+          runtime: backendLoc.runtime,
+          packageDir: backendLoc.packageDir,
+          modulePath: backendLoc.modulePath,
+          operation,
+          input: request.input,
+          targetResolved: target,
+          ...(signal ? { signal } : {}),
+          ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+          ...(deadlineAt !== undefined ? { deadlineAt } : {}),
+          validateInput: (op, value) => validateSchema(op.input, value),
+          validateResult: (op, value) => validateSchema(op.result, value),
+          async recheckAccess(stage, details) {
+            const baseCheck = recheckInvocationAuthority();
+            if (!baseCheck.ok) return baseCheck;
+            const { currentGrants } = baseCheck;
+            if (stage === "host_operation") {
+              const reqCheck = validateHostOperationRequest(details.operation, details.input);
+              if (!reqCheck.ok) {
+                callState.inFlightHostAccess = null;
+                return { ok: true };
+              }
+              if (!hasHostOperationAccess(reqCheck.requiredAccess, declaredAccess)) {
+                return { ok: false, reason: "access_revoked" };
+              }
+              if (!hasHostOperationAccess(reqCheck.requiredAccess, currentGrants)) {
+                return { ok: false, reason: "access_revoked" };
+              }
+              callState.inFlightHostAccess = reqCheck.requiredAccess;
+            } else if (stage === "resume") {
+              const outstanding = callState.inFlightHostAccess;
+              callState.inFlightHostAccess = null;
+              if (outstanding !== null) {
+                if (!hasHostOperationAccess(outstanding, declaredAccess) || !hasHostOperationAccess(outstanding, currentGrants)) {
+                  return { ok: false, reason: "access_revoked" };
+                }
+              }
+            }
+            return { ok: true };
+          },
+          async hostOperation({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) {
+            const reqCheck = validateHostOperationRequest(hostOpName, hostInput);
             if (!reqCheck.ok) {
-              return { ok: true }; // Handled inside hostOperation with a caller-safe denied/invalid error returned to guest or rejected.
+              return { error: { code: "invalid_input", reason: "malformed_request", message: reqCheck.message } };
             }
-            if (!hasHostOperationAccess(reqCheck.requiredAccess, declaredAccess)) {
-              return { ok: false, reason: "access_revoked" };
+            const handler = hostHandlers[hostOpName];
+            if (typeof handler !== "function") {
+              return { error: { code: "denied", reason: "grant_missing", message: `Host operation \`${hostOpName}\` is not available on this target.` } };
             }
-            const currentGrants = pluginManager.getUserGrants(caller.userId, plugin.pluginId).granted;
-            if (!hasHostOperationAccess(reqCheck.requiredAccess, currentGrants)) {
-              return { ok: false, reason: "access_revoked" };
-            }
-          }
-          return { ok: true };
-        },
-        async hostOperation({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) {
-          const reqCheck = validateHostOperationRequest(hostOpName, hostInput);
-          if (!reqCheck.ok) {
-            return { error: { code: "invalid_input", reason: "malformed_request", message: reqCheck.message } };
-          }
-          const handler = hostHandlers[hostOpName];
-          if (typeof handler !== "function") {
-            return { error: { code: "denied", reason: "grant_missing", message: `Host operation \`${hostOpName}\` is not available on this target.` } };
-          }
-          return handler({
-            requestId,
-            userId: caller.userId,
-            pluginId: plugin.pluginId,
-            target,
-            thread: decision.thread,
-            input: hostInput,
-            signal: opSignal,
-            deadlineAt: opDeadline,
-          });
-        },
-      });
+            return handler({
+              requestId,
+              userId: caller.userId,
+              pluginId: plugin.pluginId,
+              target,
+              thread: decision.thread,
+              input: hostInput,
+              signal: opSignal,
+              deadlineAt: opDeadline,
+            });
+          },
+        });
+      } finally {
+        callState.inFlightHostAccess = null;
+        activeCalls.delete(invocationId);
+      }
     },
   };
 }
