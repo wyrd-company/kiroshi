@@ -17,6 +17,7 @@ export {
   timeoutError,
 } from "./errors.mjs";
 export { createFrameReader, encodeFrame, FrameError, writeFrame } from "./framing.mjs";
+export { classifyStepReply, createJsAdapter, JsContractError, loadJsBackend, normalizeJsStepReply } from "./javascript.mjs";
 export { createWorkerJournal, JOURNAL_FILE } from "./journal.mjs";
 export { compileJsonSchema, validateJsonSchema } from "./json-schema.mjs";
 export { createConcurrencyLimiter, DEFAULT_LIMITS, MAX_CONTRACT_DEADLINE_MS, resolveLimits, SlotError } from "./limits.mjs";

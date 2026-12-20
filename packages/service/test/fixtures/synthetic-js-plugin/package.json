@@ -1,0 +1,58 @@
+{
+  "name": "@example/conformance-js",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Reproducible synthetic JavaScript backend package for Kiroshi backend contract 1.0 conformance.",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "kiroshi": {
+    "pluginId": "example.conformance",
+    "hostApi": "^1.0.0",
+    "access": {
+      "required": ["state.read"],
+      "optional": ["state.write"]
+    },
+    "backend": {
+      "runtime": "javascript",
+      "module": "backend.mjs",
+      "backendContract": "1.0",
+      "operations": [
+        {
+          "name": "example.conformance/v1/echo",
+          "input": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "yield_read",
+                  "multi_step",
+                  "plugin_error",
+                  "foreign_error",
+                  "undeclared_host_op",
+                  "bad_schema"
+                ]
+              },
+              "text": { "type": "string" }
+            },
+            "required": ["mode", "text"],
+            "additionalProperties": false
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string" },
+              "steps": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["text", "steps"],
+            "additionalProperties": false
+          },
+          "access": ["state.read"],
+          "thread": "none"
+        }
+      ]
+    }
+  }
+}

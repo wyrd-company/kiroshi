@@ -11,84 +11,19 @@
 //    and never leaks raw exceptions or stack traces to the owner.
 import { readFile } from "node:fs/promises";
 import { Socket } from "node:net";
-import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
-import { HOST_OPERATIONS } from "@wyrd-company/kiroshi-service-contract";
-
 import { createFrameReader, FrameError, writeFrame } from "./framing.mjs";
+import { classifyStepReply, createJsAdapter, JsContractError, loadJsBackend } from "./javascript.mjs";
 import { readProcessStartTime } from "./process-identity.mjs";
 import { createWasmAdapter, inspectWasmModule, WasmContractError } from "./wasm.mjs";
 
 const LIFELINE_FD = 3;
 const CONTROL_FD = 4;
 const CONTROL_OVERHEAD_BYTES = 4096;
-const HOST_OPS = new Set(HOST_OPERATIONS);
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 const maxMessageArg = Number.parseInt(process.argv[2] ?? "", 10);
 const INITIAL_MAX_FRAME_BYTES = Number.isInteger(maxMessageArg) && maxMessageArg > 0 ? maxMessageArg + CONTROL_OVERHEAD_BYTES : 256 * 1024 + CONTROL_OVERHEAD_BYTES;
-
-function isThenable(value) {
-  return value !== null && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
-}
-
-function isPlainObject(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Validates a JavaScript backend step's synchronous return value against backend contract 1.0. */
-function normalizeJsStepReply(reply, maxMessageBytes) {
-  if (isThenable(reply)) return { kind: "invalid", reason: "returned_promise" };
-  if (!Array.isArray(reply) || reply.length !== 2) return { kind: "invalid", reason: "invalid_tuple" };
-  const [tag, rawPayload] = reply;
-  if (tag !== 0 && tag !== 1 && tag !== 2) return { kind: "invalid", reason: "invalid_tag" };
-  if (isThenable(rawPayload)) return { kind: "invalid", reason: "returned_promise" };
-  let serialized;
-  try {
-    serialized = JSON.stringify(rawPayload);
-  } catch {
-    return { kind: "invalid", reason: "non_json_payload" };
-  }
-  if (typeof serialized !== "string") return { kind: "invalid", reason: "non_json_payload" };
-  if (Buffer.byteLength(serialized, "utf8") > maxMessageBytes) return { kind: "invalid", reason: "message_too_large" };
-  return { kind: "ok", tag, payload: JSON.parse(serialized) };
-}
-
-/** Validates the semantic shape of a normalized `[tag, payload]` step reply. */
-function classifyStepReply(tag, payload) {
-  if (tag === 0) return { type: "result", value: payload };
-  if (tag === 1) {
-    if (!isPlainObject(payload) || !Object.hasOwn(payload, "operation") || !Object.hasOwn(payload, "input")) {
-      return { type: "invalid", reason: "invalid_host_request" };
-    }
-    const keys = Object.keys(payload);
-    if (keys.length !== 2 || typeof payload.operation !== "string" || !HOST_OPS.has(payload.operation)) {
-      return { type: "invalid", reason: "invalid_host_operation" };
-    }
-    return { type: "host_request", operation: payload.operation, input: payload.input };
-  }
-  if (tag === 2) {
-    if (!isPlainObject(payload) || typeof payload.code !== "string" || typeof payload.message !== "string") {
-      return { type: "invalid", reason: "invalid_error_payload" };
-    }
-    const keys = Object.keys(payload);
-    if (keys.length !== 2) return { type: "invalid", reason: "invalid_error_payload" };
-    return { type: "plugin_error", error: { code: payload.code, message: payload.message } };
-  }
-  return { type: "invalid", reason: "invalid_tag" };
-}
-
-async function loadJsModule(modulePath) {
-  const mod = await import(pathToFileURL(modulePath).href);
-  if (typeof mod.invoke !== "function" || typeof mod.resume !== "function") {
-    return { ok: false, code: "missing_export", message: "JavaScript backend must export `invoke` and `resume` functions." };
-  }
-  if (mod.invoke instanceof AsyncFunction || mod.resume instanceof AsyncFunction) {
-    return { ok: false, code: "async_export", message: "JavaScript backend exports `invoke` and `resume` must be synchronous." };
-  }
-  return { ok: true, mod };
-}
 
 async function loadWasmBytes(modulePath, maxModuleBytes) {
   const bytes = await readFile(modulePath);
@@ -207,7 +142,7 @@ async function main() {
   if (command.type === "validate") {
     try {
       if (command.runtime === "javascript") {
-        const loaded = await loadJsModule(command.modulePath);
+        const loaded = await loadJsBackend(command.modulePath);
         if (!loaded.ok) {
           await finish({ type: "validated", ok: false, reason: loaded.code, message: loaded.message });
           return;
@@ -242,21 +177,8 @@ async function main() {
     let runStep;
     try {
       if (command.runtime === "javascript") {
-        const loaded = await loadJsModule(command.modulePath);
-        if (!loaded.ok) {
-          await finish({ type: "step_invalid", reason: loaded.code });
-          return;
-        }
-        const mod = loaded.mod;
-        runStep = (stepName, payload) => {
-          let raw;
-          try {
-            raw = mod[stepName](payload);
-          } catch {
-            return { kind: "failed" };
-          }
-          return normalizeJsStepReply(raw, maxMessageBytes);
-        };
+        const adapter = await createJsAdapter(command.modulePath, { maxMessageBytes });
+        runStep = (stepName, payload) => adapter.step(stepName, payload);
       } else if (command.runtime === "wasm") {
         const bytes = await loadWasmBytes(command.modulePath, maxModuleBytes);
         const adapter = await createWasmAdapter(bytes, { maxMemoryBytes, maxMessageBytes });
@@ -276,6 +198,10 @@ async function main() {
         return;
       }
     } catch (error) {
+      if (error instanceof JsContractError) {
+        await finish({ type: "step_invalid", reason: error.code });
+        return;
+      }
       if (error instanceof WasmContractError && error.code !== "backend_failed") {
         await finish({ type: "step_invalid", reason: error.code });
         return;
