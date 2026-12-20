@@ -380,7 +380,7 @@ export function createPluginManager({
      * the working pin. Never reopens a failed/unvalidated startup gate. Installation alone activates
      * NOTHING on any target.
      */
-    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, controllerModel, deadlineMs } = {}) {
+    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, controllerModel, getControllerModel = null, deadlineMs } = {}) {
       assertOwner(actor, "trust and pin a plugin package");
       const entry = staged.get(stagedId);
       if (!entry) {
@@ -389,8 +389,9 @@ export function createPluginManager({
 
       const { manifest } = entry;
       // Compare against the LIVE pin at commit (never stale staging state) and snapshot pin state
-      // so any overlapping pin mutation while worker validation awaits is detected before writing.
+      // so any overlapping pin or placement mutation while worker validation awaits is detected before writing.
       const snapshotEpoch = pinEpoch;
+      const initialModel = typeof getControllerModel === "function" ? getControllerModel() : controllerModel;
       const liveExisting = pluginStore.plugins[manifest.pluginId];
       const snapshotVersion = liveExisting?.version ?? null;
       const snapshotIntegrity = liveExisting ? liveExisting.releases[liveExisting.version]?.integrity ?? null : null;
@@ -417,7 +418,7 @@ export function createPluginManager({
         controllerRuntime,
         installed: installedSummaryList(),
         candidate: manifest,
-        ...(controllerModel ? { controllerModel } : {}),
+        ...(initialModel ? { controllerModel: initialModel } : {}),
       });
       if (!compat.ok) {
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
@@ -473,12 +474,14 @@ export function createPluginManager({
           },
         );
       }
-      if (pinEpoch !== snapshotEpoch) {
+      const liveModel = typeof getControllerModel === "function" ? getControllerModel() : controllerModel;
+      const placementMoved = Boolean(liveModel && initialModel && liveModel.revision !== initialModel.revision);
+      if (pinEpoch !== snapshotEpoch || placementMoved) {
         const postCompat = checkPinCompatibility({
           controllerRuntime,
           installed: installedSummaryList(),
           candidate: manifest,
-          ...(controllerModel ? { controllerModel } : {}),
+          ...(liveModel ? { controllerModel: liveModel } : {}),
         });
         if (!postCompat.ok) {
           throw new PluginLifecycleError(409, postCompat.error.code, postCompat.error.message, postCompat.error);

@@ -1008,7 +1008,7 @@ export function createAgents({
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
     syncAfterPluginMutation(actor, kind, pluginId) {
       const beforeRevision = stored.revision;
-      if (kind === "plugin.pin" || kind === "plugin.revoke_trust") {
+      if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust") {
         // Bump revision when an assigned plugin's pin or trust changes so connected Agents acknowledge the new revision.
         const isAssignedAnywhere = stored.policies.some((p) => p.plugins.includes(pluginId));
         if (isAssignedAnywhere) {

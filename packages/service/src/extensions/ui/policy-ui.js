@@ -710,12 +710,12 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       const body =
         kind === "registry"
           ? {
-              kind: "registry",
-              name: $("plugin-reg-name").value.trim(),
+              kind: "public-registry",
+              packageName: $("plugin-reg-name").value.trim(),
               version: $("plugin-reg-version").value.trim(),
               registryUrl: $("plugin-reg-url").value.trim(),
             }
-          : { kind: "local", path: $("plugin-local-path").value.trim() };
+          : { kind: "local", directory: $("plugin-local-path").value.trim() };
       const res = await api("plugins/stage", { method: "POST", body });
       if (!res.ok) {
         showSectionError("plugins", "Staging failed", res.body?.error?.message || "Could not stage package.");

@@ -180,7 +180,7 @@ export function createPluginRoutes({
         const { user } = authenticate(request);
         const body = await readJson(request);
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
-          throw malformed("Send a plugin source object, such as { kind: 'local', path } or { kind: 'registry', name, version, registryUrl }.");
+          throw malformed("Send a plugin source object, such as { kind: 'local', directory } or { kind: 'public-registry', packageName, version, registryUrl }.");
         }
         return [201, await plugins.stagePackage(user, body)];
       },
@@ -194,11 +194,10 @@ export function createPluginRoutes({
         if (typeof body !== "object" || body === null || typeof body.stagedId !== "string") {
           throw malformed("Send { stagedId, confirmRuntimeChange? }.");
         }
-        const controllerModel = agents.getControllerModel(user.userId);
         const result = await plugins.trustAndPin(user, {
           stagedId: body.stagedId,
           confirmRuntimeChange: body.confirmRuntimeChange === true,
-          controllerModel,
+          getControllerModel: () => agents.getControllerModel(user.userId),
         });
         agents.syncAfterPluginMutation(user, "plugin.trust", result.pluginId);
         return [201, result];
