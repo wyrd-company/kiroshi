@@ -30,23 +30,32 @@ function killGroupQuiet(pid) {
 }
 
 /**
- * Acquires a kernel-enforced exclusive `flock(2)` on `flockPath` (which is never unlinked so all
- * processes and containers sharing the mounted volume contend on the same inode).
- * The lock stays held by a tiny child blocked on our stdin pipe: closing or killing it releases
- * synchronously in `release()`, and abrupt process or container death closes the pipe and all FDs
- * in the kernel, releasing the lock automatically.
+ * Acquires kernel-enforced exclusive `flock(2)` locks on `flockPath` (ownership) and `probePath`
+ * (status observation). Neither file is unlinked so all processes and containers sharing a mounted
+ * volume contend on the same inodes.
+ *
+ * Separating the ownership lock (`flockPath`) from the observation lock (`probePath`) ensures that
+ * non-blocking status probes (`isStoreLockHeld`, which take a shared lock on `probePath`) can
+ * never cause a sole owner's non-blocking ownership acquisition on `flockPath` to fail. Once the
+ * owner holds `flockPath`, it waits briefly for any transient shared status probe on `probePath`
+ * to finish, then holds both locks in a tiny child blocked on our stdin pipe: closing or killing
+ * it releases synchronously in `release()`, and abrupt process or container death closes the pipe
+ * and all FDs in the kernel, releasing both locks automatically.
  */
-function acquireKernelFlock(flockPath) {
-  const fd = openSync(flockPath, constants.O_CREAT | constants.O_RDWR, 0o600);
-  closeSync(fd);
+function acquireKernelFlock(flockPath, probePath) {
+  for (const path of [flockPath, probePath]) {
+    const fd = openSync(path, constants.O_CREAT | constants.O_RDWR, 0o600);
+    closeSync(fd);
+  }
   const statusFile = `${flockPath}.${process.pid}.${randomUUID()}.status`;
   const holder = spawn(
     "sh",
     [
       "-c",
-      'flock -n "$1" sh -c \'printf OK > "$1.tmp" && mv "$1.tmp" "$1"; exec cat\' _ "$2" || (printf BUSY > "$2.tmp" && mv "$2.tmp" "$2")',
+      'flock -n -E 75 "$1" flock "$2" sh -c \'printf OK > "$1.tmp" && mv "$1.tmp" "$1"; exec cat\' _ "$3"; rc=$?; if [ "$rc" -eq 75 ]; then printf BUSY > "$3.tmp" && mv "$3.tmp" "$3"; elif [ "$rc" -ne 0 ]; then printf ERROR > "$3.tmp" && mv "$3.tmp" "$3"; fi',
       "_",
       flockPath,
+      probePath,
       statusFile,
     ],
     {
@@ -92,7 +101,9 @@ function acquireKernelFlock(flockPath) {
       } catch {}
       // Confirm kernel release synchronously before returning so immediate re-acquisition succeeds.
       for (let i = 0; i < 40; i += 1) {
-        if (spawnSync("flock", ["-n", flockPath, "true"], { stdio: "ignore" }).status === 0) break;
+        const ownerFree = spawnSync("flock", ["-n", flockPath, "true"], { stdio: "ignore" }).status === 0;
+        const probeFree = spawnSync("flock", ["-s", "-n", probePath, "true"], { stdio: "ignore" }).status === 0;
+        if (ownerFree && probeFree) break;
         Atomics.wait(WAIT_SAB, 0, 0, 5);
       }
     },
@@ -101,16 +112,17 @@ function acquireKernelFlock(flockPath) {
 
 /**
  * Reports whether `dir/filename` is currently held by a live owner (across processes and containers
- * sharing the same volume on Linux via `flock(2)`).
+ * sharing the same volume on Linux via `flock(2)`). Uses a shared probe on the companion status
+ * lock file so status readers never collide with each other or block a sole owner's acquisition.
  */
 export function isStoreLockHeld(dir, filename = "controller.lock") {
   const lockPath = join(resolve(dir), filename);
   if (ACTIVE_LOCKS.has(lockPath)) return true;
   if (HAS_FLOCK) {
-    const flockPath = `${lockPath}.flock`;
-    if (!existsSync(flockPath)) return false;
+    const probePath = `${lockPath}.status.flock`;
+    if (!existsSync(probePath)) return false;
     try {
-      return spawnSync("flock", ["-n", flockPath, "true"], { stdio: "ignore" }).status !== 0;
+      return spawnSync("flock", ["-s", "-n", probePath, "true"], { stdio: "ignore" }).status !== 0;
     } catch {
       return false;
     }
@@ -231,7 +243,7 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
     };
 
     checkReclaimGate();
-    const kernelLock = acquireKernelFlock(`${lockPath}.flock`);
+    const kernelLock = acquireKernelFlock(`${lockPath}.flock`, `${lockPath}.status.flock`);
     if (!kernelLock) {
       const existing = readLockPayload(lockPath);
       const pidNote = existing && existing !== "missing" ? ` (PID ${existing.pid})` : "";

@@ -73,10 +73,17 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** Reads the current status of a supervised Kiroshi installation at `stateDir`. */
 export function readSupervisorStatus(stateDir) {
   const dir = resolve(stateDir);
-  const lock = readJsonSafe(join(dir, SUPERVISOR_LOCK_FILE));
-  const record = readJsonSafe(join(dir, SUPERVISOR_STATE_FILE));
+  let lock = readJsonSafe(join(dir, SUPERVISOR_LOCK_FILE));
+  let record = readJsonSafe(join(dir, SUPERVISOR_STATE_FILE));
   const lockHeld = isStoreLockHeld(dir, SUPERVISOR_LOCK_FILE);
-  const localHolder = Boolean(lock && isLockHolderAlive(lock));
+  let localHolder = Boolean(lock && isLockHolderAlive(lock));
+  if (lockHeld && !localHolder) {
+    // Re-read metadata once in case the sole local supervisor acquired the kernel lock and wrote
+    // its lock payload right after the initial read.
+    lock = readJsonSafe(join(dir, SUPERVISOR_LOCK_FILE));
+    record = readJsonSafe(join(dir, SUPERVISOR_STATE_FILE));
+    localHolder = Boolean(lock && isLockHolderAlive(lock));
+  }
   const running = lockHeld;
   const supervisorPid = running && localHolder ? lock.pid : null;
   const childPid = running && localHolder && record?.supervisorPid === supervisorPid ? (record?.childPid ?? null) : null;

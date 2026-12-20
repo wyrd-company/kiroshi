@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { readSupervisorStatus, runSupervisor, startSupervised, stopSupervised } from "../src/supervisor.mjs";
+import { acquireStoreLock, isStoreLockHeld } from "../src/extensions/store.mjs";
+import { readSupervisorStatus, runSupervisor, startSupervised, stopSupervised, SUPERVISOR_LOCK_FILE } from "../src/supervisor.mjs";
 import { makeBuild } from "./support/builds.mjs";
 
 const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
@@ -356,4 +357,171 @@ test("supervisor reclaims stale lock left by a destroyed container even when PID
   assert.equal(started.reused, false);
   assert.equal(started.state, "ready");
   await stopSupervised(state);
+});
+
+test("sole supervisor starts reliably while tight status polling overlaps acquisition on fresh and previously used stores, while excluding a second owner and recovering after abrupt exit", async (t) => {
+  const state = join(scratch, "sup-poll-overlap");
+  const build = makeBuild(join(scratch, "sup-poll-build"), "sup-poll-v1");
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const supervisorModuleUrl = pathToFileURL(resolve(fileURLToPath(new URL("../src/supervisor.mjs", import.meta.url)))).href;
+  const storeModuleUrl = pathToFileURL(resolve(fileURLToPath(new URL("../src/extensions/store.mjs", import.meta.url)))).href;
+
+  // Two concurrent external status-polling processes continuously calling readSupervisorStatus
+  // to overlap both lock acquisition and shared status probing on the same state directory.
+  const pollers = [];
+  const spawnPoller = (dir) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { readSupervisorStatus } from ${JSON.stringify(supervisorModuleUrl)};
+         let reads = 0;
+         let sawRunning = false;
+         let sawStopped = false;
+         process.on("SIGTERM", () => {
+           process.stdout.write(JSON.stringify({ reads, sawRunning, sawStopped }) + "\\n");
+           process.exit(0);
+         });
+         const step = () => {
+           for (let i = 0; i < 8; i += 1) {
+             const st = readSupervisorStatus(${JSON.stringify(dir)});
+             reads += 1;
+             if (st.running) sawRunning = true;
+             else sawStopped = true;
+           }
+           setImmediate(step);
+         };
+         step();`,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString("utf8");
+    });
+    const entry = { child, getStdout: () => stdout };
+    pollers.push(entry);
+    return entry;
+  };
+
+  t.after(async () => {
+    for (const { child } of pollers) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+      }
+    }
+    await stopSupervised(state).catch(() => {});
+  });
+
+  // 1) Repeated acquire/release on a fresh store (and with pre-existing lock files) must never
+  //    collide with concurrent tight status-polling loops.
+  const lockRaceDir = join(scratch, "sup-poll-lock-race");
+  mkdirSync(lockRaceDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(lockRaceDir, `${SUPERVISOR_LOCK_FILE}.flock`), "", { mode: 0o600 });
+  const racePollerA = spawnPoller(lockRaceDir);
+  const racePollerB = spawnPoller(lockRaceDir);
+  await new Promise((done) => setTimeout(done, 50));
+
+  for (let i = 0; i < 40; i += 1) {
+    const lock = acquireStoreLock(lockRaceDir, SUPERVISOR_LOCK_FILE);
+    assert.equal(isStoreLockHeld(lockRaceDir, SUPERVISOR_LOCK_FILE), true);
+    lock.release();
+  }
+
+  for (const poller of [racePollerA, racePollerB]) {
+    const exited = new Promise((done) => poller.child.once("exit", done));
+    poller.child.kill("SIGTERM");
+    await exited;
+    const summary = JSON.parse(poller.getStdout().trim());
+    assert.ok(summary.reads > 0, "status poller must have executed overlapping reads");
+  }
+
+  // 2) Sole supervisor starts cleanly on a fresh store while two tight status pollers hammer it.
+  const supPollerA = spawnPoller(state);
+  const supPollerB = spawnPoller(state);
+  await new Promise((done) => setTimeout(done, 50));
+
+  const first = await startSupervised({
+    stateDir: state,
+    role: "controller",
+    childArgs: ["--build", build, "--origin", origin],
+    readyTimeoutMs: 10_000,
+    backoffBaseMs: 100,
+    backoffMaxMs: 400,
+    maxRestarts: 2,
+  });
+  assert.equal(first.running, true);
+  assert.equal(first.reused, false);
+  assert.equal(first.state, "ready");
+  assert.ok(first.supervisorPid > 0);
+  assert.ok(first.childPid > 0);
+
+  // 3) While the sole supervisor holds the lock, a genuine second OS owner MUST be excluded.
+  const competingOwner = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { acquireStoreLock } from ${JSON.stringify(storeModuleUrl)};
+       try {
+         const lock = acquireStoreLock(${JSON.stringify(state)}, ${JSON.stringify(SUPERVISOR_LOCK_FILE)});
+         lock.release();
+         process.exit(0);
+       } catch (err) {
+         process.stderr.write(err.message);
+         process.exit(42);
+       }`,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(competingOwner.status, 42, "genuine second owner must fail to acquire supervisor lock");
+  assert.match(competingOwner.stderr, /already locked/u);
+
+  const liveStatus = readSupervisorStatus(state);
+  assert.equal(liveStatus.running, true);
+  assert.equal(liveStatus.supervisorPid, first.supervisorPid);
+
+  // 4) Abrupt exit (SIGKILL) releases the kernel lock immediately and permits recovery on this
+  //    previously used store while tight status pollers are STILL hammering readSupervisorStatus.
+  process.kill(first.supervisorPid, "SIGKILL");
+  try {
+    process.kill(-first.childPid, "SIGKILL");
+  } catch {
+    try {
+      process.kill(first.childPid, "SIGKILL");
+    } catch {}
+  }
+
+  await waitUntil(() => !isAlive(first.supervisorPid) && !readSupervisorStatus(state).running, 5_000);
+  assert.equal(readSupervisorStatus(state).running, false);
+
+  const recovered = await startSupervised({
+    stateDir: state,
+    role: "controller",
+    childArgs: ["--build", build, "--origin", origin],
+    readyTimeoutMs: 10_000,
+    backoffBaseMs: 100,
+    backoffMaxMs: 400,
+    maxRestarts: 2,
+  });
+  assert.equal(recovered.running, true);
+  assert.equal(recovered.reused, false);
+  assert.equal(recovered.state, "ready");
+  assert.notEqual(recovered.supervisorPid, first.supervisorPid);
+
+  for (const poller of [supPollerA, supPollerB]) {
+    const exited = new Promise((done) => poller.child.once("exit", done));
+    poller.child.kill("SIGTERM");
+    await exited;
+    const summary = JSON.parse(poller.getStdout().trim());
+    assert.ok(summary.reads > 0, "supervisor status poller must have overlapped startup and recovery");
+    assert.equal(summary.sawRunning, true, "status poller must observe running supervisor");
+  }
+
+  await stopSupervised(state);
+  assert.equal(readSupervisorStatus(state).running, false);
 });
