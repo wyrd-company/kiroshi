@@ -60,12 +60,16 @@ type Invocation = {
   result: boolean;
   cancelled: boolean;
   terminated: boolean;
-  /** A revision withdrew the plugin while the invocation ran, so the Controller owes a `cancel`. */
+  /** A revision removed this plugin ID before a subsequent message. */
   withdrawn: boolean;
-  /** The Agent was revoked while the invocation ran, so the Agent owes a `terminated`. */
+  /** A withdrawal left the Controller owing a `cancel` with reason `withdrawn`, until sent or superseded. */
+  cancelOwed: boolean;
+  /** The Agent was revoked while the invocation ran or awaited its answer. */
   revoked: boolean;
-  /** The Agent's server was lost while the invocation ran, so the Agent owes a `terminated`. */
+  /** The Agent's server was lost while the invocation ran. */
   serverLost: boolean;
+  /** The Agent owes one `terminated` for this accepted invocation. */
+  terminationOwed: boolean;
 };
 
 const key = (plugin: PluginVersion): string => `${plugin.pluginId}@${plugin.version}`;
@@ -120,9 +124,16 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (frame.from === "agent" && frame.message.type === "heartbeat") {
         const next = frame.message.server;
         const confirmed = (observation: ServerObservation): boolean => observation.state === "confirmed" && observation.environmentId === environmentId;
-        // Losing the server obliges the Agent to report the termination of every worker running then.
+        // Losing the server obliges the Agent to report the termination of every worker running then,
+        // and supersedes any withdrawal cancel obligation the Controller had not yet sent.
         if (confirmed(server) && !confirmed(next)) {
-          for (const invocation of invocations.values()) if (invocation.answered === "accepted" && !invocation.result && !invocation.terminated) invocation.serverLost = true;
+          for (const invocation of invocations.values()) {
+            if (invocation.answered === "accepted" && !invocation.result && !invocation.terminated) {
+              invocation.serverLost = true;
+              invocation.cancelOwed = false;
+              invocation.terminationOwed = true;
+            }
+          }
         }
         server = next;
       }
@@ -233,14 +244,19 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         revision = message.revision;
         assignment = message.assignment;
         sent.set(message.revision, message.assignment);
-        // A revision that removes a plugin ID withdraws every invocation of it still running or still
-        // awaiting its answer, which can cross the revision. An acceptance must then be cancelled as
-        // `withdrawn`; a refusal owes nothing. A new pinned version keeps the plugin assigned, so work
-        // already started finishes on the version it started with.
+        // A revision that removes a plugin ID marks invocations of it withdrawn. An accepted or
+        // pending-answer invocation not already finished, cancelled, revoked or interrupted by server
+        // loss owes a `cancel` with reason `withdrawn`; a refusal, revocation or server loss clears
+        // that obligation. A new pinned version keeps the plugin assigned, so work already started
+        // finishes on the version it started with.
         for (const invocation of invocations.values()) {
-          const running = invocation.answered === "accepted" && !invocation.result && !invocation.terminated;
-          const outstanding = running || invocation.answered === "none";
-          if (outstanding && !message.assignment.some((plugin) => plugin.pluginId === invocation.plugin.pluginId)) invocation.withdrawn = true;
+          if (message.assignment.some((plugin) => plugin.pluginId === invocation.plugin.pluginId)) continue;
+          const stillOpen = !invocation.result && !invocation.terminated && !invocation.cancelled && !invocation.revoked && !invocation.serverLost;
+          const outstanding = invocation.answered === "none" || invocation.answered === "accepted";
+          if (outstanding) {
+            invocation.withdrawn = true;
+            if (stillOpen) invocation.cancelOwed = true;
+          }
         }
         return;
       case "assignment_ack":
@@ -270,7 +286,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         else if (current === undefined || !acked) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)}, which is not assigned in both the latest and the acknowledged revision`);
         else if (!current.reachConfirmed) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} while its reach is unconfirmed`);
         else if (!active.has(key(message.plugin))) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} before the Agent reported it active`);
-        invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, revoked: false, serverLost: false });
+        invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, cancelOwed: false, revoked: false, serverLost: false, terminationOwed: false });
         return;
       }
       case "dispatch_accepted":
@@ -293,6 +309,12 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (message.type === "dispatch_accepted" && due !== undefined) violate(index, "dispatch-answer", `accepted a dispatch it had to refuse as ${due}`);
         if (message.type === "dispatch_refused" && message.reason !== due) violate(index, "dispatch-answer", `refused as ${message.reason}, expected ${due ?? "acceptance"}`);
         invocation.answered = message.type === "dispatch_accepted" ? "accepted" : "refused";
+        if (invocation.answered === "accepted") {
+          if ((invocation.cancelled || invocation.revoked) && !invocation.terminated) invocation.terminationOwed = true;
+        } else {
+          invocation.cancelOwed = false;
+          invocation.terminationOwed = false;
+        }
         return;
       }
       case "host_request":
@@ -307,7 +329,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
           violate(index, "invocation-open", `${message.type} for unknown invocation ${message.invocationId}`);
           return;
         }
-        invocationStep(index, invocation, message, violate);
+        invocationStep(index, invocation, message, revoked, violate);
         return;
       }
       case "event":
@@ -346,11 +368,16 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         return;
       case "revoke":
         revoked = true;
-        // Every worker still running must stop: the Agent owes a `terminated` for each. A dispatch
-        // still awaiting its answer is settled by that answer, which can cross the revocation: an
-        // acceptance started a worker that owes a `terminated`, and a refusal started none.
+        // Every worker still running must stop: the Agent owes a `terminated` for each, and revocation
+        // discharges any outstanding withdrawal cancel obligation. A dispatch still awaiting its answer
+        // is settled by that answer, which can cross the revocation: an acceptance started a worker
+        // that owes a `terminated`, and a refusal started none.
         for (const invocation of invocations.values()) {
-          if (invocation.answered === "none" || (invocation.answered === "accepted" && !invocation.result && !invocation.terminated)) invocation.revoked = true;
+          invocation.cancelOwed = false;
+          if (invocation.answered === "none" || (invocation.answered === "accepted" && !invocation.result && !invocation.terminated)) {
+            invocation.revoked = true;
+            if (invocation.answered === "accepted") invocation.terminationOwed = true;
+          }
         }
         return;
       default:
@@ -364,10 +391,12 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
     for (const [invocationId, invocation] of invocations) {
       if (invocation.answered === "none") violate(end, "dispatch-answer", `${invocationId} was never answered`);
       // A result that crossed the cancel does not stop the worker; only `terminated` does.
-      if (invocation.cancelled && !invocation.terminated) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
-      if (invocation.withdrawn && invocation.answered === "accepted" && !invocation.cancelled) violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
-      if (invocation.revoked && invocation.answered === "accepted" && !invocation.terminated) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
-      if (invocation.serverLost && !invocation.terminated) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
+      if (invocation.cancelOwed && invocation.answered === "accepted") violate(end, "withdrawal", `${invocationId} kept running after a revision withdrew its plugin`);
+      if (invocation.terminationOwed && invocation.answered === "accepted") {
+        if (invocation.cancelled) violate(end, "cancel-terminated", `${invocationId} was cancelled and never terminated`);
+        else if (invocation.revoked) violate(end, "revoked", `${invocationId} kept running after the Agent was revoked`);
+        else if (invocation.serverLost) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
+      }
     }
     if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);
     for (const pairingId of ending) violate(end, "end-pairing", `${pairingId} was never ended`);
@@ -387,6 +416,7 @@ function invocationStep(
   index: number,
   invocation: Invocation,
   message: Extract<AgentMessage | ControllerMessage, { readonly invocationId: string }>,
+  connectionRevoked: boolean,
   violate: (index: number, rule: TranscriptRule, detail: string) => void,
 ): void {
   const ended = invocation.result || invocation.terminated;
@@ -400,7 +430,7 @@ function invocationStep(
       if (ended) violate(index, "invocation-open", `host_perform for ${message.invocationId}, which has ended`);
       if (invocation.cancelled) violate(index, "cancel-terminated", `host_perform after cancel of ${message.invocationId}`);
       if (invocation.serverLost) violate(index, "server-loss", `host_perform for ${message.invocationId} after its server was lost`);
-      if (invocation.revoked) violate(index, "revoked", `host_perform for ${message.invocationId} after the Agent was revoked`);
+      if (invocation.revoked || connectionRevoked) violate(index, "revoked", `host_perform for ${message.invocationId} after the Agent was revoked`);
       if (invocation.withdrawn) violate(index, "withdrawal", `host_perform for ${message.invocationId} after a revision withdrew its plugin`);
       if (invocation.requests.get(message.requestId) !== "requested") violate(index, "host-sequence", `host_perform for ${message.requestId}, which is not an open request`);
       invocation.requests.set(message.requestId, "authorized");
@@ -414,7 +444,7 @@ function invocationStep(
       if (ended) violate(index, "invocation-open", `resume for ${message.invocationId}, which has ended`);
       if (invocation.cancelled) violate(index, "cancel-terminated", `resume after cancel of ${message.invocationId}`);
       if (invocation.serverLost) violate(index, "server-loss", `resume of ${message.invocationId} after its server was lost, even if it returned`);
-      if (invocation.revoked) violate(index, "revoked", `resume of ${message.invocationId} after the Agent was revoked`);
+      if (invocation.revoked || connectionRevoked) violate(index, "revoked", `resume of ${message.invocationId} after the Agent was revoked`);
       if (invocation.withdrawn) violate(index, "withdrawal", `resume of ${message.invocationId} after a revision withdrew its plugin`);
       if (state !== "requested" && state !== "performed") violate(index, "host-sequence", `resume for ${message.requestId}, which is ${state ?? "unknown"}`);
       invocation.requests.set(message.requestId, "resumed");
@@ -426,25 +456,39 @@ function invocationStep(
       invocation.result = true;
       return;
     case "cancel": {
-      // One eligibility rule, from the recorded state: a cancel stops an invocation that may still
-      // be running, or is the cancel a withdrawal owes an accepted invocation in whatever order its
-      // result arrived. Its reason is `withdrawn` exactly when a revision removed the plugin ID, so a
-      // re-pin alone never justifies one, and a caller's cancel stays valid during a re-pin.
-      const running = invocation.answered !== "refused" && !ended;
-      const owedByWithdrawal = invocation.withdrawn && invocation.answered === "accepted";
-      if (!running && !owedByWithdrawal) violate(index, "invocation-open", `cancel for ${message.invocationId}, which is not running`);
+      // At most one `cancel` per invocation, and never after `revoke`. A single `cancel` may cross
+      // `result`, `dispatch_refused`, or a server-loss `terminated` in flight. When `assignment`
+      // withdrew the plugin before `cancel`, the reason must be `withdrawn`; otherwise it must not be.
+      if (connectionRevoked || invocation.revoked) {
+        violate(index, "revoked", `cancel for ${message.invocationId} after revoke`);
+        return;
+      }
+      if (invocation.cancelled) {
+        violate(index, "cancel-terminated", `cancel for ${message.invocationId} sent more than once`);
+        return;
+      }
+      if (invocation.terminated && !invocation.serverLost) {
+        violate(index, "invocation-open", `cancel for ${message.invocationId}, which already terminated`);
+        return;
+      }
       if ((message.reason === "withdrawn") !== invocation.withdrawn) {
         violate(index, "withdrawal", invocation.withdrawn ? `cancel of ${message.invocationId} as ${message.reason}; a revision withdrew its plugin` : `cancel of ${message.invocationId} as withdrawn; no revision removed its plugin`);
       }
       invocation.cancelled = true;
+      invocation.cancelOwed = false;
+      if (invocation.answered === "accepted" && !invocation.terminated) {
+        invocation.terminationOwed = true;
+      }
       return;
     }
     case "terminated":
-      if (!invocation.cancelled && !invocation.revoked && !invocation.serverLost) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
+      if (invocation.answered !== "accepted") violate(index, "cancel-terminated", `terminated ${message.invocationId} without dispatch_accepted`);
+      else if (!invocation.cancelled && !invocation.revoked && !invocation.serverLost) violate(index, "cancel-terminated", `terminated ${message.invocationId} without cancel, revocation or a lost server`);
       if (invocation.terminated) violate(index, "cancel-terminated", `terminated ${message.invocationId} twice`);
       // A result already recorded means the worker had ended when the cancel reached it.
       if (invocation.cancelled && invocation.result && message.progress !== "ended") violate(index, "cancel-terminated", `terminated ${message.invocationId} as ${message.progress} after its result; the progress is ended`);
       invocation.terminated = true;
+      invocation.terminationOwed = false;
       return;
     default:
       violate(index, "invocation-open", `${message.type} is not an invocation message`);
