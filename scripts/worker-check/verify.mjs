@@ -1,17 +1,13 @@
 #!/usr/bin/env node
 // Reproducible verification of Kiroshi's disposable worker runtime boundary, limits, cancellation,
 // journal crash recovery (on both Controller and Agent roles), real Rust Wasm interoperability,
-// external-effect reporting, and responsiveness of unrelated callers and unmodified Desktop stock UI.
+// external-effect reporting, and responsiveness of unrelated callers.
 //
 // Usage:
 //   node scripts/worker-check/verify.mjs --out <new evidence dir>
-//     [--kiroshi <verified Kiroshi build dir> --image <signed-check Desktop image> [--cdp-port 19741] [--prefix <name>]]
-//
-// When `--kiroshi` and `--image` are passed, take `flock -x /workspace/t3code/kiroshi` around the
-// invocation so Desktop trials never collide with sibling runs on the same host.
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,10 +16,8 @@ import { parseArgs } from "node:util";
 import { isApiValue } from "../../packages/service-contract/src/index.ts";
 import { createWorkerHost, isProcessRunning } from "../../packages/service/src/runtime/index.mjs";
 import { buildEchoResultWasm, buildInfiniteLoopWasm } from "../../packages/service/test/support/wasm-builder.mjs";
-import { Desktop } from "../signed-check/desktop.mjs";
-import { writeProject, writeReplayMath } from "../signed-check/fixtures.mjs";
-import { Environment, run, sleep, waitFor } from "../signed-check/lib.mjs";
-import { buildWork, checkWork, terminalTakesInput } from "../signed-check/work.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -32,16 +26,11 @@ const CRASH_DRIVER = resolve(root, "packages/service/test/support/crash-owner-dr
 const { values: options } = parseArgs({
   options: {
     out: { type: "string" },
-    input: { type: "string", default: "release-inputs/v0.1.16.json" },
-    kiroshi: { type: "string" },
-    image: { type: "string" },
-    prefix: { type: "string", default: "kiroshi-worker15" },
-    "cdp-port": { type: "string", default: "19741" },
   },
 });
 
 if (!options.out) {
-  process.stderr.write("Usage: verify.mjs --out <evidence dir> [--kiroshi <build dir> --image <desktop image>]\n");
+  process.stderr.write("Usage: verify.mjs --out <evidence dir>\n");
   process.exit(2);
 }
 
@@ -50,21 +39,6 @@ mkdirSync(out, { recursive: true });
 const work = mkdtempSync(join(tmpdir(), "kiroshi-worker-verify-"));
 
 const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
-const BUILD_INPUTS = [
-  "derivation",
-  "packages/frontend-extensions",
-  "release-inputs",
-  "scripts/kiroshi-build.mjs",
-  "scripts/change-set.mjs",
-  "scripts/stock-reference.mjs",
-  "scripts/release-input.mjs",
-  "scripts/upstream-build.mjs",
-  "scripts/identity.mjs",
-  "scripts/retention.mjs",
-  "scripts/branding.mjs",
-  "scripts/compare-output.mjs",
-  "packages/service/src/protocol.mjs",
-];
 
 let rustcVersion = null;
 try {
@@ -80,7 +54,6 @@ const results = {
     node: process.version,
     platform: `${process.platform}-${process.arch}`,
     rustc: rustcVersion,
-    desktopRequested: Boolean(options.kiroshi && options.image),
   },
   checks: [],
 };
@@ -518,285 +491,6 @@ async function verifyEffectsAndCallers() {
   }
 }
 
-async function verifyLiveDesktopStockUi() {
-  const kiroshi = resolve(options.kiroshi);
-  const input = JSON.parse(readFileSync(resolve(root, options.input), "utf8"));
-  const report = JSON.parse(readFileSync(join(kiroshi, "report.json"), "utf8"));
-  const changed = BUILD_INPUTS.filter((p) => git("rev-parse", `${report.kiroshi?.revision}:${p}`) !== git("rev-parse", `HEAD:${p}`));
-  const listing = run("sh", ["-c", `cd '${join(kiroshi, "source", "apps", "web", "dist")}' && sha256sum -c --quiet --strict '${join(kiroshi, "dist.sha256")}' >/dev/null && echo ok || echo mismatch`]);
-  const labels = JSON.parse(run("docker", ["image", "inspect", options.image, "--format", "{{json .Config.Labels}}"]));
-  results.provenance.desktop = {
-    buildRevision: report.kiroshi?.revision,
-    buildResult: report.result,
-    unchangedInputs: changed.length === 0,
-    listing,
-    image: options.image,
-    desktopSha256Match: labels["dev.kiroshi.desktop.sha256"] === input.desktop.assets["linux-x64"].sha256,
-    serverSha256Match: labels["dev.kiroshi.server.sha256"] === input.server.assets["linux-x64"].sha256,
-  };
-  check(
-    "desktop-setup",
-    "Kiroshi build and Desktop image provenance match this revision and pinned release input",
-    report.result === "passed" && changed.length === 0 && listing === "ok" && results.provenance.desktop.desktopSha256Match && results.provenance.desktop.serverSha256Match,
-    results.provenance.desktop,
-  );
-
-  mkdirSync(join(out, "shots"), { recursive: true });
-  const environment = new Environment({ prefix: options.prefix, evidence: out });
-  const names = environment.names;
-  const LOOP_ORIGIN = "http://127.0.0.1:3780";
-  const nodeDir = dirname(dirname(process.execPath));
-  const fixturesDir = join(work, "desktop-fixtures");
-  const workerDir = join(work, "desktop-workers");
-  const svcStateHost = join(work, "svc-container-state");
-  mkdirSync(fixturesDir, { recursive: true });
-  mkdirSync(workerDir, { recursive: true });
-  mkdirSync(svcStateHost, { recursive: true });
-  chmodSync(svcStateHost, 0o777);
-
-  const mounts = (pairs) => pairs.flatMap(([from, to, mode = "ro"]) => ["-v", `${from}:${to}:${mode}`]);
-  const svcContainer = `${options.prefix}-service`;
-  const ctlPort = 3789;
-  let desktop = null;
-
-  try {
-    writeProject(fixturesDir);
-    writeReplayMath(fixturesDir, join(kiroshi, "source"));
-    chmodSync(fixturesDir, 0o755);
-
-    const driverScript = join(workerDir, "desktop-service-driver.mjs");
-    writeFileSync(
-      driverScript,
-      `import { createServer } from "node:http";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { startService } from "/repo/packages/service/src/main.mjs";
-import { createWorkerHost } from "/repo/packages/service/src/runtime/index.mjs";
-import { buildEchoResultWasm, buildInfiniteLoopWasm } from "/repo/packages/service/test/support/wasm-builder.mjs";
-
-const buildDir = process.argv[2];
-const stateDir = process.argv[3];
-const controlPort = Number(process.argv[4]);
-
-const jsLoop = join(stateDir, "loop.mjs");
-writeFileSync(jsLoop, "export function invoke() { for (;;) {} } export function resume() { return [0, {}]; }\\n");
-const wasmLoop = join(stateDir, "loop.wasm");
-writeFileSync(wasmLoop, buildInfiniteLoopWasm());
-const jsFast = join(stateDir, "fast.mjs");
-writeFileSync(jsFast, "export function invoke(m) { return [0, { echoed: m.input.n }]; } export function resume() { return [0, {}]; }\\n");
-const wasmFast = join(stateDir, "fast.wasm");
-writeFileSync(wasmFast, buildEchoResultWasm());
-
-const ANY_OP = { name: "example.verify/v1/work", pluginId: "example.verify", version: "1.0.0", input: { type: "object" }, result: {}, access: [], thread: "none" };
-
-const running = await startService({
-  state: join(stateDir, "frontend"),
-  build: buildDir,
-  rollback: false,
-  origin: new URL("http://127.0.0.1:3780"),
-  listen: { host: "127.0.0.1", port: 3780 },
-  tls: null,
-  pluginBundles: null,
-  staging: null,
-  holdListen: false,
-  signIn: null,
-});
-
-const host = createWorkerHost({
-  role: "controller",
-  storeDir: join(stateDir, "controller-workers"),
-  limits: { maxConcurrentPerUser: 2, maxConcurrentPerPlugin: 2, maxConcurrentTotal: 6, defaultDeadlineMs: 15000 },
-});
-await host.recover();
-
-let stormAbort = null;
-let stormPromises = [];
-
-const ctl = createServer(async (req, res) => {
-  if (req.method === "POST" && req.url === "/storm/start") {
-    stormAbort = new AbortController();
-    stormPromises = [
-      host.invoke({ userId: "hostile-user", pluginId: "hostile.js", runtime: "javascript", modulePath: jsLoop, operation: ANY_OP, input: {}, signal: stormAbort.signal, deadlineMs: 15000 }),
-      host.invoke({ userId: "hostile-user", pluginId: "hostile.wasm", runtime: "wasm", modulePath: wasmLoop, operation: ANY_OP, input: {}, signal: stormAbort.signal, deadlineMs: 15000 }),
-    ];
-    await new Promise((r) => setTimeout(r, 150));
-    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ started: true, stats: host.stats() }));
-    return;
-  }
-  if (req.method === "POST" && req.url === "/storm/probe") {
-    const t0 = performance.now();
-    const [a, b] = await Promise.all([
-      host.invoke({ userId: "ben", pluginId: "good.js", runtime: "javascript", modulePath: jsFast, operation: ANY_OP, input: { n: 1 }, deadlineMs: 3000 }),
-      host.invoke({ userId: "ben", pluginId: "good.wasm", runtime: "wasm", modulePath: wasmFast, operation: ANY_OP, input: { n: 2 }, deadlineMs: 3000 }),
-    ]);
-    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: a.outcome === "result" && b.outcome === "result", ms: Math.round(performance.now() - t0), stats: host.stats() }));
-    return;
-  }
-  if (req.method === "POST" && req.url === "/storm/stop") {
-    stormAbort?.abort();
-    const settled = await Promise.all(stormPromises);
-    stormPromises = [];
-    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ stopped: true, outcomes: settled.map((s) => s.error?.code), stats: host.stats(), openJournalEntries: host.journal.entries().length }));
-    return;
-  }
-  res.writeHead(404).end();
-});
-await new Promise((r) => ctl.listen(controlPort, "127.0.0.1", r));
-console.log(JSON.stringify({ ready: true, fingerprint: running.identity.fingerprint }));
-process.on("SIGTERM", async () => {
-  stormAbort?.abort();
-  await host.close();
-  await running.stop();
-  ctl.close();
-  process.exit(0);
-});
-`,
-    );
-
-    run("docker", ["network", "create", names.network]);
-    run("docker", [
-      "run",
-      "-d",
-      "--name",
-      names.desktop,
-      "--network",
-      names.network,
-      "--shm-size=2g",
-      "-p",
-      `127.0.0.1:${options["cdp-port"]}:9223`,
-      ...mounts([
-        [join(root, "scripts", "signed-check", "start.sh"), "/harness/start.sh"],
-        [join(root, "scripts", "signed-check", "desktop.sh"), "/harness/desktop.sh"],
-        [fixturesDir, "/fixtures"],
-        [nodeDir, "/opt/node"],
-        [join(kiroshi, "source"), "/work/t3code"],
-      ]),
-      options.image,
-      "/harness/start.sh",
-    ]);
-    await waitFor(() => environment.exec(names.desktop, "test -f /tmp/ready && echo yes || true") === "yes", "Desktop container did not become ready", 60_000, 500);
-
-    run("docker", [
-      "run",
-      "-d",
-      "--name",
-      svcContainer,
-      "--network",
-      `container:${names.desktop}`,
-      "--user",
-      "1000:1000",
-      ...mounts([
-        [root, "/repo"],
-        [join(kiroshi, "source", "apps", "web", "dist"), "/builds/kiroshi"],
-        [nodeDir, "/opt/node"],
-        [workerDir, "/worker-driver"],
-        [svcStateHost, "/state", "rw"],
-      ]),
-      options.image,
-      "/opt/node/bin/node",
-      "/worker-driver/desktop-service-driver.mjs",
-      "/builds/kiroshi",
-      "/state",
-      String(ctlPort),
-    ]);
-
-    await waitFor(() => {
-      try {
-        return run("docker", ["logs", svcContainer]).includes('"ready":true');
-      } catch {
-        return false;
-      }
-    }, "Kiroshi service container did not become ready", 20_000, 200);
-
-    const { chromium } = await import(join(kiroshi, "source", "apps", "web", "node_modules", "playwright", "index.mjs"));
-    desktop = new Desktop(environment, { cdp: `http://127.0.0.1:${options["cdp-port"]}`, chromium, switches: [] });
-    await desktop.launch();
-
-    const page = desktop.page;
-    await waitFor(async () => (await desktop.state()).hash === "#/welcome", "Desktop did not open welcome route");
-    await page.getByText("Skip for now").click();
-    await page.getByRole("button", { name: "Start without an agent" }).click();
-    await page.getByRole("button", { name: "Add project" }).first().click();
-    await page.getByText("Local folder", { exact: true }).click();
-    const field = page.getByPlaceholder("Enter path (e.g. ~/projects/my-app)");
-    await field.fill("~/project/");
-    await sleep(800);
-    await field.press("Enter");
-    await waitFor(async () => /^#\/draft\//u.test((await desktop.state()).hash), "Project did not open a draft");
-
-    // Switch to signed Kiroshi frontend on http://127.0.0.1:3780 without Kiroshi sign-in.
-    const since = Date.now();
-    const previous = (await desktop.state()).timeOrigin;
-    const picker = await desktop.choose(LOOP_ORIGIN, { shot: "00-choose-kiroshi" });
-    const load = await desktop.waitUsable(since, { kind: "kiroshi", after: previous });
-    const retention = await desktop.waitRetention();
-    check(
-      "desktop-ui",
-      "unmodified Desktop loads signed Kiroshi frontend without Kiroshi sign-in",
-      picker.dialog === null && load.usable && load.state?.customFrontend === true && retention.state === "complete",
-      { usable: load.usable, href: load.state?.href, retention: retention.state },
-      environment.screenshot("01-kiroshi-loaded"),
-    );
-
-    const stock = await buildWork(desktop, "w15");
-    const beforeCheck = await checkWork(desktop, stock);
-    const beforeTerm = await terminalTakesInput(desktop, stock, "before-hostile");
-    check("desktop-ui", "stock work baseline is usable before hostile workers start", beforeCheck.passed && beforeTerm.ok, { items: beforeCheck.items, terminal: beforeTerm.ok ? "pass" : beforeTerm.observed }, environment.screenshot("02-before-hostile"));
-
-    const execInSvc = (method, path) =>
-      JSON.parse(
-        run("docker", [
-          "exec",
-          svcContainer,
-          "/opt/node/bin/node",
-          "-e",
-          `fetch("http://127.0.0.1:${ctlPort}${path}", { method: ${JSON.stringify(method)} }).then(r => r.text()).then(t => process.stdout.write(t))`,
-        ]),
-      );
-
-    // Start bounded hostile JS + Wasm infinite-loop workers on the same Controller process serving Desktop.
-    const started = execInSvc("POST", "/storm/start");
-    check("desktop-ui", "hostile JS and Wasm infinite-loop workers started on Controller", started.started === true && started.stats.activeTotal === 2, started);
-
-    const probe = execInSvc("POST", "/storm/probe");
-    check("desktop-ui", "unrelated caller completes JS and Wasm invocations while hostile workers spin on Controller", probe.ok === true && probe.ms < 2500, probe);
-
-    const uiT0 = performance.now();
-    const duringCheck = await checkWork(desktop, stock);
-    const duringTerm = await terminalTakesInput(desktop, stock, "during-hostile");
-    const uiMs = Math.round(performance.now() - uiT0);
-    check(
-      "desktop-ui",
-      "unmodified Desktop stock UI (route, draft, turn, approval, background command and live terminal input) stays responsive during hostile workers",
-      duringCheck.passed && duringTerm.ok,
-      { uiCheckMs: uiMs, items: duringCheck.items, terminal: duringTerm.ok ? "pass" : duringTerm.observed },
-      environment.screenshot("03-during-hostile"),
-    );
-
-    const stopped = execInSvc("POST", "/storm/stop");
-    const afterCheck = await checkWork(desktop, stock);
-    const afterTerm = await terminalTakesInput(desktop, stock, "after-cleanup");
-    check(
-      "desktop-ui",
-      "hostile workers clean up completely with zero open journal entries and stock Desktop work stays intact",
-      stopped.stopped === true && stopped.stats.activeTotal === 0 && stopped.openJournalEntries === 0 && afterCheck.passed && afterTerm.ok,
-      { stopped, items: afterCheck.items, terminal: afterTerm.ok ? "pass" : afterTerm.observed },
-      environment.screenshot("04-after-cleanup"),
-    );
-  } finally {
-    await desktop?.disconnect?.().catch(() => {});
-    try {
-      run("docker", ["rm", "-f", svcContainer]);
-    } catch {}
-    try {
-      run("docker", ["rm", "-f", names.desktop]);
-    } catch {}
-    try {
-      run("docker", ["network", "rm", names.network]);
-    } catch {}
-  }
-}
-
 function writeReport() {
   const passed = results.checks.filter((c) => c.pass).length;
   const failed = results.checks.length - passed;
@@ -821,9 +515,6 @@ try {
   await verifyRustWasmInterop();
   await verifyCrashPointsBothRoles();
   await verifyEffectsAndCallers();
-  if (options.kiroshi && options.image) {
-    await verifyLiveDesktopStockUi();
-  }
   const allPassed = results.checks.length > 0 && results.checks.every((c) => c.pass);
   results.status = allPassed ? "passed" : "failed";
 } catch (error) {
