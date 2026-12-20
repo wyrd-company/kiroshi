@@ -1,12 +1,16 @@
 // Thread fields: value validation, display text, grouping, filtering and the field host.
 import { FIELD_TEXT_MAX_LENGTH, MOUNT_TIMEOUT_MS } from "./contract.ts";
 import type {
+  ActiveTarget,
   ContributionState,
   FailureCode,
+  FieldContext,
   FieldEntry,
   FieldFilter,
   FieldObserver,
   FieldValue,
+  OperationCallOptions,
+  OperationCallResult,
   ThreadRef,
   UnavailableReason,
 } from "./contract.ts";
@@ -211,6 +215,12 @@ export interface HostFieldOptions {
   readonly onError?: (event: ContributionErrorEvent) => void;
   /** How long an asynchronous `observe` may take to settle. Defaults to MOUNT_TIMEOUT_MS. */
   readonly mountTimeoutMs?: number;
+  /** Calls a published Kiroshi plugin operation through the host runtime. */
+  readonly callOperation?: <Result = unknown>(operation: string, options: OperationCallOptions) => Promise<OperationCallResult<Result>>;
+  /** Returns the targets where this field's plugin is currently active. */
+  readonly activeTargets?: () => readonly ActiveTarget[];
+  /** Subscribes to live changes in the targets where this plugin is active. */
+  readonly onActiveTargetsChange?: (listener: (targets: readonly ActiveTarget[]) => void) => () => void;
 }
 
 export interface HostedField {
@@ -385,13 +395,87 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
     }
   };
 
+  const contextFor = (current: Observation): FieldContext => {
+    const callOperation = typeof options.callOperation === "function" ? options.callOperation : undefined;
+    const readTargets = typeof options.activeTargets === "function" ? options.activeTargets : undefined;
+    const subscribeTargets = typeof options.onActiveTargetsChange === "function" ? options.onActiveTargetsChange : undefined;
+    return Object.freeze({
+      threads,
+      sink: sinkFor(current),
+      signal: current.controller.signal,
+      ...(callOperation === undefined
+        ? {}
+        : {
+            callOperation<Result = unknown>(operation: string, callOptions: OperationCallOptions): Promise<OperationCallResult<Result>> {
+              if (!isCurrent(current)) {
+                return Promise.reject(Object.assign(new Error("The thread field is no longer active."), { code: "cancelled" }));
+              }
+              const signal = callOptions.signal ? AbortSignal.any([current.controller.signal, callOptions.signal]) : current.controller.signal;
+              try {
+                return Promise.resolve(callOperation<Result>(operation, { ...callOptions, signal }));
+              } catch (error) {
+                raise("host", error);
+                return Promise.reject(error);
+              }
+            },
+          }),
+      ...(readTargets === undefined
+        ? {}
+        : {
+            activeTargets() {
+              if (!isCurrent(current)) return Object.freeze([]);
+              try {
+                return readTargets();
+              } catch (error) {
+                raise("host", error);
+                return Object.freeze([]);
+              }
+            },
+          }),
+      ...(subscribeTargets === undefined
+        ? {}
+        : {
+            onActiveTargetsChange(listener: (targets: readonly ActiveTarget[]) => void) {
+              if (!isCurrent(current) || typeof listener !== "function") return () => {};
+              let unsubscribe: (() => void) | undefined;
+              try {
+                const stop = subscribeTargets((targets) => {
+                  if (!isCurrent(current)) return;
+                  try {
+                    listener(targets);
+                  } catch (error) {
+                    raise("update", error);
+                  }
+                });
+                unsubscribe = typeof stop === "function" ? stop : undefined;
+              } catch (error) {
+                raise("host", error);
+                return () => {};
+              }
+              const cleanup = () => {
+                const stop = unsubscribe;
+                unsubscribe = undefined;
+                if (!stop) return;
+                try {
+                  stop();
+                } catch (error) {
+                  raise("host", error);
+                }
+              };
+              current.controller.signal.addEventListener("abort", cleanup, { once: true });
+              return cleanup;
+            },
+          }),
+    });
+  };
+
   const observe = (): void => {
     const current: Observation = { controller: new AbortController(), live: true, observer: null, timer: undefined };
     observation = current;
     setState({ status: "mounting" });
     let result: unknown;
     try {
-      result = validatedObserve.call(receiver, { threads, sink: sinkFor(current), signal: current.controller.signal });
+      result = validatedObserve.call(receiver, contextFor(current));
     } catch (error) {
       raise("observe", error);
       fail(current, "mount-failed");

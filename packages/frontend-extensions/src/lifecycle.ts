@@ -2,9 +2,12 @@
 // Contribution errors are contained here and never reach the stock code that calls the host.
 import { MOUNT_TIMEOUT_MS, REPORTED_MESSAGE_MAX_LENGTH } from "./contract.ts";
 import type {
+  ActiveTarget,
   ContributionState,
   FailureCode,
   HostByPoint,
+  OperationCallOptions,
+  OperationCallResult,
   ScopeByPoint,
   UnavailableReason,
   ViewInstance,
@@ -186,7 +189,7 @@ export function hostView<P extends ViewPointId>(
 
   const guardedHost = (current: Attempt<P>): HostByPoint[P] => {
     const host = options.host as unknown as Record<string, unknown>;
-    const guarded: Record<string, (...args: unknown[]) => void> = {
+    const guarded: Record<string, (...args: unknown[]) => unknown> = {
       reportError: (message: unknown) => {
         if (isCurrent(current)) fail(current, "reported", reportedMessage(message));
       },
@@ -201,6 +204,67 @@ export function hostView<P extends ViewPointId>(
         } catch (error) {
           raise("host", error);
         }
+      };
+    }
+    const callOperation = host.callOperation;
+    if (typeof callOperation === "function") {
+      guarded.callOperation = <Result = unknown>(operation: unknown, callOptions: unknown): Promise<OperationCallResult<Result>> => {
+        if (!isCurrent(current)) {
+          return Promise.reject(Object.assign(new Error("The contribution is no longer active."), { code: "cancelled" }));
+        }
+        const opts = (typeof callOptions === "object" && callOptions !== null ? callOptions : {}) as OperationCallOptions;
+        const signal = opts.signal ? AbortSignal.any([current.controller.signal, opts.signal]) : current.controller.signal;
+        try {
+          return Promise.resolve(callOperation.call(host, operation, { ...opts, signal }) as PromiseLike<OperationCallResult<Result>>);
+        } catch (error) {
+          raise("host", error);
+          return Promise.reject(error);
+        }
+      };
+    }
+    const activeTargets = host.activeTargets;
+    if (typeof activeTargets === "function") {
+      guarded.activeTargets = (): readonly ActiveTarget[] => {
+        if (!isCurrent(current)) return Object.freeze([]);
+        try {
+          return activeTargets.call(host) as readonly ActiveTarget[];
+        } catch (error) {
+          raise("host", error);
+          return Object.freeze([]);
+        }
+      };
+    }
+    const onActiveTargetsChange = host.onActiveTargetsChange;
+    if (typeof onActiveTargetsChange === "function") {
+      guarded.onActiveTargetsChange = (listener: unknown): (() => void) => {
+        if (!isCurrent(current) || typeof listener !== "function") return () => {};
+        let unsubscribe: (() => void) | undefined;
+        try {
+          const stop = onActiveTargetsChange.call(host, (targets: readonly ActiveTarget[]) => {
+            if (!isCurrent(current)) return;
+            try {
+              (listener as (next: readonly ActiveTarget[]) => void)(targets);
+            } catch (error) {
+              raise("update", error);
+            }
+          });
+          unsubscribe = typeof stop === "function" ? (stop as () => void) : undefined;
+        } catch (error) {
+          raise("host", error);
+          return () => {};
+        }
+        const cleanup = () => {
+          const stop = unsubscribe;
+          unsubscribe = undefined;
+          if (!stop) return;
+          try {
+            stop();
+          } catch (error) {
+            raise("host", error);
+          }
+        };
+        current.controller.signal.addEventListener("abort", cleanup, { once: true });
+        return cleanup;
       };
     }
     return Object.freeze(guarded) as unknown as HostByPoint[P];

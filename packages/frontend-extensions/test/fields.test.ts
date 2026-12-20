@@ -492,3 +492,46 @@ describe("asynchronous field callbacks", () => {
     assert.equal(started?.target.state.status, "mounted");
   });
 });
+
+describe("field operation bridge and active targets", () => {
+  it("guards callOperation and activeTargets and aborts on disposal", async () => {
+    const signals: AbortSignal[] = [];
+    let captured: FieldContext | undefined;
+    let unsubscribed = 0;
+
+    const hosted = hostThreadField(
+      field({
+        valueType: "text",
+        observe(context: FieldContext) {
+          captured = context;
+          context.onActiveTargetsChange?.(() => {});
+        },
+      }),
+      {
+        threads: [a1],
+        async callOperation<Result = unknown>(operation: string, opts: { readonly signal?: AbortSignal }) {
+          signals.push(opts.signal!);
+          return { callId: `field:${operation}`, result: { label: "ok" } as Result };
+        },
+        activeTargets: () => [{ kind: "controller" }],
+        onActiveTargetsChange: () => () => {
+          unsubscribed += 1;
+        },
+      },
+    );
+
+    assert.deepEqual(captured?.activeTargets?.(), [{ kind: "controller" }]);
+    const reply = await captured?.callOperation?.("example.notes/v1/status", { target: { kind: "controller" }, input: {} });
+    assert.equal(reply?.callId, "field:example.notes/v1/status");
+    assert.equal(signals[0]?.aborted, false);
+
+    hosted.dispose();
+    assert.equal(signals[0]?.aborted, true);
+    assert.equal(unsubscribed, 1);
+    assert.deepEqual(captured?.activeTargets?.(), []);
+    await assert.rejects(
+      () => captured!.callOperation!("example.notes/v1/status", { target: { kind: "controller" }, input: {} }),
+      (error: { code?: string }) => error.code === "cancelled",
+    );
+  });
+});
