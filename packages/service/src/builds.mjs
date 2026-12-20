@@ -42,12 +42,16 @@ function checkBuildFolder(dist) {
 
 const readCurrent = (state) => {
   const file = join(state, BUILDS, CURRENT);
-  if (!existsSync(file)) return { active: null, knownGood: null };
+  if (!existsSync(file)) return { active: null, knownGood: null, bundledVersion: null };
   const value = JSON.parse(readFileSync(file, "utf8"));
   for (const name of ["active", "knownGood"]) {
     if (value[name] !== null && !BUILD_ID.test(value[name] ?? "")) throw new Error(`${file} names an invalid ${name} build.`);
   }
-  return { active: value.active, knownGood: value.knownGood };
+  return {
+    active: value.active,
+    knownGood: value.knownGood,
+    bundledVersion: typeof value.bundledVersion === "string" ? value.bundledVersion : null,
+  };
 };
 
 const writeCurrent = (state, current) => {
@@ -94,22 +98,31 @@ function retain(state, dist) {
  * listens, so a start that fails, such as on a port still in use, leaves the active and known-good
  * builds and their folders as they were.
  */
-export function selectBuild(state, { build, rollback = false }) {
+export function selectBuild(state, { build, rollback = false, bundledBuild = null }) {
   if (build && rollback) throw new Error("Pass either --build or --rollback, not both.");
   mkdirSync(join(state, BUILDS), { recursive: true, mode: 0o700 });
   const before = readCurrent(state);
   let next = before;
   let change = null;
-  if (build) {
-    const id = retain(state, build);
+  const effectiveBuild =
+    build ??
+    (!rollback && bundledBuild && (!before.active || before.bundledVersion !== bundledBuild.version)
+      ? bundledBuild.distDir
+      : null);
+  const nextBundledVersion = build ? before.bundledVersion : effectiveBuild && bundledBuild ? bundledBuild.version : before.bundledVersion;
+  if (effectiveBuild) {
+    const id = retain(state, effectiveBuild);
     if (id !== before.active) {
       change = { kind: "activate", from: before.active, to: id };
-      next = { active: id, knownGood: before.active ?? before.knownGood };
+      next = { active: id, knownGood: before.active ?? before.knownGood, bundledVersion: nextBundledVersion };
+    } else if (nextBundledVersion !== before.bundledVersion) {
+      change = { kind: "activate", from: before.active, to: id };
+      next = { active: before.active, knownGood: before.knownGood, bundledVersion: nextBundledVersion };
     }
   } else if (rollback) {
     if (!before.knownGood) throw new Error("There is no known-good build to roll back to.");
     change = { kind: "rollback", from: before.active, to: before.knownGood };
-    next = { active: before.knownGood, knownGood: before.active };
+    next = { active: before.knownGood, knownGood: before.active, bundledVersion: before.bundledVersion };
   } else if (!before.active) {
     throw new Error("No build has been installed. Start the service with --build <folder> first.");
   }

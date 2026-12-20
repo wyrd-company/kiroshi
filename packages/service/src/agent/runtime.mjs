@@ -15,6 +15,7 @@ import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
 import { openAgentStore } from "./store.mjs";
+import { serviceVersion } from "../version.mjs";
 
 const SUPPORTED_VERSIONS = [AGENT_PROTOCOL_VERSION];
 const DEFAULT_BACKOFF_BASE_MS = 250;
@@ -1068,7 +1069,6 @@ export async function startAgent(
       enrollTimer = null;
       void tryInitialEnroll(code);
     }, delay);
-    enrollTimer.unref?.();
   };
 
   async function tryInitialEnroll(code) {
@@ -1101,6 +1101,14 @@ export async function startAgent(
   if (enrollment && !configuration.enrollOnly && autoConnect) {
     connectOnce();
   }
+  log("agent-ready", {
+    version: serviceVersion(),
+    enrolled: Boolean(enrollment),
+    agentId: enrollment?.agentId ?? null,
+    fingerprint: store.identity.fingerprint,
+    controller: configuration.controller.origin,
+    server: configuration.server,
+  });
 
   return {
     identity: store.identity,

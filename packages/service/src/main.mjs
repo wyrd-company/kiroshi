@@ -12,6 +12,7 @@ import { resolveSignIn } from "./extensions/config.mjs";
 import { loadIdentity, restrictDirectory } from "./identity.mjs";
 import { asksForFingerprint, desktopOrigin, isLoopbackHost } from "./origin.mjs";
 import { createFrontendServer } from "./server.mjs";
+import { packageInfo } from "./version.mjs";
 
 export const DEFAULT_ORIGIN = "http://127.0.0.1:3780";
 
@@ -126,7 +127,11 @@ function startControl(service, address, release, log) {
 export async function startService(configuration, { log = () => {}, connector, discover, resolver, agentOptions = {}, localAgentOptions = {}, jobOptions = {}, workerLimits = {}, connectionExecutor = null, clock = Date.now } = {}) {
   restrictDirectory(configuration.state);
   const identity = loadIdentity(configuration.state);
-  const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback });
+  const pkg = packageInfo();
+  const bundledBuild = pkg.bundledFrontend.available
+    ? { distDir: pkg.bundledFrontend.distDir, version: pkg.version, provenance: pkg.bundledFrontend.provenance }
+    : null;
+  const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback, bundledBuild });
   const tls = configuration.tls ? { cert: readFileSync(configuration.tls.certFile), key: readFileSync(configuration.tls.keyFile) } : null;
   // The extension component and its packages load only when sign-in is configured.
   let service = null;
@@ -160,6 +165,8 @@ export async function startService(configuration, { log = () => {}, connector, d
   }
   service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
   log("ready", {
+    version: pkg.version,
+    ...(pkg.bundledFrontend.provenance ? { provenance: pkg.bundledFrontend.provenance } : {}),
     origin: configuration.origin.origin,
     fingerprint: identity.fingerprint,
     approval: asksForFingerprint(configuration.origin) ? "Desktop asks the user to compare this fingerprint" : "loopback: Desktop trusts the origin without a fingerprint prompt",

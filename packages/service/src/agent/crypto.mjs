@@ -7,11 +7,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { checkPrivate } from "../extensions/store.mjs";
+import { serviceVersion } from "../version.mjs";
 
 export const AGENT_KEY_TYPE = "ed25519";
 export const AGENT_SIGNATURE_PREFIX = "kiroshi-agent-protocol/1";
 export const KIROSHI_HOST_API_VERSION = "1.0.0";
-export const KIROSHI_SERVICE_VERSION = "0.1.0";
+export const KIROSHI_SERVICE_VERSION = serviceVersion();
 export const KIROSHI_BACKEND_CONTRACTS = ["1.0"];
 
 /** Exports the raw 32-byte Ed25519 public key as unpadded base64url. */

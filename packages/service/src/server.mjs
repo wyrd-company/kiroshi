@@ -18,6 +18,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { connectionKey, readSendQueues } from "./delivery.mjs";
 import { checkRequestOrigin } from "./origin.mjs";
 import { CHALLENGE, CHALLENGE_HEADER, frontendProof, HEARTBEAT_MS, isExcludedPath, KEY_HEADER, MAX_BYTES, PROOF_HEADER, WATCH_PATH } from "./protocol.mjs";
+import { packageInfo } from "./version.mjs";
 
 export const CONFIG_PATH = "/kiroshi-config.json";
 export const PLUGIN_PREFIX = "/plugins/";
@@ -303,8 +304,17 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
     }
     if (!signed) {
       if (health) {
+        const pkg = packageInfo();
+        const body = {
+          status: "ok",
+          version: pkg.version,
+          fingerprint: identity.fingerprint,
+          build,
+          knownGood,
+          ...(pkg.bundledFrontend.provenance ? { provenance: pkg.bundledFrontend.provenance } : {}),
+        };
         response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-        response.end(`${JSON.stringify({ status: "ok", fingerprint: identity.fingerprint, build, knownGood })}\n`);
+        response.end(`${JSON.stringify(body)}\n`);
         return;
       }
       response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
