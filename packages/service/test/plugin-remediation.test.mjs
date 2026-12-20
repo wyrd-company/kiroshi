@@ -604,8 +604,9 @@ export function resume(o) {
         },
       ],
     });
-    const s101 = await manager.stagePackage(OWNER, { kind: "local", directory: pkgV101Dir });
-    await manager.trustAndPin(OWNER, { stagedId: s101.stagedId, controllerModel: model() });
+    const s101 = await manager.stagePackage(OWNER, { kind: "local", directory: pkgV101Dir }, { controllerModel: model() });
+    assert.ok(s101.targetExposure.length > 0, "bound upgrade must report target exposure");
+    await manager.trustAndPin(OWNER, { stagedId: s101.stagedId, confirm: s101.targetExposure, controllerModel: model() });
 
     // Target still reports 1.0.0 active: a NEW call must get unavailable(reconciling).
     const newCallReconciling = await runner.invoke({
