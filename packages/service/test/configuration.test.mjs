@@ -488,3 +488,193 @@ test("Controller configuration web UI serves strict CSP assets on /controller wi
     await service.stop();
   }
 });
+
+test("overlapping sessions for one account preserve newer rollback revision on old-session reads and never advance an old session past its pinned base", async () => {
+  const first = await startController();
+  const { state } = first;
+  let benS1;
+  let benS2;
+  let benS3Relaxed;
+  try {
+    const ana = await signInAs(first, ANA);
+
+    // Base rev 1: allowedFormats ["markdown", "plain", "summary"], maxItemsLimit 50.
+    const pub1 = await first.api("configuration/base", {
+      method: "POST",
+      session: ana.session,
+      body: {
+        expectedRevision: 0,
+        summary: "v1 defaults",
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+    });
+    assert.equal(pub1.status, 201);
+
+    // Ben signs in at rev 1 (S1) and saves personal layers valid under rev 1.
+    benS1 = await signInAs(first, BEN);
+    const benP1 = await first.api("configuration/personal", {
+      method: "PUT",
+      session: benS1.session,
+      body: { expectedRevision: 0, layers: SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers },
+    });
+    assert.equal(benP1.status, 200);
+
+    // Base rev 2 tightens allowedFormats -> ["markdown"], maxItemsLimit -> 15.
+    const pub2 = await first.api("configuration/base", {
+      method: "POST",
+      session: ana.session,
+      body: {
+        expectedRevision: 1,
+        summary: "v2 tightened",
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
+      },
+    });
+    assert.equal(pub2.status, 201);
+
+    // Ben signs in at rev 2 (S2), fixes personal layers (maxItems: 12), and adopts rev 2.
+    benS2 = await signInAs(first, BEN);
+    const benP2 = await first.api("configuration/personal", {
+      method: "PUT",
+      session: benS2.session,
+      body: {
+        expectedRevision: 1,
+        layers: [
+          {
+            id: "workstation",
+            name: "Workstation defaults",
+            plugins: {
+              "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 12 } },
+            },
+          },
+        ],
+      },
+    });
+    assert.equal(benP2.status, 200);
+    assert.equal(benP2.body.configuration.session.activeBaseRevision, 2);
+
+    // Path 2A: refreshing still-open S1 (pinned to rev 1) validates on rev 1,
+    // but must NOT overwrite Ben's newer known-good rollback revision (rev 2).
+    const s1Refresh = await first.api("configuration", { session: benS1.session });
+    assert.equal(s1Refresh.status, 200);
+    assert.equal(s1Refresh.body.session.activeBaseRevision, 1);
+    assert.equal(s1Refresh.body.session.rolledBack, false);
+
+    // Base rev 3 tightens maxItemsLimit -> 5 (conflicts with Ben's maxItems: 12).
+    const pub3Tight = await first.api("configuration/base", {
+      method: "POST",
+      session: ana.session,
+      body: {
+        expectedRevision: 2,
+        summary: "v3 stricter limit 5",
+        layer: {
+          ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
+          plugins: {
+            ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins,
+            "example.notes": {
+              enabled: true,
+              settings: {
+                ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins["example.notes"].settings,
+                maxItems: 5,
+                maxItemsLimit: 5,
+              },
+            },
+          },
+        },
+      },
+    });
+    assert.equal(pub3Tight.status, 201);
+
+    // Ben signs in at rev 3 -> conflicts with rev 3 -> must fall back to rev 2 (NOT rev 1!).
+    const benS3Tight = await signInAs(first, BEN);
+    const s3TightView = await first.api("configuration", { session: benS3Tight.session });
+    assert.equal(s3TightView.status, 200);
+    assert.equal(s3TightView.body.session.targetBaseRevision, 3);
+    assert.equal(s3TightView.body.session.rolledBack, true);
+    assert.equal(s3TightView.body.session.activeBaseRevision, 2, "older rev 1 refresh must not regress rollback base from rev 2 to rev 1");
+    assert.equal(s3TightView.body.effective.baseRevision, 2);
+    assert.ok(s3TightView.body.conflicts.some((c) => c.setting === "maxItems" && c.relatedSetting === "maxItemsLimit"));
+
+    // Path 2B: Base rev 4 relaxes maxItemsLimit -> 100.
+    const pub4Relaxed = await first.api("configuration/base", {
+      method: "POST",
+      session: ana.session,
+      body: {
+        expectedRevision: 3,
+        summary: "v4 relaxed limit 100",
+        layer: {
+          ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
+          plugins: {
+            ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins,
+            "example.notes": {
+              enabled: true,
+              settings: {
+                ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins["example.notes"].settings,
+                maxItems: 20,
+                maxItemsLimit: 100,
+              },
+            },
+          },
+        },
+      },
+    });
+    assert.equal(pub4Relaxed.status, 201);
+
+    // Ben signs in at rev 4 (S3Relaxed) and saves maxItems: 40 (valid under rev 4, conflicts with rev 2's limit of 15).
+    benS3Relaxed = await signInAs(first, BEN);
+    const benP3 = await first.api("configuration/personal", {
+      method: "PUT",
+      session: benS3Relaxed.session,
+      body: {
+        expectedRevision: 2,
+        layers: [
+          {
+            id: "workstation",
+            name: "Workstation defaults",
+            plugins: {
+              "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 40 } },
+            },
+          },
+        ],
+      },
+    });
+    assert.equal(benP3.status, 200);
+    assert.equal(benP3.body.configuration.session.activeBaseRevision, 4);
+    assert.equal(benP3.body.configuration.effective.plugins["example.notes"].settings.maxItems, 40);
+
+    // Refreshing still-open S2 (pinned to rev 2): (base rev 2 + personal maxItems: 40) conflicts.
+    // Fallback MUST stay at rev 2 (its last valid snapshot with maxItems: 12) and NEVER move S2 forward to rev 4!
+    const s2AfterRelaxed = await first.api("configuration", { session: benS2.session });
+    assert.equal(s2AfterRelaxed.status, 200);
+    assert.equal(s2AfterRelaxed.body.session.pinnedBaseRevision, 2);
+    assert.equal(s2AfterRelaxed.body.session.targetBaseRevision, 2);
+    assert.equal(s2AfterRelaxed.body.session.latestBaseRevision, 4);
+    assert.equal(s2AfterRelaxed.body.session.updatePending, true);
+    assert.equal(s2AfterRelaxed.body.session.rolledBack, true);
+    assert.equal(s2AfterRelaxed.body.session.activeBaseRevision, 2, "fallback must never advance an old rev 2 session to rev 4");
+    assert.equal(s2AfterRelaxed.body.effective.baseRevision, 2);
+    assert.equal(s2AfterRelaxed.body.effective.plugins["example.notes"].settings.maxItems, 12);
+    assert.equal(s2AfterRelaxed.body.pendingConflicts.length, 0);
+    assert.ok(s2AfterRelaxed.body.conflicts.some((c) => c.setting === "maxItems" && c.relatedSetting === "maxItemsLimit"));
+  } finally {
+    await first.stop();
+  }
+
+  // Verify the saved validSnapshots and overlapping-session isolation survive a Controller restart.
+  const second = await startController({ state });
+  try {
+    const s2AfterRestart = await second.api("configuration", { session: benS2.session });
+    assert.equal(s2AfterRestart.status, 200);
+    assert.equal(s2AfterRestart.body.session.activeBaseRevision, 2);
+    assert.equal(s2AfterRestart.body.session.rolledBack, true);
+    assert.equal(s2AfterRestart.body.effective.plugins["example.notes"].settings.maxItems, 12);
+
+    const s3AfterRestart = await second.api("configuration", { session: benS3Relaxed.session });
+    assert.equal(s3AfterRestart.status, 200);
+    assert.equal(s3AfterRestart.body.session.activeBaseRevision, 4);
+    assert.equal(s3AfterRestart.body.session.rolledBack, false);
+    assert.equal(s3AfterRestart.body.effective.plugins["example.notes"].settings.maxItems, 40);
+  } finally {
+    await second.stop();
+  }
+});

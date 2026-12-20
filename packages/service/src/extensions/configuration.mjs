@@ -67,33 +67,70 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
 
   const personalEntry = (userId) => {
     const existing = Object.hasOwn(store.personal, userId) ? store.personal[userId] : null;
-    if (existing) return existing;
-    return { state: emptyPersonalState(), lastValidBaseRevision: 0 };
+    if (existing) {
+      return {
+        state: existing.state ?? emptyPersonalState(),
+        lastValidBaseRevision: typeof existing.lastValidBaseRevision === "number" ? existing.lastValidBaseRevision : 0,
+        validSnapshots:
+          existing.validSnapshots && typeof existing.validSnapshots === "object" && !Array.isArray(existing.validSnapshots)
+            ? existing.validSnapshots
+            : {},
+      };
+    }
+    return { state: emptyPersonalState(), lastValidBaseRevision: 0, validSnapshots: {} };
+  };
+
+  const snapshotAtOrBefore = (validSnapshots, maxRevision) => {
+    let bestRev = -1;
+    let best = undefined;
+    for (const [revKey, snapshot] of Object.entries(validSnapshots)) {
+      const rev = Number(revKey);
+      if (!Number.isInteger(rev) || rev < 0 || rev > maxRevision) continue;
+      if (snapshot && typeof snapshot === "object" && typeof snapshot.baseRevision === "number" && snapshot.baseRevision <= maxRevision && rev > bestRev) {
+        bestRev = rev;
+        best = snapshot;
+      }
+    }
+    return best;
   };
 
   function getForSession(user, sessionBaseRevision) {
     const latest = latestBase();
     const targetBase = baseAt(sessionBaseRevision);
     const entry = personalEntry(user.userId);
-    const lastValidBase = baseAt(entry.lastValidBaseRevision);
+    // Never supply a rollback base newer than the session's pinned base revision.
+    const lastValidBase = entry.lastValidBaseRevision <= targetBase.revision ? baseAt(entry.lastValidBaseRevision) : undefined;
+    const lastValidEffective = snapshotAtOrBefore(entry.validSnapshots, targetBase.revision);
     const evaluated = evaluateSessionConfiguration({
       targetBase,
       latestBase: latest,
       personal: entry.state,
-      lastValidBase,
+      ...(lastValidBase !== undefined ? { lastValidBase } : {}),
+      ...(lastValidEffective !== undefined ? { lastValidEffective } : {}),
       // Configuration never grants permissions or assigns targets.
       grantsByPlugin: {},
       assignedTargetsByPlugin: {},
     });
 
-    // When targetBase evaluates cleanly for this user, record it as their latest valid base revision
-    // so a future conflicting base update can roll back cleanly to this known-good revision.
-    if (!evaluated.rolledBack && entry.lastValidBaseRevision !== targetBase.revision) {
-      store.personal[user.userId] = {
-        state: entry.state,
-        lastValidBaseRevision: targetBase.revision,
-      };
-      save();
+    // When targetBase evaluates cleanly for this user, advance their known-good rollback base
+    // monotonically (an older session read must never overwrite a newer adopted base revision)
+    // and keep a valid effective snapshot for this base revision.
+    if (!evaluated.rolledBack) {
+      const nextLastValidBase = Math.max(entry.lastValidBaseRevision, targetBase.revision);
+      const revKey = String(targetBase.revision);
+      const prevSnapshot = entry.validSnapshots[revKey];
+      const snapshotChanged = JSON.stringify(prevSnapshot ?? null) !== JSON.stringify(evaluated.effective);
+      if (nextLastValidBase !== entry.lastValidBaseRevision || snapshotChanged || !Object.hasOwn(store.personal, user.userId)) {
+        store.personal[user.userId] = {
+          state: entry.state,
+          lastValidBaseRevision: nextLastValidBase,
+          validSnapshots: {
+            ...entry.validSnapshots,
+            [revKey]: evaluated.effective,
+          },
+        };
+        save();
+      }
     }
 
     const activeBase = baseAt(evaluated.activeBaseRevision);
@@ -196,9 +233,29 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
           conflicts: result.conflicts,
         });
       }
+      const nextSnapshots = {
+        ...entry.validSnapshots,
+        [String(targetBase.revision)]: result.effective,
+      };
+      let nextLastValidBase = targetBase.revision;
+      if (entry.lastValidBaseRevision > targetBase.revision) {
+        // Preserve a newer adopted base revision if the updated personal layers remain valid on it.
+        const higherBase = baseAt(entry.lastValidBaseRevision);
+        const higherCheck = resolveEffectiveConfiguration({
+          base: higherBase,
+          personal: result.personal,
+          grantsByPlugin: {},
+          assignedTargetsByPlugin: {},
+        });
+        if (higherCheck.outcome === "valid") {
+          nextLastValidBase = entry.lastValidBaseRevision;
+          nextSnapshots[String(entry.lastValidBaseRevision)] = higherCheck.effective;
+        }
+      }
       store.personal[user.userId] = {
         state: result.personal,
-        lastValidBaseRevision: targetBase.revision,
+        lastValidBaseRevision: nextLastValidBase,
+        validSnapshots: nextSnapshots,
       };
       save();
       log("configuration-personal-updated", { user: user.userId, revision: result.personal.revision, layers: result.personal.layers.length });

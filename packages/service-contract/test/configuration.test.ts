@@ -358,6 +358,110 @@ describe("layered configuration schema and rules", () => {
     assert.equal(fixed.effective.plugins["example.notes"]!.settings.maxItems, 12);
   });
 
+  it("never advances an older pinned session forward during fallback when newer personal settings conflict", () => {
+    const v1 = publishBaseRevision({
+      current: emptyBaseRevision(),
+      request: {
+        expectedRevision: 0,
+        summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.summary,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
+        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:00:00Z",
+    });
+    assert.equal(v1.outcome, "published");
+
+    const v2 = publishBaseRevision({
+      current: v1.base,
+      request: {
+        expectedRevision: 1,
+        summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.summary,
+        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
+      },
+      publisher: owner,
+      now: "2026-12-18T10:01:00Z",
+    });
+    assert.equal(v2.outcome, "published");
+
+    // v3 relaxes maxItemsLimit from 15 to 100.
+    const v3 = publishBaseRevision({
+      current: v2.base,
+      request: {
+        expectedRevision: 2,
+        summary: "Relax maxItemsLimit to 100",
+        layer: {
+          ...v2.base.layer,
+          plugins: {
+            ...v2.base.layer.plugins,
+            "example.notes": {
+              enabled: true,
+              settings: {
+                ...v2.base.layer.plugins["example.notes"]!.settings,
+                maxItemsLimit: 100,
+              },
+            },
+          },
+        },
+      },
+      publisher: owner,
+      now: "2026-12-18T10:02:00Z",
+    });
+    assert.equal(v3.outcome, "published");
+
+    // User previously had a valid configuration at base rev 2 (maxItems: 12).
+    const v2Personal = updatePersonalConfiguration({
+      targetBase: v2.base,
+      currentPersonal: emptyPersonalState(),
+      request: {
+        expectedRevision: 0,
+        layers: [{ id: "workstation", name: "Workstation", plugins: { "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 12 } } } }],
+      },
+      now: "2026-12-18T10:03:00Z",
+    });
+    assert.equal(v2Personal.outcome, "updated");
+
+    // User then saves maxItems: 40 in a v3 session (valid on v3, conflicts with v2's limit of 15).
+    const v3Personal = updatePersonalConfiguration({
+      targetBase: v3.base,
+      currentPersonal: v2Personal.personal,
+      request: {
+        expectedRevision: 1,
+        layers: [{ id: "workstation", name: "Workstation", plugins: { "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 40 } } } }],
+      },
+      now: "2026-12-18T10:04:00Z",
+    });
+    assert.equal(v3Personal.outcome, "updated");
+
+    // Evaluating the still-open v2 session must NEVER advance to v3 even if lastValidBase is v3.
+    const oldSessionWithSnapshot = evaluateSessionConfiguration({
+      targetBase: v2.base,
+      latestBase: v3.base,
+      personal: v3Personal.personal,
+      lastValidBase: v3.base,
+      lastValidEffective: v2Personal.effective,
+    });
+    assert.equal(oldSessionWithSnapshot.rolledBack, true);
+    assert.equal(oldSessionWithSnapshot.activeBaseRevision, 2);
+    assert.equal(oldSessionWithSnapshot.effective.baseRevision, 2);
+    assert.equal(oldSessionWithSnapshot.effective.plugins["example.notes"]!.settings.maxItems, 12);
+    assert.equal(oldSessionWithSnapshot.updatePending, true);
+    assert.equal(oldSessionWithSnapshot.pendingConflicts.length, 0);
+    assert.equal(oldSessionWithSnapshot.conflicts.length, 1);
+    assert.equal(oldSessionWithSnapshot.conflicts[0]!.setting, "maxItems");
+
+    // Even without a prior snapshot at <= 2, fallback stays <= 2 (rev 0), never advancing to v3.
+    const oldSessionNoSnapshot = evaluateSessionConfiguration({
+      targetBase: v2.base,
+      latestBase: v3.base,
+      personal: v3Personal.personal,
+      lastValidBase: v3.base,
+    });
+    assert.equal(oldSessionNoSnapshot.rolledBack, true);
+    assert.equal(oldSessionNoSnapshot.activeBaseRevision, 0);
+    assert.equal(oldSessionNoSnapshot.effective.baseRevision, 0);
+  });
+
   it("proves two-user isolation and that enabling a plugin never grants permission or assigns it to a target", () => {
     const v1 = publishBaseRevision({
       current: emptyBaseRevision(),

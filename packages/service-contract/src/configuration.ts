@@ -1196,9 +1196,10 @@ export function updatePersonalConfiguration(input: {
  * Evaluates a user's active session configuration:
  * - Uses `targetBase` (the base revision pinned when this session signed in).
  * - If `(targetBase + personal)` fails combined validation (for instance after a team base update
- *   tightened a constraint that conflicts with an existing personal layer), rolls back the active
- *   effective configuration to `lastValidBase` (keeping the last valid revision) and returns the
- *   visible conflict details.
+ *   tightened a constraint that conflicts with an existing personal layer, or after a newer session
+ *   saved personal settings that only validate on a newer base), rolls back the active effective
+ *   configuration without ever advancing past `targetBase.revision`, and returns the visible
+ *   conflict details.
  * - Reports `updatePending` and `pendingConflicts` when `latestBase` is newer than `targetBase`.
  */
 export function evaluateSessionConfiguration(input: {
@@ -1206,10 +1207,11 @@ export function evaluateSessionConfiguration(input: {
   readonly latestBase: BaseConfigurationRevision;
   readonly personal: PersonalConfigurationState;
   readonly lastValidBase?: BaseConfigurationRevision;
+  readonly lastValidEffective?: EffectiveConfiguration;
   readonly grantsByPlugin?: Readonly<Record<string, readonly AccessName[]>>;
   readonly assignedTargetsByPlugin?: Readonly<Record<string, readonly string[]>>;
 }): SessionConfigurationEvaluation {
-  const { targetBase, latestBase, personal, lastValidBase, grantsByPlugin, assignedTargetsByPlugin } = input;
+  const { targetBase, latestBase, personal, lastValidBase, lastValidEffective, grantsByPlugin, assignedTargetsByPlugin } = input;
   const updatePending = latestBase.revision > targetBase.revision;
   let pendingConflicts: readonly ConfigurationConflict[] = [];
   if (updatePending) {
@@ -1241,21 +1243,56 @@ export function evaluateSessionConfiguration(input: {
     };
   }
 
-  // Combined validation failed on targetBase: keep the user's last valid revision.
-  const fallbackBase = lastValidBase ?? emptyBaseRevision();
-  const fallbackAttempt = resolveEffectiveConfiguration({
-    base: fallbackBase,
+  // Combined validation failed on targetBase. Keep the user's last valid configuration without
+  // ever advancing an older session past its pinned base revision (`targetBase.revision`).
+  if (lastValidBase !== undefined && lastValidBase.revision <= targetBase.revision) {
+    const fallbackAttempt = resolveEffectiveConfiguration({
+      base: lastValidBase,
+      personal,
+      ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
+      ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+    });
+    if (fallbackAttempt.outcome === "valid") {
+      return {
+        activeBaseRevision: lastValidBase.revision,
+        targetBaseRevision: targetBase.revision,
+        latestBaseRevision: latestBase.revision,
+        updatePending,
+        rolledBack: true,
+        effective: fallbackAttempt.effective,
+        conflicts: attempt.conflicts,
+        pendingConflicts,
+      };
+    }
+  }
+
+  if (lastValidEffective !== undefined && lastValidEffective.baseRevision <= targetBase.revision) {
+    return {
+      activeBaseRevision: lastValidEffective.baseRevision,
+      targetBaseRevision: targetBase.revision,
+      latestBaseRevision: latestBase.revision,
+      updatePending,
+      rolledBack: true,
+      effective: cloneJson(lastValidEffective),
+      conflicts: attempt.conflicts,
+      pendingConflicts,
+    };
+  }
+
+  const emptyBase = emptyBaseRevision();
+  const emptyAttempt = resolveEffectiveConfiguration({
+    base: emptyBase,
     personal,
     ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
     ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
   });
   const effective: EffectiveConfiguration =
-    fallbackAttempt.outcome === "valid"
-      ? fallbackAttempt.effective
-      : { baseRevision: fallbackBase.revision, personalRevision: personal.revision, plugins: {} };
+    emptyAttempt.outcome === "valid"
+      ? emptyAttempt.effective
+      : { baseRevision: emptyBase.revision, personalRevision: personal.revision, plugins: {} };
 
   return {
-    activeBaseRevision: fallbackBase.revision,
+    activeBaseRevision: emptyBase.revision,
     targetBaseRevision: targetBase.revision,
     latestBaseRevision: latestBase.revision,
     updatePending,

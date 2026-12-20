@@ -12,3 +12,11 @@ node scripts/configuration-check/live-check.mjs --out /tmp/kiroshi-config-check
 ```
 
 It writes `results.json`, `report.md`, and desktop (`1280x900`) plus mobile (`390x844`) screenshots under `screenshots/`. The script starts in a failed state and exits 0 only when every check passes and the final step completes.
+
+## Targeted remediation check
+
+To re-verify personal draft editor layer identity across reorders and removals and overlapping same-account session rollback boundaries without repeating unaffected checks:
+
+```sh
+node scripts/configuration-check/remediation-check.mjs --out /tmp/kiroshi-config-remediation
+```
