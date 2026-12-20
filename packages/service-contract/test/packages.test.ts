@@ -1,0 +1,354 @@
+// Verifies the plugin package JSON Schema 2020-12 contract and pure rules: manifest compatibility,
+// lifecycle script detection, dependency & cycle validation, single-pin upgrades & offline/never-reported
+// Agent refusals, removal refusals, fresh trust assessment on runtime changes, startup validation,
+// and host operation input & grant checks.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { Ajv2020 } from "ajv/dist/2020.js";
+
+import {
+  assessTrustChange,
+  checkPinCompatibility,
+  checkPluginRemoval,
+  describeBackendExposure,
+  hasHostOperationAccess,
+  validateDependencyGraph,
+  validateHostOperationRequest,
+  validateInstalledSet,
+  validatePluginManifest,
+} from "../src/index.ts";
+import type { ControllerModel, InstalledPackageState, Runtime } from "../src/index.ts";
+
+const SCHEMA_FILE = fileURLToPath(new URL("../../../docs/specifications/plugin-packages.schema.v1.json", import.meta.url));
+const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { readonly $id: string };
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+ajv.addSchema(schema);
+
+const assertSchema = (definition: string, value: unknown): void => {
+  const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
+  assert.ok(validate, `schema definition ${definition} must exist`);
+  assert.ok(validate(value), `${definition} rejected ${JSON.stringify(value)}: ${JSON.stringify(validate.errors)}`);
+};
+
+const controllerRuntime: Runtime = {
+  platform: "linux",
+  arch: "x64",
+  node: "26.14.0",
+  kiroshi: "1.0.0",
+  hostApi: "1.2.0",
+  backendContracts: ["1.0"],
+};
+
+const validPkg = (overrides: Record<string, unknown> = {}) => ({
+  name: "@example/notes",
+  version: "1.0.0",
+  engines: { node: ">=26.0.0" },
+  os: ["linux", "darwin"],
+  cpu: ["x64", "arm64"],
+  scripts: { postinstall: "echo should-never-run" },
+  kiroshi: {
+    pluginId: "example.notes",
+    hostApi: "^1.0.0",
+    access: { required: ["state.read"], optional: ["state.write"] },
+    backend: {
+      runtime: "javascript",
+      module: "dist/backend.mjs",
+      backendContract: "1.0",
+      operations: [
+        {
+          name: "example.notes/v1/echo",
+          input: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false },
+          result: { type: "object", properties: { echoed: { type: "string" } }, required: ["echoed"], additionalProperties: false },
+          access: ["state.read"],
+          thread: "none",
+        },
+      ],
+    },
+  },
+  ...overrides,
+});
+
+describe("plugin package schema and rules", () => {
+  it("compiles as strict JSON Schema 2020-12 and validates manifest, trust, grant and startup records", () => {
+    const pkg = validPkg();
+    assertSchema("KiroshiManifest", pkg.kiroshi);
+    assertSchema("PackageSourceDescriptor", {
+      kind: "private-registry",
+      registryUrl: "https://registry.internal.invalid",
+      packageName: "@example/notes",
+      version: "1.0.0",
+    });
+    assertSchema("TrustRecord", {
+      pluginId: "example.notes",
+      version: "1.0.0",
+      integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      runtime: "javascript",
+      hasFrontend: false,
+      trustedBy: "user-ana",
+      trustedAt: "2026-12-20T00:00:00Z",
+      runtimeChanged: false,
+      revokedAt: null,
+      revokedBy: null,
+    });
+    assertSchema("UserGrantRecord", {
+      userId: "user-ben",
+      pluginId: "example.notes",
+      granted: ["state.read"],
+      updatedAt: "2026-12-20T00:01:00Z",
+    });
+    assertSchema("StartupValidationResult", {
+      ok: true,
+      validatedPlugins: ["example.notes"],
+      activatedTargets: [],
+      issues: [],
+    });
+  });
+
+  it("validates manifests, combines locked dependency os/cpu constraints, detects lifecycle scripts, and rejects bad manifests", () => {
+    const ok = validatePluginManifest(validPkg(), [
+      { name: "native-helper", version: "1.0.0", os: ["linux"], cpu: ["x64"], scripts: { install: "node evil.js" } },
+    ]);
+    assert.equal(ok.ok, true);
+    assert.deepEqual(ok.manifest.requirements.os, ["linux"]);
+    assert.deepEqual(ok.manifest.requirements.cpu, ["x64"]);
+    assert.deepEqual(ok.manifest.lifecycleScriptsDetected, ["native-helper:install", "postinstall"]);
+    assert.equal(ok.manifest.release?.operations.length, 1);
+
+    // Rejects missing entry point.
+    const noEntry = validatePluginManifest({
+      name: "@example/empty",
+      version: "1.0.0",
+      kiroshi: { pluginId: "example.empty", hostApi: "^1.0.0" },
+    });
+    assert.equal(noEntry.ok, false);
+
+    // Rejects path traversal in backend/frontend module paths.
+    const traversal = validatePluginManifest({
+      name: "@example/bad",
+      version: "1.0.0",
+      kiroshi: {
+        pluginId: "example.bad",
+        hostApi: "^1.0.0",
+        backend: { runtime: "wasm", module: "../escape.wasm", backendContract: "1.0", operations: [] },
+      },
+    });
+    assert.equal(traversal.ok, false);
+
+    // Rejects operation requiring undeclared access or belonging to another plugin.
+    const undeclared = validatePluginManifest({
+      name: "@example/bad",
+      version: "1.0.0",
+      kiroshi: {
+        pluginId: "example.bad",
+        hostApi: "^1.0.0",
+        access: { required: ["state.read"] },
+        backend: {
+          runtime: "javascript",
+          module: "index.mjs",
+          backendContract: "1.0",
+          operations: [
+            { name: "other.plugin/v1/op", input: {}, result: {}, access: ["state.write"], thread: "none" },
+          ],
+        },
+      },
+    });
+    assert.equal(undeclared.ok, false);
+    assert.ok(undeclared.issues.some((i) => i.message.includes("does not belong")));
+    assert.ok(undeclared.issues.some((i) => i.message.includes("undeclared access")));
+  });
+
+  it("detects missing dependencies, unsatisfied ranges, and dependency cycles", () => {
+    const missing = validateDependencyGraph([
+      { pluginId: "a", version: "1.0.0", dependencies: { b: "^1.0.0" } },
+    ]);
+    assert.equal(missing.ok, false);
+    assert.equal(missing.issues[0]?.code, "missing_dependency");
+
+    const mismatched = validateDependencyGraph([
+      { pluginId: "a", version: "1.0.0", dependencies: { b: "^2.0.0" } },
+      { pluginId: "b", version: "1.4.0", dependencies: {} },
+    ]);
+    assert.equal(mismatched.ok, false);
+    assert.equal(mismatched.issues[0]?.code, "incompatible_dependency");
+
+    const cyclic = validateDependencyGraph([
+      { pluginId: "a", version: "1.0.0", dependencies: { b: "^1.0.0" } },
+      { pluginId: "b", version: "1.0.0", dependencies: { c: "^1.0.0" } },
+      { pluginId: "c", version: "1.0.0", dependencies: { a: "^1.0.0" } },
+    ]);
+    assert.equal(cyclic.ok, false);
+    assert.equal(cyclic.issues[0]?.code, "dependency_cycle");
+    assert.deepEqual([...cyclic.issues[0]!.affected].sort(), ["a", "b", "c"]);
+  });
+
+  it("checks single-pin upgrades against assigned connected, offline and never-reported Agents and blocks incompatible removals", () => {
+    const v1 = validatePluginManifest(validPkg({ version: "1.0.0", os: ["linux", "darwin"] }));
+    const v2LinuxOnly = validatePluginManifest(validPkg({ version: "2.0.0", os: ["linux"] }));
+    assert.ok(v1.ok);
+    assert.ok(v2LinuxOnly.ok);
+
+    const modelWithOfflineMac: ControllerModel = {
+      revision: 1,
+      owners: ["ana"],
+      controller: { runtime: controllerRuntime, reach: ["controller"], active: [] },
+      confirmedReach: {},
+      plugins: [{ pluginId: "example.notes", version: "1.0.0", releases: [v1.manifest.release!] }],
+      policies: [{ name: "team", plugins: ["example.notes"] }],
+      bindings: [{ id: "team:agent:agent-mac", policy: "team", selector: { kind: "agent", agentId: "agent-mac" } }],
+      agents: [
+        {
+          agentId: "agent-mac",
+          state: "approved",
+          server: { environmentId: "env-mac", label: "Mac", platform: "darwin" },
+          tags: [],
+          connected: false, // OFFLINE!
+          reconciled: false,
+          serverState: "confirmed",
+          runtime: { ...controllerRuntime, platform: "darwin", arch: "arm64" },
+          reach: ["agent"],
+          active: [{ pluginId: "example.notes", version: "1.0.0" }],
+        },
+      ],
+      pairings: [],
+      sessions: [],
+    };
+
+    const offlineRefusal = checkPinCompatibility({
+      controllerRuntime,
+      installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }],
+      candidate: v2LinuxOnly.manifest,
+      controllerModel: modelWithOfflineMac,
+    });
+    assert.equal(offlineRefusal.ok, false);
+    assert.equal(offlineRefusal.error.code, "refused");
+    if ("reason" in offlineRefusal.error && "names" in offlineRefusal.error) {
+      assert.equal(offlineRefusal.error.reason, "incompatible_upgrade");
+      assert.deepEqual(offlineRefusal.error.names, ["agent-mac"]);
+    } else {
+      assert.fail("expected RefusedError");
+    }
+
+    // Never-reported Agent runtime refuses with runtime_unknown.
+    const { runtime: _omitRuntime, ...agentWithoutRuntime } = modelWithOfflineMac.agents[0]!;
+    const modelUnknown: ControllerModel = {
+      ...modelWithOfflineMac,
+      agents: [agentWithoutRuntime],
+    };
+    const unknownRefusal = checkPinCompatibility({
+      controllerRuntime,
+      installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }],
+      candidate: v2LinuxOnly.manifest,
+      controllerModel: modelUnknown,
+    });
+    assert.equal(unknownRefusal.ok, false);
+    if ("reason" in unknownRefusal.error && "names" in unknownRefusal.error) {
+      assert.equal(unknownRefusal.error.reason, "runtime_unknown");
+      assert.deepEqual(unknownRefusal.error.names, ["agent-mac"]);
+    } else {
+      assert.fail("expected RefusedError");
+    }
+
+    // Removal refused when in policy or depended on by another plugin.
+    const inPolicy = checkPluginRemoval({
+      pluginId: "example.notes",
+      installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }],
+      policies: [{ name: "team", plugins: ["example.notes"] }],
+    });
+    assert.equal(inPolicy.ok, false);
+    if ("reason" in inPolicy.error && "names" in inPolicy.error) {
+      assert.equal(inPolicy.error.reason, "plugin_in_policy");
+      assert.deepEqual(inPolicy.error.names, ["team"]);
+    } else {
+      assert.fail("expected RefusedError");
+    }
+
+    const dependedOn = checkPluginRemoval({
+      pluginId: "example.notes",
+      installed: [
+        { pluginId: "example.notes", version: "1.0.0", dependencies: {} },
+        { pluginId: "example.consumer", version: "1.0.0", dependencies: { "example.notes": "^1.0.0" } },
+      ],
+      policies: [],
+    });
+    assert.equal(dependedOn.ok, false);
+    if ("names" in dependedOn.error) {
+      assert.deepEqual(dependedOn.error.names, ["example.consumer"]);
+    } else {
+      assert.fail("expected RefusedError");
+    }
+  });
+
+  it("flags fresh trust on runtime changes, describes OS account vs Wasm exposure, and validates startup set", () => {
+    const wasmPkg = validatePluginManifest(
+      validPkg({
+        version: "1.0.0",
+        kiroshi: {
+          ...validPkg().kiroshi,
+          backend: { ...validPkg().kiroshi.backend, runtime: "wasm", module: "backend.wasm" },
+        },
+      }),
+    );
+    const jsPkg = validatePluginManifest(validPkg({ version: "1.1.0" }));
+    assert.ok(wasmPkg.ok);
+    assert.ok(jsPkg.ok);
+
+    const trustChange = assessTrustChange(wasmPkg.manifest, jsPkg.manifest);
+    assert.equal(trustChange.requiresFreshTrust, true);
+    assert.equal(trustChange.runtimeChanged, true);
+    assert.equal(trustChange.previousRuntime, "wasm");
+    assert.equal(trustChange.nextRuntime, "javascript");
+
+    assert.equal(describeBackendExposure("wasm", ["controller", "agent"]).kind, "host-operations");
+    assert.deepEqual(describeBackendExposure("javascript", ["controller", "agent"]).stores, ["controller", "agent"]);
+
+    const entry: InstalledPackageState = {
+      pluginId: "example.notes",
+      version: "1.0.0",
+      dependencies: {},
+      manifest: wasmPkg.manifest,
+      integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      packages: [{ name: "@example/notes", version: "1.0.0", integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }],
+      trust: {
+        pluginId: "example.notes",
+        version: "1.0.0",
+        integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        runtime: "wasm",
+        hasFrontend: false,
+        trustedBy: "ana",
+        trustedAt: "2026-12-20T00:00:00Z",
+        runtimeChanged: false,
+        revokedAt: null,
+        revokedBy: null,
+      },
+    };
+
+    const okStartup = validateInstalledSet({ installed: [entry], controllerRuntime, verifyPackageRef: () => "ok" });
+    assertSchema("StartupValidationResult", okStartup);
+    assert.equal(okStartup.ok, true);
+    assert.deepEqual(okStartup.activatedTargets, []);
+
+    const tamperedStartup = validateInstalledSet({ installed: [entry], controllerRuntime, verifyPackageRef: () => "integrity_mismatch" });
+    assertSchema("StartupValidationResult", tamperedStartup);
+    assert.equal(tamperedStartup.ok, false);
+    assert.equal(tamperedStartup.issues[0]?.code, "integrity_mismatch");
+  });
+
+  it("validates host operation request inputs and access matching", () => {
+    const readOk = validateHostOperationRequest("state.read", { key: "prefs" });
+    assert.equal(readOk.ok, true);
+    assert.equal(readOk.requiredAccess, "state.read");
+
+    const connOk = validateHostOperationRequest("connection.call", { connection: "issues", action: "list" });
+    assert.equal(connOk.ok, true);
+    assert.equal(connOk.requiredAccess, "connection.call:issues");
+    assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call:issues"]), true);
+    assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call"]), true);
+    assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call:other"]), false);
+
+    assert.equal(validateHostOperationRequest("state.read", { key: "" }).ok, false);
+    assert.equal(validateHostOperationRequest("unknown.op", {}).ok, false);
+  });
+});
