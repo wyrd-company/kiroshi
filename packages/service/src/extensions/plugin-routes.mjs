@@ -4,10 +4,11 @@
 import { API_VERSION_HEADER, authorizeRead, availability, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
+import { filterUsableToolOperations } from "./mcp.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 
-function callerFromSession(verified, pairings, dispatcher) {
+function callerFromSession(verified, pairings, plugins, dispatcher) {
   const userId = verified.user.userId;
   return {
     kind: verified.kind ?? "user",
@@ -15,7 +16,7 @@ function callerFromSession(verified, pairings, dispatcher) {
     ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
     authentication: "ok",
     enabled: dispatcher.getUserEnabled(userId, verified.baseRevision),
-    grants: {},
+    grants: plugins.getUserGrantMap(userId),
     pairings: pairings.contractPairingsForUser(userId),
     ...(verified.thread ? { thread: verified.thread } : {}),
     ...(verified.tools ? { tools: verified.tools } : {}),
@@ -40,7 +41,7 @@ export function createPluginRoutes({
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);
-    const caller = callerFromSession(verified, pairings, dispatcher);
+    const caller = callerFromSession(verified, pairings, plugins, dispatcher);
     const decision = authorizeRead(model, caller, resource);
     if (decision.outcome === "error") {
       throw new RequestError(apiErrorHttpStatus(decision.error), decision.error);
@@ -95,7 +96,12 @@ export function createPluginRoutes({
       (request) => {
         const verified = contractCaller(request);
         const { model, caller } = enforceRead(verified, "operations");
-        return [200, { revision: model.revision, operations: visibleOperations(model, caller) }];
+        const ops = visibleOperations(model, caller);
+        const operations =
+          caller.kind === "thread-session"
+            ? filterUsableToolOperations({ plugins, model, callerModel: caller, operations: ops })
+            : ops;
+        return [200, { revision: model.revision, operations }];
       },
     ],
     [

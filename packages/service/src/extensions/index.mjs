@@ -15,6 +15,7 @@ import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
 import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
+import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
@@ -124,6 +125,7 @@ export function createExtensions({
     log,
   });
   const controllerUi = createControllerUi({ origin, log });
+  const mcp = createMcpEndpoint({ origin, accounts, pairings, agents, plugins, dispatcher, log });
   let initPromise = null;
 
   return {
@@ -146,7 +148,7 @@ export function createExtensions({
       })();
       return initPromise;
     },
-    handles: (pathname) => api.handles(pathname) || controllerUi.handles(pathname) || events.handles(pathname) || agents.handles(pathname),
+    handles: (pathname) => api.handles(pathname) || mcp.handles(pathname) || controllerUi.handles(pathname) || events.handles(pathname) || agents.handles(pathname),
     handle(request, response) {
       const pathname = (request.url ?? "/").split("?")[0];
       if (events.handles(pathname)) {
@@ -156,6 +158,9 @@ export function createExtensions({
       if (agents.handles(pathname)) {
         response.writeHead(426, { Upgrade: "websocket", Connection: "Upgrade", "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Open the Agent WebSocket here.\n");
         return Promise.resolve();
+      }
+      if (mcp.handles(pathname)) {
+        return mcp.handle(request, response);
       }
       if (controllerUi.handles(pathname)) {
         controllerUi.handle(request, response);
@@ -179,4 +184,4 @@ export function createExtensions({
   };
 }
 
-export { AGENT_WS_PATH, EVENTS_PATH };
+export { AGENT_WS_PATH, EVENTS_PATH, MCP_PATH };
