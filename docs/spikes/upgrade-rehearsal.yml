@@ -21,7 +21,7 @@ findings:
   release-selection:
     verdict: Checked release records at claim
     notes: >-
-      The [latest stable release](https://github.com/pingdotgg/t3code/releases/latest) on 2026-12-16 was still `v0.1.16`, published 2026-12-12 at `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`. The rehearsal therefore used the published fallback `v0.1.17-nightly.20261215.6275` at `490be6eb81b299d542e21915daee94aee28e7280`, which [its release input](../../release-inputs/v0.1.17-nightly.20261215.6275.json) pins for rehearsals only. The two tags are 1,150 commits and 3,327 changed files apart. Both pin Node.js 26.14.0 and pnpm 12.26.0. The lockfile differs. In both releases the web build reads 44 variables, which both inputs classify the same way apart from the version.
+      The [latest stable release](https://github.com/pingdotgg/t3code/releases/latest) on 2026-12-16 was still `v0.1.16`, published 2026-12-12 at `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`. The rehearsal therefore used the published fallback `v0.1.17-nightly.20261215.6275` at `490be6eb81b299d542e21915daee94aee28e7280`, pinned in a temporary rehearsal input that was later retired in favor of official stable [`v0.1.17.json`](../../release-inputs/v0.1.17.json). The two tags are 1,150 commits and 3,327 changed files apart. Both pin Node.js 26.14.0 and pnpm 12.26.0. The lockfile differs. In both releases the web build reads 44 variables, which both inputs classify the same way apart from the version.
   installers:
     verdict: Verified against published records before installation
     notes: >-

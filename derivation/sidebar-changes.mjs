@@ -98,7 +98,7 @@ const kiroshiSidebarPage = createRoute({
     "  const isContextDrag =\n    projectFolders !== null ||", "replace",
     "  const isContextDrag =\n    fieldProjection ||\n    projectFolders !== null ||"),
   hook("thread-field", "empty-filter", SIDEBAR, "Explain when an active field filter excludes every visible row.",
-    "          {!isSearchingThreads ? (\n            <DndContext\n", "before", `          {!isSearchingThreads && kiroshiFields.filtering && kiroshiFields.shown.length === 0 ? (
+    "          {showThreadList ? (\n            <DndContext\n", "before", `          {showThreadList && kiroshiFields.filtering && kiroshiFields.shown.length === 0 ? (
             <p role="status" className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground">No threads match the field filter.</p>
           ) : null}
 `),

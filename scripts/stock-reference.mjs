@@ -55,7 +55,7 @@ Commands:
             against GitHub's asset digests, the update manifest and SHA256SUMS
 
 Options:
-  --input <file>     Release input, such as release-inputs/v0.1.16.json (required)
+  --input <file>     Release input, such as release-inputs/v0.1.17.json (required)
   --out <dir>        Empty or new output directory (build, desktop)
   --repo <url|dir>   Fetch upstream from here instead of the input's upstream
   --store <dir>      pnpm content store to reuse (default: <out>/cache/pnpm-store)
@@ -73,8 +73,8 @@ Exit codes:
   3  a prerequisite was not met; nothing was built
 
 Example:
-  node scripts/stock-reference.mjs build --input release-inputs/v0.1.16.json \\
-    --out /var/tmp/stock-v0.1.16`;
+  node scripts/stock-reference.mjs build --input release-inputs/v0.1.17.json \\
+    --out /var/tmp/stock-v0.1.17`;
 
 function parseArgs(argv) {
   const options = { checks: "boot,unit", workers: "4", platform: "linux-x64" };
@@ -453,7 +453,7 @@ async function main() {
   const command = commands[options.command];
   try {
     if (!command) throw new InputError(`Unknown command ${options.command}. Use check, build or desktop.`);
-    if (!options.input) throw new InputError(`${options.command} needs --input <file>, such as release-inputs/v0.1.16.json.`);
+    if (!options.input) throw new InputError(`${options.command} needs --input <file>, such as release-inputs/v0.1.17.json.`);
     const inputPath = resolve(options.input);
     const insideKiroshi = relative(kiroshiRoot, inputPath);
     const inputFile = insideKiroshi.startsWith("..") ? inputPath : insideKiroshi;

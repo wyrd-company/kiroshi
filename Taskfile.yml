@@ -8,7 +8,7 @@ tasks:
       - node --test scripts/
       - pnpm --dir packages/service install --frozen-lockfile
       - node --test packages/service/test/
-      - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.16.json
+      - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json
       - pnpm --dir packages/frontend-extensions install --frozen-lockfile
       - pnpm --dir packages/frontend-extensions run check
       - pnpm --dir packages/service-contract install --frozen-lockfile

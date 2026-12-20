@@ -31,7 +31,7 @@ Commands:
   build     Check, apply, build and report into an empty directory
 
 Options:
-  --input <file>     Release input, such as release-inputs/v0.1.16.json (required)
+  --input <file>     Release input, such as release-inputs/v0.1.17.json (required)
   --out <dir>        Empty or new output directory (build)
   --checkout <dir>   Clean checkout of the release commit (apply)
   --stock <dir>      Stock reference output of the same input, to compare files (build)
@@ -56,8 +56,8 @@ Exit codes:
   4  an integration location is missing, ambiguous or incompatible; nothing was built
 
 Example:
-  node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \\
-    --out /var/tmp/kiroshi-v0.1.16 --stock /var/tmp/stock-v0.1.16`;
+  node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.17.json \\
+    --out /var/tmp/kiroshi-v0.1.17 --stock /var/tmp/stock-v0.1.17`;
 
 const DEFAULT_CHANGE_SET = "derivation/change-set.mjs";
 // The stock reference's upstream checks, and a type check of the changed web app with the
@@ -551,7 +551,7 @@ async function main() {
   const command = commands[options.command];
   try {
     if (!command) throw new InputError(`Unknown command ${options.command}. Use check, apply or build.`);
-    if (!options.input) throw new InputError(`${options.command} needs --input <file>, such as release-inputs/v0.1.16.json.`);
+    if (!options.input) throw new InputError(`${options.command} needs --input <file>, such as release-inputs/v0.1.17.json.`);
     const inputPath = resolve(options.input);
     const insideKiroshi = relative(kiroshiRoot, inputPath);
     const inputFile = insideKiroshi.startsWith("..") ? inputPath : insideKiroshi;

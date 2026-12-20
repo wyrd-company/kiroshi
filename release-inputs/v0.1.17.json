@@ -1,61 +1,51 @@
 {
   "schema": 1,
   "upstream": "https://github.com/pingdotgg/t3code.git",
-  "tag": "v0.1.17-nightly.20261215.6275",
-  "commit": "490be6eb81b299d542e21915daee94aee28e7280",
-  "tree": "db9c617abe94a4f988b3c8caefe19e946b91c63b",
-  "version": "0.1.17-nightly.20261215.6275",
+  "tag": "v0.1.17",
+  "commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+  "tree": "8acacace540ee40bd415b8c27f8dd41e919550b9",
+  "version": "0.1.17",
   "toolchain": {
     "node": "26.14.0",
     "packageManager": "pnpm@12.26.0"
   },
   "lockfile": {
     "path": "pnpm-lock.yaml",
-    "sha256": "d76ce7885b0295c42f5bdb7176ce1f7c7eedd49009c7cfefd1997a3ad3711bbc"
+    "sha256": "5edb572f23d07c881ce946c13b4d2f29880ee27c75ceaa9930c3a9c74efbef50"
   },
   "desktop": {
-    "version": "0.1.17-nightly.20261215.6275",
-    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17-nightly.20261215.6275",
+    "version": "0.1.17",
+    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17",
     "assets": {
       "linux-x64": {
-        "name": "T3-Code-Nightly-x86_64.AppImage",
-        "size": 270715977,
-        "sha256": "2d822fc57dc5406108fb78db6c8a6172076eb339b3f98b53e26adbb91510395f",
-        "sha512": "xevFuIgVAw2DH5FApEPoqq+YVIqdU/9yKhmUDEDRr0WC3iUzh9XihzV9HhhdiF+M3TakLXpz2MzpU0rQ0Aq/UA==",
-        "updateManifest": "nightly-linux.yml"
+        "name": "T3-Code-x86_64.AppImage",
+        "size": 268226035,
+        "sha256": "95b89aa63ab319dca5c8179750d07d23b8fbc1ee0d5069101e7a40997e9269c4",
+        "sha512": "ugcb7bElWTodX7P4s4elkIsWCQxPMyyjywhSlPjKJKv9YSUqpPTWBIx4PWNJLNqzcad6Jl21/kGPfzTyQKABQQ==",
+        "updateManifest": "latest-linux.yml"
       }
     }
   },
   "server": {
-    "version": "0.1.17-nightly.20261215.6275",
-    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17-nightly.20261215.6275",
+    "version": "0.1.17",
+    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.17",
     "assets": {
       "linux-x64": {
-        "name": "t3-0.1.17-nightly.20261215.6275-linux-x64.tar.gz",
-        "size": 200328935,
-        "sha256": "01124316e34c60215cb3e7a7f004a1b1541033d2df3cfa5573de8a3dc4819df3",
+        "name": "t3-0.1.17-linux-x64.tar.gz",
+        "size": 199887452,
+        "sha256": "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e",
         "checksums": "SHA256SUMS"
       }
     }
   },
   "reference": {
-    "files": 2023,
-    "canonicalSha256": "aa4709fb0d2c130520389b4a8434be154a990212236750dcb3520671e38aa88c"
-  },
-  "upstreamCi": {
-    "accepted": [
-      {
-        "name": "Check the update feed",
-        "url": "https://github.com/pingdotgg/t3code/actions/runs/49561174672/job/152608047494",
-        "conclusion": "failure",
-        "reason": "Upstream's release job checks the public nightly update feed about 20 seconds after publishing, and the feed still offered v0.1.17-nightly.20261215.6253. The next check (https://github.com/pingdotgg/t3code/actions/runs/49642502873/job/152900819232) found the feed offering this release while it checked v0.1.17-nightly.20261215.6288. The job builds and tests nothing, and the upgrade rehearsal runs Desktop with automatic updates off. Accepted for the upgrade rehearsal only, by the Kiroshi MVP epic's ruling of 2026-12-16 (https://github.com/wyrd-company/kiroshi/issues/3). No other upstream CI failure is accepted."
-      }
-    ]
+    "files": 2029,
+    "canonicalSha256": "cf2f36690eadbb149b5a3acb992b6433324f6d624beceba96a67a2ba58e97808"
   },
   "build": {
     "workspace": "apps/web",
     "environment": {
-      "APP_VERSION": "0.1.17-nightly.20261215.6275",
+      "APP_VERSION": "0.1.17",
       "T3CODE_DESKTOP_UPDATE_REPOSITORY": "pingdotgg/t3code",
       "EXPO_PUBLIC_CLERK_JWT_TEMPLATE": null,
       "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": null,

@@ -19,7 +19,7 @@
       "text": "This step can take a while with a lot of chat history. T3 Code opens when it's done.",
       "reason": "desktop",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {
@@ -126,6 +126,22 @@
       "file": "apps/web/src/components/chat/TimelineAssistantRows.tsx",
       "text": "<MessageAuthorHeading>T3 Code</MessageAuthorHeading>",
       "reason": "author"
+    },
+    {
+      "file": "apps/web/src/components/chat/TimelineAssistantRows.tsx",
+      "text": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code",
+      "reason": "service",
+      "releases": [
+        "v0.1.17"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/chat/TimelineUserMessageRow.tsx",
+      "text": "const author = userMessage.attribution === \"t3code\" ? \"T3 Code\" : ownerAuthor;",
+      "reason": "author",
+      "releases": [
+        "v0.1.17"
+      ]
     },
     {
       "file": "apps/web/src/components/chat/TimelineUserMessageRow.tsx",
@@ -356,6 +372,14 @@
       "file": "apps/web/src/components/settings/CliCommandSettingsRow.tsx",
       "text": "msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,",
       "reason": "service"
+    },
+    {
+      "file": "apps/web/src/components/settings/CliCommandSettingsRow.tsx",
+      "text": "msg`Run T3 Code's CLI as \\`t3\\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,",
+      "reason": "service",
+      "releases": [
+        "v0.1.17"
+      ]
     },
     {
       "file": "apps/web/src/components/settings/CliCommandSettingsRow.tsx",
@@ -687,6 +711,14 @@
     },
     {
       "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "text": "aria-label={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}",
+      "reason": "service",
+      "releases": [
+        "v0.1.17"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
       "text": "aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}",
       "reason": "service"
     },
@@ -725,7 +757,7 @@
       "text": "aria-label={gt`Remove ${{ server: name }} from T3 Code`}",
       "reason": "service",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {
@@ -733,7 +765,7 @@
       "text": "Agents in T3 Code will stop loading this server. The original config stays in",
       "reason": "service",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {
@@ -741,7 +773,7 @@
       "text": "<T>T3 Code signs out unless another configuration uses this sign-in.</T>",
       "reason": "service",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {
@@ -767,7 +799,7 @@
       "text": "\"This setting no longer exists in the T3 Code version this environment runs.\",",
       "reason": "server",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {
@@ -775,7 +807,7 @@
       "text": ": m(msg(\"This environment does not support this setting. Update T3 Code on it.\")),",
       "reason": "server",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {
@@ -791,14 +823,17 @@
     {
       "file": "apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx",
       "text": ": gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;",
-      "reason": "server"
+      "reason": "server",
+      "releases": [
+        "v0.1.16"
+      ]
     },
     {
       "file": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
       "text": "? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]",
       "reason": "desktop",
       "releases": [
-        "v0.1.17-nightly.20261215.6275"
+        "v0.1.17"
       ]
     },
     {

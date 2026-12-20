@@ -15,8 +15,12 @@ import { acceptedSummary, upstreamCi, upstreamCiFailure } from "./upstream-build
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
-const stable = read("release-inputs/v0.1.16.json");
-const nightly = read("release-inputs/v0.1.17-nightly.20261215.6275.json");
+const stable = read("release-inputs/v0.1.17.json");
+const nightly = structuredClone(stable);
+nightly.tag = "v0.1.18-nightly.20261220.1";
+nightly.version = nightly.desktop.version = nightly.server.version = nightly.build.environment.APP_VERSION = "0.1.18-nightly.20261220.1";
+nightly.desktop.assets["linux-x64"].updateManifest = "nightly-linux.yml";
+nightly.desktop.release = nightly.server.release = "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261220.1";
 
 const scratch = mkdtempSync(join(tmpdir(), "upstream-ci-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -41,7 +45,7 @@ function ci(runs, accepted = [], { fail = false } = {}) {
   return upstreamCi(nightly.commit, accepted);
 }
 
-test("passing runs with no accepted entries pass, as for v0.1.16", () => {
+test("passing runs with no accepted entries pass, as for v0.1.17", () => {
   assert.equal(stable.upstreamCi, undefined);
   assert.deepEqual(validateReleaseInput(stable), []);
   const result = ci(passing);
@@ -111,19 +115,15 @@ test("unreadable CI is unavailable alone and fails the gate when entries wait fo
   assert.equal(ci([], [entry]).status, "failed");
 });
 
-test("only the nightly input accepts a failure, and only the authorized update-feed failure", () => {
-  assert.deepEqual(validateReleaseInput(nightly), []);
-  assert.deepEqual(
-    nightly.upstreamCi.accepted.map(({ name, url, conclusion }) => ({ name, url, conclusion })),
-    [{ name: "Check the update feed", url: feed, conclusion: "failure" }],
-  );
-  assert.match(nightly.upstreamCi.accepted[0].reason, /49642502873\/job\/152900819232/);
-  assert.equal(ci([...passing, feedFailure], nightly.upstreamCi.accepted).status, "accepted");
+test("a prerelease input may accept an authorized failed run", () => {
+  const withAccepted = { ...nightly, upstreamCi: { accepted: [entry] } };
+  assert.deepEqual(validateReleaseInput(withAccepted), []);
+  assert.equal(ci([...passing, feedFailure], withAccepted.upstreamCi.accepted).status, "accepted");
 });
 
 test("validation rejects entries in a stable input and malformed entries", () => {
   assert.deepEqual(validateReleaseInput({ ...stable, upstreamCi: { accepted: [entry] } }), [
-    "upstreamCi.accepted is allowed only in a prerelease input; 0.1.16 is a stable release, which must pass upstream CI",
+    "upstreamCi.accepted is allowed only in a prerelease input; 0.1.17 is a stable release, which must pass upstream CI",
   ]);
   const problems = (accepted) => validateReleaseInput({ ...nightly, upstreamCi: { accepted } });
   assert.deepEqual(problems([entry]), []);

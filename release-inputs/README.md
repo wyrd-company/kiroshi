@@ -1,6 +1,6 @@
 # Release inputs
 
-A release input pins one upstream T3 Code release as the starting point for a Kiroshi build. It names the tag and the commit the tag must resolve to, the toolchain and lockfile at that commit, the matching Desktop and server downloads, and how the web build treats every variable it reads. [`v0.1.16.json`](v0.1.16.json) is the first release whose Desktop can load a custom frontend. [`v0.1.17-nightly.20261215.6275.json`](v0.1.17-nightly.20261215.6275.json) is a published nightly that the [upgrade rehearsal](../scripts/upgrade-rehearsal/README.md) uses as the newer release. It is for rehearsals only and is never promoted or published.
+A release input pins one upstream T3 Code release as the starting point for a Kiroshi build. It names the tag and the commit the tag must resolve to, the toolchain and lockfile at that commit, the matching Desktop and server downloads, and how the web build treats every variable it reads. [`v0.1.17.json`](v0.1.17.json) is the active stable release input, and [`v0.1.16.json`](v0.1.16.json) is the first release whose Desktop can load a custom frontend.
 
 `scripts/stock-reference.mjs` turns a release input into the stock reference: the upstream web app built unchanged, with a report of what went in and what came out. Kiroshi builds are compared with it.
 
@@ -11,7 +11,7 @@ You need Git, the exact Node.js version in the input's `toolchain.node` first on
 1. Check the release before building anything:
 
    ```sh
-   node scripts/stock-reference.mjs check --input release-inputs/v0.1.16.json
+   node scripts/stock-reference.mjs check --input release-inputs/v0.1.17.json
    ```
 
    Every line starts with `PASS` and the last line says `passed`. The check fetches the tag and rejects it, with exit code 3, when the tag resolves to another commit, the tree differs, Desktop at that commit lacks custom frontend support, the commit ships a dotenv file the build loads (`.env` or `.env.local` at the root, any `.env` file in `apps/web`), the toolchain or lockfile differs from the input, or the web build reads a variable the input does not classify or uses the environment in a way the check cannot list. Each rejection names what is missing or different. Git runs without the caller's `GIT_*` variables, so they cannot redirect the checkout.
@@ -19,18 +19,18 @@ You need Git, the exact Node.js version in the input's `toolchain.node` first on
 2. Build into a new or empty directory:
 
    ```sh
-   node scripts/stock-reference.mjs build --input release-inputs/v0.1.16.json --out <dir>
+   node scripts/stock-reference.mjs build --input release-inputs/v0.1.17.json --out <dir>
    ```
 
    `<dir>` is where the reference goes. Add `--store <path>` to reuse a pnpm package store between builds, `--checks boot,unit,browser` to add the upstream browser tests, and `--workers <n>` to change the default of four parallel workers.
 
-3. Read `<dir>/report.md`. A passing build ends with `passed: stock reference v0.1.16` and exit code 0. The report records the input, the resolved commit and tree, every prerequisite, the toolchain, the build environment with every unset variable, each command with its exit code, the upstream checks, upstream CI and the output digests.
+3. Read `<dir>/report.md`. A passing build ends with `passed: stock reference v0.1.17` and exit code 0. The report records the input, the resolved commit and tree, every prerequisite, the toolchain, the build environment with every unset variable, each command with its exit code, the upstream checks, upstream CI and the output digests.
 
 ### Upstream CI
 
 With `gh`, the build reads every upstream check run at the release commit after its own checks. A run that failed, or one still queued or running, fails the build. A failure of the build's own checks is reported first and is never excused. Without `gh`, or when CI cannot be read, the report says upstream CI is unavailable.
 
-A prerelease input may accept a completed failed run with `upstreamCi.accepted`. Each entry gives the run's `name`, its job `url` in the upstream repository's GitHub Actions, its failed `conclusion` and the `reason` it does not affect the build, with the authority that accepted it. The build passes as `accepted` only when every failed run matches an entry by name, URL and conclusion, and every entry matches a failed run. A failed run no entry names, a run still in progress, an entry that matches no failed run and unreadable CI all fail the build. The JSON and Markdown reports keep the failed run with each entry and whether it matched, and the last line of the output and of `report.md` names the accepted failure. A stable release must pass upstream CI: a stable input with entries is invalid and stops every command with exit code 2. [`v0.1.17-nightly.20261215.6275.json`](v0.1.17-nightly.20261215.6275.json) accepts one failed run, its update-feed check, for the upgrade rehearsal.
+A prerelease input may accept a completed failed run with `upstreamCi.accepted`. Each entry gives the run's `name`, its job `url` in the upstream repository's GitHub Actions, its failed `conclusion` and the `reason` it does not affect the build, with the authority that accepted it. The build passes as `accepted` only when every failed run matches an entry by name, URL and conclusion, and every entry matches a failed run. A failed run no entry names, a run still in progress, an entry that matches no failed run and unreadable CI all fail the build. The JSON and Markdown reports keep the failed run with each entry and whether it matched, and the last line of the output and of `report.md` names the accepted failure. A stable release must pass upstream CI: a stable input with entries is invalid and stops every command with exit code 2.
 
 The build installs from the frozen lockfile and builds `apps/web` in an environment that holds only `PATH`, a scratch `HOME`, `APP_VERSION` and `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The runner sets `PATH`, to the checked Node.js and pnpm and the system directories, and `HOME`; a release input that tries to set either is refused. It fails when install or build changes a tracked file, when `index.html` references an asset by anything but an origin-relative URL, or when the output differs from the `reference` the input records.
 
@@ -58,7 +58,7 @@ Two builds of the same input produce the same files. Only `.vite/manifest.json` 
 Before installing Desktop or the server for a check, download them and verify them against the release's own records:
 
 ```sh
-node scripts/stock-reference.mjs desktop --input release-inputs/v0.1.16.json --out <downloads>
+node scripts/stock-reference.mjs desktop --input release-inputs/v0.1.17.json --out <downloads>
 ```
 
 The command downloads the Desktop installer and the server archive for `--platform` (default `linux-x64`). Both must come from the release page of the input's tag in its upstream repository. Before downloading, it checks that GitHub's record of that release names the tag and serves every file from it. It checks the installer's SHA-256 and size against GitHub's digest for that release asset, and its SHA-512 and size against its entry in the platform update manifest, such as `latest-linux.yml`, whose version must be the release version. It checks the server archive against GitHub's digest and `SHA256SUMS`. Each must also match the input. Any difference stops the command with exit code 3. Do not install the files in that case. `<downloads>/desktop.json` records each file, its byte count, the local and published digests, the manifest version and links to the release records. These digests show that the files are the ones the release published; they are not a publisher signature.
