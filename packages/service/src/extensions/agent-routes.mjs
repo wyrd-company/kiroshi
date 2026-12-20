@@ -34,20 +34,20 @@ export function createAgentRoutes({ agents, authenticate, contractCaller, readJs
       "GET",
       /^v1\/agents$/u,
       (request) => {
-        const { user } = contractCaller(request);
-        return [200, agents.listForUser(user)];
+        const verified = contractCaller(request);
+        return [200, agents.listForUser(verified.user, verified.kind ?? "user")];
       },
     ],
     [
       "POST",
       /^v1\/changes$/u,
       async (request) => {
-        const { user } = contractCaller(request);
+        const verified = contractCaller(request);
         const body = await readJson(request);
         if (!isApiValue("ChangeRequest", body)) {
           throw malformed("Send a valid ChangeRequest: { change, confirm? }.");
         }
-        return [200, await agents.applyOwnerChange(user, body)];
+        return [200, await agents.applyOwnerChange(verified.user, body, verified.kind ?? "user")];
       },
     ],
   ];

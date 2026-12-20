@@ -57,6 +57,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
     baseHistory: Array.isArray(initial?.baseHistory) && initial.baseHistory.length > 0 ? initial.baseHistory : [emptyBaseRevision()],
     personal: initial?.personal && typeof initial.personal === "object" && !Array.isArray(initial.personal) ? initial.personal : {},
   };
+  const personalChangeListeners = new Set();
 
   const save = () => writeRecord(file, store);
   const latestBase = () => store.baseHistory[store.baseHistory.length - 1];
@@ -163,6 +164,12 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
       return latestBase().revision;
     },
 
+    /** Registers a listener invoked whenever a user saves updated personal configuration layers. */
+    onPersonalChange(listener) {
+      personalChangeListeners.add(listener);
+      return () => personalChangeListeners.delete(listener);
+    },
+
     /** Returns the caller's configuration view, effective values, provenance, timing and conflicts. */
     get(user, sessionBaseRevision) {
       return getForSession(user, sessionBaseRevision);
@@ -259,6 +266,11 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
       };
       save();
       log("configuration-personal-updated", { user: user.userId, revision: result.personal.revision, layers: result.personal.layers.length });
+      for (const listener of [...personalChangeListeners]) {
+        try {
+          listener(user.userId, result.effective);
+        } catch {}
+      }
       return {
         updated: result.personal,
         configuration: getForSession(user, sessionBaseRevision),

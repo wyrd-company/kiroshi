@@ -18,14 +18,21 @@ import {
   AGENT_PROTOCOL_VERSION,
   agentReadiness,
   applyChange,
+  assignedPlugins,
   completeDeletion,
   connectAgent,
   disconnectAgent,
+  dispatchTo,
   emptyRouter,
+  endInvocation,
+  failedRequirement,
   isAgentValue,
   negotiateVersion,
+  reachConfirmed,
   recordReports,
+  releaseOutcome,
   routeFromAgent,
+  stopInvocation,
   visibleAgents,
 } from "@wyrd-company/kiroshi-service-contract";
 import { WebSocketServer } from "ws";
@@ -39,6 +46,7 @@ import {
   signChallenge,
   verifyChallenge,
 } from "../agent/crypto.mjs";
+import { cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
 import { readRecord, writeRecord } from "./store.mjs";
 
 export const AGENT_WS_PATH = "/ws/agent";
@@ -51,10 +59,24 @@ const DEFAULT_END_WAIT_MS = 5_000;
 const DEFAULT_REVOKE_WAIT_MS = 2_000;
 const DEFAULT_ENROLL_TTL_SECONDS = 600;
 const MAX_ENROLL_TTL_SECONDS = 24 * 60 * 60;
-const MAX_PAYLOAD_BYTES = 256 * 1024;
+const MAX_PAYLOAD_BYTES = 1024 * 1024;
+const PACKAGE_CHUNK_BYTES = 64 * 1024;
 const MISSED_HEARTBEATS_LIMIT = 3;
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
+const pluginVersionKey = (entry) => `${entry.pluginId}@${entry.version}`;
+const assignmentSignature = (assignment) =>
+  JSON.stringify(
+    [...assignment]
+      .sort((a, b) => a.pluginId.localeCompare(b.pluginId))
+      .map((entry) => ({
+        pluginId: entry.pluginId,
+        version: entry.version,
+        runtime: entry.runtime,
+        reachConfirmed: entry.reachConfirmed,
+        packages: entry.packages,
+      })),
+  );
 
 const refuseUpgrade = (socket, status, reason) => {
   socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -100,7 +122,9 @@ export function createAgents({
     confirmedReach: {},
     journalReports: [],
     terminationReports: [],
+    changeHistory: [],
   });
+  if (!Array.isArray(stored.changeHistory)) stored.changeHistory = [];
   let codes = readRecord(codesFile, []);
 
   // Runtime-only connection state (never persisted as connected across restarts).
@@ -110,9 +134,13 @@ export function createAgents({
   const allSockets = new Set();
   const transcripts = [];
   const runtimeState = new Map(); // agentId -> { connected, reconciled, serverState, observedServer }
+  let controllerActive = []; // PluginVersion[] currently active on the Controller
+  let changeLock = Promise.resolve();
 
   let pairingsBridge = null;
   let eventsBridge = null;
+  let pluginsBridge = null;
+  let dispatcherBridge = null;
 
   const getRuntime = (agentId) => {
     let entry = runtimeState.get(agentId);
@@ -178,22 +206,93 @@ export function createAgents({
   const controllerModel = (owners) => {
     const activePairings = pairingsBridge ? pairingsBridge.allContractPairings() : [];
     const activeSessions = pairingsBridge ? pairingsBridge.allContractSessions() : [];
+    const installedPlugins = pluginsBridge ? pluginsBridge.toControllerPlugins() : [];
     return {
       revision: stored.revision,
       owners,
       controller: {
         runtime: localRuntime(),
         reach: combined ? ["controller", "agent"] : ["controller"],
-        active: [],
+        active: [...controllerActive],
       },
       confirmedReach: stored.confirmedReach ?? {},
-      plugins: [],
+      plugins: installedPlugins,
       policies: stored.policies ?? [],
       bindings: stored.bindings ?? [],
       agents: stored.agents.map(toAgentModel),
       pairings: activePairings,
       sessions: activeSessions,
     };
+  };
+
+  /** Recomputes which installed plugins are active on the Controller itself and interrupts withdrawn Controller calls. */
+  const recomputeControllerActive = () => {
+    const previousIds = new Set(controllerActive.map((entry) => entry.pluginId));
+    if (!pluginsBridge || !pluginsBridge.isStartupValidated()) {
+      controllerActive = [];
+      return;
+    }
+    const model = controllerModel([]);
+    const assigned = assignedPlugins(model, undefined);
+    const next = [];
+    for (const pluginId of assigned.keys()) {
+      const installed = pluginsBridge.getInstalledPlugin(pluginId);
+      if (!installed || installed.pinned.trust.revokedAt !== null || !installed.pinned.manifest.release) continue;
+      const release = installed.pinned.manifest.release;
+      if (failedRequirement(release, model.controller.runtime, false) !== undefined) continue;
+      if (release.runtime === "javascript" && !reachConfirmed(model, { kind: "controller" }, model.controller.reach)) continue;
+      next.push({ pluginId, version: installed.version });
+    }
+    const nextIds = new Set(next.map((entry) => entry.pluginId));
+    controllerActive = next;
+    for (const prevId of previousIds) {
+      if (!nextIds.has(prevId)) {
+        const installed = pluginsBridge.getInstalledPlugin(prevId);
+        const reason = !installed || installed.pinned.trust.revokedAt !== null ? "access_revoked" : "withdrawn";
+        dispatcherBridge?.interruptControllerInvocations((entry) => entry.pluginId === prevId, reason);
+      }
+    }
+  };
+
+  /** Computes the `AssignedPlugin[]` payload for one Agent at the current revision. */
+  const buildAssignmentForAgent = (agent) => {
+    if (!pluginsBridge || !pluginsBridge.isStartupValidated() || agent.state !== "approved") return [];
+    const model = controllerModel([]);
+    const agentModel = toAgentModel(agent);
+    const assigned = assignedPlugins(model, agentModel);
+    const target = { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId };
+    const isReachConfirmed = reachConfirmed(model, target, agentModel.reach);
+    const entries = [];
+    for (const pluginId of assigned.keys()) {
+      const installed = pluginsBridge.getInstalledPlugin(pluginId);
+      if (!installed || installed.pinned.trust.revokedAt !== null || !installed.pinned.manifest.release) continue;
+      if (agentModel.runtime && failedRequirement(installed.pinned.manifest.release, agentModel.runtime, true) !== undefined) continue;
+      const entry = pluginsBridge.buildAgentAssignmentEntry(pluginId, { reachConfirmed: isReachConfirmed });
+      if (entry) entries.push(entry);
+    }
+    return entries;
+  };
+
+  /** Pushes updated assignments to connected, reconciled Agents whose effective assignment changed. */
+  const syncConnectedAgents = () => {
+    recomputeControllerActive();
+    for (const agent of stored.agents) {
+      if (agent.state !== "approved") continue;
+      const conn = connections.get(agent.agentId);
+      if (!conn || conn.phase !== "reconciled" || conn.socket.readyState !== conn.socket.OPEN || conn.revoking) continue;
+      const nextAssignment = buildAssignmentForAgent(agent);
+      if (assignmentSignature(conn.sentAssignment) === assignmentSignature(nextAssignment)) continue;
+      conn.sentAssignment = nextAssignment;
+      conn.sendFrame({ type: "assignment", revision: stored.revision, assignment: nextAssignment });
+      const nextPluginIds = new Set(nextAssignment.map((entry) => entry.pluginId));
+      // Withdraw any running or pending-answer invocation whose plugin ID was removed from this Agent.
+      for (const inv of [...conn.invocations.values()]) {
+        if (!nextPluginIds.has(inv.plugin.pluginId)) {
+          inv.markWithdrawn();
+        }
+      }
+    }
+    eventsBridge?.notifyAvailabilityChanged?.();
   };
 
   const wsServer = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
@@ -233,6 +332,11 @@ export function createAgents({
       agentId: null,
       environmentId: null,
       reconcileRevision: null,
+      sentAssignment: [],
+      acknowledgedRevision: -1,
+      acknowledgedAssignment: [],
+      activePlugins: new Set(),
+      invocations: new Map(), // invocationId -> remote invocation state
       expectedEndPairings: new Set(),
       heldPairings: new Set(),
       pendingPairs: new Map(), // pairingId -> { resolve, reject, timer }
@@ -326,17 +430,51 @@ export function createAgents({
       }
       if (wasConfirmed && observation.state !== "confirmed") {
         eventsBridge?.notifyHolderLost(agent.server.environmentId, "server_lost");
+        for (const inv of [...conn.invocations.values()]) {
+          inv.markServerLost();
+        }
+        eventsBridge?.notifyAvailabilityChanged?.();
       }
       if (observation.state === "confirmed" && observation.environmentId === agent.server.environmentId) {
         for (const waiter of [...conn.confirmWaiters]) waiter();
+        if (!wasConfirmed) eventsBridge?.notifyAvailabilityChanged?.();
       }
     };
 
     const checkRevokeDone = () => {
-      if (conn.revoking && conn.heldPairings.size === 0 && conn.revokeWaiter) {
+      if (conn.revoking && conn.heldPairings.size === 0 && conn.invocations.size === 0 && conn.revokeWaiter) {
         const finish = conn.revokeWaiter;
         conn.revokeWaiter = null;
         finish();
+      }
+    };
+
+    const handlePackageRequest = (integrity) => {
+      const allowed = conn.sentAssignment.some((entry) =>
+        (entry.packages ?? []).some((ref) => ref.integrity === integrity),
+      );
+      if (!allowed) {
+        failProtocol(`Agent requested tarball ${integrity} outside its effective assignment.`);
+        return;
+      }
+      const bytes = pluginsBridge?.getTarballBytes?.(integrity);
+      if (!bytes) {
+        failProtocol(`Requested tarball ${integrity} is missing from the Controller store.`);
+        return;
+      }
+      if (bytes.length === 0) {
+        sendFrame({ type: "package_chunk", integrity, offset: 0, data: "", last: true });
+        return;
+      }
+      for (let offset = 0; offset < bytes.length; offset += PACKAGE_CHUNK_BYTES) {
+        const end = Math.min(offset + PACKAGE_CHUNK_BYTES, bytes.length);
+        sendFrame({
+          type: "package_chunk",
+          integrity,
+          offset,
+          data: bytes.subarray(offset, end).toString("base64"),
+          last: end >= bytes.length,
+        });
       }
     };
 
@@ -555,7 +693,9 @@ export function createAgents({
 
         const activeGrants = pairingsBridge ? pairingsBridge.grantsForAgent(agent.agentId) : [];
         const endPairings = [...pendingEnds];
+        const initialAssignment = buildAssignmentForAgent(agent);
         conn.reconcileRevision = stored.revision;
+        conn.sentAssignment = initialAssignment;
         conn.expectedEndPairings = new Set(endPairings);
         conn.heldPairings = new Set([...activeGrants.map((grant) => grant.pairingId), ...endPairings]);
         conn.phase = "reconciling";
@@ -565,7 +705,7 @@ export function createAgents({
           revision: stored.revision,
           agentId: agent.agentId,
           environmentId: agent.server.environmentId,
-          assignment: [],
+          assignment: initialAssignment,
           pairings: activeGrants,
           endPairings,
           acknowledged: {
@@ -578,6 +718,10 @@ export function createAgents({
       }
 
       if (conn.phase === "reconciling") {
+        if (message.type === "package_request") {
+          handlePackageRequest(message.integrity);
+          return;
+        }
         if (message.type !== "reconciled") {
           failProtocol("Expected reconciled after reconcile.");
           return;
@@ -602,6 +746,9 @@ export function createAgents({
         }
         agent.pendingEndPairings = (agent.pendingEndPairings ?? []).filter((id) => !conn.expectedEndPairings.has(id));
         agent.acknowledged = { revision: message.revision, active: [...message.active] };
+        conn.acknowledgedRevision = message.revision;
+        conn.acknowledgedAssignment = [...conn.sentAssignment];
+        conn.activePlugins = new Set(message.active.map(pluginVersionKey));
         saveAgents();
 
         const rt = getRuntime(agent.agentId);
@@ -611,7 +758,15 @@ export function createAgents({
         conn.controllerSeq += 1;
         sendFrame({ type: "heartbeat", seq: conn.controllerSeq });
         startHeartbeatLoop();
-        log("agent-reconciled", { agentId: agent.agentId, revision: message.revision, serverState: rt.serverState });
+        // If an owner change bumped stored.revision while this Agent was reconciling, push the
+        // newer assignment immediately after reconciliation finishes.
+        const latestAssignment = buildAssignmentForAgent(agent);
+        if (assignmentSignature(conn.sentAssignment) !== assignmentSignature(latestAssignment)) {
+          conn.sentAssignment = latestAssignment;
+          sendFrame({ type: "assignment", revision: stored.revision, assignment: latestAssignment });
+        }
+        eventsBridge?.notifyAvailabilityChanged?.();
+        log("agent-reconciled", { agentId: agent.agentId, revision: message.revision, serverState: rt.serverState, active: message.active.length });
         return;
       }
 
@@ -624,6 +779,56 @@ export function createAgents({
       }
 
       switch (message.type) {
+        case "package_request": {
+          handlePackageRequest(message.integrity);
+          return;
+        }
+        case "assignment_ack": {
+          agent.acknowledged = { revision: message.revision, active: [...message.active] };
+          conn.acknowledgedRevision = message.revision;
+          conn.acknowledgedAssignment = [...conn.sentAssignment];
+          conn.activePlugins = new Set(message.active.map(pluginVersionKey));
+          saveAgents();
+          eventsBridge?.notifyAvailabilityChanged?.();
+          log("agent-assignment-ack", { agentId: agent.agentId, revision: message.revision, active: message.active.length });
+          return;
+        }
+        case "dispatch_accepted": {
+          const inv = conn.invocations.get(message.invocationId);
+          inv?.onAccepted();
+          return;
+        }
+        case "dispatch_refused": {
+          const inv = conn.invocations.get(message.invocationId);
+          conn.invocations.delete(message.invocationId);
+          router = endInvocation(router, message.invocationId);
+          inv?.onRefused(message.reason);
+          checkRevokeDone();
+          return;
+        }
+        case "host_request": {
+          const inv = conn.invocations.get(message.invocationId);
+          inv?.onHostRequest(message.requestId, message.operation, message.input);
+          return;
+        }
+        case "host_outcome": {
+          const inv = conn.invocations.get(message.invocationId);
+          inv?.onHostOutcome(message.requestId, message.outcome);
+          return;
+        }
+        case "result": {
+          const inv = conn.invocations.get(message.invocationId);
+          inv?.onResult(message.outcome);
+          return;
+        }
+        case "terminated": {
+          const inv = conn.invocations.get(message.invocationId);
+          conn.invocations.delete(message.invocationId);
+          router = endInvocation(router, message.invocationId);
+          inv?.onTerminated(message.progress);
+          checkRevokeDone();
+          return;
+        }
         case "paired": {
           const pending = conn.pendingPairs.get(message.pairingId);
           if (!pending) {
@@ -715,6 +920,10 @@ export function createAgents({
         waiter.resolve(null);
         conn.pendingEnds.delete(pairingId);
       }
+      for (const [invocationId, inv] of [...conn.invocations.entries()]) {
+        conn.invocations.delete(invocationId);
+        inv.onConnectionLost();
+      }
       if (conn.revokeWaiter) {
         const finish = conn.revokeWaiter;
         conn.revokeWaiter = null;
@@ -730,20 +939,24 @@ export function createAgents({
         if (agent && !conn.revoking) {
           eventsBridge?.notifyHolderLost(agent.server.environmentId, "connection_lost");
         }
+        eventsBridge?.notifyAvailabilityChanged?.();
         log("agent-disconnected", { agentId: conn.agentId, connectionId });
       }
     });
   };
 
-  /** Sends `revoke` to a connected Agent and waits a bounded time for deletion acknowledgements. */
+  /** Sends `revoke` to a connected Agent and waits a bounded time for terminations and deletion acks. */
   async function revokeLiveConnection(agent) {
     const conn = connections.get(agent.agentId);
     if (!conn) return;
     conn.revoking = true;
     eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
+    for (const inv of [...conn.invocations.values()]) {
+      inv.markRevoked();
+    }
     if (conn.phase === "reconciled" && conn.socket.readyState === conn.socket.OPEN) {
       const wait =
-        conn.heldPairings.size > 0
+        conn.heldPairings.size > 0 || conn.invocations.size > 0
           ? new Promise((resolve) => {
               const timer = setTimeout(() => {
                 conn.revokeWaiter = null;
@@ -765,10 +978,56 @@ export function createAgents({
   return {
     controllerIdentity,
 
-    /** Connects the pairings and events components once constructed. */
-    attach({ pairings, events }) {
-      pairingsBridge = pairings;
-      eventsBridge = events;
+    /** Connects pairings, events, plugin manager, and operation dispatcher once constructed. */
+    attach({ pairings, events, plugins, dispatcher }) {
+      if (pairings) pairingsBridge = pairings;
+      if (events) eventsBridge = events;
+      if (plugins) pluginsBridge = plugins;
+      if (dispatcher) dispatcherBridge = dispatcher;
+      recomputeControllerActive();
+    },
+
+    /** Returns the full contract ControllerModel snapshot for a given caller userId. */
+    getControllerModel(userId) {
+      const user = userId ? accounts.user(userId) : null;
+      const owners = user?.owner ? [user.userId] : [];
+      return controllerModel(owners);
+    },
+
+    /** Returns a snapshot of current policies for plugin removal validation. */
+    getPoliciesSnapshot: () => stored.policies.map((policy) => ({ name: policy.name, plugins: [...policy.plugins] })),
+
+    /** Returns placement/policy change history (owner-only). */
+    getChangeHistory(user) {
+      if (!user?.owner) {
+        throw new AgentApiError(403, { code: "denied", message: "Only a service owner can read placement change history.", reason: "not_owner" });
+      }
+      return { revision: stored.revision, history: [...stored.changeHistory].reverse() };
+    },
+
+    /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
+    syncAfterPluginMutation(actor, kind, pluginId) {
+      const beforeRevision = stored.revision;
+      if (kind === "plugin.pin" || kind === "plugin.revoke_trust") {
+        // Bump revision when an assigned plugin's pin or trust changes so connected Agents acknowledge the new revision.
+        const isAssignedAnywhere = stored.policies.some((p) => p.plugins.includes(pluginId));
+        if (isAssignedAnywhere) {
+          stored.revision += 1;
+          stored.changeHistory.push({
+            revision: stored.revision,
+            kind,
+            pluginId,
+            owner: actor ? { userId: actor.userId, name: actor.name ?? null, email: actor.email ?? null, subject: actor.subject } : null,
+            at: new Date(clock()).toISOString(),
+            exposure: [],
+          });
+          saveAgents();
+        }
+      }
+      syncConnectedAgents();
+      if (stored.revision !== beforeRevision) {
+        log("plugin-mutation-synced", { kind, pluginId, revision: stored.revision });
+      }
     },
 
     handles: (pathname) => pathname === AGENT_WS_PATH,
@@ -828,12 +1087,15 @@ export function createAgents({
     },
 
     /** Contract `GET /v1/agents`: all Agents for an owner, paired Agents for other users. */
-    listForUser(user) {
+    listForUser(user, callerKind = "user") {
+      if (callerKind === "thread-session") {
+        throw new AgentApiError(403, { code: "denied", message: "A thread session reads only its approved tools.", reason: "outside_session_scope" });
+      }
       const owners = user.owner ? [user.userId] : [];
       const model = controllerModel(owners);
       const callerPairings = pairingsBridge ? pairingsBridge.contractPairingsForUser(user.userId) : [];
       const visible = visibleAgents(model, {
-        kind: "user",
+        kind: callerKind,
         userId: user.userId,
         authentication: "ok",
         enabled: [],
@@ -848,88 +1110,387 @@ export function createAgents({
     },
 
     /** Contract `POST /v1/changes`: applies owner placement/Agent lifecycle changes through `applyChange`. */
-    async applyOwnerChange(user, request) {
-      const owners = user.owner ? [user.userId] : [];
-      const before = controllerModel(owners);
-      const outcome = applyChange(before, { userId: user.userId, kind: "user" }, request);
-      if (outcome.outcome === "error") {
-        const status = outcome.error.code === "denied" ? 403 : outcome.error.code === "refused" ? 409 : 400;
-        throw new AgentApiError(status, outcome.error);
-      }
-      if (outcome.result.outcome !== "applied") return outcome.result;
-
-      const after = outcome.state;
-      const revokedAgents = [];
-      const reidentifiedAgents = [];
-
-      for (const nextAgent of after.agents) {
-        const current = findStored(nextAgent.agentId);
-        if (!current) continue;
-        const wasApproved = current.state === "approved";
-        const wasState = current.state;
-        const oldEnvId = current.server.environmentId;
-
-        current.state = nextAgent.state;
-        current.tags = [...nextAgent.tags];
-        current.server = nextAgent.server;
-
-        if (wasState !== "revoked" && nextAgent.state === "revoked") {
-          // Remove public key from accepted set on revocation.
-          current.publicKey = null;
-          revokedAgents.push({ agent: current, oldEnvId });
-        } else if (wasApproved && oldEnvId !== nextAgent.server.environmentId) {
-          reidentifiedAgents.push({ agent: current, oldEnvId });
+    applyOwnerChange(user, request, callerKind = "user") {
+      const run = async () => {
+        const owners = user.owner ? [user.userId] : [];
+        const before = controllerModel(owners);
+        const outcome = applyChange(before, { userId: user.userId, kind: callerKind }, request);
+        if (outcome.outcome === "error") {
+          const status = outcome.error.code === "denied" ? 403 : outcome.error.code === "refused" ? 409 : 400;
+          throw new AgentApiError(status, outcome.error);
         }
+        if (outcome.result.outcome !== "applied") return outcome.result;
+
+        // Synchronize durable plugin manager state for `plugin.pin` and `plugin.remove` before
+        // committing the new assignment revision.
+        if (pluginsBridge) {
+          if (request.change.kind === "plugin.pin") {
+            pluginsBridge.pinVersion(user, {
+              pluginId: request.change.pluginId,
+              version: request.change.version,
+              confirmRuntimeChange: true,
+              controllerModel: before,
+            });
+          } else if (request.change.kind === "plugin.remove") {
+            pluginsBridge.removePlugin(user, {
+              pluginId: request.change.pluginId,
+              policies: stored.policies,
+            });
+          }
+        }
+
+        const after = outcome.state;
+        const revokedAgents = [];
+        const reidentifiedAgents = [];
+
+        for (const nextAgent of after.agents) {
+          const current = findStored(nextAgent.agentId);
+          if (!current) continue;
+          const wasApproved = current.state === "approved";
+          const wasState = current.state;
+          const oldEnvId = current.server.environmentId;
+
+          current.state = nextAgent.state;
+          current.tags = [...nextAgent.tags];
+          current.server = nextAgent.server;
+
+          if (wasState !== "revoked" && nextAgent.state === "revoked") {
+            current.publicKey = null;
+            revokedAgents.push({ agent: current, oldEnvId });
+          } else if (wasApproved && oldEnvId !== nextAgent.server.environmentId) {
+            reidentifiedAgents.push({ agent: current, oldEnvId });
+          }
+        }
+
+        stored.revision = after.revision;
+        stored.policies = [...after.policies];
+        stored.bindings = [...after.bindings];
+        stored.confirmedReach = { ...after.confirmedReach };
+        stored.changeHistory.push({
+          revision: stored.revision,
+          kind: request.change.kind,
+          change: request.change,
+          owner: { userId: user.userId, name: user.name ?? null, email: user.email ?? null, subject: user.subject },
+          at: new Date(clock()).toISOString(),
+          exposure: Array.isArray(request.confirm) ? [...request.confirm] : [],
+        });
+        saveAgents();
+
+        for (const { agent } of revokedAgents) {
+          eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
+          const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_revoked") : [];
+          if (ended.length > 0) {
+            agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
+            saveAgents();
+          }
+          await revokeLiveConnection(agent);
+          const rt = getRuntime(agent.agentId);
+          rt.connected = false;
+          rt.reconciled = false;
+        }
+
+        for (const { agent, oldEnvId } of reidentifiedAgents) {
+          eventsBridge?.notifyHolderLost(oldEnvId, "server_lost");
+          const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_identity_changed") : [];
+          if (ended.length > 0) {
+            agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
+            saveAgents();
+          }
+          const rt = getRuntime(agent.agentId);
+          rt.serverState = "unconfirmed";
+          rt.observedServer = undefined;
+          rt.connected = false;
+          rt.reconciled = false;
+          const conn = connections.get(agent.agentId);
+          if (conn) {
+            connections.delete(agent.agentId);
+            router = disconnectAgent(router, conn.connectionId).router;
+            conn.closeNormally(1000, "identity_changed");
+          }
+        }
+
+        syncConnectedAgents();
+        log("change-applied", { kind: request.change.kind, revision: stored.revision, user: user.userId });
+        return outcome.result;
+      };
+      const next = changeLock.then(run, run);
+      changeLock = next.catch(() => {});
+      return next;
+    },
+
+    /**
+     * Dispatches one authorized invocation over the target Agent's live WebSocket connection.
+     * Never redirects to the Controller or any other Agent; enforces per-plugin readiness,
+     * live reauthorization before host_perform, resume, and result, and immediate interruption
+     * on cancellation, timeout, revocation, withdrawal, server loss, or disconnect.
+     */
+    dispatchRemoteInvocation({
+      invocationId,
+      callId,
+      target,
+      plugin,
+      operation,
+      input,
+      caller,
+      thread,
+      deadlineAt,
+      recheckAccess,
+      authorizeAgentHostOp,
+      runControllerHostOp,
+      validateResult,
+    }) {
+      const targetNamed = { kind: "server", environmentId: target.environmentId };
+      const failNow = (reason, message) => ({
+        stop: () => {},
+        promise: Promise.resolve({
+          outcome: "error",
+          error: { code: "unavailable", reason, target: targetNamed, message },
+          effects: [],
+          progress: "not_started",
+        }),
+      });
+
+      const agent = findStored(target.agentId);
+      if (!agent || agent.state !== "approved" || agent.server.environmentId !== target.environmentId) {
+        return failNow(agent?.state === "revoked" ? "agent_revoked" : "no_agent", "No approved Agent is registered for this server.");
+      }
+      const conn = connections.get(agent.agentId);
+      const rt = getRuntime(agent.agentId);
+      if (!conn || conn.socket.readyState !== conn.socket.OPEN) {
+        return failNow("agent_disconnected", "The server's Kiroshi Agent is disconnected.");
+      }
+      if (conn.phase !== "reconciled") {
+        return failNow("reconciling", "The server's Kiroshi Agent is still reconciling.");
+      }
+      if (conn.revoking) {
+        return failNow("agent_revoked", "The server's Kiroshi Agent was revoked.");
+      }
+      if (rt.serverState !== "confirmed") {
+        const reason = rt.serverState === "changed" ? "server_changed" : rt.serverState === "unavailable" ? "server_unavailable" : "server_unconfirmed";
+        return failNow(reason, "The server alongside this Kiroshi Agent is not confirmed.");
+      }
+      const pvKey = pluginVersionKey(plugin);
+      const currentEntry = conn.sentAssignment.find((entry) => pluginVersionKey(entry) === pvKey);
+      const ackedEntry = conn.acknowledgedAssignment.some((entry) => pluginVersionKey(entry) === pvKey);
+      if (!currentEntry || !ackedEntry || !conn.activePlugins.has(pvKey)) {
+        return failNow(currentEntry ? "reconciling" : "not_assigned", "This plugin version is not active on the target Agent.");
+      }
+      if (!currentEntry.reachConfirmed) {
+        return failNow("exposure_unconfirmed", "This plugin's reach on the target Agent awaits owner confirmation.");
       }
 
-      stored.revision = after.revision;
-      stored.policies = [...after.policies];
-      stored.bindings = [...after.bindings];
-      stored.confirmedReach = { ...after.confirmedReach };
-      saveAgents();
-
-      // Side effects for revoked/replaced Agents: notify active subscribers with `agent_revoked`
-      // first, then record ended pairings as deletion_unconfirmed and ask any connected Agent to
-      // end them within a bounded wait before closing.
-      for (const { agent } of revokedAgents) {
-        eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
-        const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_revoked") : [];
-        if (ended.length > 0) {
-          agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
-          saveAgents();
-        }
-        await revokeLiveConnection(agent);
-        const rt = getRuntime(agent.agentId);
-        rt.connected = false;
-        rt.reconciled = false;
+      const routed = dispatchTo(router, agent.agentId, invocationId);
+      if ("refused" in routed) {
+        return failNow("agent_disconnected", "The server's Kiroshi Agent is disconnected.");
       }
+      router = routed.router;
 
-      // Side effects for re-identified Agents (`agent.identity`): notify active subscribers with
-      // `server_lost`, end old server pairings, reset confirmation to unconfirmed, and disconnect
-      // the old connection immediately so the Agent cannot appear connected for the new identity
-      // until it reconnects and reconciles with its new approved `environmentId` and `endPairings`.
-      for (const { agent, oldEnvId } of reidentifiedAgents) {
-        eventsBridge?.notifyHolderLost(oldEnvId, "server_lost");
-        const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_identity_changed") : [];
-        if (ended.length > 0) {
-          agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
-          saveAgents();
-        }
-        const rt = getRuntime(agent.agentId);
-        rt.serverState = "unconfirmed";
-        rt.observedServer = undefined;
-        rt.connected = false;
-        rt.reconciled = false;
-        const conn = connections.get(agent.agentId);
-        if (conn) {
-          connections.delete(agent.agentId);
-          router = disconnectAgent(router, conn.connectionId).router;
-          conn.closeNormally(1000, "identity_changed");
-        }
-      }
+      let resolvePromise;
+      const promise = new Promise((resolve) => {
+        resolvePromise = resolve;
+      });
 
-      log("change-applied", { kind: request.change.kind, revision: stored.revision, user: user.userId });
-      return outcome.result;
+      const effects = [];
+      let settled = false;
+      let answered = "none"; // none | accepted | refused
+      let withdrawn = false;
+      let serverLost = false;
+      let revoked = false;
+      let cancelSent = false;
+      const hostAborts = new Set();
+
+      const abortPendingHostOps = () => {
+        for (const ac of [...hostAborts]) {
+          if (!ac.signal.aborted) ac.abort();
+        }
+        hostAborts.clear();
+      };
+
+      const finishCaller = (result) => {
+        if (settled) return;
+        settled = true;
+        abortPendingHostOps();
+        resolvePromise(result);
+      };
+
+      const sendCancelOnce = (reason) => {
+        if (cancelSent || revoked || conn.revoking || serverLost) return;
+        const effectiveReason = withdrawn ? "withdrawn" : reason;
+        cancelSent = true;
+        router = stopInvocation(router, invocationId);
+        if (conn.socket.readyState === conn.socket.OPEN) {
+          conn.sendFrame({ type: "cancel", invocationId, reason: effectiveReason });
+        }
+      };
+
+      const inv = {
+        invocationId,
+        plugin,
+        stop(kind, reason) {
+          if (settled) return;
+          const err =
+            kind === "cancelled"
+              ? cancelledError()
+              : kind === "timeout"
+                ? timeoutError()
+                : interruptedError(reason ?? "access_revoked", targetNamed);
+          const cancelReason = kind === "cancelled" ? "cancelled" : kind === "timeout" ? "timeout" : reason ?? "access_revoked";
+          sendCancelOnce(cancelReason);
+          finishCaller({ outcome: "error", error: err, effects, progress: "in_worker" });
+        },
+        markWithdrawn() {
+          withdrawn = true;
+          abortPendingHostOps();
+          if (answered === "accepted") {
+            sendCancelOnce("withdrawn");
+            finishCaller({ outcome: "error", error: interruptedError("withdrawn", targetNamed), effects, progress: "in_worker" });
+          } else {
+            finishCaller({ outcome: "error", error: interruptedError("withdrawn", targetNamed), effects, progress: "not_started" });
+          }
+        },
+        markServerLost() {
+          serverLost = true;
+          router = stopInvocation(router, invocationId);
+          finishCaller({ outcome: "error", error: interruptedError("server_lost", targetNamed), effects, progress: "in_worker" });
+        },
+        markRevoked() {
+          revoked = true;
+          router = stopInvocation(router, invocationId);
+          finishCaller({ outcome: "error", error: interruptedError("agent_revoked", targetNamed), effects, progress: "in_worker" });
+        },
+        onConnectionLost() {
+          finishCaller({ outcome: "error", error: interruptedError("connection_lost", targetNamed), effects, progress: "in_worker" });
+        },
+        onAccepted() {
+          answered = "accepted";
+          if (withdrawn && !serverLost && !revoked && !conn.revoking) {
+            sendCancelOnce("withdrawn");
+          }
+        },
+        onRefused(reason) {
+          answered = "refused";
+          const mapped =
+            reason === "server_not_confirmed"
+              ? rt.serverState === "changed"
+                ? "server_changed"
+                : rt.serverState === "unavailable"
+                  ? "server_unavailable"
+                  : "server_unconfirmed"
+              : "not_assigned";
+          finishCaller({
+            outcome: "error",
+            error: { code: "unavailable", reason: mapped, target: targetNamed, message: `The Agent refused dispatch (${reason}).` },
+            effects,
+            progress: "not_started",
+          });
+        },
+        async onHostRequest(requestId, hostOpName, hostInput) {
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          const check = await recheckAccess("host_operation", { operation: hostOpName, input: hostInput });
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          if (!check?.ok) {
+            inv.stop("interrupted", check?.reason ?? "access_revoked");
+            return;
+          }
+
+          const effect = { requestId, operation: hostOpName, status: "in_flight", startedAt: new Date().toISOString() };
+          effects.push(effect);
+
+          const agentAuth = authorizeAgentHostOp({ operation: hostOpName, input: hostInput });
+          if (agentAuth !== null) {
+            if (agentAuth.perform) {
+              conn.sendFrame({ type: "host_perform", invocationId, requestId, authorization: agentAuth.authorization });
+              return;
+            }
+            effect.finishedAt = new Date().toISOString();
+            effect.status = "failed";
+            const resumeCheck = await recheckAccess("resume", { requestId, operation: hostOpName });
+            if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+            if (!resumeCheck?.ok) {
+              inv.stop("interrupted", resumeCheck?.reason ?? "access_revoked");
+              return;
+            }
+            conn.sendFrame({ type: "resume", invocationId, requestId, outcome: agentAuth.outcome });
+            return;
+          }
+
+          // Controller-side host operation (`state.read`, `state.write`, `plugin.invoke`).
+          const ac = new AbortController();
+          hostAborts.add(ac);
+          let hostOutcome;
+          try {
+            hostOutcome = await runControllerHostOp({ requestId, operation: hostOpName, input: hostInput, signal: ac.signal });
+            effect.finishedAt = new Date().toISOString();
+            effect.status = hostOutcome && Object.hasOwn(hostOutcome, "result") ? "completed" : "failed";
+          } catch {
+            effect.finishedAt = new Date().toISOString();
+            effect.status = ac.signal.aborted || settled ? "unconfirmed" : "failed";
+            hostOutcome = { error: { code: "backend_failed", message: "The host operation failed." } };
+          } finally {
+            hostAborts.delete(ac);
+          }
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          const resumeCheck = await recheckAccess("resume", { requestId, operation: hostOpName });
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          if (!resumeCheck?.ok) {
+            inv.stop("interrupted", resumeCheck?.reason ?? "access_revoked");
+            return;
+          }
+          conn.sendFrame({ type: "resume", invocationId, requestId, outcome: hostOutcome });
+        },
+        async onHostOutcome(requestId, outcome) {
+          const effect = effects.find((item) => item.requestId === requestId);
+          if (effect) {
+            effect.finishedAt = new Date().toISOString();
+            effect.status = outcome && Object.hasOwn(outcome, "result") ? "completed" : "failed";
+          }
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          const resumeCheck = await recheckAccess("resume", { requestId });
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          if (!resumeCheck?.ok) {
+            inv.stop("interrupted", resumeCheck?.reason ?? "access_revoked");
+            return;
+          }
+          conn.sendFrame({ type: "resume", invocationId, requestId, outcome });
+        },
+        async onResult(outcome) {
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          const check = await recheckAccess("result", {});
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
+          if (!check?.ok) {
+            inv.stop("interrupted", check?.reason ?? "access_revoked");
+            return;
+          }
+          conn.invocations.delete(invocationId);
+          router = endInvocation(router, invocationId);
+          const released = releaseOutcome({ callId, operation, target }, outcome, validateResult);
+          if (released.outcome === "result") {
+            finishCaller({ outcome: "result", result: released.result, effects, progress: "ended" });
+          } else {
+            finishCaller({ outcome: "error", error: released.error, effects, progress: "ended" });
+          }
+        },
+        onTerminated(progress) {
+          finishCaller({ outcome: "error", error: interruptedError("connection_lost", targetNamed), effects, progress });
+        },
+      };
+
+      conn.invocations.set(invocationId, inv);
+      conn.sendFrame({
+        type: "dispatch",
+        invocationId,
+        agentId: agent.agentId,
+        environmentId: target.environmentId,
+        revision: conn.acknowledgedRevision,
+        plugin: { pluginId: plugin.pluginId, version: plugin.version },
+        operation: operation.name,
+        input,
+        caller,
+        ...(thread ? { thread } : {}),
+        deadlineAt: new Date(deadlineAt).toISOString(),
+      });
+
+      return { stop: inv.stop, promise };
     },
 
     /** Returns the approved Agent record for `environmentId`, or null. */

@@ -135,6 +135,8 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
         // Use the single-connection RPC stream directly so server disconnect ends the stream
         // immediately rather than silently reconnecting without environment reconfirmation.
         watchThreads: (signal) => threadEvents(client.rpc.stream("orchestration.subscribeShell", { requestCompletionMarker: true }, { signal })),
+        readThread: async (threadId, signal) => client.rpc.request("orchestration.getThread", { threadId }, { signal }),
+        threadCommand: async (threadId, command, args, signal) => client.rpc.request("orchestration.dispatchCommand", { threadId, command, ...(args !== undefined ? { args } : {}) }, { signal }),
         close: () => client.close(),
       };
     },
@@ -198,9 +200,18 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
   let ended = readRecord(endedFile, []);
   const live = new Map();
   const making = new Set();
+  const pairingEndedListeners = new Set();
   const now = () => new Date(clock()).toISOString();
   const credentialFile = (pairingId) => join(credentials, `${pairingId}.json`);
   let eventsRef = events;
+
+  const notifyEndedListeners = (record) => {
+    for (const listener of [...pairingEndedListeners]) {
+      try {
+        listener(record);
+      } catch {}
+    }
+  };
 
   const authorizeDestination = (serverUrl, user) => {
     if (!policy) return;
@@ -315,6 +326,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
   const forget = (record) => {
     delete records[record.pairingId];
     writeRecord(recordsFile, records);
+    notifyEndedListeners(record);
   };
 
   // Pairs the user with the server at `serverUrl` once it proves to be the environment they named.
@@ -422,6 +434,57 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       eventsRef = nextEvents;
     },
 
+    /** Registers a listener invoked whenever any pairing ends or is rejected. Returns an unsubscribe fn. */
+    onPairingEnded(listener) {
+      pairingEndedListeners.add(listener);
+      return () => pairingEndedListeners.delete(listener);
+    },
+
+    /** Executes `thread.read` or `thread.command` through a Controller-held pairing. */
+    async performThreadOp(user, environmentId, { operation, threadId, command, args, signal } = {}) {
+      const record = find(user, environmentId);
+      if (!record) {
+        throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
+      }
+      if (holderOf(record) !== "controller") {
+        throw new PairingError(503, "unavailable", "This server is paired through a Kiroshi Agent; address that server's Agent.", { reason: "not_assigned", target: { kind: "server", environmentId } });
+      }
+      authorizeDestination(record.serverUrl, user);
+      const holder = holderFor(record);
+      const exec = async (opSignal) => {
+        const combinedSignal = signal ? AbortSignal.any([opSignal, signal]) : opSignal;
+        const reported = await holder.connection.environmentId(combinedSignal);
+        if (reported !== environmentId) {
+          throw new PairingError(503, "unavailable", "The paired server reported a different identity.", { reason: "server_changed", target: { kind: "server", environmentId } });
+        }
+        if (operation === "thread.read") {
+          if (typeof holder.connection.readThread !== "function") {
+            throw new PairingError(502, "backend_failed", "The T3 Code server connector does not support thread reads.");
+          }
+          return holder.connection.readThread(threadId, combinedSignal);
+        }
+        if (operation === "thread.command") {
+          if (typeof holder.connection.threadCommand !== "function") {
+            throw new PairingError(502, "backend_failed", "The T3 Code server connector does not support thread commands.");
+          }
+          return holder.connection.threadCommand(threadId, command, args, combinedSignal);
+        }
+        throw new PairingError(400, "invalid_input", `Unsupported thread operation ${operation}.`, { reason: "malformed_request" });
+      };
+      try {
+        return await use(holder, exec);
+      } catch (error) {
+        if (error instanceof PairingError) throw error;
+        const effect = classify(error);
+        if (effect.effect === "session_rejected") {
+          forget(record);
+          await end(holder, record, "session_rejected");
+          throw new PairingError(403, "denied", "Your server pairing session was rejected.", { reason: "no_pairing" });
+        }
+        throw new PairingError(503, "unavailable", "The paired T3 Code server could not complete the thread operation.", { reason: "server_unavailable", target: { kind: "server", environmentId } });
+      }
+    },
+
     /** Internal lookups for the Agent manager and events component. */
     findForUser: (user, environmentId) => find(user, environmentId) ?? null,
     getById: (pairingId) => records[pairingId] ?? null,
@@ -479,6 +542,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       if (target.length === 0) return [];
       for (const record of target) {
         delete records[record.pairingId];
+        notifyEndedListeners(record);
         eventsRef?.notifyPairingEnded(record.pairingId);
         appendEnded({
           pairingId: record.pairingId,

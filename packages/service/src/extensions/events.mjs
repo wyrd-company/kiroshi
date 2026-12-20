@@ -3,7 +3,7 @@
 // closed socket. The session is checked again when it ends: signing out or reaching its expiry
 // closes every socket it authenticated. Thread subscriptions observe the server through the
 // caller's own pairing, so a user receives events only from servers they paired.
-import { acceptsVersion, API_VERSION, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, decideSubscription, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { WebSocketServer } from "ws";
 
 import { allowedCaller } from "./api.mjs";
@@ -56,6 +56,8 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   const server = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const sessions = new Map();
   const agentSubs = new Set();
+  const availabilitySubs = new Set();
+  let availabilityProvider = null;
 
   const fail = (socket, error) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "error", error }));
@@ -79,6 +81,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (!subscription) return;
       subscriptions.delete(id);
       if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
+      if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
       subscription.abort.abort();
       send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
     };
@@ -187,10 +190,68 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     function onMessage(message) {
       if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
       if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
-      subscriptions.set(message.subscriptionId, { abort: new AbortController(), seq: 0 });
-      // No plugin is installed before the plugin work lands, so where plugins are active never
-      // changes and an availability subscription receives no event until it does.
-      if (message.topic === "availability") return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      if (entry.kind === "thread-session") {
+        const model = agents?.getControllerModel?.(entry.user.userId) ?? {
+          revision: 0,
+          owners: [],
+          controller: { runtime: undefined, reach: ["controller"], active: [] },
+          confirmedReach: {},
+          plugins: [],
+          policies: [],
+          bindings: [],
+          agents: [],
+          pairings: [],
+          sessions: [],
+        };
+        const decision = decideSubscription(
+          model,
+          {
+            kind: "thread-session",
+            userId: entry.user.userId,
+            sessionId: entry.sessionId,
+            authentication: "ok",
+            enabled: [],
+            grants: {},
+            pairings: pairings.contractPairingsForUser(entry.user.userId),
+            thread: entry.thread,
+            tools: entry.tools,
+          },
+          message,
+        );
+        if (decision.outcome === "error") {
+          send({ type: "subscription_ended", subscriptionId: message.subscriptionId, error: decision.error });
+          return;
+        }
+      }
+      const sub = { abort: new AbortController(), seq: 0 };
+      subscriptions.set(message.subscriptionId, sub);
+      if (message.topic === "availability") {
+        const currentView = availabilityProvider ? availabilityProvider(entry.user, entry.baseRevision) : null;
+        const availSub = {
+          id: message.subscriptionId,
+          user: entry.user,
+          baseRevision: entry.baseRevision,
+          lastSerialized: currentView ? JSON.stringify(currentView.plugins) : null,
+          push(view) {
+            if (!subscriptions.has(message.subscriptionId)) return;
+            const serialized = JSON.stringify(view.plugins);
+            if (serialized === availSub.lastSerialized) return;
+            availSub.lastSerialized = serialized;
+            const outbound = {
+              type: "event",
+              subscriptionId: message.subscriptionId,
+              seq: sub.seq + 1,
+              event: { topic: "availability", revision: view.revision, plugins: view.plugins },
+            };
+            if (!isApiValue("EventMessage", outbound)) return;
+            sub.seq = outbound.seq;
+            send(outbound);
+          },
+        };
+        sub.availabilitySub = availSub;
+        availabilitySubs.add(availSub);
+        return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      }
       void subscribeThread(message);
     }
 
@@ -206,8 +267,13 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         const verified = accounts.verify(message.session);
         if (!verified.ok) return fail(socket, { code: "unauthenticated", message: "The Kiroshi session is not valid.", reason: verified.reason });
         entry = {
+          kind: verified.kind ?? "user",
           key: verified.key,
           user: verified.user,
+          sessionId: verified.sessionId ?? null,
+          thread: verified.thread ?? null,
+          tools: verified.tools ?? null,
+          baseRevision: verified.baseRevision ?? 0,
           expiry: scheduleExpiry(verified.expiresAtMs, () => fail(socket, { code: "unauthenticated", message: "This Kiroshi session expired.", reason: "expired" })),
         };
         sessions.set(socket, entry);
@@ -223,6 +289,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (entry) entry.expiry.cancel();
       for (const subscription of subscriptions.values()) {
         if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
+        if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
         subscription.abort.abort();
       }
       if (sessions.delete(socket)) log("events-close", { open: sessions.size });
@@ -231,6 +298,20 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
 
   return {
     handles: (pathname) => pathname === EVENTS_PATH,
+
+    /** Registers a callback computing each user's current availability view. */
+    attachAvailabilityProvider(provider) {
+      availabilityProvider = provider;
+    },
+
+    /** Notifies all availability subscribers whose visible active targets changed. */
+    notifyAvailabilityChanged() {
+      if (!availabilityProvider) return;
+      for (const sub of [...availabilitySubs]) {
+        const view = availabilityProvider(sub.user, sub.baseRevision);
+        if (view) sub.push(view);
+      }
+    },
 
     /** Delivers a thread event forwarded by an Agent through a pairing it holds. */
     deliverAgentThreadEvent(pairingId, threadEvent) {

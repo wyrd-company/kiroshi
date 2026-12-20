@@ -123,7 +123,7 @@ function startControl(service, address, release, log) {
  * `connector` and `discover` replace the extension component's T3 Code and identity provider
  * clients in tests.
  */
-export async function startService(configuration, { log = () => {}, connector, discover, resolver, agentOptions = {}, localAgentOptions = {} } = {}) {
+export async function startService(configuration, { log = () => {}, connector, discover, resolver, agentOptions = {}, localAgentOptions = {}, workerLimits = {}, connectionExecutor = null } = {}) {
   restrictDirectory(configuration.state);
   const identity = loadIdentity(configuration.state);
   const selected = selectBuild(configuration.state, { build: configuration.build, rollback: configuration.rollback });
@@ -142,11 +142,14 @@ export async function startService(configuration, { log = () => {}, connector, d
       settings: configuration.signIn,
       combined: Boolean(configuration.combinedAgent),
       agentOptions,
+      workerLimits,
+      connectionExecutor,
       log,
       connector,
       discover,
       resolver,
     });
+    await extensions.initialize();
   }
   service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
   log("ready", {
@@ -179,6 +182,8 @@ export async function startService(configuration, { log = () => {}, connector, d
         boundAddress: () => service?.server?.address?.() ?? null,
         resolver,
         retryInitialEnroll: true,
+        workerLimits,
+        connectionExecutor,
         log,
         ...localAgentOptions,
       });

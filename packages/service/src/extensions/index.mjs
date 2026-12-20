@@ -4,6 +4,11 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { availability } from "@wyrd-company/kiroshi-service-contract";
+
+import { localRuntime } from "../agent/crypto.mjs";
+import { createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
+import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
 import { AGENT_WS_PATH, createAgents } from "./agents.mjs";
 import { createApi } from "./api.mjs";
@@ -32,7 +37,21 @@ function readSecret(file) {
  * - `settings` comes from resolveSignIn.
  * - `connector` and `discover` replace the T3 Code and identity provider clients in tests.
  */
-export function createExtensions({ state, origin, listen = null, boundAddress = () => null, settings, combined = false, agentOptions = {}, log = () => {}, connector, discover, resolver }) {
+export function createExtensions({
+  state,
+  origin,
+  listen = null,
+  boundAddress = () => null,
+  settings,
+  combined = false,
+  agentOptions = {},
+  workerLimits = {},
+  connectionExecutor = null,
+  log = () => {},
+  connector,
+  discover,
+  resolver,
+}) {
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
   const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
   const configuration = createConfiguration({ dir, log });
@@ -48,10 +67,61 @@ export function createExtensions({ state, origin, listen = null, boundAddress = 
   const agents = createAgents({ state, dir, origin, accounts, combined, log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
+  const controllerWorkerHost = createWorkerHost({
+    role: "controller",
+    storeDir: join(dir, "worker-host"),
+    target: { kind: "controller" },
+    limits: workerLimits,
+    log,
+  });
+  const plugins = createPluginManager({
+    storeDir: join(dir, "plugins"),
+    controllerRuntime: localRuntime(),
+    workerHost: controllerWorkerHost,
+    reach: combined ? ["controller", "agent"] : ["controller"],
+    log,
+  });
+  const hostOperations = createHostOperations({
+    dir,
+    pairings,
+    pairingPolicy,
+    connectionExecutor,
+    log,
+  });
+  const dispatcher = createOperationDispatcher({
+    accounts,
+    configuration,
+    pairings,
+    agents,
+    pluginManager: plugins,
+    controllerWorkerHost,
+    hostOperations,
+    log,
+  });
   pairings.attachEvents(events);
-  agents.attach({ pairings, events });
-  const api = createApi({ origin, callbackOrigin: new URL(settings.oidc.redirectUri).origin, callbackHost: new URL(settings.oidc.redirectUri).host, accounts, signIn, pairings, agents, configuration, log });
+  agents.attach({ pairings, events, plugins, dispatcher });
+  events.attachAvailabilityProvider((user, baseRevision) => {
+    const model = agents.getControllerModel(user.userId);
+    const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
+    const userPairings = pairings.contractPairingsForUser(user.userId);
+    return availability(model, enabled, userPairings);
+  });
+  const api = createApi({
+    origin,
+    callbackOrigin: new URL(settings.oidc.redirectUri).origin,
+    callbackHost: new URL(settings.oidc.redirectUri).host,
+    accounts,
+    signIn,
+    pairings,
+    agents,
+    configuration,
+    plugins,
+    dispatcher,
+    hostOperations,
+    log,
+  });
   const controllerUi = createControllerUi({ origin, log });
+  let initPromise = null;
 
   return {
     accounts,
@@ -59,6 +129,20 @@ export function createExtensions({ state, origin, listen = null, boundAddress = 
     pairings,
     pairingPolicy,
     configuration,
+    plugins,
+    controllerWorkerHost,
+    hostOperations,
+    dispatcher,
+    /** Recovers the Controller worker journal and validates installed plugins before accepting calls. */
+    initialize() {
+      initPromise ??= (async () => {
+        await controllerWorkerHost.recover();
+        const startup = await plugins.validateStartup();
+        agents.syncAfterPluginMutation(null, "startup", "");
+        return startup;
+      })();
+      return initPromise;
+    },
     handles: (pathname) => api.handles(pathname) || controllerUi.handles(pathname) || events.handles(pathname) || agents.handles(pathname),
     handle(request, response) {
       const pathname = (request.url ?? "/").split("?")[0];
@@ -83,6 +167,7 @@ export function createExtensions({ state, origin, listen = null, boundAddress = 
       else socket.destroy();
     },
     async close() {
+      dispatcher.close();
       await agents.close();
       await events.close();
       await pairings.close();

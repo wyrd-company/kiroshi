@@ -532,6 +532,85 @@ export function createAgentServerSessions({
       return emitObservation();
     },
 
+    /**
+     * Performs a Controller-authorized `thread.read` or `thread.command` host operation against
+     * this Agent's local T3 Code server through the specified held pairing. Credentials never
+     * leave this Agent, and raw errors are sanitized to caller-safe contract errors.
+     */
+    async performThreadHostOp({ pairingId, operation, threadId, command, args, signal }) {
+      const record = records[pairingId];
+      const entry = live.get(pairingId);
+      if (!record || !entry || entry.ending || !entry.open || !approved || entry.reportedEnvironmentId !== approved) {
+        return {
+          error: {
+            code: "unavailable",
+            reason: "server_unavailable",
+            target: { kind: "server", environmentId: approved ?? "unknown" },
+            message: "This Agent cannot confirm its T3 Code server for the requested pairing.",
+          },
+        };
+      }
+      try {
+        const result = await use(entry, async (opSignal) => {
+          const combined = signal ? AbortSignal.any([opSignal, signal]) : opSignal;
+          const reported = await entry.connection.environmentId(combined);
+          if (reported !== approved) {
+            throw Object.assign(new Error("server_changed"), { kiroshiReason: "server_changed" });
+          }
+          if (operation === "thread.read") {
+            if (typeof entry.connection.readThread !== "function") {
+              throw Object.assign(new Error("unsupported"), { kiroshiCode: "backend_failed" });
+            }
+            return entry.connection.readThread(threadId, combined);
+          }
+          if (operation === "thread.command") {
+            if (typeof entry.connection.threadCommand !== "function") {
+              throw Object.assign(new Error("unsupported"), { kiroshiCode: "backend_failed" });
+            }
+            return entry.connection.threadCommand(threadId, command, args, combined);
+          }
+          throw Object.assign(new Error("unsupported"), { kiroshiCode: "invalid_input" });
+        });
+        return { result };
+      } catch (error) {
+        if (error?.kiroshiReason === "server_changed") {
+          entry.open = false;
+          entry.reportedEnvironmentId = null;
+          emitObservation();
+          return {
+            error: {
+              code: "unavailable",
+              reason: "server_changed",
+              target: { kind: "server", environmentId: approved },
+              message: "The server alongside this Agent reported a different identity.",
+            },
+          };
+        }
+        const effect = classify(error);
+        if (effect.effect === "session_rejected") {
+          entry.open = false;
+          entry.reportedEnvironmentId = null;
+          entry.rejected = true;
+          emitObservation();
+          onSessionRejected({ pairingId: record.pairingId, sessionId: record.sessionId, cause: effect.cause });
+          return {
+            error: {
+              code: "denied",
+              reason: "no_pairing",
+              message: "Your server pairing session was rejected.",
+            },
+          };
+        }
+        return {
+          error: {
+            code: error?.kiroshiCode === "invalid_input" ? "invalid_input" : "backend_failed",
+            ...(error?.kiroshiCode === "invalid_input" ? { reason: "malformed_request" } : {}),
+            message: "The Agent could not complete the thread host operation.",
+          },
+        };
+      }
+    },
+
     /** Closes all open server connections without ending any held pairing (used on shutdown). */
     async close() {
       closed = true;

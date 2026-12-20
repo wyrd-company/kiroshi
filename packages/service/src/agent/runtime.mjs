@@ -3,11 +3,14 @@
 // authenticated T3 Code server confirmation, pairing custody, thread event forwarding, and
 // revocation handling. Starts no inbound HTTP server, frontend, or scheduler.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
+import { createAgentPackageStore } from "../plugins/manager.mjs";
+import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
 import { openAgentStore } from "./store.mjs";
@@ -16,7 +19,10 @@ const SUPPORTED_VERSIONS = [AGENT_PROTOCOL_VERSION];
 const DEFAULT_BACKOFF_BASE_MS = 250;
 const DEFAULT_BACKOFF_MAX_MS = 10_000;
 const DEFAULT_HANDSHAKE_MS = 10_000;
+const PACKAGE_FETCH_TIMEOUT_MS = 15_000;
 const MISSED_HEARTBEATS_LIMIT = 3;
+
+const pluginVersionKey = (entry) => `${entry.pluginId}@${entry.version}`;
 
 function defaultAgentWsUrl(controllerOrigin) {
   const url = new URL(AGENT_WS_PATH, controllerOrigin);
@@ -54,12 +60,29 @@ export async function startAgent(
     autoConnect = true,
     retryInitialEnroll = false,
     recordTranscripts = false,
+    workerLimits = {},
+    connectionExecutor = null,
     log = () => {},
   } = {},
 ) {
   const store = openAgentStore(configuration.state);
   let enrollment = store.readEnrollment();
   const ca = configuration.caCertFile ? readFileSync(configuration.caCertFile) : tlsOptions.ca;
+
+  // Recover the Agent's disposable worker journal BEFORE connecting or accepting any work.
+  const workerHost = createWorkerHost({
+    role: "agent",
+    storeDir: join(configuration.state, "worker-host"),
+    target: { kind: "server", environmentId: enrollment?.approvedEnvironmentId ?? "unconfirmed" },
+    limits: workerLimits,
+    log,
+  });
+  await workerHost.recover({ applyController: false });
+  const packageStore = createAgentPackageStore({
+    storeDir: configuration.state,
+    workerHost,
+    log,
+  });
 
   let stopped = false;
   let revoked = false;
@@ -71,13 +94,19 @@ export async function startAgent(
   let lastAuthReason = null;
   let protocolMismatch = null;
   let suppressObservationSend = false;
+  let lastServerState = "unconfirmed";
   const pendingSessionRejections = new Map();
   const transcripts = [];
 
   const sendObservationHeartbeat = (observation) => {
+    const wasConfirmed = lastServerState === "confirmed";
+    lastServerState = observation.state;
     if (suppressObservationSend) return;
     if (!activeConn || activeConn.phase !== "reconciled") return;
     activeConn.sendHeartbeat(observation);
+    if (wasConfirmed && observation.state !== "confirmed") {
+      activeConn.interruptAllForServerLoss();
+    }
   };
 
   const serverSessions = createAgentServerSessions({
@@ -282,6 +311,13 @@ export async function startAgent(
       missedHeartbeats: 0,
       heartbeatTimer: null,
       handshakeTimer: null,
+      activePlugins: new Set(),
+      latestAssignmentRevision: -1,
+      assignmentQueue: Promise.resolve(),
+      packageRequests: new Map(), // integrity -> { chunks: Map<offset, Buffer>, resolve, reject, timer }
+      invocations: new Map(), // invocationId -> running invocation entry
+      completedInvocations: new Set(), // invocationIds that sent `result` (awaiting possible crossing `cancel`)
+      terminatedInvocations: new Set(), // invocationIds that already sent `terminated`
       sendFrame(message) {
         if (!isAgentValue("AgentMessage", message)) {
           log("agent-client-invalid-frame", { type: message?.type });
@@ -299,6 +335,11 @@ export async function startAgent(
         conn.agentSeq += 1;
         conn.sendFrame({ type: "heartbeat", seq: conn.agentSeq, server: observation });
       },
+      interruptAllForServerLoss() {
+        for (const inv of [...conn.invocations.values()]) {
+          inv.triggerStop("server_lost");
+        }
+      },
       stopTimers() {
         if (conn.handshakeTimer) {
           clearTimeout(conn.handshakeTimer);
@@ -311,6 +352,257 @@ export async function startAgent(
       },
     };
     activeConn = conn;
+
+    const fetchTarballOverWs = (integrity) =>
+      new Promise((resolve, reject) => {
+        if (ws.readyState !== WebSocket.OPEN) {
+          reject(new Error("Agent WebSocket is not open."));
+          return;
+        }
+        const existing = conn.packageRequests.get(integrity);
+        if (existing) {
+          existing.waiters.push({ resolve, reject });
+          return;
+        }
+        const entry = {
+          chunks: new Map(),
+          waiters: [{ resolve, reject }],
+          timer: setTimeout(() => {
+            conn.packageRequests.delete(integrity);
+            const err = new Error(`Timed out fetching package ${integrity}.`);
+            for (const w of entry.waiters) w.reject(err);
+          }, PACKAGE_FETCH_TIMEOUT_MS),
+        };
+        entry.timer.unref?.();
+        conn.packageRequests.set(integrity, entry);
+        conn.sendFrame({ type: "package_request", integrity });
+      });
+
+    const handlePackageChunk = (message) => {
+      const entry = conn.packageRequests.get(message.integrity);
+      if (!entry) return;
+      const chunkBytes = Buffer.from(message.data, "base64");
+      entry.chunks.set(message.offset, chunkBytes);
+      if (message.last) {
+        clearTimeout(entry.timer);
+        conn.packageRequests.delete(message.integrity);
+        const ordered = [...entry.chunks.entries()].sort((a, b) => a[0] - b[0]).map(([, buf]) => buf);
+        const full = Buffer.concat(ordered);
+        for (const w of entry.waiters) w.resolve(full);
+      }
+    };
+
+    /** Executes a one-shot Controller-authorized `connection.call` on this Agent without persisting credentials. */
+    const performAgentConnectionCall = async (authorization, signal, deadlineAt) => {
+      if (signal?.aborted) return { error: { code: "cancelled", message: "The connection call was cancelled." } };
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) return { error: { code: "timeout", message: "The invocation deadline has passed." } };
+      const timeoutSignal = AbortSignal.timeout(Math.max(1, remainingMs));
+      const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+      const headers = { "content-type": "application/json", ...(authorization.headers ?? {}) };
+      if (authorization.bearerToken) headers.authorization = `Bearer ${authorization.bearerToken}`;
+      try {
+        if (typeof connectionExecutor === "function") {
+          const res = await connectionExecutor({
+            connection: authorization.connection,
+            url: authorization.url,
+            action: authorization.action,
+            payload: authorization.payload,
+            headers,
+            signal: combined,
+            deadlineAt,
+          });
+          if (combined.aborted) {
+            return signal?.aborted
+              ? { error: { code: "cancelled", message: "The connection call was cancelled." } }
+              : { error: { code: "timeout", message: "The invocation deadline has passed." } };
+          }
+          return { result: res === undefined ? null : res };
+        }
+        const response = await fetch(authorization.url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ action: authorization.action, payload: authorization.payload }),
+          signal: combined,
+        });
+        if (!response.ok) {
+          return { error: { code: "backend_failed", message: `External connection answered with status ${response.status}.` } };
+        }
+        return { result: await response.json().catch(() => null) };
+      } catch {
+        if (signal?.aborted) return { error: { code: "cancelled", message: "The connection call was cancelled." } };
+        if (timeoutSignal.aborted) return { error: { code: "timeout", message: "The invocation deadline has passed." } };
+        return { error: { code: "backend_failed", message: "External connection failed to answer." } };
+      }
+    };
+
+    const runDispatchedInvocation = (message) => {
+      const resolved = packageStore.resolveBackend(message.plugin.pluginId, message.plugin.version);
+      if (!resolved) {
+        conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason: "not_assigned" });
+        return;
+      }
+      const operation = resolved.manifest.backend.operations.find((op) => op.name === message.operation);
+      if (!operation) {
+        conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason: "not_assigned" });
+        return;
+      }
+
+      conn.sendFrame({ type: "dispatch_accepted", invocationId: message.invocationId });
+      const deadlineAt = Date.parse(message.deadlineAt);
+      let stopReason = null;
+      let progress = "in_worker";
+      const pendingHostRequests = new Map(); // requestId -> { resolveResume, onPerform, abort }
+      let resolveFinished;
+      const finishedPromise = new Promise((done) => {
+        resolveFinished = done;
+      });
+
+      const sendTerminatedOnce = (finalProgress) => {
+        if (conn.terminatedInvocations.has(message.invocationId)) return;
+        conn.terminatedInvocations.add(message.invocationId);
+        if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
+          conn.sendFrame({ type: "terminated", invocationId: message.invocationId, progress: finalProgress });
+        } else {
+          const existing = store.readTerminatedReports();
+          if (!existing.some((item) => item.invocationId === message.invocationId)) {
+            const reportProgress = finalProgress === "ended" ? "result_unreported" : finalProgress;
+            store.writeTerminatedReports([...existing, { invocationId: message.invocationId, progress: reportProgress }]);
+          }
+        }
+      };
+
+      const invEntry = {
+        invocationId: message.invocationId,
+        finishedPromise,
+        triggerStop(reason) {
+          if (stopReason !== null) return;
+          stopReason = reason;
+          for (const pending of [...pendingHostRequests.values()]) {
+            pending.abort(reason);
+          }
+          pendingHostRequests.clear();
+          if (reason === "cancelled") workerHost.cancel(message.invocationId);
+          else if (reason === "timeout") workerHost.expire(message.invocationId);
+          else workerHost.interrupt(message.invocationId, reason);
+        },
+        onHostPerform(requestId, authorization) {
+          const pending = pendingHostRequests.get(requestId);
+          pending?.onPerform(authorization);
+        },
+        onResume(requestId, outcome) {
+          const pending = pendingHostRequests.get(requestId);
+          if (!pending) return;
+          pendingHostRequests.delete(requestId);
+          pending.resolveResume(outcome);
+        },
+      };
+      conn.invocations.set(message.invocationId, invEntry);
+
+      void (async () => {
+        try {
+          const res = await workerHost.invoke({
+            invocationId: message.invocationId,
+            callId: message.invocationId,
+            userId: message.caller.userId,
+            pluginId: message.plugin.pluginId,
+            runtime: resolved.runtime,
+            packageDir: resolved.packageDir,
+            modulePath: resolved.modulePath,
+            operation,
+            input: message.input,
+            targetResolved: { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId },
+            deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : Date.now() + 30_000,
+            hostOperation({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) {
+              if (stopReason !== null || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) {
+                return Promise.resolve({ error: { code: "interrupted", reason: "connection_lost", target: { kind: "server", environmentId: enrollment.approvedEnvironmentId }, message: "Connection closed." } });
+              }
+              progress = "waiting_host_operation";
+              return new Promise((resolve) => {
+                let done = false;
+                const localAbort = new AbortController();
+                const finish = (outcome) => {
+                  if (done) return;
+                  done = true;
+                  pendingHostRequests.delete(requestId);
+                  progress = "in_worker";
+                  resolve(outcome);
+                };
+                const onAbort = () => {
+                  if (!localAbort.signal.aborted) localAbort.abort();
+                  finish({ error: { code: "cancelled", message: "The host operation was cancelled." } });
+                };
+                opSignal?.addEventListener("abort", onAbort, { once: true });
+
+                pendingHostRequests.set(requestId, {
+                  resolveResume(outcome) {
+                    opSignal?.removeEventListener("abort", onAbort);
+                    finish(outcome);
+                  },
+                  abort() {
+                    opSignal?.removeEventListener("abort", onAbort);
+                    if (!localAbort.signal.aborted) localAbort.abort();
+                    finish({ error: { code: "interrupted", reason: stopReason ?? "connection_lost", target: { kind: "server", environmentId: enrollment.approvedEnvironmentId }, message: "Invocation stopped." } });
+                  },
+                  onPerform(authorization) {
+                    void (async () => {
+                      let outcome;
+                      if (authorization?.kind === "thread") {
+                        outcome = await serverSessions.performThreadHostOp({
+                          pairingId: authorization.pairingId,
+                          operation: authorization.operation,
+                          threadId: authorization.threadId,
+                          command: authorization.command,
+                          args: authorization.args,
+                          signal: localAbort.signal,
+                        });
+                      } else if (authorization?.kind === "connection.call") {
+                        outcome = await performAgentConnectionCall(authorization, localAbort.signal, opDeadline);
+                      } else {
+                        outcome = { error: { code: "backend_failed", message: "Unsupported Agent host_perform authorization." } };
+                      }
+                      if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
+                        conn.sendFrame({ type: "host_outcome", invocationId: message.invocationId, requestId, outcome });
+                      }
+                    })();
+                  },
+                });
+
+                conn.sendFrame({
+                  type: "host_request",
+                  invocationId: message.invocationId,
+                  requestId,
+                  operation: hostOpName,
+                  input: hostInput,
+                });
+              });
+            },
+          });
+
+          if (stopReason !== null) {
+            sendTerminatedOnce(res?.progress === "not_started" ? "in_worker" : res?.progress ?? progress);
+            return;
+          }
+
+          if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
+            const wireOutcome = res.outcome === "result" ? { result: res.result.result } : { error: res.error };
+            conn.completedInvocations.add(message.invocationId);
+            conn.sendFrame({ type: "result", invocationId: message.invocationId, outcome: wireOutcome });
+          } else {
+            sendTerminatedOnce("result_unreported");
+          }
+        } catch {
+          if (stopReason !== null) sendTerminatedOnce(progress);
+          else if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
+            conn.completedInvocations.add(message.invocationId);
+            conn.sendFrame({ type: "result", invocationId: message.invocationId, outcome: { error: { code: "backend_failed", message: "The plugin backend failed." } } });
+          }
+        } finally {
+          conn.invocations.delete(message.invocationId);
+          resolveFinished();
+        }
+      })();
+    };
 
     conn.handshakeTimer = setTimeout(() => {
       if (conn.phase !== "reconciled" && conn.phase !== "closed") {
@@ -414,15 +706,17 @@ export async function startAgent(
         conn.phase = "authenticated";
         serverSessions.setApprovedEnvironmentId(enrollment.approvedEnvironmentId);
         const serverObs = await serverSessions.startAll({ settleMs: 1_000 });
+        lastServerState = serverObs.state;
         if (conn.phase !== "authenticated" || ws.readyState !== WebSocket.OPEN) return;
         conn.phase = "reconciling";
+        const journalReports = [...store.readJournalReports(), ...workerHost.pendingJournalReports()];
         conn.sendFrame({
           type: "report",
           runtime: localRuntime(),
           reach: [...reach],
           server: serverObs,
-          installed: [],
-          journal: store.readJournalReports(),
+          installed: packageStore.activePlugins(),
+          journal: journalReports,
           terminated: store.readTerminatedReports(),
           deletions: store.readPendingDeletions(),
         });
@@ -436,6 +730,11 @@ export async function startAgent(
         }
         conn.controllerSeq = message.seq;
         conn.missedHeartbeats = 0;
+        return;
+      }
+
+      if (message.type === "package_chunk") {
+        handlePackageChunk(message);
         return;
       }
 
@@ -453,6 +752,7 @@ export async function startAgent(
         const ackJournal = new Set(message.acknowledged.journal);
         if (ackJournal.size > 0) {
           store.writeJournalReports(store.readJournalReports().filter((item) => !ackJournal.has(item.entryId)));
+          workerHost.acknowledgeJournalReports([...ackJournal]);
         }
         const ackTerminated = new Set(message.acknowledged.terminated);
         if (ackTerminated.size > 0) {
@@ -493,17 +793,23 @@ export async function startAgent(
           suppressObservationSend = false;
         }
 
+        // Sync assigned backend packages from Controller-supplied hashed tarballs BEFORE reporting
+        // `reconciled`, removing any plugins withdrawn while this Agent was disconnected.
+        const syncResult = await packageStore.syncAssignment(message.assignment, fetchTarballOverWs);
         if (conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
         clearTimeout(conn.handshakeTimer);
         conn.handshakeTimer = null;
         conn.phase = "reconciled";
+        conn.latestAssignmentRevision = message.revision;
+        conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
         backoffMs = backoffBaseMs;
 
         const serverObs = serverSessions.observation();
+        lastServerState = serverObs.state;
         conn.sendFrame({
           type: "reconciled",
           revision: message.revision,
-          active: [],
+          active: syncResult.active,
           server: serverObs,
           deletions,
         });
@@ -525,7 +831,7 @@ export async function startAgent(
             cause: rejection.cause,
           });
         }
-        log("agent-reconciled", { agentId: enrollment.agentId, revision: message.revision, serverState: serverObs.state });
+        log("agent-reconciled", { agentId: enrollment.agentId, revision: message.revision, serverState: serverObs.state, active: syncResult.active.length });
         return;
       }
 
@@ -592,6 +898,10 @@ export async function startAgent(
         }
         case "revoke": {
           revoked = true;
+          // Terminate every running worker and send `terminated` before ending pairings.
+          const running = [...conn.invocations.values()];
+          for (const inv of running) inv.triggerStop("agent_revoked");
+          await Promise.allSettled(running.map((inv) => inv.finishedPromise));
           suppressObservationSend = true;
           try {
             for (const pairingId of serverSessions.heldPairingIds()) {
@@ -610,22 +920,61 @@ export async function startAgent(
           return;
         }
         case "assignment": {
-          // No live installed plugins in Task 35; acknowledge empty active set cleanly.
-          conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: [] });
+          conn.latestAssignmentRevision = message.revision;
+          conn.assignmentQueue = conn.assignmentQueue
+            .then(async () => {
+              if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
+              const syncResult = await packageStore.syncAssignment(message.assignment, fetchTarballOverWs);
+              if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
+              if (message.revision !== conn.latestAssignmentRevision) return;
+              conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
+              conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
+            })
+            .catch((error) => {
+              log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
+            });
           return;
         }
         case "dispatch": {
-          // Enforce Agent-side dispatch refusal rules even before plugin execution exists.
           const obs = serverSessions.observation();
           const reason =
             message.agentId !== enrollment.agentId
               ? "wrong_agent"
               : message.environmentId !== enrollment.approvedEnvironmentId
                 ? "wrong_server"
-                : obs.state !== "confirmed" || obs.environmentId !== enrollment.approvedEnvironmentId
-                  ? "server_not_confirmed"
-                  : "not_assigned";
-          conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason });
+                : !conn.activePlugins.has(pluginVersionKey(message.plugin))
+                  ? "not_assigned"
+                  : obs.state !== "confirmed" || obs.environmentId !== enrollment.approvedEnvironmentId
+                    ? "server_not_confirmed"
+                    : null;
+          if (reason !== null) {
+            conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason });
+            return;
+          }
+          runDispatchedInvocation(message);
+          return;
+        }
+        case "host_perform": {
+          const inv = conn.invocations.get(message.invocationId);
+          inv?.onHostPerform(message.requestId, message.authorization);
+          return;
+        }
+        case "resume": {
+          const inv = conn.invocations.get(message.invocationId);
+          inv?.onResume(message.requestId, message.outcome);
+          return;
+        }
+        case "cancel": {
+          const inv = conn.invocations.get(message.invocationId);
+          if (inv) {
+            inv.triggerStop(message.reason === "cancelled" ? "cancelled" : message.reason === "timeout" ? "timeout" : message.reason);
+            return;
+          }
+          // If a result crossed this cancel in flight, answer `terminated` with progress `ended` once.
+          if (conn.completedInvocations.has(message.invocationId) && !conn.terminatedInvocations.has(message.invocationId)) {
+            conn.terminatedInvocations.add(message.invocationId);
+            conn.sendFrame({ type: "terminated", invocationId: message.invocationId, progress: "ended" });
+          }
           return;
         }
         default:
@@ -640,6 +989,15 @@ export async function startAgent(
     ws.on("close", () => {
       conn.stopTimers();
       conn.phase = "closed";
+      for (const [integrity, entry] of [...conn.packageRequests.entries()]) {
+        clearTimeout(entry.timer);
+        conn.packageRequests.delete(integrity);
+        const err = new Error("Agent connection closed while fetching package.");
+        for (const w of entry.waiters) w.reject(err);
+      }
+      for (const inv of [...conn.invocations.values()]) {
+        inv.triggerStop("connection_lost");
+      }
       if (activeConn === conn) activeConn = null;
       if (!stopped && !revoked) scheduleReconnect();
     });
@@ -703,8 +1061,11 @@ export async function startAgent(
         reconciled: Boolean(activeConn && activeConn.phase === "reconciled"),
         server: serverSessions.observation(),
         heldPairings: serverSessions.heldPairingIds(),
+        activePlugins: packageStore.activePlugins(),
       };
     },
+    packageStore,
+    workerHost,
     async enroll(code) {
       const record = await enroll(code);
       if (!stopped && !configuration.enrollOnly && autoConnect) connectOnce();

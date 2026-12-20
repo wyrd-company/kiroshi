@@ -53,6 +53,24 @@ export function createFakeServers() {
           await authorized();
           return { ticket: "fake-ticket" };
         },
+        readThread: async (threadId, signal) => {
+          if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+          const { server, session } = await authorized();
+          const thread = server.threads.get(threadId);
+          return {
+            environmentId: server.environmentId,
+            threadId,
+            sessionId: session.sessionId,
+            ...(thread ?? { title: `Thread ${threadId}`, messages: [] }),
+          };
+        },
+        threadCommand: async (threadId, command, args, signal) => {
+          if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+          const { server, session } = await authorized();
+          const entry = { threadId, command, ...(args !== undefined ? { args } : {}), sessionId: session.sessionId, environmentId: server.environmentId };
+          server.commands.push(entry);
+          return { accepted: true, environmentId: server.environmentId, threadId, command };
+        },
         async *watchThreads(signal) {
           const { server } = await authorized();
           const queue = [];
@@ -94,8 +112,12 @@ export function createFakeServers() {
     connector,
     /** Adds a running server. `descriptorEnvironmentId` makes its public descriptor claim another identity. */
     add(serverUrl, environmentId, { label = environmentId, descriptorEnvironmentId } = {}) {
-      servers.set(serverUrl, { environmentId, label, descriptorEnvironmentId, up: true, tokens: new Set(), sessions: new Map(), watchers: new Set() });
+      servers.set(serverUrl, { environmentId, label, descriptorEnvironmentId, up: true, tokens: new Set(), sessions: new Map(), watchers: new Set(), threads: new Map(), commands: [] });
     },
+    addThread(serverUrl, threadId, data) {
+      servers.get(serverUrl).threads.set(threadId, data);
+    },
+    commands: (serverUrl) => [...servers.get(serverUrl).commands],
     /** Issues a single-use pairing link, as `t3 auth pairing create --base-url` prints it. */
     link(serverUrl) {
       const token = randomUUID();

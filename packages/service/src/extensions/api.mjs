@@ -10,10 +10,12 @@
 import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
+import { HostOperationConfigError, PackageSourceError, PluginLifecycleError } from "../plugins/index.mjs";
 import { createAgentRoutes } from "./agent-routes.mjs";
 import { AgentApiError } from "./agents.mjs";
 import { ConfigurationRequestError } from "./configuration.mjs";
 import { PairingError } from "./pairings.mjs";
+import { createPluginRoutes } from "./plugin-routes.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
 import { SignInError } from "./signin.mjs";
 
@@ -84,12 +86,25 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, log = () => {} }) {
-  const authenticate = (request) => {
+export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, dispatcher = null, hostOperations = null, log = () => {} }) {
+  const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
     const verified = accounts.verify(match ? match[1] : "");
     if (!verified.ok) throw unauthenticated(verified.reason);
+    return verified;
+  };
+
+  // Standard user-session routes reject thread-session credentials (`outside_session_scope`).
+  const authenticate = (request) => {
+    const verified = verifyBearer(request);
+    if (verified.kind === "thread-session") {
+      throw new RequestError(403, {
+        code: "denied",
+        reason: "outside_session_scope",
+        message: "A thread session reaches only its approved tools and its own thread's events.",
+      });
+    }
     return verified;
   };
 
@@ -98,7 +113,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
     if (typeof declared !== "string" || !acceptsVersion(API_VERSION, declared)) {
       throw new RequestError(400, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
     }
-    return authenticate(request);
+    return verifyBearer(request);
   };
 
   const routes = [
@@ -152,11 +167,19 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       : []),
     // The service contract's routes: the API version first, then the credential, then the request.
     ["GET", /^v1\/sessions$/u, (request) => {
-      const { user } = contractCaller(request);
+      const verified = contractCaller(request);
+      if (verified.kind === "thread-session") {
+        throw new RequestError(403, { code: "denied", reason: "outside_session_scope", message: "A thread session reads only its approved tools." });
+      }
+      const { user } = verified;
       return [200, { sessions: pairings.sessions(user, user.owner).map(recordedSession) }];
     }],
     ["POST", /^v1\/sessions\/mark-revoked$/u, async (request) => {
-      const { user } = contractCaller(request);
+      const verified = contractCaller(request);
+      if (verified.kind === "thread-session") {
+        throw new RequestError(403, { code: "denied", reason: "outside_session_scope", message: "A thread session reaches only its approved tools and its own thread's events." });
+      }
+      const { user } = verified;
       const body = await readJson(request);
       if (!isApiValue("SessionMark", body)) throw malformed("Send a SessionMark: { environmentId, sessionId }.");
       const marking = pairings.markRevoked(user, user.owner, body);
@@ -164,6 +187,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       return [200, recordedSession(marking.session)];
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
+    ...createPluginRoutes({ accounts, pairings, agents, plugins, dispatcher, hostOperations, authenticate, contractCaller, readJson, malformed, RequestError }),
   ];
 
   // Every API answer is logged with its route, status and the caller's Origin header, never a body.
@@ -289,7 +313,9 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
             send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request, extra);
           } else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof ConfigurationRequestError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
-          else {
+          else if (error instanceof PluginLifecycleError || error instanceof PackageSourceError || error instanceof HostOperationConfigError) {
+            send(response, error.status ?? 400, { error: { code: error.code ?? "invalid_input", message: error.message, ...(error.details ?? {}) } }, cors, request);
+          } else {
             log("request-error", { url: url.pathname, message: error.message });
             send(response, 500, { error: { code: "internal", message: "The Kiroshi service failed to answer. Stock T3 Code work is unaffected." } }, cors, request);
           }
