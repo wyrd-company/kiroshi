@@ -546,19 +546,33 @@ rl.on("line", (line) => {
   const workerA = spawnLockWorker();
   const workerB = spawnLockWorker();
   try {
-    // Run 12 rounds on empty directories and 8 rounds with a pre-planted stale dead-PID lock.
-    for (let round = 0; round < 20; round += 1) {
+    // Run 30 simultaneous rounds across all three initial states:
+    // - rounds 0..9: empty store dir (strictly 1 winner)
+    // - rounds 10..19: stale dead-PID `controller.lock` (strictly 1 winner)
+    // - rounds 20..29: BOTH stale dead-PID `controller.lock` AND stale dead-PID `controller.lock.reclaim`
+    //   (fail closed: 0 winners, zero double acquisitions even under a 1 ms barrier)
+    for (let round = 0; round < 30; round += 1) {
       const dir = join(scratch, `race-${round}`);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (round >= 12) {
+      const hasStaleLock = round >= 10;
+      const hasStaleGate = round >= 20;
+      if (hasStaleLock) {
         writeFileSync(
           join(dir, "controller.lock"),
           `${JSON.stringify({ pid: 999_999_991, lockId: `stale-${round}`, acquiredAt: new Date(0).toISOString() })}\n`,
           { mode: 0o600 },
         );
       }
+      if (hasStaleGate) {
+        writeFileSync(
+          join(dir, "controller.lock.reclaim"),
+          `${JSON.stringify({ pid: 999_999_992, lockId: "gate", acquiredAt: new Date(0).toISOString() })}\n`,
+          { mode: 0o600 },
+        );
+      }
 
-      const startAtNs = (process.hrtime.bigint() + 15_000_000n).toString();
+      const barrierNs = round >= 25 ? 1_000_000n : 15_000_000n;
+      const startAtNs = (process.hrtime.bigint() + barrierNs).toString();
       workerA.send({ op: "acquire", round, dir, startAtNs });
       workerB.send({ op: "acquire", round, dir, startAtNs });
 
@@ -566,6 +580,16 @@ rl.on("line", (line) => {
       const results = [resA, resB];
       const winners = results.filter((r) => r.outcome === "acquired");
       const losers = results.filter((r) => r.outcome === "error");
+
+      if (hasStaleGate) {
+        assert.equal(winners.length, 0, `round ${round} (stale gate): expected fail-closed 0 winners, got ${JSON.stringify(results)}`);
+        assert.equal(losers.length, 2, `round ${round} (stale gate): expected both processes to fail closed`);
+        for (const loser of losers) {
+          assert.match(loser.message, /already locked/);
+          assert.match(loser.message, /abandoned recovery gate/);
+        }
+        continue;
+      }
 
       assert.equal(winners.length, 1, `round ${round}: expected strictly 1 winner, got ${JSON.stringify(results)}`);
       assert.equal(losers.length, 1, `round ${round}: expected strictly 1 loser, got ${JSON.stringify(results)}`);

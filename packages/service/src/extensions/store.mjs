@@ -92,7 +92,9 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
       }
 
       // Serialize stale-lock reclamation through an atomic reclaim gate so two simultaneous
-      // recoverers can never unlink each other's newly published live lock.
+      // recoverers can never unlink each other's newly published live lock. Never auto-unlink
+      // an existing reclaim gate during concurrent acquisition: fail closed if an abandoned
+      // gate is present so no two processes can race past it.
       const reclaimId = randomUUID();
       const reclaimTemp = writeTempLockPayload(folder, `${filename}.reclaim`, {
         pid: process.pid,
@@ -107,25 +109,12 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
         } catch (reclaimErr) {
           if (reclaimErr?.code !== "EEXIST") throw reclaimErr;
           const reclaimHolder = readLockPayload(reclaimPath);
-          if (reclaimHolder !== null && reclaimHolder !== "missing" && !isProcessAlive(reclaimHolder.pid)) {
-            // Reclaim gate itself was left behind by a crashed process; drop and retry once.
-            try {
-              unlinkSync(reclaimPath);
-            } catch (uErr) {
-              if (uErr?.code !== "ENOENT") throw uErr;
-            }
-            try {
-              linkSync(reclaimTemp, reclaimPath);
-              holdsReclaim = true;
-            } catch (reclaimRetryErr) {
-              if (reclaimRetryErr?.code === "EEXIST") {
-                throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
-              }
-              throw reclaimRetryErr;
-            }
-          } else {
-            throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+          if (reclaimHolder !== null && reclaimHolder !== "missing" && isProcessAlive(reclaimHolder.pid)) {
+            throw new Error(`Controller store ${folder} is already locked (recovery in progress by PID ${reclaimHolder.pid}).`);
           }
+          throw new Error(
+            `Controller store ${folder} is already locked by an abandoned recovery gate (${reclaimPath}); verify no Controller is running and remove the stale lock files before restarting.`,
+          );
         }
 
         // Re-check inside the reclaim gate before unlinking `controller.lock`.
