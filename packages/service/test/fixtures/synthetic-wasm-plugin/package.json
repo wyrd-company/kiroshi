@@ -1,0 +1,54 @@
+{
+  "name": "@example/conformance-wasm",
+  "version": "1.0.0",
+  "description": "Reproducible standalone WebAssembly backend package for Kiroshi backend contract 1.0 conformance (zero JS wrapper).",
+  "kiroshi": {
+    "pluginId": "example.conformance",
+    "hostApi": "^1.0.0",
+    "access": {
+      "required": ["state.read"],
+      "optional": ["state.write"]
+    },
+    "backend": {
+      "runtime": "wasm",
+      "module": "backend.wasm",
+      "backendContract": "1.0",
+      "operations": [
+        {
+          "name": "example.conformance/v1/echo",
+          "input": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "yield_read",
+                  "multi_step",
+                  "plugin_error",
+                  "foreign_error",
+                  "undeclared_host_op",
+                  "bad_schema"
+                ]
+              },
+              "text": { "type": "string" }
+            },
+            "required": ["mode", "text"],
+            "additionalProperties": false
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string" },
+              "steps": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["text", "steps"],
+            "additionalProperties": false
+          },
+          "access": ["state.read"],
+          "thread": "none"
+        }
+      ]
+    }
+  }
+}
