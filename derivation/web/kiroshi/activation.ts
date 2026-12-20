@@ -1,14 +1,18 @@
 // Live Kiroshi frontend activation controller: discovers `/kiroshi-config.json`, manages the
-// Kiroshi user session separately from stock Desktop credentials, loads trusted pinned frontend
-// plugin bundles only when active for the user, subscribes to live availability updates over the
-// Controller WebSocket, routes live operation calls through `POST /api/v1/calls`, and tracks
-// per-plugin suspension reasons and per-contribution widget visibility.
-import type {
-  ActiveTarget,
-  DefinitionEntry,
-  OperationCallOptions,
-  OperationCallResult,
-  UnavailableReason,
+// Kiroshi user session separately from stock Desktop credentials (bound strictly to the issuing
+// Controller origin), loads trusted pinned frontend plugin bundles only when active for the user,
+// subscribes to live availability updates over the Controller WebSocket, routes live operation
+// calls through `POST /api/v1/calls`, and tracks host-owned suspended contribution metadata and
+// per-account widget visibility.
+import {
+  createRegistry,
+  EXTENSION_POINTS,
+  type ActiveTarget,
+  type DefinitionEntry,
+  type ExtensionPointId,
+  type OperationCallOptions,
+  type OperationCallResult,
+  type UnavailableReason,
 } from "../frontend-extensions/index.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 
@@ -54,6 +58,22 @@ export interface SuspendedPluginDescriptor {
   readonly reason: UnavailableReason;
   readonly detail: string;
   readonly missingRequired?: readonly string[];
+  readonly dependency?: string;
+}
+
+export interface ContributionDisplayMetadata {
+  readonly pluginId: string;
+  readonly id: string;
+  readonly qualifiedId: string;
+  readonly point: ExtensionPointId;
+  readonly title: string;
+  readonly order: number;
+}
+
+export interface SuspendedContributionNotice extends ContributionDisplayMetadata {
+  readonly reason: UnavailableReason;
+  readonly detail: string;
+  readonly dependency?: string;
 }
 
 export interface ActivationManifest {
@@ -92,6 +112,7 @@ export interface LiveActivationState {
   readonly pendingSignIn: PendingSignIn | null;
   readonly activePlugins: readonly ActivePluginDescriptor[];
   readonly suspendedByPlugin: Readonly<Record<string, SuspendedPluginDescriptor>>;
+  readonly suspendedContributions: readonly SuspendedContributionNotice[];
   readonly hiddenContributions: readonly string[];
   readonly loadDiagnostics: readonly PluginLoadDiagnostic[];
   readonly eventsConnected: boolean;
@@ -209,16 +230,50 @@ function defaultWebSocket(url: string): WebSocketLike {
   return new WebSocket(url) as unknown as WebSocketLike;
 }
 
-function readHiddenList(storage: StorageLike | null): string[] {
-  if (!storage) return [];
+type StoredHiddenMap = Record<string, Record<string, string[]>>;
+
+function readHiddenStore(storage: StorageLike | null): StoredHiddenMap {
+  if (!storage) return {};
   try {
     const raw = storage.getItem(KIROSHI_HIDDEN_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { readonly v?: unknown; readonly byAccount?: unknown } | null;
+    if (!parsed || typeof parsed !== "object" || parsed.v !== 1 || typeof parsed.byAccount !== "object" || parsed.byAccount === null) {
+      return {};
+    }
+    const result: StoredHiddenMap = {};
+    for (const [origin, users] of Object.entries(parsed.byAccount as Record<string, unknown>)) {
+      if (typeof users !== "object" || users === null || Array.isArray(users)) continue;
+      const cleanedUsers: Record<string, string[]> = {};
+      for (const [userId, ids] of Object.entries(users as Record<string, unknown>)) {
+        if (!Array.isArray(ids)) continue;
+        const valid = ids.filter((item): item is string => typeof item === "string" && item.length > 0);
+        if (valid.length > 0) cleanedUsers[userId] = valid;
+      }
+      if (Object.keys(cleanedUsers).length > 0) result[origin] = cleanedUsers;
+    }
+    return result;
   } catch {
-    return [];
+    return {};
   }
+}
+
+function writeHiddenStore(storage: StorageLike | null, map: StoredHiddenMap): void {
+  if (!storage) return;
+  try {
+    if (Object.keys(map).length === 0) storage.removeItem(KIROSHI_HIDDEN_STORAGE_KEY);
+    else storage.setItem(KIROSHI_HIDDEN_STORAGE_KEY, JSON.stringify({ v: 1, byAccount: map }));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareContributionMeta(a: ContributionDisplayMetadata, b: ContributionDisplayMetadata): number {
+  return a.order - b.order || compareCodePoints(a.pluginId, b.pluginId) || compareCodePoints(a.id, b.id);
 }
 
 export function createLiveActivation(options: LiveActivationOptions = {}): LiveActivationController {
@@ -242,14 +297,17 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   let ws: WebSocketLike | null = null;
   let wsSubscriptionId: string | null = null;
   let refreshSequence = 0;
+  let authGeneration = 0;
+  let activeAccountKey: string | null = null;
 
   const loadedModules = new Map<string, DefinitionEntry>();
   const activeTargetMap = new Map<string, readonly ActiveTarget[]>();
   const targetListeners = new Map<string, Set<(targets: readonly ActiveTarget[]) => void>>();
   const previouslySeenPlugins = new Set<string>();
+  const knownContributionsByPlugin = new Map<string, readonly ContributionDisplayMetadata[]>();
   const stateListeners = new Set<() => void>();
   const inFlightCalls = new Set<AbortController>();
-  let hiddenSet = new Set<string>(readHiddenList(storage));
+  let hiddenSet = new Set<string>();
 
   let state: LiveActivationState = Object.freeze({
     status: "idle",
@@ -259,7 +317,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     pendingSignIn: null,
     activePlugins: Object.freeze([]),
     suspendedByPlugin: Object.freeze({}),
-    hiddenContributions: Object.freeze([...hiddenSet]),
+    suspendedContributions: Object.freeze([]),
+    hiddenContributions: Object.freeze([]),
     loadDiagnostics: Object.freeze([]),
     eventsConnected: false,
     lastError: null,
@@ -273,6 +332,56 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       } catch {
         // State listeners must not break the activation runtime.
       }
+    }
+  }
+
+  function buildSuspendedContributions(
+    suspendedByPlugin: Readonly<Record<string, SuspendedPluginDescriptor>>,
+    activeIds: ReadonlySet<string>,
+  ): readonly SuspendedContributionNotice[] {
+    const notices: SuspendedContributionNotice[] = [];
+    for (const [pluginId, suspended] of Object.entries(suspendedByPlugin)) {
+      if (activeIds.has(pluginId)) continue;
+      const contributions = knownContributionsByPlugin.get(pluginId);
+      if (!contributions) continue;
+      for (const item of contributions) {
+        notices.push(
+          Object.freeze({
+            ...item,
+            reason: suspended.reason,
+            detail: suspended.detail,
+            ...(suspended.dependency !== undefined ? { dependency: suspended.dependency } : {}),
+          }),
+        );
+      }
+    }
+    notices.sort(compareContributionMeta);
+    return Object.freeze(notices);
+  }
+
+  function recordActiveContributionMetadata(entries: readonly DefinitionEntry[]): void {
+    if (entries.length === 0) return;
+    const validated = createRegistry(entries);
+    const byPlugin = new Map<string, ContributionDisplayMetadata[]>();
+    for (const point of EXTENSION_POINTS) {
+      for (const record of validated.contributions(point)) {
+        const list = byPlugin.get(record.pluginId) ?? [];
+        list.push(
+          Object.freeze({
+            pluginId: record.pluginId,
+            id: record.id,
+            qualifiedId: record.qualifiedId,
+            point: record.point,
+            title: record.title,
+            order: record.order,
+          }),
+        );
+        byPlugin.set(record.pluginId, list);
+      }
+    }
+    for (const [pluginId, list] of byPlugin) {
+      list.sort(compareContributionMeta);
+      knownContributionsByPlugin.set(pluginId, Object.freeze(list));
     }
   }
 
@@ -331,43 +440,77 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     inFlightCalls.clear();
   }
 
-  function persistSession(token: string | null): void {
+  function persistSession(token: string | null, origin: string | null): void {
     if (!storage) return;
     try {
-      if (token === null) storage.removeItem(KIROSHI_SESSION_STORAGE_KEY);
-      else storage.setItem(KIROSHI_SESSION_STORAGE_KEY, token);
+      if (token === null) {
+        storage.removeItem(KIROSHI_SESSION_STORAGE_KEY);
+      } else if (origin) {
+        storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token }));
+      }
     } catch {
       // Storage may be unavailable in restricted contexts.
     }
   }
 
-  function readStoredSession(): string | null {
+  /**
+   * Reads a stored session ONLY when it is explicitly bound to `expectedOrigin`.
+   * Unscoped tokens or tokens bound to a different Controller origin are refused and never sent.
+   */
+  function readStoredSession(expectedOrigin: string): string | null {
     if (!storage) return null;
     try {
-      const value = storage.getItem(KIROSHI_SESSION_STORAGE_KEY);
-      return typeof value === "string" && value.length > 0 ? value : null;
+      const raw = storage.getItem(KIROSHI_SESSION_STORAGE_KEY);
+      if (typeof raw !== "string" || raw.length === 0) return null;
+      const parsed = JSON.parse(raw) as { readonly v?: unknown; readonly origin?: unknown; readonly token?: unknown } | null;
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        parsed.v !== 1 ||
+        typeof parsed.origin !== "string" ||
+        parsed.origin !== expectedOrigin ||
+        typeof parsed.token !== "string" ||
+        parsed.token.length === 0
+      ) {
+        return null;
+      }
+      return parsed.token;
     } catch {
       return null;
     }
   }
 
-  function persistHidden(): void {
-    if (!storage) return;
-    try {
-      if (hiddenSet.size === 0) storage.removeItem(KIROSHI_HIDDEN_STORAGE_KEY);
-      else storage.setItem(KIROSHI_HIDDEN_STORAGE_KEY, JSON.stringify([...hiddenSet].sort()));
-    } catch {
-      // Ignore storage failures.
-    }
+  function loadAccountHidden(origin: string, userId: string): void {
+    const store = readHiddenStore(storage);
+    const list = store[origin]?.[userId] ?? [];
+    hiddenSet = new Set(list);
   }
 
-  function transitionSignedOut(reasonMessage: string | null = null): void {
+  function persistAccountHidden(origin: string, userId: string): void {
+    if (!storage) return;
+    const store = readHiddenStore(storage);
+    const nextList = [...hiddenSet].sort();
+    if (nextList.length === 0) {
+      if (store[origin]) {
+        delete store[origin][userId];
+        if (Object.keys(store[origin]).length === 0) delete store[origin];
+      }
+    } else {
+      store[origin] = { ...(store[origin] ?? {}), [userId]: nextList };
+    }
+    writeHiddenStore(storage, store);
+  }
+
+  function transitionSignedOut(reasonMessage: string | null = null, { clearStorage = true } = {}): void {
+    authGeneration += 1;
+    refreshSequence += 1;
     clearPolling();
     closeSocket();
     abortInFlightCalls();
     sessionToken = null;
-    persistSession(null);
+    if (clearStorage) persistSession(null, null);
     loadedModules.clear();
+    hiddenSet = new Set();
 
     const suspended: Record<string, SuspendedPluginDescriptor> = {};
     for (const pluginId of previouslySeenPlugins) {
@@ -382,6 +525,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       notifyTargets(pluginId, []);
     }
 
+    const suspendedContributions = buildSuspendedContributions(suspended, new Set());
     onDefinitionsChange([]);
     emitState({
       status: state.config ? "signed-out" : "unavailable",
@@ -389,6 +533,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       pendingSignIn: null,
       activePlugins: Object.freeze([]),
       suspendedByPlugin: Object.freeze(suspended),
+      suspendedContributions,
+      hiddenContributions: Object.freeze([]),
       loadDiagnostics: Object.freeze([]),
       eventsConnected: false,
       lastError: reasonMessage,
@@ -405,33 +551,37 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       });
       notifyTargets(plugin.pluginId, []);
     }
+    const suspendedContributions = buildSuspendedContributions(suspended, new Set());
+    onDefinitionsChange([]);
     emitState({
       status: sessionToken ? "reconnecting" : state.status,
+      activePlugins: Object.freeze([]),
       suspendedByPlugin: Object.freeze(suspended),
+      suspendedContributions,
       lastError: reasonMessage,
     });
   }
 
-  function scheduleReconnect(): void {
-    if (closed || !sessionToken || !state.config || reconnectTimer !== null) return;
+  function scheduleReconnect(expectedGen: number): void {
+    if (closed || expectedGen !== authGeneration || !sessionToken || !state.config || reconnectTimer !== null) return;
     const delay = Math.min(reconnectMaxMs, reconnectBaseMs * Math.max(1, 2 ** reconnectAttempt));
     reconnectAttempt += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      if (closed || !sessionToken || !state.config) return;
-      connectEvents();
+      if (closed || expectedGen !== authGeneration || !sessionToken || !state.config) return;
+      connectEvents(expectedGen);
       void refresh();
     }, delay);
   }
 
-  function connectEvents(): void {
-    if (closed || !sessionToken || !state.config || ws !== null) return;
+  function connectEvents(expectedGen: number): void {
+    if (closed || expectedGen !== authGeneration || !sessionToken || !state.config || ws !== null) return;
     const token = sessionToken;
     let socket: WebSocketLike;
     try {
       socket = openSocket(state.config.eventsUrl);
     } catch {
-      scheduleReconnect();
+      scheduleReconnect(expectedGen);
       return;
     }
     ws = socket;
@@ -441,12 +591,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     wsSubscriptionId = subId;
 
     socket.addEventListener("open", () => {
-      if (ws !== socket) return;
+      if (ws !== socket || expectedGen !== authGeneration) return;
       socket.send(JSON.stringify({ type: "hello", apiVersion: KIROSHI_API_VERSION, session: token }));
     });
 
     socket.addEventListener("message", ({ data }) => {
-      if (ws !== socket) return;
+      if (ws !== socket || expectedGen !== authGeneration) return;
       let msg: Record<string, unknown> | null = null;
       try {
         msg = JSON.parse(String(data)) as Record<string, unknown>;
@@ -461,6 +611,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
       if (msg.type === "subscribed" && msg.subscriptionId === subId) {
         emitState({ eventsConnected: true });
+        // Reconcile any activation changes that occurred between the initial HTTP fetch and subscription ack.
+        void refresh();
         return;
       }
       if (msg.type === "event") {
@@ -483,8 +635,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       ws = null;
       wsSubscriptionId = null;
       emitState({ eventsConnected: false });
-      if (!closed && sessionToken) {
-        scheduleReconnect();
+      if (!closed && expectedGen === authGeneration && sessionToken) {
+        scheduleReconnect(expectedGen);
       }
     });
 
@@ -511,18 +663,22 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     if (closed || !state.config || !sessionToken || !doFetch) return;
     const seq = ++refreshSequence;
     const token = sessionToken;
+    const gen = authGeneration;
+    const config = state.config;
+    const isStale = () => closed || seq !== refreshSequence || gen !== authGeneration || token !== sessionToken;
+
     let response: Response;
     try {
-      response = await doFetch(new URL("frontend/activation", state.config.apiUrl), {
+      response = await doFetch(new URL("frontend/activation", config.apiUrl), {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
     } catch {
-      if (seq !== refreshSequence || token !== sessionToken) return;
+      if (isStale()) return;
       transitionUnreachable("The Kiroshi service is temporarily unreachable.");
       return;
     }
-    if (seq !== refreshSequence || token !== sessionToken) return;
+    if (isStale()) return;
 
     if (response.status === 401) {
       transitionSignedOut("Your Kiroshi session expired. Sign in again.");
@@ -534,6 +690,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
 
     const manifest = (await response.json().catch(() => null)) as ActivationManifest | null;
+    // Recheck after decoding the response body so teardown/sign-out mid-decode never imports or resurrects state.
+    if (isStale()) return;
+
     if (!manifest || !Array.isArray(manifest.plugins) || !Array.isArray(manifest.suspended)) {
       transitionUnreachable("The Kiroshi service returned an unexpected activation payload.");
       return;
@@ -545,6 +704,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const activeIds = new Set<string>();
 
     for (const plugin of manifest.plugins) {
+      if (isStale()) return;
       previouslySeenPlugins.add(plugin.pluginId);
       activeIds.add(plugin.pluginId);
       const cacheKey = `${plugin.pluginId}@${plugin.version}@${plugin.integrity}`;
@@ -552,8 +712,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       let entry = loadedModules.get(cacheKey);
       if (!entry) {
         try {
-          const mod = (await loadModule(plugin, { config: state.config, session: token })) as { readonly default?: unknown } | null;
-          if (seq !== refreshSequence || token !== sessionToken) return;
+          const mod = (await loadModule(plugin, { config, session: token })) as { readonly default?: unknown } | null;
+          if (isStale()) return;
           const definition = mod && typeof mod === "object" && "default" in mod ? mod.default : mod;
           const declaredId =
             typeof definition === "object" && definition !== null
@@ -573,7 +733,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
           };
           loadedModules.set(cacheKey, entry);
         } catch (error) {
-          if (seq !== refreshSequence || token !== sessionToken) return;
+          if (isStale()) return;
           diagnostics.push({
             pluginId: plugin.pluginId,
             version: plugin.version,
@@ -585,10 +745,14 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       activeEntries.push(entry);
     }
 
+    if (isStale()) return;
+
     // Evict modules that are no longer active or whose pinned version/integrity changed.
     for (const key of [...loadedModules.keys()]) {
       if (!desiredKeys.has(key)) loadedModules.delete(key);
     }
+
+    recordActiveContributionMetadata(activeEntries);
 
     const suspendedMap: Record<string, SuspendedPluginDescriptor> = {};
     for (const item of manifest.suspended) {
@@ -603,6 +767,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (!activeIds.has(pluginId)) notifyTargets(pluginId, []);
     }
 
+    const suspendedContributions = buildSuspendedContributions(suspendedMap, activeIds);
     onDefinitionsChange(activeEntries);
     emitState({
       status: "signed-in",
@@ -611,70 +776,104 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       pendingSignIn: null,
       activePlugins: Object.freeze(manifest.plugins.map((plugin) => Object.freeze({ ...plugin }))),
       suspendedByPlugin: Object.freeze(suspendedMap),
+      suspendedContributions,
       loadDiagnostics: Object.freeze(diagnostics),
       lastError: null,
     });
   }
 
-  async function validateAndActivate(token: string): Promise<boolean> {
-    if (!state.config || !doFetch) return false;
+  async function validateAndActivate(token: string, expectedGen: number, { allowNetworkRetry = false } = {}): Promise<boolean> {
+    if (closed || expectedGen !== authGeneration || !state.config || !doFetch) return false;
+    const config = state.config;
     let response: Response;
     try {
-      response = await doFetch(new URL("auth/session", state.config.apiUrl), {
+      response = await doFetch(new URL("auth/session", config.apiUrl), {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
     } catch {
-      // Service temporarily unreachable: retain session token for retry without clearing stock UX.
+      if (closed || expectedGen !== authGeneration) return false;
+      if (!allowNetworkRetry) {
+        emitState({
+          status: "signed-out",
+          pendingSignIn: null,
+          lastError: "Could not reach the Kiroshi service to verify the session.",
+        });
+        return false;
+      }
+      // Restore path during a service outage: retain already-persisted session token for reconnect retry.
       sessionToken = token;
       transitionUnreachable("Could not reach the Kiroshi service to verify the session.");
-      scheduleReconnect();
+      scheduleReconnect(expectedGen);
       return false;
     }
+    if (closed || expectedGen !== authGeneration) return false;
+
     if (!response.ok) {
       transitionSignedOut(null);
       return false;
     }
     const payload = (await response.json().catch(() => null)) as { readonly user?: KiroshiUser } | null;
+    if (closed || expectedGen !== authGeneration) return false;
     if (!payload?.user) {
       transitionSignedOut(null);
       return false;
     }
+
+    const nextAccountKey = `${config.origin}\u0000${payload.user.userId}`;
+    if (activeAccountKey !== null && activeAccountKey !== nextAccountKey) {
+      // Clear previous account's cached display metadata and seen plugins so nothing leaks across accounts.
+      previouslySeenPlugins.clear();
+      knownContributionsByPlugin.clear();
+    }
+    activeAccountKey = nextAccountKey;
+    loadAccountHidden(config.origin, payload.user.userId);
+
     sessionToken = token;
-    persistSession(token);
-    emitState({ status: "signed-in", user: payload.user, pendingSignIn: null, lastError: null });
+    persistSession(token, config.origin);
+    emitState({
+      status: "signed-in",
+      user: payload.user,
+      pendingSignIn: null,
+      hiddenContributions: Object.freeze([...hiddenSet].sort()),
+      lastError: null,
+    });
     await refresh();
-    connectEvents();
+    if (closed || expectedGen !== authGeneration || token !== sessionToken) return false;
+    connectEvents(expectedGen);
     return true;
   }
 
-  async function pollSignIn(): Promise<void> {
-    if (closed || !state.config || !state.pendingSignIn || !pendingSecret || !doFetch) return;
+  async function pollSignIn(expectedGen: number): Promise<void> {
+    if (closed || expectedGen !== authGeneration || !state.config || !state.pendingSignIn || !pendingSecret || !doFetch) return;
     const { attemptId } = state.pendingSignIn;
     const secret = pendingSecret;
+    const config = state.config;
     let response: Response;
     try {
-      response = await doFetch(new URL(`auth/sign-in/${encodeURIComponent(attemptId)}`, state.config.apiUrl), {
+      response = await doFetch(new URL(`auth/sign-in/${encodeURIComponent(attemptId)}`, config.apiUrl), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ secret }),
       });
     } catch {
-      if (state.pendingSignIn?.attemptId === attemptId && !closed) {
-        pollTimer = setTimeout(() => void pollSignIn(), pollIntervalMs);
+      if (!closed && expectedGen === authGeneration && state.pendingSignIn?.attemptId === attemptId) {
+        pollTimer = setTimeout(() => void pollSignIn(expectedGen), pollIntervalMs);
       }
       return;
     }
-    if (state.pendingSignIn?.attemptId !== attemptId || closed) return;
+    if (closed || expectedGen !== authGeneration || state.pendingSignIn?.attemptId !== attemptId) return;
 
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (closed || expectedGen !== authGeneration || state.pendingSignIn?.attemptId !== attemptId) return;
+
     if (response.ok && payload?.status === "pending") {
-      pollTimer = setTimeout(() => void pollSignIn(), pollIntervalMs);
+      pollTimer = setTimeout(() => void pollSignIn(expectedGen), pollIntervalMs);
       return;
     }
     clearPolling();
     if (response.ok && payload?.status === "signed_in" && typeof payload.session === "string") {
-      await validateAndActivate(payload.session);
+      await validateAndActivate(payload.session, expectedGen, { allowNetworkRetry: false });
       return;
     }
     const errObj = payload?.error as { readonly message?: string } | undefined;
@@ -702,9 +901,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         return;
       }
       emitState({ status: "signed-out", config });
-      const stored = readStoredSession();
+      const stored = readStoredSession(config.origin);
       if (stored) {
-        await validateAndActivate(stored);
+        const gen = ++authGeneration;
+        await validateAndActivate(stored, gen, { allowNetworkRetry: true });
       }
     },
 
@@ -712,9 +912,13 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (!state.config || !doFetch) {
         throw new KiroshiOperationError("unavailable", "No Kiroshi service configuration is active.", 503);
       }
+      const attemptGen = ++authGeneration;
       clearPolling();
       const response = await doFetch(new URL("auth/sign-in", state.config.apiUrl), { method: "POST" });
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (closed || attemptGen !== authGeneration) {
+        throw new KiroshiOperationError("cancelled", "Sign-in attempt was cancelled.", 0);
+      }
       if (!response.ok || !payload || typeof payload.attemptId !== "string" || typeof payload.authorizationUrl !== "string" || typeof payload.secret !== "string") {
         const err = payload?.error as { readonly code?: string; readonly message?: string; readonly reason?: string } | undefined;
         const message = err?.message ?? "Could not start Kiroshi sign-in.";
@@ -731,13 +935,17 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       pendingSecret = payload.secret;
       emitState({ status: "signing-in", pendingSignIn: pending, lastError: null });
       openExternal(pending.authorizationUrl);
-      pollTimer = setTimeout(() => void pollSignIn(), pollIntervalMs);
+      pollTimer = setTimeout(() => void pollSignIn(attemptGen), pollIntervalMs);
       return pending;
     },
 
     cancelSignIn() {
+      authGeneration += 1;
       clearPolling();
-      emitState({ status: sessionToken ? "signed-in" : state.config ? "signed-out" : "unavailable", pendingSignIn: null });
+      emitState({
+        status: sessionToken ? "signed-in" : state.config ? "signed-out" : "unavailable",
+        pendingSignIn: null,
+      });
     },
 
     async setSession(token) {
@@ -746,7 +954,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         if (!config) return false;
         emitState({ config });
       }
-      return validateAndActivate(token);
+      const gen = ++authGeneration;
+      clearPolling();
+      closeSocket();
+      return validateAndActivate(token, gen, { allowNetworkRetry: false });
     },
 
     async restoreSession() {
@@ -755,9 +966,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         if (!config) return false;
         emitState({ config });
       }
-      const stored = readStoredSession();
+      const stored = readStoredSession(state.config.origin);
       if (!stored) return false;
-      return validateAndActivate(stored);
+      const gen = ++authGeneration;
+      return validateAndActivate(stored, gen, { allowNetworkRetry: true });
     },
 
     async signOut() {
@@ -894,7 +1106,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (hiddenSet.has(qualifiedId)) return;
       hiddenSet = new Set(hiddenSet);
       hiddenSet.add(qualifiedId);
-      persistHidden();
+      if (state.config && state.user) {
+        persistAccountHidden(state.config.origin, state.user.userId);
+      }
       emitState({ hiddenContributions: Object.freeze([...hiddenSet].sort()) });
     },
 
@@ -902,12 +1116,16 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (!hiddenSet.has(qualifiedId)) return;
       hiddenSet = new Set(hiddenSet);
       hiddenSet.delete(qualifiedId);
-      persistHidden();
+      if (state.config && state.user) {
+        persistAccountHidden(state.config.origin, state.user.userId);
+      }
       emitState({ hiddenContributions: Object.freeze([...hiddenSet].sort()) });
     },
 
     close() {
       closed = true;
+      authGeneration += 1;
+      refreshSequence += 1;
       clearPolling();
       closeSocket();
       abortInFlightCalls();

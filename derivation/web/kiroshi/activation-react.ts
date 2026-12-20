@@ -1,6 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { ActiveTarget, OperationCallOptions, OperationCallResult, UnavailableReason } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation, type LiveActivationState, type SuspendedPluginDescriptor } from "./activation.ts";
+import type { ActiveTarget, ExtensionPointId, OperationCallOptions, OperationCallResult, UnavailableReason } from "../frontend-extensions/index.ts";
+import {
+  getKiroshiActivation,
+  type LiveActivationState,
+  type SuspendedContributionNotice,
+  type SuspendedPluginDescriptor,
+} from "./activation.ts";
 
 export function useKiroshiActivationState(): LiveActivationState {
   const controller = getKiroshiActivation();
@@ -14,6 +19,14 @@ export function usePluginSuspension(pluginId: string): SuspendedPluginDescriptor
 
 export function usePluginSuspensionReason(pluginId: string): UnavailableReason | null {
   return usePluginSuspension(pluginId)?.reason ?? null;
+}
+
+export function useSuspendedContributions(point: ExtensionPointId): readonly SuspendedContributionNotice[] {
+  const { suspendedContributions } = useKiroshiActivationState();
+  return useMemo(
+    () => suspendedContributions.filter((item) => item.point === point),
+    [suspendedContributions, point],
+  );
 }
 
 export function useIsContributionHidden(qualifiedId: string): boolean {

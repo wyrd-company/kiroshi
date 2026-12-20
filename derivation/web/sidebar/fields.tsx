@@ -13,7 +13,7 @@ import {
   type ThreadRef,
 } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation } from "../host/activation.ts";
-import { useKiroshiActivationState } from "../host/activation-react.ts";
+import { useKiroshiActivationState, useSuspendedContributions } from "../host/activation-react.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { contributionMessage } from "./views.tsx";
 
@@ -64,6 +64,7 @@ function readFilter(field: RegisteredField, draft: FilterDraft): FieldFilter | n
 
 export function useSidebarFields<RowType extends Row>(getRows: () => readonly RowType[]) {
   const registered = useKiroshiRegistry().contributions("thread-field");
+  const suspendedFields = useSuspendedContributions("thread-field");
   const { suspendedByPlugin } = useKiroshiActivationState();
   const activation = getKiroshiActivation();
   const rows = registered.length > 0 ? getRows() : [];
@@ -165,7 +166,7 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
     return value === null ? [] : [{ id: host.field.qualifiedId, title: host.field.title, value }];
   });
 
-  const controls = registered.length > 0 ? (
+  const controls = registered.length > 0 || suspendedFields.length > 0 ? (
     <details className="px-2 text-sm" data-kiroshi-field-controls="">
       <summary className="min-h-6 cursor-pointer">Thread fields</summary>
       <div className="space-y-2 pb-2">
@@ -239,6 +240,16 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
             </div>
           ) : null;
         })}
+        {suspendedFields.map((item) => (
+          <div
+            key={item.qualifiedId}
+            role="status"
+            data-kiroshi-suspended={item.qualifiedId}
+            data-kiroshi-unavailable={item.reason}
+          >
+            {item.title} · {contributionMessage({ status: "unavailable", reason: item.reason })}
+          </div>
+        ))}
       </div>
     </details>
   ) : null;

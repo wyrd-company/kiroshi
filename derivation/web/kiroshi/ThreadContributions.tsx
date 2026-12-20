@@ -29,6 +29,7 @@ import {
   useContributionHostBridge,
   useKiroshiActivationState,
   usePluginSuspensionReason,
+  useSuspendedContributions,
 } from "./activation-react.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
@@ -232,6 +233,7 @@ export function KiroshiDetailsWidgets({
   isServerThread: boolean;
 }) {
   const widgets = useKiroshiRegistry().contributions("thread-details-widget");
+  const suspendedWidgets = useSuspendedContributions("thread-details-widget");
   const { hiddenContributions } = useKiroshiActivationState();
   const activation = getKiroshiActivation();
   const visibleWidgets = widgets.filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
@@ -247,7 +249,7 @@ export function KiroshiDetailsWidgets({
     [environmentId, threadId, projectId, isServerThread],
   );
 
-  if (widgets.length === 0) return null;
+  if (widgets.length === 0 && suspendedWidgets.length === 0) return null;
   return (
     <div className="space-y-2 border-t p-2" data-kiroshi-details-widgets>
       {visibleWidgets.map((widget) => (
@@ -271,6 +273,18 @@ export function KiroshiDetailsWidgets({
           >
             Hide widget
           </button>
+        </div>
+      ))}
+      {suspendedWidgets.map((item) => (
+        <div
+          key={item.qualifiedId}
+          role="status"
+          data-kiroshi-suspended={item.qualifiedId}
+          data-kiroshi-unavailable={item.reason}
+        >
+          <p>
+            {item.title} {UNAVAILABLE_TEXT[item.reason]}
+          </p>
         </div>
       ))}
       {hiddenWidgets.length > 0 ? (

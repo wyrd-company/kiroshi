@@ -17,11 +17,12 @@ import {
   type ThreadRef,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation } from "../host/activation.ts";
+import { getKiroshiActivation, type SuspendedContributionNotice } from "../host/activation.ts";
 import {
   useContributionHostBridge,
   useKiroshiActivationState,
   usePluginSuspensionReason,
+  useSuspendedContributions,
 } from "../host/activation-react.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { SidebarInset, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
@@ -204,13 +205,15 @@ export function KiroshiSidebarRegion(props: SidebarRegionProps) {
   const registry = useKiroshiRegistry();
   const widgets = registry.contributions("sidebar-widget");
   const pages = registry.contributions("sidebar-page");
-  if (widgets.length === 0 && pages.length === 0) return null;
-  return <SidebarRegion {...props} widgets={widgets} pages={pages} />;
+  const suspendedWidgets = useSuspendedContributions("sidebar-widget");
+  if (widgets.length === 0 && pages.length === 0 && suspendedWidgets.length === 0) return null;
+  return <SidebarRegion {...props} widgets={widgets} pages={pages} suspendedWidgets={suspendedWidgets} />;
 }
 
-function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages }: SidebarRegionProps & {
+function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages, suspendedWidgets }: SidebarRegionProps & {
   readonly widgets: readonly RegisteredContribution<"sidebar-widget">[];
   readonly pages: readonly RegisteredContribution<"sidebar-page">[];
+  readonly suspendedWidgets: readonly SuspendedContributionNotice[];
 }) {
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
@@ -262,6 +265,18 @@ function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages
           closeMobile={closeMobile}
           onHide={() => activation.hideContribution(widget.qualifiedId)}
         />
+      ))}
+      {suspendedWidgets.map((item) => (
+        <section
+          key={item.qualifiedId}
+          aria-label={item.title}
+          data-kiroshi-suspended={item.qualifiedId}
+          data-kiroshi-unavailable={item.reason}
+        >
+          <div role="status" className="px-2 py-1 text-sm">
+            {item.title} · {contributionMessage({ status: "unavailable", reason: item.reason })}
+          </div>
+        </section>
       ))}
       {hiddenWidgets.length > 0 ? (
         <div className="px-2 py-1 text-xs text-sidebar-muted-foreground" data-kiroshi-hidden-sidebar-widgets="">
