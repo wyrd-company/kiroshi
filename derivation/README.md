@@ -132,7 +132,7 @@ To add or change a change:
 1. Edit [`change-set.mjs`](change-set.mjs). Give the change an `id`, a `purpose` and a `reason`. Choose the smallest anchor that is distinctive in its file; the check fails when it is missing or occurs more than once, so a move upstream stops the build instead of editing the wrong place. Insert before or after an anchor rather than replacing stock code where you can.
 2. Run `node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.16.json`, then `node --test scripts/`.
 3. Build with `--stock` and read the source difference and the output comparison in the report.
-4. Run the outage check and the live Desktop check below on the build.
+4. Run upstream checks (`--checks typecheck,boot,unit` or include `browser`) and focused unit tests in `scripts/` and `packages/`.
 
 ## Refresh the release input
 
@@ -141,80 +141,22 @@ When upstream publishes a release:
 1. Write its release input as [Release inputs](../release-inputs/README.md) describes, and build and verify its stock reference and downloads with `scripts/stock-reference.mjs`.
 2. Run `kiroshi-build.mjs check` with the new input. For each failed change, read the upstream difference at its file. Move the anchor to the same place in the new code, or, for `changed-file`, review the upstream change, update the replacement and record the new SHA-256. Never weaken an anchor to make it match. Where both releases contain the same distinctive text once, anchor there, so the earlier release keeps its source difference. Review each new or removed line the branding check reports.
 3. Build with `--stock` and review the report: the source difference, the output comparison and the inventory of assets fetched at use, which lists new workers, WebAssembly or models.
-4. Run the outage check and the live Desktop check, and compare their results with the previous release's. The [upgrade rehearsal](../scripts/upgrade-rehearsal/README.md) runs every step for each release with one command and shows how to recover.
+4. Run the upstream web checks (`typecheck,boot,unit,browser`) and verify broken-target refusal as described in the [upgrade rehearsal guide](../scripts/upgrade-rehearsal/README.md). Reserve live Electron Desktop verification for a single thin smoke check at final acceptance.
 
 ## Check a build
 
 The upstream bundled-dev test builds the derived document with the release entry, stock bootstrap and a synthetic React component in a miniature checkout. Its Node runner supplies a browser location and Vite's stylesheet hooks. The bundle itself initializes React refresh before its shared UI chunk runs, and the test verifies the component renders and the refresh registration hook exists.
 
-### The on-demand asset check
-
-[`scripts/outage-check/outage-check.mjs`](../scripts/outage-check/outage-check.mjs) compares a Kiroshi build with the stock reference of the same input in a browser. It needs Docker, a passing Kiroshi build with the boot check, which installs Chromium, the passing stock reference, and the server archive `stock-reference.mjs desktop` verified:
-
-```sh
-node scripts/outage-check/outage-check.mjs --input release-inputs/v0.1.16.json \
-  --kiroshi <kiroshi dir> --stock <stock dir> \
-  --server-archive <downloads>/t3-0.1.16-linux-x64.tar.gz --out <evidence> [--runs 3] [--steps <regex>]
-```
-
-`--steps` walks only the steps whose id matches, to try a change quickly; such a run always fails.
-
-It checks that both builds passed, used the input and still match their listings, and that the archive is the verified one. It builds a server image from that archive, with the libraries and fonts T3's server browser needs, and for each build starts fresh containers with two unmodified servers of the release: each has a synthetic Git project with an uncommitted change, a source file, a table, a PDF, an image, a Mermaid diagram and a binary file, and a thread the stock Replay agent plays, and the first links the second. A local page gives the browser preview something to load. Each build is served from an asset server that disables caching and forwards the backend paths to the servers, as the stock development proxy does.
-
-For each build it pairs a fresh browser profile and measures cold starts: the time to the first render, the time retention takes, the JavaScript heap, the renderer's memory and, for Kiroshi, the splash notice and the sidebar's unofficial label. It then walks every route in the release's route tree, with the fixtures' ids, and a set of lazy panels. It checks that routes render nonempty pages without the error or not-found screen, then compares each route’s path and visible headings. Specific assertions check the license list in Settings → Open source licenses, a drawn terminal font preview in Settings → Appearance, a terminal that runs a command on the server, an expanded diff that shows the change, each file preview showing its file, a browser preview whose server browser loads the page, and the dialogs and pickers with their content. It walks:
-
-- the stock build with its assets served, as the reference, which must pass every check, and with the asset server down;
-- the Kiroshi build with the asset server down after retention has finished, then importing every retained chunk, then retrying every feature that failed once assets are served again: each first in the document that stayed loaded through the outage, as a user retries, and only then, for those still broken, once more after a single reload.
-
-Each step declares the assets fetched at use that may fail in it during the outage, each with the message its feature shows when that asset is the cause. Each step records its check, its document's time origin and document loads, Vite preload errors, the held stylesheets that answered one, the stock error and unavailable pages, every failed request and a screenshot. For each build it also opens a terminal before the outage and uses it during the outage, then opens a new terminal during the outage, and renders a failed start by failing the main chunk. A new terminal counts only when a terminal input that was not there before the click becomes active, and its shell does not have the variable the first shell set, so a command cannot land in the terminal that was already open. A new terminal's input takes focus before its shell reads, so a command that wrote nothing is typed again on a cleared line, up to three times, and the result says how many times it was typed. Finally it runs the retention runtime in Chromium against a synthetic origin, for a chunk whose earlier preload link failed or is still loading, a chunk unavailable while retention runs, and held and unheld stylesheet failures.
-
-[`summary.mjs`](../scripts/outage-check/summary.mjs) decides the result. The Kiroshi build passes when retention completed, the stock reference opened everything, the walk covered every step, the window stayed loaded through every step in the same document, every preload error was a held stylesheet's failure its copy answered in that step, no retained chunk or stylesheet was requested, every retained chunk imported and evaluated with no request, every route shows the same path and headings as stock, every failed request for an asset fetched at use is one its step declares, every feature that failed did so because a declared asset failed and the feature showed that asset's message, every failed feature was retried in the loaded document before any reload and works again once assets return, the splash and sidebar say the build is unofficial, a failed start shows Kiroshi's name, the notice and Reload, the running terminal kept working, and a new terminal opened during the outage works in both builds, whose stock terminal must also have run a command before the outage. The features that failed because of an asset fetched at use, those that work again in the loaded window and those that needed the reload are recorded for the operator, not passed over. `<evidence>/results.json` holds every measurement, step, retry and probe, and pairs of screenshots of stock with its assets served and Kiroshi during the outage, with their pixel difference, which measures image area and not function.
-
-### The live Desktop check
-
-The [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) runs a Kiroshi build in unmodified Desktop as it runs the stock reference: mount `<kiroshi dir>/source/apps/web/dist` and pass `--build <kiroshi dir>`. For a Kiroshi build it checks the build against its own report instead of the release input's stock reference, and adds a step that checks, in the custom frontend, the window title, the empty registry, completed retention, the sidebar's name and the unofficial-build notice in Settings. It passes with `passed: 14/14 steps`.
-
-To exercise a different Desktop release, use its verified release input, download record and check image in a separate disposable container. Mount the same Kiroshi build. Pass `--input` for the build as before and add `--desktop-input <other release input>`. Pass that release’s download record and image as `--desktop-record` and `--image`. See [installer verification](../release-inputs/README.md#verify-the-matching-desktop-and-server-downloads) and [the recovery guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/custom-frontends.md#switch-back-or-recover).
-
-The mismatch run opens the build through the native picker, verifies the served files and sees the two versions before and after a document reload. It checks the absence of the stock bootstrap and app entry from resource timing, and checks for the extension runtime and the stock app in the document. It clicks **Restore Bundled Frontend**, then reads the saved Desktop settings and verifies that the bundled page renders and serves the same document bytes as before the switch. `results.json` ties both runs to the build revision and records the verified installer and server, runtime versions, assertions and screenshots.
+During `kiroshi-build.mjs build`, `scripts/version-check/built-check.mjs` runs headless Chromium against the built `dist/` with synthetic `window.desktopBridge` responses to verify matching, mismatched, and unreadable Desktop versions and recovery behavior, followed by upstream `apps/web`'s `typecheck`, `boot`, `unit`, and optional `browser` Playwright suites. Focused unit tests in `scripts/` verify change-set planning, branding, identity, retention, sidebar anchors, extension registry updates, and thread panel storage and focus (`node --test scripts/`).
 
 ### Details widgets and right-panel tabs
 
 The [thread contribution edits](thread-contributions.mjs) add a widget region after the stock details controls and place contributed tabs in the stock panel. The panel stores a thread's contributed tabs and their selection under `kiroshi:right-panel-tabs:v1`. Plugin tabs in another thread get fresh instances. Restoring the saved selection without its plugin shows the saved tab and a close control.
 
-The default build has an empty registry and no synthetic fixture API. Use the [live Desktop check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) with `--thread-panels empty` to compare the bundled and derived details controls, keyboard actions, resize, reload and focus. For the synthetic check, build a separate candidate with the fixture overlay:
+The default build has an empty registry and no synthetic fixture API. `node --test scripts/thread-panel-focus.test.mjs scripts/thread-panel-storage.test.mjs scripts/frontend-registry.test.mjs` verifies panel focus, persistence, and registry behavior. For a synthetic extension build (for example, during a thin final acceptance smoke check), build with `--change-set derivation/fixtures/thread-panels-change-set.mjs` or `--change-set derivation/fixtures/combined-change-set.mjs`.
 
-```sh
-node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
-  --change-set derivation/fixtures/thread-panels-change-set.mjs --out <fixture-build>
-```
-
-Mount the fixture build in a fresh live Desktop container and run the check with `--thread-panels synthetic`. It starts with the empty comparison, then seeds real threads through the stock connection in the local and paired projects. It checks a widget update in the same details card, disposal on navigation to a closed details card and on unload, and a working terminal and diff alongside the contribution. It also checks that returning to a server thread keeps typing in a stock editor, while explicit tab activation, reload and unload each have their expected focus and selection behavior. It also exercises asynchronous failures and Retry for both kinds of contribution, including focus preservation when the user moves to another control. The build's change set report names the two integration points and rejects missing, ambiguous or incompatible anchors. The live check records the build revision and release digests, results and screenshots in the evidence directory.
-
-## Sidebar extension checks
+### Sidebar extensions
 
 The sidebar mounts registered widgets and page entries after the stock navigation. Plugin pages use the stock router and history inside the authenticated layout. The thread field controls display, group and filter the rows selected by stock project, shelf and search rules. Field grouping uses a single list of the threads the stock sidebar currently shows and preserves their stock order within each field group. In that view, **Stock list controls** keeps the original thread group, project folder and shelf controls available below the rows. Collapsing a group or folder omits its hidden threads from the field view, and expanding it or choosing **Show more** adds the rows stock would show. Search observes the stock result list for its query before the field filter runs. Reordering by drag uses the stock list view. The empty registry renders no extension controls.
 
-Build the default production output and a separate synthetic output from the same clean Kiroshi revision. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` only for the synthetic output. It includes the sidebar fixture and an enable/unload control. The setup helpers load the authenticated stock RPC client when the check seeds deterministic IDs or assigns those threads to a stock group. The default change set contains none of these modules. Both builds support the default TypeScript, boot and upstream unit checks.
-
-Run the [Desktop image](../scripts/desktop-check/Dockerfile) from the verified v0.1.16 downloads, with a fresh container and the [Desktop start script](../scripts/desktop-check/start.sh) mounted read-only at `/start.sh`. Mount the stock, ordinary Kiroshi and synthetic `source/apps/web/dist` directories read-only at `/stock`, `/empty` and `/fixture`, respectively. Publish the image's CDP port 9223 to a free loopback port.
-
-```sh
-node scripts/desktop-check/sidebar-check.mjs \
-  --container <container> --cdp http://127.0.0.1:<port> \
-  --stock-build <stock output> --empty-build <ordinary output> \
-  --fixture-build <synthetic output> --evidence <evidence directory>
-```
-
-The check compares controls, row order, thread shortcuts and keyboard focus with the stock reference before enabling extensions and after unloading them. It records the scopes and field values for identical thread IDs on two servers, exercises the sidebar's page history and verifies that an ordinary build starts with no fixture API. `sidebar-results.json` records the build digests, Desktop and server versions, observed behavior and screenshots. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
-
-### Combined sidebar and thread panel check
-
-Build a separate Desktop fixture output with both definitions and the shared setup helpers:
-
-```sh
-node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.16.json \
-  --change-set derivation/fixtures/combined-change-set.mjs --out <combined-fixture-build>
-```
-
-Mount that output in a fresh Desktop container and run the [live check](../release-inputs/README.md#check-the-reference-live-in-an-isolated-desktop) with `--thread-panels combined`. After the panel parity and lifecycle checks, it enables both fixtures on a real server thread, types a note, and checks that unloading the sidebar preserves the same panel input and note. It unloads the panels and checks for disposal and recovery to Diff, then repeats in reverse and checks that the sidebar widget and field observer keep their instances. Run the standalone sidebar check above for sidebar navigation, search and stock-list parity.
+The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.

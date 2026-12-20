@@ -63,62 +63,6 @@ node scripts/stock-reference.mjs desktop --input release-inputs/v0.1.16.json --o
 
 The command downloads the Desktop installer and the server archive for `--platform` (default `linux-x64`). Both must come from the release page of the input's tag in its upstream repository. Before downloading, it checks that GitHub's record of that release names the tag and serves every file from it. It checks the installer's SHA-256 and size against GitHub's digest for that release asset, and its SHA-512 and size against its entry in the platform update manifest, such as `latest-linux.yml`, whose version must be the release version. It checks the server archive against GitHub's digest and `SHA256SUMS`. Each must also match the input. Any difference stops the command with exit code 3. Do not install the files in that case. `<downloads>/desktop.json` records each file, its byte count, the local and published digests, the manifest version and links to the release records. These digests show that the files are the ones the release published; they are not a publisher signature.
 
-## Check the reference live in an isolated Desktop
-
-`scripts/desktop-check` runs unmodified Desktop and a second server of the same release in a container with a virtual display and a fresh profile. You need Docker, a passing stock reference build at the current commit and the verified downloads, both from a checkout with no uncommitted changes.
-
-1. Verify the downloads as in the previous section, then build the image from them with the digests `<downloads>/desktop.json` records. The build stops if either file differs and labels the image with what it installed:
-
-   ```sh
-   docker build -f scripts/desktop-check/Dockerfile \
-     --build-arg RELEASE_VERSION=0.1.16 \
-     --build-arg DESKTOP_ASSET=T3-Code-x86_64.AppImage \
-     --build-arg DESKTOP_SHA256=a2ac3008b3335247ec097d3e09d08caf43ce7187fd40f46f930f0d4e4313c8de \
-     --build-arg SERVER_ASSET=t3-0.1.16-linux-x64.tar.gz \
-     --build-arg SERVER_SHA256=f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca \
-     -t kiroshi-desktop-check:0.1.16 <downloads>
-   ```
-
-2. Start Desktop with the reference mounted read-only and an evidence folder the container can write:
-
-   ```sh
-   mkdir -p <evidence> && chmod a+rwx <evidence>
-   docker run -d --name kiroshi-desktop-check --shm-size=1g -p 127.0.0.1:19223:9223 \
-     -v <dir>/source/apps/web/dist:/reference/dist:ro \
-     -v "$PWD/scripts/desktop-check:/harness:ro" -v <evidence>:/evidence \
-     kiroshi-desktop-check:0.1.16 /harness/start.sh
-   ```
-
-3. Wait about 20 seconds for Desktop and the second server to start, then run the check:
-
-   ```sh
-   node scripts/desktop-check/live-check.mjs --input release-inputs/v0.1.16.json \
-     --build <dir> --desktop-record <downloads>/desktop.json \
-     --image kiroshi-desktop-check:0.1.16 --container kiroshi-desktop-check \
-     --cdp http://127.0.0.1:19223 --evidence <evidence>
-   ```
-
-   The check first ties the run to its inputs. The checkout, the build report and the download record must name the same commit. The build output must match the input's reference and `dist.sha256`. The image labels must carry the verified digests. The container must run that image with the build folder mounted read-only, and `sha256sum` inside the container must match every mounted file to `dist.sha256`, with no file missing or extra. Desktop, its bundled server and the second server must all report the input's version.
-
-   In the bundled frontend it adds a synthetic project, saves an appearance and two general settings, pairs the second server and sets a variable in a terminal shell. It then switches to the reference through **View → Use Custom Frontend…**. It fetches the document, its entry module and each `/assets/` path the window has loaded again from inside the window, and compares the bytes served with `dist.sha256`. It does not compare other paths the window loaded, such as icons at the root of the build folder; the mounted folder as a whole was already checked. In the reference it confirms:
-
-   - the settings carry over;
-   - the same shell still holds its variable and process;
-   - **Ctrl+R** keeps a settings route and a thread route, both render again, and the re-fetched document, entry module and `/assets/` files still match `dist.sha256`;
-   - a terminal in the second server's project runs as a child of that server.
-
-   Finally it restores the bundled frontend from the View menu. It prints `passed: 13/13 steps` and exits 0 when every step passes. `<evidence>/results.json` records the provenance and each step's observations next to its screenshots.
-
-   The same check runs a Kiroshi build: mount its `source/apps/web/dist` and pass its directory as `--build`. [Base Kiroshi](../derivation/README.md#the-live-desktop-check) describes what it adds.
-
-4. Remove the container when you are done:
-
-   ```sh
-   docker rm -f kiroshi-desktop-check
-   ```
-
-The check adds only `--remote-debugging-port` to Desktop's command line, to read and drive the window. Desktop's own launcher adds `--no-sandbox` where the container lacks user namespaces. The profile's default keyring is a plain keyring with no password, so Desktop can save the paired connection without a prompt.
-
 ## Fields
 
 | Field | Meaning |
