@@ -795,7 +795,10 @@ export async function startAgent(
 
         // Sync assigned backend packages from Controller-supplied hashed tarballs BEFORE reporting
         // `reconciled`, removing any plugins withdrawn while this Agent was disconnected.
-        const syncResult = await packageStore.syncAssignment(message.assignment, fetchTarballOverWs);
+        const syncResult =
+          message.assignment.length === 0 && packageStore.activePlugins().length === 0
+            ? { active: [], rejected: [] }
+            : await packageStore.syncAssignment(message.assignment, fetchTarballOverWs);
         if (conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
         clearTimeout(conn.handshakeTimer);
         conn.handshakeTimer = null;
