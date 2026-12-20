@@ -15,7 +15,7 @@ description: |
 
   ## Package sources and disabled lifecycle scripts
 
-  A service owner may install a package from a public npm-compatible registry, a private npm-compatible registry authenticated with owner credentials kept exclusively on the Controller, or a local development directory. Installation never executes package lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`, `prepack`, `postpack`, `prepublish`, `prepublishOnly`, `publish`, `postpublish`, `preuninstall`, `uninstall`, `postuninstall`). Any lifecycle scripts present in the package or its dependencies are recorded for owner visibility and never invoked.
+  A service owner may install a package from a public npm-compatible registry, a private npm-compatible registry authenticated with owner credentials kept exclusively on the Controller, or a local development directory (with package-manager credential files such as `.npmrc` excluded from packed archives). Installation never executes package lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`, `prepack`, `postpack`, `prepublish`, `prepublishOnly`, `publish`, `postpublish`, `preuninstall`, `uninstall`, `postuninstall`), and staging remains strictly static until the owner explicitly trusts the package. Any lifecycle scripts present in the package or its dependencies are recorded for owner visibility and never invoked.
 
   ## Manifest compatibility and runtime requirements
 

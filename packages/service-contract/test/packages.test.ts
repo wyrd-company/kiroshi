@@ -251,6 +251,31 @@ describe("plugin package schema and rules", () => {
       assert.fail("expected RefusedError");
     }
 
+    // Frontend-only upgrade removing an assigned backend is refused naming the affected targets (including never-reported Agents).
+    const frontendOnlyV2 = validatePluginManifest({
+      name: "@example/notes",
+      version: "2.0.0",
+      kiroshi: {
+        pluginId: "example.notes",
+        hostApi: "^1.0.0",
+        frontend: { module: "ui.mjs" },
+      },
+    });
+    assert.ok(frontendOnlyV2.ok);
+    const frontendRemovalRefusal = checkPinCompatibility({
+      controllerRuntime,
+      installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }],
+      candidate: frontendOnlyV2.manifest,
+      controllerModel: modelUnknown,
+    });
+    assert.equal(frontendRemovalRefusal.ok, false);
+    if ("reason" in frontendRemovalRefusal.error && "names" in frontendRemovalRefusal.error) {
+      assert.equal(frontendRemovalRefusal.error.reason, "incompatible_upgrade");
+      assert.deepEqual(frontendRemovalRefusal.error.names, ["agent-mac"]);
+    } else {
+      assert.fail("expected RefusedError");
+    }
+
     // Removal refused when in policy or depended on by another plugin.
     const inPolicy = checkPluginRemoval({
       pluginId: "example.notes",

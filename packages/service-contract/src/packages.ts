@@ -773,38 +773,59 @@ export function checkPinCompatibility(options: {
     };
   }
 
-  // If the plugin has a backend and is assigned to any target in controllerModel, check every assigned target.
-  if (controllerModel && candidate.release) {
+  // If the plugin is assigned to any target in controllerModel, check every assigned target —
+  // including refusing a frontend-only upgrade that removes an assigned backend.
+  if (controllerModel) {
     const model = controllerModel as ControllerModel;
-    const unknown: string[] = [];
-    const failing: string[] = [];
+    const assignedTargets: { readonly targetKeyName: string; readonly runtime: Runtime | undefined; readonly isAgent: boolean }[] = [];
     for (const { target, agent } of targetsOf(model)) {
       if (!assignedPlugins(model, agent).has(candidate.pluginId)) continue;
-      const runtime = agent === undefined ? model.controller.runtime : agent.runtime;
-      if (runtime === undefined) unknown.push(targetKey(target));
-      else if (failedRequirement(candidate.release, runtime, agent !== undefined) !== undefined) failing.push(targetKey(target));
+      assignedTargets.push({
+        targetKeyName: targetKey(target),
+        runtime: agent === undefined ? model.controller.runtime : agent.runtime,
+        isAgent: agent !== undefined,
+      });
     }
-    if (unknown.length > 0) {
-      return {
-        ok: false,
-        error: {
-          code: "refused",
-          reason: "runtime_unknown",
-          names: unknown,
-          message: "These assigned Agents have never reported a runtime, so the upgrade cannot be checked. The working pin is kept.",
-        },
-      };
-    }
-    if (failing.length > 0) {
+    if (assignedTargets.length > 0 && candidate.release === null) {
       return {
         ok: false,
         error: {
           code: "refused",
           reason: "incompatible_upgrade",
-          names: failing,
-          message: "The new version would be incompatible with these assigned targets. The working pin is kept.",
+          names: assignedTargets.map((item) => item.targetKeyName),
+          message: "Cannot replace an assigned backend plugin with a frontend-only release; withdraw it from these targets first. The working pin is kept.",
         },
       };
+    }
+    if (candidate.release) {
+      const unknown: string[] = [];
+      const failing: string[] = [];
+      for (const item of assignedTargets) {
+        if (item.runtime === undefined) unknown.push(item.targetKeyName);
+        else if (failedRequirement(candidate.release, item.runtime, item.isAgent) !== undefined) failing.push(item.targetKeyName);
+      }
+      if (unknown.length > 0) {
+        return {
+          ok: false,
+          error: {
+            code: "refused",
+            reason: "runtime_unknown",
+            names: unknown,
+            message: "These assigned Agents have never reported a runtime, so the upgrade cannot be checked. The working pin is kept.",
+          },
+        };
+      }
+      if (failing.length > 0) {
+        return {
+          ok: false,
+          error: {
+            code: "refused",
+            reason: "incompatible_upgrade",
+            names: failing,
+            message: "The new version would be incompatible with these assigned targets. The working pin is kept.",
+          },
+        };
+      }
     }
   }
 
