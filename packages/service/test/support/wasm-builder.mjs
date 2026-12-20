@@ -258,6 +258,18 @@ export function buildInfiniteLoopWasm(memory = { initial: 1, max: 4 }) {
   });
 }
 
+/** Builds a Wasm fixture that requests one host operation on invoke, then spins in an infinite loop on resume. */
+export function buildHostOpThenLoopWasm(hostRequestObj, { memory = { initial: 1, max: 4 } } = {}) {
+  const payload = Buffer.from(JSON.stringify(hostRequestObj), "utf8");
+  const offset = 256;
+  return buildContractWasm({
+    memory,
+    invokeBody: writeStaticReply(1, offset, payload.length),
+    resumeBody: [OP.LOOP, 0x40, OP.BR, 0x00, OP.END, ...i32Const(0)],
+    dataSegments: [{ offset, bytes: Array.from(payload) }],
+  });
+}
+
 /** Builds a Wasm fixture that tries to grow memory past its maximum and traps if grow returns -1. */
 export function buildMemoryGrowTrapWasm(pagesToGrow = 10, memory = { initial: 1, max: 2 }) {
   return buildContractWasm({

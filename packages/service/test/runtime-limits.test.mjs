@@ -15,8 +15,8 @@ import {
 } from "../src/runtime/index.mjs";
 import {
   buildEchoResultWasm,
+  buildHostOpThenLoopWasm,
   buildHostOpWasm,
-  buildInfiniteLoopWasm,
   buildMemoryGrowTrapWasm,
   buildStaticReplyWasm,
   buildTrapWasm,
@@ -453,10 +453,20 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
        return [0, { neverReached: true, outcome }];
      }`,
   );
-  const wasmLoop = join(dir, "loop.wasm");
-  writeFileSync(wasmLoop, buildInfiniteLoopWasm());
   const jsLoop = join(dir, "loop.mjs");
   writeFileSync(jsLoop, "export function invoke() { for (;;) {} } export function resume() { return [0, {}]; }\n");
+  const jsRunningLoop = join(dir, "running-loop.mjs");
+  writeFileSync(
+    jsRunningLoop,
+    `export function invoke() {
+       return [1, { operation: "state.read", input: { key: "loop-armed" } }];
+     }
+     export function resume() {
+       for (;;) {}
+     }\n`,
+  );
+  const wasmRunningLoop = join(dir, "running-loop.wasm");
+  writeFileSync(wasmRunningLoop, buildHostOpThenLoopWasm({ operation: "state.read", input: { key: "loop-armed" } }));
 
   let spawnedPid = null;
   let spawnedStart = null;
@@ -606,7 +616,9 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
     assert.equal(loopCallRes.error.code, "interrupted");
     assert.equal(loopCallRes.error.reason, "server_lost");
 
-    // 2d. Timeout or cancellation while bootstrap is still arming must settle promptly without hanging.
+    // 2d. Early bootstrap timeout while still arming must settle promptly without hanging or leaking workers.
+    spawnedPid = null;
+    spawnedStart = null;
     const shortTimeout = await host.invoke({
       userId: "ana",
       pluginId: "example.loop",
@@ -618,15 +630,20 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
     });
     assert.equal(shortTimeout.outcome, "error");
     assert.equal(shortTimeout.error.code, "timeout");
+    assert.equal(spawnedPid, null, "early 5ms deadline must expire during bootstrap before arming");
     assert.equal(host.stats().activeTotal, 0);
+    assert.deepEqual(host.journal.entries(), []);
 
-    // 3. Deadline expiry kills both JS and Wasm infinite loops cleanly.
+    // 3. Deadline expiry kills already-running JS and Wasm infinite loops cleanly.
+    //    Each fixture completes one host operation first so the test proves bootstrap armed, the
+    //    plugin module executed, and the worker entered its non-yielding loop before the deadline.
     for (const [runtime, modulePath] of [
-      ["javascript", jsLoop],
-      ["wasm", wasmLoop],
+      ["javascript", jsRunningLoop],
+      ["wasm", wasmRunningLoop],
     ]) {
       spawnedPid = null;
       spawnedStart = null;
+      let enteredLoop = false;
       const timed = await host.invoke({
         userId: "ana",
         pluginId: "example.loop",
@@ -634,10 +651,18 @@ test("cancellation, timeout and access revocation stop workers, discard late rep
         modulePath,
         operation: ANY_OP,
         input: {},
-        deadlineMs: 250,
+        deadlineMs: 2000,
+        hostOperation: async () => {
+          assert.ok(spawnedPid !== null, `${runtime} worker must report armed PID before entering loop`);
+          assert.equal(isProcessRunning(spawnedPid, spawnedStart), true, `${runtime} worker must be alive while entering loop`);
+          enteredLoop = true;
+          return { result: { proceed: true } };
+        },
       });
       assert.equal(timed.outcome, "error");
       assert.equal(timed.error.code, "timeout");
+      assert.equal(enteredLoop, true, `${runtime} worker must enter plugin loop before deadline expiry`);
+      assert.equal(timed.progress, "in_worker", `${runtime} deadline must expire while spinning inside the worker loop`);
       assert.ok(spawnedPid !== null);
       assert.equal(isProcessRunning(spawnedPid, spawnedStart), false, `${runtime} looping worker must be dead after timeout`);
     }
