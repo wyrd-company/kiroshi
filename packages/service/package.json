@@ -11,7 +11,8 @@
   "exports": {
     ".": "./src/main.mjs",
     "./protocol": "./src/protocol.mjs",
-    "./runtime": "./src/runtime/index.mjs"
+    "./runtime": "./src/runtime/index.mjs",
+    "./plugins": "./src/plugins/index.mjs"
   },
   "scripts": {
     "test": "node --test test/"
