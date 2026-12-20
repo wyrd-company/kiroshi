@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -285,4 +285,34 @@ exec ${JSON.stringify(process.execPath)} "$@"
   assert.equal(await runPromise, 0);
   await waitUntil(() => !isAlive(secondGrandchild), 5_000);
   assert.equal(isAlive(secondGrandchild), false, "replacement grandchild must be terminated on intentional stop");
+});
+
+test("supervisor reclaims stale lock left by a destroyed container even when PID collides with a live process", async (t) => {
+  const state = join(scratch, "sup-stale-rebuild");
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  // Simulate an abandoned supervisor.lock from a previous container whose PID happens to equal
+  // our currently-alive process.pid in the rebuilt container.
+  writeFileSync(
+    join(state, "supervisor.lock"),
+    `${JSON.stringify({ pid: process.pid, lockId: "old-container-lock", hostname: "destroyed-container-id", startTime: "1", acquiredAt: new Date().toISOString() })}\n`,
+    { mode: 0o600 },
+  );
+
+  t.after(async () => {
+    await stopSupervised(state).catch(() => {});
+  });
+
+  // Status must recognize the lock as stale (different container hostname).
+  assert.equal(readSupervisorStatus(state).running, false);
+
+  const started = await startSupervised({
+    stateDir: state,
+    role: "agent",
+    childArgs: ["--controller", `http://127.0.0.1:${await freePort()}`, "--server", `http://127.0.0.1:${await freePort()}`],
+    readyTimeoutMs: 10_000,
+  });
+  assert.equal(started.running, true);
+  assert.equal(started.reused, false);
+  assert.equal(started.state, "ready");
+  await stopSupervised(state);
 });

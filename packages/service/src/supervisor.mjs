@@ -19,7 +19,7 @@ import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFile
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { acquireStoreLock } from "./extensions/store.mjs";
+import { acquireStoreLock, isLockHolderAlive, isProcessAlive } from "./extensions/store.mjs";
 import { restrictDirectory } from "./identity.mjs";
 import { serviceVersion } from "./version.mjs";
 
@@ -37,25 +37,7 @@ const POLL_MS = 100;
 
 const BIN_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "..", "bin", "kiroshi-service.mjs");
 
-function isAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-  if (process.platform === "linux") {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      const closeParen = stat.lastIndexOf(")");
-      if (closeParen !== -1) {
-        const state = stat.slice(closeParen + 2, closeParen + 3);
-        if (state === "Z" || state === "X") return false;
-      }
-    } catch {}
-  }
-  return true;
-}
+const isAlive = isProcessAlive;
 
 function killProcessGroup(pgid, signal) {
   if (!Number.isInteger(pgid) || pgid <= 0) return;
@@ -93,13 +75,13 @@ export function readSupervisorStatus(stateDir) {
   const dir = resolve(stateDir);
   const lock = readJsonSafe(join(dir, SUPERVISOR_LOCK_FILE));
   const record = readJsonSafe(join(dir, SUPERVISOR_STATE_FILE));
-  const supervisorPid = lock?.pid ?? record?.supervisorPid ?? null;
-  const running = Boolean(supervisorPid && isAlive(supervisorPid) && lock?.pid === supervisorPid);
-  const childPid = record?.childPid ?? null;
+  const running = Boolean(lock && isLockHolderAlive(lock));
+  const supervisorPid = running ? lock.pid : null;
+  const childPid = running && record?.supervisorPid === supervisorPid ? (record?.childPid ?? null) : null;
   const childRunning = Boolean(running && childPid && isAlive(childPid));
   return {
     running,
-    supervisorPid: running ? supervisorPid : null,
+    supervisorPid,
     childPid: childRunning ? childPid : null,
     role: record?.role ?? null,
     state: running ? (record?.state ?? "starting") : (record?.state === "failed" ? "failed" : "stopped"),

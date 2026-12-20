@@ -2,28 +2,63 @@
 // written whole and durably so a crash leaves either the old or the new record.
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 const ACTIVE_LOCKS = new Set();
 
-function isProcessAlive(pid) {
+/** Reads Linux `/proc/<pid>/stat` state and start-time tick (field 22), or null if unavailable. */
+export function readLinuxProcStat(pid) {
+  if (process.platform !== "linux" || !Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) return null;
+    const fields = stat.slice(closeParen + 2).trim().split(/\s+/u);
+    // After `)` the fields start at field 3 (state), so field 22 (starttime) is index 19.
+    return { state: fields[0] ?? null, startTime: fields[19] ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
   } catch (error) {
     return error?.code === "EPERM";
   }
-  if (process.platform === "linux") {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      const closeParen = stat.lastIndexOf(")");
-      if (closeParen !== -1) {
-        const state = stat.slice(closeParen + 2, closeParen + 3);
-        if (state === "Z" || state === "X") return false;
-      }
-    } catch {}
+  const proc = readLinuxProcStat(pid);
+  if (proc && (proc.state === "Z" || proc.state === "X")) return false;
+  return true;
+}
+
+/**
+ * Checks whether the exact process described by a lock payload is still alive in this container/host.
+ * Guards against Linux PID reuse and container rebuilds where a new container starts from PID 1
+ * while mounting a persistent volume containing an ungracefully abandoned lock file.
+ */
+export function isLockHolderAlive(payload) {
+  if (!payload || typeof payload !== "object" || !Number.isInteger(payload.pid)) return false;
+  if (typeof payload.hostname === "string" && payload.hostname !== osHostname()) return false;
+  if (!isProcessAlive(payload.pid)) return false;
+  if (typeof payload.startTime === "string") {
+    const proc = readLinuxProcStat(payload.pid);
+    if (proc?.startTime && proc.startTime !== payload.startTime) return false;
   }
   return true;
+}
+
+export function localLockIdentity(lockId) {
+  const proc = readLinuxProcStat(process.pid);
+  return {
+    pid: process.pid,
+    lockId,
+    hostname: osHostname(),
+    ...(proc?.startTime ? { startTime: proc.startTime } : {}),
+    acquiredAt: new Date().toISOString(),
+  };
 }
 
 function writeTempLockPayload(folder, prefix, payload) {
@@ -70,11 +105,7 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
     throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
   }
 
-  const tempPath = writeTempLockPayload(folder, filename, {
-    pid: process.pid,
-    lockId,
-    acquiredAt: new Date().toISOString(),
-  });
+  const tempPath = writeTempLockPayload(folder, filename, localLockIdentity(lockId));
 
   const tryPublish = () => {
     if (ACTIVE_LOCKS.has(lockPath)) {
@@ -97,7 +128,7 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
         // Never unlink an unreadable/unrecognized lock file as stale.
         throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
       }
-      if (existing !== "missing" && isProcessAlive(existing.pid)) {
+      if (existing !== "missing" && isLockHolderAlive(existing)) {
         throw new Error(`Controller store ${folder} is already locked by running Controller PID ${existing.pid}.`);
       }
 
@@ -106,11 +137,7 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
       // an existing reclaim gate during concurrent acquisition: fail closed if an abandoned
       // gate is present so no two processes can race past it.
       const reclaimId = randomUUID();
-      const reclaimTemp = writeTempLockPayload(folder, `${filename}.reclaim`, {
-        pid: process.pid,
-        lockId: reclaimId,
-        acquiredAt: new Date().toISOString(),
-      });
+      const reclaimTemp = writeTempLockPayload(folder, `${filename}.reclaim`, localLockIdentity(reclaimId));
       let holdsReclaim = false;
       try {
         try {
@@ -119,7 +146,7 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
         } catch (reclaimErr) {
           if (reclaimErr?.code !== "EEXIST") throw reclaimErr;
           const reclaimHolder = readLockPayload(reclaimPath);
-          if (reclaimHolder !== null && reclaimHolder !== "missing" && isProcessAlive(reclaimHolder.pid)) {
+          if (reclaimHolder !== null && reclaimHolder !== "missing" && isLockHolderAlive(reclaimHolder)) {
             throw new Error(`Controller store ${folder} is already locked (recovery in progress by PID ${reclaimHolder.pid}).`);
           }
           throw new Error(
@@ -133,7 +160,7 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
           throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
         }
         if (rechecked !== "missing") {
-          if (isProcessAlive(rechecked.pid)) {
+          if (isLockHolderAlive(rechecked)) {
             throw new Error(`Controller store ${folder} is already locked by running Controller PID ${rechecked.pid}.`);
           }
           try {
