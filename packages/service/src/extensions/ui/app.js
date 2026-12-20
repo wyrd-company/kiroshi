@@ -7,7 +7,7 @@ const state = {
   data: null,
   personalDraft: [],
   personalDirty: false,
-  editingLayerIndex: null,
+  editingLayer: null,
   pollTimer: null,
   activeAttempt: null,
   busy: false,
@@ -290,7 +290,7 @@ function renderPersonalLayers() {
     editBtn.className = "btn btn-secondary";
     editBtn.textContent = "Edit";
     editBtn.setAttribute("aria-label", `Edit layer ${layer.name}`);
-    editBtn.addEventListener("click", () => openPersonalEditor(index));
+    editBtn.addEventListener("click", () => openPersonalEditor(layer));
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
@@ -298,9 +298,9 @@ function renderPersonalLayers() {
     delBtn.textContent = "Remove";
     delBtn.setAttribute("aria-label", `Remove layer ${layer.name}`);
     delBtn.addEventListener("click", () => {
-      state.personalDraft = state.personalDraft.filter((_, i) => i !== index);
+      state.personalDraft = state.personalDraft.filter((candidate) => candidate !== layer);
       state.personalDirty = true;
-      if (state.editingLayerIndex === index) closePersonalEditor();
+      if (state.editingLayer === layer) closePersonalEditor();
       renderPersonalLayers();
     });
 
@@ -308,13 +308,28 @@ function renderPersonalLayers() {
     li.append(meta, actions);
     list.append(li);
   });
+  syncPersonalEditorHeading();
 }
 
-function openPersonalEditor(index = null) {
-  state.editingLayerIndex = index;
+function syncPersonalEditorHeading() {
   const form = $("personal-layer-editor");
-  const isNew = index === null;
-  $("personal-editor-heading").textContent = isNew ? "Add personal layer" : `Edit personal layer #${index + 1}`;
+  if (!form || form.hidden) return;
+  if (state.editingLayer === null) {
+    $("personal-editor-heading").textContent = "Add personal layer";
+    return;
+  }
+  const index = state.personalDraft.indexOf(state.editingLayer);
+  if (index === -1) {
+    closePersonalEditor();
+    return;
+  }
+  $("personal-editor-heading").textContent = `Edit personal layer #${index + 1}`;
+}
+
+function openPersonalEditor(layer = null) {
+  state.editingLayer = layer;
+  const form = $("personal-layer-editor");
+  const isNew = layer === null;
   if (isNew) {
     $("personal-layer-id").value = "";
     $("personal-layer-name").value = "";
@@ -329,17 +344,17 @@ function openPersonalEditor(index = null) {
       2,
     );
   } else {
-    const layer = state.personalDraft[index];
     $("personal-layer-id").value = layer.id;
     $("personal-layer-name").value = layer.name;
     $("personal-layer-plugins").value = JSON.stringify(layer.plugins, null, 2);
   }
   form.hidden = false;
+  syncPersonalEditorHeading();
   $("personal-layer-id").focus();
 }
 
 function closePersonalEditor() {
-  state.editingLayerIndex = null;
+  state.editingLayer = null;
   $("personal-layer-editor").hidden = true;
 }
 
@@ -474,6 +489,7 @@ function renderWorkspace(populateEditors = false) {
   if (populateEditors || !state.personalDirty) {
     state.personalDraft = structuredClone(personal.layers);
     state.personalDirty = false;
+    closePersonalEditor();
   }
 
   renderEffective();
@@ -574,6 +590,7 @@ async function signOut() {
     state.data = null;
     state.personalDraft = [];
     state.personalDirty = false;
+    closePersonalEditor();
     sessionStorage.removeItem(SESSION_KEY);
     renderSignedOut();
     showToast("Signed out of Kiroshi Controller.");
@@ -647,10 +664,17 @@ function wireEvents() {
       return;
     }
     const layer = { id, name, plugins };
-    if (state.editingLayerIndex === null) state.personalDraft = [...state.personalDraft, layer];
-    else {
+    if (state.editingLayer === null) {
+      state.personalDraft = [...state.personalDraft, layer];
+    } else {
+      const targetIndex = state.personalDraft.indexOf(state.editingLayer);
+      if (targetIndex === -1) {
+        closePersonalEditor();
+        renderPersonalLayers();
+        return;
+      }
       const next = [...state.personalDraft];
-      next[state.editingLayerIndex] = layer;
+      next[targetIndex] = layer;
       state.personalDraft = next;
     }
     state.personalDirty = true;
