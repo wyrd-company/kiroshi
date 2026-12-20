@@ -3314,6 +3314,67 @@ export const AGENT_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ThreadPerform": {
+      "description": "Controller: authorizes the Agent holding a pairing to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "thread_perform"
+        },
+        "requestId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "pairingId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "operation": {
+          "enum": [
+            "thread.read",
+            "thread.command"
+          ]
+        },
+        "threadId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "args": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "pairingId",
+        "operation",
+        "threadId"
+      ],
+      "additionalProperties": false
+    },
+    "ThreadOutcome": {
+      "description": "Agent: the outcome of a Controller-authorized `thread_perform` request executed through its held pairing.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "thread_outcome"
+        },
+        "requestId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
     "Resume": {
       "description": "Controller: the input for `resume`, after its recheck.",
       "type": "object",
@@ -3660,6 +3721,9 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "#/$defs/HostOutcome"
         },
         {
+          "$ref": "#/$defs/ThreadOutcome"
+        },
+        {
           "$ref": "#/$defs/Result"
         },
         {
@@ -3723,6 +3787,9 @@ export const AGENT_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/HostPerform"
+        },
+        {
+          "$ref": "#/$defs/ThreadPerform"
         },
         {
           "$ref": "#/$defs/Resume"

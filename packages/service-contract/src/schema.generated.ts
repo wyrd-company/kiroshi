@@ -965,6 +965,24 @@ export interface HostOutcome {
   readonly outcome: Outcome;
 }
 
+/** Controller: authorizes the Agent holding a pairing to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent. */
+export interface ThreadPerform {
+  readonly type: "thread_perform";
+  readonly requestId: Identifier;
+  readonly pairingId: Identifier;
+  readonly operation: "thread.read" | "thread.command";
+  readonly threadId: Identifier;
+  readonly command?: string;
+  readonly args?: JsonValue;
+}
+
+/** Agent: the outcome of a Controller-authorized `thread_perform` request executed through its held pairing. */
+export interface ThreadOutcome {
+  readonly type: "thread_outcome";
+  readonly requestId: Identifier;
+  readonly outcome: Outcome;
+}
+
 /** Controller: the input for `resume`, after its recheck. */
 export interface Resume {
   readonly type: "resume";
@@ -1059,10 +1077,10 @@ export interface ProtocolError {
 }
 
 /** A message an Agent sends. */
-export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | Result | Terminated | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
+export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
 
 /** A message the Controller sends. */
-export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | HostPerform | Resume | Cancel | Pair | EndPairing | Revoke | ProtocolError;
+export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | HostPerform | ThreadPerform | Resume | Cancel | Pair | EndPairing | Revoke | ProtocolError;
 
 /** `MAJOR.MINOR`. */
 export const API_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "u");

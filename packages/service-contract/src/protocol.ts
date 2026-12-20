@@ -101,6 +101,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
   const ending = new Set<string>();
   const packages = new Set<string>();
   const invocations = new Map<string, Invocation>();
+  const threadOps = new Map<string, "requested" | "answered">();
   const heartbeats = { agent: 0, controller: 0 };
   let hello = "";
 
@@ -335,6 +336,16 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       case "event":
         if (!held.has(message.pairingId)) violate(index, "event-pairing", `event through ${message.pairingId}, which the Agent does not hold`);
         else if (message.event.environmentId !== environmentId) violate(index, "event-pairing", "event from another server");
+        return;
+      case "thread_perform":
+        if (revoked) violate(index, "revoked", "thread_perform after revoke");
+        else if (!held.has(message.pairingId)) violate(index, "host-sequence", `thread_perform through ${message.pairingId}, which the Agent does not hold`);
+        else if (threadOps.has(message.requestId)) violate(index, "host-sequence", `thread_perform ${message.requestId} repeated`);
+        threadOps.set(message.requestId, "requested");
+        return;
+      case "thread_outcome":
+        if (threadOps.get(message.requestId) !== "requested") violate(index, "host-sequence", `thread_outcome for ${message.requestId}, which the Controller did not request`);
+        else threadOps.set(message.requestId, "answered");
         return;
       case "pair":
         if (revoked) violate(index, "revoked", "pair after revoke");
