@@ -1,0 +1,497 @@
+import { useRouter } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
+import {
+  useCallback,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type RefCallback,
+  useState,
+} from "react";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  createRightPanelTabScope,
+  createThreadDetailsWidgetScope,
+  hostView,
+  pageHref,
+  threadKey,
+  type ContributionState,
+  type HostedView,
+  type HostByPoint,
+  type RegisteredContribution,
+  type ScopeByPoint,
+  type ThreadScope,
+  type UnavailableReason,
+} from "../frontend-extensions/index.ts";
+import { getKiroshiActivation } from "./activation.ts";
+import {
+  useContributionHostBridge,
+  useKiroshiActivationState,
+  usePluginSuspensionReason,
+  useSuspendedContributions,
+} from "./activation-react.ts";
+import { useKiroshiRegistry } from "./registry";
+import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
+import {
+  useRightPanelStore,
+  type RightPanelSurface,
+} from "../../rightPanelStore";
+
+type Point = "thread-details-widget" | "right-panel-tab";
+
+const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
+  "not-installed": "is no longer installed.",
+  "plugin-disabled": "is disabled.",
+  "signed-out": "requires signing in to Kiroshi.",
+  "grant-revoked": "no longer has required access.",
+  "server-unreachable": "cannot reach its paired server right now.",
+};
+
+function useViewNavigation(
+  pluginId: string,
+): Pick<HostByPoint[Point], "openThread" | "openPage"> {
+  const router = useRouter();
+  return {
+    openThread: (thread) => {
+      router.history.push(
+        `/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`,
+      );
+    },
+    openPage: (pageId, location) => {
+      router.history.push(pageHref(pluginId, pageId, location));
+    },
+  };
+}
+
+function ContributionView<P extends Point>({
+  contribution,
+  scope,
+  focusRequest,
+  onClose,
+  onFocusLeave,
+}: {
+  contribution: RegisteredContribution<P>;
+  scope: ScopeByPoint[P];
+  focusRequest?: PanelFocusRequest | undefined;
+  onClose?: (() => void) | undefined;
+  onFocusLeave?: ((element: HTMLElement) => void) | undefined;
+}) {
+  const view = useRef<HostedView<P> | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
+  const pendingFailureFocus = useRef<ContributionState | null>(null);
+  const [state, setState] = useState<ContributionState>({ status: "mounting" });
+  const navigation = useViewNavigation(contribution.pluginId);
+  const hostBridge = useContributionHostBridge(contribution.pluginId);
+  const suspendedReason = usePluginSuspensionReason(contribution.pluginId);
+  const mount = useEffectEvent((element: HTMLDivElement) => {
+    let disposed = false;
+    let latestState: ContributionState | undefined;
+    const hosted = hostView<P>(contribution, {
+      element,
+      scope,
+      host: {
+        ...navigation,
+        ...hostBridge,
+        reportError() {},
+        ...(onClose === undefined ? {} : { close: onClose }),
+      } as HostByPoint[P],
+      onStateChange: (next) => {
+        latestState = next;
+        pendingFailureFocus.current = null;
+        if (!disposed) setState(next);
+      },
+      onFocusLeave: () => {
+        if (latestState?.status === "failed" || latestState?.status === "unavailable") {
+          // The notice belongs to React and may not exist until the next commit.
+          pendingFailureFocus.current = latestState;
+          const doc = element.ownerDocument;
+          if (doc.activeElement === doc.body) {
+            // Keep the stock details popover from restoring focus to its frame.
+            element.focus();
+          }
+          return;
+        }
+        queueMicrotask(() => {
+          const doc = element.ownerDocument;
+          if (doc.activeElement === doc.body) onFocusLeave?.(element);
+        });
+      },
+    });
+    if (suspendedReason !== null) hosted.suspend(suspendedReason);
+    view.current = hosted;
+    return () => {
+      disposed = true;
+      hosted.dispose();
+      view.current = null;
+    };
+  });
+
+  useLayoutEffect(() => {
+    if (container.current) return mount(container.current);
+  }, [contribution]);
+
+  useLayoutEffect(() => {
+    const hosted = view.current;
+    if (!hosted) return;
+    if (suspendedReason !== null) {
+      if (hosted.state.status !== "unavailable" || hosted.state.reason !== suspendedReason) {
+        hosted.suspend(suspendedReason);
+      }
+    } else if (hosted.state.status === "unavailable") {
+      hosted.resume();
+    }
+  }, [suspendedReason]);
+
+  useLayoutEffect(() => {
+    if (view.current?.scope !== scope) view.current?.update(scope);
+  }, [scope]);
+
+  useLayoutEffect(() => {
+    if (pendingFailureFocus.current !== state) return;
+    pendingFailureFocus.current = null;
+    const element = container.current;
+    if (!element) return;
+    const doc = element.ownerDocument;
+    if (
+      doc.activeElement === doc.body ||
+      element.contains(doc.activeElement)
+    ) {
+      notice.current?.focus();
+    }
+  }, [state]);
+
+  useLayoutEffect(() => {
+    return () => focusRequest?.cancel();
+  }, [contribution, focusRequest]);
+
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    const hosted = view.current;
+    if (hosted?.state.status === "mounted" && focusRequest.take()) {
+      hosted.focus();
+    } else if (
+      (hosted?.state.status === "failed" || hosted?.state.status === "unavailable") &&
+      notice.current &&
+      focusRequest.take()
+    ) {
+      notice.current.focus();
+    }
+  }, [contribution, focusRequest, state.status]);
+
+  const failure = state.status === "failed" ? state : null;
+  const unavailable = state.status === "unavailable" ? state : null;
+  return (
+    <>
+      <div ref={container} tabIndex={-1} />
+      {state.status === "mounting" ? (
+        <p role="status">Loading {contribution.title}…</p>
+      ) : null}
+      {unavailable ? (
+        <div ref={notice} tabIndex={-1} role="status" data-kiroshi-unavailable={unavailable.reason}>
+          <p>
+            {contribution.title} {UNAVAILABLE_TEXT[unavailable.reason]}
+          </p>
+        </div>
+      ) : null}
+      {failure ? (
+        <div ref={notice} tabIndex={-1} role="status">
+          <p>
+            {contribution.title}.{" "}
+            {failure.message ||
+              (failure.code === "mount-timeout"
+                ? "It took too long to load."
+                : "The extension stopped working.")}
+          </p>
+          <button
+            type="button"
+            className="underline"
+            onClick={(event) => {
+              const button = event.currentTarget;
+              if (button.ownerDocument.activeElement === button) {
+                container.current?.focus();
+              }
+              view.current?.retry();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function KiroshiDetailsWidgets({
+  thread,
+  projectId,
+  isServerThread,
+}: {
+  thread: ScopedThreadRef;
+  projectId: string | null;
+  isServerThread: boolean;
+}) {
+  const widgets = useKiroshiRegistry().contributions("thread-details-widget");
+  const suspendedWidgets = useSuspendedContributions("thread-details-widget");
+  const { hiddenContributions } = useKiroshiActivationState();
+  const activation = getKiroshiActivation();
+  const visibleWidgets = widgets.filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
+  const hiddenWidgets = widgets.filter((widget) => hiddenContributions.includes(widget.qualifiedId));
+  const { environmentId, threadId } = thread;
+  const scope = useMemo(
+    () =>
+      createThreadDetailsWidgetScope({
+        thread: { environmentId, threadId },
+        project: projectId === null ? null : { environmentId, projectId },
+        isServerThread,
+      }),
+    [environmentId, threadId, projectId, isServerThread],
+  );
+
+  if (widgets.length === 0 && suspendedWidgets.length === 0) return null;
+  return (
+    <div className="space-y-2 border-t p-2" data-kiroshi-details-widgets>
+      {visibleWidgets.map((widget) => (
+        <div key={widget.qualifiedId} data-kiroshi-details-widget={widget.qualifiedId}>
+          <ContributionView<"thread-details-widget">
+            contribution={widget}
+            scope={scope}
+            onFocusLeave={(element) =>
+              element.ownerDocument
+                .querySelector<HTMLElement>(
+                  "[data-thread-details-panel] button:not([disabled])",
+                )
+                ?.focus()
+            }
+          />
+          <button
+            type="button"
+            className="mt-1 text-xs text-muted-foreground underline"
+            aria-label={`Hide ${widget.title}`}
+            onClick={() => activation.hideContribution(widget.qualifiedId)}
+          >
+            Hide widget
+          </button>
+        </div>
+      ))}
+      {suspendedWidgets.map((item) => (
+        <div
+          key={item.qualifiedId}
+          role="status"
+          data-kiroshi-suspended={item.qualifiedId}
+          data-kiroshi-unavailable={item.reason}
+        >
+          <p>
+            {item.title} {UNAVAILABLE_TEXT[item.reason]}
+          </p>
+        </div>
+      ))}
+      {hiddenWidgets.length > 0 ? (
+        <div className="text-xs text-muted-foreground" data-kiroshi-hidden-details-widgets="">
+          <span>{hiddenWidgets.length} hidden widget(s). </span>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              for (const widget of hiddenWidgets) activation.showContribution(widget.qualifiedId);
+            }}
+          >
+            Show hidden widgets
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function KiroshiPanelView({
+  threadScope,
+  surface,
+  visible,
+  focusRequest,
+  onClose,
+}: {
+  threadScope: ThreadScope;
+  surface: import("./panel-storage").KiroshiPanelSurface;
+  visible: boolean;
+  focusRequest: PanelFocusRequest | undefined;
+  onClose: () => void;
+}) {
+  const contribution = useKiroshiRegistry().find(
+    "right-panel-tab",
+    surface.pluginId,
+    surface.contributionId,
+  );
+  const missingReason = usePluginSuspensionReason(surface.pluginId) ?? "not-installed";
+  const scope = useMemo(
+    () => createRightPanelTabScope({ ...threadScope, visible }),
+    [threadScope, visible],
+  );
+  const unavailable = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!contribution && visible && focusRequest?.take())
+      unavailable.current?.focus();
+  }, [contribution, focusRequest, visible]);
+
+  return (
+    <div
+      className="min-h-0 flex-1 overflow-auto p-3"
+      data-kiroshi-panel-view={surface.id}
+      hidden={!visible}
+      inert={!visible}
+    >
+      {contribution ? (
+        <ContributionView<"right-panel-tab">
+          key={threadKey(scope.thread)}
+          contribution={contribution}
+          scope={scope}
+          focusRequest={focusRequest}
+          onClose={onClose}
+          onFocusLeave={(element) => {
+            if (
+              unavailable.current?.isConnected &&
+              !unavailable.current.parentElement?.hidden
+            ) {
+              unavailable.current.focus();
+              return;
+            }
+            const strip = element.ownerDocument.querySelector(
+              "[data-right-panel-tab-list]",
+            );
+            const fallback =
+              strip?.querySelector<HTMLElement>(
+                "[data-active-tab='true'] button[aria-pressed]",
+              ) ??
+              strip?.querySelector<HTMLElement>(
+                "button[aria-label='Add panel surface']",
+              );
+            fallback?.focus();
+          }}
+        />
+      ) : (
+        <div ref={unavailable} role="status" tabIndex={-1} data-kiroshi-unavailable={missingReason}>
+          <p>{surface.title} {UNAVAILABLE_TEXT[missingReason]}</p>
+          <button type="button" className="underline" onClick={onClose}>
+            Close tab
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function KiroshiPanelSlot({
+  attach,
+}: {
+  attach: RefCallback<HTMLDivElement>;
+}) {
+  return <div className="flex min-h-0 flex-1 flex-col" ref={attach} />;
+}
+
+/** Keep each open tab mounted even while the stock panel shell is hidden or changing layout. */
+export function useKiroshiPanelViews(
+  doc: Document,
+  thread: ScopedThreadRef | null,
+  projectId: string | null,
+  isServerThread: boolean,
+  surfaces: readonly RightPanelSurface[],
+  activeSurfaceId: string | null,
+) {
+  const tabs = surfaces.filter((surface) => surface.kind === "kiroshi");
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null);
+  const [focus, setFocus] = useState<PanelFocusRequest | null>(null);
+  const environmentId = thread?.environmentId;
+  const threadId = thread?.threadId;
+  const scope = useMemo(
+    () =>
+      environmentId === undefined || threadId === undefined
+        ? null
+        : createThreadDetailsWidgetScope({
+            thread: { environmentId, threadId },
+            project: projectId === null ? null : { environmentId, projectId },
+            isServerThread,
+          }),
+    [environmentId, threadId, projectId, isServerThread],
+  );
+  const key = scope === null ? null : threadKey(scope.thread);
+  const hasTabs = tabs.length > 0;
+
+  useLayoutEffect(() => {
+    if (focus && (focus.thread !== key || focus.surface !== activeSurfaceId)) {
+      focus.cancel();
+    }
+  }, [focus, key, activeSurfaceId]);
+
+  useLayoutEffect(() => {
+    if (!hasTabs) {
+      // A later visit must wait for its new container instead of mounting into the detached one.
+      setPortal(null);
+      return;
+    }
+    const node = doc.createElement("div");
+    node.className = "flex min-h-0 flex-1 flex-col";
+    setPortal(node);
+    return () => node.remove();
+  }, [doc, hasTabs]);
+
+  return {
+    attach: useCallback(
+      (element: HTMLDivElement | null) => {
+        if (!element || !portal) return;
+        element.append(portal);
+        return () => {
+          const owner = portal.ownerDocument;
+          const hadFocus = portal.contains(owner.activeElement);
+          portal.remove();
+          if (hadFocus)
+            queueMicrotask(() => {
+              if (owner.activeElement !== owner.body) return;
+              const activeTab = owner.querySelector<HTMLElement>(
+                '[data-right-panel-tab-list] [data-active-tab="true"] button[aria-pressed]',
+              );
+              (
+                activeTab ??
+                owner.querySelector<HTMLElement>("[data-right-panel-toggle]")
+              )?.focus();
+            });
+        };
+      },
+      [portal],
+    ),
+    focus(surface: RightPanelSurface) {
+      if (key !== null && surface.kind === "kiroshi")
+        setFocus(requestPanelFocus(doc, key, surface.id));
+    },
+    views:
+      hasTabs && portal && scope && thread
+        ? createPortal(
+            tabs.map((surface) => {
+              const visible = activeSurfaceId === surface.id;
+              return (
+                <KiroshiPanelView
+                  key={`${key}:${surface.id}`}
+                  threadScope={scope}
+                  surface={surface}
+                  visible={visible}
+                  focusRequest={
+                    visible &&
+                    focus?.thread === key &&
+                    focus?.surface === surface.id
+                      ? focus
+                      : undefined
+                  }
+                  onClose={() =>
+                    useRightPanelStore
+                      .getState()
+                      .closeSurface(thread, surface.id)
+                  }
+                />
+              );
+            }),
+            portal,
+          )
+        : null,
+  };
+}

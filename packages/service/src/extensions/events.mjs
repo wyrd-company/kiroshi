@@ -1,0 +1,363 @@
+// The event WebSocket. A caller opens it at the `eventsUrl` the signed configuration asset names,
+// sends `hello` with its API version and Kiroshi session, and gets `welcome`, or an `error` and a
+// closed socket. The session is checked again when it ends: signing out or reaching its expiry
+// closes every socket it authenticated. Thread subscriptions observe the server through the
+// caller's own pairing, so a user receives events only from servers they paired.
+import { acceptsVersion, API_VERSION, decideSubscription, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { WebSocketServer } from "ws";
+
+import { allowedCaller } from "./api.mjs";
+
+export const EVENTS_PATH = "/ws";
+/** Node.js clamps setTimeout delays above 2^31 - 1 ms (~24.85 days) to 1 ms. */
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+const HELLO_MS = 10_000;
+const CONTROLLER = { kind: "controller" };
+
+/**
+ * Schedules `onExpire` at `deadlineMs` using bounded `setTimeout` steps so configured session
+ * lifetimes up to 30 days never overflow Node's 32-bit timer limit.
+ */
+export function scheduleExpiry(deadlineMs, onExpire, { clock = Date.now, maxDelayMs = MAX_TIMEOUT_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let timer = null;
+  let cancelled = false;
+  const arm = () => {
+    if (cancelled) return;
+    const remaining = deadlineMs - clock();
+    if (remaining <= 0) {
+      timer = null;
+      onExpire();
+      return;
+    }
+    const delay = Math.min(remaining, maxDelayMs);
+    timer = setTimer(() => {
+      timer = null;
+      arm();
+    }, delay);
+    timer?.unref?.();
+  };
+  arm();
+  return {
+    cancel() {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimer(timer);
+        timer = null;
+      }
+    },
+  };
+}
+
+const refuseUpgrade = (socket, status, reason) => {
+  socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+};
+
+export function createEvents({ origin, accounts, pairings, agents = null, log = () => {} }) {
+  const server = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const sessions = new Map();
+  const agentSubs = new Set();
+  const availabilitySubs = new Set();
+  let availabilityProvider = null;
+
+  const fail = (socket, error) => {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "error", error }));
+    socket.close(1008, error.code);
+  };
+
+  accounts.onSessionEnd((key, reason) => {
+    for (const [socket, entry] of sessions) {
+      if (entry.key === key) fail(socket, { code: "unauthenticated", message: "This Kiroshi session was signed out.", reason });
+    }
+  });
+
+  function run(socket) {
+    const subscriptions = new Map();
+    let entry = null;
+    const helloTimer = setTimeout(() => fail(socket, { code: "unauthenticated", message: "Send hello with a Kiroshi session first.", reason: "missing" }), HELLO_MS);
+    const send = (message) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(message));
+
+    const endSubscription = (id, error) => {
+      const subscription = subscriptions.get(id);
+      if (!subscription) return;
+      subscriptions.delete(id);
+      if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
+      if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
+      subscription.abort.abort();
+      send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
+    };
+
+    async function subscribeThread(message) {
+      const { subscriptionId: id, environmentId, threadId } = message;
+      const record = pairings.findForUser?.(entry.user, environmentId);
+      if (record && (record.holder ?? "controller") !== "controller" && agents) {
+        const readinessReason = agents.readiness(record.holder);
+        if (readinessReason !== null) {
+          endSubscription(id, {
+            code: "unavailable",
+            message: "The server's Kiroshi Agent is not ready.",
+            reason: readinessReason,
+            target: { kind: "server", environmentId },
+          });
+          return;
+        }
+        const subscription = subscriptions.get(id);
+        if (!subscription) return;
+        const agentSub = {
+          id,
+          userId: entry.user.userId,
+          environmentId,
+          pairingId: record.pairingId,
+          threadId,
+          deliver(threadEvent) {
+            if (!subscriptions.has(id)) return;
+            if (threadId !== undefined && threadEvent.threadId !== threadId) return;
+            const outbound = { type: "event", subscriptionId: id, seq: subscription.seq + 1, event: threadEvent };
+            if (!isApiValue("EventMessage", outbound)) return;
+            subscription.seq = outbound.seq;
+            send(outbound);
+          },
+          end(error) {
+            endSubscription(id, error);
+          },
+        };
+        subscription.agentSub = agentSub;
+        agentSubs.add(agentSub);
+        send({ type: "subscribed", subscriptionId: id });
+        return;
+      }
+      let status;
+      try {
+        status = await pairings.status(entry.user, environmentId);
+      } catch (error) {
+        endSubscription(id, error.code === "denied" ? { code: "denied", message: error.message, reason: "no_pairing" } : { code: "unavailable", message: "The paired server cannot be reached.", reason: "server_unavailable", target: CONTROLLER });
+        return;
+      }
+      if (status.state !== "confirmed") {
+        const reason = status.state === "changed" ? "server_changed" : "server_unavailable";
+        endSubscription(id, status.state === "ended" ? { code: "interrupted", message: "The pairing ended.", reason: "access_revoked", target: CONTROLLER } : { code: "unavailable", message: "The paired server is not confirmed.", reason, target: CONTROLLER });
+        return;
+      }
+      const subscription = subscriptions.get(id);
+      if (!subscription) return;
+      let ready = false;
+      let endCode = "interrupted";
+      let endReason = "server_lost";
+      let endMessage = "The paired server disconnected.";
+      try {
+        for await (const event of pairings.watch(entry.user, environmentId, subscription.abort.signal)) {
+          // Subscribed only once the server's own stream is live, so no event falls between.
+          if (event.ready) {
+            ready = true;
+            send({ type: "subscribed", subscriptionId: id });
+            continue;
+          }
+          if (threadId !== undefined && event.threadId !== threadId) continue;
+          const message = { type: "event", subscriptionId: id, seq: subscription.seq + 1, event: { topic: "thread", environmentId, threadId: event.threadId, kind: event.kind, data: event.data } };
+          // An item whose IDs the contract cannot carry is left out before it takes a number.
+          if (!isApiValue("EventMessage", message)) continue;
+          subscription.seq = message.seq;
+          send(message);
+        }
+      } catch (error) {
+        if (!subscription.abort.signal.aborted) {
+          const reason = error?.details?.reason;
+          if (reason === "access_revoked") {
+            endCode = "interrupted";
+            endReason = "access_revoked";
+            endMessage = "The pairing ended.";
+          } else if (!ready) {
+            endCode = "unavailable";
+            endReason = "server_unavailable";
+            endMessage = "The paired server cannot be reached.";
+          } else {
+            endCode = "interrupted";
+            endReason = "server_lost";
+            endMessage = "The paired server disconnected.";
+          }
+          log("events-watch-ended", { environmentId, reason: endReason, message: error.message });
+        }
+      }
+      if (subscriptions.has(id)) {
+        if (!ready && endCode === "interrupted" && endReason === "server_lost") {
+          endCode = "unavailable";
+          endReason = "server_unavailable";
+          endMessage = "The paired server cannot be reached.";
+        }
+        endSubscription(id, { code: endCode, message: endMessage, reason: endReason, target: CONTROLLER });
+      }
+    }
+
+    function onMessage(message) {
+      if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
+      if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
+      if (entry.kind === "thread-session") {
+        const model = agents?.getControllerModel?.(entry.user.userId) ?? {
+          revision: 0,
+          owners: [],
+          controller: { runtime: undefined, reach: ["controller"], active: [] },
+          confirmedReach: {},
+          plugins: [],
+          policies: [],
+          bindings: [],
+          agents: [],
+          pairings: [],
+          sessions: [],
+        };
+        const decision = decideSubscription(
+          model,
+          {
+            kind: "thread-session",
+            userId: entry.user.userId,
+            sessionId: entry.sessionId,
+            authentication: "ok",
+            enabled: [],
+            grants: {},
+            pairings: pairings.contractPairingsForUser(entry.user.userId),
+            thread: entry.thread,
+            tools: entry.tools,
+          },
+          message,
+        );
+        if (decision.outcome === "error") {
+          send({ type: "subscription_ended", subscriptionId: message.subscriptionId, error: decision.error });
+          return;
+        }
+      }
+      const sub = { abort: new AbortController(), seq: 0 };
+      subscriptions.set(message.subscriptionId, sub);
+      if (message.topic === "availability") {
+        const currentView = availabilityProvider ? availabilityProvider(entry.user, entry.baseRevision) : null;
+        const availSub = {
+          id: message.subscriptionId,
+          user: entry.user,
+          baseRevision: entry.baseRevision,
+          lastSerialized: currentView ? JSON.stringify(currentView.plugins) : null,
+          push(view, force = false) {
+            if (!subscriptions.has(message.subscriptionId)) return;
+            const serialized = JSON.stringify(view.plugins);
+            if (!force && serialized === availSub.lastSerialized) return;
+            availSub.lastSerialized = serialized;
+            const outbound = {
+              type: "event",
+              subscriptionId: message.subscriptionId,
+              seq: sub.seq + 1,
+              event: { topic: "availability", revision: view.revision, plugins: view.plugins },
+            };
+            if (!isApiValue("EventMessage", outbound)) return;
+            sub.seq = outbound.seq;
+            send(outbound);
+          },
+        };
+        sub.availabilitySub = availSub;
+        availabilitySubs.add(availSub);
+        return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      }
+      void subscribeThread(message);
+    }
+
+    socket.on("message", (data, binary) => {
+      let message;
+      try {
+        message = binary ? undefined : JSON.parse(data.toString("utf8"));
+      } catch {}
+      if (!entry) {
+        clearTimeout(helloTimer);
+        if (!isApiValue("ClientHello", message)) return fail(socket, { code: "invalid_input", message: "The first message must be hello.", reason: "malformed_request" });
+        if (!acceptsVersion(API_VERSION, message.apiVersion)) return fail(socket, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
+        const verified = accounts.verify(message.session);
+        if (!verified.ok) return fail(socket, { code: "unauthenticated", message: "The Kiroshi session is not valid.", reason: verified.reason });
+        entry = {
+          kind: verified.kind ?? "user",
+          key: verified.key,
+          user: verified.user,
+          sessionId: verified.sessionId ?? null,
+          thread: verified.thread ?? null,
+          tools: verified.tools ?? null,
+          baseRevision: verified.baseRevision ?? 0,
+          expiry: scheduleExpiry(verified.expiresAtMs, () => fail(socket, { code: "unauthenticated", message: "This Kiroshi session expired.", reason: "expired" })),
+        };
+        sessions.set(socket, entry);
+        log("events-open", { user: verified.user.userId, open: sessions.size });
+        return send({ type: "welcome", apiVersion: message.apiVersion });
+      }
+      if (!isApiValue("ClientMessage", message) || message.type === "hello") return fail(socket, { code: "invalid_input", message: "That message is not one the event WebSocket accepts.", reason: "malformed_request" });
+      onMessage(message);
+    });
+
+    socket.on("close", () => {
+      clearTimeout(helloTimer);
+      if (entry) entry.expiry.cancel();
+      for (const subscription of subscriptions.values()) {
+        if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
+        if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
+        subscription.abort.abort();
+      }
+      if (sessions.delete(socket)) log("events-close", { open: sessions.size });
+    });
+  }
+
+  return {
+    handles: (pathname) => pathname === EVENTS_PATH,
+
+    /** Registers a callback computing each user's current availability view. */
+    attachAvailabilityProvider(provider) {
+      availabilityProvider = provider;
+    },
+
+    /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */
+    notifyAvailabilityChanged(userId = null, { force = false } = {}) {
+      if (!availabilityProvider) return;
+      for (const sub of [...availabilitySubs]) {
+        if (userId !== null && sub.user.userId !== userId) continue;
+        const view = availabilityProvider(sub.user, sub.baseRevision);
+        if (view) sub.push(view, force);
+      }
+    },
+
+    /** Delivers a thread event forwarded by an Agent through a pairing it holds. */
+    deliverAgentThreadEvent(pairingId, threadEvent) {
+      const pairing = pairings.getById?.(pairingId);
+      if (!pairing) return;
+      for (const sub of [...agentSubs]) {
+        if (sub.userId === pairing.userId && sub.environmentId === pairing.environmentId && threadEvent.environmentId === pairing.environmentId) {
+          sub.deliver(threadEvent);
+        }
+      }
+    },
+
+    /** Ends active Agent thread subscriptions when their Agent or server is lost. */
+    notifyHolderLost(environmentId, reason) {
+      for (const sub of [...agentSubs]) {
+        if (sub.environmentId === environmentId) {
+          sub.end({ code: "interrupted", message: "The server's events stopped.", reason, target: { kind: "server", environmentId } });
+        }
+      }
+    },
+
+    /** Ends active Agent thread subscriptions when a user's pairing ends. */
+    notifyPairingEnded(pairingId) {
+      for (const sub of [...agentSubs]) {
+        if (sub.pairingId === pairingId) {
+          sub.end({ code: "interrupted", message: "Your access to this server's events ended.", reason: "access_revoked", target: { kind: "server", environmentId: sub.environmentId } });
+        }
+      }
+    },
+
+    /** Answers an HTTP upgrade to the event WebSocket, after the same host and origin checks as the API. */
+    upgrade(request, socket, head) {
+      const host = (request.headers.host ?? "").toLowerCase();
+      if (host !== origin.host.toLowerCase()) return refuseUpgrade(socket, 421, "Misdirected Request");
+      if (!allowedCaller(request, origin)) {
+        log("request-refused", { url: request.url, reason: `origin ${request.headers.origin}` });
+        return refuseUpgrade(socket, 403, "Forbidden");
+      }
+      server.handleUpgrade(request, socket, head, run);
+    },
+
+    close() {
+      for (const socket of sessions.keys()) socket.terminate();
+      for (const client of server.clients) client.terminate();
+      return new Promise((done) => server.close(() => done()));
+    },
+  };
+}

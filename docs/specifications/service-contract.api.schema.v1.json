@@ -1,0 +1,946 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
+  "title": "Kiroshi service API 1.0",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "oneOf": [
+    { "$ref": "#/$defs/CallRequest" },
+    { "$ref": "#/$defs/CallResult" },
+    { "$ref": "#/$defs/CancelResult" },
+    { "$ref": "#/$defs/ErrorResponse" },
+    { "$ref": "#/$defs/ClientMessage" },
+    { "$ref": "#/$defs/ServerMessage" },
+    { "$ref": "#/$defs/OperationList" },
+    { "$ref": "#/$defs/Availability" },
+    { "$ref": "#/$defs/PolicyList" },
+    { "$ref": "#/$defs/AgentList" },
+    { "$ref": "#/$defs/AssignmentView" },
+    { "$ref": "#/$defs/ChangeRequest" },
+    { "$ref": "#/$defs/ChangeResult" },
+    { "$ref": "#/$defs/SessionList" },
+    { "$ref": "#/$defs/SessionMark" },
+    { "$ref": "#/$defs/RecordedSession" },
+    { "$ref": "#/$defs/JobHistory" }
+  ],
+  "$defs": {
+    "ApiVersion": {
+      "description": "`MAJOR.MINOR`.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "PluginId": {
+      "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. The same form as the frontend extension contract's plugin ID.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+    },
+    "OperationName": {
+      "description": "A plugin's own name for an operation: a lowercase letter, then lowercase letters and digits in runs joined by single `-`, at most 48 characters.",
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "QualifiedOperationName": {
+      "description": "`<plugin ID>/v<API major version>/<operation name>`, the published name every caller uses for an operation.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*/v(0|[1-9][0-9]*)/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "PackageVersion": {
+      "description": "A semantic version.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "VersionRange": {
+      "description": "A semantic version range in the grammar service-contract.yml gives.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "Name": {
+      "description": "A policy name, Agent tag or Agent ID: a lowercase letter, then lowercase letters and digits in runs joined by single `-`, at most 48 characters.",
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "Identifier": {
+      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, thread, user, session, call, invocation and record IDs take this form.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "Timestamp": {
+      "description": "An RFC 3339 time in UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$"
+    },
+    "Revision": {
+      "description": "An assignment revision number. The Controller numbers every configuration change; 0 is the empty installation.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "Message": {
+      "description": "A caller-safe message: 1 to 500 characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "AccessName": {
+      "description": "Access an operation requires and a permission grant can cover, such as `thread.read` or `connection.call:issues`.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+(?::[a-z0-9][a-z0-9._-]*)?$"
+    },
+    "JsonValue": {
+      "description": "Any JSON value."
+    },
+    "JsonSchemaObject": {
+      "description": "A JSON Schema 2020-12 document, as an object.",
+      "type": "object"
+    },
+    "ControllerTarget": {
+      "description": "Addresses the Kiroshi Controller.",
+      "type": "object",
+      "properties": { "kind": { "const": "controller" } },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "ServerTarget": {
+      "description": "Addresses the Kiroshi Agent approved for the T3 Code server with this environment ID.",
+      "type": "object",
+      "properties": { "kind": { "const": "server" }, "environmentId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["kind", "environmentId"],
+      "additionalProperties": false
+    },
+    "ThreadServerTarget": {
+      "description": "Addresses the Kiroshi Agent of the server in the call's verified thread context.",
+      "type": "object",
+      "properties": { "kind": { "const": "thread-server" } },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "Target": {
+      "description": "The target a call names. A call never runs anywhere else.",
+      "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/ServerTarget" }, { "$ref": "#/$defs/ThreadServerTarget" }]
+    },
+    "NamedTarget": {
+      "description": "The target an error names: the Controller, or a server by environment ID, after `thread-server` is resolved.",
+      "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/ServerTarget" }]
+    },
+    "AgentTarget": {
+      "description": "One Kiroshi Agent and the server it runs alongside.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "agent" },
+        "agentId": { "$ref": "#/$defs/Name" },
+        "environmentId": { "$ref": "#/$defs/Identifier" }
+      },
+      "required": ["kind", "agentId", "environmentId"],
+      "additionalProperties": false
+    },
+    "ResolvedTarget": {
+      "description": "Where a call ran or a plugin is placed: the Controller or one Agent.",
+      "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/AgentTarget" }]
+    },
+    "ThreadRef": {
+      "description": "A thread on one T3 Code server.",
+      "type": "object",
+      "properties": { "environmentId": { "$ref": "#/$defs/Identifier" }, "threadId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["environmentId", "threadId"],
+      "additionalProperties": false
+    },
+    "CallRequest": {
+      "description": "`POST /v1/calls`. Calls one operation on the target it names.",
+      "type": "object",
+      "properties": {
+        "callId": { "$ref": "#/$defs/Identifier", "description": "Chosen by the caller, unique among its calls. Cancellation names it." },
+        "operation": { "$ref": "#/$defs/QualifiedOperationName" },
+        "target": { "$ref": "#/$defs/Target" },
+        "input": { "$ref": "#/$defs/JsonValue" },
+        "thread": { "$ref": "#/$defs/ThreadRef", "description": "The active thread the frontend names. The Controller verifies it against the caller's pairing. A thread session carries its own thread and needs none." },
+        "deadlineMs": { "type": "integer", "minimum": 1, "maximum": 3600000, "description": "A deadline shorter than the operation's own, in milliseconds." }
+      },
+      "required": ["callId", "operation", "target", "input"],
+      "additionalProperties": false
+    },
+    "CallResult": {
+      "description": "The result of a call that ran to completion, validated against the operation's result schema.",
+      "type": "object",
+      "properties": {
+        "callId": { "$ref": "#/$defs/Identifier" },
+        "operation": { "$ref": "#/$defs/QualifiedOperationName" },
+        "target": { "$ref": "#/$defs/ResolvedTarget" },
+        "result": { "$ref": "#/$defs/JsonValue" }
+      },
+      "required": ["callId", "operation", "target", "result"],
+      "additionalProperties": false
+    },
+    "CancelResult": {
+      "description": "`POST /v1/calls/{callId}/cancel`, for the caller's own call. `cancelled` when the call was still running, `finished` when it had already ended, and `unknown` when the caller has made no call with that ID yet; a call with that ID that arrives later is then refused as `cancelled` without running.",
+      "type": "object",
+      "properties": {
+        "callId": { "$ref": "#/$defs/Identifier" },
+        "outcome": { "enum": ["cancelled", "finished", "unknown"] }
+      },
+      "required": ["callId", "outcome"],
+      "additionalProperties": false
+    },
+    "ErrorCode": {
+      "description": "Every error code Kiroshi defines. A plugin's own codes are qualified by its plugin ID.",
+      "enum": ["invalid_input", "unauthenticated", "unsupported_version", "unknown_operation", "denied", "unavailable", "interrupted", "cancelled", "timeout", "backend_failed", "invalid_reply", "refused"]
+    },
+    "InvalidInputReason": {
+      "description": "Why a request is invalid. `missing_target`, `thread_context_missing` and `target_conflict` come from resolving the target; `duplicate_call` names a call ID the caller already used.",
+      "enum": ["malformed_request", "missing_target", "thread_context_missing", "target_conflict", "input_schema", "duplicate_call"]
+    },
+    "AuthenticationReason": {
+      "description": "Why the caller is not authenticated: no credential, an invalid, expired or revoked one, or a request from an origin the Controller does not allow.",
+      "enum": ["missing", "invalid", "expired", "revoked", "origin"]
+    },
+    "VersionReason": {
+      "description": "Which version is unsupported: the API version a caller declared, the major version in an operation name, or the Agent protocol version.",
+      "enum": ["api", "operation", "agent_protocol"]
+    },
+    "DenialReason": {
+      "description": "Which check of the caller failed. `outside_session_scope`: a thread session used for anything but its approved tools and its own thread's events.",
+      "enum": ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"]
+    },
+    "UnavailableReason": {
+      "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears.",
+      "enum": ["not_assigned", "incompatible", "exposure_unconfirmed", "no_agent", "agent_pending", "agent_disconnected", "agent_revoked", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling"]
+    },
+    "InterruptionReason": {
+      "description": "Why a running invocation stopped before its result.",
+      "enum": ["access_revoked", "withdrawn", "agent_revoked", "server_lost", "connection_lost", "controller_restart"]
+    },
+    "RefusalReason": {
+      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved.",
+      "enum": ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session"]
+    },
+    "InvalidInputError": {
+      "type": "object",
+      "properties": { "code": { "const": "invalid_input" }, "message": { "$ref": "#/$defs/Message" }, "reason": { "$ref": "#/$defs/InvalidInputReason" } },
+      "required": ["code", "message", "reason"],
+      "additionalProperties": false
+    },
+    "UnauthenticatedError": {
+      "type": "object",
+      "properties": { "code": { "const": "unauthenticated" }, "message": { "$ref": "#/$defs/Message" }, "reason": { "$ref": "#/$defs/AuthenticationReason" } },
+      "required": ["code", "message", "reason"],
+      "additionalProperties": false
+    },
+    "UnsupportedVersionError": {
+      "type": "object",
+      "properties": {
+        "code": { "const": "unsupported_version" },
+        "message": { "$ref": "#/$defs/Message" },
+        "reason": { "$ref": "#/$defs/VersionReason" },
+        "supported": { "type": "array", "minItems": 1, "items": { "type": "string", "maxLength": 128 }, "description": "The supported API or protocol versions, or the qualified names of the operation's installed major versions." }
+      },
+      "required": ["code", "message", "reason", "supported"],
+      "additionalProperties": false
+    },
+    "UnknownOperationError": {
+      "type": "object",
+      "properties": { "code": { "const": "unknown_operation" }, "message": { "$ref": "#/$defs/Message" } },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    },
+    "DeniedError": {
+      "type": "object",
+      "properties": { "code": { "const": "denied" }, "message": { "$ref": "#/$defs/Message" }, "reason": { "$ref": "#/$defs/DenialReason" } },
+      "required": ["code", "message", "reason"],
+      "additionalProperties": false
+    },
+    "UnavailableError": {
+      "type": "object",
+      "properties": {
+        "code": { "const": "unavailable" },
+        "message": { "$ref": "#/$defs/Message" },
+        "reason": { "$ref": "#/$defs/UnavailableReason" },
+        "target": { "$ref": "#/$defs/NamedTarget" }
+      },
+      "required": ["code", "message", "reason", "target"],
+      "additionalProperties": false
+    },
+    "InterruptedError": {
+      "type": "object",
+      "properties": {
+        "code": { "const": "interrupted" },
+        "message": { "$ref": "#/$defs/Message" },
+        "reason": { "$ref": "#/$defs/InterruptionReason" },
+        "target": { "$ref": "#/$defs/NamedTarget" }
+      },
+      "required": ["code", "message", "reason", "target"],
+      "additionalProperties": false
+    },
+    "EndedError": {
+      "description": "The caller cancelled the call, or its deadline passed.",
+      "type": "object",
+      "properties": { "code": { "enum": ["cancelled", "timeout"] }, "message": { "$ref": "#/$defs/Message" } },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    },
+    "BackendError": {
+      "description": "The backend threw or trapped (`backend_failed`) or replied with an invalid message or a promise (`invalid_reply`).",
+      "type": "object",
+      "properties": { "code": { "enum": ["backend_failed", "invalid_reply"] }, "message": { "$ref": "#/$defs/Message" } },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    },
+    "PluginErrorCode": {
+      "description": "`<plugin ID>/<code>`: an error a plugin defines.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*/[a-z][a-z0-9_]*$"
+    },
+    "PluginError": {
+      "type": "object",
+      "properties": { "code": { "$ref": "#/$defs/PluginErrorCode" }, "message": { "$ref": "#/$defs/Message" } },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    },
+    "RefusedError": {
+      "type": "object",
+      "properties": {
+        "code": { "const": "refused" },
+        "message": { "$ref": "#/$defs/Message" },
+        "reason": { "$ref": "#/$defs/RefusalReason" },
+        "names": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "description": "The policies, bindings, targets or Agents the refusal concerns." }
+      },
+      "required": ["code", "message", "reason", "names"],
+      "additionalProperties": false
+    },
+    "ApiError": {
+      "description": "An error. `code` selects the shape.",
+      "oneOf": [
+        { "$ref": "#/$defs/InvalidInputError" },
+        { "$ref": "#/$defs/UnauthenticatedError" },
+        { "$ref": "#/$defs/UnsupportedVersionError" },
+        { "$ref": "#/$defs/UnknownOperationError" },
+        { "$ref": "#/$defs/DeniedError" },
+        { "$ref": "#/$defs/UnavailableError" },
+        { "$ref": "#/$defs/InterruptedError" },
+        { "$ref": "#/$defs/EndedError" },
+        { "$ref": "#/$defs/BackendError" },
+        { "$ref": "#/$defs/PluginError" },
+        { "$ref": "#/$defs/RefusedError" }
+      ]
+    },
+    "ErrorResponse": {
+      "description": "The body of every failed request.",
+      "type": "object",
+      "properties": { "error": { "$ref": "#/$defs/ApiError" } },
+      "required": ["error"],
+      "additionalProperties": false
+    },
+    "BackendRuntime": { "enum": ["javascript", "wasm"] },
+    "ThreadRequirement": {
+      "description": "Whether an operation needs a verified thread context.",
+      "enum": ["required", "none"]
+    },
+    "ToolTarget": {
+      "description": "The target an MCP tool addresses, taken from the approved session and never from model input.",
+      "enum": ["controller", "thread-server"]
+    },
+    "ToolDeclaration": {
+      "type": "object",
+      "properties": { "name": { "$ref": "#/$defs/OperationName" }, "target": { "$ref": "#/$defs/ToolTarget" } },
+      "required": ["name", "target"],
+      "additionalProperties": false
+    },
+    "OperationDescriptor": {
+      "description": "A published operation, as `GET /v1/operations` lists it for the caller.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/QualifiedOperationName" },
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "version": { "$ref": "#/$defs/PackageVersion" },
+        "input": { "$ref": "#/$defs/JsonSchemaObject" },
+        "result": { "$ref": "#/$defs/JsonSchemaObject" },
+        "access": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/AccessName" } },
+        "thread": { "$ref": "#/$defs/ThreadRequirement" },
+        "tool": { "$ref": "#/$defs/ToolDeclaration" }
+      },
+      "required": ["name", "pluginId", "version", "input", "result", "access", "thread"],
+      "additionalProperties": false
+    },
+    "OperationList": {
+      "description": "`GET /v1/operations`.",
+      "type": "object",
+      "properties": { "revision": { "$ref": "#/$defs/Revision" }, "operations": { "type": "array", "items": { "$ref": "#/$defs/OperationDescriptor" } } },
+      "required": ["revision", "operations"],
+      "additionalProperties": false
+    },
+    "PluginAvailability": {
+      "description": "The targets where a plugin is active for this caller: the Controller, and Agents whose servers the caller has paired.",
+      "type": "object",
+      "properties": { "pluginId": { "$ref": "#/$defs/PluginId" }, "targets": { "type": "array", "items": { "$ref": "#/$defs/ResolvedTarget" } } },
+      "required": ["pluginId", "targets"],
+      "additionalProperties": false
+    },
+    "Availability": {
+      "description": "`GET /v1/availability`: each plugin enabled for the caller and where it is active for them.",
+      "type": "object",
+      "properties": { "revision": { "$ref": "#/$defs/Revision" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/PluginAvailability" } } },
+      "required": ["revision", "plugins"],
+      "additionalProperties": false
+    },
+    "ClientHello": {
+      "description": "The first message on the event WebSocket.",
+      "type": "object",
+      "properties": { "type": { "const": "hello" }, "apiVersion": { "$ref": "#/$defs/ApiVersion" }, "session": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "The caller's Kiroshi session or thread session credential." } },
+      "required": ["type", "apiVersion", "session"],
+      "additionalProperties": false
+    },
+    "SubscribeThread": {
+      "description": "Subscribes to events of one server, or one thread on it, observed through the caller's own pairing.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "subscribe" },
+        "subscriptionId": { "$ref": "#/$defs/Identifier" },
+        "topic": { "const": "thread" },
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "threadId": { "$ref": "#/$defs/Identifier" }
+      },
+      "required": ["type", "subscriptionId", "topic", "environmentId"],
+      "additionalProperties": false
+    },
+    "SubscribeAvailability": {
+      "description": "Subscribes to changes in where the caller's plugins are active.",
+      "type": "object",
+      "properties": { "type": { "const": "subscribe" }, "subscriptionId": { "$ref": "#/$defs/Identifier" }, "topic": { "const": "availability" } },
+      "required": ["type", "subscriptionId", "topic"],
+      "additionalProperties": false
+    },
+    "Unsubscribe": {
+      "type": "object",
+      "properties": { "type": { "const": "unsubscribe" }, "subscriptionId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["type", "subscriptionId"],
+      "additionalProperties": false
+    },
+    "ClientMessage": {
+      "description": "A message a caller sends on the event WebSocket.",
+      "oneOf": [{ "$ref": "#/$defs/ClientHello" }, { "$ref": "#/$defs/SubscribeThread" }, { "$ref": "#/$defs/SubscribeAvailability" }, { "$ref": "#/$defs/Unsubscribe" }]
+    },
+    "ServerWelcome": {
+      "type": "object",
+      "properties": { "type": { "const": "welcome" }, "apiVersion": { "$ref": "#/$defs/ApiVersion" } },
+      "required": ["type", "apiVersion"],
+      "additionalProperties": false
+    },
+    "ServerError": {
+      "description": "Refuses the hello or an unparsable message. The Controller closes the socket after it.",
+      "type": "object",
+      "properties": { "type": { "const": "error" }, "error": { "$ref": "#/$defs/ApiError" } },
+      "required": ["type", "error"],
+      "additionalProperties": false
+    },
+    "Subscribed": {
+      "type": "object",
+      "properties": { "type": { "const": "subscribed" }, "subscriptionId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["type", "subscriptionId"],
+      "additionalProperties": false
+    },
+    "ThreadEvent": {
+      "description": "A thread event the pairing's holder observed, passed on unchanged in `data`.",
+      "type": "object",
+      "properties": {
+        "topic": { "const": "thread" },
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "threadId": { "$ref": "#/$defs/Identifier" },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "data": { "$ref": "#/$defs/JsonValue" }
+      },
+      "required": ["topic", "environmentId", "threadId", "kind", "data"],
+      "additionalProperties": false
+    },
+    "AvailabilityEvent": {
+      "type": "object",
+      "properties": { "topic": { "const": "availability" }, "revision": { "$ref": "#/$defs/Revision" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/PluginAvailability" } } },
+      "required": ["topic", "revision", "plugins"],
+      "additionalProperties": false
+    },
+    "Event": { "oneOf": [{ "$ref": "#/$defs/ThreadEvent" }, { "$ref": "#/$defs/AvailabilityEvent" }] },
+    "EventMessage": {
+      "description": "One event. `seq` starts at 1 for each subscription and increases by one, so a gap cannot pass unnoticed.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "event" },
+        "subscriptionId": { "$ref": "#/$defs/Identifier" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "event": { "$ref": "#/$defs/Event" }
+      },
+      "required": ["type", "subscriptionId", "seq", "event"],
+      "additionalProperties": false
+    },
+    "SubscriptionEnded": {
+      "description": "Ends a subscription. Without `error` the caller unsubscribed. With it, the subscription was refused or its access or source was lost, and no further event arrives for it.",
+      "type": "object",
+      "properties": { "type": { "const": "subscription_ended" }, "subscriptionId": { "$ref": "#/$defs/Identifier" }, "error": { "$ref": "#/$defs/ApiError" } },
+      "required": ["type", "subscriptionId"],
+      "additionalProperties": false
+    },
+    "ServerMessage": {
+      "description": "A message the Controller sends on the event WebSocket.",
+      "oneOf": [{ "$ref": "#/$defs/ServerWelcome" }, { "$ref": "#/$defs/ServerError" }, { "$ref": "#/$defs/Subscribed" }, { "$ref": "#/$defs/EventMessage" }, { "$ref": "#/$defs/SubscriptionEnded" }]
+    },
+    "ControllerSelector": {
+      "type": "object",
+      "properties": { "kind": { "const": "controller" } },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "AgentSelector": {
+      "type": "object",
+      "properties": { "kind": { "const": "agent" }, "agentId": { "$ref": "#/$defs/Name" } },
+      "required": ["kind", "agentId"],
+      "additionalProperties": false
+    },
+    "TagSelector": {
+      "type": "object",
+      "properties": { "kind": { "const": "tag" }, "tag": { "$ref": "#/$defs/Name" } },
+      "required": ["kind", "tag"],
+      "additionalProperties": false
+    },
+    "Selector": {
+      "description": "What a binding applies to: the Controller, one Agent or every Agent carrying a tag.",
+      "oneOf": [{ "$ref": "#/$defs/ControllerSelector" }, { "$ref": "#/$defs/AgentSelector" }, { "$ref": "#/$defs/TagSelector" }]
+    },
+    "BindingId": {
+      "description": "`<policy>:controller`, `<policy>:agent:<agent ID>` or `<policy>:tag:<tag>`. The policy and selector identify a binding.",
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:controller|(?:agent|tag):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)$"
+    },
+    "Binding": {
+      "type": "object",
+      "properties": { "id": { "$ref": "#/$defs/BindingId" }, "policy": { "$ref": "#/$defs/Name" }, "selector": { "$ref": "#/$defs/Selector" } },
+      "required": ["id", "policy", "selector"],
+      "additionalProperties": false
+    },
+    "Policy": {
+      "description": "A named set of installed plugins.",
+      "type": "object",
+      "properties": { "name": { "$ref": "#/$defs/Name" }, "plugins": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/PluginId" } } },
+      "required": ["name", "plugins"],
+      "additionalProperties": false
+    },
+    "PolicyList": {
+      "description": "`GET /v1/policies`: every policy and binding at the current revision.",
+      "type": "object",
+      "properties": {
+        "revision": { "$ref": "#/$defs/Revision" },
+        "policies": { "type": "array", "items": { "$ref": "#/$defs/Policy" } },
+        "bindings": { "type": "array", "items": { "$ref": "#/$defs/Binding" } }
+      },
+      "required": ["revision", "policies", "bindings"],
+      "additionalProperties": false
+    },
+    "Store": {
+      "description": "A role's persistent store, which a target's operating system account may be able to read.",
+      "enum": ["controller", "agent"]
+    },
+    "Capability": {
+      "description": "A runtime capability a backend can require. Only an Agent provides `server-host`.",
+      "enum": ["server-host"]
+    },
+    "Runtime": {
+      "description": "The runtime a target runs on.",
+      "type": "object",
+      "properties": {
+        "platform": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Node.js `process.platform`." },
+        "arch": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Node.js `process.arch`." },
+        "node": { "$ref": "#/$defs/PackageVersion" },
+        "kiroshi": { "$ref": "#/$defs/PackageVersion" },
+        "hostApi": { "$ref": "#/$defs/PackageVersion" },
+        "backendContracts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ApiVersion" } }
+      },
+      "required": ["platform", "arch", "node", "kiroshi", "hostApi", "backendContracts"],
+      "additionalProperties": false
+    },
+    "RuntimeRequirements": {
+      "description": "A plugin's runtime requirements: its host API range and backend contract version, the `engines.node` range, the `os` and `cpu` fields of its package and locked dependencies, and the capabilities its manifest requires.",
+      "type": "object",
+      "properties": {
+        "hostApi": { "$ref": "#/$defs/VersionRange" },
+        "backendContract": { "$ref": "#/$defs/ApiVersion" },
+        "node": { "$ref": "#/$defs/VersionRange" },
+        "os": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 33 } },
+        "cpu": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 33 } },
+        "requires": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Capability" } }
+      },
+      "required": ["hostApi", "backendContract"],
+      "additionalProperties": false
+    },
+    "Requirement": {
+      "description": "The runtime requirement a target fails, with what the target has.",
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["host-api", "backend-contract", "node", "os", "cpu", "capability"] },
+        "required": { "type": "string", "maxLength": 256 },
+        "actual": { "type": "string", "maxLength": 256 }
+      },
+      "required": ["kind", "required"],
+      "additionalProperties": false
+    },
+    "ServerIdentity": {
+      "description": "A T3 Code server as its public descriptor and server configuration name it.",
+      "type": "object",
+      "properties": {
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "label": { "type": "string", "maxLength": 200 },
+        "platform": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["environmentId", "label", "platform"],
+      "additionalProperties": false
+    },
+    "AgentState": { "enum": ["pending", "approved", "revoked"] },
+    "ReadinessReason": {
+      "description": "Why an Agent is not ready.",
+      "enum": ["agent_pending", "agent_disconnected", "agent_revoked", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling"]
+    },
+    "PluginVersion": {
+      "type": "object",
+      "properties": { "pluginId": { "$ref": "#/$defs/PluginId" }, "version": { "$ref": "#/$defs/PackageVersion" } },
+      "required": ["pluginId", "version"],
+      "additionalProperties": false
+    },
+    "AgentRecord": {
+      "description": "An Agent as **Agents** shows it.",
+      "type": "object",
+      "properties": {
+        "agentId": { "$ref": "#/$defs/Name" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "$ref": "#/$defs/AgentState" },
+        "server": { "$ref": "#/$defs/ServerIdentity" },
+        "fingerprint": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tags": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } },
+        "runtime": { "$ref": "#/$defs/Runtime", "description": "The runtime the Agent last reported, kept while it is disconnected." },
+        "connected": { "type": "boolean" },
+        "ready": { "type": "boolean" },
+        "reason": { "$ref": "#/$defs/ReadinessReason", "description": "Present exactly when `ready` is false." },
+        "acknowledged": {
+          "type": "object",
+          "description": "The revision the Agent last acknowledged and the plugins it last reported active, which lag the current assignment while it is disconnected.",
+          "properties": { "revision": { "$ref": "#/$defs/Revision" }, "active": { "type": "array", "items": { "$ref": "#/$defs/PluginVersion" } } },
+          "required": ["revision", "active"],
+          "additionalProperties": false
+        },
+        "protocolMismatch": {
+          "type": "object",
+          "description": "The last Agent protocol version the Controller refused for this Agent.",
+          "properties": { "received": { "type": "string", "maxLength": 32 }, "supported": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ApiVersion" } } },
+          "required": ["received", "supported"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["agentId", "name", "state", "server", "fingerprint", "tags", "connected", "ready"],
+      "additionalProperties": false
+    },
+    "AgentList": {
+      "description": "`GET /v1/agents`.",
+      "type": "object",
+      "properties": { "revision": { "$ref": "#/$defs/Revision" }, "agents": { "type": "array", "items": { "$ref": "#/$defs/AgentRecord" } } },
+      "required": ["revision", "agents"],
+      "additionalProperties": false
+    },
+    "PlacementReason": {
+      "description": "Why an assigned plugin is inactive on a target.",
+      "enum": ["incompatible", "exposure_unconfirmed", "agent_pending", "agent_disconnected", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling"]
+    },
+    "ActivePlacement": {
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "version": { "$ref": "#/$defs/PackageVersion" },
+        "status": { "const": "active" },
+        "bindings": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/BindingId" } }
+      },
+      "required": ["pluginId", "version", "status", "bindings"],
+      "additionalProperties": false
+    },
+    "InactivePlacement": {
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "version": { "$ref": "#/$defs/PackageVersion" },
+        "status": { "const": "inactive" },
+        "reason": { "$ref": "#/$defs/PlacementReason" },
+        "requirement": { "$ref": "#/$defs/Requirement", "description": "Present exactly when the reason is `incompatible`." },
+        "bindings": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/BindingId" } }
+      },
+      "required": ["pluginId", "version", "status", "reason", "bindings"],
+      "additionalProperties": false
+    },
+    "Placement": {
+      "description": "One assigned plugin on one target, with every binding that assigns it there.",
+      "oneOf": [{ "$ref": "#/$defs/ActivePlacement" }, { "$ref": "#/$defs/InactivePlacement" }]
+    },
+    "TargetAssignment": {
+      "type": "object",
+      "properties": { "target": { "$ref": "#/$defs/ResolvedTarget" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/Placement" } } },
+      "required": ["target", "plugins"],
+      "additionalProperties": false
+    },
+    "AssignmentView": {
+      "description": "`GET /v1/assignment`: the effective assignment of every target the caller may see at the current revision.",
+      "type": "object",
+      "properties": { "revision": { "$ref": "#/$defs/Revision" }, "targets": { "type": "array", "items": { "$ref": "#/$defs/TargetAssignment" } } },
+      "required": ["revision", "targets"],
+      "additionalProperties": false
+    },
+    "PolicyPut": {
+      "description": "Creates a policy or replaces its plugins.",
+      "type": "object",
+      "properties": { "kind": { "const": "policy.put" }, "policy": { "$ref": "#/$defs/Name" }, "plugins": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/PluginId" } } },
+      "required": ["kind", "policy", "plugins"],
+      "additionalProperties": false
+    },
+    "PolicyDelete": {
+      "type": "object",
+      "properties": { "kind": { "const": "policy.delete" }, "policy": { "$ref": "#/$defs/Name" } },
+      "required": ["kind", "policy"],
+      "additionalProperties": false
+    },
+    "BindingCreate": {
+      "type": "object",
+      "properties": { "kind": { "const": "binding.create" }, "policy": { "$ref": "#/$defs/Name" }, "selector": { "$ref": "#/$defs/Selector" } },
+      "required": ["kind", "policy", "selector"],
+      "additionalProperties": false
+    },
+    "BindingRemove": {
+      "type": "object",
+      "properties": { "kind": { "const": "binding.remove" }, "id": { "$ref": "#/$defs/BindingId" } },
+      "required": ["kind", "id"],
+      "additionalProperties": false
+    },
+    "AgentTags": {
+      "description": "Replaces the tags an Agent carries.",
+      "type": "object",
+      "properties": { "kind": { "const": "agent.tags" }, "agentId": { "$ref": "#/$defs/Name" }, "tags": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Name" } } },
+      "required": ["kind", "agentId", "tags"],
+      "additionalProperties": false
+    },
+    "PluginPin": {
+      "description": "Pins an installed, trusted version of a plugin: an upgrade, or a return to a kept earlier version.",
+      "type": "object",
+      "properties": { "kind": { "const": "plugin.pin" }, "pluginId": { "$ref": "#/$defs/PluginId" }, "version": { "$ref": "#/$defs/PackageVersion" } },
+      "required": ["kind", "pluginId", "version"],
+      "additionalProperties": false
+    },
+    "PluginRemove": {
+      "type": "object",
+      "properties": { "kind": { "const": "plugin.remove" }, "pluginId": { "$ref": "#/$defs/PluginId" } },
+      "required": ["kind", "pluginId"],
+      "additionalProperties": false
+    },
+    "AgentApprove": {
+      "description": "Approves a pending Agent. When its server already has an approved Agent, this replaces that Agent.",
+      "type": "object",
+      "properties": { "kind": { "const": "agent.approve" }, "agentId": { "$ref": "#/$defs/Name" } },
+      "required": ["kind", "agentId"],
+      "additionalProperties": false
+    },
+    "AgentRevoke": {
+      "type": "object",
+      "properties": { "kind": { "const": "agent.revoke" }, "agentId": { "$ref": "#/$defs/Name" } },
+      "required": ["kind", "agentId"],
+      "additionalProperties": false
+    },
+    "AgentIdentity": {
+      "description": "Approves the server identity an approved Agent reports after its server changed. Its plugins then run for the new server, the pairings it held for the old server end, and their sessions are recorded.",
+      "type": "object",
+      "properties": { "kind": { "const": "agent.identity" }, "agentId": { "$ref": "#/$defs/Name" }, "environmentId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["kind", "agentId", "environmentId"],
+      "additionalProperties": false
+    },
+    "ReachConfirm": {
+      "description": "Confirms the role stores a target's operating system account can now read.",
+      "type": "object",
+      "properties": { "kind": { "const": "reach.confirm" }, "target": { "$ref": "#/$defs/ResolvedTarget" }, "stores": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Store" } } },
+      "required": ["kind", "target", "stores"],
+      "additionalProperties": false
+    },
+    "AssignmentChange": {
+      "description": "A change only a service owner can make. Every applied change is a new revision.",
+      "oneOf": [
+        { "$ref": "#/$defs/PolicyPut" },
+        { "$ref": "#/$defs/PolicyDelete" },
+        { "$ref": "#/$defs/BindingCreate" },
+        { "$ref": "#/$defs/BindingRemove" },
+        { "$ref": "#/$defs/AgentTags" },
+        { "$ref": "#/$defs/PluginPin" },
+        { "$ref": "#/$defs/PluginRemove" },
+        { "$ref": "#/$defs/AgentApprove" },
+        { "$ref": "#/$defs/AgentRevoke" },
+        { "$ref": "#/$defs/AgentIdentity" },
+        { "$ref": "#/$defs/ReachConfirm" }
+      ]
+    },
+    "Reach": {
+      "description": "What a placed backend's code can reach: host operations alone (WebAssembly), or everything the target's operating system account can read, including these role stores (JavaScript).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "kind": { "const": "host-operations" } },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "kind": { "const": "account" }, "stores": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/Store" } } },
+          "required": ["kind", "stores"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ExposureItem": {
+      "description": "One plugin newly placed on one target by a change, with what its code can reach there.",
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "version": { "$ref": "#/$defs/PackageVersion" },
+        "target": { "$ref": "#/$defs/ResolvedTarget" },
+        "runtime": { "$ref": "#/$defs/BackendRuntime" },
+        "reach": { "$ref": "#/$defs/Reach" }
+      },
+      "required": ["pluginId", "version", "target", "runtime", "reach"],
+      "additionalProperties": false
+    },
+    "ChangeRequest": {
+      "description": "`POST /v1/changes`. A change that places a backend where it does not run commits only with `confirm` equal to the exposure the Controller listed for it.",
+      "type": "object",
+      "properties": { "change": { "$ref": "#/$defs/AssignmentChange" }, "confirm": { "type": "array", "items": { "$ref": "#/$defs/ExposureItem" } } },
+      "required": ["change"],
+      "additionalProperties": false
+    },
+    "ChangeResult": {
+      "description": "`applied` with the new revision, `unchanged` when the change would change nothing, or `confirmation_required` with the exposure to confirm. Refusals are `refused` errors.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "outcome": { "const": "applied" }, "revision": { "$ref": "#/$defs/Revision" } },
+          "required": ["outcome", "revision"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "outcome": { "const": "unchanged" }, "revision": { "$ref": "#/$defs/Revision" } },
+          "required": ["outcome", "revision"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "outcome": { "const": "confirmation_required" }, "revision": { "$ref": "#/$defs/Revision" }, "exposure": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ExposureItem" } } },
+          "required": ["outcome", "revision", "exposure"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SessionState": {
+      "description": "What Kiroshi knows about the stock client session of an ended pairing. `deleted`: the holder closed every connection it authenticated with the session and then deleted its credential and proof key. `deletion_unconfirmed`: the holder has not acknowledged that. `marked_revoked`: the server's owner recorded revoking the session or finding it gone.",
+      "enum": ["deleted", "deletion_unconfirmed", "marked_revoked"]
+    },
+    "RecordedSession": {
+      "type": "object",
+      "properties": {
+        "userId": { "$ref": "#/$defs/Identifier" },
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "sessionId": { "$ref": "#/$defs/Identifier" },
+        "state": { "$ref": "#/$defs/SessionState" },
+        "tokenExpiry": { "$ref": "#/$defs/Timestamp", "description": "The last known access token expiry. Not the server's deadline for the session." }
+      },
+      "required": ["userId", "environmentId", "sessionId", "state"],
+      "additionalProperties": false
+    },
+    "SessionMark": {
+      "description": "`POST /v1/sessions/mark-revoked`: records that the server's owner revoked a session or found it gone from the stock session list, which Kiroshi cannot verify. A service owner, or the user whose session it was, records it, and the answer is the recorded session.",
+      "type": "object",
+      "properties": { "environmentId": { "$ref": "#/$defs/Identifier" }, "sessionId": { "$ref": "#/$defs/Identifier" } },
+      "required": ["environmentId", "sessionId"],
+      "additionalProperties": false
+    },
+    "SessionList": {
+      "description": "`GET /v1/sessions`: every recorded session of an ended pairing that is not `marked_revoked`.",
+      "type": "object",
+      "properties": { "sessions": { "type": "array", "items": { "$ref": "#/$defs/RecordedSession" } } },
+      "required": ["sessions"],
+      "additionalProperties": false
+    },
+    "JobScope": { "enum": ["shared", "user"] },
+    "JobTargetKind": { "enum": ["controller", "server", "assigned-agents"] },
+    "JobRecordState": {
+      "description": "A scheduled record's state. `pending`, `dispatching` and `running` are open; every other state is an outcome.",
+      "enum": ["pending", "dispatching", "running", "completed", "failed", "denied", "interrupted", "unavailable", "missed"]
+    },
+    "JournalOutcome": {
+      "description": "How a worker found in a restarted owner's journal ended: before its plugin code loaded, before the restart, or terminated at the restart.",
+      "enum": ["not_loaded", "ended_before_restart", "terminated_at_restart"]
+    },
+    "JournalReport": {
+      "description": "A restarted owner's report for one journal entry. `not_loaded` with progress `not_started` needs positive evidence that the module was never sent: the entry was still `starting`. Every other outcome has progress `unknown`, because how far the invocation got died with the owner.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "entryId": { "$ref": "#/$defs/Identifier" },
+            "invocationId": { "$ref": "#/$defs/Identifier" },
+            "recordId": { "$ref": "#/$defs/Identifier" },
+            "outcome": { "const": "not_loaded" },
+            "progress": { "const": "not_started" }
+          },
+          "required": ["entryId", "invocationId", "outcome", "progress"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "entryId": { "$ref": "#/$defs/Identifier" },
+            "invocationId": { "$ref": "#/$defs/Identifier" },
+            "recordId": { "$ref": "#/$defs/Identifier" },
+            "outcome": { "enum": ["ended_before_restart", "terminated_at_restart"] },
+            "progress": { "const": "unknown" }
+          },
+          "required": ["entryId", "invocationId", "outcome", "progress"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TerminationReport": {
+      "description": "An Agent's report, after it reconnects, of an invocation it terminated when it lost its connection, and how far it had got.",
+      "type": "object",
+      "properties": {
+        "invocationId": { "$ref": "#/$defs/Identifier" },
+        "progress": { "enum": ["in_worker", "waiting_host_operation", "result_unreported"] }
+      },
+      "required": ["invocationId", "progress"],
+      "additionalProperties": false
+    },
+    "JobRecord": {
+      "description": "One target of one occurrence of a job instance.",
+      "type": "object",
+      "properties": {
+        "recordId": { "$ref": "#/$defs/Identifier" },
+        "instanceId": { "$ref": "#/$defs/Identifier" },
+        "dueAt": { "$ref": "#/$defs/Timestamp" },
+        "targetKey": { "type": "string", "maxLength": 128, "description": "`controller`, or the server's environment ID, which stays the same when its Agent is replaced." },
+        "revision": { "$ref": "#/$defs/Revision" },
+        "state": { "$ref": "#/$defs/JobRecordState" },
+        "error": { "$ref": "#/$defs/ApiError", "description": "Why the record ended `failed`, `denied`, `interrupted` or `unavailable`." },
+        "missedReason": { "const": "controller_restart", "description": "Why the record ended `missed`: it was never sent before the Controller stopped." },
+        "reports": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/JournalReport" }, { "$ref": "#/$defs/TerminationReport" }] }, "description": "Later reports added to the record without changing its outcome." }
+      },
+      "required": ["recordId", "instanceId", "dueAt", "targetKey", "revision", "state"],
+      "additionalProperties": false
+    },
+    "JobHistory": {
+      "description": "`GET /v1/jobs/{instanceId}/records`.",
+      "type": "object",
+      "properties": { "records": { "type": "array", "items": { "$ref": "#/$defs/JobRecord" } } },
+      "required": ["records"],
+      "additionalProperties": false
+    }
+  }
+}

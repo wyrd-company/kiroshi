@@ -1,0 +1,73 @@
+# Kiroshi plugin installation, trust controls and backend runtimes
+
+This guide covers how Kiroshi installs, validates, trusts and pins [plugin packages](../../../docs/specifications/plugin-packages.yml), how owner trust differs from per-user permission grants, what operating system privileges each backend runtime can reach on every target, and how both JavaScript and standalone WebAssembly backends execute under backend contract `1.0`.
+
+## Package sources and disabled lifecycle scripts
+
+The Controller package manager (`@wyrd-company/kiroshi-service/plugins`) installs packages from three sources:
+
+- **Public npm-compatible registry** (`kind: "public-registry"`): fetches package metadata and tarballs over HTTP or HTTPS without credentials.
+- **Private npm-compatible registry** (`kind: "private-registry"`): sends `Authorization: Bearer <token>` only to the configured registry origin and refuses HTTP redirects so credentials never cross to another host. Registry tokens stay strictly in memory on the Controller and are never written to `plugins.json` or sent to Agents.
+- **Local development directory** (`kind: "local"`): packs the directory (rejecting symbolic links and special files, and excluding npm/package-manager credential files such as `.npmrc`, `.yarnrc`, `.pnpmrc`, `.netrc` and `.env*`) into a deterministic SHA-512 hashed tarball on the Controller.
+
+Kiroshi disables every npm lifecycle script (`preinstall`, `install`, `postinstall`, `prepare`, `prepack`, `postpack`, `prepublish`, `prepublishOnly`, `publish`, `postpublish`, `preuninstall`, `uninstall`, `postuninstall`) during staging, packing, Controller installation and registry-free Agent installation. Detected script names are surfaced in the staging report (`lifecycleScriptsDetected`) for owner inspection and never executed.
+
+## Two-phase installation, single pins, upgrades and rollback
+
+1. **Stage (`stagePackage`, owner-only):** Strictly static inspection. Fetches or packs the primary package and any locked dependencies, verifies SHA-512 Subresource Integrity (`sha512-...`) digests, extracts safely without symbolic links or path traversal, validates the `package.json` `kiroshi` manifest, `hostApi`/`backendContract` compatibility and package-relative module containment without executing any JavaScript or WebAssembly code, and returns an inspection report. Staging executes and activates nothing.
+2. **Trust and pin (`trustAndPin`, owner-only):** Recomputes runtime transitions against the live pin at commit, requires explicit fresh trust confirmation whenever the backend runtime changes across versions (`javascript` <-> `wasm`), validates plugin dependencies, reverse dependents, dependency graph acyclicity, and compatibility across every assigned target (the Controller, connected Agents, disconnected Agents using their last reported runtime, and never-reported Agents which refuse with `runtime_unknown`; frontend-only upgrades removing an assigned backend are refused naming the affected targets), and only then validates backend exports inside a disposable worker process before replacing the working pin. On refusal or validation failure, the working pin and working set stay untouched.
+3. **Zero automatic activation:** Installing and trusting a package activates it on no target (`activatedTargets: []`). Policy bindings assign installed plugins to targets separately.
+4. **Offline rollback (`pinVersion`, owner-only):** The Controller retains SHA-512 hashed tarballs for previously trusted versions under `<store>/tarballs/`, allowing an owner to re-pin an earlier version offline without registry access after verifying stored hashes, dependencies and target compatibility and reconstructing the executable tree cleanly from the verified tarballs.
+5. **Removal protection (`removePlugin`, owner-only):** Refuses removal while any policy still references the plugin (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`), naming the affected policies or plugins and preserving the working set.
+6. **Registry-free Agent installation (`createAgentPackageStore`):** Agents receive only `AssignedPlugin` records naming SHA-512 hashed `PackageRef` tarballs for plugins assigned to them. Each Agent enforces JavaScript `reachConfirmed` holds (`exposure_unconfirmed`) before cache reuse or validation (leaving WebAssembly usable), compares full package identities (tarball and dependency hashes plus runtime) before reusing cache, fetches tarball bytes from the Controller, verifies every SHA-512 hash before extraction, disables lifecycle scripts, validates backend exports in its own disposable worker host, and deletes cached packages withdrawn or held by a newer revision.
+7. **Startup validation (`validateStartup`):** Before activating any plugin at startup, the Controller verifies every installed plugin's retained tarballs, SHA-512 digests, bit-for-bit executable directory tree (including locked dependencies) against the verified tarballs before loading any module, trust records, manifests, host API compatibility, dependency graph acyclicity, and backend exports inside disposable workers, failing closed on tampering or incompatibility. Existing stores keep the startup gate closed until the entire installed set passes `validateStartup()`.
+
+## Owner trust, user grants and actual OS account access
+
+Owner package trust, layered configuration enablement and user permission grants are three distinct controls:
+
+- **Owner trust** binds a specific `(pluginId, version, integrity, runtime)` release. Only a service owner can trust, pin, upgrade, roll back, remove or revoke trust. Owner trust grants no user any runtime permission.
+- **Configuration enablement** (`enabled: true` in base or personal layers) controls whether a user wants to use a plugin. Enabling a plugin grants no permission and assigns no target.
+- **User permission grants** (`grantUserAccess`, `revokeUserAccess`) record the declared `required` and `optional` access names a user approved for one plugin. Revoking a user's grant takes effect immediately and interrupts their in-flight invocations of that plugin as `interrupted` (`access_revoked`) without revoking owner trust or affecting other users.
+
+### Ambient operating system privileges by target
+
+Grants govern only what a plugin may do through Kiroshi's authorized host operations. Actual operating system privileges depend on the backend runtime and target deployment:
+
+| Deployment target | JavaScript backend ambient access | Standalone WebAssembly backend access |
+| --- | --- | --- |
+| **Controller alone** | Runs in a disposable worker under the Controller's operating system account and can read anything that account can read, including the Controller store (signing key, user sessions, OIDC config, Controller-held pairings, and all users' plugin state). | Zero imports, bounded 32-bit linear `memory`; acts exclusively through Controller-authorized host operations. |
+| **Agent alone** | Runs in a disposable worker under the Agent's operating system account and can read the Agent store (Agent key and every client session paired through that Agent), plus host files, processes and loopback services reachable by that account (and T3 Code server state if both share one OS account). | Zero imports, bounded 32-bit linear `memory`; acts exclusively through Controller-authorized host operations. |
+| **Combined mode (Controller + Agent on one account)** | Both role stores are readable by a JavaScript backend running on either target because both roles share one operating system account. | Zero imports, bounded 32-bit linear `memory`; acts exclusively through Controller-authorized host operations. |
+
+When a role change widens the stores a target's operating system account can read, JavaScript backends on that target are held as `unavailable` (`exposure_unconfirmed`) until an owner confirms the wider reach. Authorized WebAssembly backends on the same target continue running unaffected.
+
+## Backend runtimes (contract `1.0`)
+
+Both JavaScript and standalone WebAssembly backends run inside the shared disposable worker host (`@wyrd-company/kiroshi-service/runtime`), applying the same startup/shutdown sequence (lifeline pipe, inert bootstrap, armed watchdog thread, durable worker journal commit before delivering module code), memory/RSS limits, message byte limits, host-operation count limits, deadlines and concurrency isolation.
+
+### JavaScript backend adapter (`src/runtime/javascript.mjs`)
+
+- Must export synchronous functions `invoke(message)` and `resume(outcome)`. Missing, non-function, `async`, generator and async-generator exports are rejected during validation before activation.
+- Each step returns `[tag, payload]` synchronously: `0` for result, `1` for `{ operation, input }` host operation yield, or `2` for `{ code, message }` plugin-qualified error (`<pluginId>/<code>`).
+- Returning a `Promise` or thenable (top-level or nested), non-JSON values (`undefined`, `BigInt`, `NaN`, circular references), malformed tuples or oversized replies maps to `invalid_reply`. Thrown exceptions (including during top-level module initialization) map to caller-safe `backend_failed` with raw error messages and stacks withheld.
+
+### Standalone WebAssembly backend adapter (`src/runtime/wasm.mjs`)
+
+- Accepts core WebAssembly v1 binaries with **zero imports** and **no JavaScript wrapper**.
+- Must declare and export exactly one non-shared 32-bit linear memory named `memory` with an explicit page maximum not exceeding the host's `maxMemoryBytes` limit.
+- Must export `alloc(i32) -> i32`, `invoke(i32, i32) -> i32`, and `resume(i32, i32) -> i32`.
+- Message and record layout: the adapter UTF-8 encodes the JSON step message, calls `alloc(byteLength)`, writes the bytes after bounds checking against `memory.buffer.byteLength`, calls `invoke(offset, length)` or `resume(offset, length)`, and reads a 12-byte little-endian record `[tag, payloadOffset, payloadLength]` at the returned address. All buffers are bounds-checked without 32-bit integer wrap-around, copied out of guest memory before any reentry, fatal-UTF-8 decoded, and JSON parsed.
+- Traps and memory exhaustion map to caller-safe `backend_failed`; out-of-bounds pointers, invalid UTF-8, broken JSON, invalid tags and schema mismatches map to `invalid_reply`.
+
+## Reproducible synthetic packages and conformance checks
+
+- Synthetic JavaScript package: [`../test/fixtures/synthetic-js-plugin/`](../test/fixtures/synthetic-js-plugin/package.json)
+- Synthetic standalone Rust WebAssembly package (compiled with zero imports and 2 MiB max memory): [`../test/fixtures/synthetic-wasm-plugin/`](../test/fixtures/synthetic-wasm-plugin/README.md)
+
+Run the contract checks and focused service tests:
+
+```sh
+pnpm --dir packages/service-contract run check
+node --test packages/service/test/plugin-packages.test.mjs packages/service/test/js-backend-runtime.test.mjs packages/service/test/wasm-backend-runtime.test.mjs packages/service/test/runtime-conformance.test.mjs
+```

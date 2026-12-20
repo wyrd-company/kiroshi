@@ -1,0 +1,29 @@
+{
+  "name": "@wyrd-company/kiroshi-service-contract",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Kiroshi service contract: API and Agent protocol types generated from the specification's schemas, the reference rules for access decisions, assignment, sessions, worker journals and jobs, and the conformance fixtures every implementation runs.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./conformance": "./conformance/index.ts"
+  },
+  "scripts": {
+    "generate": "node tools/generate-contract.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check:generated": "node tools/generate-contract.ts --check",
+    "check:boundaries": "node tools/check-boundaries.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "pnpm run check:generated && pnpm run typecheck && pnpm run check:boundaries && pnpm run test"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "ajv": "8.20.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

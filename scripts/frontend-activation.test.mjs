@@ -1,0 +1,713 @@
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+async function loadActivationHarness(t) {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-activation-unit-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  cpSync(new URL("../packages/frontend-extensions/src/", import.meta.url), join(scratch, "frontend-extensions"), { recursive: true });
+  cpSync(new URL("../packages/frontend-extensions/test/support/fake-dom.ts", import.meta.url), join(scratch, "fake-dom.ts"));
+  cpSync(new URL("../derivation/web/kiroshi/registry-store.ts", import.meta.url), join(scratch, "host", "registry-store.ts"));
+  cpSync(new URL("../derivation/web/kiroshi/activation.ts", import.meta.url), join(scratch, "host", "activation.ts"));
+  const activationMod = await import(pathToFileURL(join(scratch, "host", "activation.ts")).href);
+  const fe = await import(pathToFileURL(join(scratch, "frontend-extensions", "index.ts")).href);
+  const { fakeContainer } = await import(pathToFileURL(join(scratch, "fake-dom.ts")).href);
+  return { ...activationMod, fe, fakeContainer };
+}
+
+function memoryStorage() {
+  const data = new Map();
+  return {
+    data,
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key),
+  };
+}
+
+function fakeSocketFactory() {
+  const sockets = [];
+  return {
+    sockets,
+    open(url) {
+      const listeners = { open: new Set(), close: new Set(), error: new Set(), message: new Set() };
+      const sent = [];
+      const socket = {
+        url,
+        sent,
+        closed: false,
+        send(payload) {
+          sent.push(JSON.parse(payload));
+        },
+        close() {
+          if (socket.closed) return;
+          socket.closed = true;
+          for (const fn of listeners.close) fn();
+        },
+        addEventListener(type, fn) {
+          listeners[type]?.add(fn);
+        },
+        emit(type, arg) {
+          for (const fn of listeners[type] ?? []) fn(arg);
+        },
+      };
+      sockets.push(socket);
+      queueMicrotask(() => socket.emit("open"));
+      return socket;
+    },
+  };
+}
+
+const jsonResponse = (status, body) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+
+const serviceConfig = (origin) => ({
+  kind: "kiroshi-service-configuration",
+  version: 1,
+  origin,
+  apiUrl: `${origin}/api/`,
+  eventsUrl: `${origin.replace(/^http/u, "ws")}/ws`,
+});
+
+test("absent or non-JSON /kiroshi-config.json leaves registry empty and writes no storage", async (t) => {
+  const { createLiveActivation } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const registryUpdates = [];
+  const activation = createLiveActivation({
+    storage,
+    fetch: async () => new Response("<!doctype html><html></html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+    onDefinitionsChange: (entries) => registryUpdates.push(entries),
+  });
+  t.after(() => activation.close());
+
+  await activation.start();
+  assert.equal(activation.getState().status, "unavailable");
+  assert.equal(activation.getState().config, null);
+  assert.equal(storage.data.size, 0);
+  assert.deepEqual(registryUpdates, []);
+});
+
+test("origin-bound session restores on same Controller reload and refuses mismatched or unscoped tokens when switching Controllers", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const wsFactory = fakeSocketFactory();
+  const originA = "http://127.0.0.1:3780";
+  const originB = "http://127.0.0.1:4780";
+  const authHeadersSeenByB = [];
+
+  const fetchFor = (origin) => async (input, init) => {
+    const url = typeof input === "string" ? input : input.href;
+    if (origin === originB && init?.headers?.Authorization) {
+      authHeadersSeenByB.push(init.headers.Authorization);
+    }
+    if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+    if (url.endsWith("/api/auth/session") && init?.headers?.Authorization === "Bearer token-from-A") {
+      return jsonResponse(200, {
+        user: { userId: "alice", name: "Alice", email: "alice@example.test", owner: true },
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+    }
+    if (url.endsWith("/api/frontend/activation")) {
+      return jsonResponse(200, {
+        revision: 1,
+        user: { userId: "alice", name: "Alice", email: "alice@example.test", owner: true },
+        plugins: [],
+        suspended: [],
+      });
+    }
+    return jsonResponse(401, { error: { code: "unauthenticated", message: "Nope" } });
+  };
+
+  // Sign in on Controller A and verify stored session is origin-bound JSON.
+  const onA = createLiveActivation({ storage, fetch: fetchFor(originA), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
+  t.after(() => onA.close());
+  await onA.start();
+  assert.equal(await onA.setSession("token-from-A"), true);
+  assert.deepEqual(JSON.parse(storage.getItem(KIROSHI_SESSION_STORAGE_KEY)), {
+    v: 1,
+    origin: originA,
+    token: "token-from-A",
+  });
+
+  // Same-service reload on Controller A restores cleanly.
+  const reloadedA = createLiveActivation({ storage, fetch: fetchFor(originA), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
+  t.after(() => reloadedA.close());
+  await reloadedA.start();
+  assert.equal(reloadedA.getState().status, "signed-in");
+  assert.equal(reloadedA.getState().user?.userId, "alice");
+
+  // Switching Desktop to Controller B reusing the same storage NEVER sends A's bearer token to B.
+  const onB = createLiveActivation({ storage, fetch: fetchFor(originB), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
+  t.after(() => onB.close());
+  await onB.start();
+  assert.equal(onB.getState().status, "signed-out");
+  assert.deepEqual(authHeadersSeenByB, [], "Controller B must never receive Controller A's bearer token");
+
+  // Legacy/unscoped bare string token is also refused without sending any Authorization header.
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, "raw-unscoped-token");
+  const unscopedB = createLiveActivation({ storage, fetch: fetchFor(originB), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
+  t.after(() => unscopedB.close());
+  await unscopedB.start();
+  assert.equal(unscopedB.getState().status, "signed-out");
+  assert.deepEqual(authHeadersSeenByB, [], "unscoped token must never be sent");
+});
+
+test("code-in-browser sign-in finishes automatically, scopes hidden widgets per Controller and user, and preserves same-user reload", async (t) => {
+  const { createLiveActivation, KIROSHI_HIDDEN_STORAGE_KEY } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const openedUrls = [];
+  const wsFactory = fakeSocketFactory();
+  const originA = "http://127.0.0.1:3780";
+  const originB = "http://127.0.0.1:4780";
+  let pollCount = 0;
+  let browserConfirmed = false;
+  const loadedDefinitions = [];
+
+  const usersByToken = {
+    "session-token-alice": { userId: "alice", name: "Alice", email: "alice@example.test", owner: true },
+    "session-token-bob": { userId: "bob", name: "Bob", email: "bob@example.test", owner: false },
+  };
+
+  const makeFetch = (origin) => async (input, init) => {
+    const url = typeof input === "string" ? input : input.href;
+    if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+    if (url.endsWith("/api/auth/sign-in") && init?.method === "POST") {
+      return jsonResponse(201, {
+        attemptId: "att-1",
+        authorizationUrl: "https://idp.example.test/authorize?state=1",
+        secret: "poll-secret-1",
+        confirmation: { mode: "enter_code_in_browser", code: "ABCD-EFGH" },
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+    }
+    if (url.endsWith("/api/auth/sign-in/att-1") && init?.method === "POST") {
+      pollCount += 1;
+      if (!browserConfirmed) return jsonResponse(200, { status: "pending" });
+      return jsonResponse(200, {
+        status: "signed_in",
+        session: "session-token-alice",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        user: usersByToken["session-token-alice"],
+      });
+    }
+    if (url.endsWith("/api/auth/sign-out") && init?.method === "POST") {
+      return jsonResponse(200, { signedOut: true });
+    }
+    const token = (init?.headers?.Authorization ?? "").replace(/^Bearer /u, "");
+    const user = usersByToken[token];
+    if (!user) return jsonResponse(401, { error: { code: "unauthenticated", message: "Invalid session." } });
+    if (url.endsWith("/api/auth/session")) {
+      return jsonResponse(200, { user, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    }
+    if (url.endsWith("/api/frontend/activation")) {
+      return jsonResponse(200, {
+        revision: 3,
+        user,
+        plugins: [
+          {
+            pluginId: "example.good",
+            version: "1.0.0",
+            integrity: "sha512-good",
+            bundlePath: "/plugins/managed/example.good/1.0.0/frontend.mjs",
+            apiBundlePath: "frontend/bundles/example.good/1.0.0/frontend.mjs",
+            runtime: "javascript",
+            activeTargets: [{ kind: "controller" }],
+            grants: { required: [], optional: [], granted: [], missingRequired: [] },
+          },
+          {
+            pluginId: "example.mismatched",
+            version: "1.0.0",
+            integrity: "sha512-bad",
+            bundlePath: "/plugins/managed/example.mismatched/1.0.0/frontend.mjs",
+            apiBundlePath: "frontend/bundles/example.mismatched/1.0.0/frontend.mjs",
+            runtime: "javascript",
+            activeTargets: [{ kind: "controller" }],
+            grants: { required: [], optional: [], granted: [], missingRequired: [] },
+          },
+        ],
+        suspended: [],
+      });
+    }
+    return jsonResponse(404, { error: { code: "not_found", message: "Not found" } });
+  };
+
+  const loadModule = async (plugin) => {
+    if (plugin.pluginId === "example.mismatched") {
+      return { default: { pluginId: "spoofed.other", contractVersion: "1.0", contributions: [] } };
+    }
+    return {
+      default: {
+        pluginId: plugin.pluginId,
+        contractVersion: "1.0",
+        contributions: [{ point: "sidebar-widget", id: "hello", title: "Hello", mount() {} }],
+      },
+    };
+  };
+
+  const activation = createLiveActivation({
+    storage,
+    fetch: makeFetch(originA),
+    webSocket: wsFactory.open,
+    openExternal: (url) => openedUrls.push(url),
+    loadModule,
+    onDefinitionsChange: (entries) => loadedDefinitions.push(entries),
+    pollIntervalMs: 15,
+  });
+  t.after(() => activation.close());
+
+  await activation.start();
+  const pending = await activation.beginSignIn();
+  assert.equal(pending.confirmationCode, "ABCD-EFGH");
+  assert.deepEqual(openedUrls, ["https://idp.example.test/authorize?state=1"]);
+  await new Promise((done) => setTimeout(done, 25));
+  assert.ok(pollCount >= 1);
+  browserConfirmed = true;
+  await new Promise((done) => setTimeout(done, 60));
+
+  assert.equal(activation.getState().status, "signed-in");
+  assert.equal(activation.getState().user?.userId, "alice");
+  assert.equal(loadedDefinitions.at(-1)?.length, 1);
+  assert.equal(activation.getState().loadDiagnostics[0]?.pluginId, "example.mismatched");
+
+  // Alice hides widget -> Bob signs in on the SAME controller & storage -> Bob does NOT see Alice's hidden widget!
+  activation.hideContribution("example.good/hello");
+  assert.equal(activation.isContributionHidden("example.good/hello"), true);
+  await activation.signOut();
+  assert.deepEqual(activation.getState().hiddenContributions, []);
+
+  assert.equal(await activation.setSession("session-token-bob"), true);
+  assert.equal(activation.getState().user?.userId, "bob");
+  assert.deepEqual(activation.getState().hiddenContributions, [], "Bob must not inherit Alice's hidden widgets");
+  assert.equal(activation.isContributionHidden("example.good/hello"), false);
+  await activation.signOut();
+
+  // Alice signs back in on Controller A (or reloads) -> Alice's hidden widget is preserved!
+  assert.equal(await activation.setSession("session-token-alice"), true);
+  assert.deepEqual(activation.getState().hiddenContributions, ["example.good/hello"]);
+
+  // Alice on Controller B does NOT inherit Controller A's hidden widgets.
+  const aliceOnB = createLiveActivation({
+    storage,
+    fetch: makeFetch(originB),
+    webSocket: wsFactory.open,
+    loadModule,
+    onDefinitionsChange: () => {},
+  });
+  t.after(() => aliceOnB.close());
+  await aliceOnB.start();
+  assert.equal(await aliceOnB.setSession("session-token-alice"), true);
+  assert.deepEqual(aliceOnB.getState().hiddenContributions, [], "hidden widgets must be scoped per Controller origin");
+
+  // Unhiding cleans up the storage key completely when no hidden entries remain.
+  activation.showContribution("example.good/hello");
+  assert.equal(storage.getItem(KIROSHI_HIDDEN_STORAGE_KEY), null);
+});
+
+test("in-flight refresh decoded after sign-out neither imports modules nor restores signed-in state", async (t) => {
+  const { createLiveActivation } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const wsFactory = fakeSocketFactory();
+  const origin = "http://127.0.0.1:3780";
+  let releaseJson = null;
+  let refreshCount = 0;
+  let importCount = 0;
+
+  const mockFetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.href;
+    if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+    if (url.endsWith("/api/auth/session")) {
+      return jsonResponse(200, { user: { userId: "alice", name: "Alice", email: null, owner: true } });
+    }
+    if (url.endsWith("/api/auth/sign-out")) return jsonResponse(200, { signedOut: true });
+    if (url.endsWith("/api/frontend/activation")) {
+      refreshCount += 1;
+      if (refreshCount === 1) {
+        return jsonResponse(200, {
+          revision: 1,
+          user: { userId: "alice", name: "Alice", email: null, owner: true },
+          plugins: [],
+          suspended: [],
+        });
+      }
+      // Second refresh pauses inside response.json() while the user signs out.
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "Content-Type": "application/json" }),
+        json: () =>
+          new Promise((resolve) => {
+            releaseJson = () =>
+              resolve({
+                revision: 2,
+                user: { userId: "alice", name: "Alice", email: null, owner: true },
+                plugins: [
+                  {
+                    pluginId: "example.late",
+                    version: "1.0.0",
+                    integrity: "sha512-late",
+                    bundlePath: "/plugins/managed/example.late/1.0.0/frontend.mjs",
+                    apiBundlePath: "frontend/bundles/example.late/1.0.0/frontend.mjs",
+                    runtime: "javascript",
+                    activeTargets: [{ kind: "controller" }],
+                    grants: { required: [], optional: [], granted: [], missingRequired: [] },
+                  },
+                ],
+                suspended: [],
+              });
+          }),
+      };
+    }
+    return jsonResponse(404, {});
+  };
+
+  const activation = createLiveActivation({
+    storage,
+    fetch: mockFetch,
+    webSocket: wsFactory.open,
+    loadModule: async () => {
+      importCount += 1;
+      return { default: { pluginId: "example.late", contractVersion: "1.0", contributions: [] } };
+    },
+    onDefinitionsChange: () => {},
+  });
+  t.after(() => activation.close());
+
+  await activation.start();
+  assert.equal(await activation.setSession("alice-tok"), true);
+
+  const pendingRefresh = activation.refresh();
+  await new Promise((done) => setTimeout(done, 10));
+  assert.ok(releaseJson, "refresh must be paused in response.json()");
+
+  await activation.signOut();
+  assert.equal(activation.getState().status, "signed-out");
+  releaseJson();
+  await pendingRefresh;
+
+  assert.equal(importCount, 0, "stale refresh after sign-out must never import modules");
+  assert.equal(activation.getState().status, "signed-out", "stale refresh must never flip UI back to signed-in");
+  assert.equal(storage.data.size, 0, "no session stored after sign-out");
+});
+
+test("cancelSignIn discards in-flight /auth/session completion and network retry", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const wsFactory = fakeSocketFactory();
+  const origin = "http://127.0.0.1:3780";
+  let releaseSessionCheck = null;
+
+  const mockFetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.href;
+    if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+    if (url.endsWith("/api/auth/sign-in") && init?.method === "POST") {
+      return jsonResponse(201, {
+        attemptId: "att-cancel",
+        authorizationUrl: "https://idp.example.test/authorize?state=cancel",
+        secret: "sec-cancel",
+        confirmation: { mode: "enter_code_in_browser", code: "CANC-EL01" },
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+    }
+    if (url.endsWith("/api/auth/sign-in/att-cancel")) {
+      return jsonResponse(200, {
+        status: "signed_in",
+        session: "cancelled-session-token",
+        user: { userId: "alice", name: "Alice", email: null, owner: true },
+      });
+    }
+    if (url.endsWith("/api/auth/session")) {
+      return new Promise((resolve) => {
+        releaseSessionCheck = () =>
+          resolve(jsonResponse(200, { user: { userId: "alice", name: "Alice", email: null, owner: true } }));
+      });
+    }
+    return jsonResponse(404, {});
+  };
+
+  const activation = createLiveActivation({
+    storage,
+    fetch: mockFetch,
+    webSocket: wsFactory.open,
+    openExternal: () => {},
+    onDefinitionsChange: () => {},
+    pollIntervalMs: 10,
+  });
+  t.after(() => activation.close());
+
+  await activation.start();
+  await activation.beginSignIn();
+  // Wait for poll to finish and pause inside /api/auth/session.
+  for (let i = 0; i < 30 && !releaseSessionCheck; i += 1) {
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.ok(releaseSessionCheck, "/api/auth/session must be in flight");
+
+  activation.cancelSignIn();
+  assert.equal(activation.getState().status, "signed-out");
+  releaseSessionCheck();
+  await new Promise((done) => setTimeout(done, 30));
+
+  assert.equal(activation.getState().status, "signed-out", "cancelled sign-in must never flip to signed-in");
+  assert.equal(storage.getItem(KIROSHI_SESSION_STORAGE_KEY), null, "cancelled sign-in must never persist token");
+  assert.equal(wsFactory.sockets.length, 0, "cancelled sign-in must never open WebSocket");
+});
+
+test("host retains suspended contribution display metadata on revocation and active sign-out without running disabled code, and authoring pattern ignores superseded replies", async (t) => {
+  const { createLiveActivation, fe, fakeContainer } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const wsFactory = fakeSocketFactory();
+  const origin = "http://127.0.0.1:3780";
+
+  let manifestMode = "active";
+  let mountCalls = 0;
+  let updateCalls = 0;
+  let disposeCalls = 0;
+  let currentRegistry = fe.createRegistry([]);
+
+  const mockFetch = async (input) => {
+    const url = typeof input === "string" ? input : input.href;
+    if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+    if (url.endsWith("/api/auth/session")) {
+      return jsonResponse(200, { user: { userId: "alice", name: "Alice", email: null, owner: true } });
+    }
+    if (url.endsWith("/api/auth/sign-out")) return jsonResponse(200, { signedOut: true });
+    if (url.endsWith("/api/frontend/activation")) {
+      if (manifestMode === "active") {
+        return jsonResponse(200, {
+          revision: 1,
+          user: { userId: "alice", name: "Alice", email: null, owner: true },
+          plugins: [
+            {
+              pluginId: "example.notes",
+              version: "1.0.0",
+              integrity: "sha512-notes",
+              bundlePath: "/plugins/managed/example.notes/1.0.0/frontend.mjs",
+              apiBundlePath: "frontend/bundles/example.notes/1.0.0/frontend.mjs",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: ["state.read"], optional: [], granted: ["state.read"], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      return jsonResponse(200, {
+        revision: 2,
+        user: { userId: "alice", name: "Alice", email: null, owner: true },
+        plugins: [],
+        suspended: [{ pluginId: "example.notes", reason: "grant-revoked", detail: "missing_required_grant" }],
+      });
+    }
+    return jsonResponse(404, {});
+  };
+
+  // Track active hosted views driven purely by registry updates (the real host transition).
+  const activeViews = new Map();
+  const container = fakeContainer();
+  let currentThread = { environmentId: "env-a", threadId: "thr-A" };
+
+  const syncHostViews = () => {
+    const details = currentRegistry.contributions("thread-details-widget");
+    const activeIds = new Set(details.map((c) => c.qualifiedId));
+    for (const [id, hosted] of [...activeViews]) {
+      if (!activeIds.has(id)) {
+        hosted.dispose();
+        activeViews.delete(id);
+      }
+    }
+    for (const reg of details) {
+      if (!activeViews.has(reg.qualifiedId)) {
+        const hosted = fe.hostView(reg, {
+          element: container.element,
+          scope: fe.createScope("thread-details-widget", { thread: currentThread, project: null, isServerThread: true }),
+          host: { reportError() {}, openThread() {}, openPage() {} },
+        });
+        activeViews.set(reg.qualifiedId, hosted);
+      }
+    }
+  };
+
+  const activation = createLiveActivation({
+    storage,
+    fetch: mockFetch,
+    webSocket: wsFactory.open,
+    loadModule: async () => ({
+      default: {
+        pluginId: "example.notes",
+        contractVersion: "1.0",
+        contributions: [
+          {
+            point: "thread-details-widget",
+            id: "notes-details",
+            title: "Notes details",
+            mount({ element, scope }) {
+              mountCalls += 1;
+              element.textContent = `mounted:${scope.thread.threadId}`;
+              return {
+                update(next) {
+                  updateCalls += 1;
+                  element.textContent = `mounted:${next.thread.threadId}`;
+                },
+                dispose() {
+                  disposeCalls += 1;
+                },
+              };
+            },
+          },
+        ],
+      },
+    }),
+    onDefinitionsChange: (entries) => {
+      currentRegistry = fe.createRegistry(entries);
+      syncHostViews();
+    },
+  });
+  t.after(() => {
+    for (const hosted of activeViews.values()) hosted.dispose();
+    activation.close();
+  });
+
+  await activation.start();
+  assert.equal(await activation.setSession("alice-tok"), true);
+  assert.equal(mountCalls, 1);
+  assert.equal(container.fake.textContent, "mounted:thr-A");
+
+  // Navigate thread A -> thread B.
+  currentThread = { environmentId: "env-a", threadId: "thr-B" };
+  activeViews.get("example.notes/notes-details").update(
+    fe.createScope("thread-details-widget", { thread: currentThread, project: null, isServerThread: true }),
+  );
+  assert.equal(updateCalls, 1);
+  assert.equal(container.fake.textContent, "mounted:thr-B");
+
+  // Grant revoked -> registry empties, plugin disposes, ZERO disabled plugin code runs, host retains display metadata!
+  manifestMode = "revoked";
+  await activation.refresh();
+  assert.equal(disposeCalls, 1);
+  assert.equal(currentRegistry.isEmpty(), true);
+  assert.equal(container.fake.textContent, "", "disabled plugin DOM is detached");
+  assert.deepEqual(activation.getState().suspendedContributions, [
+    {
+      pluginId: "example.notes",
+      id: "notes-details",
+      qualifiedId: "example.notes/notes-details",
+      point: "thread-details-widget",
+      title: "Notes details",
+      order: 0,
+      reason: "grant-revoked",
+      detail: "missing_required_grant",
+    },
+  ]);
+
+  // Restore grant -> plugin remounts and suspended notice clears; then sign out while active -> suspended notice shows `signed-out`!
+  manifestMode = "active";
+  await activation.refresh();
+  assert.equal(mountCalls, 2);
+  assert.deepEqual(activation.getState().suspendedContributions, []);
+
+  await activation.signOut();
+  assert.equal(disposeCalls, 2);
+  assert.equal(currentRegistry.isEmpty(), true);
+  assert.equal(activation.getState().suspendedContributions[0]?.reason, "signed-out");
+  assert.equal(activation.getState().suspendedContributions[0]?.title, "Notes details");
+
+  // Verify the AUTHORING.md thread-navigation + target-change + superseded-reply pattern directly:
+  const requestedThreads = [];
+  const pendingReplies = new Map();
+  let targetListener = null;
+  const probeContainer = fakeContainer();
+  const probeReg = fe.createRegistry([
+    {
+      source: "authoring-check",
+      definition: {
+        pluginId: "example.probe",
+        contractVersion: "1.0",
+        contributions: [
+          {
+            point: "thread-details-widget",
+            id: "probe-details",
+            title: "Server probe",
+            async mount({ element, scope, signal, host }) {
+              let activeThread = scope.thread;
+              let requestSeq = 0;
+              const render = async () => {
+                const seq = ++requestSeq;
+                const thread = activeThread;
+                const reply = await host.callOperation("example.probe/v1/echo", {
+                  target: { kind: "server", environmentId: thread.environmentId },
+                  input: { mode: "direct", text: thread.threadId },
+                  thread,
+                  signal,
+                });
+                if (seq !== requestSeq || signal.aborted) return;
+                element.textContent = reply.result.text;
+              };
+              void render();
+              host.onActiveTargetsChange?.(() => {
+                void render();
+              });
+              return {
+                update(next) {
+                  activeThread = next.thread;
+                  void render();
+                },
+              };
+            },
+          },
+        ],
+      },
+    },
+  ]).contributions("thread-details-widget")[0];
+
+  const probeView = fe.hostView(probeReg, {
+    element: probeContainer.element,
+    scope: fe.createScope("thread-details-widget", {
+      thread: { environmentId: "env-a", threadId: "thr-A" },
+      project: null,
+      isServerThread: true,
+    }),
+    host: {
+      reportError() {},
+      openThread() {},
+      openPage() {},
+      callOperation(_op, opts) {
+        const tid = opts.input.text;
+        requestedThreads.push(tid);
+        return new Promise((resolve) => {
+          const list = pendingReplies.get(tid) ?? [];
+          list.push(() => resolve({ callId: `c-${tid}`, result: { text: `reply:${tid}` } }));
+          pendingReplies.set(tid, list);
+        });
+      },
+      onActiveTargetsChange(listener) {
+        targetListener = listener;
+        return () => {};
+      },
+    },
+  });
+  await new Promise((done) => setImmediate(done));
+  // Navigate from A to B before A settles, then trigger a target change notification.
+  probeView.update(
+    fe.createScope("thread-details-widget", {
+      thread: { environmentId: "env-a", threadId: "thr-B" },
+      project: null,
+      isServerThread: true,
+    }),
+  );
+  targetListener?.([{ kind: "agent", agentId: "agent-a", environmentId: "env-a" }]);
+  assert.deepEqual(requestedThreads, ["thr-A", "thr-B", "thr-B"], "target notification after navigation must request B, never A");
+  // Settle B first, then settle stale A: B must remain displayed!
+  pendingReplies.get("thr-B")?.pop()?.();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(probeContainer.fake.textContent, "reply:thr-B");
+  pendingReplies.get("thr-A")?.pop()?.();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(probeContainer.fake.textContent, "reply:thr-B", "superseded reply for A must not overwrite B");
+  probeView.dispose();
+});

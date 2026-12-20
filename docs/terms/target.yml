@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Target
+description: >-
+  The [Kiroshi Controller](kiroshi-controller.yml) or one [Kiroshi Agent](kiroshi-agent.yml), as a place [bindings](binding.yml) assign plugins to and an invocation runs. Every call names its target, and Kiroshi never moves a call to another target.

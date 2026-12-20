@@ -1,0 +1,602 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
+  "title": "Kiroshi Agent protocol 1.0",
+  "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
+  "anyOf": [{ "$ref": "#/$defs/AgentMessage" }, { "$ref": "#/$defs/ControllerMessage" }],
+  "$defs": {
+    "Base64Url": {
+      "description": "Unpadded base64url.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "Integrity": {
+      "description": "A Subresource Integrity SHA-512 hash, as npm lockfiles record it.",
+      "type": "string",
+      "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
+    },
+    "HostOperationName": {
+      "description": "A host operation Kiroshi defines.",
+      "enum": ["state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"]
+    },
+    "CallerKind": {
+      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session.",
+      "enum": ["user", "job", "thread-session"]
+    },
+    "Caller": {
+      "type": "object",
+      "properties": { "kind": { "$ref": "#/$defs/CallerKind" }, "userId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
+      "required": ["kind", "userId"],
+      "additionalProperties": false
+    },
+    "Outcome": {
+      "description": "A result or an error, as the input to `resume` and in a result.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "result": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" } },
+          "required": ["result"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "error": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ApiError" } },
+          "required": ["error"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ServerState": {
+      "description": "What the Agent's authenticated connection to its server shows. `confirmed`: open and reporting the approved identity. `unavailable`: closed or failing without a definitive rejection. `unconfirmed`: the Agent holds no session the server accepts. `changed`: open and reporting another identity.",
+      "enum": ["confirmed", "unavailable", "unconfirmed", "changed"]
+    },
+    "ServerObservation": {
+      "type": "object",
+      "properties": {
+        "state": { "$ref": "#/$defs/ServerState" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier", "description": "The identity the authenticated connection reported, with `confirmed` and `changed`." }
+      },
+      "required": ["state"],
+      "additionalProperties": false
+    },
+    "DeletionStep": {
+      "description": "One step of ending a pairing at its holder, in the only order allowed.",
+      "enum": ["stop_requests", "stop_renewal", "close_transports", "delete_credentials"]
+    },
+    "DeletionAck": {
+      "description": "The holder's acknowledgement that it ended a pairing. `steps` lists what it did, in order; the Controller records `deleted` only for the four steps in their order.",
+      "type": "object",
+      "properties": {
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "sessionId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/DeletionStep" } }
+      },
+      "required": ["pairingId", "sessionId", "steps"],
+      "additionalProperties": false
+    },
+    "PackageRef": {
+      "description": "A tarball the Agent installs: the plugin's pinned package or one of its locked dependencies.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 214 },
+        "version": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion" },
+        "integrity": { "$ref": "#/$defs/Integrity" }
+      },
+      "required": ["name", "version", "integrity"],
+      "additionalProperties": false
+    },
+    "AssignedPlugin": {
+      "description": "One plugin in an Agent's effective assignment. `reachConfirmed` is false for a JavaScript backend while the Agent's reach has grown beyond what an owner confirmed; that plugin starts no worker and reports `exposure_unconfirmed`.",
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginId" },
+        "version": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion" },
+        "runtime": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/BackendRuntime" },
+        "reachConfirmed": { "type": "boolean" },
+        "packages": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/PackageRef" } }
+      },
+      "required": ["pluginId", "version", "runtime", "reachConfirmed", "packages"],
+      "additionalProperties": false
+    },
+    "PairingGrant": {
+      "description": "A pairing the Agent may hold.",
+      "type": "object",
+      "properties": {
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "userId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" }
+      },
+      "required": ["pairingId", "userId"],
+      "additionalProperties": false
+    },
+    "Hello": {
+      "description": "Agent, first message: the latest protocol version it speaks. It also speaks every earlier minor version of that major version.",
+      "type": "object",
+      "properties": { "type": { "const": "hello" }, "protocol": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ApiVersion" } },
+      "required": ["type", "protocol"],
+      "additionalProperties": false
+    },
+    "Welcome": {
+      "description": "Controller: names the protocol version both sides speak on this connection, the earlier of the Agent's and its own of the same major version, and challenges the Agent.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "welcome" },
+        "protocol": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ApiVersion" },
+        "challenge": { "$ref": "#/$defs/Base64Url" }
+      },
+      "required": ["type", "protocol", "challenge"],
+      "additionalProperties": false
+    },
+    "VersionMismatch": {
+      "description": "Either side: refuses the other's protocol version and closes. Both sides report it.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "version_mismatch" },
+        "received": { "type": "string", "maxLength": 32 },
+        "supported": { "type": "array", "minItems": 1, "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ApiVersion" } }
+      },
+      "required": ["type", "received", "supported"],
+      "additionalProperties": false
+    },
+    "Enroll": {
+      "description": "Agent: presents a single-use enrollment code with its public key, its server's public descriptor and its runtime.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "enroll" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publicKey": { "$ref": "#/$defs/Base64Url" },
+        "signature": { "$ref": "#/$defs/Base64Url" },
+        "challenge": { "$ref": "#/$defs/Base64Url" },
+        "server": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ServerIdentity" },
+        "runtime": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Runtime" }
+      },
+      "required": ["type", "code", "publicKey", "signature", "challenge", "server", "runtime"],
+      "additionalProperties": false
+    },
+    "Enrolled": {
+      "description": "Controller: records the pending Agent, proves its identity key and closes. The Agent shows the fingerprint for the owner to compare.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "enrolled" },
+        "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
+        "fingerprint": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "controllerKey": { "$ref": "#/$defs/Base64Url" },
+        "signature": { "$ref": "#/$defs/Base64Url" }
+      },
+      "required": ["type", "agentId", "fingerprint", "controllerKey", "signature"],
+      "additionalProperties": false
+    },
+    "EnrollmentRefused": {
+      "description": "Controller: refuses an expired, used or unknown code, and closes.",
+      "type": "object",
+      "properties": { "type": { "const": "enrollment_refused" }, "reason": { "enum": ["code_invalid", "code_expired", "code_used"] } },
+      "required": ["type", "reason"],
+      "additionalProperties": false
+    },
+    "Authenticate": {
+      "description": "Agent: proves possession of its private key and challenges the Controller.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "authenticate" },
+        "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
+        "signature": { "$ref": "#/$defs/Base64Url" },
+        "challenge": { "$ref": "#/$defs/Base64Url" }
+      },
+      "required": ["type", "agentId", "signature", "challenge"],
+      "additionalProperties": false
+    },
+    "Authenticated": {
+      "description": "Controller: accepts the Agent's key and proves its own identity key.",
+      "type": "object",
+      "properties": { "type": { "const": "authenticated" }, "signature": { "$ref": "#/$defs/Base64Url" } },
+      "required": ["type", "signature"],
+      "additionalProperties": false
+    },
+    "AuthenticationFailed": {
+      "description": "Controller: refuses the Agent and closes. A revoked Agent's key is no longer accepted.",
+      "type": "object",
+      "properties": { "type": { "const": "authentication_failed" }, "reason": { "enum": ["unknown_key", "bad_signature", "pending", "rejected", "revoked"] } },
+      "required": ["type", "reason"],
+      "additionalProperties": false
+    },
+    "Report": {
+      "description": "Agent, first after authentication: its runtime, its current reach, its server, what it has installed, the journal reports and termination reports it has not delivered, and the deletion acknowledgements it owes.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "report" },
+        "runtime": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Runtime" },
+        "reach": { "type": "array", "uniqueItems": true, "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Store" } },
+        "server": { "$ref": "#/$defs/ServerObservation" },
+        "installed": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" } },
+        "journal": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JournalReport" } },
+        "terminated": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/TerminationReport" } },
+        "deletions": { "type": "array", "items": { "$ref": "#/$defs/DeletionAck" } }
+      },
+      "required": ["type", "runtime", "reach", "server", "installed", "journal", "terminated", "deletions"],
+      "additionalProperties": false
+    },
+    "Reconcile": {
+      "description": "Controller: acknowledges the reports it recorded and sends the Agent's approval, approved server identity, whole effective assignment at the current revision, the pairings it may hold and those it must end.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "reconcile" },
+        "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
+        "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "assignment": { "type": "array", "items": { "$ref": "#/$defs/AssignedPlugin" } },
+        "pairings": { "type": "array", "items": { "$ref": "#/$defs/PairingGrant" } },
+        "endPairings": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
+        "acknowledged": {
+          "type": "object",
+          "properties": {
+            "journal": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
+            "terminated": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
+            "deletions": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } }
+          },
+          "required": ["journal", "terminated", "deletions"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "revision", "agentId", "environmentId", "assignment", "pairings", "endPairings", "acknowledged"],
+      "additionalProperties": false
+    },
+    "Reconciled": {
+      "description": "Agent: has ended the pairings it was told to end, confirmed its server and installed or removed packages to match the revision.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "reconciled" },
+        "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
+        "active": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" } },
+        "server": { "$ref": "#/$defs/ServerObservation" },
+        "deletions": { "type": "array", "items": { "$ref": "#/$defs/DeletionAck" } }
+      },
+      "required": ["type", "revision", "active", "server", "deletions"],
+      "additionalProperties": false
+    },
+    "AgentHeartbeat": {
+      "description": "Agent: its server observation, numbered from 1. Three missed heartbeats or a closed connection is a lost connection.",
+      "type": "object",
+      "properties": { "type": { "const": "heartbeat" }, "seq": { "type": "integer", "minimum": 1 }, "server": { "$ref": "#/$defs/ServerObservation" } },
+      "required": ["type", "seq", "server"],
+      "additionalProperties": false
+    },
+    "ControllerHeartbeat": {
+      "description": "Controller: numbered from 1. Three missed heartbeats or a closed connection is a lost connection.",
+      "type": "object",
+      "properties": { "type": { "const": "heartbeat" }, "seq": { "type": "integer", "minimum": 1 } },
+      "required": ["type", "seq"],
+      "additionalProperties": false
+    },
+    "Assignment": {
+      "description": "Controller: a revision changed this Agent's effective assignment or a pin in it. Carries the whole assignment.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "assignment" },
+        "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
+        "assignment": { "type": "array", "items": { "$ref": "#/$defs/AssignedPlugin" } }
+      },
+      "required": ["type", "revision", "assignment"],
+      "additionalProperties": false
+    },
+    "AssignmentAck": {
+      "description": "Agent: the plugins and versions it now has active for that revision.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "assignment_ack" },
+        "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
+        "active": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" } }
+      },
+      "required": ["type", "revision", "active"],
+      "additionalProperties": false
+    },
+    "PackageRequest": {
+      "description": "Agent: asks for a tarball its assignment names.",
+      "type": "object",
+      "properties": { "type": { "const": "package_request" }, "integrity": { "$ref": "#/$defs/Integrity" } },
+      "required": ["type", "integrity"],
+      "additionalProperties": false
+    },
+    "PackageChunk": {
+      "description": "Controller: part of a requested tarball, base64-encoded, from `offset`. The Agent checks the integrity hash once `last` arrives.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "package_chunk" },
+        "integrity": { "$ref": "#/$defs/Integrity" },
+        "offset": { "type": "integer", "minimum": 0 },
+        "data": { "type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$" },
+        "last": { "type": "boolean" }
+      },
+      "required": ["type", "integrity", "offset", "data", "last"],
+      "additionalProperties": false
+    },
+    "Dispatch": {
+      "description": "Controller: runs one invocation on this Agent. Names the authenticated Agent, its approved server, the plugin's pinned version, and the assignment revision the Agent last acknowledged, in which that version is assigned and reported active.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "dispatch" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
+        "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
+        "operation": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/QualifiedOperationName" },
+        "input": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" },
+        "caller": { "$ref": "#/$defs/Caller" },
+        "thread": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef" },
+        "deadlineAt": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp" },
+        "recordId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier", "description": "The job record, for a scheduled invocation." }
+      },
+      "required": ["type", "invocationId", "agentId", "environmentId", "revision", "plugin", "operation", "input", "caller", "deadlineAt"],
+      "additionalProperties": false
+    },
+    "DispatchAccepted": {
+      "type": "object",
+      "properties": { "type": { "const": "dispatch_accepted" }, "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
+      "required": ["type", "invocationId"],
+      "additionalProperties": false
+    },
+    "DispatchRefused": {
+      "description": "Agent: refuses a dispatch for another Agent, for another server, for a plugin or version outside the revision it acknowledged, or while its server is not confirmed. Nothing ran.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "dispatch_refused" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "reason": { "enum": ["wrong_agent", "wrong_server", "not_assigned", "server_not_confirmed"] }
+      },
+      "required": ["type", "invocationId", "reason"],
+      "additionalProperties": false
+    },
+    "HostRequest": {
+      "description": "Agent: a running invocation asked for a host operation. The Controller decides it.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "host_request" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "operation": { "$ref": "#/$defs/HostOperationName" },
+        "input": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" }
+      },
+      "required": ["type", "invocationId", "requestId", "operation", "input"],
+      "additionalProperties": false
+    },
+    "HostPerform": {
+      "description": "Controller: authorizes the Agent to perform that one request from its server's host, with what it needs for it. The Agent keeps none of it afterwards.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "host_perform" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "authorization": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" }
+      },
+      "required": ["type", "invocationId", "requestId", "authorization"],
+      "additionalProperties": false
+    },
+    "HostOutcome": {
+      "description": "Agent: what a host operation it performed produced. The Controller rechecks before it resumes the invocation.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "host_outcome" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "outcome": { "$ref": "#/$defs/Outcome" }
+      },
+      "required": ["type", "invocationId", "requestId", "outcome"],
+      "additionalProperties": false
+    },
+    "ThreadPerform": {
+      "description": "Controller: authorizes the Agent holding a pairing to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "thread_perform" },
+        "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "operation": { "enum": ["thread.read", "thread.command"] },
+        "threadId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "command": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "args": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" }
+      },
+      "required": ["type", "requestId", "pairingId", "operation", "threadId"],
+      "additionalProperties": false
+    },
+    "ThreadOutcome": {
+      "description": "Agent: the outcome of a Controller-authorized `thread_perform` request executed through its held pairing.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "thread_outcome" },
+        "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "outcome": { "$ref": "#/$defs/Outcome" }
+      },
+      "required": ["type", "requestId", "outcome"],
+      "additionalProperties": false
+    },
+    "Resume": {
+      "description": "Controller: the input for `resume`, after its recheck.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "resume" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "outcome": { "$ref": "#/$defs/Outcome" }
+      },
+      "required": ["type", "invocationId", "requestId", "outcome"],
+      "additionalProperties": false
+    },
+    "Result": {
+      "description": "Agent: the invocation's result or error. The Controller rechecks before it releases it.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "result" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "outcome": { "$ref": "#/$defs/Outcome" }
+      },
+      "required": ["type", "invocationId", "outcome"],
+      "additionalProperties": false
+    },
+    "Cancel": {
+      "description": "Controller: terminate the invocation's worker at once. `reason` is why it ended: `withdrawn` when a revision removed the plugin from this Agent. The Agent answers `terminated` even when a result crosses the cancel, and the Controller releases no result after it.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "cancel" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "reason": {
+          "oneOf": [
+            { "enum": ["cancelled", "timeout"] },
+            { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/InterruptionReason" }
+          ]
+        }
+      },
+      "required": ["type", "invocationId", "reason"],
+      "additionalProperties": false
+    },
+    "Terminated": {
+      "description": "Agent: it terminated the worker after a `cancel`, a `revoke` or the loss of its server, and how far the invocation had got. `ended` when the worker had already ended, such as after a result that crossed the cancel.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "terminated" },
+        "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "progress": { "enum": ["in_worker", "waiting_host_operation", "result_unreported", "ended"] }
+      },
+      "required": ["type", "invocationId", "progress"],
+      "additionalProperties": false
+    },
+    "ThreadEventMessage": {
+      "description": "Agent: an event it observed through a pairing it holds.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "event" },
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "event": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadEvent" }
+      },
+      "required": ["type", "pairingId", "event"],
+      "additionalProperties": false
+    },
+    "Pair": {
+      "description": "Controller: exchange this pairing token at the server, with a new proof key for this pairing alone.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "pair" },
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "userId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "pairingToken": { "type": "string", "minLength": 1, "maxLength": 4096 }
+      },
+      "required": ["type", "pairingId", "userId", "pairingToken"],
+      "additionalProperties": false
+    },
+    "Paired": {
+      "description": "Agent: the exchange succeeded. `environmentId` is what an authenticated connection with the new session reported.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "paired" },
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "sessionId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "tokenExpiry": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp" }
+      },
+      "required": ["type", "pairingId", "environmentId", "sessionId"],
+      "additionalProperties": false
+    },
+    "PairingFailed": {
+      "description": "Agent: the exchange failed, or the new session reported another identity. For `identity_mismatch` the Agent has already deleted the new session's credential and proof key, and names both identities.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "pairing_failed" },
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "reason": { "enum": ["identity_mismatch", "exchange_failed"] },
+        "expected": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "observed": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "deletion": { "$ref": "#/$defs/DeletionAck" }
+      },
+      "required": ["type", "pairingId", "reason"],
+      "additionalProperties": false
+    },
+    "EndPairing": {
+      "description": "Controller: end this pairing in the order the deletion steps give.",
+      "type": "object",
+      "properties": { "type": { "const": "end_pairing" }, "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
+      "required": ["type", "pairingId"],
+      "additionalProperties": false
+    },
+    "PairingEnded": {
+      "type": "object",
+      "properties": { "type": { "const": "pairing_ended" }, "deletion": { "$ref": "#/$defs/DeletionAck" } },
+      "required": ["type", "deletion"],
+      "additionalProperties": false
+    },
+    "SessionRejected": {
+      "description": "Agent: the server definitively rejected a pairing's session, with a 401 `auth_invalid` naming `session_expired` or `session_revoked`. A closed or failing connection is not a rejection.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "session_rejected" },
+        "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "sessionId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "cause": { "enum": ["session_expired", "session_revoked"] }
+      },
+      "required": ["type", "pairingId", "sessionId", "cause"],
+      "additionalProperties": false
+    },
+    "Revoke": {
+      "description": "Controller: this Agent is revoked. It ends every pairing it holds, acknowledging each, and the Controller removes its key after a bounded wait either way.",
+      "type": "object",
+      "properties": { "type": { "const": "revoke" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "ProtocolError": {
+      "description": "Either side: the other sent an invalid or out-of-order message. The sender closes the connection.",
+      "type": "object",
+      "properties": { "type": { "const": "protocol_error" }, "message": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Message" } },
+      "required": ["type", "message"],
+      "additionalProperties": false
+    },
+    "AgentMessage": {
+      "description": "A message an Agent sends.",
+      "oneOf": [
+        { "$ref": "#/$defs/Hello" },
+        { "$ref": "#/$defs/VersionMismatch" },
+        { "$ref": "#/$defs/Enroll" },
+        { "$ref": "#/$defs/Authenticate" },
+        { "$ref": "#/$defs/Report" },
+        { "$ref": "#/$defs/Reconciled" },
+        { "$ref": "#/$defs/AgentHeartbeat" },
+        { "$ref": "#/$defs/AssignmentAck" },
+        { "$ref": "#/$defs/PackageRequest" },
+        { "$ref": "#/$defs/DispatchAccepted" },
+        { "$ref": "#/$defs/DispatchRefused" },
+        { "$ref": "#/$defs/HostRequest" },
+        { "$ref": "#/$defs/HostOutcome" },
+        { "$ref": "#/$defs/ThreadOutcome" },
+        { "$ref": "#/$defs/Result" },
+        { "$ref": "#/$defs/Terminated" },
+        { "$ref": "#/$defs/ThreadEventMessage" },
+        { "$ref": "#/$defs/Paired" },
+        { "$ref": "#/$defs/PairingFailed" },
+        { "$ref": "#/$defs/PairingEnded" },
+        { "$ref": "#/$defs/SessionRejected" },
+        { "$ref": "#/$defs/ProtocolError" }
+      ]
+    },
+    "ControllerMessage": {
+      "description": "A message the Controller sends.",
+      "oneOf": [
+        { "$ref": "#/$defs/Welcome" },
+        { "$ref": "#/$defs/VersionMismatch" },
+        { "$ref": "#/$defs/Enrolled" },
+        { "$ref": "#/$defs/EnrollmentRefused" },
+        { "$ref": "#/$defs/Authenticated" },
+        { "$ref": "#/$defs/AuthenticationFailed" },
+        { "$ref": "#/$defs/Reconcile" },
+        { "$ref": "#/$defs/ControllerHeartbeat" },
+        { "$ref": "#/$defs/Assignment" },
+        { "$ref": "#/$defs/PackageChunk" },
+        { "$ref": "#/$defs/Dispatch" },
+        { "$ref": "#/$defs/HostPerform" },
+        { "$ref": "#/$defs/ThreadPerform" },
+        { "$ref": "#/$defs/Resume" },
+        { "$ref": "#/$defs/Cancel" },
+        { "$ref": "#/$defs/Pair" },
+        { "$ref": "#/$defs/EndPairing" },
+        { "$ref": "#/$defs/Revoke" },
+        { "$ref": "#/$defs/ProtocolError" }
+      ]
+    }
+  }
+}

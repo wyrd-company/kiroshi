@@ -1,0 +1,234 @@
+// The extension component: Kiroshi sign-in, sessions, pairings and the event WebSocket, which the
+// service loads only when sign-in is configured. It answers the paths Desktop never forwards as
+// frontend assets, so the signed frontend and its watch stream are served exactly as without it.
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { availability } from "@wyrd-company/kiroshi-service-contract";
+
+import { localRuntime } from "../agent/crypto.mjs";
+import { createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
+import { createWorkerHost } from "../runtime/worker-host.mjs";
+import { createAccounts } from "./accounts.mjs";
+import { AGENT_WS_PATH, createAgents } from "./agents.mjs";
+import { createApi } from "./api.mjs";
+import { createConfiguration } from "./configuration.mjs";
+import { createControllerUi } from "./controller-ui.mjs";
+import { createEvents, EVENTS_PATH } from "./events.mjs";
+import { createFrontendActivation } from "./frontend-activation.mjs";
+import { createJobScheduler } from "./jobs.mjs";
+import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
+import { createPairingPolicy } from "./pairing-policy.mjs";
+import { createPairings } from "./pairings.mjs";
+import { createSignIn } from "./signin.mjs";
+import { acquireStoreLock, checkPrivate, privateDirectory } from "./store.mjs";
+
+/** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
+export const CONTROLLER_STORE = "controller";
+
+/** Reads the client secret from a file only the service account can read. */
+function readSecret(file) {
+  const path = resolve(file);
+  checkPrivate(path);
+  const secret = readFileSync(path, "utf8").trim();
+  if (!secret) throw new Error(`${path} is empty.`);
+  return secret;
+}
+
+/**
+ * - `state` is the service's state folder and `origin` its external origin.
+ * - `settings` comes from resolveSignIn.
+ * - `connector` and `discover` replace the T3 Code and identity provider clients in tests.
+ */
+export function createExtensions({
+  state,
+  origin,
+  listen = null,
+  boundAddress = () => null,
+  settings,
+  combined = false,
+  agentOptions = {},
+  jobOptions = {},
+  workerLimits = {},
+  connectionExecutor = null,
+  clock = Date.now,
+  log = () => {},
+  connector,
+  discover,
+  resolver,
+}) {
+  const dir = privateDirectory(join(state, CONTROLLER_STORE));
+  const storeLock = acquireStoreLock(dir);
+  try {
+  const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
+  const configuration = createConfiguration({ dir, log });
+  const accounts = createAccounts({
+    dir,
+    issuer: settings.oidc.issuer,
+    owners: settings.owners,
+    ttlMs: settings.sessionTtlMs,
+    clock,
+    onSessionCreate: () => ({ baseRevision: configuration.latestBaseRevision() }),
+  });
+  const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
+  const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
+  const agents = createAgents({ state, dir, origin, accounts, combined, log, ...agentOptions });
+  const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
+  const events = createEvents({ origin, accounts, pairings, agents, log });
+  const controllerWorkerHost = createWorkerHost({
+    role: "controller",
+    storeDir: join(dir, "worker-host"),
+    target: { kind: "controller" },
+    limits: workerLimits,
+    log,
+  });
+  const plugins = createPluginManager({
+    storeDir: join(dir, "plugins"),
+    controllerRuntime: localRuntime(),
+    workerHost: controllerWorkerHost,
+    reach: combined ? ["controller", "agent"] : ["controller"],
+    log,
+  });
+  const hostOperations = createHostOperations({
+    dir,
+    pairings,
+    pairingPolicy,
+    connectionExecutor,
+    log,
+  });
+  const dispatcher = createOperationDispatcher({
+    accounts,
+    configuration,
+    pairings,
+    agents,
+    pluginManager: plugins,
+    controllerWorkerHost,
+    hostOperations,
+    clock,
+    log,
+  });
+  const jobs = createJobScheduler({
+    dir,
+    accounts,
+    pairings,
+    agents,
+    plugins,
+    dispatcher,
+    clock,
+    tickIntervalMs: jobOptions.tickIntervalMs ?? 1_000,
+    storeLockHeld: true,
+    log,
+  });
+  pairings.attachEvents(events);
+  agents.attach({ pairings, events, plugins, dispatcher });
+  const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
+    events.notifyAvailabilityChanged(userId);
+  });
+  const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
+    events.notifyAvailabilityChanged(userId, { force: true });
+  });
+  const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
+    events.notifyAvailabilityChanged(null, { force: true });
+  });
+  const frontendActivation = createFrontendActivation({
+    plugins,
+    agents,
+    pairings,
+    configuration,
+    dispatcher,
+  });
+  events.attachAvailabilityProvider((user, baseRevision) => {
+    const model = agents.getControllerModel(user.userId);
+    const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
+    const userPairings = pairings.contractPairingsForUser(user.userId);
+    return availability(model, enabled, userPairings);
+  });
+  const api = createApi({
+    origin,
+    callbackOrigin: new URL(settings.oidc.redirectUri).origin,
+    callbackHost: new URL(settings.oidc.redirectUri).host,
+    accounts,
+    signIn,
+    pairings,
+    agents,
+    configuration,
+    plugins,
+    dispatcher,
+    hostOperations,
+    jobs,
+    frontendActivation,
+    log,
+  });
+  const controllerUi = createControllerUi({ origin, log });
+  const mcp = createMcpEndpoint({ origin, accounts, pairings, agents, plugins, dispatcher, log });
+  let initPromise = null;
+
+  return {
+    accounts,
+    agents,
+    pairings,
+    pairingPolicy,
+    configuration,
+    plugins,
+    controllerWorkerHost,
+    hostOperations,
+    dispatcher,
+    jobs,
+    frontendActivation,
+    resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
+    /** Recovers the Controller worker journal, validates installed plugins, and recovers background jobs before accepting calls. */
+    initialize() {
+      initPromise ??= (async () => {
+        const recovery = await controllerWorkerHost.recover();
+        const startup = await plugins.validateStartup();
+        agents.syncAfterPluginMutation(null, "startup", "");
+        jobs.recover(clock(), recovery?.reports ?? []);
+        return startup;
+      })();
+      return initPromise;
+    },
+    handles: (pathname) => api.handles(pathname) || mcp.handles(pathname) || controllerUi.handles(pathname) || events.handles(pathname) || agents.handles(pathname),
+    handle(request, response) {
+      const pathname = (request.url ?? "/").split("?")[0];
+      if (events.handles(pathname)) {
+        response.writeHead(426, { Upgrade: "websocket", Connection: "Upgrade", "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Open the event WebSocket here.\n");
+        return Promise.resolve();
+      }
+      if (agents.handles(pathname)) {
+        response.writeHead(426, { Upgrade: "websocket", Connection: "Upgrade", "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Open the Agent WebSocket here.\n");
+        return Promise.resolve();
+      }
+      if (mcp.handles(pathname)) {
+        return mcp.handle(request, response);
+      }
+      if (controllerUi.handles(pathname)) {
+        controllerUi.handle(request, response);
+        return Promise.resolve();
+      }
+      return api.handle(request, response);
+    },
+    upgrade(request, socket, head) {
+      const pathname = (request.url ?? "/").split("?")[0];
+      if (events.handles(pathname)) events.upgrade(request, socket, head);
+      else if (agents.handles(pathname)) agents.upgrade(request, socket, head);
+      else socket.destroy();
+    },
+    async close() {
+      unsubConfigAvailability?.();
+      unsubGrantAvailability?.();
+      unsubTrustAvailability?.();
+      jobs.close();
+      dispatcher.close();
+      await agents.close();
+      await events.close();
+      await pairings.close();
+      storeLock.release();
+    },
+  };
+  } catch (error) {
+    storeLock.release();
+    throw error;
+  }
+}
+
+export { AGENT_WS_PATH, EVENTS_PATH, MCP_PATH };

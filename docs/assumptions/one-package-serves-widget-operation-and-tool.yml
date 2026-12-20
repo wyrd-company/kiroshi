@@ -1,6 +1,6 @@
 $schema: https://refinery.systems/ontology/assumption
 description: >-
-  One installed npm package can supply a desktop widget, a service operation and an agent tool that agree on the data available to the caller.
+  One installed npm package can supply a desktop widget, a service operation and a tool for [coding agents](../terms/coding-agent.yml) that agree on the data available to the caller.
 end-descendant-type: behavior
 evidence:
   - >-

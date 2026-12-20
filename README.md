@@ -4,15 +4,32 @@ Kiroshi brings your team's tools into T3 Code Desktop through plugins.
 
 Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host design](docs/technical-designs/plugin-host.yml).
 
+- [Release routine](docs/technical-designs/release-routine.yml) describes how each stock T3 Code release becomes base Kiroshi.
+- [Release inputs](release-inputs/README.md) pin each upstream release and explain how to build its stock reference, verify the matching Desktop and open the reference in it.
+- [Base Kiroshi](derivation/README.md) is built from a release input by applying Kiroshi's change set: identity, notices, the extension runtime and retention of on-demand assets. It explains the build, its checks, and how to refresh the release and maintain the changes.
+- [The Kiroshi service](packages/service/README.md) serves a base Kiroshi build to unmodified T3 Code Desktop as signed assets, with a configuration asset that holds no credential. It explains how to start, share, promote and roll back the service.
+- [Frontend transitions](docs/technical-designs/frontend-transitions.yml) describes what a Kiroshi window does across Desktop starts, service restarts, promotions, rollbacks and version changes.
+- [Frontend extension contract](docs/specifications/frontend-extensions.yml) specifies the extension points plugins contribute to, [frontend extensions](packages/frontend-extensions/README.md) defines and checks it, and the [frontend plugin authoring guide](packages/frontend-extensions/AUTHORING.md) explains how to author, register, and wire live frontend contributions.
+- [Service contract](docs/specifications/service-contract.yml) specifies the versioned API every caller uses to reach the Kiroshi Controller and the messages between the Controller and each Kiroshi Agent, and the [service contract package](packages/service-contract/README.md) defines and checks it with conformance fixtures. The [Kiroshi client](packages/service-client/README.md) is the independent TypeScript client, and it depends on that contract alone.
 - [Service distribution](docs/technical-designs/service-distribution.yml) describes three planned delivery options.
+- [Service roles](docs/technical-designs/service-roles.yml) describes the Kiroshi Controller, which serves the frontend and decides all extension access, the Kiroshi Agents that run plugins alongside T3 Code servers, and combined mode, which runs both in one installation.
+- [Plugin policies](docs/technical-designs/plugin-policies.yml) describes how the Controller's web UI installs plugins, collects them into policies and binds those policies to the Controller, individual Agents or Agent tags.
 - [Terms](docs/terms/) define the language of the design.
 - [Assumptions](docs/assumptions/) and [experiments](docs/spikes/) distinguish what we expect from what we have verified.
 - [Risks](docs/risks/) describe what could go wrong and how to respond. Likelihood and impact are initial estimates on a scale from 1 to 5.
 
 ## Planned releases
 
-| Delivery format | Package or registry path |
-| --- | --- |
-| npm package | `@wyrd-company/kiroshi` |
-| GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` |
-| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` |
+| Delivery format | Package or registry path | Guide |
+| --- | --- | --- |
+| npm package | `@wyrd-company/kiroshi` | [npm packaging and operations](docs/packaging/npm.md) |
+| GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` | [GHCR container image deployment](docs/packaging/container-image.md) |
+| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` | [Dev Container Feature guide](docs/packaging/devcontainer-feature.md) |
+
+Each format runs the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server, or both in combined mode, which is the complete standalone installation. See the [release staging and publication runbook](docs/packaging/release-runbook.md) for binding one accepted revision across all three formats and rehearsing against isolated test registries.
+
+## Checks
+
+Run `task check` from the repository root to run the same checks as pull request CI. Use [Task](https://taskfile.dev/) 3.55.0, Node.js 26.14.0 and the pnpm version pinned in the [frontend extension package](packages/frontend-extensions/package.json). The check reads public upstream source for documentation citations, runs the script tests and the Kiroshi service tests, checks every integration location of the [Kiroshi change set](derivation/README.md) against the pinned release and checks the frontend extension package, the service contract package and the Kiroshi client, each after a frozen install.
+
+Run `node scripts/check-docs.mjs` to check the documents' links, relationships and the upstream source facts listed in `scripts/upstream-claims.json`. Add `--ref <tag>` to see which cited facts differ in another upstream release, or `--repo <git dir>` to read tags, absences and citations from a local clone that holds every tag listed in the claims. Run `node --test scripts/` to test the checks and the stock reference scripts against a synthetic upstream.

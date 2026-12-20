@@ -1,0 +1,196 @@
+// The Kiroshi frontend extension contract, as one TypeScript module. docs/specifications/frontend-extensions.yml
+// specifies it. Its data types and limits come from the JSON Schema beside that specification, through
+// the generated module this file re-exports. This file adds the callable members the schema cannot
+// define. It imports nothing outside src/, so a plugin bundle that imports it with `import type`
+// depends on no upstream module and no credential.
+import type {
+  BooleanFieldDeclaration,
+  ChoiceFieldDeclaration,
+  ContractVersion,
+  FieldEntry,
+  Identifier,
+  NumberFieldDeclaration,
+  PageLocation,
+  PluginDeclaration,
+  RightPanelTabScope,
+  SidebarPageScope,
+  SidebarWidgetScope,
+  TextFieldDeclaration,
+  ThreadDetailsWidgetScope,
+  ThreadRef,
+  ViewContributionDeclaration,
+  ViewPointId,
+} from "./schema.generated.ts";
+
+export * from "./schema.generated.ts";
+
+/** The contract version this definition and the extension runtime built from it implement. */
+export const CONTRACT_VERSION = "1.0" satisfies ContractVersion;
+
+/** How long an asynchronous mount or observe may take to settle. */
+export const MOUNT_TIMEOUT_MS = 10_000;
+export const PAGE_ROUTE_PREFIX = "/kiroshi";
+
+export interface ScopeByPoint {
+  readonly "sidebar-widget": SidebarWidgetScope;
+  readonly "sidebar-page": SidebarPageScope;
+  readonly "thread-details-widget": ThreadDetailsWidgetScope;
+  readonly "right-panel-tab": RightPanelTabScope;
+}
+
+// Host calls available to a contribution
+
+/** Target for a live plugin operation call: the Controller or a paired T3 Code server. */
+export type OperationTarget =
+  | { readonly kind: "controller" }
+  | { readonly kind: "server"; readonly environmentId: Identifier };
+
+/** A target where a plugin is currently active and usable for the signed-in user. */
+export type ActiveTarget =
+  | { readonly kind: "controller" }
+  | { readonly kind: "agent"; readonly agentId: Identifier; readonly environmentId: Identifier };
+
+export interface OperationCallOptions {
+  readonly target: OperationTarget;
+  readonly input: unknown;
+  /** The active thread when an operation needs thread context. */
+  readonly thread?: ThreadRef;
+  readonly deadlineMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface OperationCallResult<Result = unknown> {
+  readonly callId: Identifier;
+  readonly result: Result;
+}
+
+export interface ContributionHost {
+  /** Fails the contribution with `reported` and shows `message` in its place. */
+  reportError(message: string): void;
+  openThread(thread: ThreadRef): void;
+  /** Opens one of the same plugin's sidebar pages. */
+  openPage(pageId: string, location?: Partial<PageLocation>): void;
+  /** Calls a published Kiroshi plugin operation through the host runtime. */
+  callOperation?<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
+  /** Returns the targets where this contribution's plugin is currently active. */
+  activeTargets?(): readonly ActiveTarget[];
+  /** Subscribes to live changes in the targets where this plugin is active. */
+  onActiveTargetsChange?(listener: (targets: readonly ActiveTarget[]) => void): () => void;
+}
+
+export interface NavigateOptions {
+  readonly replace?: boolean;
+}
+
+export interface SidebarPageHost extends ContributionHost {
+  /** Moves within this page's own route. */
+  navigate(location: Partial<PageLocation>, options?: NavigateOptions): void;
+}
+
+export interface RightPanelTabHost extends ContributionHost {
+  close(): void;
+}
+
+export interface HostByPoint {
+  readonly "sidebar-widget": ContributionHost;
+  readonly "sidebar-page": SidebarPageHost;
+  readonly "thread-details-widget": ContributionHost;
+  readonly "right-panel-tab": RightPanelTabHost;
+}
+
+// View contributions
+
+export interface MountContext<P extends ViewPointId> {
+  /** An empty element the host creates for this mount and detaches when the instance ends. */
+  readonly element: HTMLElement;
+  readonly scope: ScopeByPoint[P];
+  /** Aborted when the instance is disposed, fails or is suspended. */
+  readonly signal: AbortSignal;
+  readonly host: HostByPoint[P];
+}
+
+/**
+ * A callback can be `async`: the host treats a rejection of the promise it returns as it treats a
+ * throw, and only reports the error of a callback whose instance has already ended.
+ */
+export interface ViewInstance<P extends ViewPointId> {
+  /** Without `update`, the host disposes the instance and mounts a new one with the new scope. */
+  update?(scope: ScopeByPoint[P]): void;
+  focus?(): void;
+  dispose?(): void;
+}
+
+export type MountResult<P extends ViewPointId> =
+  | ViewInstance<P>
+  | void
+  | PromiseLike<ViewInstance<P> | void>;
+
+export interface ViewContribution<P extends ViewPointId> extends Omit<ViewContributionDeclaration, "point"> {
+  readonly point: P;
+  mount(context: MountContext<P>): MountResult<P>;
+}
+
+export type SidebarWidgetContribution = ViewContribution<"sidebar-widget">;
+export type SidebarPageContribution = ViewContribution<"sidebar-page">;
+export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
+export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
+
+// Thread fields
+
+export interface FieldSink {
+  /** Sets values for listed threads. Entries for threads that are not listed are ignored. */
+  set(entries: readonly FieldEntry[]): void;
+  /** Fails the field with `reported`. */
+  fail(message: string): void;
+}
+
+export interface FieldContext {
+  readonly threads: readonly ThreadRef[];
+  readonly sink: FieldSink;
+  /** Aborted when the observation is disposed, fails or is suspended. */
+  readonly signal: AbortSignal;
+  /** Calls a published Kiroshi plugin operation through the host runtime. */
+  readonly callOperation?: <Result = unknown>(operation: string, options: OperationCallOptions) => Promise<OperationCallResult<Result>>;
+  /** Returns the targets where this field's plugin is currently active. */
+  readonly activeTargets?: () => readonly ActiveTarget[];
+  /** Subscribes to live changes in the targets where this plugin is active. */
+  readonly onActiveTargetsChange?: (listener: (targets: readonly ActiveTarget[]) => void) => () => void;
+}
+
+/** A callback can be `async`, with the same handling as for `ViewInstance`. */
+export interface FieldObserver {
+  /** Without `update`, the host disposes the observer and observes the new list. */
+  update?(threads: readonly ThreadRef[]): void;
+  dispose?(): void;
+}
+
+interface FieldFunctions {
+  observe(context: FieldContext): FieldObserver | void | PromiseLike<FieldObserver | void>;
+}
+
+export interface TextFieldContribution extends TextFieldDeclaration, FieldFunctions {}
+export interface NumberFieldContribution extends NumberFieldDeclaration, FieldFunctions {}
+export interface BooleanFieldContribution extends BooleanFieldDeclaration, FieldFunctions {}
+export interface ChoiceFieldContribution extends ChoiceFieldDeclaration, FieldFunctions {}
+
+export type ThreadFieldContribution =
+  | TextFieldContribution
+  | NumberFieldContribution
+  | BooleanFieldContribution
+  | ChoiceFieldContribution;
+
+// Plugin definitions
+
+export type Contribution =
+  | SidebarWidgetContribution
+  | SidebarPageContribution
+  | ThreadDetailsWidgetContribution
+  | RightPanelTabContribution
+  | ThreadFieldContribution;
+
+export type ContributionOf<P extends Contribution["point"]> = Extract<Contribution, { readonly point: P }>;
+
+/** The default export of a plugin's browser bundle: a plugin declaration with its functions. */
+export interface FrontendPluginDefinition extends Omit<PluginDeclaration, "contributions"> {
+  readonly contributions: readonly Contribution[];
+}

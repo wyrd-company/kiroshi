@@ -1,0 +1,170 @@
+// The pinned synthetic plugin. It contributes once to every extension point and shows the
+// scope it receives, so the release routine's `<point>/synthetic` checks can see mounting,
+// scope, updates and disposal. It imports only types, so its stripped JavaScript has no imports.
+import type {
+  ContributionHost,
+  FieldEntry,
+  FrontendPluginDefinition,
+  PageLocation,
+  ProjectRef,
+  ThreadRef,
+  ThreadScope,
+} from "../src/index.ts";
+
+export const SYNTHETIC_PLUGIN_ID = "kiroshi.synthetic";
+
+const STATUSES = ["open", "review", "done"] as const;
+
+function describeThread(thread: ThreadRef | null): string {
+  return thread === null ? "none" : `${thread.environmentId}/${thread.threadId}`;
+}
+
+function describeProject(project: ProjectRef | null): string {
+  return project === null ? "none" : `${project.environmentId}/${project.projectId}`;
+}
+
+function describeThreadScope(scope: ThreadScope): string {
+  return `thread ${describeThread(scope.thread)}; project ${describeProject(scope.project)}; ${scope.isServerThread ? "server" : "draft"}`;
+}
+
+function describeLocation(location: PageLocation): string {
+  const search = Object.entries(location.search).map(([key, value]) => `${key}=${value}`).join("&");
+  return `path /${location.path}${search === "" ? "" : `?${search}`}`;
+}
+
+/** A deterministic synthetic status. Both the environment and the thread ID take part. */
+export function syntheticStatus(thread: ThreadRef): (typeof STATUSES)[number] {
+  let hash = 2166136261;
+  for (const character of `${thread.environmentId}\u0000${thread.threadId}`) {
+    hash = Math.imul(hash ^ (character.codePointAt(0) ?? 0), 16777619) >>> 0;
+  }
+  return STATUSES[hash % STATUSES.length] ?? "open";
+}
+
+/** Renders a status line and an update counter into the host's element. */
+function view(element: HTMLElement, point: string, text: string) {
+  const line = element.ownerDocument.createElement("p");
+  line.setAttribute("data-synthetic-point", point);
+  line.setAttribute("data-synthetic-updates", "0");
+  line.textContent = text;
+  element.append(line);
+  let updates = 0;
+  return {
+    line,
+    show(next: string): void {
+      updates += 1;
+      line.textContent = next;
+      line.setAttribute("data-synthetic-updates", String(updates));
+    },
+  };
+}
+
+function actionButton(element: HTMLElement, label: string, onClick: () => void, signal: AbortSignal): HTMLButtonElement {
+  const button = element.ownerDocument.createElement("button");
+  button.setAttribute("type", "button");
+  button.textContent = label;
+  button.addEventListener("click", onClick, { signal });
+  element.append(button);
+  return button;
+}
+
+function openIfActive(host: ContributionHost, thread: ThreadRef | null): void {
+  if (thread !== null) host.openThread(thread);
+}
+
+export default {
+  pluginId: SYNTHETIC_PLUGIN_ID,
+  contractVersion: "1.0",
+  contributions: [
+    {
+      point: "sidebar-widget",
+      id: "summary",
+      title: "Synthetic summary",
+      mount({ element, scope, signal, host }) {
+        const rendered = view(element, "sidebar-widget", `active thread ${describeThread(scope.activeThread)}`);
+        let active = scope.activeThread;
+        actionButton(element, "Open notes", () => host.openPage("notes", { path: "recent" }), signal);
+        actionButton(element, "Open active thread", () => openIfActive(host, active), signal);
+        return {
+          update(next) {
+            active = next.activeThread;
+            rendered.show(`active thread ${describeThread(next.activeThread)}`);
+          },
+        };
+      },
+    },
+    {
+      point: "sidebar-page",
+      id: "notes",
+      title: "Synthetic notes",
+      mount({ element, scope, signal, host }) {
+        const heading = element.ownerDocument.createElement("h2");
+        heading.setAttribute("tabindex", "-1");
+        heading.textContent = "Synthetic notes";
+        element.append(heading);
+        const rendered = view(element, "sidebar-page", describeLocation(scope.location));
+        let page = 0;
+        actionButton(element, "Next page", () => host.navigate({ path: "recent", search: { page: String((page += 1)) } }), signal);
+        return {
+          update(next) {
+            rendered.show(describeLocation(next.location));
+          },
+          focus() {
+            heading.focus();
+          },
+        };
+      },
+    },
+    {
+      point: "thread-details-widget",
+      id: "thread-card",
+      title: "Synthetic thread card",
+      mount({ element, scope }) {
+        const rendered = view(element, "thread-details-widget", describeThreadScope(scope));
+        return {
+          update(next) {
+            rendered.show(describeThreadScope(next));
+          },
+        };
+      },
+    },
+    {
+      point: "right-panel-tab",
+      id: "inspector",
+      title: "Synthetic inspector",
+      mount({ element, scope, signal, host }) {
+        const rendered = view(element, "right-panel-tab", `${describeThreadScope(scope)}; ${scope.visible ? "visible" : "hidden"}`);
+        const close = actionButton(element, "Close inspector", () => host.close(), signal);
+        return {
+          update(next) {
+            rendered.show(`${describeThreadScope(next)}; ${next.visible ? "visible" : "hidden"}`);
+          },
+          focus() {
+            close.focus();
+          },
+        };
+      },
+    },
+    {
+      point: "thread-field",
+      id: "status",
+      title: "Synthetic status",
+      valueType: "choice",
+      choices: [
+        { value: "open", label: "Open" },
+        { value: "review", label: "In review" },
+        { value: "done", label: "Done" },
+      ],
+      capabilities: ["display", "group", "filter"],
+      observe({ threads, sink }) {
+        const values = (list: readonly ThreadRef[]): FieldEntry[] => list.map((thread) => ({ thread, value: syntheticStatus(thread) }));
+        sink.set(values(threads));
+        return {
+          update(next) {
+            sink.set(values(next));
+          },
+        };
+      },
+    },
+  ],
+} satisfies FrontendPluginDefinition;
