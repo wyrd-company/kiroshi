@@ -274,13 +274,14 @@ export function createCodexStdioAdapter({
    * Discovers usable approved tools strictly via `GET /api/v1/operations`.
    * Never reads `/api/v1/availability` or `/api/v1/assignment`.
    */
-  async function discoverTools() {
+  async function discoverTools({ signal } = {}) {
     const bound = await requireBoundSession();
     if (!bound.ok) return { ok: false, error: bound.error };
     const res = await apiRequest("v1/operations", {
       method: "GET",
       token: bound.session.token,
       contract: true,
+      ...(signal ? { signal } : {}),
     });
     if (res.status !== 200) {
       return { ok: false, error: res.body?.error ?? { code: "unauthenticated", reason: "invalid", message: "Could not list tools." } };
@@ -301,14 +302,16 @@ export function createCodexStdioAdapter({
     const active = activeCalls.get(reqKey);
     if (!active) return false;
     active.abortController.abort();
-    try {
-      await apiRequest(`v1/calls/${encodeURIComponent(active.callId)}/cancel`, {
-        method: "POST",
-        token: active.token,
-        contract: true,
-        body: {},
-      });
-    } catch {}
+    if (active.callId && active.token) {
+      try {
+        await apiRequest(`v1/calls/${encodeURIComponent(active.callId)}/cancel`, {
+          method: "POST",
+          token: active.token,
+          contract: true,
+          body: {},
+        });
+      } catch {}
+    }
     return true;
   }
 
@@ -362,48 +365,16 @@ export function createCodexStdioAdapter({
       if (typeof params !== "object" || params === null || Array.isArray(params) || typeof params.name !== "string") {
         return { jsonrpc: "2.0", id, error: { code: -32602, message: "tools/call requires params.name as a string." } };
       }
-      const bound = await requireBoundSession();
-      if (!bound.ok) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            content: [{ type: "text", text: JSON.stringify({ error: bound.error }) }],
-            structuredContent: { error: bound.error },
-            isError: true,
-          },
-        };
-      }
 
-      // Refresh usable approved tools via `GET /api/v1/operations`. If an approved tool was
-      // filtered out because a grant was revoked, the plugin was disabled, or its target became
-      // unavailable, fall back to its remembered `(operation, target)` mapping and forward to
-      // `POST /api/v1/calls` so the Controller's unified dispatcher supplies the exact error
-      // (`grant_missing`, `plugin_disabled`, `not_assigned`, etc.) matching HTTP/MCP/jobs.
-      const discovered = await discoverTools();
-      if (!discovered.ok) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            content: [{ type: "text", text: JSON.stringify({ error: discovered.error }) }],
-            structuredContent: { error: discovered.error },
-            isError: true,
-          },
-        };
-      }
+      // Register the request ID synchronously BEFORE the first `await` so an immediate
+      // `notifications/cancelled` arriving before discovery completes prevents dispatch.
+      const callAbort = new AbortController();
+      const reqKey = String(id);
+      const activeEntry = { abortController: callAbort, callId: null, token: null };
+      activeCalls.set(reqKey, activeEntry);
 
-      const freshOp = discovered.operations.find((candidate) => formatMcpToolName(candidate.pluginId, candidate.tool.name) === params.name);
-      const dispatchSpec = freshOp
-        ? { operation: freshOp.name, target: freshOp.tool.target }
-        : knownApprovedOps.get(params.name) ?? null;
-
-      if (!dispatchSpec) {
-        const err = {
-          code: "denied",
-          reason: "tool_not_approved",
-          message: "This tool is not approved for this thread session.",
-        };
+      const cancelledReply = () => {
+        const err = { code: "cancelled", message: "The tool call was cancelled." };
         return {
           jsonrpc: "2.0",
           id,
@@ -413,33 +384,34 @@ export function createCodexStdioAdapter({
             isError: true,
           },
         };
-      }
+      };
 
-      const args = params.arguments === undefined ? {} : params.arguments;
-      const callId = `codex-${randomUUID()}`;
-      const callAbort = new AbortController();
-      const reqKey = String(id);
-      activeCalls.set(reqKey, { abortController: callAbort, callId, token: bound.session.token });
-
-      let callRes;
       try {
-        // Target comes strictly from `dispatchSpec.target` (`controller` or `thread-server`), never
-        // from model arguments; thread context comes strictly from the `kthread_` bearer credential.
-        callRes = await apiRequest("v1/calls", {
-          method: "POST",
-          token: bound.session.token,
-          contract: true,
-          signal: callAbort.signal,
-          body: {
-            callId,
-            operation: dispatchSpec.operation,
-            target: { kind: dispatchSpec.target },
-            input: args,
-          },
-        });
-      } catch {
-        if (callAbort.signal.aborted) {
-          const err = { code: "cancelled", message: "The tool call was cancelled." };
+        const bound = await requireBoundSession();
+        if (callAbort.signal.aborted) return cancelledReply();
+        if (!bound.ok) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ error: bound.error }) }],
+              structuredContent: { error: bound.error },
+              isError: true,
+            },
+          };
+        }
+
+        // Refresh usable approved tools via `GET /api/v1/operations`. If an approved tool was
+        // filtered out because a grant was revoked, the plugin was disabled, or its target became
+        // unavailable, fall back to its remembered `(operation, target)` mapping and forward to
+        // `POST /api/v1/calls` so the Controller's unified dispatcher supplies the exact error
+        // (`grant_missing`, `plugin_disabled`, `not_assigned`, etc.) matching HTTP/MCP/jobs.
+        let discovered;
+        try {
+          discovered = await discoverTools({ signal: callAbort.signal });
+        } catch {
+          if (callAbort.signal.aborted) return cancelledReply();
+          const err = { code: "backend_failed", message: "Controller could not be reached for tool discovery." };
           return {
             jsonrpc: "2.0",
             id,
@@ -450,7 +422,90 @@ export function createCodexStdioAdapter({
             },
           };
         }
-        const err = { code: "backend_failed", message: "Controller could not be reached for this tool call." };
+        if (callAbort.signal.aborted) return cancelledReply();
+        if (!discovered.ok) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ error: discovered.error }) }],
+              structuredContent: { error: discovered.error },
+              isError: true,
+            },
+          };
+        }
+
+        const freshOp = discovered.operations.find((candidate) => formatMcpToolName(candidate.pluginId, candidate.tool.name) === params.name);
+        const dispatchSpec = freshOp
+          ? { operation: freshOp.name, target: freshOp.tool.target }
+          : knownApprovedOps.get(params.name) ?? null;
+
+        if (!dispatchSpec) {
+          const err = {
+            code: "denied",
+            reason: "tool_not_approved",
+            message: "This tool is not approved for this thread session.",
+          };
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ error: err }) }],
+              structuredContent: { error: err },
+              isError: true,
+            },
+          };
+        }
+
+        const args = params.arguments === undefined ? {} : params.arguments;
+        const callId = `codex-${randomUUID()}`;
+        activeEntry.callId = callId;
+        activeEntry.token = bound.session.token;
+        if (callAbort.signal.aborted) return cancelledReply();
+
+        let callRes;
+        try {
+          // Target comes strictly from `dispatchSpec.target` (`controller` or `thread-server`), never
+          // from model arguments; thread context comes strictly from the `kthread_` bearer credential.
+          callRes = await apiRequest("v1/calls", {
+            method: "POST",
+            token: bound.session.token,
+            contract: true,
+            signal: callAbort.signal,
+            body: {
+              callId,
+              operation: dispatchSpec.operation,
+              target: { kind: dispatchSpec.target },
+              input: args,
+            },
+          });
+        } catch {
+          if (callAbort.signal.aborted) return cancelledReply();
+          const err = { code: "backend_failed", message: "Controller could not be reached for this tool call." };
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ error: err }) }],
+              structuredContent: { error: err },
+              isError: true,
+            },
+          };
+        }
+
+        if (callAbort.signal.aborted) return cancelledReply();
+        if (callRes.status === 200) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify(callRes.body.result) }],
+              structuredContent: callRes.body,
+              isError: false,
+            },
+          };
+        }
+        const err = callRes.body?.error ?? { code: "backend_failed", message: "Controller rejected the tool call." };
         return {
           jsonrpc: "2.0",
           id,
@@ -463,28 +518,6 @@ export function createCodexStdioAdapter({
       } finally {
         activeCalls.delete(reqKey);
       }
-
-      if (callRes.status === 200) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            content: [{ type: "text", text: JSON.stringify(callRes.body.result) }],
-            structuredContent: callRes.body,
-            isError: false,
-          },
-        };
-      }
-      const err = callRes.body?.error ?? { code: "backend_failed", message: "Controller rejected the tool call." };
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          content: [{ type: "text", text: JSON.stringify({ error: err }) }],
-          structuredContent: { error: err },
-          isError: true,
-        },
-      };
     }
 
     return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unsupported MCP method: ${rpc.method}` } };

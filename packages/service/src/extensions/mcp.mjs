@@ -121,7 +121,7 @@ export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins,
   const activeCalls = new Map(); // callerScopeKey -> Map<string, { abortController, callId, caller }>
 
   const callerScopeKey = (verified) =>
-    verified.kind === "thread-session" ? `thread-session:${verified.sessionId}` : `user:${verified.user.userId}`;
+    verified.kind === "thread-session" ? `thread-session:${verified.sessionId}` : `session:${verified.key}`;
 
   const sendJson = (response, status, body, cors, request) => {
     response.writeHead(status, {

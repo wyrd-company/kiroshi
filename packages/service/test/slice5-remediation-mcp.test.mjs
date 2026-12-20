@@ -387,7 +387,33 @@ export function resume(outcome) {
     assert.equal(benHttpRes.body.result.isError, true);
     assert.equal(benHttpRes.body.result.structuredContent.error.code, "cancelled");
 
-    // Now test `notifications/cancelled` over live Codex stdio stream!
+    // Round 2 Finding 3b (P1): two independent HTTP sessions of the SAME user (`owner-1`) MUST NOT
+    // cancel each other's calls when using the same JSON-RPC `requestId`!
+    provider.setUser({ sub: "owner-1", name: "Ana Owner", email: "ana@example.com" });
+    const anaSession2 = (await signIn(controller, provider)).done.body.session;
+    assert.notEqual(anaSession2, anaSession);
+    heldCalls.length = 0;
+    const anaSess1Call = mcpPost(controller.origin, anaSession, {
+      jsonrpc: "2.0",
+      id: 77,
+      method: "tools/call",
+      params: { name: formatMcpToolName("example.r1", "hold-op"), arguments: { tag: "ana-sess-1" } },
+    });
+    await waitFor(() => heldCalls.length === 1, { label: "Ana session 1 HTTP MCP call in flight" });
+    const crossSessCancel = await mcpPost(controller.origin, anaSession2, {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: 77, reason: "other browser session" },
+    });
+    assert.equal(crossSessCancel.status, 202);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(heldCalls[0].aborted, false, "A second HTTP session of the same account MUST NOT cancel session 1's call");
+    heldCalls[0].resolve({ ok: true });
+    const anaSess1Res = await anaSess1Call;
+    assert.equal(anaSess1Res.body.result.isError, false);
+    assert.equal(anaSess1Res.body.result.structuredContent.result.written, true);
+
+    // Now test `notifications/cancelled` over live Codex stdio stream (both mid-flight AND immediate back-to-back)!
     heldCalls.length = 0;
     const inS = new PassThrough();
     const outS = new PassThrough();
@@ -399,6 +425,7 @@ export function resume(outcome) {
       }
     });
     try {
+      // Mid-flight cancellation:
       inS.write(`${JSON.stringify({ jsonrpc: "2.0", id: 88, method: "tools/call", params: { name: formatMcpToolName("example.r1", "hold-op"), arguments: { tag: "stdio-cancel" } } })}\n`);
       await waitFor(() => heldCalls.length === 1, { label: "stdio call in flight" });
       inS.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 88 } })}\n`);
@@ -408,6 +435,19 @@ export function resume(outcome) {
       const stdioReply = stdioLines.find((m) => m.id === 88);
       assert.equal(stdioReply.result.isError, true);
       assert.equal(stdioReply.result.structuredContent.error.code, "cancelled");
+
+      // Round 2 Finding 3a (P1): immediate `notifications/cancelled` sent right after `tools/call`
+      // (before discovery completes) MUST prevent dispatch and return `cancelled` with zero worker calls!
+      heldCalls.length = 0;
+      inS.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: formatMcpToolName("example.r1", "hold-op"), arguments: { tag: "stdio-immediate-cancel" } } })}\n` +
+          `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 99 } })}\n`,
+      );
+      await waitFor(() => stdioLines.some((m) => m.id === 99), { label: "immediate stdio cancel reply received" });
+      const immediateReply = stdioLines.find((m) => m.id === 99);
+      assert.equal(immediateReply.result.isError, true);
+      assert.equal(immediateReply.result.structuredContent.error.code, "cancelled");
+      assert.equal(heldCalls.length, 0, "immediate notifications/cancelled before discovery must prevent tool dispatch");
     } finally {
       stdio.close();
     }
@@ -417,6 +457,7 @@ export function resume(outcome) {
     for (const userBucket of Object.values(stateAfterCancel.users ?? {})) {
       assert.equal(userBucket?.["example.r1"]?.["late-ben-http"], undefined);
       assert.equal(userBucket?.["example.r1"]?.["late-stdio-cancel"], undefined);
+      assert.equal(userBucket?.["example.r1"]?.["late-stdio-immediate-cancel"], undefined);
     }
 
     // Finding 11: deleting `pairings/env-a` hides & denies thread-required tools on BOTH Controller AND Agent targets!

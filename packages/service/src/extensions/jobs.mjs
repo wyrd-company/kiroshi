@@ -490,6 +490,11 @@ export function createJobScheduler({
     if (!rec || rec.state !== "pending") return null;
     const instance = stored.instances[rec.instanceId];
     if (!instance) return null;
+    if (!instance.enabled) {
+      stored.records[recordIndex] = transitionRecord(rec, { kind: "denied", reason: "plugin_disabled" });
+      save();
+      return stored.records[recordIndex];
+    }
 
     const pre = checkPreDispatch(instance, rec);
     if (!pre.ok) {
@@ -507,8 +512,8 @@ export function createJobScheduler({
     }
 
     // Mark `dispatching` and persist atomically BEFORE sending!
-    rec = transitionRecord(rec, { kind: "dispatch" });
-    stored.records[recordIndex] = rec;
+    const dispatched = transitionRecord(rec, { kind: "dispatch" });
+    stored.records[recordIndex] = dispatched;
     save();
 
     const ac = new AbortController();
@@ -822,7 +827,7 @@ export function createJobScheduler({
       };
     },
 
-    /** Disables a job instance, accounting for any already-due occurrences and aborting in-flight runs. */
+    /** Disables a job instance, settling pending and due occurrences as `denied` and aborting in-flight runs. */
     disableJob(actor, instanceId) {
       const inst = stored.instances[instanceId];
       if (!inst) {
@@ -832,7 +837,15 @@ export function createJobScheduler({
         throw new JobError(403, "denied", "Only a service owner or the job's owner can disable this job.", { reason: "not_owner" });
       }
       const now = clock();
-      // Account for any due times that passed before disablement with a non-running outcome (`denied`).
+      // Settle any already-committed `pending` records for this instance as `denied` (`plugin_disabled`)
+      // before saving so neither a subsequent tick nor re-enablement can dispatch them.
+      for (let i = 0; i < stored.records.length; i += 1) {
+        const rec = stored.records[i];
+        if (rec.instanceId === instanceId && rec.state === "pending") {
+          stored.records[i] = transitionRecord(rec, { kind: "denied", reason: "plugin_disabled" });
+        }
+      }
+      // Account for any uncommitted due times that passed before disablement with a non-running outcome (`denied`).
       settleUncommittedDueTimes(inst, now, { disabledStop: true });
       inst.enabled = false;
       inst.history.push({

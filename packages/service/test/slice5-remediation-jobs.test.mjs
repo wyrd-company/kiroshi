@@ -8,10 +8,13 @@
 // - Finding 15 (P1): invalid/out-of-range `startAt` is rejected before saving, leaving store restartable
 // - Finding 16 (P1): one instance per shared job and one per user for user-scoped jobs (`server` as target setting)
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { AGENT_PROTOCOL_VERSION, checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
@@ -408,11 +411,180 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID 
     assert.equal(isApiValue("JobHistory", afterRestart), true);
     assert.ok(afterRestart.records.some((r) => r.dueAt === new Date(t2).toISOString() && r.state === "denied"));
     assert.ok(afterRestart.records.some((r) => r.dueAt === new Date(t3 + 5_000).toISOString() && r.state === "missed"));
+
+    // Round 2 Finding 2 (P1): advance past due time -> reschedule (commits `pending` record) ->
+    // disable (`DELETE`) -> `tick()` MUST NOT dispatch the pending record and MUST produce zero side effects!
+    // `shared-work` was enabled under Ben earlier; disable it first so Ana can enable a clean schedule.
+    assert.equal((await controller.api(`jobs/${encodeURIComponent(anaShared.body.instanceId)}`, { method: "DELETE", session: anaSession })).status, 200);
+    const r2DueAt = nowMs + 5_000;
+    const r2Enabled = await controller.api("jobs", {
+      method: "POST",
+      session: anaSession,
+      body: {
+        pluginId: "example.r1jobs",
+        job: "shared-work",
+        intervalMs: 5_000,
+        startAt: r2DueAt,
+        input: { key: "r2-never-run", value: "should-not-write" },
+      },
+    });
+    assert.equal(r2Enabled.status, 201);
+    const r2Id = r2Enabled.body.instanceId;
+
+    // 1. Advance clock past `r2DueAt` without ticking.
+    nowMs = r2DueAt + 100;
+    // 2. Reschedule -> commits a `pending` record for `r2DueAt`.
+    const r2Rescheduled = await controller.api("jobs", {
+      method: "POST",
+      session: anaSession,
+      body: {
+        pluginId: "example.r1jobs",
+        job: "shared-work",
+        intervalMs: 5_000,
+        startAt: nowMs + 5_000,
+        input: { key: "r2-never-run", value: "should-not-write" },
+      },
+    });
+    assert.equal(r2Rescheduled.status, 201);
+    const beforeDisable = (await controller.v1(`jobs/${encodeURIComponent(r2Id)}/records`, { session: anaSession })).body.records;
+    const pendingRec = beforeDisable.find((r) => r.dueAt === new Date(r2DueAt).toISOString());
+    assert.ok(pendingRec, "rescheduling after due time commits a pending record");
+    assert.equal(pendingRec.state, "pending");
+
+    // 3. Disable (`DELETE`) -> MUST immediately settle the pending record as `denied` (`plugin_disabled`).
+    assert.equal((await controller.api(`jobs/${encodeURIComponent(r2Id)}`, { method: "DELETE", session: anaSession })).status, 200);
+    const afterDisable = (await controller.v1(`jobs/${encodeURIComponent(r2Id)}/records`, { session: anaSession })).body.records;
+    const deniedRec = afterDisable.find((r) => r.recordId === pendingRec.recordId);
+    assert.equal(deniedRec.state, "denied");
+    assert.equal(deniedRec.error.reason, "plugin_disabled");
+
+    // 4. Subsequent `tick()` (and even re-enablement + tick before next due time) MUST NOT dispatch it!
+    await controller.extensions.jobs.tick(nowMs);
+    const afterTick = (await controller.v1(`jobs/${encodeURIComponent(r2Id)}/records`, { session: anaSession })).body.records;
+    assert.equal(afterTick.find((r) => r.recordId === pendingRec.recordId).state, "denied");
+    const stateAfterR2Disable = JSON.parse(readFileSync(join(savedState, "controller", "plugin-state.json"), "utf8"));
+    assert.equal(stateAfterR2Disable.users?.[anaUserId]?.["example.r1jobs"]?.["r2-never-run"], undefined, "disabled pending record must produce zero worker side effects");
   } finally {
     await agentA?.agent?.stop().catch(() => {});
     await agentB?.agent?.stop().catch(() => {});
     await controller.stop();
     await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("Round 2 Finding 1 (P1): two simultaneous OS processes racing acquireStoreLock never both succeed and winner keeps live lock", async () => {
+  const scratch = makeScratch();
+  const storeModuleUrl = pathToFileURL(resolve(fileURLToPath(new URL("../src/extensions/store.mjs", import.meta.url)))).href;
+
+  const workerCode = `
+import { createInterface } from "node:readline";
+import { acquireStoreLock } from ${JSON.stringify(storeModuleUrl)};
+
+const held = new Map();
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.op === "acquire") {
+    const target = BigInt(cmd.startAtNs);
+    while (process.hrtime.bigint() < target) {
+      // tight barrier so both OS processes hit linkSync at the same instant
+    }
+    try {
+      const lock = acquireStoreLock(cmd.dir);
+      held.set(cmd.round, lock);
+      process.stdout.write(JSON.stringify({ round: cmd.round, outcome: "acquired", pid: process.pid }) + "\\n");
+    } catch (err) {
+      process.stdout.write(JSON.stringify({ round: cmd.round, outcome: "error", pid: process.pid, message: err.message }) + "\\n");
+    }
+  } else if (cmd.op === "release") {
+    const lock = held.get(cmd.round);
+    if (lock) {
+      lock.release();
+      held.delete(cmd.round);
+    }
+    process.stdout.write(JSON.stringify({ round: cmd.round, outcome: "released", pid: process.pid }) + "\\n");
+  }
+});
+`;
+
+  function spawnLockWorker() {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", workerCode], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const rl = createInterface({ input: child.stdout });
+    const pending = [];
+    const queued = [];
+    rl.on("line", (line) => {
+      const parsed = JSON.parse(line);
+      if (pending.length > 0) pending.shift()(parsed);
+      else queued.push(parsed);
+    });
+    const nextMessage = () =>
+      queued.length > 0
+        ? Promise.resolve(queued.shift())
+        : new Promise((resolveMsg, rejectMsg) => {
+            const onExit = (code) => rejectMsg(new Error(`lock worker exited early with code ${code}`));
+            child.once("exit", onExit);
+            pending.push((msg) => {
+              child.off("exit", onExit);
+              resolveMsg(msg);
+            });
+          });
+    const send = (obj) => {
+      child.stdin.write(`${JSON.stringify(obj)}\n`);
+    };
+    const stop = () => {
+      rl.close();
+      child.stdin.end();
+      child.kill("SIGTERM");
+    };
+    return { child, send, nextMessage, stop };
+  }
+
+  const workerA = spawnLockWorker();
+  const workerB = spawnLockWorker();
+  try {
+    // Run 12 rounds on empty directories and 8 rounds with a pre-planted stale dead-PID lock.
+    for (let round = 0; round < 20; round += 1) {
+      const dir = join(scratch, `race-${round}`);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (round >= 12) {
+        writeFileSync(
+          join(dir, "controller.lock"),
+          `${JSON.stringify({ pid: 999_999_991, lockId: `stale-${round}`, acquiredAt: new Date(0).toISOString() })}\n`,
+          { mode: 0o600 },
+        );
+      }
+
+      const startAtNs = (process.hrtime.bigint() + 15_000_000n).toString();
+      workerA.send({ op: "acquire", round, dir, startAtNs });
+      workerB.send({ op: "acquire", round, dir, startAtNs });
+
+      const [resA, resB] = await Promise.all([workerA.nextMessage(), workerB.nextMessage()]);
+      const results = [resA, resB];
+      const winners = results.filter((r) => r.outcome === "acquired");
+      const losers = results.filter((r) => r.outcome === "error");
+
+      assert.equal(winners.length, 1, `round ${round}: expected strictly 1 winner, got ${JSON.stringify(results)}`);
+      assert.equal(losers.length, 1, `round ${round}: expected strictly 1 loser, got ${JSON.stringify(results)}`);
+      assert.match(losers[0].message, /already locked/);
+
+      // While the winner STILL holds the lock (after the loser has already finished), the lock file
+      // on disk MUST still exist and contain the exact winner's PID.
+      const onDisk = JSON.parse(readFileSync(join(dir, "controller.lock"), "utf8"));
+      assert.equal(onDisk.pid, winners[0].pid, `round ${round}: winner lock must remain intact while held`);
+
+      // Release from the winner only after verifying the loser failed and the lock stayed intact.
+      const winnerWorker = winners[0].pid === workerA.child.pid ? workerA : workerB;
+      winnerWorker.send({ op: "release", round });
+      const released = await winnerWorker.nextMessage();
+      assert.equal(released.outcome, "released");
+    }
+  } finally {
+    workerA.stop();
+    workerB.stop();
     rmSync(scratch, { recursive: true, force: true });
   }
 });

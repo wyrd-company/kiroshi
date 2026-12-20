@@ -1,7 +1,7 @@
 // The Controller store's private files: JSON records that only the service account can read,
 // written whole and durably so a crash leaves either the old or the new record.
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const ACTIVE_LOCKS = new Set();
@@ -16,59 +16,158 @@ function isProcessAlive(pid) {
   }
 }
 
+function writeTempLockPayload(folder, prefix, payload) {
+  const tempPath = join(folder, `${prefix}.${process.pid}.${randomUUID()}.tmp`);
+  const fd = openSync(tempPath, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR, 0o600);
+  try {
+    writeSync(fd, `${JSON.stringify(payload)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  return tempPath;
+}
+
+function readLockPayload(path) {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    if (parsed && typeof parsed === "object" && Number.isInteger(parsed.pid) && typeof parsed.lockId === "string") {
+      return parsed;
+    }
+    return null;
+  } catch (error) {
+    if (error?.code === "ENOENT") return "missing";
+    return null;
+  }
+}
+
 /**
  * Acquires an exclusive lock on a Controller store directory (`controller.lock`), enforcing
- * single-Controller ownership both within one Node.js process and across OS processes. Reclaims
- * stale lock files left by dead processes (e.g. after SIGKILL). Hold the returned handle until
- * shutdown and call `release()`.
+ * single-Controller ownership both within one Node.js process and across simultaneous OS processes.
+ *
+ * Writes the full PID/lockId payload to a private temporary file and syncs it BEFORE publishing
+ * via atomic `linkSync`, so no competing process can ever observe an empty or half-written lock
+ * file. Stale-lock reclamation for dead PIDs is serialized through an atomic `.reclaim` gate and
+ * re-checks the lock payload inside that gate so a live lock can never be unlinked.
  */
 export function acquireStoreLock(dir, filename = "controller.lock") {
   const folder = privateDirectory(resolve(dir));
   const lockPath = join(folder, filename);
+  const reclaimPath = `${lockPath}.reclaim`;
   const lockId = randomUUID();
 
-  const tryCreate = () => {
+  if (ACTIVE_LOCKS.has(lockPath)) {
+    throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+  }
+
+  const tempPath = writeTempLockPayload(folder, filename, {
+    pid: process.pid,
+    lockId,
+    acquiredAt: new Date().toISOString(),
+  });
+
+  const tryPublish = () => {
     if (ACTIVE_LOCKS.has(lockPath)) {
       throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
     }
-    const fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR, 0o600);
-    try {
-      writeSync(fd, `${JSON.stringify({ pid: process.pid, lockId, acquiredAt: new Date().toISOString() })}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    linkSync(tempPath, lockPath);
     ACTIVE_LOCKS.add(lockPath);
   };
 
   try {
-    tryCreate();
-  } catch (error) {
-    if (error?.code !== "EEXIST") throw error;
-    if (ACTIVE_LOCKS.has(lockPath)) {
-      throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
-    }
-    let existing = null;
     try {
-      existing = JSON.parse(readFileSync(lockPath, "utf8"));
-    } catch {}
-    if (existing && isProcessAlive(existing.pid)) {
-      throw new Error(`Controller store ${folder} is already locked by running Controller PID ${existing.pid}.`);
-    }
-    // Stale lock from a crashed process: remove and retry exclusively once.
-    try {
-      unlinkSync(lockPath);
-    } catch (unlinkErr) {
-      if (unlinkErr?.code !== "ENOENT") throw unlinkErr;
-    }
-    try {
-      tryCreate();
-    } catch (retryError) {
-      if (retryError?.code === "EEXIST") {
+      tryPublish();
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      if (ACTIVE_LOCKS.has(lockPath)) {
         throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
       }
-      throw retryError;
+      const existing = readLockPayload(lockPath);
+      if (existing === null) {
+        // Never unlink an unreadable/unrecognized lock file as stale.
+        throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+      }
+      if (existing !== "missing" && isProcessAlive(existing.pid)) {
+        throw new Error(`Controller store ${folder} is already locked by running Controller PID ${existing.pid}.`);
+      }
+
+      // Serialize stale-lock reclamation through an atomic reclaim gate so two simultaneous
+      // recoverers can never unlink each other's newly published live lock.
+      const reclaimId = randomUUID();
+      const reclaimTemp = writeTempLockPayload(folder, `${filename}.reclaim`, {
+        pid: process.pid,
+        lockId: reclaimId,
+        acquiredAt: new Date().toISOString(),
+      });
+      let holdsReclaim = false;
+      try {
+        try {
+          linkSync(reclaimTemp, reclaimPath);
+          holdsReclaim = true;
+        } catch (reclaimErr) {
+          if (reclaimErr?.code !== "EEXIST") throw reclaimErr;
+          const reclaimHolder = readLockPayload(reclaimPath);
+          if (reclaimHolder !== null && reclaimHolder !== "missing" && !isProcessAlive(reclaimHolder.pid)) {
+            // Reclaim gate itself was left behind by a crashed process; drop and retry once.
+            try {
+              unlinkSync(reclaimPath);
+            } catch (uErr) {
+              if (uErr?.code !== "ENOENT") throw uErr;
+            }
+            try {
+              linkSync(reclaimTemp, reclaimPath);
+              holdsReclaim = true;
+            } catch (reclaimRetryErr) {
+              if (reclaimRetryErr?.code === "EEXIST") {
+                throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+              }
+              throw reclaimRetryErr;
+            }
+          } else {
+            throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+          }
+        }
+
+        // Re-check inside the reclaim gate before unlinking `controller.lock`.
+        const rechecked = readLockPayload(lockPath);
+        if (rechecked === null) {
+          throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+        }
+        if (rechecked !== "missing") {
+          if (isProcessAlive(rechecked.pid)) {
+            throw new Error(`Controller store ${folder} is already locked by running Controller PID ${rechecked.pid}.`);
+          }
+          try {
+            unlinkSync(lockPath);
+          } catch (uErr) {
+            if (uErr?.code !== "ENOENT") throw uErr;
+          }
+        }
+
+        try {
+          tryPublish();
+        } catch (retryErr) {
+          if (retryErr?.code === "EEXIST") {
+            throw new Error(`Controller store ${folder} is already locked by another running Controller instance.`);
+          }
+          throw retryErr;
+        }
+      } finally {
+        try {
+          unlinkSync(reclaimTemp);
+        } catch {}
+        if (holdsReclaim) {
+          try {
+            const current = readLockPayload(reclaimPath);
+            if (current && current !== "missing" && current.lockId === reclaimId) unlinkSync(reclaimPath);
+          } catch {}
+        }
+      }
     }
+  } finally {
+    try {
+      unlinkSync(tempPath);
+    } catch {}
   }
 
   let released = false;
@@ -79,15 +178,9 @@ export function acquireStoreLock(dir, filename = "controller.lock") {
       released = true;
       ACTIVE_LOCKS.delete(lockPath);
       try {
-        const current = JSON.parse(readFileSync(lockPath, "utf8"));
-        if (current?.lockId === lockId) unlinkSync(lockPath);
-      } catch (error) {
-        if (error?.code !== "ENOENT") {
-          try {
-            unlinkSync(lockPath);
-          } catch {}
-        }
-      }
+        const current = readLockPayload(lockPath);
+        if (current && current !== "missing" && current.lockId === lockId) unlinkSync(lockPath);
+      } catch {}
     },
   };
 }
