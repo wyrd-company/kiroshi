@@ -170,30 +170,40 @@ async function runAgentCommand(agentOptions, env = process.env) {
   }
   const { startAgent } = await import("../src/agent/runtime.mjs");
   const retryInitialEnroll = Boolean(agentOptions["retry-enroll"] || env.KIROSHI_SUPERVISED === "1");
-  let runningAgent;
+  let runningAgent = null;
+  let keepAlive = null;
+  let stopping = false;
+  let pendingSignal = null;
+  const shutdown = (signal) => {
+    if (stopping) return;
+    stopping = true;
+    if (keepAlive) clearInterval(keepAlive);
+    log("stopping", { signal });
+    Promise.resolve(runningAgent?.stop()).then(() => {
+      log("stopped");
+      process.exit(0);
+    });
+  };
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      if (runningAgent) shutdown(signal);
+      else pendingSignal = signal;
+    });
+  }
   try {
     runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll });
   } catch (error) {
     fail(3, error.message);
   }
+  if (pendingSignal) {
+    shutdown(pendingSignal);
+    return;
+  }
   if (agentConfig.enrollOnly) {
     await runningAgent.stop();
     process.exit(0);
   }
-  const keepAlive = setInterval(() => {}, 60_000);
-  let stopping = false;
-  for (const signal of ["SIGTERM", "SIGINT"]) {
-    process.on(signal, () => {
-      if (stopping) return;
-      stopping = true;
-      clearInterval(keepAlive);
-      log("stopping", { signal });
-      runningAgent.stop().then(() => {
-        log("stopped");
-        process.exit(0);
-      });
-    });
-  }
+  keepAlive = setInterval(() => {}, 60_000);
 }
 
 async function runServeCommand(serveOptions, env = process.env) {
@@ -204,23 +214,31 @@ async function runServeCommand(serveOptions, env = process.env) {
     if (error instanceof ConfigurationError) fail(2, error.message);
     throw error;
   }
-  let running;
+  let running = null;
+  let stopping = false;
+  let pendingSignal = null;
+  const shutdown = (signal) => {
+    if (stopping) return;
+    stopping = true;
+    log("stopping", { signal });
+    Promise.resolve(running?.stop()).then(() => {
+      log("stopped");
+      process.exit(0);
+    });
+  };
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      if (running) shutdown(signal);
+      else pendingSignal = signal;
+    });
+  }
   try {
     running = await startService(configuration, { log });
   } catch (error) {
     fail(3, error.message);
   }
-  let stopping = false;
-  for (const signal of ["SIGTERM", "SIGINT"]) {
-    process.on(signal, () => {
-      if (stopping) return;
-      stopping = true;
-      log("stopping", { signal });
-      running.stop().then(() => {
-        log("stopped");
-        process.exit(0);
-      });
-    });
+  if (pendingSignal) {
+    shutdown(pendingSignal);
   }
 }
 
