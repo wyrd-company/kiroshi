@@ -2,14 +2,14 @@
 //
 // Enforces:
 // - Bundles are read strictly from SHA-512 verified pinned plugin tarballs (never arbitrary disk
-//   paths, never `package.json`, never backend modules, and never untrusted or unvalidated pins).
-// - Signed Desktop asset requests (`/plugins/<pluginId>/<version>/<relPath>`) are served only for
-//   installed, startup-validated, trusted, pinned plugins that have an effective policy binding
-//   and are active on at least one target.
+//   paths, never undeclared files or helper modules, and never untrusted or unvalidated pins).
+// - Signed Desktop asset requests under the reserved `/plugins/managed/<pluginId>/<version>/<entry>`
+//   URL space are served exclusively by this verified resolver and never fall through to static
+//   `--plugin-bundles` directories.
 // - Per-user activation manifests (`GET /api/frontend/activation`) and authenticated bundle
-//   fetches (`GET /api/frontend/bundles/<pluginId>/<version>/<relPath>`) enforce effective policy
-//   binding, user enablement, required permission grants, and target usability (Controller or a
-//   paired ready Agent), while reporting clear suspension reasons when unavailable.
+//   fetches (`GET /api/frontend/bundles/<pluginId>/<version>/<entry>`) enforce effective policy
+//   binding, user enablement, required permission grants, target usability, and transitive
+//   required plugin dependencies (`kiroshi.dependencies`), reporting clear suspension reasons.
 import { extname } from "node:path";
 
 import {
@@ -21,6 +21,8 @@ import {
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { readTarballEntries } from "../plugins/tarball.mjs";
+
+export const MANAGED_PLUGIN_PREFIX = "/plugins/managed/";
 
 const PLUGIN_ID_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u;
 const VERSION_RE = /^[A-Za-z0-9._+-]{1,128}$/u;
@@ -44,24 +46,16 @@ function isSafeRelativePath(relPath) {
   return parts.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
+/**
+ * Serves strictly the declared `kiroshi.frontend.module` entry from the verified package tarball.
+ * Undeclared files (such as backend helpers or other package modules) are never exposed.
+ */
 function isAllowedFrontendAsset(manifest, relPath) {
   if (!manifest?.frontend?.module) return false;
   const normalized = normalizeRel(relPath);
   if (!isSafeRelativePath(normalized)) return false;
-  if (normalized === "package.json" || normalized.startsWith("node_modules/")) return false;
-  const backendModule = manifest.backend?.module ? normalizeRel(manifest.backend.module) : null;
-  if (backendModule && normalized === backendModule) return false;
-
   const entry = normalizeRel(manifest.frontend.module);
-  if (normalized === entry) return true;
-  const ext = extname(normalized).toLowerCase();
-  if (!Object.hasOwn(FRONTEND_CONTENT_TYPES, ext)) return false;
-  const slash = entry.lastIndexOf("/");
-  if (slash !== -1) {
-    const dirPrefix = entry.slice(0, slash + 1);
-    return normalized.startsWith(dirPrefix);
-  }
-  return ext === ".js" || ext === ".mjs" || ext === ".css";
+  return normalized === entry;
 }
 
 function frontendOnlyBindings(model, pluginId) {
@@ -146,13 +140,13 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
   }
 
   /**
-   * Resolves a Desktop signed asset request under `/plugins/<pluginId>/<version>/<relPath>`.
+   * Resolves a Desktop signed asset request under `/plugins/managed/<pluginId>/<version>/<relPath>`.
    * Returns `{ status, type, body, source }` when the plugin is installed, startup-validated,
    * trusted, pinned at `<version>`, and has an active policy binding; otherwise returns null.
    */
   function resolveSignedAsset(pathname) {
     if (!plugins || !agents || !plugins.isStartupValidated()) return null;
-    const trimmed = pathname.startsWith("/plugins/") ? pathname.slice("/plugins/".length) : null;
+    const trimmed = pathname.startsWith(MANAGED_PLUGIN_PREFIX) ? pathname.slice(MANAGED_PLUGIN_PREFIX.length) : null;
     if (!trimmed) return null;
     const firstSlash = trimmed.indexOf("/");
     if (firstSlash <= 0) return null;
@@ -178,7 +172,9 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
   }
 
   /**
-   * Computes the live frontend activation manifest for one authenticated user.
+   * Computes the live frontend activation manifest for one authenticated user, evaluating
+   * enablement, trust, required grants, usable active targets, and transitive required plugin
+   * dependencies per user.
    */
   function getActivation(user, baseRevision) {
     const model = agents.getControllerModel(user.userId);
@@ -204,15 +200,14 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         .map((agent) => agent.agentId),
     );
 
-    const activePlugins = [];
-    const suspended = [];
     const startupValidated = plugins.isStartupValidated();
+    const installedList = plugins.listInstalledPlugins();
 
-    for (const installed of plugins.listInstalledPlugins()) {
+    // Pass 1: evaluate every installed plugin (including backend-only dependencies) for this user.
+    const evaluationByPlugin = new Map();
+    for (const installed of installedList) {
       const manifest = installed.pinned.manifest;
-      if (!manifest.frontend?.module) continue;
       const pluginId = installed.pluginId;
-      const declaredEntry = normalizeRel(manifest.frontend.module);
       const isEnabled = enabledSet.has(pluginId);
       const configuredEntry = configView.effective.plugins?.[pluginId];
       const trustRevoked = installed.pinned.trust.revokedAt !== null;
@@ -241,51 +236,116 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       const granted = plugins.getUserGrants(user.userId, pluginId).granted;
       const missingRequired = required.filter((req) => !hasHostOperationAccess(req, granted));
 
+      let status;
       if (!startupValidated || trustRevoked) {
-        if (isEnabled || visiblePlacements.length > 0 || configuredEntry !== undefined) {
-          suspended.push({
-            pluginId,
-            reason: "grant-revoked",
-            detail: trustRevoked ? "trust_revoked" : "startup_unvalidated",
-          });
-        }
-        continue;
-      }
-
-      if (!isEnabled) {
-        if (visiblePlacements.length > 0 || configuredEntry?.enabled === false) {
-          suspended.push({
-            pluginId,
-            reason: "plugin-disabled",
-            detail: "plugin_disabled",
-          });
-        }
-        continue;
-      }
-
-      if (missingRequired.length > 0) {
-        suspended.push({
-          pluginId,
+        const relevant = isEnabled || visiblePlacements.length > 0 || configuredEntry !== undefined;
+        status = {
+          active: false,
+          relevant,
+          reason: "grant-revoked",
+          detail: trustRevoked ? "trust_revoked" : "startup_unvalidated",
+        };
+      } else if (!isEnabled) {
+        const relevant = visiblePlacements.length > 0 || configuredEntry?.enabled === false;
+        status = {
+          active: false,
+          relevant,
+          reason: "plugin-disabled",
+          detail: "plugin_disabled",
+        };
+      } else if (missingRequired.length > 0) {
+        status = {
+          active: false,
+          relevant: true,
           reason: "grant-revoked",
           detail: "missing_required_grant",
           missingRequired,
-        });
-        continue;
-      }
-
-      if (activeTargets.length === 0) {
+        };
+      } else if (activeTargets.length === 0) {
         if (visiblePlacements.length > 0) {
           const firstInactive = visiblePlacements.find((entry) => entry.placement.status !== "active");
-          suspended.push({
-            pluginId,
+          status = {
+            active: false,
+            relevant: true,
             reason: "server-unreachable",
             detail: firstInactive?.placement?.reason ?? "target_unavailable",
-          });
+          };
         } else {
-          suspended.push({
-            pluginId,
+          status = {
+            active: false,
+            relevant: true,
             reason: "not-installed",
             detail: "not_assigned",
+          };
+        }
+      } else {
+        status = {
+          active: true,
+          relevant: true,
+          activeTargets,
+          grants: { required, optional, granted, missingRequired: [] },
+        };
+      }
+
+      evaluationByPlugin.set(pluginId, { installed, manifest, status });
+    }
+
+    // Pass 2: propagate required dependency unavailability transitively across the dependency graph.
+    let changed = true;
+    let passes = 0;
+    while (changed && passes <= installedList.length) {
+      changed = false;
+      passes += 1;
+      for (const [pluginId, record] of evaluationByPlugin) {
+        if (!record.status.active) continue;
+        const deps = Object.keys(record.manifest.dependencies ?? {}).sort();
+        for (const depId of deps) {
+          const depRecord = evaluationByPlugin.get(depId);
+          if (!depRecord) {
+            record.status = {
+              active: false,
+              relevant: true,
+              reason: "not-installed",
+              detail: `dependency_missing:${depId}`,
+              dependency: depId,
+            };
+            changed = true;
+            break;
+          }
+          if (!depRecord.status.active) {
+            record.status = {
+              active: false,
+              relevant: true,
+              reason: depRecord.status.reason,
+              detail: `dependency_${depRecord.status.detail}`,
+              dependency: depId,
+            };
+            changed = true;
+            break;
+          }
+        }
+        evaluationByPlugin.set(pluginId, record);
+      }
+    }
+
+    // Pass 3: build active and suspended lists for frontend-bearing plugins.
+    const activePlugins = [];
+    const suspended = [];
+    for (const installed of installedList) {
+      const manifest = installed.pinned.manifest;
+      if (!manifest.frontend?.module) continue;
+      const pluginId = installed.pluginId;
+      const declaredEntry = normalizeRel(manifest.frontend.module);
+      const { status } = evaluationByPlugin.get(pluginId);
+
+      if (!status.active) {
+        if (status.relevant) {
+          suspended.push({
+            pluginId,
+            reason: status.reason,
+            detail: status.detail,
+            ...(status.missingRequired ? { missingRequired: status.missingRequired } : {}),
+            ...(status.dependency ? { dependency: status.dependency } : {}),
           });
         }
         continue;
@@ -295,17 +355,12 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         pluginId,
         version: installed.version,
         integrity: installed.pinned.integrity,
-        bundlePath: `/plugins/${pluginId}/${installed.version}/${declaredEntry}`,
+        bundlePath: `${MANAGED_PLUGIN_PREFIX}${pluginId}/${installed.version}/${declaredEntry}`,
         apiBundlePath: `frontend/bundles/${pluginId}/${installed.version}/${declaredEntry}`,
         runtime: manifest.backend?.runtime ?? null,
-        activeTargets,
+        activeTargets: status.activeTargets,
         operations: ops.filter((operation) => operation.name.startsWith(`${pluginId}/`)),
-        grants: {
-          required,
-          optional,
-          granted,
-          missingRequired: [],
-        },
+        grants: status.grants,
       });
     }
 
