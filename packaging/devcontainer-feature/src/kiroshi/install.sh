@@ -67,17 +67,67 @@ else
       exit 1
       ;;
   esac
+
+  # Ensure an HTTPS downloader is available (prefer existing curl, then existing node fetch,
+  # otherwise install curl + ca-certificates via the container's package manager).
+  # Uses .tar.gz so tar -xzf works on minimal Debian slim bases without xz-utils.
+  download_url() {
+    local url="$1"
+    local dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL "${url}" -o "${dest}"
+    elif command -v node >/dev/null 2>&1; then
+      node -e '
+        const fs = require("node:fs");
+        const [u, d] = process.argv.slice(1);
+        fetch(u).then(async (r) => {
+          if (!r.ok) throw new Error("HTTP " + r.status + " fetching " + u);
+          fs.writeFileSync(d, Buffer.from(await r.arrayBuffer()));
+        }).catch((e) => { console.error(e.message); process.exit(1); });
+      ' "${url}" "${dest}"
+    else
+      if command -v apt-get >/dev/null 2>&1; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends curl ca-certificates
+        rm -rf /var/lib/apt/lists/*
+      elif command -v apk >/dev/null 2>&1; then
+        apk add --no-cache curl ca-certificates
+      elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y curl ca-certificates
+      else
+        echo "kiroshi feature: curl or node is required to download Node.js ${NODEVERSION}." >&2
+        exit 1
+      fi
+      curl -fsSL "${url}" -o "${dest}"
+    fi
+  }
+
   TMP_NODE="$(mktemp -d)"
   trap 'rm -rf "${TMP_NODE}"' EXIT
-  TARBALL_NAME="node-v${NODEVERSION}-linux-${NODE_ARCH}.tar.xz"
-  curl -fsSL "https://nodejs.org/dist/v${NODEVERSION}/SHASUMS256.txt" -o "${TMP_NODE}/SHASUMS256.txt"
-  curl -fsSL "https://nodejs.org/dist/v${NODEVERSION}/${TARBALL_NAME}" -o "${TMP_NODE}/${TARBALL_NAME}"
+  TARBALL_NAME="node-v${NODEVERSION}-linux-${NODE_ARCH}.tar.gz"
+  download_url "https://nodejs.org/dist/v${NODEVERSION}/SHASUMS256.txt" "${TMP_NODE}/SHASUMS256.txt"
+  download_url "https://nodejs.org/dist/v${NODEVERSION}/${TARBALL_NAME}" "${TMP_NODE}/${TARBALL_NAME}"
   (cd "${TMP_NODE}" && grep "  ${TARBALL_NAME}$" SHASUMS256.txt | sha256sum -c -)
   mkdir -p "${KIROSHI_SHARE}/node"
-  tar -xJf "${TMP_NODE}/${TARBALL_NAME}" --strip-components=1 -C "${KIROSHI_SHARE}/node"
+  tar -xzf "${TMP_NODE}/${TARBALL_NAME}" --strip-components=1 -C "${KIROSHI_SHARE}/node"
   NODE_BIN="${KIROSHI_SHARE}/node/bin/node"
   rm -rf "${TMP_NODE}"
   trap - EXIT
+  # Node.js 26 Linux binaries require libatomic.so.1, which older slim images such as node:24-bookworm-slim omit.
+  if ! "${NODE_BIN}" -v >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends libatomic1 ca-certificates
+      rm -rf /var/lib/apt/lists/*
+    elif command -v apk >/dev/null 2>&1; then
+      apk add --no-cache libatomic ca-certificates
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf install -y libatomic ca-certificates
+    fi
+  fi
+  "${NODE_BIN}" -v >/dev/null
 fi
 
 NODE_DIR="$(dirname "${NODE_BIN}")"
@@ -109,8 +159,15 @@ INSTALL_PREFIX="${KIROSHI_SHARE}/pkg"
 mkdir -p "${INSTALL_PREFIX}"
 "${NPM_BIN}" install --global --prefix "${INSTALL_PREFIX}" --omit=dev --ignore-scripts --no-audit --no-fund --registry="${NPMREGISTRY}" "${TARBALL}"
 
-ln -sf "${INSTALL_PREFIX}/bin/kiroshi" /usr/local/bin/kiroshi
-ln -sf "${INSTALL_PREFIX}/bin/kiroshi-service" /usr/local/bin/kiroshi-service
+# Wrap /usr/local/bin/{kiroshi,kiroshi-service} so they always invoke the compatible Node.js runtime
+# even when the container's default PATH keeps an older project Node.js version.
+for cmd in kiroshi kiroshi-service; do
+  {
+    printf '#!/usr/bin/env sh\n'
+    printf 'exec %q %q "$@"\n' "${NODE_BIN}" "${INSTALL_PREFIX}/bin/${cmd}"
+  } > "/usr/local/bin/${cmd}"
+  chmod 0755 "/usr/local/bin/${cmd}"
+done
 
 rm -rf "${TMP_PKG}" /root/.npm
 trap - EXIT

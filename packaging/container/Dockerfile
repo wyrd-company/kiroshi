@@ -39,14 +39,20 @@ RUN groupadd --gid 10001 kiroshi \
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/kiroshi-entrypoint.sh
 COPY candidate/ /tmp/kiroshi-candidate/
 
-# Verify digest and install the exact pinned @wyrd-company/kiroshi package with lifecycle scripts disabled.
+# Require and verify BOTH SHA-256 and SHA-512 SRI digests of the selected tarball before install
+# in either local candidate tarball mode or pinned npm registry mode.
 RUN set -eu; \
+    if [ -z "${KIROSHI_TARBALL_SHA256}" ]; then \
+      echo "ERROR: KIROSHI_TARBALL_SHA256 build arg is required to verify the candidate npm package." >&2; \
+      exit 1; \
+    fi; \
+    if [ -z "${KIROSHI_PACKAGE_INTEGRITY}" ]; then \
+      echo "ERROR: KIROSHI_PACKAGE_INTEGRITY build arg is required to verify the candidate npm package." >&2; \
+      exit 1; \
+    fi; \
     if [ -n "${KIROSHI_TARBALL}" ]; then \
       TARBALL="/tmp/kiroshi-candidate/${KIROSHI_TARBALL}"; \
       test -f "${TARBALL}"; \
-      if [ -n "${KIROSHI_TARBALL_SHA256}" ]; then \
-        echo "${KIROSHI_TARBALL_SHA256}  ${TARBALL}" | sha256sum -c -; \
-      fi; \
     else \
       test -n "${KIROSHI_VERSION}"; \
       mkdir -p /tmp/kiroshi-pack; \
@@ -55,9 +61,8 @@ RUN set -eu; \
       TARBALL="/tmp/kiroshi-pack/${PACKED}"; \
       test -f "${TARBALL}"; \
     fi; \
-    if [ -n "${KIROSHI_PACKAGE_INTEGRITY}" ]; then \
-      node -e 'const fs=require("node:fs"),c=require("node:crypto"),[t,e]=process.argv.slice(1),a="sha512-"+c.createHash("sha512").update(fs.readFileSync(t)).digest("base64");if(a!==e){console.error("Package integrity mismatch: expected "+e+", got "+a);process.exit(1);}' "${TARBALL}" "${KIROSHI_PACKAGE_INTEGRITY}"; \
-    fi; \
+    echo "${KIROSHI_TARBALL_SHA256}  ${TARBALL}" | sha256sum -c -; \
+    node -e 'const fs=require("node:fs"),c=require("node:crypto"),[t,e]=process.argv.slice(1),a="sha512-"+c.createHash("sha512").update(fs.readFileSync(t)).digest("base64");if(a!==e){console.error("Package integrity mismatch: expected "+e+", got "+a);process.exit(1);}' "${TARBALL}" "${KIROSHI_PACKAGE_INTEGRITY}"; \
     npm install --global --omit=dev --ignore-scripts --no-audit --no-fund --registry="${KIROSHI_NPM_REGISTRY}" "${TARBALL}"; \
     rm -rf /tmp/kiroshi-candidate /tmp/kiroshi-pack /root/.npm; \
     test -x /usr/local/bin/kiroshi; \

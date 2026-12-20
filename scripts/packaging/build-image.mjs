@@ -24,6 +24,7 @@ function prepareDockerBuildContext({
   version = null,
   revision = null,
   npmRegistry = "https://registry.npmjs.org",
+  sha256 = null,
   integrity = null,
   network = null,
   extraBuildArgs = [],
@@ -40,6 +41,7 @@ function prepareDockerBuildContext({
   const buildArgs = [];
   let resolvedVersion = version;
   let resolvedRevision = revision;
+  let resolvedSha256 = sha256;
   let resolvedIntegrity = integrity;
 
   if (npmArtifactFile) {
@@ -56,13 +58,9 @@ function prepareDockerBuildContext({
     cpSync(tarballPath, join(contextDir, "candidate", tarballName));
     resolvedVersion ??= artifact.version;
     resolvedRevision ??= artifact.provenance?.kiroshiRevision ?? "";
+    resolvedSha256 ??= artifact.sha256;
     resolvedIntegrity ??= artifact.integrity;
-    buildArgs.push(
-      "--build-arg",
-      `KIROSHI_TARBALL=${tarballName}`,
-      "--build-arg",
-      `KIROSHI_TARBALL_SHA256=${artifact.sha256}`,
-    );
+    buildArgs.push("--build-arg", `KIROSHI_TARBALL=${tarballName}`);
   } else if (!resolvedVersion) {
     rmSync(contextDir, { recursive: true, force: true });
     throw new Error("Provide either --npm-artifact or --version.");
@@ -70,12 +68,13 @@ function prepareDockerBuildContext({
 
   if (resolvedVersion) buildArgs.push("--build-arg", `KIROSHI_VERSION=${resolvedVersion}`);
   if (resolvedRevision) buildArgs.push("--build-arg", `KIROSHI_REVISION=${resolvedRevision}`);
+  if (resolvedSha256) buildArgs.push("--build-arg", `KIROSHI_TARBALL_SHA256=${resolvedSha256}`);
   if (resolvedIntegrity) buildArgs.push("--build-arg", `KIROSHI_PACKAGE_INTEGRITY=${resolvedIntegrity}`);
   if (npmRegistry) buildArgs.push("--build-arg", `KIROSHI_NPM_REGISTRY=${npmRegistry}`);
   if (network) buildArgs.push("--network", network);
   buildArgs.push(...extraBuildArgs);
 
-  return { contextDir, buildArgs, resolvedVersion, resolvedRevision, resolvedIntegrity };
+  return { contextDir, buildArgs, resolvedVersion, resolvedRevision, resolvedSha256, resolvedIntegrity };
 }
 
 export function buildKiroshiImage(options) {
@@ -133,13 +132,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       version: { type: "string" },
       revision: { type: "string" },
       "npm-registry": { type: "string" },
+      sha256: { type: "string" },
       integrity: { type: "string" },
       network: { type: "string" },
     },
   });
   if (!values.tag) {
     process.stderr.write(
-      "Usage: build-image.mjs --tag <image:tag> [--npm-artifact <file> | --version <semver> --npm-registry <url> --integrity <sha512-...>]\n",
+      "Usage: build-image.mjs --tag <image:tag> [--npm-artifact <file> | --version <semver> --npm-registry <url> --sha256 <hex> --integrity <sha512-...>]\n",
     );
     process.exit(2);
   }
@@ -150,6 +150,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       version: values.version ?? null,
       revision: values.revision ?? null,
       npmRegistry: values["npm-registry"] ?? "https://registry.npmjs.org",
+      sha256: values.sha256 ?? null,
       integrity: values.integrity ?? null,
       network: values.network ?? null,
     });
