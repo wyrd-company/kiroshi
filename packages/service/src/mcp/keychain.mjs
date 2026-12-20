@@ -1,14 +1,24 @@
 // Keychain credential storage for the local Codex stdio MCP adapter.
 //
 // Keeps adapter registration credentials (`kadapter_`) and approved thread-session credentials
-// (`kthread_`) out of environment variables, command lines, logs and model arguments. Supports
-// macOS Keychain (`security`), Linux Secret Service (`secret-tool`), a strict mode-0600 private
-// file fallback for headless hosts, and an in-memory store for isolated tests.
+// (`kthread_`) out of environment variables, command lines (`argv`), logs and model arguments.
+// Supports macOS Keychain (`security -i` over stdin so secrets never appear in `argv`), Linux
+// Secret Service (`secret-tool` over stdin), a strict mode-0600 private file fallback for headless
+// hosts, and an in-memory store for isolated tests.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 const SERVICE_NAME = "kiroshi-codex-adapter";
+
+/** Escapes one token for macOS `security -i` stdin command mode (rejecting control line breaks). */
+function quoteSecurityArg(value) {
+  const text = String(value);
+  if (/[\r\n\0]/u.test(text)) {
+    throw new Error("Keychain values and identifiers must not contain newline or NUL characters.");
+  }
+  return `"${text.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
+}
 
 /** In-memory keychain store for isolated tests. */
 export function createMemoryKeychain() {
@@ -69,21 +79,34 @@ export function createFileKeychain(filePath) {
 }
 
 /**
- * OS keychain store (`security` on macOS, `secret-tool` on Linux) with optional strict mode-0600
- * private file fallback for headless hosts without a D-Bus keyring.
+ * OS keychain store (`security -i` via stdin on macOS, `secret-tool` via stdin on Linux) with
+ * optional strict mode-0600 private file fallback for headless hosts without a D-Bus keyring.
+ * Secrets are NEVER placed in process `argv`.
  */
 export function createOsKeychain({ service = SERVICE_NAME, fallbackFile = null, platform = process.platform, exec = spawnSync } = {}) {
   const fallback = fallbackFile ? createFileKeychain(fallbackFile) : null;
   const run = (cmd, args, input) => {
     try {
-      return exec(cmd, args, { input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-    } catch {
-      return { status: -1, stdout: "", stderr: "" };
+      const res = exec(cmd, args, { input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+      return res ?? { status: -1, stdout: "", stderr: "" };
+    } catch (error) {
+      return { status: -1, stdout: "", stderr: "", error };
     }
   };
 
-  const canUseMac = platform === "darwin" && run("security", ["-h"]).status !== -1;
-  const canUseLinux = platform === "linux" && run("secret-tool", ["--version"]).status === 0;
+  const binaryPresent = (res) => {
+    if (!res) return false;
+    if (res.error && (res.error.code === "ENOENT" || res.error.code === "EACCES")) return false;
+    return res.status !== null && res.status !== undefined && res.status !== -1;
+  };
+
+  // Detect `security` on macOS via `-h` and GNOME `secret-tool` on Linux via a supported `lookup`
+  // probe (GNOME `secret-tool` does not support `--version` and exits 2 on unknown subcommands;
+  // `lookup` exits 0 when found or 1 when absent, and only ENOENT/-1 means the binary is missing).
+  const canUseMac = platform === "darwin" && binaryPresent(run("security", ["-h"]));
+  const canUseLinux =
+    platform === "linux" &&
+    binaryPresent(run("secret-tool", ["lookup", "service", `${service}.probe`, "account", "__probe__"]));
 
   if (!canUseMac && !canUseLinux) {
     if (fallback) return fallback;
@@ -95,22 +118,26 @@ export function createOsKeychain({ service = SERVICE_NAME, fallbackFile = null, 
     async get(account) {
       if (canUseMac) {
         const res = run("security", ["find-generic-password", "-s", service, "-a", account, "-w"]);
-        if (res.status === 0) return res.stdout.replace(/\r?\n$/u, "");
+        if (res.status === 0) return String(res.stdout ?? "").replace(/\r?\n$/u, "");
         return fallback ? fallback.get(account) : null;
       }
       const res = run("secret-tool", ["lookup", "service", service, "account", account]);
-      if (res.status === 0 && res.stdout.length > 0) return res.stdout.replace(/\r?\n$/u, "");
+      if (res.status === 0 && String(res.stdout ?? "").length > 0) return String(res.stdout).replace(/\r?\n$/u, "");
       return fallback ? fallback.get(account) : null;
     },
     async set(account, value) {
+      const secret = String(value);
       if (canUseMac) {
-        const res = run("security", ["add-generic-password", "-U", "-s", service, "-a", account, "-w", String(value)]);
+        // Use `security -i` interactive batch mode so the secret travels over stdin, NEVER in argv.
+        const cmdLine = `add-generic-password -U -s ${quoteSecurityArg(service)} -a ${quoteSecurityArg(account)} -w ${quoteSecurityArg(secret)}\n`;
+        const res = run("security", ["-i"], cmdLine);
         if (res.status === 0) return;
       } else if (canUseLinux) {
-        const res = run("secret-tool", ["store", "--label", `${service}:${account}`, "service", service, "account", account], String(value));
+        const res = run("secret-tool", ["store", "--label", `${service}:${account}`, "service", service, "account", account], secret);
         if (res.status === 0) return;
       }
-      if (fallback) return fallback.set(account, value);
+      if (fallback) return fallback.set(account, secret);
+      // Never echo the secret into diagnostic messages.
       throw new Error("Failed to store credential in OS keychain.");
     },
     async delete(account) {

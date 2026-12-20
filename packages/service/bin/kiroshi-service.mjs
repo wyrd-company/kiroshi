@@ -24,7 +24,11 @@ const USAGE = `Usage:
                         [--enroll-code <code> | --enroll-code-file <file>]
                         [--ca-cert <pem>] [--enroll-only]
   kiroshi-service mcp-adapter --controller <origin> --adapter-id <id>
-                              [--keychain <file>]
+                              [--keychain <file>] [--request-tools <json>]
+                              [--ttl-ms <ms>] [--wait-approval-ms <ms>]
+                              [--renew] [--renew-only]
+  kiroshi-service mcp-adapter store-registration --adapter-id <id>
+                              [--keychain <file>] [--token-file <file>]
   kiroshi-service fingerprint --state <dir>
   kiroshi-service status --state <dir>
 
@@ -77,6 +81,12 @@ try {
       "enroll-only": { type: "boolean" },
       "adapter-id": { type: "string" },
       keychain: { type: "string" },
+      "token-file": { type: "string" },
+      "request-tools": { type: "string" },
+      "ttl-ms": { type: "string" },
+      "wait-approval-ms": { type: "string" },
+      renew: { type: "boolean" },
+      "renew-only": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -115,19 +125,110 @@ if (command === "fingerprint" || command === "status") {
   }
 }
 if (command === "mcp-adapter") {
-  const controllerOrigin = options.controller ?? process.env.KIROSHI_CONTROLLER_ORIGIN;
+  const subcommand = positionals[1];
   const adapterId = options["adapter-id"] ?? process.env.KIROSHI_ADAPTER_ID;
   const keychainFile = options.keychain ?? process.env.KIROSHI_KEYCHAIN_FILE;
-  if (!controllerOrigin || !adapterId) fail(2, "Set --controller and --adapter-id (or KIROSHI_CONTROLLER_ORIGIN and KIROSHI_ADAPTER_ID).");
   const { createCodexStdioAdapter, createFileKeychain, createOsKeychain } = await import("../src/mcp/index.mjs");
   const keychain = keychainFile ? createFileKeychain(keychainFile) : createOsKeychain();
+
+  if (subcommand === "store-registration") {
+    if (!adapterId) fail(2, "Set --adapter-id or KIROSHI_ADAPTER_ID.");
+    const tokenFile = options["token-file"];
+    let rawToken = "";
+    if (tokenFile) {
+      rawToken = readFileSync(tokenFile, "utf8").trim();
+    } else {
+      const chunks = [];
+      for await (const chunk of process.stdin) chunks.push(chunk);
+      rawToken = Buffer.concat(chunks).toString("utf8").trim();
+    }
+    if (!rawToken) fail(2, "Provide the adapter registration token via --token-file or stdin (never argv).");
+    const setupAdapter = createCodexStdioAdapter({
+      controllerOrigin: options.controller ?? process.env.KIROSHI_CONTROLLER_ORIGIN ?? "http://127.0.0.1:3780",
+      adapterId,
+      keychain,
+      threadId: "",
+    });
+    await setupAdapter.saveRegistrationToken(rawToken);
+    process.stderr.write(`${JSON.stringify({ event: "registration-stored", adapterId, keychain: keychain.kind })}\n`);
+    process.exit(0);
+  }
+
+  const controllerOrigin = options.controller ?? process.env.KIROSHI_CONTROLLER_ORIGIN;
+  if (!controllerOrigin || !adapterId) fail(2, "Set --controller and --adapter-id (or KIROSHI_CONTROLLER_ORIGIN and KIROSHI_ADAPTER_ID).");
+
   const adapter = createCodexStdioAdapter({
     controllerOrigin,
     adapterId,
     keychain,
     threadId: process.env.T3CODE_THREAD_ID ?? "",
   });
-  await adapter.loadSession();
+
+  const existing = await adapter.loadSession();
+  const rawTools = options["request-tools"] ?? process.env.KIROSHI_MCP_TOOLS;
+  const rawTtl = options["ttl-ms"] ?? process.env.KIROSHI_MCP_TTL_MS;
+  const ttlMs = rawTtl !== undefined ? Number(rawTtl) : undefined;
+  if (rawTtl !== undefined && (!Number.isFinite(ttlMs) || ttlMs <= 0)) {
+    fail(2, "--ttl-ms must be a positive number.");
+  }
+
+  if (!existing && rawTools !== undefined) {
+    let parsedTools;
+    try {
+      parsedTools = JSON.parse(rawTools);
+    } catch {
+      fail(2, "--request-tools must be a JSON array of { pluginId, tool } entries.");
+    }
+    const rawWait = options["wait-approval-ms"] ?? process.env.KIROSHI_MCP_WAIT_APPROVAL_MS;
+    const waitMs = rawWait !== undefined ? Number(rawWait) : 120_000;
+    const approval = await adapter.ensureApprovedSession({
+      tools: parsedTools,
+      ttlMs,
+      timeoutMs: Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 120_000,
+      onPending(request) {
+        process.stderr.write(
+          `${JSON.stringify({
+            event: "approval-requested",
+            requestId: request.requestId,
+            environmentId: request.environmentId,
+            threadId: request.threadId,
+            proposedExpiresAt: request.proposedExpiresAt,
+          })}\n`,
+        );
+      },
+    });
+    if (approval.status === "approved") {
+      process.stderr.write(
+        `${JSON.stringify({
+          event: "session-approved",
+          sessionId: approval.session.sessionId,
+          expiresAt: approval.session.expiresAt,
+          approvedExpiresAt: approval.session.approvedExpiresAt,
+        })}\n`,
+      );
+    } else if (approval.status === "denied" || approval.status === "expired" || approval.status === "timeout") {
+      fail(3, `Thread session approval ${approval.status}.`);
+    } else {
+      fail(3, `Thread session approval failed: ${approval.response?.body?.error?.message ?? "unknown error"}`);
+    }
+  } else if (existing && (options.renew || options["renew-only"] || process.env.KIROSHI_MCP_RENEW === "1")) {
+    const renewed = await adapter.renewSession({ ttlMs });
+    if (renewed.status !== 200) {
+      fail(3, `Thread session renewal failed: ${renewed.body?.error?.message ?? renewed.status}`);
+    }
+    process.stderr.write(
+      `${JSON.stringify({
+        event: "session-renewed",
+        sessionId: renewed.body.sessionId,
+        expiresAt: renewed.body.expiresAt,
+        approvedExpiresAt: renewed.body.approvedExpiresAt,
+      })}\n`,
+    );
+    if (options["renew-only"]) process.exit(0);
+  } else if (options["renew-only"]) {
+    fail(3, "No active thread session found in keychain to renew.");
+  }
+
   const handle = adapter.attachStdio(process.stdin, process.stdout);
   process.stdin.on("end", () => {
     handle.close();

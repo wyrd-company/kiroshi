@@ -9,8 +9,12 @@
 //   keychain store, never in model inputs or logs.
 // - Discovers ONLY usable approved tools via `GET /api/v1/operations` (Controller-filtered);
 //   never reads `/api/v1/availability` or `/api/v1/assignment`.
-// - Invokes tools via `POST /api/v1/calls` with `target` strictly from the manifest's `tool.target`
-//   declaration (`controller` or `thread-server`) and never from model arguments.
+// - Invokes approved tools via `POST /api/v1/calls` with `target` strictly from the manifest's
+//   `tool.target` declaration (`controller` or `thread-server`) and never from model arguments,
+//   preserving exact Controller error semantics (such as `grant_missing` or `not_assigned`) even
+//   when an approved tool has just been filtered out of discovery.
+// - Routes MCP `notifications/cancelled` to the matching in-flight call on both the local HTTP
+//   request and `POST /api/v1/calls/{callId}/cancel` so the worker terminates immediately.
 // - Refuses to reuse a cached session if `T3CODE_THREAD_ID` does not match the session's bound
 //   thread (e.g., after switching the visible thread).
 import { randomUUID } from "node:crypto";
@@ -43,10 +47,27 @@ export function createCodexStdioAdapter({
   }
 
   const apiBase = new URL("/api/", controllerOrigin);
-  let activeSession = null; // { sessionId, token, thread: { environmentId, threadId }, tools, expiresAt, approvedExpiresAt }
+  let activeSession = null; // { sessionId, token, thread, tools, toolMappings?, expiresAt, approvedExpiresAt }
   let cachedOperations = [];
+  // Remembers manifest `{ operation, target }` mappings for approved tools discovered or claimed
+  // in this session so `tools/call` still dispatches to the Controller when a grant is revoked or
+  // target becomes unavailable, preserving exact Controller error semantics.
+  const knownApprovedOps = new Map(); // mcpToolName -> { operation, target }
+  // Active in-flight `tools/call` invocations keyed by String(rpc.id) for `notifications/cancelled`.
+  const activeCalls = new Map(); // reqKey -> { abortController, callId, token }
 
-  const apiRequest = async (path, { method = "GET", token, body, contract = false } = {}) => {
+  const indexSessionMappings = (sessionRecord) => {
+    for (const mapping of sessionRecord?.toolMappings ?? []) {
+      if (mapping?.pluginId && mapping?.tool && mapping?.operation && mapping?.target) {
+        knownApprovedOps.set(formatMcpToolName(mapping.pluginId, mapping.tool), {
+          operation: mapping.operation,
+          target: mapping.target,
+        });
+      }
+    }
+  };
+
+  const apiRequest = async (path, { method = "GET", token, body, contract = false, signal } = {}) => {
     const response = await fetchImpl(new URL(path, apiBase), {
       method,
       headers: {
@@ -55,6 +76,7 @@ export function createCodexStdioAdapter({
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(signal ? { signal } : {}),
     });
     return {
       status: response.status,
@@ -73,6 +95,7 @@ export function createCodexStdioAdapter({
       throw new Error(`Refusing to bind session for thread ${sessionRecord?.thread?.threadId} to adapter thread ${threadId}.`);
     }
     activeSession = sessionRecord;
+    indexSessionMappings(sessionRecord);
     await keychain.set(SESSION_KEY(adapterId, sessionRecord.thread.threadId), JSON.stringify(sessionRecord));
   }
 
@@ -86,6 +109,7 @@ export function createCodexStdioAdapter({
       return null;
     }
     activeSession = parsed;
+    indexSessionMappings(parsed);
     return parsed;
   }
 
@@ -93,6 +117,7 @@ export function createCodexStdioAdapter({
   async function clearSession(targetThreadId = threadId) {
     activeSession = null;
     cachedOperations = [];
+    knownApprovedOps.clear();
     if (targetThreadId) {
       await keychain.delete(SESSION_KEY(adapterId, targetThreadId));
     }
@@ -135,7 +160,7 @@ export function createCodexStdioAdapter({
     if (!regToken) {
       throw new Error("No adapter registration credential found in keychain.");
     }
-    const res = await apiRequest("thread-sessions/requests", {
+    return apiRequest("thread-sessions/requests", {
       method: "POST",
       token: regToken,
       body: {
@@ -145,7 +170,6 @@ export function createCodexStdioAdapter({
         ...(environmentId !== undefined ? { environmentId } : {}),
       },
     });
-    return res;
   }
 
   /** Claims an approved thread session once using the registration credential and stores it in keychain. */
@@ -165,11 +189,52 @@ export function createCodexStdioAdapter({
         userId: res.body.userId,
         thread: res.body.thread,
         tools: res.body.tools,
+        ...(Array.isArray(res.body.toolMappings) ? { toolMappings: res.body.toolMappings } : {}),
         expiresAt: res.body.expiresAt,
         approvedExpiresAt: res.body.approvedExpiresAt,
       });
     }
     return res;
+  }
+
+  /**
+   * Fresh-keychain approval helper used by the CLI (`kiroshi-service mcp-adapter`): loads any
+   * existing session for `T3CODE_THREAD_ID`, or initiates an approval request using the stored
+   * `kadapter_` registration credential and polls until approved, denied, expired or timed out.
+   */
+  async function ensureApprovedSession({
+    tools = [],
+    ttlMs,
+    pollIntervalMs = 200,
+    timeoutMs = 120_000,
+    onPending = null,
+  } = {}) {
+    const existing = await loadSession();
+    if (existing) {
+      return { status: "resumed", session: existing };
+    }
+    const reqRes = await requestApproval({ tools, ttlMs });
+    if (reqRes.status !== 201 || !reqRes.body?.requestId) {
+      return { status: "error", response: reqRes };
+    }
+    const request = reqRes.body;
+    onPending?.(request);
+
+    const deadline = Date.now() + Math.max(100, timeoutMs);
+    while (Date.now() <= deadline) {
+      const claimRes = await claimApproval(request.requestId);
+      if (claimRes.status === 200 && claimRes.body?.status === "approved") {
+        return { status: "approved", request, session: activeSession };
+      }
+      if (claimRes.status === 200 && (claimRes.body?.status === "denied" || claimRes.body?.status === "expired")) {
+        return { status: claimRes.body.status, request };
+      }
+      if (claimRes.status !== 200) {
+        return { status: "error", request, response: claimRes };
+      }
+      await new Promise((done) => setTimeout(done, Math.max(20, pollIntervalMs)));
+    }
+    return { status: "timeout", request };
   }
 
   /** Renews the current still-valid `kthread_` session without extending `approvedExpiresAt`. */
@@ -186,12 +251,18 @@ export function createCodexStdioAdapter({
       },
     });
     if (res.status === 200 && res.body?.token) {
+      const existingMappings = bound.session.toolMappings;
       await saveSession({
         sessionId: res.body.sessionId,
         token: res.body.token,
         userId: res.body.userId,
         thread: res.body.thread,
         tools: res.body.tools,
+        ...(Array.isArray(res.body.toolMappings)
+          ? { toolMappings: res.body.toolMappings }
+          : Array.isArray(existingMappings)
+            ? { toolMappings: existingMappings }
+            : {}),
         expiresAt: res.body.expiresAt,
         approvedExpiresAt: res.body.approvedExpiresAt,
       });
@@ -215,7 +286,30 @@ export function createCodexStdioAdapter({
       return { ok: false, error: res.body?.error ?? { code: "unauthenticated", reason: "invalid", message: "Could not list tools." } };
     }
     cachedOperations = (res.body?.operations ?? []).filter((op) => op.tool !== undefined);
+    for (const op of cachedOperations) {
+      knownApprovedOps.set(formatMcpToolName(op.pluginId, op.tool.name), {
+        operation: op.name,
+        target: op.tool.target,
+      });
+    }
     return { ok: true, operations: cachedOperations };
+  }
+
+  /** Cancels an active in-flight stdio `tools/call` matching `requestId` on both client and Controller. */
+  async function cancelRequest(requestId) {
+    const reqKey = String(requestId);
+    const active = activeCalls.get(reqKey);
+    if (!active) return false;
+    active.abortController.abort();
+    try {
+      await apiRequest(`v1/calls/${encodeURIComponent(active.callId)}/cancel`, {
+        method: "POST",
+        token: active.token,
+        contract: true,
+        body: {},
+      });
+    } catch {}
+    return true;
   }
 
   /** Handles one MCP JSON-RPC 2.0 request object and returns the JSON-RPC response (or null for notifications). */
@@ -224,6 +318,9 @@ export function createCodexStdioAdapter({
       return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request." } };
     }
     if (!Object.hasOwn(rpc, "id")) {
+      if (rpc.method === "notifications/cancelled" && rpc.params && Object.hasOwn(rpc.params, "requestId")) {
+        await cancelRequest(rpc.params.requestId);
+      }
       return null;
     }
     const id = rpc.id;
@@ -277,9 +374,12 @@ export function createCodexStdioAdapter({
           },
         };
       }
-      // Refresh usable approved tools from the Controller (`GET /api/v1/operations`) so revoked,
-      // disabled, or withdrawn tools are caught immediately and target metadata comes strictly
-      // from the Controller's operation descriptor.
+
+      // Refresh usable approved tools via `GET /api/v1/operations`. If an approved tool was
+      // filtered out because a grant was revoked, the plugin was disabled, or its target became
+      // unavailable, fall back to its remembered `(operation, target)` mapping and forward to
+      // `POST /api/v1/calls` so the Controller's unified dispatcher supplies the exact error
+      // (`grant_missing`, `plugin_disabled`, `not_assigned`, etc.) matching HTTP/MCP/jobs.
       const discovered = await discoverTools();
       if (!discovered.ok) {
         return {
@@ -293,12 +393,16 @@ export function createCodexStdioAdapter({
         };
       }
 
-      const op = discovered.operations.find((candidate) => formatMcpToolName(candidate.pluginId, candidate.tool.name) === params.name);
-      if (!op) {
+      const freshOp = discovered.operations.find((candidate) => formatMcpToolName(candidate.pluginId, candidate.tool.name) === params.name);
+      const dispatchSpec = freshOp
+        ? { operation: freshOp.name, target: freshOp.tool.target }
+        : knownApprovedOps.get(params.name) ?? null;
+
+      if (!dispatchSpec) {
         const err = {
           code: "denied",
           reason: "tool_not_approved",
-          message: "This tool is not approved or not currently usable for this thread session.",
+          message: "This tool is not approved for this thread session.",
         };
         return {
           jsonrpc: "2.0",
@@ -312,19 +416,54 @@ export function createCodexStdioAdapter({
       }
 
       const args = params.arguments === undefined ? {} : params.arguments;
-      // Target comes strictly from `op.tool.target` (`controller` or `thread-server`), never from
-      // model arguments; thread context comes strictly from the `kthread_` bearer credential.
-      const callRes = await apiRequest("v1/calls", {
-        method: "POST",
-        token: bound.session.token,
-        contract: true,
-        body: {
-          callId: `codex-${randomUUID()}`,
-          operation: op.name,
-          target: { kind: op.tool.target },
-          input: args,
-        },
-      });
+      const callId = `codex-${randomUUID()}`;
+      const callAbort = new AbortController();
+      const reqKey = String(id);
+      activeCalls.set(reqKey, { abortController: callAbort, callId, token: bound.session.token });
+
+      let callRes;
+      try {
+        // Target comes strictly from `dispatchSpec.target` (`controller` or `thread-server`), never
+        // from model arguments; thread context comes strictly from the `kthread_` bearer credential.
+        callRes = await apiRequest("v1/calls", {
+          method: "POST",
+          token: bound.session.token,
+          contract: true,
+          signal: callAbort.signal,
+          body: {
+            callId,
+            operation: dispatchSpec.operation,
+            target: { kind: dispatchSpec.target },
+            input: args,
+          },
+        });
+      } catch {
+        if (callAbort.signal.aborted) {
+          const err = { code: "cancelled", message: "The tool call was cancelled." };
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ error: err }) }],
+              structuredContent: { error: err },
+              isError: true,
+            },
+          };
+        }
+        const err = { code: "backend_failed", message: "Controller could not be reached for this tool call." };
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: JSON.stringify({ error: err }) }],
+            structuredContent: { error: err },
+            isError: true,
+          },
+        };
+      } finally {
+        activeCalls.delete(reqKey);
+      }
+
       if (callRes.status === 200) {
         return {
           jsonrpc: "2.0",
@@ -387,6 +526,7 @@ export function createCodexStdioAdapter({
       if (activeSession && activeSession.thread?.threadId !== nextThreadId) {
         activeSession = null;
         cachedOperations = [];
+        knownApprovedOps.clear();
       }
     },
     getSession: () => activeSession,
@@ -396,8 +536,10 @@ export function createCodexStdioAdapter({
     clearSession,
     requestApproval,
     claimApproval,
+    ensureApprovedSession,
     renewSession,
     discoverTools,
+    cancelRequest,
     handleMessage,
     attachStdio,
   };

@@ -43,6 +43,9 @@ export function parseMcpToolName(name) {
 
 /** Converts a Kiroshi `OperationDescriptor` with an explicit `tool` into an MCP tool descriptor. */
 export function toMcpToolDescriptor(operation) {
+  if (!operation.input || typeof operation.input !== "object" || operation.input.type !== "object") {
+    throw new Error(`MCP tool ${operation.name} must declare an object-root input schema (type: "object").`);
+  }
   return {
     name: formatMcpToolName(operation.pluginId, operation.tool.name),
     description: `Kiroshi plugin tool ${operation.name} (target: ${operation.tool.target})`,
@@ -113,6 +116,13 @@ const unauthenticatedError = (reason) => ({
  * Creates the Controller's `/mcp` endpoint handler.
  */
 export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins, dispatcher, log = () => {} }) {
+  // Per-caller in-flight MCP `tools/call` requests indexed by caller scope + JSON-RPC request ID,
+  // so `notifications/cancelled` aborts ONLY that caller's own matching invocation.
+  const activeCalls = new Map(); // callerScopeKey -> Map<string, { abortController, callId, caller }>
+
+  const callerScopeKey = (verified) =>
+    verified.kind === "thread-session" ? `thread-session:${verified.sessionId}` : `user:${verified.user.userId}`;
+
   const sendJson = (response, status, body, cors, request) => {
     response.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -157,6 +167,15 @@ export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins,
     const id = rpc.id ?? null;
 
     if (isNotification) {
+      if (rpc.method === "notifications/cancelled" && rpc.params && Object.hasOwn(rpc.params, "requestId")) {
+        const reqKey = String(rpc.params.requestId);
+        const scope = callerScopeKey(verified);
+        const entry = activeCalls.get(scope)?.get(reqKey);
+        if (entry) {
+          entry.abortController.abort();
+          dispatcher.cancelCallerCall(entry.caller, entry.callId);
+        }
+      }
       return { status: 202, body: null };
     }
 
@@ -244,17 +263,35 @@ export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins,
         baseRevision: verified.baseRevision,
       };
 
-      const outcome = await dispatcher.dispatchCall({
-        caller,
-        request: {
-          callId: `mcp-${randomUUID()}`,
-          operation: operation.name,
-          target: { kind: operation.tool.target },
-          input: args,
-        },
-        apiVersion: API_VERSION,
-        signal,
-      });
+      const callId = `mcp-${randomUUID()}`;
+      const callAbort = new AbortController();
+      const scope = callerScopeKey(verified);
+      const reqKey = String(id);
+      let scopeMap = activeCalls.get(scope);
+      if (!scopeMap) {
+        scopeMap = new Map();
+        activeCalls.set(scope, scopeMap);
+      }
+      scopeMap.set(reqKey, { abortController: callAbort, callId, caller });
+
+      const combinedSignal = signal ? AbortSignal.any([signal, callAbort.signal]) : callAbort.signal;
+      let outcome;
+      try {
+        outcome = await dispatcher.dispatchCall({
+          caller,
+          request: {
+            callId,
+            operation: operation.name,
+            target: { kind: operation.tool.target },
+            input: args,
+          },
+          apiVersion: API_VERSION,
+          signal: combinedSignal,
+        });
+      } finally {
+        scopeMap.delete(reqKey);
+        if (scopeMap.size === 0) activeCalls.delete(scope);
+      }
 
       if (outcome.outcome === "result") {
         return {

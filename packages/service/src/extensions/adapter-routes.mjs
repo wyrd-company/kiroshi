@@ -2,7 +2,26 @@
 // requests, and thread-session renewal (keeping registration credentials strictly separated
 // from session credentials and never extending an approved session's end time).
 
-export function createAdapterRoutes({ accounts, pairings, authenticate, readJson, malformed, RequestError }) {
+export function createAdapterRoutes({ accounts, pairings, plugins = null, authenticate, readJson, malformed, RequestError }) {
+  /** Resolves manifest-only `{ pluginId, tool, operation, target }` mappings for a session's approved tools (zero placement or availability data). */
+  const approvedToolMappings = (tools) => {
+    if (!plugins || !Array.isArray(tools)) return [];
+    const mappings = [];
+    for (const grant of tools) {
+      const installed = plugins.getInstalledPlugin(grant.pluginId);
+      const ops = installed?.pinned?.manifest?.backend?.operations ?? [];
+      const op = ops.find((candidate) => candidate.tool?.name === grant.tool);
+      if (op?.tool) {
+        mappings.push({
+          pluginId: grant.pluginId,
+          tool: grant.tool,
+          operation: op.name,
+          target: op.tool.target,
+        });
+      }
+    }
+    return mappings;
+  };
   const verifyAdapterBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -109,7 +128,11 @@ export function createAdapterRoutes({ accounts, pairings, authenticate, readJson
       (request, [requestId]) => {
         const { adapter } = verifyAdapterBearer(request);
         try {
-          return [200, accounts.claimThreadSessionRequest(adapter, requestId)];
+          const claimed = accounts.claimThreadSessionRequest(adapter, requestId);
+          if (claimed?.status === "approved") {
+            return [200, { ...claimed, toolMappings: approvedToolMappings(claimed.tools) }];
+          }
+          return [200, claimed];
         } catch (error) {
           mapAccountError(error);
         }
@@ -204,14 +227,12 @@ export function createAdapterRoutes({ accounts, pairings, authenticate, readJson
           });
         }
         try {
-          return [
-            200,
-            accounts.renewThreadSession(token, {
-              ttlMs: body.ttlMs,
-              thread: body.thread,
-              tools: body.tools,
-            }),
-          ];
+          const renewed = accounts.renewThreadSession(token, {
+            ttlMs: body.ttlMs,
+            thread: body.thread,
+            tools: body.tools,
+          });
+          return [200, { ...renewed, toolMappings: approvedToolMappings(renewed.tools) }];
         } catch (error) {
           mapAccountError(error);
         }

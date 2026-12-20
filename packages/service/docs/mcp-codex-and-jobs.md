@@ -45,14 +45,31 @@ Coding agents such as Codex run on a T3 Code server's host alongside the local s
 5. **Renewal within approved end time:** While a `kthread_` token is still valid, the adapter may exchange it via `POST /api/thread-sessions/renew` for a rotated token with the exact same `(userId, environmentId, threadId, tools)` scope after the Controller rechecks pairing validity. Renewal rotates the token, revokes the superseded token, rejects scope changes and never extends `approvedExpiresAt`. Expiry, revocation (`DELETE /api/thread-sessions/<sessionId>`) or any scope change requires fresh user approval.
 6. **Discovery and nested `plugin.invoke`:** The adapter discovers usable approved tools strictly via `GET /api/v1/operations` and never requests `/api/v1/availability` or `/api/v1/assignment`. Tool calls invoke `POST /api/v1/calls` with `target` taken strictly from `operation.tool.target` and never from model arguments. An approved tool may delegate to an authorized non-tool operation via nested `plugin.invoke` on the Controller or its thread's own server within the shared remaining deadline; targeting another server fails with `invalid_input` (`target_conflict`).
 
-Launch the local stdio adapter beside Codex:
+Launch and manage the local stdio adapter beside Codex without placing credentials in process arguments or model inputs:
 
 ```sh
+# 1. Store the adapter registration token (`kadapter_`) in the keychain via stdin or `--token-file`:
+printf '%s\n' "$KIROSHI_ADAPTER_TOKEN" | \
+  node packages/service/bin/kiroshi-service.mjs mcp-adapter store-registration \
+  --adapter-id "<adapter-id>" \
+  --keychain ~/.kiroshi/codex-keychain.json
+
+# 2. Start the adapter for a thread; when no cached session exists, `--request-tools` initiates user approval and waits to claim `kthread_`:
 T3CODE_THREAD_ID="thread-123" \
   node packages/service/bin/kiroshi-service.mjs mcp-adapter \
   --controller http://127.0.0.1:3780 \
   --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json
+  --keychain ~/.kiroshi/codex-keychain.json \
+  --request-tools '[{"pluginId":"example.codex","tool":"inspect-thread"}]' \
+  --ttl-ms 900000
+
+# 3. Rotate a still-valid thread session without extending its approved end time:
+T3CODE_THREAD_ID="thread-123" \
+  node packages/service/bin/kiroshi-service.mjs mcp-adapter \
+  --controller http://127.0.0.1:3780 \
+  --adapter-id "<adapter-id>" \
+  --keychain ~/.kiroshi/codex-keychain.json \
+  --renew --renew-only
 ```
 
 ## Controller-owned background jobs

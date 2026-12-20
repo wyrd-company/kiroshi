@@ -441,6 +441,6 @@ export function createPluginRoutes({
           ],
         ]
       : []),
-    ...createAdapterRoutes({ accounts, pairings, authenticate, readJson, malformed, RequestError }),
+    ...createAdapterRoutes({ accounts, pairings, plugins, authenticate, readJson, malformed, RequestError }),
   ];
 }

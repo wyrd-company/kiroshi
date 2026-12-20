@@ -56,7 +56,12 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
   const latestThreadEntry = (sessionId) => {
     const entries = findActiveThreadEntries(sessionId);
     if (entries.length === 0) return null;
-    entries.sort((a, b) => (b[1].createdAt ?? 0) - (a[1].createdAt ?? 0));
+    entries.sort((a, b) => {
+      const aRevoked = a[1].revokedAt !== undefined ? 1 : 0;
+      const bRevoked = b[1].revokedAt !== undefined ? 1 : 0;
+      if (aRevoked !== bRevoked) return aRevoked - bRevoked;
+      return (b[1].createdAt ?? 0) - (a[1].createdAt ?? 0);
+    });
     return entries[0];
   };
 
@@ -87,7 +92,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
      * Issues an approved thread-session credential scoped to one user, one thread context and an
      * explicit list of approved tools. Only the user themselves may approve a session for their account.
      */
-    issueThreadSession(actor, { environmentId, threadId, tools, ttlMs: sessionTtlMs = 15 * 60 * 1000, baseRevision } = {}) {
+    issueThreadSession(actor, { environmentId, threadId, tools, ttlMs: sessionTtlMs = 15 * 60 * 1000, expiresAtMs = null, baseRevision } = {}) {
       if (!actor || !users[actor.userId]) {
         throw Object.assign(new Error("Sign in to Kiroshi first."), { status: 401, code: "unauthenticated", reason: "invalid" });
       }
@@ -97,13 +102,26 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       if (!Array.isArray(tools) || tools.length === 0 || tools.some((t) => !t || typeof t.pluginId !== "string" || typeof t.tool !== "string")) {
         throw Object.assign(new Error("Provide at least one approved { pluginId, tool } entry."), { status: 400, code: "invalid_input", reason: "malformed_request" });
       }
-      const boundedTtl = Math.min(Math.max(1_000, Number(sessionTtlMs) || 15 * 60 * 1000), ttlMs);
       const now = clock();
+      let approvedExpiresAt;
+      if (typeof expiresAtMs === "number" && Number.isFinite(expiresAtMs)) {
+        if (expiresAtMs <= now) {
+          throw Object.assign(new Error("The approved session expiry has already elapsed; request fresh approval."), {
+            status: 409,
+            code: "refused",
+            reason: "stale_confirmation",
+            names: [threadId],
+          });
+        }
+        approvedExpiresAt = Math.min(expiresAtMs, now + ttlMs);
+      } else {
+        const boundedTtl = Math.min(Math.max(1_000, Number(sessionTtlMs) || 15 * 60 * 1000), ttlMs);
+        approvedExpiresAt = now + boundedTtl;
+      }
       const sessionId = `tsess-${randomUUID()}`;
       const token = `${THREAD_SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const key = digest(token);
       const normalizedTools = tools.map((t) => ({ pluginId: t.pluginId, tool: t.tool }));
-      const approvedExpiresAt = now + boundedTtl;
       threadSessions[key] = {
         sessionId,
         userId: actor.userId,
@@ -306,6 +324,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       }
       const now = clock();
       const boundedTtl = Math.min(Math.max(1_000, Number(requestedTtlMs) || 15 * 60 * 1000), ttlMs);
+      const proposedExpiresAtMs = now + boundedTtl;
       const requestId = `treq-${randomUUID()}`;
       const record = {
         requestId,
@@ -316,8 +335,9 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         threadId: threadId.trim(),
         requestedTools: tools.map((t) => ({ pluginId: t.pluginId, tool: t.tool })),
         requestedTtlMs: boundedTtl,
-        proposedExpiresAt: new Date(now + boundedTtl).toISOString(),
-        requestExpiresAt: now + APPROVAL_REQUEST_TTL_MS,
+        proposedExpiresAtMs,
+        proposedExpiresAt: new Date(proposedExpiresAtMs).toISOString(),
+        requestExpiresAt: Math.min(now + APPROVAL_REQUEST_TTL_MS, proposedExpiresAtMs),
         status: "pending", // pending | approved | denied | claimed | expired
         createdAt: new Date(now).toISOString(),
         issued: null,
@@ -372,7 +392,8 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
           reason: "not_owner",
         });
       }
-      if (record.status === "pending" && record.requestExpiresAt <= clock()) {
+      const now = clock();
+      if (record.status === "pending" && (record.requestExpiresAt <= now || (overrideTtlMs === undefined && record.proposedExpiresAtMs <= now))) {
         record.status = "expired";
       }
       if (record.status !== "pending") {
@@ -384,12 +405,11 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         });
       }
       const approvedTools = tools !== undefined ? tools : record.requestedTools;
-      const approvedTtl = overrideTtlMs !== undefined ? overrideTtlMs : record.requestedTtlMs;
       const issued = this.issueThreadSession(actor, {
         environmentId: record.environmentId,
         threadId: record.threadId,
         tools: approvedTools,
-        ttlMs: approvedTtl,
+        ...(overrideTtlMs !== undefined ? { ttlMs: overrideTtlMs } : { expiresAtMs: record.proposedExpiresAtMs }),
         baseRevision,
       });
       record.status = "approved";

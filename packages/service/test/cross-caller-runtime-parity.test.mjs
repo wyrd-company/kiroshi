@@ -573,6 +573,14 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
         method: "tools/call",
         params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
       });
+      const revCodexList = await codex.handleMessage({ jsonrpc: "2.0", id: `rev-codex-list-${label}`, method: "tools/list" });
+      assert.deepEqual(revCodexList.result.tools, [], `${label}: Codex discovery stays filtered after grant revocation`);
+      const revCodexCall = await codex.handleMessage({
+        jsonrpc: "2.0",
+        id: `rev-codex-call-${label}`,
+        method: "tools/call",
+        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
+      });
       nowMs += 5_000;
       await controller.extensions.jobs.tick(nowMs);
       const revJobRec = (await controller.v1(`jobs/${encodeURIComponent(ctrlJob.body.instanceId)}/records`, { session: anaSession })).body.records.at(-1);
@@ -580,6 +588,9 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
       assert.equal(revHttp.body.error.reason, "grant_missing");
       assert.equal(revMcp.body.result.structuredContent.error.code, "denied");
       assert.equal(revMcp.body.result.structuredContent.error.reason, "grant_missing");
+      assert.equal(revCodexCall.result.isError, true, `${label}: Codex call fails after grant revocation`);
+      assert.equal(revCodexCall.result.structuredContent.error.code, "denied", `${label}: Codex error code parity`);
+      assert.equal(revCodexCall.result.structuredContent.error.reason, "grant_missing", `${label}: Codex error reason parity`);
       assert.equal(revJobRec.state, "denied");
       assert.equal(revJobRec.error.reason, "grant_missing");
 
