@@ -205,6 +205,9 @@ export function createOperationDispatcher({
     explicitDeadlineAt = null,
     signal = null,
     depth = 0,
+    recordId = undefined,
+    onAccepted = null,
+    onInvocationStarted = null,
   }) {
     const callerModel = buildCallerModel(caller);
     const now = clock();
@@ -410,6 +413,9 @@ export function createOperationDispatcher({
       }
 
       const invocationId = `inv-${randomUUID()}`;
+      try {
+        onInvocationStarted?.(invocationId);
+      } catch {}
       const invocationVersion = plugin.version;
       const abortController = new AbortController();
       let settled = false;
@@ -613,8 +619,12 @@ export function createOperationDispatcher({
           };
         }
         if (target.kind === "controller") {
+          try {
+            onAccepted?.();
+          } catch {}
           return await controllerWorkerHost.invoke({
             invocationId,
+            ...(recordId !== undefined ? { recordId } : {}),
             callId: request.callId,
             userId: callerModel.userId,
             pluginId: plugin.pluginId,
@@ -662,6 +672,7 @@ export function createOperationDispatcher({
               deadlineAt,
             }),
           validateResult: (op, value) => validateSchema(op.result, value),
+          onAccepted,
         });
         remoteStopFn = dispatched.stop;
         return await dispatched.promise;
@@ -693,7 +704,19 @@ export function createOperationDispatcher({
     },
 
     /** Dispatches a user-scoped background job invocation through the exact same authorization path. */
-    async invokeJob({ userId, operation, target, input, thread, deadlineMs, signal = null, callId = `job-${randomUUID()}` }) {
+    async invokeJob({
+      userId,
+      operation,
+      target,
+      input,
+      thread,
+      deadlineMs,
+      signal = null,
+      callId = `job-${randomUUID()}`,
+      recordId = undefined,
+      onAccepted = null,
+      onInvocationStarted = null,
+    }) {
       const user = accounts.user(userId);
       if (!user) {
         return {
@@ -716,6 +739,9 @@ export function createOperationDispatcher({
         apiVersion: API_VERSION,
         admitInLedger: true,
         signal,
+        recordId,
+        onAccepted,
+        onInvocationStarted,
       });
     },
 

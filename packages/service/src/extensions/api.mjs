@@ -14,6 +14,7 @@ import { HostOperationConfigError, PackageSourceError, PluginLifecycleError } fr
 import { createAgentRoutes } from "./agent-routes.mjs";
 import { AgentApiError } from "./agents.mjs";
 import { ConfigurationRequestError } from "./configuration.mjs";
+import { JobError } from "./jobs.mjs";
 import { PairingError } from "./pairings.mjs";
 import { createPluginRoutes } from "./plugin-routes.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
@@ -86,7 +87,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, dispatcher = null, hostOperations = null, log = () => {} }) {
+export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, dispatcher = null, hostOperations = null, jobs = null, log = () => {} }) {
   const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -187,7 +188,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       return [200, recordedSession(marking.session)];
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
-    ...createPluginRoutes({ accounts, pairings, agents, plugins, dispatcher, hostOperations, authenticate, contractCaller, readJson, malformed, RequestError }),
+    ...createPluginRoutes({ accounts, pairings, agents, plugins, dispatcher, hostOperations, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
   ];
 
   // Every API answer is logged with its route, status and the caller's Origin header, never a body.
@@ -313,6 +314,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
             send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request, extra);
           } else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof ConfigurationRequestError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
+          else if (error instanceof JobError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof PluginLifecycleError || error instanceof PackageSourceError || error instanceof HostOperationConfigError) {
             send(response, error.status ?? 400, { error: { code: error.code ?? "invalid_input", message: error.message, ...(error.details ?? {}) } }, cors, request);
           } else {

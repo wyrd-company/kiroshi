@@ -15,6 +15,7 @@ import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
 import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
+import { createJobScheduler } from "./jobs.mjs";
 import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
@@ -46,8 +47,10 @@ export function createExtensions({
   settings,
   combined = false,
   agentOptions = {},
+  jobOptions = {},
   workerLimits = {},
   connectionExecutor = null,
+  clock = Date.now,
   log = () => {},
   connector,
   discover,
@@ -61,6 +64,7 @@ export function createExtensions({
     issuer: settings.oidc.issuer,
     owners: settings.owners,
     ttlMs: settings.sessionTtlMs,
+    clock,
     onSessionCreate: () => ({ baseRevision: configuration.latestBaseRevision() }),
   });
   const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
@@ -97,6 +101,18 @@ export function createExtensions({
     pluginManager: plugins,
     controllerWorkerHost,
     hostOperations,
+    clock,
+    log,
+  });
+  const jobs = createJobScheduler({
+    dir,
+    accounts,
+    pairings,
+    agents,
+    plugins,
+    dispatcher,
+    clock,
+    tickIntervalMs: jobOptions.tickIntervalMs ?? 0,
     log,
   });
   pairings.attachEvents(events);
@@ -122,6 +138,7 @@ export function createExtensions({
     plugins,
     dispatcher,
     hostOperations,
+    jobs,
     log,
   });
   const controllerUi = createControllerUi({ origin, log });
@@ -138,12 +155,14 @@ export function createExtensions({
     controllerWorkerHost,
     hostOperations,
     dispatcher,
-    /** Recovers the Controller worker journal and validates installed plugins before accepting calls. */
+    jobs,
+    /** Recovers the Controller worker journal, validates installed plugins, and recovers background jobs before accepting calls. */
     initialize() {
       initPromise ??= (async () => {
-        await controllerWorkerHost.recover();
+        const recovery = await controllerWorkerHost.recover();
         const startup = await plugins.validateStartup();
         agents.syncAfterPluginMutation(null, "startup", "");
+        jobs.recover(clock(), recovery?.reports ?? []);
         return startup;
       })();
       return initPromise;
@@ -176,6 +195,7 @@ export function createExtensions({
     },
     async close() {
       unsubConfigAvailability?.();
+      jobs.close();
       dispatcher.close();
       await agents.close();
       await events.close();

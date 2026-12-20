@@ -142,6 +142,8 @@ export function createAgents({
   let eventsBridge = null;
   let pluginsBridge = null;
   let dispatcherBridge = null;
+  const assignmentListeners = new Set();
+  const reportListeners = new Set();
 
   const getRuntime = (agentId) => {
     let entry = runtimeState.get(agentId);
@@ -294,6 +296,12 @@ export function createAgents({
       }
     }
     eventsBridge?.notifyAvailabilityChanged?.();
+    const snapshot = controllerModel([]);
+    for (const listener of [...assignmentListeners]) {
+      try {
+        listener(snapshot);
+      } catch {}
+    }
   };
 
   const wsServer = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
@@ -675,6 +683,13 @@ export function createAgents({
         // Record journal reports idempotently through the contract's recordReports.
         const journalResult = recordReports(stored.journalReports ?? [], message.journal);
         stored.journalReports = [...journalResult.recorded];
+        for (const item of message.journal) {
+          for (const listener of [...reportListeners]) {
+            try {
+              listener(item);
+            } catch {}
+          }
+        }
 
         // Record termination reports idempotently, acknowledging only those listed in this report.
         const knownTermIds = new Set((stored.terminationReports ?? []).map((item) => item.invocationId));
@@ -683,6 +698,11 @@ export function createAgents({
           if (!knownTermIds.has(item.invocationId)) {
             stored.terminationReports.push(item);
             knownTermIds.add(item.invocationId);
+          }
+          for (const listener of [...reportListeners]) {
+            try {
+              listener(item);
+            } catch {}
           }
           ackedTerminated.push(item.invocationId);
         }
@@ -1280,6 +1300,7 @@ export function createAgents({
       authorizeAgentHostOp,
       runControllerHostOp,
       validateResult,
+      onAccepted = null,
     }) {
       const targetNamed = { kind: "server", environmentId: target.environmentId };
       const failNow = (reason, message) => ({
@@ -1405,6 +1426,9 @@ export function createAgents({
         },
         onAccepted() {
           answered = "accepted";
+          try {
+            onAccepted?.();
+          } catch {}
           if (withdrawn && !serverLost && !revoked && !conn.revoking) {
             sendCancelOnce("withdrawn");
           }
@@ -1678,6 +1702,18 @@ export function createAgents({
         conn.sendFrame({ type: "end_pairing", pairingId });
       });
       return deletion;
+    },
+
+    /** Registers a listener invoked whenever the Controller's effective assignment changes. */
+    onAssignmentChanged(listener) {
+      assignmentListeners.add(listener);
+      return () => assignmentListeners.delete(listener);
+    },
+
+    /** Registers a listener invoked whenever an Agent delivers a journal or termination report. */
+    onReportRecorded(listener) {
+      reportListeners.add(listener);
+      return () => reportListeners.delete(listener);
     },
 
     /** For tests: recorded transcripts for every Agent connection handled by this Controller. */

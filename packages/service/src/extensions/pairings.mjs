@@ -216,10 +216,19 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
   let ended = readRecord(endedFile, []);
   const live = new Map();
   const making = new Set();
+  const pairingCreatedListeners = new Set();
   const pairingEndedListeners = new Set();
   const now = () => new Date(clock()).toISOString();
   const credentialFile = (pairingId) => join(credentials, `${pairingId}.json`);
   let eventsRef = events;
+
+  const notifyCreatedListeners = (record) => {
+    for (const listener of [...pairingCreatedListeners]) {
+      try {
+        listener(record);
+      } catch {}
+    }
+  };
 
   const notifyEndedListeners = (record) => {
     for (const listener of [...pairingEndedListeners]) {
@@ -395,6 +404,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     writeRecord(recordsFile, records);
     live.set(pairingId, holder);
     log("paired", { pairing: pairingId, user: user.userId, environmentId, holder: "controller", sessionId: session.sessionId });
+    notifyCreatedListeners(record);
     eventsRef?.notifyAvailabilityChanged?.(user.userId);
     return view(record);
   };
@@ -443,6 +453,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     records[pairingId] = record;
     writeRecord(recordsFile, records);
     log("paired", { pairing: pairingId, user: user.userId, environmentId, holder: agent.agentId, sessionId: record.sessionId });
+    notifyCreatedListeners(record);
     eventsRef?.notifyAvailabilityChanged?.(user.userId);
     return view(record);
   };
@@ -451,6 +462,12 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     /** Attaches the events component once constructed. */
     attachEvents(nextEvents) {
       eventsRef = nextEvents;
+    },
+
+    /** Registers a listener invoked whenever any pairing is created. Returns an unsubscribe fn. */
+    onPairingCreated(listener) {
+      pairingCreatedListeners.add(listener);
+      return () => pairingCreatedListeners.delete(listener);
     },
 
     /** Registers a listener invoked whenever any pairing ends or is rejected. Returns an unsubscribe fn. */

@@ -46,12 +46,17 @@ export async function startController({
   extraOptions = {},
   agentOptions = {},
   localAgentOptions = {},
+  jobOptions = {},
   workerLimits = {},
   connectionExecutor = null,
+  clock = Date.now,
+  stateDir = null,
+  buildDir = null,
+  listenPort = null,
 }) {
-  const port = await freePort();
-  const state = join(scratch, `controller-${port}`);
-  const build = makeBuild(join(scratch, `build-${port}`), `build-${port}`);
+  const port = listenPort ?? (await freePort());
+  const state = stateDir ?? join(scratch, `controller-${port}`);
+  const build = buildDir ?? makeBuild(join(scratch, `build-${port}`), `build-${port}`);
   const origin = `http://127.0.0.1:${port}`;
   provider.clients?.["kiroshi-personal"]?.redirectUris?.push(`${origin}/oauth/callback`);
   const rawOpts = {
@@ -71,8 +76,10 @@ export async function startController({
     connector,
     agentOptions: { heartbeatMs: 5_000, recordTranscripts: true, ...agentOptions },
     localAgentOptions: { heartbeatMs: 5_000, probeMs: 1_500, retryBaseMs: 50, retryMaxMs: 250, recordTranscripts: true, ...localAgentOptions },
+    jobOptions,
     workerLimits,
     connectionExecutor,
+    clock,
     log: (event, fields) => events.push({ event, ...fields }),
   });
 

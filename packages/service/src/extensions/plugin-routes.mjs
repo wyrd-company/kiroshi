@@ -32,6 +32,7 @@ export function createPluginRoutes({
   plugins,
   dispatcher,
   hostOperations,
+  jobs = null,
   authenticate,
   contractCaller,
   readJson,
@@ -134,11 +135,21 @@ export function createPluginRoutes({
     ],
     [
       "GET",
-      /^v1\/jobs\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/records$/u,
-      (request) => {
+      /^v1\/jobs\/([^/]+)\/records$/u,
+      (request, [rawInstanceId]) => {
         const verified = contractCaller(request);
-        enforceRead(verified, "job-records");
-        return [200, { records: [] }];
+        const { caller } = enforceRead(verified, "job-records");
+        let instanceId;
+        try {
+          instanceId = decodeURIComponent(rawInstanceId);
+        } catch {
+          throw malformed("Invalid job instanceId.");
+        }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(instanceId)) {
+          throw malformed("Invalid job instanceId.");
+        }
+        if (!jobs) return [200, { records: [] }];
+        return [200, jobs.getRecords(caller, instanceId)];
       },
     ],
 
@@ -379,6 +390,57 @@ export function createPluginRoutes({
         return [200, hostOperations.removeConnection(user, name)];
       },
     ],
+    ...(jobs
+      ? [
+          [
+            "GET",
+            /^jobs$/u,
+            (request) => {
+              const { user } = authenticate(request);
+              return [200, { jobs: jobs.listJobs(user) }];
+            },
+          ],
+          [
+            "POST",
+            /^jobs$/u,
+            async (request) => {
+              const { user } = authenticate(request);
+              const body = await readJson(request);
+              if (typeof body !== "object" || body === null || Array.isArray(body)) {
+                throw malformed("Send { pluginId, job, environmentId?, input?, intervalMs?, startAt? }.");
+              }
+              return [201, jobs.enableJob(user, body)];
+            },
+          ],
+          [
+            "DELETE",
+            /^jobs\/([^/]+)$/u,
+            (request, [rawInstanceId]) => {
+              const { user } = authenticate(request);
+              let instanceId;
+              try {
+                instanceId = decodeURIComponent(rawInstanceId);
+              } catch {
+                throw malformed("Invalid job instanceId.");
+              }
+              return [200, jobs.disableJob(user, instanceId)];
+            },
+          ],
+          [
+            "POST",
+            /^jobs\/tick$/u,
+            async (request) => {
+              const { user } = authenticate(request);
+              if (!user.owner) {
+                throw new RequestError(403, { code: "denied", reason: "not_owner", message: "Only a service owner can trigger a scheduler tick." });
+              }
+              const body = (await readJson(request)) ?? {};
+              const records = await jobs.tick(typeof body?.now === "number" ? body.now : undefined);
+              return [200, { dispatched: records.length }];
+            },
+          ],
+        ]
+      : []),
     ...createAdapterRoutes({ accounts, pairings, authenticate, readJson, malformed, RequestError }),
   ];
 }
