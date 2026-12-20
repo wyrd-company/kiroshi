@@ -10,6 +10,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { auditNpmTarball, packKiroshiNpm } from "../../../scripts/packaging/pack-npm.mjs";
+import { startSyntheticT3Server, writeSyntheticMemoPlugin } from "../../../scripts/packaging/synthetic-t3-server.mjs";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
 
@@ -348,7 +349,8 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   assert.equal(readyRb.build, artV1.provenance.frontendBuild.id);
   assert.equal(await rollbackProc.stop(), 0);
 
-  // 3) Authenticated extension path + combined mode + separate Agent role + restart persistence.
+  // 3) Authenticated extension path + real combined mode + separate Agent role + paired plugin
+  //    execution & retained state across restart without reinstalling plugins.
   const combinedPort = await freePort();
   const combinedOrigin = `http://127.0.0.1:${combinedPort}`;
   const provider = await startProvider({
@@ -356,12 +358,92 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   });
   t.after(() => provider.close());
 
-  const localT3 = await startSyntheticT3DescriptorServer({ environmentId: "env-local-1", label: "Local T3" });
-  const remoteT3 = await startSyntheticT3DescriptorServer({ environmentId: "env-remote-2", label: "Remote T3" });
+  const localT3 = await startSyntheticT3Server({ environmentId: "env-local-1", label: "Local T3" });
+  const remoteT3 = await startSyntheticT3Server({ environmentId: "env-remote-2", label: "Remote T3" });
   t.after(() => localT3.close());
   t.after(() => remoteT3.close());
 
+  const apiCall = async (origin, path, { method = "GET", session, body, v1 = false } = {}) => {
+    const res = await fetch(`${origin}/api/${path}`, {
+      method,
+      headers: {
+        Origin: "t3code://app",
+        ...(session ? { Authorization: `Bearer ${session}` } : {}),
+        ...(v1 ? { "Kiroshi-Api-Version": "1.0" } : {}),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+
+  const applyChangeWithConfirm = async (origin, session, change) => {
+    const first = await apiCall(origin, "v1/changes", { method: "POST", session, v1: true, body: { change } });
+    if (first.status === 200 && first.body?.outcome === "confirmation_required") {
+      return apiCall(origin, "v1/changes", {
+        method: "POST",
+        session,
+        v1: true,
+        body: { change, confirm: first.body.exposure },
+      });
+    }
+    return first;
+  };
+
+  const waitAgent = async (origin, session, predicate, label) => {
+    const deadline = Date.now() + 15_000;
+    let last = null;
+    while (Date.now() < deadline) {
+      const res = await apiCall(origin, "v1/agents", { session, v1: true });
+      last = res.body;
+      const hit = res.body?.agents?.find(predicate);
+      if (hit) return hit;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(last)}`);
+  };
+
   const combinedState = join(scratch, "state-combined");
+  // First start combined Controller to mint enrollment codes for both local and remote Agents.
+  const combinedBoot = spawnBin(binV1, [
+    "run",
+    "--role",
+    "controller",
+    "--state",
+    combinedState,
+    "--origin",
+    combinedOrigin,
+    "--oidc-issuer",
+    provider.issuer,
+    "--oidc-client-id",
+    "kiroshi-npm",
+    "--owners",
+    JSON.stringify(["alice-subject"]),
+  ]);
+  t.after(() => combinedBoot.stop());
+  const combinedReady0 = await combinedBoot.waitForEvent("ready");
+  await combinedBoot.waitForEvent("activated");
+
+  const signedIn = await signInBrowser(combinedOrigin);
+  assert.equal(signedIn.user.owner, true);
+
+  const localEnrollCode = (
+    await apiCall(combinedOrigin, "agents/enrollment-codes", {
+      method: "POST",
+      session: signedIn.session,
+      body: { name: "Local Combined Agent", ttlSeconds: 600 },
+    })
+  ).body.code;
+  const remoteEnrollCode = (
+    await apiCall(combinedOrigin, "agents/enrollment-codes", {
+      method: "POST",
+      session: signedIn.session,
+      body: { name: "Remote Agent", ttlSeconds: 600 },
+    })
+  ).body.code;
+  assert.equal(await combinedBoot.stop(), 0);
+
+  // Start REAL combined mode (Controller + local Agent alongside localT3).
   const combinedProc1 = spawnBin(binV1, [
     "run",
     "--role",
@@ -378,48 +460,37 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     JSON.stringify(["alice-subject"]),
     "--agent-server",
     localT3.url,
+    "--agent-enroll-code",
+    localEnrollCode,
   ]);
   t.after(() => combinedProc1.stop());
   const combinedReady1 = await combinedProc1.waitForEvent("ready");
   await combinedProc1.waitForEvent("activated");
   assert.equal(combinedReady1.combinedMode, true);
+  assert.equal(combinedReady1.fingerprint, combinedReady0.fingerprint);
 
-  // Sign in via browser OIDC + POST confirmation.
-  const signedIn = await signInBrowser(combinedOrigin);
-  assert.equal(signedIn.user.owner, true);
-
-  // Persist a team base configuration layer.
-  const baseRes = await fetch(`${combinedOrigin}/api/configuration/base`, {
-    method: "POST",
-    headers: {
-      Origin: "t3code://app",
-      Authorization: `Bearer ${signedIn.session}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      expectedRevision: 0,
-      layer: {
-        id: "base",
-        name: "Team Base",
-        plugins: { "demo.plugin": { enabled: true, settings: { greeting: "hello-npm" } } },
-      },
-    }),
+  // Approve local combined Agent and pair localT3 through it.
+  const localPending = await waitAgent(
+    combinedOrigin,
+    signedIn.session,
+    (a) => a.server?.environmentId === "env-local-1",
+    "local combined Agent enrollment",
+  );
+  const approveLocal = await applyChangeWithConfirm(combinedOrigin, signedIn.session, {
+    kind: "agent.approve",
+    agentId: localPending.agentId,
   });
-  assert.equal(baseRes.status, 201, `base config failed: ${await baseRes.clone().text()}`);
+  assert.equal(approveLocal.status, 200, JSON.stringify(approveLocal.body));
+  await waitAgent(combinedOrigin, signedIn.session, (a) => a.agentId === localPending.agentId && a.connected, "local Agent connected");
 
-  // Create enrollment code and enroll a separate standalone Agent running from the installed npm package.
-  const enrollCodeRes = await fetch(`${combinedOrigin}/api/agents/enrollment-codes`, {
+  const pairLocal = await apiCall(combinedOrigin, "pairings", {
     method: "POST",
-    headers: {
-      Origin: "t3code://app",
-      Authorization: `Bearer ${signedIn.session}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ name: "Remote Agent", ttlSeconds: 600 }),
+    session: signedIn.session,
+    body: { link: localT3.mintPairingLink(), environmentId: "env-local-1" },
   });
-  assert.equal(enrollCodeRes.status, 201, `enroll code failed: ${await enrollCodeRes.clone().text()}`);
-  const { code: agentCode } = await enrollCodeRes.json();
+  assert.equal(pairLocal.status, 201, `local pairing failed: ${JSON.stringify(pairLocal.body)}`);
 
+  // Enroll & approve separate standalone Agent alongside remoteT3, then pair remoteT3 through it.
   const remoteAgentState = join(scratch, "state-remote-agent");
   const agentProc1 = spawnBin(binV1, [
     "run",
@@ -432,26 +503,151 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     "--server",
     remoteT3.url,
     "--enroll-code",
-    agentCode,
+    remoteEnrollCode,
   ]);
   t.after(() => agentProc1.stop());
   const enrolledEv = await agentProc1.waitForEvent("agent-enrolled");
   await agentProc1.waitForEvent("agent-ready");
 
-  // Approve the separate Agent on the Controller.
-  const approveRes = await fetch(`${combinedOrigin}/api/v1/changes`, {
-    method: "POST",
-    headers: {
-      Origin: "t3code://app",
-      Authorization: `Bearer ${signedIn.session}`,
-      "Kiroshi-Api-Version": "1.0",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ change: { kind: "agent.approve", agentId: enrolledEv.agentId } }),
+  const approveRemote = await applyChangeWithConfirm(combinedOrigin, signedIn.session, {
+    kind: "agent.approve",
+    agentId: enrolledEv.agentId,
   });
-  assert.equal(approveRes.status, 200, `agent approve failed: ${await approveRes.clone().text()}`);
+  assert.equal(approveRemote.status, 200, JSON.stringify(approveRemote.body));
+  await waitAgent(combinedOrigin, signedIn.session, (a) => a.agentId === enrolledEv.agentId && a.connected, "remote Agent connected");
 
-  // Stop both combined Controller and separate Agent, then restart both from their external state directories.
+  const pairRemote = await apiCall(combinedOrigin, "pairings", {
+    method: "POST",
+    session: signedIn.session,
+    body: { link: remoteT3.mintPairingLink(), environmentId: "env-remote-2" },
+  });
+  assert.equal(pairRemote.status, 201, `remote pairing failed: ${JSON.stringify(pairRemote.body)}`);
+
+  // Install, trust, pin, grant, enable, and bind stateful plugin `example.memo@1.0.0` to BOTH Agents!
+  const memoDir = writeSyntheticMemoPlugin(join(scratch, "plugin-memo"));
+  const stagedPlugin = await apiCall(combinedOrigin, "plugins/stage", {
+    method: "POST",
+    session: signedIn.session,
+    body: { kind: "local", directory: memoDir },
+  });
+  assert.equal(stagedPlugin.status, 201, JSON.stringify(stagedPlugin.body));
+  const trustedPlugin = await apiCall(combinedOrigin, "plugins/trust", {
+    method: "POST",
+    session: signedIn.session,
+    body: { stagedId: stagedPlugin.body.stagedId },
+  });
+  assert.equal(trustedPlugin.status, 201, JSON.stringify(trustedPlugin.body));
+
+  const granted = await apiCall(combinedOrigin, "plugins/example.memo/grants", {
+    method: "POST",
+    session: signedIn.session,
+    body: { access: ["state.read", "state.write"] },
+  });
+  assert.equal(granted.status, 200, JSON.stringify(granted.body));
+
+  const baseRes = await apiCall(combinedOrigin, "configuration/base", {
+    method: "POST",
+    session: signedIn.session,
+    body: {
+      expectedRevision: 0,
+      layer: {
+        id: "base",
+        name: "Team Base",
+        plugins: { "example.memo": { enabled: true, settings: {} } },
+      },
+    },
+  });
+  assert.equal(baseRes.status, 201, JSON.stringify(baseRes.body));
+  const personalRes = await apiCall(combinedOrigin, "configuration/personal", {
+    method: "PUT",
+    session: signedIn.session,
+    body: {
+      expectedRevision: 0,
+      layers: [{ id: "enable-memo", name: "Enable Memo", plugins: { "example.memo": { enabled: true, settings: {} } } }],
+    },
+  });
+  assert.equal(personalRes.status, 200, JSON.stringify(personalRes.body));
+
+  assert.equal(
+    (
+      await applyChangeWithConfirm(combinedOrigin, signedIn.session, {
+        kind: "policy.put",
+        policy: "policy-memo",
+        plugins: ["example.memo"],
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await applyChangeWithConfirm(combinedOrigin, signedIn.session, {
+        kind: "reach.confirm",
+        target: { kind: "agent", agentId: localPending.agentId, environmentId: "env-local-1" },
+        stores: ["controller"],
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await applyChangeWithConfirm(combinedOrigin, signedIn.session, {
+        kind: "binding.create",
+        policy: "policy-memo",
+        selector: { kind: "agent", agentId: localPending.agentId },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await applyChangeWithConfirm(combinedOrigin, signedIn.session, {
+        kind: "binding.create",
+        policy: "policy-memo",
+        selector: { kind: "agent", agentId: enrolledEv.agentId },
+      })
+    ).status,
+    200,
+  );
+
+  // Confirm BOTH Agents acknowledge the real plugin assignment (`example.memo@1.0.0`).
+  const hasMemoActive = (a) =>
+    a.connected &&
+    a.acknowledged?.revision > 0 &&
+    a.acknowledged.active?.some((p) => p.pluginId === "example.memo" && p.version === "1.0.0");
+  await waitAgent(combinedOrigin, signedIn.session, (a) => a.agentId === localPending.agentId && hasMemoActive(a), "local Agent active plugin");
+  await waitAgent(combinedOrigin, signedIn.session, (a) => a.agentId === enrolledEv.agentId && hasMemoActive(a), "remote Agent active plugin");
+
+  // Invoke pinned, paired plugin operation writing durable state on BOTH local combined Agent and remote Agent.
+  const writeLocal = await apiCall(combinedOrigin, "v1/calls", {
+    method: "POST",
+    session: signedIn.session,
+    v1: true,
+    body: {
+      callId: "call-local-write",
+      operation: "example.memo/v1/kv",
+      target: { kind: "server", environmentId: "env-local-1" },
+      input: { key: "npm-local", value: "retained-local-v1" },
+    },
+  });
+  assert.equal(writeLocal.status, 200, JSON.stringify(writeLocal.body));
+  assert.equal(writeLocal.body.result.written, true);
+
+  const writeRemote = await apiCall(combinedOrigin, "v1/calls", {
+    method: "POST",
+    session: signedIn.session,
+    v1: true,
+    body: {
+      callId: "call-remote-write",
+      operation: "example.memo/v1/kv",
+      target: { kind: "server", environmentId: "env-remote-2" },
+      input: { key: "npm-remote", value: "retained-remote-v1" },
+    },
+  });
+  assert.equal(writeRemote.status, 200, JSON.stringify(writeRemote.body));
+  assert.equal(writeRemote.body.result.written, true);
+
+  // Stop BOTH combined Controller and separate Agent, then restart both from their external state
+  // WITHOUT enroll codes, WITHOUT re-pairing, and WITHOUT reinstalling the plugin!
   assert.equal(await agentProc1.stop(), 0);
   assert.equal(await combinedProc1.stop(), 0);
 
@@ -477,19 +673,6 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   await combinedProc2.waitForEvent("activated");
   assert.equal(combinedReady2.fingerprint, combinedReady1.fingerprint);
 
-  // Verify session, configuration layer, and approved Agent record survived Controller restart.
-  const sessionCheck = await fetch(`${combinedOrigin}/api/auth/session`, {
-    headers: { Origin: "t3code://app", Authorization: `Bearer ${signedIn.session}` },
-  });
-  assert.equal(sessionCheck.status, 200);
-  const cfgCheck = await (
-    await fetch(`${combinedOrigin}/api/configuration`, {
-      headers: { Origin: "t3code://app", Authorization: `Bearer ${signedIn.session}` },
-    })
-  ).json();
-  assert.equal(cfgCheck.base.latest.revision, 1);
-
-  // Restart separate Agent without --enroll-code -> reuses its persisted Ed25519 key & reconnects.
   const agentProc2 = spawnBin(binV1, [
     "run",
     "--role",
@@ -508,25 +691,50 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   assert.equal(agentReady2.fingerprint, enrolledEv.fingerprint);
   assert.equal(agentReady2.version, "0.1.0-test.1");
 
-  // Verify the Controller sees the reconnected Agent as connected & reporting the exact npm version!
-  let agentsList;
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const res = await fetch(`${combinedOrigin}/api/v1/agents`, {
-      headers: {
-        Origin: "t3code://app",
-        Authorization: `Bearer ${signedIn.session}`,
-        "Kiroshi-Api-Version": "1.0",
-      },
-    });
-    agentsList = await res.json();
-    const found = agentsList.agents?.find((a) => a.agentId === enrolledEv.agentId);
-    if (found?.connected && found?.runtime?.kiroshi === "0.1.0-test.1") break;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  const reconnected = agentsList.agents.find((a) => a.agentId === enrolledEv.agentId);
-  assert.equal(reconnected.connected, true);
-  assert.equal(reconnected.runtime.kiroshi, "0.1.0-test.1");
+  // Wait for BOTH Agents to reconnect, confirm their paired servers (`ready: true`), and reconcile `example.memo@1.0.0`.
+  const reconnectedLocal = await waitAgent(
+    combinedOrigin,
+    signedIn.session,
+    (a) => a.agentId === localPending.agentId && hasMemoActive(a) && a.ready === true,
+    "restarted local Agent reconciled & ready",
+  );
+  const reconnectedRemote = await waitAgent(
+    combinedOrigin,
+    signedIn.session,
+    (a) => a.agentId === enrolledEv.agentId && hasMemoActive(a) && a.ready === true,
+    "restarted remote Agent reconciled & ready",
+  );
+  assert.equal(reconnectedLocal.runtime.kiroshi, "0.1.0-test.1");
+  assert.equal(reconnectedRemote.runtime.kiroshi, "0.1.0-test.1");
+
+  // Repeat plugin operations after restart WITHOUT reinstalling -> retained data survives!
+  const readLocal = await apiCall(combinedOrigin, "v1/calls", {
+    method: "POST",
+    session: signedIn.session,
+    v1: true,
+    body: {
+      callId: "call-local-read",
+      operation: "example.memo/v1/kv",
+      target: { kind: "server", environmentId: "env-local-1" },
+      input: { key: "npm-local" },
+    },
+  });
+  assert.equal(readLocal.status, 200, JSON.stringify(readLocal.body));
+  assert.equal(readLocal.body.result.value, "retained-local-v1");
+
+  const readRemote = await apiCall(combinedOrigin, "v1/calls", {
+    method: "POST",
+    session: signedIn.session,
+    v1: true,
+    body: {
+      callId: "call-remote-read",
+      operation: "example.memo/v1/kv",
+      target: { kind: "server", environmentId: "env-remote-2" },
+      input: { key: "npm-remote" },
+    },
+  });
+  assert.equal(readRemote.status, 200, JSON.stringify(readRemote.body));
+  assert.equal(readRemote.body.result.value, "retained-remote-v1");
 
   assert.equal(await agentProc2.stop(), 0);
   assert.equal(await combinedProc2.stop(), 0);

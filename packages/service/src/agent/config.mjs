@@ -1,7 +1,7 @@
 // Configuration resolution for standalone Kiroshi Agents and combined-mode local Agents.
 // Loads only Node.js built-ins and local origin validation so configuration errors are reported
 // cleanly before any network activity or store mutation.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { checkPrivate } from "../extensions/store.mjs";
@@ -9,10 +9,15 @@ import { desktopOrigin, isLoopbackHost } from "../origin.mjs";
 
 export const AGENT_STORE = "agent";
 
-function readEnrollCode(codeOption, fileOption) {
+function readEnrollCode(codeOption, fileOption, stateDir = null) {
   if (codeOption && fileOption) throw new Error("Pass either --enroll-code or --enroll-code-file, not both.");
   if (fileOption) {
     const file = resolve(fileOption);
+    // Once the Agent has enrolled and saved identity.json, a consumed single-use code file may be
+    // deleted without breaking subsequent supervised crash restarts.
+    if (stateDir && existsSync(join(resolve(stateDir), "identity.json")) && !existsSync(file)) {
+      return null;
+    }
     checkPrivate(file);
     const code = readFileSync(file, "utf8").trim();
     if (!code) throw new Error(`${file} is empty.`);
@@ -46,7 +51,7 @@ export function resolveAgentConfiguration(options, env = process.env) {
   if (!state) throw new Error("Set --state or KIROSHI_AGENT_STATE to the Agent's private state folder.");
   const controller = parseControllerOrigin(pick("controller", "KIROSHI_CONTROLLER_ORIGIN"));
   const server = parseServerUrl(pick("server", "KIROSHI_SERVER_URL"), "--server");
-  const enrollCode = readEnrollCode(pick("enroll-code", "KIROSHI_ENROLL_CODE"), pick("enroll-code-file", "KIROSHI_ENROLL_CODE_FILE"));
+  const enrollCode = readEnrollCode(pick("enroll-code", "KIROSHI_ENROLL_CODE"), pick("enroll-code-file", "KIROSHI_ENROLL_CODE_FILE"), state);
   const caCert = pick("ca-cert", "KIROSHI_CA_CERT");
   return {
     state: resolve(state),
@@ -85,7 +90,7 @@ export function resolveCombinedAgent(pick, stateDir, origin, signIn) {
   if (agentState === root || agentState === join(root, "controller")) {
     throw new Error("--agent-state must be separate from the Controller state folder.");
   }
-  const enrollCode = readEnrollCode(enrollCodeText, enrollFileText);
+  const enrollCode = readEnrollCode(enrollCodeText, enrollFileText, agentState);
   return {
     state: agentState,
     controller: origin,
