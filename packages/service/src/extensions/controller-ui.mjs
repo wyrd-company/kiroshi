@@ -15,6 +15,7 @@ const ASSETS = new Map([
   ["/controller/", { file: "index.html", type: "text/html; charset=utf-8" }],
   ["/controller/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
   ["/controller/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/policy-ui.js", { file: "policy-ui.js", type: "text/javascript; charset=utf-8" }],
 ]);
 
 const SECURITY_HEADERS = {

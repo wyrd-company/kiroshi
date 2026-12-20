@@ -1,5 +1,7 @@
 // Kiroshi Controller configuration web UI client.
 // Uses bearer sessions stored in sessionStorage (never cookies) and same-origin /api/* routes.
+import { createPolicyUi } from "./policy-ui.js";
+
 const SESSION_KEY = "kiroshi.controller.session";
 
 const state = {
@@ -44,8 +46,8 @@ function clearToast() {
   $("toast-region").hidden = true;
 }
 
-async function api(path, { method = "GET", body, auth = true } = {}) {
-  const headers = {};
+async function api(path, { method = "GET", body, auth = true, headers: extraHeaders = {} } = {}) {
+  const headers = { ...extraHeaders };
   if (auth && state.session) headers.Authorization = `Bearer ${state.session}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(`/api/${path}`, {
@@ -56,6 +58,13 @@ async function api(path, { method = "GET", body, auth = true } = {}) {
   const payload = await response.json().catch(() => null);
   return { status: response.status, ok: response.ok, body: payload };
 }
+
+const policyUi = createPolicyUi({
+  $,
+  api,
+  showToast,
+  getUser: () => state.data?.user ?? null,
+});
 
 function formatSource(source) {
   if (!source) return "—";
@@ -512,6 +521,7 @@ async function loadConfiguration(populateEditors = false) {
   }
   state.data = res.body;
   renderWorkspace(populateEditors);
+  await policyUi.loadAll();
   return true;
 }
 
@@ -591,6 +601,7 @@ async function signOut() {
     state.personalDraft = [];
     state.personalDirty = false;
     closePersonalEditor();
+    policyUi.reset();
     sessionStorage.removeItem(SESSION_KEY);
     renderSignedOut();
     showToast("Signed out of Kiroshi Controller.");
@@ -600,6 +611,7 @@ async function signOut() {
 
 function wireEvents() {
   wireTabs();
+  policyUi.wire();
   $("toast-dismiss").addEventListener("click", clearToast);
   $("start-signin-btn").addEventListener("click", beginSignIn);
   $("cancel-signin-btn").addEventListener("click", () => {

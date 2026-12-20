@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kiroshi Controller — Layered Configuration</title>
+  <title>Kiroshi Controller — Plugins, Policies &amp; Configuration</title>
   <link rel="stylesheet" href="/controller/styles.css">
   <script type="module" src="/controller/app.js"></script>
 </head>
@@ -121,6 +121,10 @@
           <button type="button" role="tab" id="tab-personal" aria-selected="false" tabindex="-1" data-panel="panel-personal">Personal Layers</button>
           <button type="button" role="tab" id="tab-base" aria-selected="false" tabindex="-1" data-panel="panel-base">Team Base</button>
           <button type="button" role="tab" id="tab-history" aria-selected="false" tabindex="-1" data-panel="panel-history">Revision History</button>
+          <button type="button" role="tab" id="tab-plugins" aria-selected="false" tabindex="-1" data-panel="panel-plugins">Plugins</button>
+          <button type="button" role="tab" id="tab-policies" aria-selected="false" tabindex="-1" data-panel="panel-policies">Policies &amp; Bindings</button>
+          <button type="button" role="tab" id="tab-agents" aria-selected="false" tabindex="-1" data-panel="panel-agents">Agents &amp; Tags</button>
+          <button type="button" role="tab" id="tab-assignment" aria-selected="false" tabindex="-1" data-panel="panel-assignment">Effective Assignment</button>
         </div>
 
         <div id="panel-effective" role="tabpanel" aria-labelledby="tab-effective">
@@ -312,6 +316,330 @@
                 </thead>
                 <tbody id="history-tbody"></tbody>
               </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-plugins" role="tabpanel" aria-labelledby="tab-plugins" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Installed Plugins &amp; Trust</h2>
+                <p class="muted">Installing and trusting a plugin activates it nowhere until a policy binding assigns it. Owner trust and user permission grants stay separate.</p>
+              </div>
+              <span id="plugins-owner-badge" class="badge badge-neutral"></span>
+            </div>
+
+            <div id="plugins-error-box" class="alert alert-error" role="alert" hidden>
+              <div class="alert-body">
+                <strong id="plugins-error-title">Plugin action refused</strong>
+                <p id="plugins-error-message"></p>
+              </div>
+            </div>
+
+            <div id="plugins-readonly-notice" class="notice notice-info" hidden>
+              <strong>Read-only package controls:</strong> Only service owners can install, pin, remove, or revoke trust in plugins. You can manage your own permission grants below.
+            </div>
+
+            <form id="plugin-stage-form" class="editor-card" aria-labelledby="plugin-stage-heading" hidden>
+              <h3 id="plugin-stage-heading">Stage &amp; Trust a Plugin Package</h3>
+              <p class="muted">Staging validates the manifest with lifecycle scripts permanently disabled and executes zero plugin code before explicit owner trust.</p>
+              <div class="form-row">
+                <div class="field">
+                  <label for="plugin-source-kind">Source type</label>
+                  <select id="plugin-source-kind" name="sourceKind">
+                    <option value="local">Local directory</option>
+                    <option value="registry">Registry package</option>
+                  </select>
+                </div>
+                <div class="field field-wide" id="plugin-local-path-field">
+                  <label for="plugin-local-path">Local package directory path</label>
+                  <input id="plugin-local-path" name="path" type="text" placeholder="/path/to/plugin-package" spellcheck="false">
+                </div>
+                <div class="field" id="plugin-reg-name-field" hidden>
+                  <label for="plugin-reg-name">Package name</label>
+                  <input id="plugin-reg-name" name="name" type="text" placeholder="@example/plugin" spellcheck="false">
+                </div>
+                <div class="field" id="plugin-reg-version-field" hidden>
+                  <label for="plugin-reg-version">Exact version</label>
+                  <input id="plugin-reg-version" name="version" type="text" placeholder="1.0.0" spellcheck="false">
+                </div>
+                <div class="field field-wide" id="plugin-reg-url-field" hidden>
+                  <label for="plugin-reg-url">Registry URL</label>
+                  <input id="plugin-reg-url" name="registryUrl" type="text" placeholder="https://registry.npmjs.org" spellcheck="false">
+                </div>
+              </div>
+              <div class="action-row">
+                <button id="plugin-stage-btn" type="submit" class="btn btn-primary">Stage &amp; inspect package</button>
+              </div>
+            </form>
+
+            <div id="plugin-staged-card" class="editor-card" hidden>
+              <h3>Staged Package Review</h3>
+              <p id="plugin-staged-summary"></p>
+              <p id="plugin-staged-exposure" class="muted"></p>
+              <div id="plugin-runtime-confirm-wrap" class="checkbox-row" hidden>
+                <input id="plugin-runtime-confirm" type="checkbox">
+                <label for="plugin-runtime-confirm">I confirm the backend runtime change and its exposure.</label>
+              </div>
+              <div class="action-row">
+                <button id="plugin-trust-btn" type="button" class="btn btn-primary">Trust &amp; pin package</button>
+                <button id="plugin-discard-btn" type="button" class="btn btn-secondary">Discard staged package</button>
+              </div>
+            </div>
+
+            <div id="plugins-empty" class="empty-state" hidden>
+              <h3>No plugins installed</h3>
+              <p>Stage and trust a synthetic or team plugin package above. Installed plugins stay inactive everywhere until bound by a policy.</p>
+            </div>
+            <div id="plugins-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="plugins-caption" hidden>
+              <table class="data-table">
+                <caption id="plugins-caption" class="visually-hidden">Installed plugins, versions, runtime requirements, user grants and assigned targets</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Plugin &amp; Version</th>
+                    <th scope="col">Runtime &amp; Requirements</th>
+                    <th scope="col">Your Grants</th>
+                    <th scope="col">Assigned Targets</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="plugins-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-policies" role="tabpanel" aria-labelledby="tab-policies" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Policies &amp; Bindings</h2>
+                <p class="muted">Bindings decide only where installed plugins may run. Binding a policy grants no caller access and leaves user grants, pairings, and thread approvals unchanged.</p>
+              </div>
+              <span id="policies-owner-badge" class="badge badge-neutral"></span>
+            </div>
+
+            <div id="policies-error-box" class="alert alert-error" role="alert" hidden>
+              <div class="alert-body">
+                <strong id="policies-error-title">Placement change refused</strong>
+                <p id="policies-error-message"></p>
+              </div>
+            </div>
+
+            <div id="exposure-confirm-box" class="alert alert-info" role="region" aria-label="Exposure confirmation required" hidden>
+              <div class="alert-body">
+                <strong id="exposure-confirm-title">Owner exposure confirmation required</strong>
+                <p id="exposure-confirm-text">Review what this change exposes on each newly placed target before committing:</p>
+                <ul id="exposure-confirm-list" class="conflict-list"></ul>
+              </div>
+              <div class="action-row">
+                <button id="exposure-confirm-btn" type="button" class="btn btn-primary">Confirm &amp; apply</button>
+                <button id="exposure-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+              </div>
+            </div>
+
+            <div id="policies-readonly-notice" class="notice notice-info" hidden>
+              <strong>Owner-only section:</strong> Only service owners can read or edit policies and bindings. View your visible targets under <strong>Effective Assignment</strong>.
+            </div>
+
+            <div id="policies-owner-area" hidden>
+              <form id="policy-form" class="editor-card" aria-labelledby="policy-form-heading">
+                <h3 id="policy-form-heading">Create or Update Policy</h3>
+                <div class="form-row">
+                  <div class="field">
+                    <label for="policy-name">Policy name (required)</label>
+                    <input id="policy-name" type="text" required pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" placeholder="team" spellcheck="false">
+                  </div>
+                  <div class="field field-wide">
+                    <label for="policy-plugins">Installed plugin IDs (comma-separated)</label>
+                    <input id="policy-plugins" type="text" placeholder="example.notes, example.probe" spellcheck="false">
+                  </div>
+                </div>
+                <div class="action-row">
+                  <button type="submit" class="btn btn-primary">Save policy</button>
+                </div>
+              </form>
+
+              <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="policies-table-caption">
+                <table class="data-table">
+                  <caption id="policies-table-caption" class="visually-hidden">Plugin policies</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Policy</th>
+                      <th scope="col">Plugins</th>
+                      <th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="policies-tbody"></tbody>
+                </table>
+              </div>
+
+              <form id="binding-form" class="editor-card" aria-labelledby="binding-form-heading">
+                <h3 id="binding-form-heading">Bind Policy to Target</h3>
+                <div class="form-row">
+                  <div class="field">
+                    <label for="binding-policy">Policy name (required)</label>
+                    <input id="binding-policy" type="text" required placeholder="server-tools" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="binding-selector-kind">Target selector</label>
+                    <select id="binding-selector-kind">
+                      <option value="controller">Controller</option>
+                      <option value="agent">Individual Agent</option>
+                      <option value="tag">Agent Tag</option>
+                    </select>
+                  </div>
+                  <div class="field" id="binding-selector-value-field" hidden>
+                    <label for="binding-selector-value" id="binding-selector-value-label">Agent ID or Tag</label>
+                    <input id="binding-selector-value" type="text" placeholder="agent-1" spellcheck="false">
+                  </div>
+                </div>
+                <div class="action-row">
+                  <button type="submit" class="btn btn-primary">Create binding</button>
+                </div>
+              </form>
+
+              <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="bindings-table-caption">
+                <table class="data-table">
+                  <caption id="bindings-table-caption" class="visually-hidden">Policy bindings</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Binding ID</th>
+                      <th scope="col">Policy</th>
+                      <th scope="col">Selector</th>
+                      <th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bindings-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Kiroshi Agents, Tags &amp; Ended Sessions</h2>
+                <p class="muted">Compare each Agent's current assignment at the Controller revision against the last confirmed state reported by that Agent. Disconnected Agents show stale last-acknowledged state separately from current assignments.</p>
+              </div>
+            </div>
+
+            <div id="agents-error-box" class="alert alert-error" role="alert" hidden>
+              <div class="alert-body">
+                <strong id="agents-error-title">Agent action failed</strong>
+                <p id="agents-error-message"></p>
+              </div>
+            </div>
+
+            <form id="enroll-code-form" class="editor-card" aria-labelledby="enroll-code-heading" hidden>
+              <h3 id="enroll-code-heading">Create Single-Use Agent Enrollment Code</h3>
+              <div class="form-row">
+                <div class="field">
+                  <label for="enroll-name">Optional display name</label>
+                  <input id="enroll-name" type="text" maxlength="100" placeholder="Build Agent A">
+                </div>
+                <div class="field">
+                  <label for="enroll-ttl">Expires in (seconds)</label>
+                  <input id="enroll-ttl" type="number" min="60" max="86400" value="600">
+                </div>
+              </div>
+              <div class="action-row">
+                <button type="submit" class="btn btn-primary">Generate enrollment code</button>
+              </div>
+              <div id="enroll-code-output" class="code-box" hidden>
+                <span class="code-label">Single-use code</span>
+                <code id="enroll-code-value"></code>
+                <span id="enroll-code-expiry" class="muted"></span>
+              </div>
+            </form>
+
+            <div id="agents-empty" class="empty-state" hidden>
+              <h3>No visible Agents</h3>
+              <p>Enroll a Kiroshi Agent alongside a T3 Code server, or pair a server through its Agent to see it here.</p>
+            </div>
+            <div id="agents-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="agents-caption" hidden>
+              <table class="data-table">
+                <caption id="agents-caption" class="visually-hidden">Kiroshi Agents, readiness, tags, current assignment and last confirmed state</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Agent &amp; Server</th>
+                    <th scope="col">Connection &amp; Readiness</th>
+                    <th scope="col">Tags</th>
+                    <th scope="col">Current Assignment (Controller)</th>
+                    <th scope="col">Last Confirmed Agent State</th>
+                    <th scope="col">Owner Controls</th>
+                  </tr>
+                </thead>
+                <tbody id="agents-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="panel-footer-section">
+              <h3>Ended Pairing Stock Sessions</h3>
+              <p class="muted">Local credential deletion on the Controller or Agent is tracked separately from stock T3 Code server revocation. Token expiry is informational and does not guarantee the server revoked the session; keep cleanup available until marked revoked.</p>
+              <div id="sessions-empty" class="muted" hidden>No ended pairing sessions awaiting cleanup.</div>
+              <div id="sessions-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="sessions-caption" hidden>
+                <table class="data-table">
+                  <caption id="sessions-caption" class="visually-hidden">Ended pairing stock sessions</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Environment</th>
+                      <th scope="col">Session ID</th>
+                      <th scope="col">Local Deletion State</th>
+                      <th scope="col">Last Known Token Expiry</th>
+                      <th scope="col">Stock Revocation</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sessions-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-assignment" role="tabpanel" aria-labelledby="tab-assignment" hidden>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Effective Assignment &amp; Placement History</h2>
+                <p class="muted">Each target runs only the plugins assigned to it at the current revision, with every binding that explains why it applies. Bindings never grant caller access.</p>
+              </div>
+              <span id="assignment-rev-badge" class="badge badge-info">rev 0</span>
+            </div>
+
+            <div id="assignment-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="assignment-caption">
+              <table class="data-table">
+                <caption id="assignment-caption" class="visually-hidden">Effective plugin assignment per target</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Target</th>
+                    <th scope="col">Effective Plugins, Status &amp; Explaining Bindings</th>
+                  </tr>
+                </thead>
+                <tbody id="assignment-tbody"></tbody>
+              </table>
+            </div>
+
+            <div id="placement-history-section" class="panel-footer-section" hidden>
+              <h3>Placement Change History</h3>
+              <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="placement-history-caption">
+                <table class="data-table">
+                  <caption id="placement-history-caption" class="visually-hidden">Placement and policy change history</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Revision</th>
+                      <th scope="col">Change</th>
+                      <th scope="col">Owner</th>
+                      <th scope="col">Confirmed Exposure</th>
+                      <th scope="col">At (UTC)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="placement-history-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
