@@ -107,6 +107,9 @@ export function createExtensions({
   const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
     events.notifyAvailabilityChanged(userId, { force: true });
   });
+  const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
+    events.notifyAvailabilityChanged(null, { force: true });
+  });
   const frontendActivation = createFrontendActivation({
     plugins,
     agents,
@@ -186,6 +189,7 @@ export function createExtensions({
     async close() {
       unsubConfigAvailability?.();
       unsubGrantAvailability?.();
+      unsubTrustAvailability?.();
       dispatcher.close();
       await agents.close();
       await events.close();

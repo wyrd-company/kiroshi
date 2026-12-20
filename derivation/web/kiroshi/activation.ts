@@ -16,7 +16,7 @@ export const KIROSHI_CONFIG_PATH = "/kiroshi-config.json";
 export const KIROSHI_SESSION_STORAGE_KEY = "kiroshi:extension-session:v1";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
 export const KIROSHI_API_VERSION = "1.0";
-export const KIROSHI_API_VERSION_HEADER = "X-Kiroshi-Api-Version";
+export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
 
 export interface ServiceConfiguration {
   readonly kind: "kiroshi-service-configuration";
@@ -94,6 +94,7 @@ export interface LiveActivationState {
   readonly suspendedByPlugin: Readonly<Record<string, SuspendedPluginDescriptor>>;
   readonly hiddenContributions: readonly string[];
   readonly loadDiagnostics: readonly PluginLoadDiagnostic[];
+  readonly eventsConnected: boolean;
   readonly lastError: string | null;
 }
 
@@ -260,6 +261,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     suspendedByPlugin: Object.freeze({}),
     hiddenContributions: Object.freeze([...hiddenSet]),
     loadDiagnostics: Object.freeze([]),
+    eventsConnected: false,
     lastError: null,
   });
 
@@ -388,6 +390,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       activePlugins: Object.freeze([]),
       suspendedByPlugin: Object.freeze(suspended),
       loadDiagnostics: Object.freeze([]),
+      eventsConnected: false,
       lastError: reasonMessage,
     });
   }
@@ -456,6 +459,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: subId, topic: "availability" }));
         return;
       }
+      if (msg.type === "subscribed" && msg.subscriptionId === subId) {
+        emitState({ eventsConnected: true });
+        return;
+      }
       if (msg.type === "event") {
         const event = msg.event as Record<string, unknown> | undefined;
         if (event?.topic === "availability") {
@@ -475,6 +482,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (ws !== socket) return;
       ws = null;
       wsSubscriptionId = null;
+      emitState({ eventsConnected: false });
       if (!closed && sessionToken) {
         scheduleReconnect();
       }
