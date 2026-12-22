@@ -79,6 +79,23 @@ export default {
     },
 
     {
+      id: "runtime/disable-sourcemap",
+      purpose: "runtime",
+      reason: "Derived Kiroshi builds disable Vite source maps so packaged output omits .map files while keeping derivation output digests identical to packed frontend provenance.",
+      kind: "edit",
+      file: "apps/web/vite.config.ts",
+      anchor: [
+        'const buildSourcemap: boolean | "hidden" =',
+        '  sourcemapEnv === "0" || sourcemapEnv === "false"',
+        "    ? false",
+        '    : sourcemapEnv === "hidden"',
+        '      ? "hidden"',
+        "      : true;",
+      ].join("\n"),
+      mode: "replace",
+      text: '// Kiroshi: disable source maps in derived builds to shrink packaged output.\nconst buildSourcemap: boolean | "hidden" = false;',
+    },
+    {
       id: "desktop/release-version",
       purpose: "runtime",
       reason: "Stamps the exact release input's version into the document entry point.",
