@@ -19,8 +19,11 @@ decision-outcome:
   justification: >-
     A plugin that collects settings in Desktop is only useful end to end when the user can approve its required grants without switching to `/controller` and when the plugin's backend workers on the Controller or Kiroshi Agents can read those resolved settings. Delivering settings through a read-only Controller-executed `config.read` host operation reuses Kiroshi's existing authorization pipeline without distributing configuration layers to Agents.
 expected-outcomes:
-  positive: |
-    - Users can enable a plugin, approve its required grants, configure its settings, and use its backend operations end to end inside T3 Code Desktop.
-    - Backend plugins on both the Controller and Kiroshi Agents read resolved settings through one uniform, Controller-authorized host operation without Agents caching user configuration.
-  negative: |
-    - Requires a minor Backend Contract and Agent protocol bump (`1.1`) alongside the frontend settings work.
+  positive:
+    - >-
+      Users can enable a plugin, approve its required grants, configure its settings, and use its backend operations end to end inside T3 Code Desktop.
+    - >-
+      Backend plugins on both the Controller and Kiroshi Agents read resolved settings through one uniform, Controller-authorized host operation without Agents caching user configuration.
+  negative:
+    - >-
+      Requires a minor Backend Contract and Agent protocol bump (`1.1`) alongside the frontend settings work.

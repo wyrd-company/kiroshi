@@ -17,8 +17,11 @@ decision-outcome:
   justification: >-
     Showing `Settings → Plugins` whenever a Kiroshi service is active gives users one obvious entry point in Desktop for signing in to Kiroshi, managing plugins, and restoring hidden widgets, while leaving stock T3 Code Settings completely unchanged when `/kiroshi-config.json` is absent.
 expected-outcomes:
-  positive: |
-    - Users find Kiroshi sign-in, hidden-widget recovery, and plugin settings in one place instead of hunting inside `Settings → About → Legal`.
-    - Stock builds and empty-extension-point checks keep byte-for-byte stock Settings parity when no Kiroshi service is present.
-  negative: |
-    - Adds one navigation item to T3 Code Settings whenever a Kiroshi service is active, even before the user signs in to Kiroshi.
+  positive:
+    - >-
+      Users find Kiroshi sign-in, hidden-widget recovery, and plugin settings in one place instead of hunting inside `Settings → About → Legal`.
+    - >-
+      Stock builds and empty-extension-point checks keep byte-for-byte stock Settings parity when no Kiroshi service is present.
+  negative:
+    - >-
+      Adds one navigation item to T3 Code Settings whenever a Kiroshi service is active, even before the user signs in to Kiroshi.
