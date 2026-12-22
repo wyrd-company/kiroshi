@@ -1,0 +1,76 @@
+name: Build and push candidate Kiroshi container image
+description: Builds ghcr.io/wyrd-company/kiroshi from the staged npm tarball with SHA-256 and SHA-512 verification and pushes only the candidate tag.
+inputs:
+  image:
+    description: Full GHCR image name (ghcr.io/owner/name)
+    required: true
+  tag:
+    description: Candidate tag (candidate-<commit>)
+    required: true
+  version:
+    description: Release version
+    required: true
+  digest-file:
+    description: Path to write the pushed sha256:<64-hex> manifest digest
+    required: true
+  npm-directory:
+    description: Directory holding packed npm tarballs and intentional-release-npm.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26.14.0"
+        package-manager-cache: false
+    - name: Build and push candidate container image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ inputs.tag }}
+        VERSION: ${{ inputs.version }}
+        DIGEST_FILE: ${{ inputs.digest-file }}
+        NPM_DIR: ${{ inputs.npm-directory }}
+      run: |
+        set -euo pipefail
+        if [[ "$TAG" != candidate-* ]]; then
+          echo "::error::Refusing to push non-candidate tag $TAG from build-image action."
+          exit 1
+        fi
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        node --input-type=module - "$NPM_DIR" "$VERSION" "$tmp_dir/npm-artifact.json" <<'JS'
+        import { execFileSync } from "node:child_process";
+        import { readFileSync, writeFileSync } from "node:fs";
+        import { join, resolve } from "node:path";
+
+        const [npmDir, version, outFile] = process.argv.slice(2);
+        const index = JSON.parse(readFileSync(join(resolve(npmDir), "intentional-release-npm.json"), "utf8"));
+        const entry = index.packages?.find((p) => p.name === "@wyrd-company/kiroshi");
+        if (!entry || entry.version !== version) {
+          throw new Error(`Missing @wyrd-company/kiroshi@${version} in intentional-release-npm.json`);
+        }
+        const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+        writeFileSync(
+          outFile,
+          `${JSON.stringify({
+            name: entry.name,
+            version: entry.version,
+            tarball: entry.file,
+            tarballPath: join(resolve(npmDir), entry.file),
+            sha256: entry.sha256,
+            integrity: entry.integrity,
+            provenance: { kiroshiRevision: revision },
+          }, null, 2)}\n`,
+          "utf8",
+        );
+        JS
+        node scripts/packaging/build-image.mjs \
+          --tag "${IMAGE}:${TAG}" \
+          --npm-artifact "$tmp_dir/npm-artifact.json"
+        docker push "${IMAGE}:${TAG}"
+        manifest="$tmp_dir/manifest.json"
+        docker buildx imagetools inspect --raw "${IMAGE}:${TAG}" >"$manifest"
+        digest="sha256:$(sha256sum "$manifest" | awk '{print $1}')"
+        printf '%s\n' "$digest" >"$DIGEST_FILE"
+        echo "Pushed candidate image ${IMAGE}:${TAG} -> ${digest}"

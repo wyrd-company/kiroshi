@@ -1,0 +1,51 @@
+name: Build and push candidate Kiroshi Dev Container Feature
+description: Stages the Dev Container Feature and collection metadata pinned to the staged npm package and pushes only candidate tags to GHCR.
+inputs:
+  feature:
+    description: Full GHCR Feature repository (ghcr.io/owner/namespace/id)
+    required: true
+  collection:
+    description: Full GHCR collection repository (ghcr.io/owner/namespace)
+    required: true
+  tag:
+    description: Candidate tag (candidate-<commit>)
+    required: true
+  version:
+    description: Release version
+    required: true
+  digest-file:
+    description: File path to write the pushed Feature sha256:<64-hex> digest
+    required: true
+  collection-digest-file:
+    description: File path to write the pushed collection metadata sha256:<64-hex> digest
+    required: true
+  npm-directory:
+    description: Directory holding packed npm tarballs and intentional-release-npm.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26.14.0"
+        package-manager-cache: false
+    - name: Push candidate Dev Container Feature and collection metadata
+      shell: bash
+      env:
+        FEATURE: ${{ inputs.feature }}
+        COLLECTION: ${{ inputs.collection }}
+        TAG: ${{ inputs.tag }}
+        VERSION: ${{ inputs.version }}
+        DIGEST_FILE: ${{ inputs.digest-file }}
+        COLLECTION_DIGEST_FILE: ${{ inputs.collection-digest-file }}
+        NPM_DIR: ${{ inputs.npm-directory }}
+      run: |
+        set -euo pipefail
+        node scripts/packaging/push-devcontainer-feature.mjs \
+          --feature "$FEATURE" \
+          --collection "$COLLECTION" \
+          --tag "$TAG" \
+          --version "$VERSION" \
+          --npm-directory "$NPM_DIR" \
+          --digest-file "$DIGEST_FILE" \
+          --collection-digest-file "$COLLECTION_DIGEST_FILE"

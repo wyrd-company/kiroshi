@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wyrd-company:kiroshi:plugin-packages:schema:v1",
+  "title": "Kiroshi plugin packages and trust 1.0",
+  "description": "Every value for Kiroshi plugin package manifests, trust decisions, version pins, rollback retention, user permission grants, and startup validation.",
+  "$defs": {
+    "PluginId": {
+      "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+    },
+    "PackageVersion": {
+      "description": "A semantic version.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "VersionRange": {
+      "description": "A semantic version range in the service contract grammar.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "ApiVersion": {
+      "description": "`MAJOR.MINOR`.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "OperationName": {
+      "description": "A plugin's own name for an operation.",
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "QualifiedOperationName": {
+      "description": "`<plugin ID>/v<API major version>/<operation name>`.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*/v(0|[1-9][0-9]*)/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "AccessName": {
+      "description": "Access an operation requires and a permission grant can cover.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+(?::[a-z0-9][a-z0-9._-]*)?$"
+    },
+    "Integrity": {
+      "description": "A Subresource Integrity SHA-512 hash.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+    },
+    "Identifier": {
+      "description": "An opaque identifier.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "Timestamp": {
+      "description": "An RFC 3339 timestamp in UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$"
+    },
+    "RelativePath": {
+      "description": "A package-relative POSIX file path without traversal segments.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000\\\\]+$"
+    },
+    "BackendRuntime": {
+      "type": "string",
+      "enum": ["javascript", "wasm"]
+    },
+    "Capability": {
+      "type": "string",
+      "enum": ["server-host"]
+    },
+    "AccessDeclaration": {
+      "description": "Permissions requested by a plugin package: required before activation and optional on demand.",
+      "type": "object",
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AccessName" },
+          "uniqueItems": true
+        },
+        "optional": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AccessName" },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "FrontendEntryPoint": {
+      "description": "Optional browser JavaScript entry point served as a signed asset alongside the Kiroshi frontend.",
+      "type": "object",
+      "properties": {
+        "module": { "$ref": "#/$defs/RelativePath" }
+      },
+      "required": ["module"],
+      "additionalProperties": false
+    },
+    "ManifestOperation": {
+      "description": "An operation declared by a plugin's backend manifest.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/QualifiedOperationName" },
+        "input": { "type": "object" },
+        "result": { "type": "object" },
+        "access": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AccessName" },
+          "uniqueItems": true
+        },
+        "thread": {
+          "type": "string",
+          "enum": ["required", "none"]
+        },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "name": { "$ref": "#/$defs/OperationName" },
+            "target": {
+              "type": "string",
+              "enum": ["controller", "thread-server"]
+            }
+          },
+          "required": ["name", "target"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["name", "input", "result", "access", "thread"],
+      "additionalProperties": false
+    },
+    "ManifestJob": {
+      "description": "A background job declared by a plugin's backend manifest.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/OperationName" },
+        "operation": { "$ref": "#/$defs/QualifiedOperationName" },
+        "schedule": {
+          "type": "object",
+          "properties": {
+            "intervalMs": { "type": "integer", "minimum": 1000, "maximum": 86400000 }
+          },
+          "required": ["intervalMs"],
+          "additionalProperties": false
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["shared", "user"]
+        },
+        "target": {
+          "type": "string",
+          "enum": ["controller", "server", "assigned-agents"]
+        },
+        "input": {}
+      },
+      "required": ["name", "operation", "schedule", "scope", "target"],
+      "additionalProperties": false
+    },
+    "BackendEntryPoint": {
+      "description": "Optional backend entry point run inside a disposable worker process.",
+      "type": "object",
+      "properties": {
+        "runtime": { "$ref": "#/$defs/BackendRuntime" },
+        "module": { "$ref": "#/$defs/RelativePath" },
+        "backendContract": { "$ref": "#/$defs/ApiVersion" },
+        "requires": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Capability" },
+          "uniqueItems": true
+        },
+        "operations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestOperation" }
+        },
+        "jobs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestJob" }
+        }
+      },
+      "required": ["runtime", "module", "backendContract", "operations"],
+      "additionalProperties": false
+    },
+    "KiroshiManifest": {
+      "description": "The `kiroshi` key inside a plugin package's `package.json`.",
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "hostApi": { "$ref": "#/$defs/VersionRange" },
+        "dependencies": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/PluginId" },
+          "additionalProperties": { "$ref": "#/$defs/VersionRange" }
+        },
+        "access": { "$ref": "#/$defs/AccessDeclaration" },
+        "frontend": { "$ref": "#/$defs/FrontendEntryPoint" },
+        "backend": { "$ref": "#/$defs/BackendEntryPoint" }
+      },
+      "required": ["pluginId", "hostApi"],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": { "frontend": { "$ref": "#/$defs/FrontendEntryPoint" } },
+          "required": ["frontend"]
+        },
+        {
+          "type": "object",
+          "properties": { "backend": { "$ref": "#/$defs/BackendEntryPoint" } },
+          "required": ["backend"]
+        }
+      ],
+      "additionalProperties": false
+    },
+    "PackageRef": {
+      "description": "A hashed tarball for registry-free Agent installation or Controller rollback.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 214 },
+        "version": { "$ref": "#/$defs/PackageVersion" },
+        "integrity": { "$ref": "#/$defs/Integrity" }
+      },
+      "required": ["name", "version", "integrity"],
+      "additionalProperties": false
+    },
+    "PackageSourceDescriptor": {
+      "description": "Where a package was fetched from, stripped of any registry credentials.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "public-registry" },
+            "registryUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "packageName": { "type": "string", "minLength": 1, "maxLength": 214 },
+            "version": { "$ref": "#/$defs/PackageVersion" }
+          },
+          "required": ["kind", "registryUrl", "packageName", "version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "private-registry" },
+            "registryUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "packageName": { "type": "string", "minLength": 1, "maxLength": 214 },
+            "version": { "$ref": "#/$defs/PackageVersion" }
+          },
+          "required": ["kind", "registryUrl", "packageName", "version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "local" },
+            "directory": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          "required": ["kind", "directory"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TrustRecord": {
+      "description": "An owner's trust decision for one exact plugin release, runtime and tarball integrity hash.",
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "version": { "$ref": "#/$defs/PackageVersion" },
+        "integrity": { "$ref": "#/$defs/Integrity" },
+        "runtime": {
+          "type": ["string", "null"],
+          "enum": ["javascript", "wasm", null]
+        },
+        "hasFrontend": { "type": "boolean" },
+        "trustedBy": { "$ref": "#/$defs/Identifier" },
+        "trustedAt": { "$ref": "#/$defs/Timestamp" },
+        "runtimeChanged": { "type": "boolean" },
+        "revokedAt": {
+          "oneOf": [
+            { "$ref": "#/$defs/Timestamp" },
+            { "type": "null" }
+          ]
+        },
+        "revokedBy": {
+          "oneOf": [
+            { "$ref": "#/$defs/Identifier" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": ["pluginId", "version", "integrity", "runtime", "hasFrontend", "trustedBy", "trustedAt", "runtimeChanged", "revokedAt", "revokedBy"],
+      "additionalProperties": false
+    },
+    "UserGrantRecord": {
+      "description": "One user's approved permission grants for one plugin, strictly separate from owner trust and configuration enablement.",
+      "type": "object",
+      "properties": {
+        "userId": { "$ref": "#/$defs/Identifier" },
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "granted": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AccessName" },
+          "uniqueItems": true
+        },
+        "updatedAt": { "$ref": "#/$defs/Timestamp" }
+      },
+      "required": ["userId", "pluginId", "granted", "updatedAt"],
+      "additionalProperties": false
+    },
+    "StartupIssue": {
+      "description": "One problem found while validating the installed plugin set before activation.",
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "code": {
+          "type": "string",
+          "enum": [
+            "missing_tarball",
+            "integrity_mismatch",
+            "invalid_manifest",
+            "untrusted_release",
+            "trust_revoked",
+            "incompatible_host_api",
+            "incompatible_backend_contract",
+            "missing_dependency",
+            "incompatible_dependency",
+            "dependency_cycle",
+            "invalid_backend"
+          ]
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "related": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "required": ["pluginId", "code", "message"],
+      "additionalProperties": false
+    },
+    "StartupValidationResult": {
+      "description": "Outcome of validating the Controller's installed package set at startup before activating anything.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "validatedPlugins": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PluginId" }
+        },
+        "activatedTargets": {
+          "type": "array",
+          "items": { "type": "string" },
+          "maxItems": 0
+        },
+        "issues": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StartupIssue" }
+        }
+      },
+      "required": ["ok", "validatedPlugins", "activatedTargets", "issues"],
+      "additionalProperties": false
+    }
+  }
+}

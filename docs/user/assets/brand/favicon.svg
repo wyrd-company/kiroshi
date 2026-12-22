@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-labelledby="title">
+  <title id="title">Kiroshi</title>
+  <!-- Small-size cut of the mark: every vertex sits on the 32px grid, and stem verticals sit on even units so they stay sharp at 16px. -->
+  <rect id="badge" width="32" height="32" rx="7" fill="#010108"/>
+  <g id="stem" fill="#f7f3ef">
+    <polygon id="stem-left" points="4,12 8,8 8,17 4,21"/>
+    <polygon id="stem-center" points="10,6 14,2 14,11 10,15"/>
+    <polygon id="stem-foot" points="10,23 14,19 14,26 10,30"/>
+  </g>
+  <polygon id="slash" fill="#fc036a" points="4,23 19,8 27,8 19,16 15,16 4,27"/>
+  <polygon id="leg" fill="#f7f3ef" points="15,19 16,18 20,18 28,26 22,26"/>
+</svg>

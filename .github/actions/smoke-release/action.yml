@@ -1,0 +1,44 @@
+name: Smoke test Kiroshi GitHub Release provenance files
+description: Verifies the staged GitHub Release provenance manifest, license, and SHA256SUMS.
+inputs:
+  target:
+    description: Build target name
+    required: true
+  version:
+    description: Release version
+    required: true
+  files-directory:
+    description: Directory containing staged GitHub Release files and SHA256SUMS
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26.14.0"
+        package-manager-cache: false
+    - name: Re-check upstream freshness and verify staged GitHub Release provenance and checksums
+      shell: bash
+      env:
+        FILES_DIR: ${{ inputs.files-directory }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.17.json
+        (cd "$FILES_DIR" && sha256sum -c SHA256SUMS)
+        test -f "$FILES_DIR/LICENSE"
+        node --input-type=module - <<'JS'
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { join } from "node:path";
+
+        const version = process.env.VERSION;
+        const doc = JSON.parse(readFileSync(join(process.env.FILES_DIR, `kiroshi-${version}-provenance.json`), "utf8"));
+        assert.equal(doc.product, "kiroshi");
+        assert.equal(doc.version, version);
+        assert.match(doc.revision, /^[0-9a-f]{40}$/u);
+        assert.equal(doc.artifacts?.npm, `@wyrd-company/kiroshi@${version}`);
+        assert.equal(doc.artifacts?.containerImage, `ghcr.io/wyrd-company/kiroshi:${version}`);
+        assert.equal(doc.artifacts?.devContainerFeature, `ghcr.io/wyrd-company/kiroshi-features/kiroshi:${version}`);
+        console.log(`PASS smoke-release kiroshi-${version}-provenance.json (${doc.revision})`);
+        JS

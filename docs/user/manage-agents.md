@@ -1,0 +1,62 @@
+---
+title: Enroll and manage Kiroshi Agents
+product: kiroshi
+order: 7
+---
+
+# Enroll and manage Kiroshi Agents
+
+A Kiroshi Agent runs alongside one T3 Code server and connects outbound to a single Kiroshi Controller over `/ws/agent`. Enrolling an Agent is separate from user server pairing and grants no user access on its own.
+
+## 1. Mint a single-use enrollment code
+
+As a signed-in service owner on the Controller, create an expiring single-use enrollment code:
+
+```sh
+curl -sS -X POST https://kiroshi.lan:8443/api/agents/enrollment-codes \
+  -H "Authorization: Bearer <owner-session>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Server A","ttlSeconds":600}'
+```
+
+Replace `<owner-session>` with your signed-in service-owner bearer token.
+
+## 2. Start and enroll the Agent
+
+Start the Agent beside its local T3 Code server with a private state directory, the Controller origin, the local server URL, and the single-use code (or `--enroll-code-file` pointing to a mode-`0600` file):
+
+```sh
+kiroshi agent \
+  --state ~/.kiroshi/agent-a \
+  --controller https://kiroshi.lan:8443 \
+  --server http://127.0.0.1:3773 \
+  --enroll-code-file /etc/kiroshi/enroll.code \
+  --ca-cert /etc/kiroshi/ca.pem
+```
+
+The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), pins the Controller's identity key, and prints `agent-enrolled` with its `agentId` and `SHA256:...` fingerprint. You can print the fingerprint again with `kiroshi fingerprint --state ~/.kiroshi/agent-a`.
+
+## 3. Approve the Agent on the Controller
+
+Inspect pending Agents via `GET /api/v1/agents` (with `Kiroshi-Api-Version: 1.0`), verify the printed fingerprint matches, and approve the Agent as a service owner:
+
+```sh
+curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
+  -H "Kiroshi-Api-Version: 1.0" \
+  -H "Authorization: Bearer <owner-session>" \
+  -H "Content-Type: application/json" \
+  -d '{"change":{"kind":"agent.approve","agentId":"<agent-id>"}}'
+```
+
+After approval, the Agent reconciles and reports `server_unconfirmed` until a user pairs that T3 Code server through the Agent via `POST /api/pairings`.
+
+## 4. Tag, replace, or revoke an Agent
+
+- **Tag Agents for policy bindings:** submit `{"change":{"kind":"agent.tags","agentId":"<agent-id>","tags":["linux","team-a"]}}` to `POST /api/v1/changes`.
+- **Approve a server identity change:** if a host's T3 Code server environment ID changes, submit `{"change":{"kind":"agent.identity","agentId":"<agent-id>","environmentId":"<new-env-id>"}}`.
+- **Replace a lost Agent:** enroll and approve a new Agent beside the same T3 Code server. In one revision, the Controller revokes the old Agent, moves its tags and direct bindings to the replacement, and records old pairings for cleanup.
+- **Revoke an Agent:** submit `{"change":{"kind":"agent.revoke","agentId":"<agent-id>"}}`. If an Agent was offline during revocation, revoke its old sessions on the T3 Code server with `t3 auth session revoke <session-id>` and record them via `POST /api/v1/sessions/mark-revoked`.
+
+## Verify the setup
+
+Open `/controller` on the Controller and check **Agents & Tags** (or query `GET /api/v1/agents`) to confirm the Agent is connected, reconciled, and showing its confirmed server environment once paired.

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="168 119 1000 1000" width="1000" height="1000" role="img" aria-labelledby="title">
+  <title id="title">Kiroshi</title>
+  <g id="stem" fill="#121324">
+    <polygon id="stem-left" points="310,479 406,383 406,708 310,804"/>
+    <polygon id="stem-center" points="444,333 585,192 585,529 444,670"/>
+    <polygon id="stem-foot" points="458,872 585,745 585,919 458,1046"/>
+  </g>
+  <polygon id="slash" fill="#fc036a" points="310,856 806,360 1020,360 751,622 663,622 310,975"/>
+  <polygon id="leg" fill="#121324" points="621,703 661,663 778,663 1025,919 837,919"/>
+</svg>

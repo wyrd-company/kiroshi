@@ -1,95 +1,63 @@
-# Kiroshi release staging and publication runbook
+# Kiroshi release runbook
 
-Every Kiroshi release binds ONE accepted git revision, ONE pinned upstream release input (`release-inputs/*.json`), ONE passing check record, release notes, and ONE verified base Kiroshi frontend build across all three delivery formats under the same semantic version:
+Every Kiroshi release is versioned by [Intentional](.intentional/config.yml) and built, smoke-tested, approved, and published by the [Intentional Release](.toha.json) `release-chain` workflows (`version.yml`, `release.yml`, `build.yml`, `smoke.yml`, and `publish-*.yml`). One accepted git revision, one pinned upstream release input (`release-inputs/*.json`), and one verified base Kiroshi frontend build publish together under the same semantic version across every delivery format:
 
 | Delivery format | Target path | Latest tag role |
 | --- | --- | --- |
-| npm package | `@wyrd-company/kiroshi` | npm `latest` dist-tag |
-| GHCR container image | `ghcr.io/wyrd-company/kiroshi` | Runnable image (`ghcr.io/wyrd-company/kiroshi:latest`) |
-| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` | Separate collection metadata (`ghcr.io/wyrd-company/kiroshi-features:latest`) |
+| Public GitHub Release | `wyrd-company/kiroshi` (`<version>`) | Release provenance manifest, `LICENSE`, `SHA256SUMS`, and changelog notes |
+| npm package | `@wyrd-company/kiroshi` | npm `latest` dist-tag (published via npm Trusted Publishing OIDC) |
+| GHCR container image | `ghcr.io/wyrd-company/kiroshi` | Exact `<version>`, floating `<major>.<minor>`, `<major>` (from `1.0.0`), and `latest` |
+| Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` | Exact `<version>`, floating tags, and separate collection metadata `ghcr.io/wyrd-company/kiroshi-features:latest` |
+| Published user documentation | `wyrd.foo/docs/kiroshi` | Published by the `wyrd-foo` release hook (`publish-docs.yml`) for `kiroshi-docs` |
 
-Keeping the Feature collection under `wyrd-company/kiroshi-features` prevents the Dev Container collection metadata tag (`:latest`) from overwriting the runnable container image (`wyrd-company/kiroshi:latest`), regardless of whether the image or the Feature is published first.
+Keeping the Feature collection under `wyrd-company/kiroshi-features` prevents the Dev Container collection metadata tag (`:latest`) from overwriting the runnable container image (`wyrd-company/kiroshi:latest`).
 
-## 1. Stage a release candidate
+## 1. Intentional release units
 
-From a clean checkout of the accepted revision, first run `task check` and build the verified base Kiroshi frontend with `node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.17.json --out <build-out>`, which produces `<build-out>/report.json` (`kind: "kiroshi-build"`, `result: "passed"`) and `<build-out>/source/apps/web/dist`. Record the passing repository checks in a JSON file that explicitly names the 40-character git `revision` and records `{"status":"passed"}` for every required check (`docs`, `scripts`, `service`, `changeSet`, `frontendExtensions`, `serviceContract`, `serviceClient`):
+- **`kiroshi`** (path `.`, bare SemVer tag `{version}`): projects the code version into `packages/service/package.json`, `packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json` (`/version` and `/options/version/default`), and `docs/user/docs.yml` (`/products/kiroshi/version`), and writes `CHANGELOG.md`.
+- **`kiroshi-docs`** (path `docs/user`, `depends-on: [kiroshi]`, `release-record: none`, tag `kiroshi-docs@{version}`): projects `/products/kiroshi/docs-version` into `docs/user/docs.yml` and writes `docs/user/CHANGELOG.md`. Docs-only intents release and publish to `wyrd.foo` without cutting a new code release or GitHub Release.
 
-```json
-{
-  "revision": "<40-char-git-sha>",
-  "docs": { "status": "passed" },
-  "scripts": { "status": "passed" },
-  "service": { "status": "passed" },
-  "changeSet": { "status": "passed" },
-  "frontendExtensions": { "status": "passed" },
-  "serviceContract": { "status": "passed" },
-  "serviceClient": { "status": "passed" }
-}
-```
-
-Then stage the candidate across all three formats:
+Author a pending change intent alongside any user-visible change:
 
 ```sh
-node scripts/packaging/release-stage.mjs stage \
-  --version <semver> \
-  --frontend-dist <build-out>/source/apps/web/dist \
-  --derivation-report <build-out>/report.json \
-  --release-input release-inputs/v0.1.17.json \
-  --checks <path-to-checks.json> \
-  --notes <path-to-RELEASE_NOTES.md> \
-  --out <scratch-stage-dir>
+intentional add --release-unit kiroshi:minor --message "Describe the user-visible change."
 ```
 
-Staging validates that `--checks` carries the exact git revision and that `--frontend-dist` matches the passing `--derivation-report`'s revision, release input SHA-256, file count, and output SHA-256 before producing:
+## 2. Automated release chain flow
 
-- `npm/wyrd-company-kiroshi-<version>.tgz` and `npm/npm-artifact.json` (with compiled pure-ESM `@wyrd-company/kiroshi-service-contract` bundled, `frontend/dist/`, `frontend/provenance.json`, `LICENSE`, `NOTICE.txt`, SHA-256, and SHA-512 SRI integrity).
-- `feature/devcontainer-feature-kiroshi-<version>.tgz` and `feature/devcontainer-collection.json` pinned to the exact npm version, SHA-512 integrity, and target npm registry.
-- `derivation-report.json`, `checks.json`, `RELEASE_NOTES.md`, and `release-manifest.json` binding the git revision, release input SHA-256, derivation output digest, and all three format digests.
+1. **Cut (`version.yml`):** after `Checks` passes on `main` with pending intents, `version.yml` runs `intentional plan` and `intentional apply`, commits the projected versions and changelogs to `main`, creates the annotated Intentional tag(s), marks `intentional-release/in-flight`, and dispatches `release.yml`.
+2. **Build & stage (`build.yml`):**
+   - `build-release` (`.github/actions/build-release`) writes the GitHub Release provenance manifest and `LICENSE`; `collect.sh` adds `SHA256SUMS`.
+   - `build-npm` (`.github/actions/build-npm`, Node `26.14.0`) first enforces the pre-publication upstream freshness gate (`node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.17.json`), which resolves the latest stable `vX.Y.Z` tag on `pingdotgg/t3code` and fails closed if upstream has moved past the pinned release input (requiring a regenerated release input and repeated acceptance before publishing) or if the stable input carries `upstreamCi.accepted` entries. It then verifies the release input (`scripts/stock-reference.mjs check`), runs `scripts/kiroshi-build.mjs build --checks boot,unit,browser` requiring clean `passed` upstream CI, packs `@wyrd-company/kiroshi` via `scripts/packaging/pack-npm.mjs`, and hands `npm-directory` (tarball + `intentional-release-npm.json` with SHA-256 and SHA-512 digests) to the container and Feature builds.
+   - `build-image` (`.github/actions/build-image`) builds `packaging/container/Dockerfile` from the local staged tarball with strict SHA-256 and SHA-512 checks and pushes only `ghcr.io/wyrd-company/kiroshi:candidate-<commit>`.
+   - `build-devcontainer-feature` (`.github/actions/build-devcontainer-feature`) stages the Feature and collection pinned to the exact npm version and SHA-512 integrity and pushes only `candidate-<commit>` tags with `{}` OCI configs via `scripts/packaging/push-devcontainer-feature.mjs`.
+   - `stage` uploads staged artifacts to the draft GitHub Release and attests GitHub build provenance for the staged files, container image digest, Feature digest, and collection digest.
+3. **Smoke test (`smoke.yml`):** re-checks upstream freshness and verifies `SHA256SUMS` and provenance (`smoke-release`), installs the staged npm tarball through a Verdaccio stand-in registry (`smoke-npm`), pulls and runs the candidate GHCR image by digest (`smoke-image`), and pulls and installs the candidate Dev Container Feature by digest against the staged tarball (`smoke-devcontainer-feature`).
+4. **Production approval (`approve`):** `release.yml` pauses at the GitHub `production` environment (required reviewers, administrator bypass disabled) with zero active runner minutes until a reviewer approves publication. Because the `release-chain@0.4.0` template owns `release.yml` and `publish-*.yml` with no custom hook between `approve` and `publish-*`, the approver must run `node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.17.json` (and review the staged build report, release notes, commit SHA, and package digests on the draft release) immediately before clicking **Approve** in the `production` environment. If upstream moved during the approval wait, do not approve: run `abandon.yml`, refresh `release-inputs/`, repeat acceptance, and cut a new release.
+5. **Publish (`publish-*.yml` and `publish-docs.yml`):**
+   - `publish-github-release` publishes the GitHub Release; `publish-npm` publishes `@wyrd-company/kiroshi` via npm Trusted Publishing (OIDC) and waits until npm serves the exact staged SHA-256/SHA-512 bytes.
+   - Only after npm serves the package, `publish-ghcr` and `publish-devcontainer-feature` re-tag the exact already-verified digests on GHCR without rebuilding.
+   - Only after the GitHub Release is public, the `wyrd-foo` release hook (`publish-docs.yml`) publishes the user documentation and changelog to `wyrd.foo`.
 
-## 2. Verify before publishing (refusing moved inputs and incomplete releases)
+## 3. Recovery and retry
 
-Run verification against the staged manifest before touching any registry:
+Before clicking **Re-run failed jobs** on any `release.yml` run after `approve` has already succeeded (because GitHub skips already-succeeded `smoke` and `approve` jobs on a retry), run `node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.17.json` immediately before triggering the retry. If upstream has moved past the pinned stable release, do **not** click **Re-run failed jobs**: when no public target has published yet, run `abandon.yml`, refresh `release-inputs/`, repeat acceptance, and cut a new release; when an earlier public target (such as npm or the GitHub Release) already published that version before a downstream GHCR or `wyrd.foo` failure, stop and escalate to the release operator so the remaining targets are not silently published against a stale upstream without refreshing `release-inputs/` and cutting a superseding release.
 
-```sh
-node scripts/packaging/release-stage.mjs verify --manifest <scratch-stage-dir>/release-manifest.json
-```
+When `check-upstream-freshness.mjs` confirms upstream has not moved, **Re-run failed jobs** safely resumes from the failed step because every publisher is idempotent: npm skips an already-published version whose integrity matches, and GHCR/Feature publishers verify and finish tagging the exact staged digests without rebuilding. To cancel a release that should not publish, run `abandon.yml`.
 
-Verification inspects the actual packed npm `package.json`, embedded `frontend/provenance.json`, archived `devcontainer-feature.json`, `devcontainer-collection.json`, derivation report, checks record, release notes, and release input, failing closed when:
+## 4. Local staging and isolated test-registry rehearsal
 
-- The git working tree is dirty or `HEAD` has moved away from `kiroshiRevision`.
-- The pinned `release-inputs/*.json` file changed since staging or differs from the derivation report.
-- Any required check is missing or not `passed`, or `checks.revision` is missing or differs from `kiroshiRevision`.
-- The packed npm tarball, embedded `provenance.json`, archived `devcontainer-feature.json`, or `devcontainer-collection.json` diverges from the release version, npm SHA-512 integrity, derivation build digest, or configured npm registry.
-- The container image and Feature collection share the same OCI repository namespace.
-
-## 3. Rehearse against isolated local test registries
-
-Before any human-authorized live publication, run the full isolated test-registry verification (which uses an ephemeral loopback npm registry and an ephemeral `registry:2` container on `127.0.0.1` and cleans up every container, image, and temp directory on exit):
+Before any release-infrastructure change, rehearse the packaging pipeline locally against ephemeral loopback registries (which never touch `registry.npmjs.org` or `ghcr.io` and clean up all containers, images, and temp directories on exit):
 
 ```sh
 node scripts/packaging/verify-test-registry.mjs
 ```
 
-`scripts/packaging/publish-stage.mjs` refuses `registry.npmjs.org`, `ghcr.io`, `docker.io`, and any non-loopback registry host by default unless `--allow-live-registry` is explicitly passed. Never pass `--allow-live-registry` from automated PR or epic verification runs.
-
-You can also run the individual format live checks against Docker:
+You can also run the individual container and Dev Container Feature verification suites locally against Docker:
 
 ```sh
 node scripts/packaging/verify-container.mjs
 node scripts/packaging/verify-devcontainer-feature.mjs
 ```
 
-## 4. Publish and recover from a failed stage
-
-`scripts/packaging/publish-stage.mjs` publishes in four checkpointed stages recorded in `<scratch-stage-dir>/publish-state.json`:
-
-1. `npm`: publishes `@wyrd-company/kiroshi@<version>` under the `staging` dist-tag (leaving npm `latest` untouched until all formats succeed). Before PUTting or on HTTP `409`, it reconciles any already-published version against the staged SHA-512 integrity, resuming on an exact match and refusing a conflicting version.
-2. `image` and `feature` (in either `--order image-first` or `--order feature-first`): builds the GHCR container image directly from the npm registry with BOTH `KIROSHI_TARBALL_SHA256` and `KIROSHI_PACKAGE_INTEGRITY` enforced and pushes `wyrd-company/kiroshi:<version>`; pushes the Dev Container Feature OCI artifact to `wyrd-company/kiroshi-features/kiroshi:<version>`.
-3. `promoteLatest`: ONLY after all three pinned artifacts succeed, promotes `wyrd-company/kiroshi:latest`, `wyrd-company/kiroshi-features:latest` (collection metadata), and npm `dist-tags.latest`, and marks `publish-state.json` `completed: true`.
-
-If any stage fails partway:
-
-- Neither npm `latest` nor either OCI `:latest` tag is updated and the release is not advertised as complete.
-- Fix the underlying registry or network issue without modifying the git revision or release input.
-- Re-run the exact same `publish-stage.mjs` command pointing at the same `release-manifest.json` and the exact same npm and OCI registry URLs. Checkpoints bind the normalized npm and OCI destinations, the Feature's configured npm registry, the revision, and all artifact digests, refusing any mismatched retry before skipping stages.
-- If the candidate itself is defective, discard the stage directory, fix the code on a new revision, bump to a new semantic version, and stage fresh artifacts; never overwrite an already-published version tag.
+`scripts/packaging/release-stage.mjs` and `scripts/packaging/publish-stage.mjs` remain available for local candidate staging and isolated loopback rehearsal; `publish-stage.mjs` refuses public registry hosts by default unless `--allow-live-registry` is explicitly passed.
