@@ -173,27 +173,79 @@ done
 rm -rf "${TMP_PKG}" /root/.npm
 trap - EXIT
 
-# Write non-secret Feature configuration for post-start.sh.
+# Write Feature defaults into /etc/kiroshi/config.yml (system layer, below user YAML, --config,
+# environment variables, and CLI flags) so user YAML files and configFile always win cleanly.
+mkdir -p /etc/kiroshi
+env \
+  KIROSHI_STATE_DIR="${KIROSHI_STATE_DIR}" \
+  INSTALL_PREFIX="${INSTALL_PREFIX}" \
+  ROLE="${ROLE}" \
+  PORT="${PORT}" \
+  ORIGIN="${ORIGIN}" \
+  CONTROLLERORIGIN="${CONTROLLERORIGIN}" \
+  SERVERURL="${SERVERURL}" \
+  OIDCISSUER="${OIDCISSUER}" \
+  OIDCCLIENTID="${OIDCCLIENTID}" \
+  OIDCCLIENTSECRETFILE="${OIDCCLIENTSECRETFILE}" \
+  OIDCREDIRECTURI="${OIDCREDIRECTURI}" \
+  OWNERS="${OWNERS}" \
+  PAIRINGORIGINS="${PAIRINGORIGINS}" \
+  CACERT="${CACERT}" \
+  ENROLLCODEFILE="${ENROLLCODEFILE}" \
+  READYTIMEOUTMS="${READYTIMEOUTMS}" \
+  MAXRESTARTS="${MAXRESTARTS}" \
+  "${NODE_BIN}" -e '
+const fs = require("node:fs");
+const env = process.env;
+const role = env.ROLE || "combined";
+const cfg = {
+  role,
+  state: env.KIROSHI_STATE_DIR || "/var/lib/kiroshi",
+  supervisor: {
+    "ready-timeout": `${env.READYTIMEOUTMS || "30000"}ms`,
+    "max-restarts": Number(env.MAXRESTARTS || "5"),
+  },
+};
+if (role === "agent") {
+  const agent = {};
+  if (env.CONTROLLERORIGIN) agent.controller = env.CONTROLLERORIGIN;
+  if (env.SERVERURL) agent.server = env.SERVERURL;
+  if (env.CACERT) agent["ca-cert"] = env.CACERT;
+  if (env.ENROLLCODEFILE) agent["enroll-code"] = { file: env.ENROLLCODEFILE };
+  if (Object.keys(agent).length > 0) cfg.agent = agent;
+} else {
+  const port = env.PORT || "3780";
+  cfg.origin = env.ORIGIN || `http://127.0.0.1:${port}`;
+  cfg.listen = `0.0.0.0:${port}`;
+  if (env.OIDCISSUER) {
+    const oidc = { issuer: env.OIDCISSUER };
+    if (env.OIDCCLIENTID) oidc["client-id"] = env.OIDCCLIENTID;
+    if (env.OIDCCLIENTSECRETFILE) oidc["client-secret"] = { file: env.OIDCCLIENTSECRETFILE };
+    if (env.OIDCREDIRECTURI) oidc["redirect-uri"] = env.OIDCREDIRECTURI;
+    cfg.oidc = oidc;
+  }
+  if (env.OWNERS) cfg.owners = JSON.parse(env.OWNERS);
+  if (env.PAIRINGORIGINS) cfg["pairing-origins"] = JSON.parse(env.PAIRINGORIGINS);
+  if (role === "combined" && env.OIDCISSUER && env.SERVERURL) {
+    const agent = { server: env.SERVERURL };
+    if (env.ENROLLCODEFILE) agent["enroll-code"] = { file: env.ENROLLCODEFILE };
+    cfg.agent = agent;
+  }
+}
+const { createRequire } = require("node:module");
+const pkgRequire = createRequire(env.INSTALL_PREFIX + "/lib/node_modules/@wyrd-company/kiroshi/package.json");
+const { stringify } = pkgRequire("yaml");
+fs.writeFileSync("/etc/kiroshi/config.yml", stringify(cfg), { mode: 0o644 });
+'
+
+# Write non-secret Feature runtime metadata for post-start.sh.
 {
   printf 'KIROSHI_NODE_BIN=%q\n' "${NODE_BIN}"
   printf 'KIROSHI_BIN=%q\n' "${INSTALL_PREFIX}/bin/kiroshi-service"
   printf 'KIROSHI_STATE=%q\n' "${KIROSHI_STATE_DIR}"
   printf 'KIROSHI_FEATURE_CONFIG_FILE=%q\n' "${CONFIGFILE}"
-  printf 'KIROSHI_ROLE=%q\n' "${ROLE}"
-  printf 'KIROSHI_FEATURE_PORT=%q\n' "${PORT}"
-  printf 'KIROSHI_FEATURE_ORIGIN=%q\n' "${ORIGIN}"
-  printf 'KIROSHI_FEATURE_CONTROLLER_ORIGIN=%q\n' "${CONTROLLERORIGIN}"
   printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${SERVERURL}"
-  printf 'KIROSHI_FEATURE_OIDC_ISSUER=%q\n' "${OIDCISSUER}"
-  printf 'KIROSHI_FEATURE_OIDC_CLIENT_ID=%q\n' "${OIDCCLIENTID}"
-  printf 'KIROSHI_FEATURE_OIDC_CLIENT_SECRET_FILE=%q\n' "${OIDCCLIENTSECRETFILE}"
-  printf 'KIROSHI_FEATURE_OIDC_REDIRECT_URI=%q\n' "${OIDCREDIRECTURI}"
-  printf 'KIROSHI_FEATURE_OWNERS=%q\n' "${OWNERS}"
-  printf 'KIROSHI_FEATURE_PAIRING_ORIGINS=%q\n' "${PAIRINGORIGINS}"
-  printf 'KIROSHI_FEATURE_CA_CERT=%q\n' "${CACERT}"
   printf 'KIROSHI_FEATURE_ENROLL_CODE_FILE=%q\n' "${ENROLLCODEFILE}"
-  printf 'KIROSHI_FEATURE_READY_TIMEOUT_MS=%q\n' "${READYTIMEOUTMS}"
-  printf 'KIROSHI_FEATURE_MAX_RESTARTS=%q\n' "${MAXRESTARTS}"
 } > "${KIROSHI_SHARE}/config.env"
 chmod 0644 "${KIROSHI_SHARE}/config.env"
 
