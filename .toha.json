@@ -155,7 +155,7 @@
           "devcontainer-feature"
         ]
       },
-      "commit": "514e1d5023031fc3649613d088f03410c8c2e292",
+      "commit": "6aaa67a61116a40ffc0c322d110405335c9f73a6",
       "context": {},
       "generated": "2026-12-21T16:56:59.570527606-08:00[America/Los_Angeles]",
       "parts": [],
@@ -231,7 +231,7 @@
           "origin": "toha"
         },
         ".github/actions/intentional-release/download/smoke-npm.sh": {
-          "blob": "84faf22543a64cd1a9a3cb80e4332fd2d752fbc7",
+          "blob": "8a80dcb962645afc5ecb5f349abd277ccc253a74",
           "mode": "100644",
           "origin": "toha"
         },
@@ -394,7 +394,7 @@
       "source": "gh:wyrd-company/intentional-release#templates/release-chain",
       "target": ".",
       "template": "gh:wyrd-company/intentional-release#templates/release-chain",
-      "template_version": "0.4.0"
+      "template_version": "0.4.1"
     }
   ]
 }
