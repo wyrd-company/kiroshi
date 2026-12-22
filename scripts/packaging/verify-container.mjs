@@ -210,6 +210,7 @@ try {
   mkdirSync(join(rawCtx, "candidate"), { recursive: true });
   cpSync(join(CONTAINER_DIR, "Dockerfile"), join(rawCtx, "Dockerfile"));
   cpSync(join(CONTAINER_DIR, "entrypoint.sh"), join(rawCtx, "entrypoint.sh"));
+  cpSync(join(CONTAINER_DIR, "healthcheck.mjs"), join(rawCtx, "healthcheck.mjs"));
   cpSync(artifact.tarballPath, join(rawCtx, "candidate", basename(artifact.tarballPath)));
 
   const expectBuildFail = (label, buildArgs, pattern) => {

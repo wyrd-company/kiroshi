@@ -90,9 +90,11 @@ export async function runHealthcheck({
 } = {}) {
   const argv = readProcCmdline(cmdlinePath);
   const { subcommand, configArgs } = extractConfigArgsFromCmdline(argv);
+  const hasExplicitRole = configArgs.some((arg) => arg === "--role" || arg.startsWith("--role="));
+  const effectiveArgs = subcommand === "agent" && !hasExplicitRole ? ["--role", "agent", ...configArgs] : configArgs;
   let cfg;
   try {
-    cfg = execConfigShow(configArgs, env);
+    cfg = execConfigShow(effectiveArgs, env);
   } catch {
     return false;
   }

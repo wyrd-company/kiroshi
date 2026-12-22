@@ -107,7 +107,7 @@ export function normalizeVaultServer(rawAddress, { baseDir, homeDir }) {
   }
   const parsed = URL.parse(rawAddress);
   if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
-    throw new Error(`Vault address must use http://, https://, or unix://, not ${JSON.stringify(rawAddress)}.`);
+    throw new Error("Vault address must be a valid http://, https://, or unix://<path> address.");
   }
   if (parsed.username || parsed.password) {
     throw new Error("Vault address must not embed credentials.");
@@ -116,7 +116,7 @@ export function normalizeVaultServer(rawAddress, { baseDir, homeDir }) {
     throw new Error("Vault address must not include a query string or fragment.");
   }
   if (!parsed.hostname || parsed.port === "0") {
-    throw new Error(`Invalid Vault server address ${JSON.stringify(rawAddress)}.`);
+    throw new Error("Vault address must include a valid hostname and non-zero port.");
   }
   const scheme = parsed.protocol.toLowerCase();
   const host = parsed.hostname.toLowerCase();

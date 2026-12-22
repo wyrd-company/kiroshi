@@ -270,7 +270,7 @@ function validateVaultBlock(raw, path, sourceLabel, issues, { isSecretBlock, bas
             issues.push({
               path: `${path}.proxy`,
               source: sourceLabel,
-              message: `must be an http:// or https:// URL, not ${JSON.stringify(redactUrlCredentials(val))}.`,
+              message: "must be a valid http:// or https:// URL.",
             });
             continue;
           }
@@ -590,7 +590,7 @@ export function validateLayerObject(
             issues.push({
               path: fieldPath,
               source: sourceLabel,
-              message: `must be an https URL, or http only on a loopback host, not ${JSON.stringify(redactUrlCredentials(value))}.`,
+              message: "must be an https URL, or http only on a loopback host.",
             });
             continue;
           }
@@ -600,7 +600,7 @@ export function validateLayerObject(
             issues.push({
               path: fieldPath,
               source: sourceLabel,
-              message: `must be an http or https URL whose path is ${CALLBACK_PATH}, not ${JSON.stringify(redactUrlCredentials(value))}.`,
+              message: `must be an http:// or https:// URL without credentials whose path is ${CALLBACK_PATH}.`,
             });
             continue;
           }
@@ -638,7 +638,7 @@ export function validateLayerObject(
             issues.push({
               path: fieldPath,
               source: sourceLabel,
-              message: `must be an http or https URL without credentials, not ${JSON.stringify(redactUrlCredentials(value))}.`,
+              message: "must be a valid http:// or https:// URL without credentials.",
             });
             continue;
           }
@@ -688,14 +688,10 @@ export function parseYamlConfigFile(filePath, { sourceLabel = `file (${filePath}
         const offset = Array.isArray(err.pos) && typeof err.pos[0] === "number" ? err.pos[0] : 0;
         const loc = lineCounter.linePos(offset);
         const code = err.code ?? "YAML_ERROR";
-        const headline = String(err.message ?? "invalid YAML")
-          .split(/\r?\n/u)[0]
-          .replace(/\s+at line \d+, column \d+.*$/u, "")
-          .trim();
         return {
           path: "",
           source: sourceLabel,
-          message: `YAML parse error (${code} at line ${loc.line}, col ${loc.col}): ${headline}`,
+          message: `Invalid YAML syntax (${code} at line ${loc.line}, col ${loc.col}).`,
         };
       }),
     };

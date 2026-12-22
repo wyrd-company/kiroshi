@@ -28,9 +28,66 @@ if [ -n "${KIROSHI_MAX_RESTARTS:-}" ]; then
   SUPERVISE_ARGS+=(--supervisor-max-restarts "${KIROSHI_MAX_RESTARTS}")
 fi
 
+# When using default file discovery (no explicit --config / configFile) in combined mode with
+# OIDC enabled and no agent.server configured in YAML or env, apply the Feature's serverUrl
+# (and existing enrollCodeFile) defaults BEFORE effective validation so combined-mode enrollment
+# validates cleanly without overriding user YAML settings.
+if [ -z "${CONFIG_FILE}" ] && [ -z "${KIROSHI_AGENT_SERVER:-}" ] && [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ]; then
+  FEATURE_FALLBACK="$("${KIROSHI_NODE_BIN}" -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const { pathToFileURL } = require("node:url");
+    const { parseArgs } = require("node:util");
+    const binReal = fs.realpathSync(process.argv[1]);
+    const cfgMod = path.resolve(path.dirname(binReal), "../src/config/index.mjs");
+    if (!fs.existsSync(cfgMod)) {
+      console.log("{}");
+      process.exit(0);
+    }
+    import(pathToFileURL(fs.realpathSync(cfgMod)).href)
+      .then(({ loadLayeredConfig, buildConfigCliOptionDefs }) => {
+        const { values } = parseArgs({
+          args: process.argv.slice(2),
+          options: buildConfigCliOptionDefs(),
+          strict: false,
+          allowPositionals: true,
+        });
+        const loaded = loadLayeredConfig({ cliOptions: values, env: process.env });
+        const cfg = loaded.config || {};
+        const role = cfg.role || "combined";
+        const needsServer = role === "combined" && Boolean(cfg.oidc && cfg.oidc.issuer) && !(cfg.agent && cfg.agent.server);
+        const needsEnroll = needsServer && !(cfg.agent && cfg.agent["enroll-code"]);
+        console.log(JSON.stringify({ needsServer, needsEnroll }));
+      })
+      .catch(() => console.log("{}"));
+  ' "${KIROSHI_BIN}" "${SUPERVISE_ARGS[@]}" 2>/dev/null || echo "{}")"
+  if printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsServer":true'; then
+    export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
+  fi
+  if printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsEnroll":true' && [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ] && [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ]; then
+    export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
+  fi
+fi
+
 # Resolve the exact effective configuration (respecting /etc/kiroshi/config.yml, user config.yml,
 # --config / KIROSHI_CONFIG, and env vars) without reading secret files or contacting Vault.
-EFFECTIVE_JSON="$("${KIROSHI_NODE_BIN}" "${KIROSHI_BIN}" config show --json "${SUPERVISE_ARGS[@]}")"
+# Surface any validation diagnostic directly on stderr instead of swallowing it.
+ERR_FILE="$(mktemp)"
+set +e
+EFFECTIVE_JSON="$("${KIROSHI_NODE_BIN}" "${KIROSHI_BIN}" config show --json "${SUPERVISE_ARGS[@]}" 2>"${ERR_FILE}")"
+rc=$?
+set -e
+if [ "${rc}" -ne 0 ]; then
+  if [ -s "${ERR_FILE}" ]; then
+    cat "${ERR_FILE}" >&2
+  fi
+  if [ -n "${EFFECTIVE_JSON}" ]; then
+    printf '%s\n' "${EFFECTIVE_JSON}" >&2
+  fi
+  rm -f "${ERR_FILE}"
+  exit "${rc}"
+fi
+rm -f "${ERR_FILE}"
 
 eval "$("${KIROSHI_NODE_BIN}" -e '
 const data = JSON.parse(process.argv[1]).config || {};
@@ -73,15 +130,6 @@ if [ "${EFF_ROLE}" = "agent" ]; then
       echo "kiroshi post-start: Agent at ${EFF_STATE} is not enrolled yet. Configure agent.enroll-code (file, Vault, or command) with a single-use code from the Controller (POST /api/agents/enrollment-codes)." >&2
       exit 2
     fi
-  fi
-elif [ "${EFF_ROLE}" = "combined" ] && [ -n "${EFF_OIDC_ISSUER}" ]; then
-  # When OIDC sign-in is enabled at runtime via env without an explicit agent.server in YAML/env,
-  # apply the Feature default serverUrl (only if not using an explicit configFile).
-  if [ -z "${EFF_AGENT_SERVER}" ] && [ -z "${CONFIG_FILE}" ] && [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ]; then
-    export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
-  fi
-  if [ -z "${EFF_ENROLL_KIND}" ] && [ -z "${CONFIG_FILE}" ] && [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ] && [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ]; then
-    export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
   fi
 fi
 

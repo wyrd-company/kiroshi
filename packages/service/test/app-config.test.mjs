@@ -304,7 +304,7 @@ test("strict per-layer validation rejects unknown keys, duplicate YAML keys, par
   writeFileSync(dupKeyFile, "state: /tmp/a\nstate: /tmp/b\n");
   assert.throws(
     () => loadLayeredConfig({ cliOptions: { config: dupKeyFile }, env: {} }),
-    (err) => err instanceof ConfigValidationError && /YAML parse error/u.test(err.message),
+    (err) => err instanceof ConfigValidationError && /Invalid YAML syntax \(DUPLICATE_KEY/u.test(err.message),
   );
 
   // Conflicting secret sources in one YAML layer fail.
@@ -716,7 +716,7 @@ test("Round 1 regressions: YAML syntax errors omit inline secrets, proxy userinf
     () => loadLayeredConfig({ cliOptions: { config: badYaml }, env: {} }),
     (err) =>
       err instanceof ConfigValidationError &&
-      /YAML parse error/u.test(err.message) &&
+      /Invalid YAML syntax/u.test(err.message) &&
       !err.message.includes("SECRET_MUST_NOT_LEAK_IN_YAML_ERROR"),
   );
   const badValJson = runCli(["config", "validate", "--config", badYaml, "--json"]);
@@ -752,7 +752,11 @@ test("Round 1 regressions: YAML syntax errors omit inline secrets, proxy userinf
   writeFileSync(badProxyCfg, "state: /tmp/s\nvault:\n  proxy: ftp://proxyuser:BAD_PROXY_SECRET@proxy.lan:3128\n");
   assert.throws(
     () => loadLayeredConfig({ cliOptions: { config: badProxyCfg }, env: {} }),
-    (err) => err instanceof ConfigValidationError && !err.message.includes("BAD_PROXY_SECRET") && err.message.includes("<redacted>"),
+    (err) =>
+      err instanceof ConfigValidationError &&
+      !err.message.includes("BAD_PROXY_SECRET") &&
+      !err.message.includes("proxyuser") &&
+      /must be a valid http:\/\/ or https:\/\/ URL/u.test(err.message),
   );
 
   // Finding 6: lower-layer invalid origin/listen/issuer/server formats fail per-layer even when CLI supplies valid overrides.
@@ -874,6 +878,32 @@ test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args
   });
   assert.equal(okAgent, true);
 
+  // Explicit `agent` subcommand with only `agent.state` (omitting `role`) passes healthcheck.
+  const explicitAgentState = join(root, "explicit-agent-state");
+  mkdirSync(explicitAgentState, { recursive: true });
+  writeFileSync(join(explicitAgentState, "agent-key.pem"), "stub", { mode: 0o600 });
+  const explicitAgentYaml = join(root, "agent-subcommand.yml");
+  writeFileSync(
+    explicitAgentYaml,
+    [
+      "agent:",
+      `  state: ${explicitAgentState}`,
+      "  controller: https://kiroshi.lan:8443",
+      "  server: http://127.0.0.1:3773",
+    ].join("\n"),
+  );
+  const cmdlineExplicitAgent = join(root, "cmdline-explicit-agent");
+  writeFileSync(cmdlineExplicitAgent, ["node", BIN, "agent", "--config", explicitAgentYaml].join("\0"));
+  const okExplicitAgent = await runHealthcheck({
+    cmdlinePath: cmdlineExplicitAgent,
+    execConfigShow: (args, env) => {
+      const res = runCli(["config", "show", "--json", ...args], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(res.stdout).config;
+    },
+  });
+  assert.equal(okExplicitAgent, true);
+
   // Finding 8: Dev Container post-start.sh with configFile passes --config and does NOT override YAML role/state/supervisor defaults!
   const fakeShare = join(root, "share");
   mkdirSync(fakeShare, { recursive: true });
@@ -897,6 +927,7 @@ test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args
     ].join("\n"),
   );
   const capturedArgsFile = join(root, "captured-supervise-args.json");
+  const capturedEnvFile = join(root, "captured-supervise-env.json");
   const spyBin = join(root, "spy-kiroshi.mjs");
   writeFileSync(
     spyBin,
@@ -908,6 +939,10 @@ if (args[0] === "config") {
   process.exit(res.status ?? 1);
 }
 writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(args));
+writeFileSync(${JSON.stringify(capturedEnvFile)}, JSON.stringify({
+  KIROSHI_STATE: process.env.KIROSHI_STATE ?? null,
+  KIROSHI_AGENT_SERVER: process.env.KIROSHI_AGENT_SERVER ?? null,
+}));
 process.exit(0);
 `,
   );
@@ -916,7 +951,6 @@ process.exit(0);
     [
       `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
       `KIROSHI_BIN=${JSON.stringify(spyBin)}`,
-      `KIROSHI_STATE="/var/lib/kiroshi"`,
       `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(devcAgentYaml)}`,
       `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
       `KIROSHI_FEATURE_ENROLL_CODE_FILE=""`,
@@ -931,4 +965,99 @@ process.exit(0);
   const captured = JSON.parse(readFileSync(capturedArgsFile, "utf8"));
   assert.deepEqual(captured, ["supervise", "start", "--config", devcAgentYaml, "--", "--retry-enroll"]);
   assert.equal(existsSync(devcAgentState), true, "post-start.sh prepared the effective YAML state directory");
+
+  // Round 2 regression: ordinary discovery preserves caller KIROSHI_STATE (not clobbered by config.env)
+  // AND supplies Feature serverUrl before config validation when runtime OIDC + KIROSHI_AGENT_ENROLL_CODE_FILE are set.
+  const envStateDir = join(root, "caller-env-state");
+  const fakeShareDiscovery = join(root, "share-discovery");
+  mkdirSync(fakeShareDiscovery, { recursive: true });
+  const spyLinkDir = join(root, "fake-pkg", "bin");
+  mkdirSync(spyLinkDir, { recursive: true });
+  // Use the real repo bin symlink-style layout so post-start.sh finds ../src/config/index.mjs cleanly.
+  const repoSrc = fileURLToPath(new URL("../src", import.meta.url));
+  const spyForDiscovery = join(spyLinkDir, "kiroshi-service.mjs");
+  writeFileSync(
+    spyForDiscovery,
+    `import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "config") {
+  const res = spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" });
+  process.exit(res.status ?? 1);
+}
+writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(args));
+writeFileSync(${JSON.stringify(capturedEnvFile)}, JSON.stringify({
+  KIROSHI_STATE: process.env.KIROSHI_STATE ?? null,
+  KIROSHI_AGENT_SERVER: process.env.KIROSHI_AGENT_SERVER ?? null,
+}));
+process.exit(0);
+`,
+  );
+  // Link ../src next to spyLinkDir so post-start.sh locates ../src/config/index.mjs as in installed npm prefix.
+  const { symlinkSync } = await import("node:fs");
+  symlinkSync(repoSrc, join(root, "fake-pkg", "src"));
+  writeFileSync(
+    join(fakeShareDiscovery, "config.env"),
+    [
+      `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
+      `KIROSHI_BIN=${JSON.stringify(spyForDiscovery)}`,
+      `KIROSHI_FEATURE_CONFIG_FILE=""`,
+      `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
+      `KIROSHI_FEATURE_ENROLL_CODE_FILE=""`,
+    ].join("\n") + "\n",
+  );
+  const hookDiscoveryRes = spawnSync("bash", [postStartScript], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      HOME: join(root, "empty-home-2"),
+      KIROSHI_SHARE: fakeShareDiscovery,
+      KIROSHI_STATE: envStateDir,
+      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
+      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
+      KIROSHI_AGENT_ENROLL_CODE_FILE: enrollFile,
+    },
+  });
+  assert.equal(hookDiscoveryRes.status, 0, hookDiscoveryRes.stderr);
+  assert.equal(existsSync(envStateDir), true, "post-start.sh prepared caller's KIROSHI_STATE directory");
+  const capturedEnv = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
+  assert.equal(capturedEnv.KIROSHI_STATE, envStateDir);
+  assert.equal(capturedEnv.KIROSHI_AGENT_SERVER, "http://127.0.0.1:3773");
+
+  // Round 2 regression: validation failure in post-start.sh surfaces diagnostic on stderr.
+  const hookBadRes = spawnSync("bash", [postStartScript], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      HOME: join(root, "empty-home-3"),
+      KIROSHI_SHARE: fakeShareDiscovery,
+      KIROSHI_ORIGIN: "not-a-valid-origin",
+    },
+  });
+  assert.notEqual(hookBadRes.status, 0);
+  assert.match(hookBadRes.stderr, /origin/u);
+});
+
+test("Round 2 regressions: YAML parse headlines and malformed proxy URLs never echo user input", () => {
+  const root = join(scratch, "round2-redaction");
+  mkdirSync(root, { recursive: true });
+
+  // Duplicate key containing a secret sentinel: yaml@2.9.1's err.message includes the key text,
+  // so our static diagnostic must omit err.message completely.
+  const dupKeySecret = "SECRET-KEY-SENTINEL-777";
+  const dupYaml = join(root, "dup.yml");
+  writeFileSync(dupYaml, `state: ./s\n${dupKeySecret}: 1\n${dupKeySecret}: 2\n`);
+  const dupRes = runCli(["config", "validate", "--config", dupYaml, "--json"]);
+  assert.equal(dupRes.status, 2);
+  assert.doesNotMatch(`${dupRes.stdout}\n${dupRes.stderr}`, new RegExp(dupKeySecret));
+  assert.match(dupRes.stdout, /Invalid YAML syntax \(DUPLICATE_KEY at line/u);
+
+  // Malformed proxy URL containing credentials that URL.parse rejects: never echo the invalid value.
+  const rawSecretProxy = "badscheme://proxyuser:MALFORMED-PROXY-SECRET-888@host:notaport";
+  const badProxyYaml = join(root, "bad-proxy.yml");
+  writeFileSync(badProxyYaml, `state: ./s\nvault:\n  proxy: ${JSON.stringify(rawSecretProxy)}\n`);
+  const badProxyRes = runCli(["config", "validate", "--config", badProxyYaml, "--json"]);
+  assert.equal(badProxyRes.status, 2);
+  assert.doesNotMatch(`${badProxyRes.stdout}\n${badProxyRes.stderr}`, /MALFORMED-PROXY-SECRET-888|proxyuser/u);
+  assert.match(badProxyRes.stdout, /must be a valid http:\/\/ or https:\/\/ URL/u);
 });

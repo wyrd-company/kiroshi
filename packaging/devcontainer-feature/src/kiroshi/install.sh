@@ -239,10 +239,11 @@ fs.writeFileSync("/etc/kiroshi/config.yml", stringify(cfg), { mode: 0o644 });
 '
 
 # Write non-secret Feature runtime metadata for post-start.sh.
+# Do NOT assign KIROSHI_STATE here: /etc/kiroshi/config.yml provides the system default so
+# caller KIROSHI_STATE env vars and user YAML files follow normal precedence.
 {
   printf 'KIROSHI_NODE_BIN=%q\n' "${NODE_BIN}"
   printf 'KIROSHI_BIN=%q\n' "${INSTALL_PREFIX}/bin/kiroshi-service"
-  printf 'KIROSHI_STATE=%q\n' "${KIROSHI_STATE_DIR}"
   printf 'KIROSHI_FEATURE_CONFIG_FILE=%q\n' "${CONFIGFILE}"
   printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${SERVERURL}"
   printf 'KIROSHI_FEATURE_ENROLL_CODE_FILE=%q\n' "${ENROLLCODEFILE}"
