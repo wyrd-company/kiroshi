@@ -1,6 +1,6 @@
 {
   "id": "kiroshi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Kiroshi",
   "documentationURL": "https://wyrd.foo/docs/kiroshi/devcontainer",
   "licenseURL": "https://github.com/wyrd-company/kiroshi/blob/main/LICENSE",
@@ -8,7 +8,7 @@
   "options": {
     "version": {
       "type": "string",
-      "default": "0.1.0",
+      "default": "0.1.1",
       "description": "Pinned @wyrd-company/kiroshi npm package version to install."
     },
     "packageIntegrity": {
