@@ -15,18 +15,26 @@ test("isLicenseAllowed accepts permissive licenses and SPDX OR/AND expressions",
     "ISC",
     "(MIT OR GPL-3.0-only)",
     "MIT AND BSD-3-Clause",
+    "(ISC OR MIT) AND BSD-3-Clause",
+    "MIT AND (GPL-3.0-only OR Apache-2.0)",
+    "GPL-3.0-only OR MIT AND BSD-3-Clause",
   ]) {
     assert.equal(isLicenseAllowed(license), true, license);
   }
 });
 
-test("isLicenseAllowed rejects missing, unknown, and copyleft-only licenses", () => {
+test("isLicenseAllowed rejects missing, unknown, malformed, and copyleft-required licenses", () => {
   for (const license of [
     "",
     "GPL-3.0-only",
     "AGPL-3.0-only",
     "SSPL-1.0",
     "MIT AND GPL-3.0-only",
+    "(GPL-3.0-only OR MIT OR ISC) AND GPL-3.0-only",
+    "MIT AND (GPL-3.0-only OR AGPL-3.0-only)",
+    "MIT OR (unclosed",
+    "(MIT))",
+    "MIT WITH LLVM-exception",
     "UNLICENSED",
   ]) {
     assert.equal(isLicenseAllowed(license), false, JSON.stringify(license));

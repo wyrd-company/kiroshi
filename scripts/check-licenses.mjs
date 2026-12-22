@@ -36,18 +36,95 @@ function normalizeLicenseField(raw) {
   return "";
 }
 
-// Evaluates simple SPDX identifiers and `OR` / `AND` combinations (with optional parentheses).
+function tokenizeSpdx(expression) {
+  const tokens = [];
+  const pattern = /\s*([()]|[A-Za-z0-9.+-]+)\s*/gyu;
+  let index = 0;
+  while (index < expression.length) {
+    pattern.lastIndex = index;
+    const match = pattern.exec(expression);
+    if (!match) return null;
+    const raw = match[1];
+    if (raw === "(" || raw === ")") {
+      tokens.push({ kind: raw });
+    } else if (raw === "AND" || raw === "OR") {
+      tokens.push({ kind: raw });
+    } else if (raw === "WITH") {
+      // License exceptions are not evaluated; fail closed so they require explicit review.
+      return null;
+    } else {
+      tokens.push({ kind: "ID", value: raw });
+    }
+    index = pattern.lastIndex;
+  }
+  return tokens;
+}
+
+function parseSpdx(tokens) {
+  let cursor = 0;
+
+  function parseOr() {
+    let left = parseAnd();
+    if (!left) return null;
+    while (tokens[cursor]?.kind === "OR") {
+      cursor += 1;
+      const right = parseAnd();
+      if (!right) return null;
+      left = { kind: "OR", left, right };
+    }
+    return left;
+  }
+
+  function parseAnd() {
+    let left = parsePrimary();
+    if (!left) return null;
+    while (tokens[cursor]?.kind === "AND") {
+      cursor += 1;
+      const right = parsePrimary();
+      if (!right) return null;
+      left = { kind: "AND", left, right };
+    }
+    return left;
+  }
+
+  function parsePrimary() {
+    const token = tokens[cursor];
+    if (!token) return null;
+    if (token.kind === "(") {
+      cursor += 1;
+      const inner = parseOr();
+      if (!inner || tokens[cursor]?.kind !== ")") return null;
+      cursor += 1;
+      return inner;
+    }
+    if (token.kind === "ID") {
+      cursor += 1;
+      return token;
+    }
+    return null;
+  }
+
+  const ast = parseOr();
+  if (!ast || cursor !== tokens.length) return null;
+  return ast;
+}
+
+function evalSpdx(node, allowed) {
+  if (node.kind === "ID") return allowed.has(node.value);
+  if (node.kind === "AND") return evalSpdx(node.left, allowed) && evalSpdx(node.right, allowed);
+  if (node.kind === "OR") return evalSpdx(node.left, allowed) || evalSpdx(node.right, allowed);
+  return false;
+}
+
+// Evaluates SPDX license expressions with proper parenthesization and precedence (`AND` binds tighter than `OR`), failing closed on unsupported or malformed forms.
 export function isLicenseAllowed(expression, allowed = ALLOWED_LICENSES) {
   const cleaned = expression.trim();
   if (!cleaned) return false;
-  const stripped = cleaned.startsWith("(") && cleaned.endsWith(")") ? cleaned.slice(1, -1).trim() : cleaned;
-  if (/\s+OR\s+/u.test(stripped)) {
-    return stripped.split(/\s+OR\s+/u).some((branch) => isLicenseAllowed(branch, allowed));
-  }
-  if (/\s+AND\s+/u.test(stripped)) {
-    return stripped.split(/\s+AND\s+/u).every((branch) => isLicenseAllowed(branch, allowed));
-  }
-  return allowed.has(stripped);
+  const tokens = tokenizeSpdx(cleaned);
+  if (!tokens || tokens.length === 0) return false;
+  const ast = parseSpdx(tokens);
+  if (!ast) return false;
+  return evalSpdx(ast, allowed);
 }
 
 function collectInstalledPackages(packageDir) {
