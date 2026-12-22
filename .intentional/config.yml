@@ -1,0 +1,65 @@
+$schema: https://intentional.foo/schemas/0.2/config
+contract: contract-2
+settings:
+  internal-dependency-bump: patch
+discovery:
+  managed-paths:
+  - detector: npm-package
+    path: packages/service/package.json
+    release-unit: kiroshi
+  - detector: devcontainer-feature
+    path: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
+    release-unit: kiroshi
+  excluded-paths:
+  - detector: npm-package
+    path: packages/frontend-extensions/package.json
+    evidence-digest: sha256:42ff3763cdd886f12297487913289f51b8b1f6353319097720ed3547470b9891
+  - detector: npm-package
+    path: packages/service/test/fixtures/synthetic-js-plugin/package.json
+    evidence-digest: sha256:e3271b844325d18eb716a3c91d2f24f35c42efc165c94cff616ccbceb655e051
+  - detector: npm-package
+    path: packages/service/test/fixtures/synthetic-wasm-plugin/package.json
+    evidence-digest: sha256:f3e1da9d6ed3d8d6c903ece5b2473b57094b7f754c726e3304005ddd535dfada
+  - detector: npm-package
+    path: packages/service-client/package.json
+    evidence-digest: sha256:48cf517a2b15f6578540c6368a07543fb286d8c4ff25d68eaf7537079d76b33d
+  - detector: npm-package
+    path: packages/service-contract/package.json
+    evidence-digest: sha256:2ffc52ea038478827bbe8ea5282b579beeed03862e2c0b6435e62bf4fbf0e79e
+release-units:
+  kiroshi:
+    path: .
+    projections:
+    - adapter: npm
+      file: packages/service/package.json
+      mode: committed
+    - adapter: json
+      file: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
+      pointer: /version
+      mode: committed
+    - adapter: json
+      file: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
+      pointer: /options/version/default
+      mode: committed
+    - adapter: yaml
+      file: docs/user/docs.yml
+      pointer: /products/kiroshi/version
+      mode: committed
+    tags:
+      primary:
+        role: primary
+        template: '{version}'
+  kiroshi-docs:
+    path: docs/user
+    release-record: none
+    depends-on:
+    - kiroshi
+    projections:
+    - adapter: yaml
+      file: docs.yml
+      pointer: /products/kiroshi/docs-version
+      mode: committed
+    tags:
+      primary:
+        role: primary
+        template: '{id}@{version}'

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://intentional.foo/schemas/release-model/1",
+  "paths": {
+    "config": ".intentional/config.yml",
+    "intents": ".intentional/intents",
+    "model": ".intentional/release-model.json"
+  },
+  "release_groups": {
+    "fixed": [],
+    "linked": []
+  },
+  "release_units": {
+    "kiroshi": {
+      "changelog": "CHANGELOG.md",
+      "depends_on": [],
+      "disposition": "managed",
+      "ecosystems": [
+        "npm"
+      ],
+      "path": ".",
+      "projections": [
+        {
+          "adapter": "npm",
+          "file": "packages/service/package.json",
+          "generic": false,
+          "mode": "committed",
+          "native_identity": "@wyrd-company/kiroshi-service",
+          "workspace_file": "packages/service/package.json"
+        },
+        {
+          "adapter": "json",
+          "file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json",
+          "generic": true,
+          "mode": "committed",
+          "pointer": "/version",
+          "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+        },
+        {
+          "adapter": "json",
+          "file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json",
+          "generic": true,
+          "mode": "committed",
+          "pointer": "/options/version/default",
+          "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+        },
+        {
+          "adapter": "yaml",
+          "file": "docs/user/docs.yml",
+          "generic": true,
+          "mode": "committed",
+          "pointer": "/products/kiroshi/version",
+          "workspace_file": "docs/user/docs.yml"
+        }
+      ],
+      "release_record": "required",
+      "sources": [
+        {
+          "detector": "npm-package",
+          "path": "packages/service/package.json"
+        },
+        {
+          "detector": "devcontainer-feature",
+          "path": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+        }
+      ],
+      "tags": {
+        "primary": {
+          "role": "primary",
+          "tag_after": [],
+          "template": "{version}"
+        }
+      }
+    },
+    "kiroshi-docs": {
+      "changelog": "docs/user/CHANGELOG.md",
+      "depends_on": [
+        "kiroshi"
+      ],
+      "disposition": "managed",
+      "ecosystems": [],
+      "path": "docs/user",
+      "projections": [
+        {
+          "adapter": "yaml",
+          "file": "docs.yml",
+          "generic": true,
+          "mode": "committed",
+          "pointer": "/products/kiroshi/docs-version",
+          "workspace_file": "docs/user/docs.yml"
+        }
+      ],
+      "release_record": "none",
+      "sources": [],
+      "tags": {
+        "primary": {
+          "role": "primary",
+          "tag_after": [],
+          "template": "{id}@{version}"
+        }
+      }
+    }
+  },
+  "workspace_tags": {}
+}

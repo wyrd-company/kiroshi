@@ -1,14 +1,14 @@
 {
   "id": "kiroshi",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "name": "Kiroshi",
-  "documentationURL": "https://github.com/wyrd-company/kiroshi/blob/main/docs/packaging/devcontainer-feature.md",
+  "documentationURL": "https://wyrd.foo/docs/kiroshi/devcontainer",
   "licenseURL": "https://github.com/wyrd-company/kiroshi/blob/main/LICENSE",
   "description": "Installs a pinned Kiroshi service release and supervises a single standalone installation (combined mode) or Kiroshi Agent inside a development container.",
   "options": {
     "version": {
       "type": "string",
-      "default": "0.1.0",
+      "default": "0.0.0",
       "description": "Pinned @wyrd-company/kiroshi npm package version to install."
     },
     "packageIntegrity": {
