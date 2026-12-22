@@ -7,6 +7,7 @@
 
 import { KIROSHI_UNOFFICIAL_NOTICE } from "./web/kiroshi/brand.ts";
 import { threadContributionEdits } from "./thread-contributions.mjs";
+import { settingsChanges } from "./settings-changes.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
 
 const KIROSHI_IMPORT_NOTE = "// Kiroshi: see derivation/README.md in the Kiroshi repository.\n";
@@ -196,6 +197,7 @@ export default {
     },
     ...threadContributionEdits,
     ...sidebarChanges,
+    ...settingsChanges,
 
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.
@@ -509,22 +511,22 @@ export default {
     {
       id: "notice/settings-import",
       purpose: "notice",
-      reason: "Settings shows the unofficial-build notice and Kiroshi extension sign-in controls when served by a Kiroshi service.",
+      reason: "Settings shows the unofficial-build notice.",
       kind: "edit",
       file: "apps/web/src/components/settings/SettingsPanels.tsx",
       anchor: 'import { MobileAppSettingsRow } from "./MobileAppSettingsRow";\n',
       mode: "after",
-      text: `${KIROSHI_IMPORT_NOTE}import { KIROSHI_NAME, KIROSHI_UNOFFICIAL_NOTICE } from "../../kiroshi/host/brand";\nimport { KiroshiAccountSettings } from "../../kiroshi/host/session-ui";\n`,
+      text: `${KIROSHI_IMPORT_NOTE}import { KIROSHI_NAME, KIROSHI_UNOFFICIAL_NOTICE } from "../../kiroshi/host/brand";\n`,
     },
     {
       id: "notice/settings-row",
       purpose: "notice",
-      reason: "The first row of Settings → Legal says Kiroshi is unofficial and unaffiliated, followed by extension session controls when a Kiroshi service is active.",
+      reason: "The first row of Settings → Legal says Kiroshi is unofficial and unaffiliated.",
       kind: "edit",
       file: "apps/web/src/components/settings/SettingsPanels.tsx",
       anchor: "      <SettingsSection id=\"legal\" title={gt`Legal`}>\n",
       mode: "after",
-      text: '        <SettingsRow id="kiroshi-notice" title={KIROSHI_NAME} description={KIROSHI_UNOFFICIAL_NOTICE} />\n        <KiroshiAccountSettings />\n',
+      text: '        <SettingsRow id="kiroshi-notice" title={KIROSHI_NAME} description={KIROSHI_UNOFFICIAL_NOTICE} />\n',
     },
   ],
 };

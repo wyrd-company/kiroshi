@@ -1,0 +1,334 @@
+// The logic behind Settings → Plugins: where an edit lands in the personal layers, and how the
+// settings controller queues writes, keeps drafts and answers a plugin's settings section.
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+// The derivation copies these folders side by side into the web app.
+const scratch = mkdtempSync(join(tmpdir(), "kiroshi-plugin-settings-unit-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+cpSync(new URL("../packages/frontend-extensions/src/", import.meta.url), join(scratch, "frontend-extensions"), { recursive: true });
+for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", "plugin-settings.ts"]) {
+  cpSync(new URL(`../derivation/web/kiroshi/${file}`, import.meta.url), join(scratch, "host", file));
+}
+const load = (file) => import(pathToFileURL(join(scratch, file)).href);
+const { applyEdit, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
+const { createPluginSettings, missingAccess, settingsSnapshot, shownConflicts, shownValues } = await load("host/plugin-settings.ts");
+const { KiroshiOperationError } = await load("host/activation.ts");
+const { createSettingsSectionScope } = await load("frontend-extensions/index.ts");
+
+const P = "acme.notes";
+const layer = (id, plugins) => ({ id, name: id, plugins });
+const apply = (layers, edit, inherited = false) => applyEdit(layers, P, mergeEdits(NO_EDIT, edit), inherited);
+
+describe("where an edit lands", () => {
+  const other = { "acme.other": { enabled: true } };
+
+  test("the last layer that declares the plugin takes the value", () => {
+    const layers = [layer("work", { [P]: { enabled: false, settings: { a: 1 } } }), layer("focus", { [P]: { enabled: true, settings: { b: 2 } } }), layer("personal", other)];
+    const next = apply(layers, { settings: { a: 9 } });
+    assert.deepEqual(next, [layers[0], layer("focus", { [P]: { enabled: true, settings: { b: 2, a: 9 } } }), layers[2]]);
+    assert.deepEqual(layers[1].plugins[P].settings, { b: 2 }, "the loaded layers stay as they were");
+  });
+
+  test("an existing personal layer takes a plugin no layer declares", () => {
+    const next = apply([layer("personal", other), layer("later", other)], { settings: { a: 1 } }, true);
+    assert.deepEqual(next, [layer("personal", { ...other, [P]: { enabled: true, settings: { a: 1 } } }), layer("later", other)]);
+  });
+
+  test("a personal layer is appended when there is none, without enabling the plugin", () => {
+    assert.deepEqual(apply([layer("work", other)], { settings: { a: 1 } }), [
+      layer("work", other),
+      { id: "personal", name: "Personal", plugins: { [P]: { enabled: false, settings: { a: 1 } } } },
+    ]);
+  });
+
+  test("the switch keeps the settings", () => {
+    const layers = [layer("personal", { [P]: { enabled: true, settings: { a: 1 } } })];
+    assert.deepEqual(apply(layers, { enabled: false })[0].plugins[P], { enabled: false, settings: { a: 1 } });
+  });
+
+  test("resetting a setting removes it from every layer and prunes an entry that then says nothing", () => {
+    const layers = [layer("work", { [P]: { enabled: true, settings: { a: 1, b: 2 } } }), layer("personal", { [P]: { enabled: true, settings: { a: 3 } } })];
+    assert.deepEqual(apply(layers, { resets: ["a"] }, true), [layer("work", { [P]: { enabled: true, settings: { b: 2 } } }), layer("personal", {})]);
+    assert.deepEqual(apply(layers, { resets: ["a"] }, false)[1].plugins[P], { enabled: true, settings: {} }, "an entry that enables the plugin stays");
+  });
+
+  test("a pruned entry never uncovers an earlier layer's opposite switch", () => {
+    const layers = [layer("work", { [P]: { enabled: false } }), layer("personal", { [P]: { enabled: true, settings: { a: 3 } } })];
+    assert.deepEqual(apply(layers, { resets: ["a"] }, true)[1].plugins[P], { enabled: true, settings: {} });
+  });
+
+  test("resetting the plugin removes it from every layer", () => {
+    const layers = [layer("work", { [P]: { enabled: false }, ...other }), layer("personal", { [P]: { enabled: true } })];
+    assert.deepEqual(apply(layers, { resetPlugin: true }), [layer("work", other), layer("personal", {})]);
+  });
+
+  test("later edits in a draft win", () => {
+    let edit = mergeEdits(NO_EDIT, { settings: { a: 1, b: 1 } });
+    edit = mergeEdits(edit, { resets: ["a"] });
+    assert.deepEqual([edit.settings, edit.resets], [{ b: 1 }, ["a"]]);
+    edit = mergeEdits(edit, { settings: { a: 2 } });
+    assert.deepEqual([edit.settings, edit.resets], [{ b: 1, a: 2 }, []]);
+    assert.deepEqual(mergeEdits(edit, { resetPlugin: true }), { ...NO_EDIT, resetPlugin: true });
+  });
+});
+
+/** A Controller holding one user's layers. `limit` above `max` is refused, for any plugin. */
+function fakeActivation({ layers = [], max = 100 } = {}) {
+  const base = { id: "base", name: "Team base", plugins: { [P]: { enabled: true, settings: { limit: 10 } } } };
+  const server = { revision: 1, layers, max, offline: false, requests: [], respond: null, held: null, rolledBack: false };
+  const conflictsOf = (candidate) =>
+    candidate.flatMap((entry) =>
+      Object.entries(entry.plugins).flatMap(([pluginId, { settings = {} }]) =>
+        settings.limit > server.max ? [{ code: "invalid_setting_value", layerId: entry.id, layerName: entry.name, layerKind: "personal", pluginId, setting: "limit", message: `at most ${server.max}` }] : [],
+      ),
+    );
+  const view = () => {
+    const plugins = {};
+    for (const [kind, entry] of [["base", base], ...server.layers.map((item) => ["personal", item])]) {
+      for (const [pluginId, declared] of Object.entries(entry.plugins)) {
+        const source = { layerId: entry.id, layerName: entry.name, layerKind: kind, revision: kind === "base" ? 1 : server.revision };
+        const plugin = (plugins[pluginId] ??= { settings: {}, provenance: { settings: {} } });
+        plugin.enabled = declared.enabled;
+        plugin.provenance.enabled = source;
+        for (const [key, value] of Object.entries(declared.settings ?? {})) {
+          plugin.settings[key] = value;
+          plugin.provenance.settings[key] = source;
+        }
+      }
+    }
+    const conflicts = conflictsOf(server.layers);
+    return structuredClone({
+      base: { target: { revision: 1, layer: base } },
+      session: { activeBaseRevision: 1, targetBaseRevision: 1, latestBaseRevision: 1, updatePending: false, rolledBack: conflicts.length > 0 },
+      personal: { revision: server.revision, layers: server.layers },
+      schemas: {},
+      effective: { baseRevision: 1, personalRevision: server.revision, plugins },
+      conflicts,
+      pendingConflicts: [],
+    });
+  };
+  const state = { status: "signed-in", user: { userId: "ana" }, config: { origin: "https://kiroshi.test" } };
+  const stateListeners = new Set();
+  const changeListeners = new Set();
+  return {
+    server,
+    changed: () => changeListeners.forEach((listener) => listener()),
+    become(patch) {
+      Object.assign(state, patch);
+      stateListeners.forEach((listener) => listener());
+    },
+    getState: () => state,
+    subscribe: (listener) => (stateListeners.add(listener), () => stateListeners.delete(listener)),
+    onServiceChange: (listener) => (changeListeners.add(listener), () => changeListeners.delete(listener)),
+    async request(path, { method = "GET", body } = {}) {
+      server.requests.push([method, path, body]);
+      await new Promise((done) => setTimeout(done, 1));
+      if (server.offline) throw new KiroshiOperationError("unavailable", "The Kiroshi service could not be reached.", 503);
+      const answer = server.respond?.(method, path, body);
+      if (answer) return answer;
+      if (path === "configuration") return { status: 200, body: view() };
+      if (path === "plugins") return { status: 200, body: { plugins: [{ pluginId: P, userGrants: [] }] } };
+      if (path === "configuration/preview") {
+        const conflicts = conflictsOf(body.layers);
+        return { status: 200, body: { valid: conflicts.length === 0, conflicts } };
+      }
+      if (path === "configuration/personal") {
+        if (body.expectedRevision !== server.revision) return { status: 409, body: { error: { code: "revision_conflict", message: "changed" } } };
+        const conflicts = conflictsOf(body.layers);
+        if (conflicts.length > 0) return { status: 422, body: { error: { code: "invalid_configuration", message: "The proposed layers are invalid.", conflicts } } };
+        server.revision += 1;
+        server.layers = body.layers;
+        const saved = { status: 200, body: { configuration: view() } };
+        await server.held;
+        return saved;
+      }
+      if (path === `plugins/${P}/grants`) return { status: 200, body: { granted: method === "POST" ? body.access : [] } };
+      throw new Error(`unexpected ${method} ${path}`);
+    },
+  };
+}
+
+async function start(options) {
+  const activation = fakeActivation(options);
+  const settings = createPluginSettings(activation);
+  const stop = settings.follow();
+  while (settings.getState().configuration === null) await new Promise((done) => setTimeout(done, 1));
+  return { activation, server: activation.server, settings, stop };
+}
+
+const until = async (check) => {
+  for (let tries = 0; !check(); tries += 1) {
+    assert.ok(tries < 500, "timed out");
+    await new Promise((done) => setTimeout(done, 1));
+  }
+};
+
+describe("the settings controller", () => {
+  test("a clean card saves at once and shows the value while it does", async () => {
+    const { settings, server } = await start();
+    const saving = settings.edit(P, { settings: { limit: 20 } });
+    assert.equal(shownValues(settings.getState(), P).settings.limit, 20);
+    await saving;
+    assert.deepEqual(server.layers, [{ id: "personal", name: "Personal", plugins: { [P]: { enabled: true, settings: { limit: 20 } } } }]);
+    assert.deepEqual([settings.getState().drafts, settings.getState().saving], [{}, []]);
+    await settings.edit(P, { resets: ["limit"] });
+    assert.deepEqual(server.layers[0].plugins, {}, "the entry only repeated the team base");
+    assert.equal(shownValues(settings.getState(), P).settings.limit, 10);
+  });
+
+  test("overlapping writes queue on the revision each one leaves", async () => {
+    const { settings, server } = await start();
+    const host = settings.hostCalls(P);
+    const results = await Promise.all([settings.edit(P, { enabled: false }), host.updateSettings({ a: 1, b: 2 }), host.updateSettings({ c: 3 }, { reset: ["a"] }), host.resetSetting("b")]);
+    assert.deepEqual(results.slice(1).map((result) => result.ok), [true, true, true]);
+    assert.deepEqual(server.layers[0].plugins[P], { enabled: false, settings: { c: 3 } });
+    assert.equal(server.revision, 5);
+    assert.equal(results[3].settings.effective.c, 3);
+    // The snapshot is what a settings section's scope carries.
+    createSettingsSectionScope({ pluginId: P, settings: results[3].settings, targets: [] });
+  });
+
+  test("a refused edit stays in a draft that saves as one revision", async () => {
+    const { settings, server } = await start();
+    await settings.edit(P, { settings: { limit: 500 } });
+    let state = settings.getState();
+    assert.equal(server.revision, 1);
+    assert.equal(state.drafts[P].message, "The proposed layers are invalid.");
+    assert.equal(shownConflicts(state, P)[0].setting, "limit");
+    assert.equal(shownValues(state, P).settings.limit, 500);
+    assert.equal(settingsSnapshot(state.configuration, P).effective.limit, 10, "the effective values wait for a save");
+
+    // Later edits join the draft and preview instead of saving on their own.
+    await settings.edit(P, { settings: { limit: 50, other: true } });
+    state = settings.getState();
+    assert.deepEqual(shownConflicts(state, P), []);
+    assert.equal(server.revision, 1);
+    await settings.save(P);
+    assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 50, other: true });
+    assert.deepEqual(settings.getState().drafts, {});
+  });
+
+  test("conflicting plugins are repaired together", async () => {
+    const plugins = { [P]: { enabled: true, settings: { limit: 90 } }, "acme.other": { enabled: true, settings: { limit: 80 } } };
+    const { settings, server } = await start({ layers: [layer("personal", plugins)], max: 50 });
+    assert.equal(shownConflicts(settings.getState(), P).length, 1);
+    await settings.edit(P, { settings: { limit: 40 } });
+    assert.equal(server.revision, 1, "an edit waits while layers need repair");
+    await settings.edit("acme.other", { settings: { limit: 30 } });
+    await settings.save(P);
+    assert.equal(server.revision, 2);
+    assert.deepEqual(Object.values(server.layers[0].plugins).map((entry) => entry.settings.limit), [40, 30]);
+    assert.deepEqual(settings.getState().drafts, {});
+  });
+
+  test("a change made elsewhere is loaded and never overwritten", async () => {
+    const { settings, server } = await start();
+    const elsewhere = () => {
+      server.revision += 1;
+      server.layers = [layer("personal", { [P]: { enabled: true, settings: { limit: 33 } } })];
+    };
+    elsewhere();
+    await settings.edit(P, { settings: { other: 1 } });
+    assert.match(settings.getState().drafts[P].message, /another window/);
+    assert.equal(settingsSnapshot(settings.getState().configuration, P).effective.limit, 33);
+    assert.equal(server.layers[0].plugins[P].settings.other, undefined);
+    await settings.save(P);
+    assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 33, other: 1 });
+
+    elsewhere();
+    const result = await settings.hostCalls(P).updateSettings({ other: 2 });
+    assert.deepEqual([result.ok, result.code], [false, "revision_conflict"]);
+  });
+
+  test("a save never hides a change that arrives while it is answered", async () => {
+    const { settings, activation, server } = await start();
+    for (const reloadEndsFirst of [true, false]) {
+      let answer;
+      server.held = new Promise((done) => (answer = done));
+      const before = server.revision;
+      const saving = settings.edit(P, { settings: { limit: before } });
+      // The Controller has saved; before its answer arrives, another window saves the next revision.
+      await until(() => server.revision === before + 1);
+      server.revision += 1;
+      activation.changed();
+      if (reloadEndsFirst) await until(() => settings.getState().configuration.personal.revision === before + 2);
+      answer();
+      await saving;
+      await until(() => settings.getState().configuration.personal.revision === before + 2);
+    }
+  });
+
+  test("a plugin learns why a write failed", async () => {
+    const { settings, server, activation } = await start();
+    const host = settings.hostCalls(P);
+    const invalid = await host.updateSettings({ limit: 101 });
+    assert.deepEqual([invalid.code, invalid.conflicts[0].setting], ["validation_failed", "limit"]);
+    server.respond = (_method, path) => (path === "configuration/personal" ? { status: 403, body: { error: { message: "no" } } } : null);
+    assert.deepEqual(await host.resetSetting("limit"), { ok: false, code: "request_failed", message: "no" });
+    server.respond = (_method, path) => (path === "configuration/personal" ? { status: 500, body: null } : null);
+    assert.equal((await host.resetSetting("limit")).code, "service_unreachable");
+    server.respond = null;
+    server.offline = true;
+    assert.equal((await host.resetSetting("limit")).code, "service_unreachable");
+    server.offline = false;
+    assert.deepEqual(settings.getState().drafts, {}, "a plugin's own failed write leaves no draft");
+    activation.become({ status: "signed-out", user: null });
+    assert.equal((await host.resetSetting("limit")).code, "unauthenticated");
+  });
+
+  test("one account's settings and drafts never reach the next", async () => {
+    const { settings, activation } = await start();
+    await settings.edit(P, { settings: { limit: 500 } });
+    activation.become({ status: "signed-out", user: null });
+    assert.deepEqual([settings.getState().configuration, settings.getState().drafts], [null, {}]);
+    activation.become({ status: "signed-in", user: { userId: "ben" } });
+    await until(() => settings.getState().configuration !== null);
+  });
+
+  test("the page follows changes and recovers after an outage", async () => {
+    const { settings, activation, server, stop } = await start();
+    server.revision = 7;
+    activation.changed();
+    await until(() => settings.getState().configuration.personal.revision === 7);
+    server.offline = true;
+    await settings.reload();
+    assert.match(settings.getState().error, /could not be reached/);
+    assert.equal(settings.getState().configuration.personal.revision, 7, "the last settings stay readable");
+    activation.become({ status: "reconnecting" });
+    server.offline = false;
+    server.revision = 8;
+    activation.become({ status: "signed-in" });
+    await until(() => settings.getState().configuration.personal.revision === 8);
+    assert.equal(settings.getState().error, null);
+    stop();
+    const seen = server.requests.length;
+    activation.changed();
+    assert.equal(server.requests.length, seen, "a closed page loads nothing");
+  });
+
+  test("a base grant covers its scoped access", () => {
+    const access = { required: ["config.read", "connection.call:issues"], optional: ["state.read"] };
+    assert.deepEqual(missingAccess({ access, userGrants: [] }), access.required);
+    assert.deepEqual(missingAccess({ access, userGrants: ["config.read", "connection.call"] }), []);
+  });
+
+  test("a permission changes only the user's grants", async () => {
+    const { settings, server } = await start();
+    await settings.setGrant(P, "config.read", true);
+    assert.deepEqual(settings.getState().plugins[0].userGrants, ["config.read"]);
+    await settings.setGrant(P, "config.read", false);
+    assert.deepEqual(settings.getState().plugins[0].userGrants, []);
+    assert.deepEqual(server.requests.slice(-2).map(([method, path, body]) => [method, path, body]), [
+      ["POST", `plugins/${P}/grants`, { access: ["config.read"] }],
+      ["DELETE", `plugins/${P}/grants`, { access: ["config.read"] }],
+    ]);
+    server.respond = () => ({ status: 409, body: { error: { message: "not trusted" } } });
+    await settings.setGrant(P, "config.read", true);
+    assert.equal(settings.getState().grantErrors[P], "not trusted");
+  });
+});

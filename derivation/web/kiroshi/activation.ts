@@ -1,7 +1,8 @@
 // Live Kiroshi frontend activation controller: discovers `/kiroshi-config.json`, manages the
 // Kiroshi user session separately from stock Desktop credentials (bound strictly to the issuing
 // Controller origin), loads trusted pinned frontend plugin bundles only when active for the user,
-// subscribes to live availability updates over the Controller WebSocket, routes live operation
+// subscribes to live availability and configuration changes over the Controller WebSocket, sends
+// authenticated requests for the plugin settings page, routes live operation
 // calls through `POST /api/v1/calls`, and tracks host-owned suspended contribution metadata and
 // per-account widget visibility.
 import {
@@ -19,7 +20,7 @@ import { setKiroshiDefinitions } from "./registry-store.ts";
 export const KIROSHI_CONFIG_PATH = "/kiroshi-config.json";
 export const KIROSHI_SESSION_STORAGE_KEY = "kiroshi:extension-session:v1";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
-export const KIROSHI_API_VERSION = "1.0";
+export const KIROSHI_API_VERSION = "1.1";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
 
 export interface ServiceConfiguration {
@@ -178,6 +179,13 @@ export interface LiveActivationController {
   signOut(): Promise<void>;
   refresh(): Promise<void>;
   callOperation<Result = unknown>(pluginId: string, operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
+  /**
+   * Sends one API request with the user's session. Rejects when the service cannot be reached or
+   * the session ended, which also moves this runtime to the matching state.
+   */
+  request(path: string, options?: { readonly method?: string; readonly body?: unknown }): Promise<{ readonly status: number; readonly body: unknown }>;
+  /** Called when the user's configuration, plugins or targets may have changed on the Controller. */
+  onServiceChange(listener: () => void): () => void;
   activeTargets(pluginId: string): readonly ActiveTarget[];
   onActiveTargetsChange(pluginId: string, listener: (targets: readonly ActiveTarget[]) => void): () => void;
   suspensionReason(pluginId: string): UnavailableReason | null;
@@ -306,6 +314,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   const previouslySeenPlugins = new Set<string>();
   const knownContributionsByPlugin = new Map<string, readonly ContributionDisplayMetadata[]>();
   const stateListeners = new Set<() => void>();
+  const serviceListeners = new Set<() => void>();
   const inFlightCalls = new Set<AbortController>();
   let hiddenSet = new Set<string>();
 
@@ -333,6 +342,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         // State listeners must not break the activation runtime.
       }
     }
+  }
+
+  function notifyServiceChange(): void {
+    for (const listener of [...serviceListeners]) listener();
   }
 
   function buildSuspendedContributions(
@@ -589,6 +602,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       ? crypto.randomUUID()
       : `avail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     wsSubscriptionId = subId;
+    const configurationSubId = `${subId}-configuration`;
 
     socket.addEventListener("open", () => {
       if (ws !== socket || expectedGen !== authGeneration) return;
@@ -607,6 +621,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (msg.type === "welcome") {
         reconnectAttempt = 0;
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: subId, topic: "availability" }));
+        socket.send(JSON.stringify({ type: "subscribe", subscriptionId: configurationSubId, topic: "configuration" }));
+        return;
+      }
+      if (msg.type === "subscribed" && msg.subscriptionId === configurationSubId) {
+        // Covers a change made between the page's last load and this subscription.
+        notifyServiceChange();
         return;
       }
       if (msg.type === "subscribed" && msg.subscriptionId === subId) {
@@ -617,9 +637,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
       if (msg.type === "event") {
         const event = msg.event as Record<string, unknown> | undefined;
-        if (event?.topic === "availability") {
-          void refresh();
-        }
+        if (event?.topic === "availability") void refresh();
+        if (event?.topic === "availability" || event?.topic === "configuration") notifyServiceChange();
         return;
       }
       if (msg.type === "error") {
@@ -1071,6 +1090,35 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         callOptions.signal?.removeEventListener("abort", onAbort);
         inFlightCalls.delete(controller);
       }
+    },
+
+    async request(path, { method = "GET", body } = {}) {
+      const token = sessionToken;
+      if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
+      if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
+      let response: Response;
+      try {
+        response = await doFetch(new URL(path, state.config.apiUrl), {
+          method,
+          headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch {
+        // The activation request fails the same way and suspends the plugins until the service answers.
+        if (token === sessionToken) void refresh();
+        throw new KiroshiOperationError("unavailable", "The Kiroshi service could not be reached.", 503);
+      }
+      const payload: unknown = await response.json().catch(() => null);
+      if (response.status === 401) {
+        if (token === sessionToken) transitionSignedOut("Your Kiroshi session expired. Sign in again.");
+        throw new KiroshiOperationError("unauthenticated", "Your Kiroshi session expired. Sign in again.", 401);
+      }
+      return { status: response.status, body: payload };
+    },
+
+    onServiceChange(listener) {
+      serviceListeners.add(listener);
+      return () => serviceListeners.delete(listener);
     },
 
     activeTargets(pluginId) {

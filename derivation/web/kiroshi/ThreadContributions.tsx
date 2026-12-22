@@ -31,6 +31,7 @@ import {
   usePluginSuspensionReason,
   useSuspendedContributions,
 } from "./activation-react.ts";
+import type { PluginSettingsHostCalls } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
 import {
@@ -38,7 +39,7 @@ import {
   type RightPanelSurface,
 } from "../../rightPanelStore";
 
-type Point = "thread-details-widget" | "right-panel-tab";
+type Point = "thread-details-widget" | "right-panel-tab" | "settings-section";
 
 const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",
@@ -64,18 +65,21 @@ function useViewNavigation(
   };
 }
 
-function ContributionView<P extends Point>({
+export function ContributionView<P extends Point>({
   contribution,
   scope,
   focusRequest,
   onClose,
   onFocusLeave,
+  settingsCalls,
 }: {
   contribution: RegisteredContribution<P>;
   scope: ScopeByPoint[P];
   focusRequest?: PanelFocusRequest | undefined;
   onClose?: (() => void) | undefined;
   onFocusLeave?: ((element: HTMLElement) => void) | undefined;
+  /** The settings writes only a settings section can make. */
+  settingsCalls?: PluginSettingsHostCalls | undefined;
 }) {
   const view = useRef<HostedView<P> | null>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -96,6 +100,7 @@ function ContributionView<P extends Point>({
         ...hostBridge,
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
+        ...settingsCalls,
       } as HostByPoint[P],
       onStateChange: (next) => {
         latestState = next;
