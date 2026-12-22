@@ -9,7 +9,7 @@ install: true
 
 ![Terminal workflow starting the Kiroshi Controller, checking /healthz, and printing its signing fingerprint](assets/demo.gif)
 
-The recording checks `kiroshi version --json`, starts a loopback Controller on `127.0.0.1:3780`, queries `GET /healthz`, prints the signing fingerprint with `kiroshi fingerprint`, and stops the service cleanly. Regenerate it from the repository root with `vhs docs/user/assets/demo.tape`.
+The recording checks `kiroshi version --json`, starts a loopback Controller on `127.0.0.1:13780`, queries `GET /healthz`, prints the signing fingerprint with `kiroshi fingerprint`, and stops the service cleanly. Regenerate it from the repository root with `vhs docs/user/assets/demo.tape`.
 
 In this tutorial, we install the `@wyrd-company/kiroshi` npm package, start a personal Kiroshi Controller on loopback, and open the signed Kiroshi frontend in unmodified T3 Code Desktop. By the end, Desktop renders Kiroshi while keeping all of your stock T3 Code servers and credentials unchanged.
 

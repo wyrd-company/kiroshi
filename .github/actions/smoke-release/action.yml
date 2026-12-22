@@ -17,13 +17,14 @@ runs:
       with:
         node-version: "26.14.0"
         package-manager-cache: false
-    - name: Verify staged GitHub Release provenance and checksums
+    - name: Re-check upstream freshness and verify staged GitHub Release provenance and checksums
       shell: bash
       env:
         FILES_DIR: ${{ inputs.files-directory }}
         VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.17.json
         (cd "$FILES_DIR" && sha256sum -c SHA256SUMS)
         test -f "$FILES_DIR/LICENSE"
         node --input-type=module - <<'JS'
