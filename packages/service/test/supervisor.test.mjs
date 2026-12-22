@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { acquireStoreLock, isStoreLockHeld } from "../src/extensions/store.mjs";
 import { readSupervisorStatus, runSupervisor, startSupervised, stopSupervised, SUPERVISOR_LOCK_FILE } from "../src/supervisor.mjs";
+import { packageInfo } from "../src/version.mjs";
 import { makeBuild } from "./support/builds.mjs";
 
 const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
@@ -47,14 +48,15 @@ const waitUntil = async (fn, timeoutMs = 10_000, stepMs = 50) => {
 };
 
 test("version command and role CLI validation", () => {
+  const expectedVersion = packageInfo().version;
   const plain = cli("--version");
   assert.equal(plain.status, 0);
-  assert.match(plain.stdout, /0\.1\.0/u);
+  assert.ok(plain.stdout.includes(expectedVersion), `expected --version output ${JSON.stringify(plain.stdout)} to include ${expectedVersion}`);
 
   const json = cli("version", "--json");
   assert.equal(json.status, 0);
   const parsed = JSON.parse(json.stdout);
-  assert.equal(parsed.version, "0.1.0");
+  assert.equal(parsed.version, expectedVersion);
   assert.equal(parsed.node, process.versions.node);
 
   const badRole = cli("run", "--role", "invalid", "--state", join(scratch, "bad"));
@@ -93,7 +95,7 @@ test("supervisor starts once, reuses on repeated start, replaces crashed child o
 
   const health1 = await (await fetch(`${origin}/healthz`)).json();
   assert.equal(health1.status, "ok");
-  assert.equal(health1.version, "0.1.0");
+  assert.equal(health1.version, packageInfo().version);
 
   // Repeating start reuses the exact same supervisor and child without spawning duplicates.
   const second = await startSupervised({
