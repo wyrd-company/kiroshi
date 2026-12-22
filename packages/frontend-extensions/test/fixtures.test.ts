@@ -18,7 +18,7 @@ import {
   matchesFieldFilter,
   threadKey,
 } from "../src/index.ts";
-import type { ContributionHost, RightPanelTabHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
+import type { ContributionHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
 import companion, { COMPANION_PLUGIN_ID, syntheticTurns } from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic, { SYNTHETIC_PLUGIN_ID, syntheticStatus } from "../fixtures/synthetic-plugin.ts";
@@ -35,6 +35,14 @@ const registry = createRegistry([
 const threadA: ThreadRef = { environmentId: "env-a", threadId: "thread-1" };
 const threadB: ThreadRef = { environmentId: "env-b", threadId: "thread-1" };
 
+function settingsScope(effective: Record<string, unknown>, status: "active" | "inactive"): unknown {
+  return {
+    pluginId: SYNTHETIC_PLUGIN_ID,
+    settings: { effective, provenance: { enabled: null, settings: {} }, conflicts: [], revisions: { baseRevision: 1, personalRevision: 0 } },
+    targets: [{ target: { kind: "controller" }, status }],
+  };
+}
+
 const scopes: { readonly [P in ViewPointId]: readonly [unknown, unknown] } = {
   "sidebar-widget": [
     { activeThread: threadA, activeProject: { environmentId: "env-a", projectId: "project-1" } },
@@ -49,6 +57,7 @@ const scopes: { readonly [P in ViewPointId]: readonly [unknown, unknown] } = {
     { thread: threadA, project: null, isServerThread: true, visible: true },
     { thread: threadA, project: null, isServerThread: true, visible: false },
   ],
+  "settings-section": [settingsScope({}, "active"), settingsScope({ greeting: "hello" }, "inactive")],
 };
 
 const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } = {
@@ -56,15 +65,24 @@ const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } =
   "sidebar-page": ["path /", "path /recent?page=2"],
   "thread-details-widget": ["thread env-a/thread-1; project env-a/project-1; server", "thread env-b/thread-1; project none; draft"],
   "right-panel-tab": ["thread env-a/thread-1; project none; server; visible", "thread env-a/thread-1; project none; server; hidden"],
+  "settings-section": ["settings {}; 0 conflicts; 1/1 targets active", 'settings {"greeting":"hello"}; 0 conflicts; 0/1 targets active'],
 };
 
-function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & ContributionHost {
+function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & SettingsSectionHost & ContributionHost {
   return {
     reportError: (message) => log.push(`reportError ${message}`),
     openThread: (thread) => log.push(`openThread ${threadKey(thread)}`),
     openPage: (pageId, location) => log.push(`openPage ${pageId} ${JSON.stringify(location ?? {})}`),
     navigate: (location, options) => log.push(`navigate ${JSON.stringify(location)} ${JSON.stringify(options ?? {})}`),
     close: () => log.push("close"),
+    updateSettings: async (patch) => {
+      log.push(`updateSettings ${JSON.stringify(patch)}`);
+      return { ok: false, code: "revision_conflict", message: "Changed elsewhere." };
+    },
+    resetSetting: async (key) => {
+      log.push(`resetSetting ${key}`);
+      return { ok: false, code: "revision_conflict", message: "Changed elsewhere." };
+    },
   };
 }
 

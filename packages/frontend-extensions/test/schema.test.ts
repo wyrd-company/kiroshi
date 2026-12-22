@@ -70,7 +70,9 @@ describe("registry and schema agreement", () => {
   const plugin = (contributions: unknown[], extra: Record<string, unknown> = {}) => ({ pluginId: "agree.probe", contractVersion: "1.0", contributions, ...extra });
   const cases: readonly (readonly [string, unknown])[] = [
     ["a widget", plugin([widget])],
-    ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point })))],
+    ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point })), { contractVersion: "1.1" })],
+    ["a settings section under 1.0", plugin([{ ...widget, point: "settings-section" }])],
+    ["another point under 1.1", plugin([widget], { contractVersion: "1.1" })],
     ["every field value type", plugin(["text", "number", "boolean"].map((valueType, index) => ({ ...field, id: `f-${index}`, valueType })).concat([{ ...choice, id: "c" }]))],
     ["no contributions", plugin([])],
     ["order at the limits", plugin([{ ...widget, id: "low", order: -1000 }, { ...widget, id: "high", order: 1000 }])],
@@ -150,12 +152,23 @@ describe("values the package produces", () => {
       "sidebar-page": { location: { path: "/a/b/", search: JSON.parse('{"__proto__":"x","q":"1"}') } },
       "thread-details-widget": { thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: false },
       "right-panel-tab": { thread: threadA, project: null, isServerThread: true, visible: false },
+      "settings-section": {
+        pluginId: "acme.tasks",
+        settings: {
+          effective: JSON.parse('{"__proto__":["x"],"limit":3}'),
+          provenance: { enabled: null, settings: { limit: { layerId: "base", layerName: "Team base", layerKind: "base", revision: 2, extra: "dropped" } } },
+          conflicts: [{ code: "constraint_violation", message: "no" }],
+          revisions: { baseRevision: 2, personalRevision: 0 },
+        },
+        targets: [{ target: { kind: "controller" }, status: "active" }, { target: { kind: "agent", agentId: "a", environmentId: "env-a" }, status: "inactive", reason: "agent_disconnected" }],
+      },
     } as const;
     const definitions = {
       "sidebar-widget": "SidebarWidgetScope",
       "sidebar-page": "SidebarPageScope",
       "thread-details-widget": "ThreadDetailsWidgetScope",
       "right-panel-tab": "RightPanelTabScope",
+      "settings-section": "SettingsSectionScope",
     } as const;
     for (const point of VIEW_POINTS) {
       assert.equal(validator(definitions[point])(createScope(point, inputs[point])), true, `${point}: ${ajv.errorsText()}`);
@@ -218,6 +231,7 @@ describe("values the package produces", () => {
     for (const [input, wellFormed] of [
       [{ point: "right-panel-tab", contractVersion: "1.0" }, true],
       [{ point: "thread-field", contractVersion: "1.0" }, true],
+      [{ point: "settings-section", contractVersion: "1.1" }, true],
       [{ point: "composer", contractVersion: "1.0" }, false],
       [{ point: "sidebar-page", contractVersion: "1" }, false],
       [{ point: "sidebar-page" }, false],

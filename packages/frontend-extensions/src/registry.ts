@@ -105,6 +105,16 @@ export type VersionCheck =
       readonly message: string;
     };
 
+/** Extension points a later minor version than 1.0 added, and that version. */
+const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1" };
+
+/** The version `point` needs when `declared`, a version the runtime accepts, predates it. */
+function laterVersionOf(point: ExtensionPointId, declared: unknown): ContractVersion | undefined {
+  const since = POINT_VERSIONS[point];
+  const minor = (version: unknown): number => parseVersion(String(version))?.[1] ?? 0;
+  return since !== undefined && minor(declared) < minor(since) ? since : undefined;
+}
+
 function parseVersion(version: string): readonly [number, number] | null {
   const match = CONTRACT_VERSION_PATTERN.exec(version);
   return match ? [Number(match[1]), Number(match[2])] : null;
@@ -164,7 +174,9 @@ export function checkIntegration(declaration: unknown): IntegrationCheck {
     };
   }
   const version = checkContractVersion(contractVersion);
-  return version.ok ? version : { ok: false, code: version.code, message: `${point}: ${version.message}` };
+  if (!version.ok) return { ok: false, code: version.code, message: `${point}: ${version.message}` };
+  const since = laterVersionOf(point, contractVersion);
+  return since === undefined ? version : { ok: false, code: "unknown-extension-point", message: `extension point ${point} needs contract version ${since}` };
 }
 
 function isPoint(value: unknown): value is ExtensionPointId {
@@ -400,7 +412,7 @@ function fieldProblems(value: ContributionSnapshot): string[] {
   return problems;
 }
 
-function contributionProblems(value: ContributionSnapshot, index: number): Problem[] {
+function contributionProblems(value: ContributionSnapshot, index: number, contractVersion: unknown): Problem[] {
   if (!value.isObject) {
     return [{ code: "invalid-contribution", message: `contribution ${index} must be an object` }];
   }
@@ -409,6 +421,10 @@ function contributionProblems(value: ContributionSnapshot, index: number): Probl
   const label = id === undefined ? `contribution ${index}` : `contribution ${describeValue(id)}`;
   if (!isPoint(value.point)) {
     return [{ code: "unknown-extension-point", message: `${label} names unknown extension point ${describeValue(value.point)}`, ...where }];
+  }
+  const since = laterVersionOf(value.point, contractVersion);
+  if (since !== undefined) {
+    return [{ code: "unknown-extension-point", message: `${label} names extension point ${value.point}, which needs contractVersion ${since}`, ...where }];
   }
   const problems: Problem[] = [];
   if (!isValidContributionId(value.id)) {
@@ -549,7 +565,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       });
       return;
     }
-    const problems = contributions.flatMap((value, position) => contributionProblems(value, position));
+    const problems = contributions.flatMap((value, position) => contributionProblems(value, position, snapshot.contractVersion));
     for (const member of read.unknownMembers) {
       problems.unshift({ code: "invalid-definition", message: `the definition has unknown member ${describeValue(member)}` });
     }

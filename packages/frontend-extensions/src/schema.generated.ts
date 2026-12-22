@@ -4,11 +4,12 @@
 /** `MAJOR.MINOR`. */
 export type ContractVersion = string;
 
-export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field"] as const;
+/** Where a contribution appears. `settings-section` arrived with contract version 1.1. */
+export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section"] as const;
 export type ExtensionPointId = (typeof EXTENSION_POINTS)[number];
 
 /** Extension points whose contributions mount a view into a host element. */
-export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"] as const;
+export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section"] as const;
 export type ViewPointId = (typeof VIEW_POINTS)[number];
 
 /** Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. */
@@ -67,6 +68,53 @@ export interface RightPanelTabScope {
   readonly isServerThread: boolean;
   /** False while the panel is collapsed or another tab is selected. */
   readonly visible: boolean;
+}
+
+/** A target that runs a plugin's backend: the Controller, or the Kiroshi Agent beside a paired T3 Code server. */
+export type ActiveTarget = {
+  readonly kind: "controller";
+} | {
+  readonly kind: "agent";
+  readonly agentId: Identifier;
+  readonly environmentId: Identifier;
+};
+
+/** One target the plugin is assigned to that the user can call, and why it is inactive when it is. */
+export interface SettingsTargetStatus {
+  readonly target: ActiveTarget;
+  readonly status: "active" | "inactive";
+  readonly reason?: string;
+}
+
+/** Which configuration layer and revision supplied a value. */
+export interface SettingSource {
+  readonly layerId: string;
+  readonly layerName: string;
+  readonly layerKind: "base" | "personal";
+  readonly revision: number;
+}
+
+/** A plugin's resolved settings for the user, where each value came from and what refuses them. */
+export interface SettingsSnapshot {
+  /** Every resolved setting value, by setting key. */
+  readonly effective: Readonly<Record<string, unknown>>;
+  readonly provenance: {
+    /** `null` when no layer declares the plugin. */
+    readonly enabled: SettingSource | null;
+    readonly settings: Readonly<Record<string, SettingSource>>;
+  };
+  /** This plugin's active configuration conflicts, as the layered configuration contract defines them. */
+  readonly conflicts: readonly Readonly<Record<string, unknown>>[];
+  readonly revisions: {
+    readonly baseRevision: number;
+    readonly personalRevision: number;
+  };
+}
+
+export interface SettingsSectionScope {
+  readonly pluginId: PluginId;
+  readonly settings: SettingsSnapshot;
+  readonly targets: readonly SettingsTargetStatus[];
 }
 
 export const FIELD_VALUE_TYPES = ["text", "number", "boolean", "choice"] as const;

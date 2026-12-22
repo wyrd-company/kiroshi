@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createRegistry, hostView } from "../src/index.ts";
+import { createRegistry, createSettingsSectionScope, hostView } from "../src/index.ts";
 import type {
   ContributionErrorEvent,
   ContributionHost,
@@ -9,6 +9,8 @@ import type {
   HostedView,
   MountContext,
   SidebarWidgetScope,
+  SettingsSectionHost,
+  SettingsUpdateResult,
   ViewInstance,
 } from "../src/index.ts";
 import { fakeContainer } from "./support/fake-dom.ts";
@@ -607,5 +609,56 @@ describe("operation bridge and active targets", () => {
       () => capturedHost!.callOperation!("example.notes/v1/list", { target: { kind: "controller" }, input: {} }),
       (error: { code?: string }) => error.code === "cancelled",
     );
+  });
+});
+
+describe("settings section writes", () => {
+  const failure = { ok: false, code: "validation_failed", message: "Too high.", conflicts: [{ code: "invalid_setting_value" }] } as const;
+
+  it("answer with the host's result, contain its errors and send nothing once the section ends", async () => {
+    let host: SettingsSectionHost | undefined;
+    const registry = createRegistry([
+      {
+        source: "test",
+        definition: {
+          pluginId: "test.plugin",
+          contractVersion: "1.1",
+          contributions: [{ point: "settings-section", id: "probe", title: "Probe", mount: (context: MountContext<"settings-section">) => void (host = context.host) }],
+        },
+      },
+    ]);
+    const calls: unknown[] = [];
+    const errors: ContributionErrorEvent[] = [];
+    const view = hostView(registry.contributions("settings-section")[0]!, {
+      element: fakeContainer().element,
+      scope: createSettingsSectionScope({
+        pluginId: "test.plugin",
+        settings: { effective: {}, provenance: { enabled: null, settings: {} }, conflicts: [], revisions: { baseRevision: 0, personalRevision: 0 } },
+        targets: [],
+      }),
+      host: {
+        reportError() {},
+        openThread() {},
+        openPage() {},
+        async updateSettings(...args): Promise<SettingsUpdateResult> {
+          calls.push(args);
+          return failure;
+        },
+        resetSetting() {
+          throw new Error("synthetic");
+        },
+      },
+      onError: (event) => errors.push(event),
+    });
+    assert.deepEqual(await host!.updateSettings({ limit: 9 }, { reset: ["other"] }), failure);
+    assert.deepEqual(calls, [[{ limit: 9 }, { reset: ["other"] }]]);
+    const thrown = await host!.resetSetting("limit");
+    assert.equal(!thrown.ok && thrown.code, "request_failed");
+    assert.equal(errors[0]?.phase, "host");
+
+    view.suspend("server-unreachable");
+    const late = await host!.updateSettings({ limit: 1 });
+    assert.equal(!late.ok && late.code, "disposed");
+    assert.equal(calls.length, 1);
   });
 });
