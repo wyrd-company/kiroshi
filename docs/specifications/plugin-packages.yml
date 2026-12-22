@@ -4,6 +4,8 @@ relationships:
   related-to:
     - plugin-host
     - plugin-policies
+    - plugin-settings
+    - layered-configuration
     - service-contract
   mitigates:
     - plugin-exceeds-its-grant
@@ -19,7 +21,7 @@ description: |
 
   ## Manifest compatibility and runtime requirements
 
-  Every plugin package's `package.json` includes a `kiroshi` object declaring `pluginId`, a `hostApi` semantic version range, optional `dependencies` mapping required plugin IDs to semantic version ranges, optional `access` (`required` and `optional` access names), and at least one entry point (`frontend` or `backend`). Every entry point path must be package-relative without traversal or symbolic link escapes. A `backend` declares `runtime` (`javascript` or `wasm`), `module`, `backendContract` (`1.0`), optional `requires` capabilities (such as `server-host`) and its `operations` with qualified names `<plugin ID>/v<major>/<operation>`, JSON Schema 2020-12 `input` and `result` schemas, required `access` names, `thread` requirement (`required` or `none`), and optional MCP `tool` declaration. Every operation's required access must be covered by the package's declared `access` (`required` or `optional`). The package's `engines.node`, `os` and `cpu` fields, combined with locked dependency platform constraints, determine target compatibility.
+  Every plugin package's `package.json` includes a `kiroshi` object declaring `pluginId`, a `hostApi` semantic version range, optional `dependencies` mapping required plugin IDs to semantic version ranges, optional `access` (`required` and `optional` access names, including `config.read` when a backend reads its user's effective configuration), optional `configuration` (`PluginConfigurationSchema` defining the plugin's named settings, optional per-setting `title` and `description`, types, bounds, enums, and cross-setting constraints), and at least one entry point (`frontend` or `backend`). Every entry point path must be package-relative without traversal or symbolic link escapes. A `backend` declares `runtime` (`javascript` or `wasm`), `module`, `backendContract` (`1.0` or `1.1` when using `config.read`), optional `requires` capabilities (such as `server-host`) and its `operations` with qualified names `<plugin ID>/v<major>/<operation>`, JSON Schema 2020-12 `input` and `result` schemas, required `access` names, `thread` requirement (`required` or `none`), and optional MCP `tool` declaration. Every operation's required access must be covered by the package's declared `access` (`required` or `optional`). The package's `engines.node`, `os` and `cpu` fields, combined with locked dependency platform constraints, determine target compatibility.
 
   ## Single pin, dependencies, cycles, upgrades and rollback retention
 

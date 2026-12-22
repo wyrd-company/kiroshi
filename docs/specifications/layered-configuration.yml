@@ -4,6 +4,7 @@ relationships:
   related-to:
     - plugin-host
     - plugin-policies
+    - plugin-settings
     - service-contract
   mitigates:
     - personal-settings-affect-other-users
@@ -33,6 +34,14 @@ description: |
   Every personal layer update validates the personal layers combined with the session's target base revision and enforces optimistic concurrency via `expectedRevision`. If validation fails, the update is rejected, the user's last valid personal revision is kept unchanged, and the response lists structured conflicts identifying each failing layer, plugin ID, setting key, any interacting setting and its source layer, and a caller-safe reason.
 
   When a user signs in after a newer base revision has been published, the Controller validates that newer base combined with the user's existing personal layers. If the combined result has conflicts (for example, a tightened base list or ceiling that a personal layer violates), the Controller rolls back that user's effective configuration to their last valid revision (or the empty revision if none existed) and surfaces the full visible conflict details so the user can update their personal layer to adopt the new base revision immediately. Across overlapping sessions for the same account, an older session's reads never downgrade a newer known-good rollback revision, and fallback never advances an older session past its own pinned base revision. Another user's personal layers never block a base publish and never alter another user's effective configuration.
+
+  ## Schema sources and monotonic tightening
+
+  A plugin package can declare its settings schema under `kiroshi.configuration` in `package.json`, using the same `PluginConfigurationSchema` structure defined in [layered-configuration.schema.v1.json](layered-configuration.schema.v1.json), with an optional `title` (1 to 100 characters) on each `SettingSchema` for settings UI labels alongside `description`. When evaluating a plugin's configuration, the Controller starts from the installed plugin manifest's `kiroshi.configuration` schema (when present) and applies any team-base `schemas[pluginId]` on top under monotonic tightening: a team base schema can add or tighten numeric `minimum`/`maximum`, string `minLength`/`maxLength`, or array `minItems`/`maxItems`, add or intersect `enum` (and `items.enum` for arrays) to a non-empty subset, add cross-setting `constraints` (`in_list`, `lte`, `forbid_when`), or declare additional setting keys not in the manifest, and cannot change a manifest setting's `type` or `items.type`, widen its bounds or `enum`, or remove a manifest constraint. A base publish that widens or contradicts an installed manifest schema fails validation with `invalid_schema`.
+
+  ## Settings UI personal-layer updates
+
+  Personal settings edited through `Settings → Plugins` in Desktop (enablement toggles, schema-driven fields, reset-to-base actions, and `settings-section` host writes) submit through `PUT /api/configuration/personal` with `expectedRevision`. When a user's `personal.layers` already contains a layer declaring `pluginId`, edits update the highest (last) personal layer declaring `pluginId` so the saved value takes effect immediately without being shadowed by a later layer; otherwise edits write to a dedicated layer with `id: "personal"` and `name: "Personal"` appended at the end of `personal.layers`. Every write preserves the plugin's explicit `enabled` boolean and replaces only the named setting keys. Resetting a setting removes that key from `settings` on every personal layer declaring `pluginId` so it inherits from the team base layer. Multi-layer creation and ordering remain in the Controller web UI at `/controller`.
 
   ## Separation from permission grants and target placement
 
