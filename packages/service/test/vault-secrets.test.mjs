@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -151,7 +152,10 @@ test("Vault client is strictly isolated from BAO_* and VAULT_* environment varia
     res.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ errors: ["denied"] }));
   });
   await new Promise((done) => vaultHttps.listen(0, "127.0.0.1", done));
-  t.after(() => new Promise((done) => vaultHttps.close(() => done())));
+  t.after(() => {
+    vaultHttps.closeAllConnections?.();
+    return new Promise((done) => vaultHttps.close(() => done()));
+  });
   const vaultUrl = `https://127.0.0.1:${vaultHttps.address().port}`;
 
   let proxyHits = 0;
@@ -505,4 +509,92 @@ test("end-to-end confidential OIDC Controller uses Vault Unix socket secret and 
   assert.equal(second.done.status, 200);
   assert.equal(second.done.body.status, "signed_in");
   assert.ok(vaultReadCount > readsAfterFirst, "Kiroshi re-fetched rotated secret from Vault without restarting");
+});
+
+test("Vault HTTPS proxy uses verified TLS over the HTTP CONNECT tunnel (rejecting untrusted certs and succeeding with configured CA)", async (t) => {
+  const tlsDir = join(scratch, "vault-https-proxy-tls");
+  const { key, cert } = makeSelfSignedCert(tlsDir);
+
+  let vaultRequests = 0;
+  const vaultHttps = https.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+    vaultRequests += 1;
+    if (req.url === "/v1/secret/data/apps/proxied" && req.headers["x-vault-token"] === "proxy-vault-token") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: { data: { secret: "through-https-connect-proxy" } } }));
+      return;
+    }
+    res.writeHead(403).end("{}");
+  });
+  await new Promise((done) => vaultHttps.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    vaultHttps.closeAllConnections?.();
+    return new Promise((done) => vaultHttps.close(() => done()));
+  });
+  const vaultPort = vaultHttps.address().port;
+  const vaultUrl = `https://127.0.0.1:${vaultPort}`;
+
+  const connectEvents = [];
+  const proxySockets = new Set();
+  const connectProxy = http.createServer((_req, res) => {
+    res.writeHead(405).end();
+  });
+  connectProxy.on("connect", (req, clientSocket, head) => {
+    connectEvents.push({ url: req.url, proxyAuth: req.headers["proxy-authorization"] ?? null });
+    proxySockets.add(clientSocket);
+    const [host, portStr] = req.url.split(":");
+    const upstream = net.connect(Number(portStr), host, () => {
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      upstream.pipe(clientSocket);
+      clientSocket.pipe(upstream);
+    });
+    proxySockets.add(upstream);
+    const teardown = () => {
+      proxySockets.delete(clientSocket);
+      proxySockets.delete(upstream);
+      clientSocket.destroy();
+      upstream.destroy();
+    };
+    upstream.on("error", teardown);
+    upstream.on("close", teardown);
+    clientSocket.on("error", teardown);
+    clientSocket.on("close", teardown);
+  });
+  await new Promise((done) => connectProxy.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    for (const sock of proxySockets) sock.destroy();
+    proxySockets.clear();
+    connectProxy.closeAllConnections?.();
+    return new Promise((done) => connectProxy.close(() => done()));
+  });
+  const proxyUrl = `http://puser:ppass@127.0.0.1:${connectProxy.address().port}`;
+
+  // 1) Without configured CA, TLS verification through the CONNECT tunnel MUST reject the self-signed cert.
+  const untrusted = createVaultClient({
+    address: vaultUrl,
+    proxy: proxyUrl,
+    auth: { mode: "token", token: "proxy-vault-token" },
+  });
+  await assert.rejects(
+    () => untrusted.readSecret({ path: "apps/proxied", key: "secret" }),
+    /certificate|self-signed|unable to verify/iu,
+  );
+  assert.equal(vaultRequests, 0, "untrusted TLS handshake through proxy must abort before sending HTTP request");
+
+  // 2) With configured CA, CONNECT tunnel + verified TLS succeeds and sends Proxy-Authorization.
+  const trusted = createVaultClient({
+    address: vaultUrl,
+    caCert: cert,
+    proxy: proxyUrl,
+    auth: { mode: "token", token: "proxy-vault-token" },
+  });
+  const res = await trusted.readSecret({ path: "apps/proxied", key: "secret" });
+  assert.equal(res.value, "through-https-connect-proxy");
+  assert.equal(vaultRequests, 1);
+  assert.ok(connectEvents.length >= 2);
+  assert.equal(connectEvents.at(-1).url, `127.0.0.1:${vaultPort}`);
+  assert.equal(
+    connectEvents.at(-1).proxyAuth,
+    `Basic ${Buffer.from("puser:ppass").toString("base64")}`,
+  );
 });

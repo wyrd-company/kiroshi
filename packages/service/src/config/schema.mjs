@@ -166,24 +166,65 @@ function classifyScalarSchema(resolved, rawNode) {
 }
 
 function mergeOneOfProperties(branches, root) {
-  const merged = new Map();
+  const byKey = new Map();
   for (const branch of branches) {
     const resolved = resolveRef(branch, root);
+    const branchMode = resolved.properties?.mode?.const ?? null;
     for (const [key, propSchema] of Object.entries(resolved.properties ?? {})) {
-      if (!merged.has(key)) {
-        merged.set(key, { ...propSchema });
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push({ branchMode, propSchema });
+    }
+  }
+
+  const merged = new Map();
+  for (const [key, entries] of byKey) {
+    if (entries.length === 1) {
+      merged.set(key, { ...entries[0].propSchema });
+      continue;
+    }
+    const base = { ...entries[0].propSchema };
+    // Combine const values into enum when shared across branches (for example `mode`).
+    const constVals = entries
+      .map((e) => e.propSchema.const)
+      .filter((v) => v !== undefined);
+    if (constVals.length > 0) {
+      base.enum = [...new Set(constVals)];
+      delete base.const;
+    }
+    // Preserve method-specific defaults and descriptions rather than letting branch 0 shadow others.
+    const distinctDefaults = [...new Set(entries.map((e) => e.propSchema.default).filter((v) => v !== undefined))];
+    const modeDefaultNotes = [
+      ...new Set(
+        entries
+          .filter((e) => e.branchMode && e.propSchema.default !== undefined)
+          .map((e) => `\`${e.propSchema.default}\` for \`${e.branchMode}\``),
+      ),
+    ];
+    if (distinctDefaults.length > 1 || (distinctDefaults.length === 1 && entries.some((e) => e.propSchema.default === undefined))) {
+      delete base.default;
+    }
+    const modeDescParts = [];
+    for (const entry of entries) {
+      const desc = entry.propSchema.description?.trim();
+      if (!desc) continue;
+      if (key === "mode" && entry.branchMode) {
+        modeDescParts.push(`\`${entry.branchMode}\`: ${desc.replace(/\.$/u, "")}`);
+      } else if (entry.branchMode) {
+        modeDescParts.push(`\`${entry.branchMode}\`: ${desc.replace(/\.$/u, "")}`);
       } else {
-        const existing = merged.get(key);
-        if (propSchema.const !== undefined) {
-          const vals = new Set([...(existing.enum ?? (existing.const !== undefined ? [existing.const] : [])), propSchema.const]);
-          existing.enum = [...vals];
-          delete existing.const;
-        }
-        if (!existing.description && propSchema.description) existing.description = propSchema.description;
-        if (propSchema["x-secret-value"]) existing["x-secret-value"] = true;
-        if (propSchema["x-path"]) existing["x-path"] = true;
+        modeDescParts.push(desc.replace(/\.$/u, ""));
       }
     }
+    const uniqueModeDesc = [...new Set(modeDescParts)];
+    if (uniqueModeDesc.length > 1) {
+      const defaultsSuffix = modeDefaultNotes.length > 0 ? ` Defaults: ${modeDefaultNotes.join(", ")}.` : "";
+      base.description = `${uniqueModeDesc.join("; ")}.${defaultsSuffix}`;
+    } else if (modeDefaultNotes.length > 0 && base.default === undefined) {
+      base.description = `${(base.description ?? "").replace(/\.$/u, "")} (defaults: ${modeDefaultNotes.join(", ")}).`;
+    }
+    if (entries.some((e) => e.propSchema["x-secret-value"])) base["x-secret-value"] = true;
+    if (entries.some((e) => e.propSchema["x-path"])) base["x-path"] = true;
+    merged.set(key, base);
   }
   return merged;
 }
@@ -384,4 +425,130 @@ export function buildConfigCliOptionDefs(schema = loadConfigurationSchema()) {
     defs[entry.cliFlag.slice(2)] = { type: "boolean" };
   }
   return defs;
+}
+
+const isPlainObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function draftTypeMatches(type, value) {
+  switch (type) {
+    case "object":
+      return isPlainObj(value);
+    case "array":
+      return Array.isArray(value);
+    case "string":
+      return typeof value === "string";
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "null":
+      return value === null;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Validates a plain JS value directly against a Draft 2020-12 JSON Schema (enforcing `additionalProperties`
+ * strictly per Draft 2020-12 semantics, `oneOf`, `prefixItems`, `items`, `$ref`, `enum`, `const`, `pattern`, etc.).
+ * Returns an array of error strings (empty when valid).
+ */
+export function validateDraft202012(schema, value, root = schema, instancePath = "$", depth = 0) {
+  if (depth > 64) return [`${instancePath}: maximum schema recursion depth exceeded`];
+  if (schema === true) return [];
+  if (schema === false) return [`${instancePath}: value disallowed by false schema`];
+  if (!isPlainObj(schema)) return [`${instancePath}: invalid schema node`];
+
+  const errors = [];
+  if (typeof schema.$ref === "string") {
+    if (!schema.$ref.startsWith("#/$defs/")) {
+      return [`${instancePath}: unsupported $ref ${JSON.stringify(schema.$ref)}`];
+    }
+    const target = root.$defs?.[schema.$ref.slice("#/$defs/".length)];
+    if (!target) return [`${instancePath}: unresolved $ref ${JSON.stringify(schema.$ref)}`];
+    errors.push(...validateDraft202012(target, value, root, instancePath, depth + 1));
+  }
+
+  if (schema.type !== undefined) {
+    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (!allowed.some((t) => draftTypeMatches(t, value))) {
+      errors.push(`${instancePath}: expected type ${allowed.join(" | ")}`);
+      return errors;
+    }
+  }
+  if (Object.hasOwn(schema, "const") && value !== schema.const) {
+    errors.push(`${instancePath}: must equal ${JSON.stringify(schema.const)}`);
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+    errors.push(`${instancePath}: must be one of ${schema.enum.map((v) => JSON.stringify(v)).join(", ")}`);
+  }
+  if (typeof value === "string") {
+    if (typeof schema.minLength === "number" && [...value].length < schema.minLength) {
+      errors.push(`${instancePath}: string length must be >= ${schema.minLength}`);
+    }
+    if (typeof schema.pattern === "string" && !new RegExp(schema.pattern, "u").test(value)) {
+      errors.push(`${instancePath}: string does not match pattern ${schema.pattern}`);
+    }
+  }
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum) {
+      errors.push(`${instancePath}: must be >= ${schema.minimum}`);
+    }
+    if (typeof schema.maximum === "number" && value > schema.maximum) {
+      errors.push(`${instancePath}: must be <= ${schema.maximum}`);
+    }
+  }
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === "number" && value.length < schema.minItems) {
+      errors.push(`${instancePath}: array length must be >= ${schema.minItems}`);
+    }
+    const prefixLen = Array.isArray(schema.prefixItems) ? schema.prefixItems.length : 0;
+    for (let i = 0; i < Math.min(prefixLen, value.length); i += 1) {
+      errors.push(...validateDraft202012(schema.prefixItems[i], value[i], root, `${instancePath}[${i}]`, depth + 1));
+    }
+    if (schema.items !== undefined) {
+      for (let i = prefixLen; i < value.length; i += 1) {
+        errors.push(...validateDraft202012(schema.items, value[i], root, `${instancePath}[${i}]`, depth + 1));
+      }
+    }
+  }
+  if (isPlainObj(value)) {
+    if (Array.isArray(schema.required)) {
+      for (const req of schema.required) {
+        if (!Object.hasOwn(value, req)) errors.push(`${instancePath}: missing required property ${JSON.stringify(req)}`);
+      }
+    }
+    const props = isPlainObj(schema.properties) ? schema.properties : {};
+    for (const [k, v] of Object.entries(value)) {
+      if (Object.hasOwn(props, k)) {
+        errors.push(...validateDraft202012(props[k], v, root, `${instancePath}.${k}`, depth + 1));
+      } else if (schema.additionalProperties === false) {
+        errors.push(`${instancePath}.${k}: additional property ${JSON.stringify(k)} is not allowed`);
+      } else if (isPlainObj(schema.additionalProperties)) {
+        errors.push(...validateDraft202012(schema.additionalProperties, v, root, `${instancePath}.${k}`, depth + 1));
+      }
+    }
+  }
+  if (Array.isArray(schema.allOf)) {
+    for (const branch of schema.allOf) {
+      errors.push(...validateDraft202012(branch, value, root, instancePath, depth + 1));
+    }
+  }
+  if (Array.isArray(schema.anyOf)) {
+    if (!schema.anyOf.some((branch) => validateDraft202012(branch, value, root, instancePath, depth + 1).length === 0)) {
+      errors.push(`${instancePath}: value matches none of the allowed anyOf schemas`);
+    }
+  }
+  if (Array.isArray(schema.oneOf)) {
+    const matches = schema.oneOf.filter((branch) => validateDraft202012(branch, value, root, instancePath, depth + 1).length === 0).length;
+    if (matches !== 1) {
+      errors.push(`${instancePath}: value must match exactly one oneOf branch (matched ${matches})`);
+    }
+  }
+  if (schema.not !== undefined && validateDraft202012(schema.not, value, root, instancePath, depth + 1).length === 0) {
+    errors.push(`${instancePath}: value matched disallowed "not" schema`);
+  }
+  return errors;
 }

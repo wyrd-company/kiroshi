@@ -15,8 +15,10 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { parseDocument, stringify as stringifyYaml } from "yaml";
+import { LineCounter, parseDocument, stringify as stringifyYaml } from "yaml";
 
+import { parsePairingOrigin } from "../extensions/pairing-policy.mjs";
+import { desktopOrigin, isLoopbackHost } from "../origin.mjs";
 import {
   deriveConfigRegistry,
   expandAndResolvePath,
@@ -28,6 +30,21 @@ import {
 } from "./schema.mjs";
 
 export const DEFAULT_SYSTEM_CONFIG_PATH = "/etc/kiroshi/config.yml";
+const CALLBACK_PATH = "/oauth/callback";
+const MIN_SESSION_TTL_MS = 1_000;
+const MAX_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+const HOST_PORT_RE = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/u;
+const isLoopbackLiteral = (hostname) => hostname === "[::1]" || /^127(\.\d{1,3}){3}$/u.test(hostname);
+
+/** Redacts embedded URL userinfo (`user:pass@`) so credentials never appear in show output or error messages. */
+export function redactUrlCredentials(rawUrl) {
+  if (typeof rawUrl !== "string") return rawUrl;
+  const parsed = URL.parse(rawUrl);
+  if (parsed && (parsed.username || parsed.password)) {
+    return `${parsed.protocol}//${REDACTED}@${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+  }
+  return rawUrl.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@]+@/u, `$1${REDACTED}@`);
+}
 
 export class ConfigValidationError extends Error {
   constructor(issues) {
@@ -250,7 +267,11 @@ function validateVaultBlock(raw, path, sourceLabel, issues, { isSecretBlock, bas
         if (key === "proxy") {
           const parsedProxy = URL.parse(val);
           if (!parsedProxy || (parsedProxy.protocol !== "http:" && parsedProxy.protocol !== "https:")) {
-            issues.push({ path: `${path}.proxy`, source: sourceLabel, message: `must be an http:// or https:// URL, not ${JSON.stringify(val)}.` });
+            issues.push({
+              path: `${path}.proxy`,
+              source: sourceLabel,
+              message: `must be an http:// or https:// URL, not ${JSON.stringify(redactUrlCredentials(val))}.`,
+            });
             continue;
           }
         }
@@ -476,8 +497,17 @@ export function validateLayerObject(
         continue;
       }
       if (propSchema.$ref === "#/$defs/positiveDuration") {
-        if (parseDurationMs(value) === null) {
+        const ms = parseDurationMs(value);
+        if (ms === null) {
           issues.push({ path: fieldPath, source: sourceLabel, message: `must be a positive duration with explicit unit (such as "12h" or "30s"), not ${JSON.stringify(value)}.` });
+          continue;
+        }
+        if (fieldPath === "session-ttl" && (ms < MIN_SESSION_TTL_MS || ms > MAX_SESSION_TTL_MS || ms % 1_000 !== 0)) {
+          issues.push({
+            path: fieldPath,
+            source: sourceLabel,
+            message: `must be a whole-second duration between 1s and 30d (such as "12h" or "3600s"), not ${JSON.stringify(value)}.`,
+          });
           continue;
         }
         targetObj[key] = value;
@@ -487,6 +517,18 @@ export function validateLayerObject(
         if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string" && entry.length > 0)) {
           issues.push({ path: fieldPath, source: sourceLabel, message: "must be an array of non-empty strings." });
           continue;
+        }
+        if (fieldPath === "pairing-origins") {
+          let bad = false;
+          for (const entry of value) {
+            try {
+              parsePairingOrigin(entry, null);
+            } catch (error) {
+              issues.push({ path: fieldPath, source: sourceLabel, message: error.message });
+              bad = true;
+            }
+          }
+          if (bad) continue;
         }
         targetObj[key] = [...value];
         continue;
@@ -524,6 +566,83 @@ export function validateLayerObject(
           issues.push({ path: fieldPath, source: sourceLabel, message: "must be a non-empty string." });
           continue;
         }
+        if (fieldPath === "origin") {
+          try {
+            desktopOrigin(value);
+          } catch (error) {
+            issues.push({ path: fieldPath, source: sourceLabel, message: error.message });
+            continue;
+          }
+        } else if (fieldPath === "listen" || fieldPath === "staging.control") {
+          const match = HOST_PORT_RE.exec(value);
+          const port = Number(match?.[2]);
+          if (!match || port > 65535) {
+            issues.push({ path: fieldPath, source: sourceLabel, message: `must be host:port, such as 127.0.0.1:3780, not ${JSON.stringify(value)}.` });
+            continue;
+          }
+          if (fieldPath === "staging.control" && !isLoopbackHost(match[1].replace(/^\[|\]$/gu, ""))) {
+            issues.push({ path: fieldPath, source: sourceLabel, message: "must listen on a loopback address." });
+            continue;
+          }
+        } else if (fieldPath === "oidc.issuer") {
+          const parsedIssuer = URL.parse(value);
+          if (!parsedIssuer || !(parsedIssuer.protocol === "https:" || (parsedIssuer.protocol === "http:" && isLoopbackHost(parsedIssuer.hostname)))) {
+            issues.push({
+              path: fieldPath,
+              source: sourceLabel,
+              message: `must be an https URL, or http only on a loopback host, not ${JSON.stringify(redactUrlCredentials(value))}.`,
+            });
+            continue;
+          }
+        } else if (fieldPath === "oidc.redirect-uri") {
+          const parsedRedirect = URL.parse(value);
+          if (!parsedRedirect || parsedRedirect.pathname !== CALLBACK_PATH || parsedRedirect.search || parsedRedirect.hash || parsedRedirect.username || parsedRedirect.password) {
+            issues.push({
+              path: fieldPath,
+              source: sourceLabel,
+              message: `must be an http or https URL whose path is ${CALLBACK_PATH}, not ${JSON.stringify(redactUrlCredentials(value))}.`,
+            });
+            continue;
+          }
+          if (parsedRedirect.protocol !== "http:" && parsedRedirect.protocol !== "https:") {
+            issues.push({ path: fieldPath, source: sourceLabel, message: `must be http or https, not ${parsedRedirect.protocol}.` });
+            continue;
+          }
+          if (parsedRedirect.protocol === "http:" && !isLoopbackLiteral(parsedRedirect.hostname)) {
+            issues.push({
+              path: fieldPath,
+              source: sourceLabel,
+              message: `The sign-in callback ${parsedRedirect.href} would carry the authorization code over plain HTTP beyond loopback. Serve HTTPS, or forward a loopback port to this service and pass --oidc-redirect-uri http://127.0.0.1:<port>${CALLBACK_PATH}.`,
+            });
+            continue;
+          }
+        } else if (fieldPath === "agent.controller") {
+          let ctrlOrigin;
+          try {
+            ctrlOrigin = desktopOrigin(value);
+          } catch (error) {
+            issues.push({ path: fieldPath, source: sourceLabel, message: error.message });
+            continue;
+          }
+          if (ctrlOrigin.protocol !== "https:" && !isLoopbackHost(ctrlOrigin.hostname)) {
+            issues.push({
+              path: fieldPath,
+              source: sourceLabel,
+              message: `${ctrlOrigin.origin} would carry Agent authentication and pairings over plain HTTP beyond loopback. Use an https Controller origin, or http only on loopback.`,
+            });
+            continue;
+          }
+        } else if (fieldPath === "agent.server" || fieldPath === "mcp-adapter.controller") {
+          const parsedUrl = URL.parse(value);
+          if (!parsedUrl || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") || parsedUrl.username || parsedUrl.password || parsedUrl.port === "0") {
+            issues.push({
+              path: fieldPath,
+              source: sourceLabel,
+              message: `must be an http or https URL without credentials, not ${JSON.stringify(redactUrlCredentials(value))}.`,
+            });
+            continue;
+          }
+        }
         if (propSchema["x-path"] && resolvePaths) {
           try {
             targetObj[key] = expandAndResolvePath(value, { baseDir, homeDir });
@@ -560,11 +679,25 @@ export function parseYamlConfigFile(filePath, { sourceLabel = `file (${filePath}
     };
   }
 
-  const doc = parseDocument(rawText, { uniqueKeys: true, prettyErrors: true });
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(rawText, { uniqueKeys: true, prettyErrors: false, lineCounter });
   if (doc.errors.length > 0) {
     return {
       data: {},
-      issues: doc.errors.map((err) => ({ path: "", source: sourceLabel, message: `YAML parse error: ${err.message}` })),
+      issues: doc.errors.map((err) => {
+        const offset = Array.isArray(err.pos) && typeof err.pos[0] === "number" ? err.pos[0] : 0;
+        const loc = lineCounter.linePos(offset);
+        const code = err.code ?? "YAML_ERROR";
+        const headline = String(err.message ?? "invalid YAML")
+          .split(/\r?\n/u)[0]
+          .replace(/\s+at line \d+, column \d+.*$/u, "")
+          .trim();
+        return {
+          path: "",
+          source: sourceLabel,
+          message: `YAML parse error (${code} at line ${loc.line}, col ${loc.col}): ${headline}`,
+        };
+      }),
     };
   }
 
@@ -1192,7 +1325,9 @@ function redactVaultBlock(vault) {
   ];
   for (const key of displayKeys) {
     if (!Object.hasOwn(vault, key) || vault[key] === undefined || vault[key] === null) continue;
-    clean[key] = key === "auth" ? redactVaultAuth(vault.auth) : clone(vault[key]);
+    if (key === "auth") clean[key] = redactVaultAuth(vault.auth);
+    else if (key === "proxy") clean[key] = redactUrlCredentials(vault.proxy);
+    else clean[key] = clone(vault[key]);
   }
   return clean;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,12 +10,17 @@ import { fileURLToPath } from "node:url";
 import {
   assertSchemaRegistryValid,
   ConfigValidationError,
+  deriveConfigRegistry,
   formatConfigShowJson,
   formatConfigShowYaml,
+  loadConfigurationSchema,
   loadLayeredConfig,
+  parseYaml,
   REDACTED,
+  validateDraft202012,
 } from "../src/config/index.mjs";
 import { ConfigurationError, resolveConfiguration, validateEffectiveConfiguration } from "../src/main.mjs";
+import { extractConfigArgsFromCmdline, runHealthcheck } from "../../../packaging/container/healthcheck.mjs";
 
 const BIN = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-app-config-"));
@@ -695,4 +700,235 @@ test("formatConfigShowYaml and formatConfigShowJson work directly on validated l
   assert.equal(jsonOut.provenance.role, "cli (--role)");
   assert.equal(resolveConfiguration({ state: "/tmp/s" }, {}).role, "combined");
   assert.throws(() => resolveConfiguration({}, {}), ConfigurationError);
+});
+
+test("Round 1 regressions: YAML syntax errors omit inline secrets, proxy userinfo is redacted, and lower-layer invalid formats fail before merging", () => {
+  const root = join(scratch, "r1-regressions");
+  mkdirSync(root, { recursive: true });
+
+  // Finding 2: malformed YAML with inline credential must NEVER print the credential in error output.
+  const badYaml = join(root, "malformed-secret.yml");
+  writeFileSync(
+    badYaml,
+    "oidc:\n  client-secret:\n    value: SECRET_MUST_NOT_LEAK_IN_YAML_ERROR\n  bad: [unterminated\n",
+  );
+  assert.throws(
+    () => loadLayeredConfig({ cliOptions: { config: badYaml }, env: {} }),
+    (err) =>
+      err instanceof ConfigValidationError &&
+      /YAML parse error/u.test(err.message) &&
+      !err.message.includes("SECRET_MUST_NOT_LEAK_IN_YAML_ERROR"),
+  );
+  const badValJson = runCli(["config", "validate", "--config", badYaml, "--json"]);
+  assert.equal(badValJson.status, 2);
+  assert.equal(badValJson.stdout.includes("SECRET_MUST_NOT_LEAK_IN_YAML_ERROR"), false);
+  assert.equal(badValJson.stderr.includes("SECRET_MUST_NOT_LEAK_IN_YAML_ERROR"), false);
+
+  // Finding 3: Vault proxy URL credentials are redacted in config show (YAML & JSON) and invalid-proxy diagnostics.
+  const proxyCfg = join(root, "proxy-cred.yml");
+  writeFileSync(
+    proxyCfg,
+    [
+      "role: controller",
+      `state: ${join(root, "state")}`,
+      "vault:",
+      "  address: https://vault.lan:8200",
+      "  proxy: http://proxyuser:PROXY_PASS_MUST_NOT_LEAK@proxy.lan:3128",
+      "  auth:",
+      "    mode: none",
+    ].join("\n"),
+  );
+  const proxyShowJson = runCli(["config", "show", "--config", proxyCfg, "--json"]);
+  assert.equal(proxyShowJson.status, 0, proxyShowJson.stderr);
+  assert.equal(proxyShowJson.stdout.includes("PROXY_PASS_MUST_NOT_LEAK"), false);
+  assert.equal(proxyShowJson.stdout.includes("proxyuser"), false);
+  assert.equal(JSON.parse(proxyShowJson.stdout).config.vault.proxy, "http://<redacted>@proxy.lan:3128/");
+  const proxyShowYaml = runCli(["config", "show", "--config", proxyCfg]);
+  assert.equal(proxyShowYaml.status, 0, proxyShowYaml.stderr);
+  assert.equal(proxyShowYaml.stdout.includes("PROXY_PASS_MUST_NOT_LEAK"), false);
+  assert.match(proxyShowYaml.stdout, /proxy: http:\/\/<redacted>@proxy\.lan:3128\//u);
+
+  const badProxyCfg = join(root, "bad-proxy-cred.yml");
+  writeFileSync(badProxyCfg, "state: /tmp/s\nvault:\n  proxy: ftp://proxyuser:BAD_PROXY_SECRET@proxy.lan:3128\n");
+  assert.throws(
+    () => loadLayeredConfig({ cliOptions: { config: badProxyCfg }, env: {} }),
+    (err) => err instanceof ConfigValidationError && !err.message.includes("BAD_PROXY_SECRET") && err.message.includes("<redacted>"),
+  );
+
+  // Finding 6: lower-layer invalid origin/listen/issuer/server formats fail per-layer even when CLI supplies valid overrides.
+  const badLowerFormats = join(root, "bad-lower-formats.yml");
+  writeFileSync(badLowerFormats, "state: /tmp/s\norigin: not-an-origin\nlisten: wrongport\n");
+  const overridden = runCli([
+    "config",
+    "validate",
+    "--config",
+    badLowerFormats,
+    "--origin",
+    "http://127.0.0.1:3780",
+    "--listen",
+    "127.0.0.1:3780",
+  ]);
+  assert.equal(overridden.status, 2);
+  assert.match(overridden.stderr, /origin/u);
+  assert.match(overridden.stderr, /listen/u);
+
+  // Finding 5: published Draft 2020-12 schema accepts vault.auth objects and rejects unknown keys inside them.
+  const schema = loadConfigurationSchema();
+  const validDoc = parseYaml(
+    "role: controller\nstate: /var/lib/kiroshi\nvault:\n  address: unix:///run/openbao/bao.sock\n  auth:\n    mode: none\n",
+  );
+  assert.deepEqual(validateDraft202012(schema, validDoc), []);
+  const invalidAuthDoc = parseYaml(
+    "role: controller\nstate: /var/lib/kiroshi\nvault:\n  address: unix:///run/openbao/bao.sock\n  auth:\n    mode: none\n    extra: bad\n",
+  );
+  assert.ok(validateDraft202012(schema, invalidAuthDoc).length > 0);
+
+  // Finding 10: Vault auth shared fields preserve method-specific descriptions and do not set a universal approle default.
+  const reg = deriveConfigRegistry();
+  const mountField = reg.byPath.get("vault.auth.mount");
+  assert.equal(mountField.defaultValue, undefined);
+  assert.match(mountField.description, /approle/u);
+  assert.match(mountField.description, /kubernetes/u);
+  assert.match(mountField.description, /cert/u);
+  const modeField = reg.byPath.get("vault.auth.mode");
+  assert.match(modeField.description, /`token`/u);
+  assert.match(modeField.description, /`approle`/u);
+  assert.match(modeField.description, /`kubernetes`/u);
+  assert.match(modeField.description, /`cert`/u);
+});
+
+test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args and Dev Container post-start.sh preserves YAML configFile without Feature overrides", async () => {
+  const root = join(scratch, "r1-packaging");
+  mkdirSync(root, { recursive: true });
+
+  // Finding 9: healthcheck reads /proc/1/cmdline and evaluates PID 1's actual --config (custom HTTPS port & Agent role).
+  const extracted = extractConfigArgsFromCmdline([
+    "node",
+    "/usr/local/bin/kiroshi-service",
+    "run",
+    "--config",
+    "/etc/custom/kiroshi.yml",
+    "--rollback",
+    "--listen",
+    "0.0.0.0:9443",
+  ]);
+  assert.deepEqual(extracted, {
+    subcommand: "run",
+    configArgs: ["--config", "/etc/custom/kiroshi.yml", "--listen", "0.0.0.0:9443"],
+  });
+
+  const httpsYaml = join(root, "https-custom.yml");
+  writeFileSync(
+    httpsYaml,
+    [
+      "role: controller",
+      `state: ${join(root, "https-state")}`,
+      "origin: https://kiroshi.lan:9443",
+      "listen: 0.0.0.0:9443",
+      "tls:",
+      "  cert: /tls/cert.pem",
+      "  key: /tls/key.pem",
+    ].join("\n"),
+  );
+  const cmdlineHttps = join(root, "cmdline-https");
+  writeFileSync(cmdlineHttps, ["node", BIN, "run", "--config", httpsYaml].join("\0"));
+  const probedUrls = [];
+  const okHttps = await runHealthcheck({
+    cmdlinePath: cmdlineHttps,
+    execConfigShow: (args, env) => {
+      const res = runCli(["config", "show", "--json", ...args], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(res.stdout).config;
+    },
+    probeHttp: async (url) => {
+      probedUrls.push(url);
+      return true;
+    },
+  });
+  assert.equal(okHttps, true);
+  assert.deepEqual(probedUrls, ["https://127.0.0.1:9443/healthz"]);
+
+  const agentState = join(root, "custom-agent-state");
+  mkdirSync(agentState, { recursive: true });
+  writeFileSync(join(agentState, "agent-key.pem"), "stub", { mode: 0o600 });
+  const agentYaml = join(root, "agent-custom.yml");
+  writeFileSync(
+    agentYaml,
+    [
+      "role: agent",
+      `state: ${agentState}`,
+      "agent:",
+      "  controller: https://kiroshi.lan:8443",
+      "  server: http://127.0.0.1:3773",
+    ].join("\n"),
+  );
+  const cmdlineAgent = join(root, "cmdline-agent");
+  writeFileSync(cmdlineAgent, ["node", BIN, "run", "-c", agentYaml].join("\0"));
+  const okAgent = await runHealthcheck({
+    cmdlinePath: cmdlineAgent,
+    execConfigShow: (args, env) => {
+      const res = runCli(["config", "show", "--json", ...args], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(res.stdout).config;
+    },
+  });
+  assert.equal(okAgent, true);
+
+  // Finding 8: Dev Container post-start.sh with configFile passes --config and does NOT override YAML role/state/supervisor defaults!
+  const fakeShare = join(root, "share");
+  mkdirSync(fakeShare, { recursive: true });
+  const enrollFile = join(root, "enroll.code");
+  writeFileSync(enrollFile, "code-123\n", { mode: 0o600 });
+  const devcAgentState = join(root, "devc-agent-state");
+  const devcAgentYaml = join(root, "devc-agent.yml");
+  writeFileSync(
+    devcAgentYaml,
+    [
+      "role: agent",
+      `state: ${devcAgentState}`,
+      "supervisor:",
+      "  ready-timeout: 12s",
+      "  max-restarts: 2",
+      "agent:",
+      "  controller: https://kiroshi.lan:8443",
+      "  server: http://127.0.0.1:3773",
+      "  enroll-code:",
+      `    file: ${enrollFile}`,
+    ].join("\n"),
+  );
+  const capturedArgsFile = join(root, "captured-supervise-args.json");
+  const spyBin = join(root, "spy-kiroshi.mjs");
+  writeFileSync(
+    spyBin,
+    `import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "config") {
+  const res = spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" });
+  process.exit(res.status ?? 1);
+}
+writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(args));
+process.exit(0);
+`,
+  );
+  writeFileSync(
+    join(fakeShare, "config.env"),
+    [
+      `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
+      `KIROSHI_BIN=${JSON.stringify(spyBin)}`,
+      `KIROSHI_STATE="/var/lib/kiroshi"`,
+      `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(devcAgentYaml)}`,
+      `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
+      `KIROSHI_FEATURE_ENROLL_CODE_FILE=""`,
+    ].join("\n") + "\n",
+  );
+  const postStartScript = fileURLToPath(new URL("../../../packaging/devcontainer-feature/src/kiroshi/post-start.sh", import.meta.url));
+  const hookRes = spawnSync("bash", [postStartScript], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, HOME: join(root, "empty-home"), KIROSHI_SHARE: fakeShare },
+  });
+  assert.equal(hookRes.status, 0, hookRes.stderr);
+  const captured = JSON.parse(readFileSync(capturedArgsFile, "utf8"));
+  assert.deepEqual(captured, ["supervise", "start", "--config", devcAgentYaml, "--", "--retry-enroll"]);
+  assert.equal(existsSync(devcAgentState), true, "post-start.sh prepared the effective YAML state directory");
 });

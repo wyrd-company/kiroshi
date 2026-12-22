@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { isIP } from "node:net";
 import tls from "node:tls";
 
 import { normalizeVaultServer, parseDurationMs, REDACTED } from "./schema.mjs";
@@ -210,24 +211,34 @@ async function sendVaultRequest(server, config, { method, apiPath, headers = {},
       targetPort,
       timeoutMs,
     });
-    const tlsSocket = tls.connect({
-      socket: tunnelSocket,
-      servername: tlsOpts.servername ?? targetUrl.hostname,
-      ca: tlsOpts.ca,
-      cert: tlsOpts.cert,
-      key: tlsOpts.key,
-      rejectUnauthorized: tlsOpts.rejectUnauthorized,
-    });
+    const bareHost = targetUrl.hostname.replace(/^\[|\]$/gu, "");
+    const sniHost = tlsOpts.servername ?? (isIP(bareHost) ? undefined : bareHost);
+    const tunnelAgent = new https.Agent({ keepAlive: false, ...tlsOpts });
+    let socketConsumed = false;
+    tunnelAgent.createConnection = () => {
+      if (socketConsumed) {
+        throw new Error("Vault HTTPS proxy tunnel socket cannot be reused.");
+      }
+      socketConsumed = true;
+      return tls.connect({
+        socket: tunnelSocket,
+        host: bareHost,
+        ...(sniHost ? { servername: sniHost } : {}),
+        ca: tlsOpts.ca,
+        cert: tlsOpts.cert,
+        key: tlsOpts.key,
+        rejectUnauthorized: tlsOpts.rejectUnauthorized,
+      });
+    };
     return new Promise((resolve, reject) => {
-      const req = http.request(
+      const req = https.request(
         {
-          createConnection: () => tlsSocket,
           hostname: targetUrl.hostname,
           port: targetPort,
           method,
           path: fullPath,
           headers: { Host: targetUrl.host, ...reqHeaders },
-          agent: false,
+          agent: tunnelAgent,
           timeout: timeoutMs,
         },
         async (res) => {
@@ -236,11 +247,22 @@ async function sendVaultRequest(server, config, { method, apiPath, headers = {},
             resolve({ status: res.statusCode ?? 0, text });
           } catch (error) {
             reject(error);
+          } finally {
+            tunnelAgent.destroy();
+            tunnelSocket.destroy();
           }
         },
       );
-      req.on("timeout", () => req.destroy(new Error(`Vault HTTPS proxied request timed out after ${timeoutMs}ms.`)));
-      req.on("error", (error) => reject(new Error(`Vault HTTPS proxied request failed: ${error.message}`)));
+      req.on("timeout", () => {
+        tunnelAgent.destroy();
+        tunnelSocket.destroy();
+        req.destroy(new Error(`Vault HTTPS proxied request timed out after ${timeoutMs}ms.`));
+      });
+      req.on("error", (error) => {
+        tunnelAgent.destroy();
+        tunnelSocket.destroy();
+        reject(new Error(`Vault HTTPS proxied request failed: ${error.message}`));
+      });
       if (payload) req.write(payload);
       req.end();
     });

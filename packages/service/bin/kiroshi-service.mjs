@@ -293,7 +293,10 @@ try {
   fail(2, error.message);
 }
 
-const effectiveState = loaded.config.state ?? loaded.config.agent?.state;
+const effectiveState =
+  loaded.config.role === "agent"
+    ? (loaded.config.agent?.state ?? loaded.config.state)
+    : (loaded.config.state ?? loaded.config.agent?.state);
 
 if (command === "fingerprint" || command === "status") {
   if (!effectiveState) fail(2, "Set state (--state, KIROSHI_STATE, or config.yml).");
