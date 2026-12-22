@@ -7,6 +7,10 @@ install: true
 
 # Start Kiroshi and open it in T3 Code Desktop
 
+![Terminal workflow starting the Kiroshi Controller, checking /healthz, and printing its signing fingerprint](assets/demo.gif)
+
+The recording checks `kiroshi version --json`, starts a loopback Controller on `127.0.0.1:3780`, queries `GET /healthz`, prints the signing fingerprint with `kiroshi fingerprint`, and stops the service cleanly. Regenerate it from the repository root with `vhs docs/user/assets/demo.tape`.
+
 In this tutorial, we install the `@wyrd-company/kiroshi` npm package, start a personal Kiroshi Controller on loopback, and open the signed Kiroshi frontend in unmodified T3 Code Desktop. By the end, Desktop renders Kiroshi while keeping all of your stock T3 Code servers and credentials unchanged.
 
 ## Prerequisites
@@ -51,7 +55,7 @@ Desktop reloads into Kiroshi and remembers the signing key across restarts. You 
 
 ## 4. Enable sign-in and a local Agent (combined mode)
 
-To sign in for plugins and pair a local T3 Code server on the same machine, run Kiroshi in combined mode with your OpenID Connect provider and local T3 Code server URL:
+To sign in for plugins and pair a local T3 Code server on the same machine, first stop the Step 2 Controller process in its terminal with `Ctrl+C` (so port `3780` and the `~/.kiroshi/service` state lock are released cleanly). Then start Kiroshi in combined mode with your OpenID Connect provider and local T3 Code server URL:
 
 ```sh
 kiroshi run --role combined \
@@ -64,6 +68,13 @@ kiroshi run --role combined \
 ```
 
 Replace `<owner-subject>` with your OpenID Connect `sub` claim from the configured issuer, and register `http://127.0.0.1:3780/oauth/callback` as a public PKCE redirect URI at your provider.
+
+In a second terminal, confirm the combined-mode Controller is listening and retains your active build:
+
+```sh
+curl -fsS http://127.0.0.1:3780/healthz
+kiroshi status --state ~/.kiroshi/service
+```
 
 ## Next steps
 

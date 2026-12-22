@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://wyrd.foo/schemas/docs/v1.json
 schemaVersion: 1
 assets:
+  - assets/demo.gif
   - assets/brand/logo.svg
   - assets/brand/logo-dark.svg
   - assets/brand/favicon.svg
@@ -30,6 +31,9 @@ products:
       - Separates owner package trust, layered team-and-personal configuration, and per-user permission grants across every caller surface.
       - Exposes explicitly registered plugin tools over MCP and binds Codex stdio adapters to user-approved thread sessions.
     media:
+      - src: assets/demo.gif
+        caption: Starting the Kiroshi Controller on loopback, checking version provenance, inspecting /healthz, and verifying the signing fingerprint.
+        alt: Terminal recording showing Kiroshi version provenance, starting the Controller on 127.0.0.1:3780, querying /healthz, and printing the signing fingerprint.
       - src: assets/brand/social-image.png
         caption: Kiroshi pairs a signed T3 Code custom frontend with a Controller and Agent plugin-host service.
         alt: Kiroshi geometric K emblem beside the Kiroshi wordmark and subtitle.
@@ -81,4 +85,4 @@ products:
           - method: docker
             command: docker pull ghcr.io/wyrd-company/kiroshi:latest
       - kind: devcontainer-feature
-        ref: ghcr.io/wyrd-company/kiroshi-features/kiroshi:0
+        ref: ghcr.io/wyrd-company/kiroshi-features/kiroshi:latest

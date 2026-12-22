@@ -1,5 +1,5 @@
 name: Build and pack @wyrd-company/kiroshi npm tarball
-description: Verifies the active upstream release input (requiring clean passed upstream CI), builds base Kiroshi with upstream checks, and packs @wyrd-company/kiroshi into output-directory.
+description: Verifies upstream freshness and the active release input (requiring clean passed upstream CI), builds base Kiroshi with upstream checks, and packs @wyrd-company/kiroshi into output-directory.
 inputs:
   version:
     description: Semantic version to pack
@@ -13,7 +13,7 @@ runs:
     - name: Install pinned pnpm
       shell: bash
       run: npm install --global "$(node -p 'require("./packages/frontend-extensions/package.json").packageManager')"
-    - name: Verify upstream release input, build derived frontend, and pack npm tarball
+    - name: Verify upstream freshness, build derived frontend, and pack npm tarball
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -22,10 +22,7 @@ runs:
       run: |
         set -euo pipefail
         input_file="release-inputs/v0.1.17.json"
-        if jq -e '(.upstreamCi.accepted // []) | length > 0' "$input_file" >/dev/null; then
-          echo "::error::Stable release input $input_file must not carry upstreamCi.accepted entries."
-          exit 1
-        fi
+        node scripts/packaging/check-upstream-freshness.mjs --input "$input_file"
         node scripts/stock-reference.mjs check --input "$input_file"
         build_out="$RUNNER_TEMP/kiroshi-frontend-build"
         rm -rf "$build_out"

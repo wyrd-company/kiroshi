@@ -2,13 +2,14 @@ version: '3'
 
 tasks:
   check:
-    desc: Check documentation, published user docs and schemas, scripts, the Kiroshi service after a frozen install, the Kiroshi change set, the frontend extension package, the service contract and the Kiroshi client
+    desc: Check documentation, published user docs, generated references and schemas, scripts, the Kiroshi service after a frozen install, the Kiroshi change set, the frontend extension package, the service contract and the Kiroshi client
     cmds:
       - node scripts/check-docs.mjs
       - node scripts/sync-user-schemas.mjs --check
+      - node scripts/generate-user-reference.mjs --check
       - node scripts/check-user-docs.mjs
       - node --test scripts/
-      - node --test scripts/packaging/oci-client.test.mjs scripts/packaging/release-stage.test.mjs
+      - node --test scripts/packaging/oci-client.test.mjs scripts/packaging/release-stage.test.mjs scripts/packaging/check-upstream-freshness.test.mjs
       - pnpm --dir packages/service install --frozen-lockfile
       - node --test packages/service/test/
       - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json

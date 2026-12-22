@@ -10,12 +10,12 @@ The Kiroshi Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kirosh
 
 ## Combined mode (personal standalone development container)
 
-Use `role: "combined"` when a personal development container runs its own Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin.
+Use `role: "combined"` when a personal development container runs its own Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin. During `0.x` releases, reference `:latest` or pin an exact version (`:0.1.0`) or minor line (`:0.1`); floating major tags (`:1`) begin at `1.0.0`.
 
 ```json
 {
   "features": {
-    "ghcr.io/wyrd-company/kiroshi-features/kiroshi:0": {
+    "ghcr.io/wyrd-company/kiroshi-features/kiroshi:latest": {
       "role": "combined",
       "port": "3780",
       "origin": "http://127.0.0.1:3780",
@@ -38,7 +38,7 @@ Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its dev
 ```json
 {
   "features": {
-    "ghcr.io/wyrd-company/kiroshi-features/kiroshi:0": {
+    "ghcr.io/wyrd-company/kiroshi-features/kiroshi:latest": {
       "role": "agent",
       "controllerOrigin": "https://kiroshi.lan:8443",
       "serverUrl": "http://127.0.0.1:3773",
