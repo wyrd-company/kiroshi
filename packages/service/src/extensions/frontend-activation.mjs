@@ -58,7 +58,8 @@ function isAllowedFrontendAsset(manifest, relPath) {
   return normalized === entry;
 }
 
-function frontendOnlyBindings(model, pluginId) {
+/** Where a plugin without a backend, which the assignment does not carry, is bound and whether each target is ready. */
+export function frontendOnlyBindings(model, pluginId) {
   const targets = [];
   const boundPolicies = new Set(
     (model.policies ?? []).filter((policy) => policy.plugins.includes(pluginId)).map((policy) => policy.name),

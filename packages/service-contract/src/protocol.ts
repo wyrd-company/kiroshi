@@ -3,11 +3,20 @@
 // cannot: which message may follow which, and what each side owes the other. A conformance
 // transcript passes with no violations, and an implementation records its own connections and
 // checks them the same way.
-import { negotiateVersion } from "./versions.ts";
+import { acceptsVersion, negotiateVersion } from "./versions.ts";
 import { completeDeletion } from "./sessions.ts";
-import type { AgentMessage, AssignedPlugin, ControllerMessage, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
+import type { AgentMessage, ApiVersion, AssignedPlugin, ControllerMessage, HostOperationName, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
 
 export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
+
+/** Host operations that arrived with a later Agent protocol version than 1.0, and that version. */
+const HOST_OPERATION_VERSIONS: Readonly<Partial<Record<HostOperationName, ApiVersion>>> = { "config.read": "1.1" };
+
+/** Whether the Agent protocol version a connection settled on defines a host operation. */
+export function protocolDefinesHostOperation(protocol: string, operation: HostOperationName): boolean {
+  const since = HOST_OPERATION_VERSIONS[operation];
+  return since === undefined || acceptsVersion(protocol, since);
+}
 
 export interface Violation {
   readonly index: number;
@@ -26,6 +35,7 @@ export interface TranscriptOptions {
 export const TRANSCRIPT_RULES = [
   "hello-first",
   "version-answer",
+  "version-defines",
   "closed",
   "authenticate-first",
   "auth-answer",
@@ -104,6 +114,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
   const threadOps = new Map<string, "requested" | "answered">();
   const heartbeats = { agent: 0, controller: 0 };
   let hello = "";
+  let protocol = "";
 
   const ready = (): boolean => phase === "reconciled" && server.state === "confirmed" && server.environmentId === environmentId && !revoked;
 
@@ -154,6 +165,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       } else if (message.type === "welcome") {
         if (agreed === undefined) violate(index, "version-answer", `welcome for ${hello}, which shares no version with ${options.controllerVersions.join(", ")}`);
         else if (message.protocol !== agreed) violate(index, "version-answer", `welcome names ${message.protocol}; the versions both sides speak settle on ${agreed}`);
+        protocol = message.protocol;
         phase = "welcomed";
       } else {
         if (agreed !== undefined) violate(index, "version-answer", `version_mismatch although both sides speak ${agreed}`);
@@ -329,6 +341,9 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (invocation === undefined) {
           violate(index, "invocation-open", `${message.type} for unknown invocation ${message.invocationId}`);
           return;
+        }
+        if (message.type === "host_request" && !protocolDefinesHostOperation(protocol, message.operation)) {
+          violate(index, "version-defines", `host_request for ${message.operation}, which protocol ${protocol} does not define`);
         }
         invocationStep(index, invocation, message, revoked, violate);
         return;

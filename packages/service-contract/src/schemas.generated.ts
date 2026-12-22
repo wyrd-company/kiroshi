@@ -5,7 +5,7 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.0",
+  "title": "Kiroshi service API 1.1",
   "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
@@ -949,6 +949,27 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "SubscribeConfiguration": {
+      "description": "API 1.1. Subscribes to notifications that the caller's effective or pending layered configuration changed. Only a user session may subscribe.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "subscribe"
+        },
+        "subscriptionId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "topic": {
+          "const": "configuration"
+        }
+      },
+      "required": [
+        "type",
+        "subscriptionId",
+        "topic"
+      ],
+      "additionalProperties": false
+    },
     "Unsubscribe": {
       "type": "object",
       "properties": {
@@ -976,6 +997,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/SubscribeAvailability"
+        },
+        {
+          "$ref": "#/$defs/SubscribeConfiguration"
         },
         {
           "$ref": "#/$defs/Unsubscribe"
@@ -1085,6 +1109,34 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ConfigurationEvent": {
+      "description": "API 1.1. The caller's configuration, the latest team base revision or an installed plugin's configuration schema changed. It carries revision numbers only; the caller reloads its configuration.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "const": "configuration"
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The team base revision active in the caller's session."
+        },
+        "latestBaseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The latest published team base revision."
+        },
+        "personalRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The revision of the caller's personal layers."
+        }
+      },
+      "required": [
+        "topic",
+        "baseRevision",
+        "latestBaseRevision",
+        "personalRevision"
+      ],
+      "additionalProperties": false
+    },
     "Event": {
       "oneOf": [
         {
@@ -1092,6 +1144,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/AvailabilityEvent"
+        },
+        {
+          "$ref": "#/$defs/ConfigurationEvent"
         }
       ]
     },
@@ -2397,7 +2452,7 @@ export const API_SCHEMA: unknown = {
 export const AGENT_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.0",
+  "title": "Kiroshi Agent protocol 1.1",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [
     {
@@ -2419,8 +2474,9 @@ export const AGENT_SCHEMA: unknown = {
       "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
     },
     "HostOperationName": {
-      "description": "A host operation Kiroshi defines.",
+      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1.",
       "enum": [
+        "config.read",
         "state.read",
         "state.write",
         "thread.read",

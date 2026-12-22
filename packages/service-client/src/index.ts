@@ -113,7 +113,7 @@ export interface Subscription {
   unsubscribe(): void;
 }
 
-export type SubscriptionRequest = { readonly topic: "thread"; readonly environmentId: Identifier; readonly threadId?: Identifier } | { readonly topic: "availability" };
+export type SubscriptionRequest = { readonly topic: "thread"; readonly environmentId: Identifier; readonly threadId?: Identifier } | { readonly topic: "availability" } | { readonly topic: "configuration" };
 
 export interface KiroshiClient {
   /** Calls an operation by its published name on the target the options name. */

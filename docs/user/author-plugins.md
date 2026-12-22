@@ -1,7 +1,7 @@
 ---
 title: Author a Kiroshi plugin
 product: kiroshi
-order: 9
+order: 10
 ---
 
 # Author a Kiroshi plugin
@@ -10,7 +10,7 @@ A Kiroshi plugin is a standard npm-format package carrying a `kiroshi` manifest 
 
 ## 1. Declare the `package.json` manifest
 
-Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and optional `frontend.module`:
+Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and optional `frontend.module`. To give users settings, add `configuration`, as [Add settings to a plugin](plugin-settings.md) describes:
 
 ```json
 {
@@ -48,7 +48,9 @@ Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and option
 
 Including a `tool: { name, target }` block exposes the operation over `/mcp` as `example.notes__read-note`. Operations without `tool` stay callable from UI widgets, clients, and background jobs without being exposed to MCP clients.
 
-## 2. Implement a backend (contract `1.0`)
+## 2. Implement a backend
+
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation to `1.0`, and a package that asks for `config.read` must declare it.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
@@ -57,7 +59,7 @@ Both runtimes execute inside disposable worker processes under strict memory, me
 Export synchronous functions `invoke(message)` and `resume(outcome)` (never `async` or generator functions). Return one `[tag, payload]` tuple per step:
 
 - `[0, result]` — return the final JSON result matching the operation's `result` schema.
-- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with the result.
+- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
 - `[2, { code, message }]` — return a caller-safe plugin error whose `code` starts with `<pluginId>/`.
 
 ### Standalone WebAssembly backend
@@ -79,6 +81,9 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | `thread-details-widget` | Block inside the thread details card | `thread`, `project`, `isServerThread` |
 | `right-panel-tab` | Tab in the right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` |
 | `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks |
+| `settings-section` | Panel in the plugin's card in **Settings → Plugins**, below its declared settings | `pluginId`, `settings`, `targets` |
+
+`settings-section` needs `contractVersion` `1.1`. The other points accept `1.0` and `1.1`.
 
 Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
 

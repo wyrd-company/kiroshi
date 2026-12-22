@@ -7,12 +7,16 @@ const SESSION_KEY = "kiroshi.controller.session";
 const state = {
   session: sessionStorage.getItem(SESSION_KEY) || "",
   data: null,
+  // The newest configuration the Controller answered, whole: `data` can keep an older personal part for a draft.
+  latest: null,
   personalDraft: [],
   personalDirty: false,
   editingLayer: null,
   pollTimer: null,
   activeAttempt: null,
   busy: false,
+  events: null,
+  eventsTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -134,6 +138,7 @@ function wireTabs() {
 
 function renderSignedOut() {
   clearPolling();
+  closeEvents();
   $("account-bar").hidden = true;
   $("workspace-view").hidden = true;
   $("signin-view").hidden = false;
@@ -447,7 +452,7 @@ function renderHistory() {
   }
 }
 
-function renderWorkspace(populateEditors = false) {
+function renderWorkspace(populateEditors = false, keepDraft = false) {
   const { user, session, personal, conflicts, pendingConflicts } = state.data;
   $("signin-view").hidden = true;
   $("workspace-view").hidden = false;
@@ -495,7 +500,7 @@ function renderWorkspace(populateEditors = false) {
     rollbackList.replaceChildren();
   }
 
-  if (populateEditors || !state.personalDirty) {
+  if (populateEditors || !(state.personalDirty || keepDraft)) {
     state.personalDraft = structuredClone(personal.layers);
     state.personalDirty = false;
     closePersonalEditor();
@@ -507,9 +512,73 @@ function renderWorkspace(populateEditors = false) {
   renderHistory();
 }
 
-async function loadConfiguration(populateEditors = false) {
-  const res = await api("configuration");
+function closeEvents() {
+  clearTimeout(state.eventsTimer);
+  const socket = state.events;
+  state.events = null;
+  socket?.close();
+}
+
+/** Follows this user's `configuration` events, reconnecting after an interruption. */
+function followEvents() {
+  closeEvents();
+  const session = state.session;
+  const url = new URL("/ws", location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(url);
+  state.events = socket;
+  const send = (message) => socket.send(JSON.stringify(message));
+  socket.addEventListener("open", () => send({ type: "hello", apiVersion: "1.1", session }));
+  socket.addEventListener("message", ({ data }) => {
+    if (state.events !== socket) return;
+    const message = JSON.parse(data);
+    if (message.type === "welcome") send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
+    // A change can land before the subscription starts, so each start reads again too. An error means the
+    // session ended: the read answers 401, which signs this page out.
+    else if (message.type === "event" || message.type === "subscribed" || message.type === "error") reloadConfiguration();
+  });
+  socket.addEventListener("close", () => {
+    if (state.events !== socket || !state.session) return;
+    state.eventsTimer = setTimeout(followEvents, 5000);
+  });
+}
+
+/** The newest read of the configuration. Only its answer is used; an older read resolves to the same result. */
+let latestLoad = Promise.resolve(false);
+let loadCount = 0;
+/** Whether the next answer also refills the editors: asked for by a read that a newer one replaced. */
+let populateNext = false;
+
+/** Drops every read still running, such as when the session ends. */
+function dropLoads() {
+  loadCount += 1;
+  latestLoad = Promise.resolve(false);
+  populateNext = false;
+}
+
+/** Reads the configuration and shows it. Resolves to whether the page has a configuration to show. */
+function loadConfiguration(populateEditors = false) {
+  loadCount += 1;
+  populateNext ||= populateEditors;
+  latestLoad = readConfiguration(loadCount);
+  return latestLoad;
+}
+
+/** Reads after a change. A read that fails is repeated once the event socket reconnects. */
+function reloadConfiguration() {
+  loadConfiguration().catch(() => {});
+}
+
+async function readConfiguration(count) {
+  let res;
+  try {
+    res = await api("configuration");
+  } catch (error) {
+    if (count === loadCount) throw error;
+  }
+  if (count !== loadCount) return latestLoad;
   if (res.status === 401) {
+    dropLoads();
     state.session = "";
     sessionStorage.removeItem(SESSION_KEY);
     renderSignedOut();
@@ -519,10 +588,37 @@ async function loadConfiguration(populateEditors = false) {
     showToast(res.body?.error?.message || "Failed to load configuration.", true);
     return false;
   }
-  state.data = res.body;
-  renderWorkspace(populateEditors);
-  await policyUi.loadAll();
+  const populateEditors = populateNext;
+  populateNext = false;
+  // A personal draft in progress keeps the revision it started from, so saving it reports the conflict
+  // instead of overwriting a change made elsewhere.
+  const editing = !populateEditors && state.data !== null && (state.personalDirty || !$("personal-layer-editor").hidden);
+  state.latest = res.body;
+  state.data = editing ? { ...res.body, personal: state.data.personal } : res.body;
+  renderWorkspace(populateEditors, editing);
+  if (state.events === null) followEvents();
+  if (populateEditors) await policyUi.loadAll();
   return true;
+}
+
+/**
+ * Shows a save's answer, unless a read already showed its revision or a later one, then reads again
+ * for a change that neither holds. Revisions only ever rise.
+ */
+function showSaved(configuration, populateEditors) {
+  const { latest } = state;
+  const isNewer = latest === null || configuration.personal.revision > latest.personal.revision || configuration.base.latest.revision > latest.base.latest.revision;
+  if (isNewer) state.latest = configuration;
+  state.data = state.latest;
+  renderWorkspace(populateEditors);
+  reloadConfiguration();
+}
+
+/** Ends a personal draft without saving it: the page shows the newest configuration, which the draft held back. */
+function dropPersonalDraft() {
+  state.personalDirty = false;
+  state.data = state.latest;
+  renderWorkspace();
 }
 
 function clearPolling() {
@@ -596,8 +692,10 @@ async function signOut() {
     }
   } finally {
     btn.disabled = false;
+    dropLoads();
     state.session = "";
     state.data = null;
+    state.latest = null;
     state.personalDraft = [];
     state.personalDirty = false;
     closePersonalEditor();
@@ -642,7 +740,10 @@ function wireEvents() {
 
   // Personal layers controls
   $("personal-add-layer-btn").addEventListener("click", () => openPersonalEditor(null));
-  $("personal-editor-cancel").addEventListener("click", closePersonalEditor);
+  $("personal-editor-cancel").addEventListener("click", () => {
+    closePersonalEditor();
+    if (!state.personalDirty) dropPersonalDraft();
+  });
   $("personal-load-example-btn").addEventListener("click", () => {
     state.personalDraft = structuredClone(state.data.examples.personalLayers);
     state.personalDirty = true;
@@ -652,11 +753,8 @@ function wireEvents() {
     showToast("Loaded synthetic personal layers into draft. Choose Save personal layers to apply.");
   });
   $("personal-reset-btn").addEventListener("click", () => {
-    state.personalDraft = structuredClone(state.data.personal.layers);
-    state.personalDirty = false;
-    closePersonalEditor();
     $("personal-error-box").hidden = true;
-    renderPersonalLayers();
+    dropPersonalDraft();
     showToast("Discarded unsaved personal draft.");
   });
 
@@ -718,6 +816,7 @@ function wireEvents() {
   $("personal-save-btn").addEventListener("click", async () => {
     const btn = $("personal-save-btn");
     btn.disabled = true;
+    const { session } = state;
     try {
       const res = await api("configuration/personal", {
         method: "PUT",
@@ -726,6 +825,7 @@ function wireEvents() {
           layers: state.personalDraft,
         },
       });
+      if (state.session !== session) return;
       if (!res.ok) {
         const err = res.body?.error ?? {};
         $("personal-error-box").hidden = false;
@@ -740,10 +840,9 @@ function wireEvents() {
         return;
       }
       $("personal-error-box").hidden = true;
-      state.data = res.body.configuration;
       state.personalDirty = false;
-      renderWorkspace(false);
-      showToast(`Saved personal layers (rev ${state.data.personal.revision}). Changes applied immediately.`);
+      showSaved(res.body.configuration, false);
+      showToast(`Saved personal layers (rev ${res.body.configuration.personal.revision}). Changes applied immediately.`);
     } finally {
       btn.disabled = false;
     }
@@ -770,8 +869,7 @@ function wireEvents() {
 
   $("base-reload-latest-btn").addEventListener("click", async () => {
     $("base-error-box").hidden = true;
-    await loadConfiguration(true);
-    showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
+    if (await loadConfiguration(true)) showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
   });
 
   const parseBaseForm = () => {
@@ -829,8 +927,10 @@ function wireEvents() {
     }
     const btn = $("base-publish-btn");
     btn.disabled = true;
+    const { session } = state;
     try {
       const res = await api("configuration/base", { method: "POST", body: parsed });
+      if (state.session !== session) return;
       if (!res.ok) {
         const err = res.body?.error ?? {};
         $("base-error-box").hidden = false;
@@ -848,8 +948,7 @@ function wireEvents() {
         return;
       }
       $("base-error-box").hidden = true;
-      state.data = res.body.configuration;
-      renderWorkspace(true);
+      showSaved(res.body.configuration, true);
       showToast(`Published team base revision ${res.body.published.revision}. Applies to users at next sign-in.`);
     } finally {
       btn.disabled = false;

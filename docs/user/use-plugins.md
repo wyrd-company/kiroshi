@@ -1,0 +1,64 @@
+---
+title: Use and configure plugins
+product: kiroshi
+order: 3
+---
+
+# Use and configure plugins
+
+![Settings → Plugins in Desktop, showing the signed-in Kiroshi account and a plugin card with its switch, permissions, targets and settings](assets/settings-plugins.png)
+
+**Settings → Plugins** is where you sign in to Kiroshi, turn plugins on and off, approve their permissions and change their settings. It appears in T3 Code Desktop whenever a Kiroshi service with sign-in serves the window. Without a service it is absent, and Settings is the stock one.
+
+## Sign in
+
+1. Open **Settings → Plugins** and choose **Sign in to Kiroshi**. Your browser opens the sign-in page.
+2. Enter the code Desktop shows on the browser's confirmation page.
+3. Return to Desktop. Your plugins load on their own.
+
+Chats, tools and every other setting work without signing in. **Sign out** on the same page removes your plugins from the window.
+
+## Turn a plugin on
+
+![Turning on the Git identity plugin, approving its permission and changing its Cache time in Settings → Plugins](assets/settings-plugins.gif)
+
+The recording turns on **Enabled** on a card marked **Off**, and the badge changes to **Needs permission**. It then checks the required permission, which changes the badge to **On**. Last, it changes **Cache time** from 15 to 30, and the source under the setting changes from **Team base** to **Personal**.
+
+Each installed plugin has a card. Two things must be true before it runs for you:
+
+1. **Enabled** is on. Your team may already have turned it on for you.
+2. Every permission marked **Required** is checked. A permission is yours alone to give, and turning a plugin on or changing its settings never gives one. Unchecking one stops the plugin's running work.
+
+The badge beside the title says what is missing:
+
+| Badge | Meaning |
+| --- | --- |
+| On | The plugin runs for you |
+| Off | **Enabled** is off |
+| Needs permission | A required permission is not approved |
+| Not assigned | No target you can use runs it. Ask the service owner |
+| Offline | Every target that runs it is unreachable. Its settings still save |
+| Unavailable | No target can run the plugin now, though at least one can be reached, or the service withdrew it. **Runs on** gives each target's reason, such as an Agent that is not compatible |
+| Not installed | Your configuration names a plugin that the service owner has not installed |
+
+## Change a setting
+
+Change a value on the card and it saves at once. Under each setting, the page shows where its value comes from: **Team base** for your team's default, or the name of your personal layer.
+
+- Choose the arrow beside a setting to return it to the team default. The arrow beside **Enabled** returns the whole plugin.
+- When a value is not allowed, the card keeps it as a draft and marks the setting. Correct it and choose **Save changes**, or choose **Discard draft**.
+- When another window saved first, the page loads the latest values and keeps your change as a draft, so nothing is overwritten.
+
+## Repair settings that are not in use
+
+A stricter team base or an updated plugin can refuse a value you saved earlier. The page then says **Some of your personal settings are not in use** and keeps your last valid settings active. Each setting shows the value you saved, and **In use** beside it when another one applies for now. Change or reset each marked setting, then choose **Save changes**. Settings of several plugins save together. When none of your earlier settings were valid, the plugin can be off: repairing a setting leaves it off, so turn **Enabled** on again to use it.
+
+A new team base applies at your next sign-in. When one is waiting, choose **Sign in again** at the top of the page.
+
+## Show hidden widgets
+
+When you have hidden a plugin's widget, the account card counts the hidden ones. Choose **Show all** to bring them back.
+
+## Keep several personal layers
+
+The page changes the last of your personal layers that already names the plugin. When none does, it uses the layer whose ID is `personal`, whatever its name, and adds that layer with the name Personal if you have none. To add, order or edit layers yourself, use **Personal Layers** in the Controller's web interface at `/controller`. The account card links to it when you have more than one layer.

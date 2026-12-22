@@ -1,7 +1,7 @@
 ---
 title: Enroll and manage Kiroshi Agents
 product: kiroshi
-order: 7
+order: 8
 ---
 
 # Enroll and manage Kiroshi Agents
@@ -38,11 +38,11 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 
 ## 3. Approve the Agent on the Controller
 
-Inspect pending Agents via `GET /api/v1/agents` (with `Kiroshi-Api-Version: 1.0`), verify the printed fingerprint matches, and approve the Agent as a service owner:
+Inspect pending Agents via `GET /api/v1/agents` (with `Kiroshi-Api-Version: 1.1`), verify the printed fingerprint matches, and approve the Agent as a service owner:
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
-  -H "Kiroshi-Api-Version: 1.0" \
+  -H "Kiroshi-Api-Version: 1.1" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{"change":{"kind":"agent.approve","agentId":"<agent-id>"}}'

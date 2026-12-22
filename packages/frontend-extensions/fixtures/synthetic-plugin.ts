@@ -7,7 +7,9 @@ import type {
   FrontendPluginDefinition,
   PageLocation,
   ProjectRef,
+  SettingsSectionScope,
   ThreadRef,
+  SettingsUpdateResult,
   ThreadScope,
 } from "../src/index.ts";
 
@@ -30,6 +32,11 @@ function describeThreadScope(scope: ThreadScope): string {
 function describeLocation(location: PageLocation): string {
   const search = Object.entries(location.search).map(([key, value]) => `${key}=${value}`).join("&");
   return `path /${location.path}${search === "" ? "" : `?${search}`}`;
+}
+
+function describeSettings({ settings, targets }: SettingsSectionScope): string {
+  const active = targets.filter((entry) => entry.status === "active").length;
+  return `settings ${JSON.stringify(settings.effective)}; ${settings.conflicts.length} conflicts; ${active}/${targets.length} targets active`;
 }
 
 /** A deterministic synthetic status. Both the environment and the thread ID take part. */
@@ -74,7 +81,7 @@ function openIfActive(host: ContributionHost, thread: ThreadRef | null): void {
 
 export default {
   pluginId: SYNTHETIC_PLUGIN_ID,
-  contractVersion: "1.0",
+  contractVersion: "1.1",
   contributions: [
     {
       point: "sidebar-widget",
@@ -141,6 +148,27 @@ export default {
           },
           focus() {
             close.focus();
+          },
+        };
+      },
+    },
+    {
+      point: "settings-section",
+      id: "preferences",
+      title: "Synthetic preferences",
+      mount({ element, scope, signal, host }) {
+        const rendered = view(element, "settings-section", describeSettings(scope));
+        const outcome = element.ownerDocument.createElement("p");
+        element.append(outcome);
+        const save = async (write: Promise<SettingsUpdateResult>) => {
+          const result = await write;
+          if (!signal.aborted) outcome.textContent = result.ok ? "Saved" : `${result.code}: ${result.message}`;
+        };
+        actionButton(element, "Save greeting", () => void save(host.updateSettings({ greeting: "hello" })), signal);
+        actionButton(element, "Reset greeting", () => void save(host.resetSetting("greeting")), signal);
+        return {
+          update(next) {
+            rendered.show(describeSettings(next));
           },
         };
       },

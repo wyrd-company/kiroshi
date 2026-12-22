@@ -9,6 +9,7 @@ import type {
   OperationCallOptions,
   OperationCallResult,
   ScopeByPoint,
+  SettingsUpdateResult,
   UnavailableReason,
   ViewInstance,
   ViewPointId,
@@ -68,6 +69,9 @@ interface Attempt<P extends ViewPointId> {
 
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
 const HOST_CALLS = ["openThread", "openPage", "navigate", "close"] as const;
+
+/** The settings writes a settings section can make. They answer with a result and never throw. */
+const SETTINGS_CALLS = ["updateSettings", "resetSetting"] as const;
 
 /** The message without surrounding whitespace, shortened to whole code points as the schema counts them. */
 export function reportedMessage(message: unknown): string {
@@ -203,6 +207,19 @@ export function hostView<P extends ViewPointId>(
           call.apply(host, args);
         } catch (error) {
           raise("host", error);
+        }
+      };
+    }
+    for (const name of SETTINGS_CALLS) {
+      const call = host[name];
+      if (typeof call !== "function") continue;
+      guarded[name] = async (...args: unknown[]): Promise<SettingsUpdateResult> => {
+        if (!isCurrent(current)) return { ok: false, code: "disposed", message: "The settings section is no longer active." };
+        try {
+          return (await call.apply(host, args)) as SettingsUpdateResult;
+        } catch (error) {
+          raise("host", error);
+          return { ok: false, code: "request_failed", message: "The settings could not be saved." };
         }
       };
     }

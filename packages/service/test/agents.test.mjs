@@ -112,6 +112,9 @@ async function as(controller, user) {
   return (await signIn(controller, provider)).done.body;
 }
 
+/** Whether a listed Agent can take a pairing: the Controller refuses one until the Agent has reconciled. */
+const canPair = (agent) => agent.connected && agent.reason !== "reconciling";
+
 async function enrollAndStartAgent({ controller, fake, serverUrl, stateDir, code, heartbeatMs = 120, protocolVersion } = {}) {
   seq += 1;
   const dir = stateDir ?? join(scratch, `agent-${seq}`);
@@ -455,7 +458,7 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA } } });
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idB } } });
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.tags", agentId: idA, tags: ["team-a"] } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.every((a) => a.connected));
+    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.every(canPair));
 
     await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
     await controller.api("pairings", { method: "POST", session: bob.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
@@ -565,7 +568,7 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     await oldReconnect.stop();
 
     // 6. Revoke Agent A2 while disconnected -> reconnecting does not restore it; Agent B is unaffected!
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idA2).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idA2)));
     await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A_NEW } });
     const stateA2 = agentA2.store.dir;
     await agentA2.stop();
@@ -633,7 +636,7 @@ test("Agent-held pairing handoff cases: mismatch deletion, replacing a direct Co
     agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA });
     const idA = agentA.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA)));
 
     // Direct pairing still serves status before replacement.
     assert.equal((await controller.api(`pairings/${ENV_A}`, { session: alice.session })).body.holder, "controller");
@@ -665,7 +668,7 @@ test("Agent-held pairing handoff cases: mismatch deletion, replacing a direct Co
     agentSpoof = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_SPOOF, code: codeSpoof });
     const idSpoof = agentSpoof.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idSpoof } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idSpoof).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idSpoof)));
 
     const mismatch = await controller.api("pairings", {
       method: "POST",
@@ -735,7 +738,7 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     remoteAgent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B, code: remoteCode });
     const remoteId = remoteAgent.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: remoteId } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId)));
     await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_B), environmentId: ENV_B } });
     await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId).ready);
 

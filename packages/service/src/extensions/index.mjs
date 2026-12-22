@@ -54,7 +54,9 @@ export function createExtensions({
   try {
   const secretSource = settings.oidc.clientSecretSource ?? (settings.oidc.clientSecretFile ? { kind: "file", file: settings.oidc.clientSecretFile } : null);
   const resolvedSecretProvider = clientSecretProvider ?? (secretSource ? createSecretProvider(secretSource, { name: "oidc.client-secret", clock }) : null);
-  const configuration = createConfiguration({ dir, log });
+  // The plugin manager starts after configuration, which reads its schemas only when it answers a request.
+  let plugins;
+  const configuration = createConfiguration({ dir, log, manifestSchemas: () => plugins.configurationSchemas() });
   const accounts = createAccounts({
     dir,
     issuer: settings.oidc.issuer,
@@ -81,11 +83,12 @@ export function createExtensions({
     limits: workerLimits,
     log,
   });
-  const plugins = createPluginManager({
+  plugins = createPluginManager({
     storeDir: join(dir, "plugins"),
     controllerRuntime: localRuntime(),
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
+    configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
     log,
   });
   const hostOperations = createHostOperations({
@@ -93,6 +96,7 @@ export function createExtensions({
     pairings,
     pairingPolicy,
     connectionExecutor,
+    readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(accounts.user(userId), baseRevision, pluginId),
     log,
   });
   const dispatcher = createOperationDispatcher({
@@ -122,7 +126,9 @@ export function createExtensions({
   agents.attach({ pairings, events, plugins, dispatcher });
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
     events.notifyAvailabilityChanged(userId);
+    events.notifyConfigurationChanged(userId);
   });
+  const unsubBasePublish = configuration.onBasePublish(() => events.notifyConfigurationChanged());
   const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
     events.notifyAvailabilityChanged(userId, { force: true });
   });
@@ -141,6 +147,10 @@ export function createExtensions({
     const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
     const userPairings = pairings.contractPairingsForUser(user.userId);
     return availability(model, enabled, userPairings);
+  });
+  events.attachConfigurationProvider((user, baseRevision) => {
+    const { effective, session, personal } = configuration.get(user, baseRevision);
+    return { baseRevision: effective.baseRevision, latestBaseRevision: session.latestBaseRevision, personalRevision: personal.revision };
   });
   const api = createApi({
     origin,
@@ -217,6 +227,7 @@ export function createExtensions({
     },
     async close() {
       unsubConfigAvailability?.();
+      unsubBasePublish();
       unsubGrantAvailability?.();
       unsubTrustAvailability?.();
       jobs.close();

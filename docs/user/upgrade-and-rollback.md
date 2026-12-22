@@ -1,7 +1,7 @@
 ---
 title: Upgrade, roll back, and recover
 product: kiroshi
-order: 4
+order: 5
 ---
 
 # Upgrade, roll back, and recover

@@ -198,6 +198,10 @@
           "additionalProperties": { "$ref": "#/$defs/VersionRange" }
         },
         "access": { "$ref": "#/$defs/AccessDeclaration" },
+        "configuration": {
+          "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/PluginConfigurationSchema",
+          "description": "The plugin's named settings and cross-setting constraints, which `Settings → Plugins` renders and the Controller validates."
+        },
         "frontend": { "$ref": "#/$defs/FrontendEntryPoint" },
         "backend": { "$ref": "#/$defs/BackendEntryPoint" }
       },

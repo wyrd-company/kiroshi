@@ -75,6 +75,56 @@ const serviceConfig = (origin) => ({
   eventsUrl: `${origin.replace(/^http/u, "ws")}/ws`,
 });
 
+test("authenticated requests carry the session, end it on 401, and configuration events reach listeners", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3780";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+  const sent = [];
+  let status = 200;
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    fetch: async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) return jsonResponse(200, { revision: 1, user, plugins: [], suspended: [] });
+      sent.push([init.method, new URL(url).pathname, init.headers.Authorization, init.body]);
+      if (status === null) throw new TypeError("offline");
+      return jsonResponse(status, { ok: status });
+    },
+  });
+  t.after(() => activation.close());
+  await activation.start();
+
+  let changes = 0;
+  const stop = activation.onServiceChange(() => (changes += 1));
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const message = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  message({ type: "welcome", apiVersion: "1.1" });
+  const [hello, , configuration] = socket.sent;
+  assert.equal(hello.apiVersion, "1.1");
+  assert.equal(configuration.topic, "configuration");
+  message({ type: "subscribed", subscriptionId: configuration.subscriptionId });
+  message({ type: "event", subscriptionId: configuration.subscriptionId, seq: 1, event: { topic: "configuration", baseRevision: 0, latestBaseRevision: 1, personalRevision: 0 } });
+  assert.equal(changes, 2, "a new subscription and an event each ask for a reload");
+  stop();
+
+  assert.deepEqual(await activation.request("configuration/personal", { method: "PUT", body: { a: 1 } }), { status: 200, body: { ok: 200 } });
+  assert.deepEqual(sent, [["PUT", "/api/configuration/personal", "Bearer tok", '{"a":1}']]);
+  status = null;
+  await assert.rejects(activation.request("configuration"), { code: "unavailable" });
+  status = 401;
+  await assert.rejects(activation.request("configuration"), { code: "unauthenticated" });
+  assert.equal(activation.getState().status, "signed-out");
+  await assert.rejects(activation.request("configuration"), { code: "unauthenticated", reason: "missing" });
+});
+
 test("absent or non-JSON /kiroshi-config.json leaves registry empty and writes no storage", async (t) => {
   const { createLiveActivation } = await loadActivationHarness(t);
   const storage = memoryStorage();

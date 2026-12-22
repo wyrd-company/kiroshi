@@ -1,6 +1,6 @@
 // Controller-side Kiroshi Agent management and the `/ws/agent` protocol endpoint.
 //
-// Enforces the service roles design and service contract Agent protocol 1.0:
+// Enforces the service roles design and service contract Agent protocol 1.1:
 // - Single-use, expiring enrollment codes created only by service owners (stored as SHA-256 digests).
 // - Mutual Ed25519 challenge-response authentication using the Controller identity key kept beside
 //   the frontend signing key (`<state>/identity/controller-key.pem`).
@@ -28,6 +28,7 @@ import {
   failedRequirement,
   isAgentValue,
   negotiateVersion,
+  protocolDefinesHostOperation,
   reachConfirmed,
   recordReports,
   releaseOutcome,
@@ -506,6 +507,10 @@ export function createAgents({
         return;
       }
       if (trace) trace.frames.push({ from: "agent", message });
+      if (message.type === "host_request" && conn.protocol !== null && !protocolDefinesHostOperation(conn.protocol, message.operation)) {
+        failProtocol(`Agent protocol ${conn.protocol} does not define ${message.operation}.`);
+        return;
+      }
 
       if (message.type === "protocol_error") {
         conn.phase = "closed";
@@ -1085,6 +1090,8 @@ export function createAgents({
       syncConnectedAgents();
       if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust" || kind === "plugin.remove") {
         eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+        // The plugin's own settings schema changed with its pin.
+        eventsBridge?.notifyConfigurationChanged?.();
       }
       if (stored.revision !== beforeRevision) {
         log("plugin-mutation-synced", { kind, pluginId, revision: stored.revision });
@@ -1484,7 +1491,7 @@ export function createAgents({
             return;
           }
 
-          // Controller-side host operation (`state.read`, `state.write`, `plugin.invoke`).
+          // Controller-side host operation (`config.read`, `state.read`, `state.write`, `plugin.invoke`).
           const ac = new AbortController();
           hostAborts.add(ac);
           let hostOutcome;

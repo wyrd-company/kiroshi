@@ -2,6 +2,8 @@
 schemaVersion: 1
 assets:
   - assets/demo.gif
+  - assets/settings-plugins.gif
+  - assets/settings-plugins.png
   - assets/brand/logo.svg
   - assets/brand/logo-dark.svg
   - assets/brand/favicon.svg
@@ -49,6 +51,7 @@ products:
               - getting-started
           - group: How-to guides
             pages:
+              - use-plugins
               - devcontainer
               - mcp-and-codex
               - upgrade-and-rollback
@@ -67,6 +70,7 @@ products:
           - group: How-to guides
             pages:
               - author-plugins
+              - plugin-settings
           - group: References
             pages:
               - contracts-and-schemas

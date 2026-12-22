@@ -153,6 +153,7 @@ export function createPluginManager({
   log = () => {},
   onAccessRevoked = null,
   onTrustRevoked = null,
+  configurationConflicts = () => [],
 }) {
   if (!controllerRuntime || typeof controllerRuntime.hostApi !== "string") {
     throw new Error("createPluginManager requires controllerRuntime.");
@@ -296,6 +297,18 @@ export function createPluginManager({
 
     return [...computeModelExposure(beforeModel, { ...beforeModel, plugins: afterPlugins })];
   };
+
+  /** Keeps the working pin when a release's settings schema contradicts the latest team base. */
+  function assertConfigurationCompatible(manifest) {
+    const conflicts = configurationConflicts(manifest);
+    if (conflicts.length === 0) return;
+    throw new PluginLifecycleError(
+      409,
+      "refused",
+      `The settings schema of \`${manifest.pluginId}@${manifest.version}\` conflicts with the latest team base configuration: ${conflicts[0].message} The working pin is kept.`,
+      { reason: "incompatible_upgrade", names: [manifest.pluginId], conflicts },
+    );
+  }
 
   function clearStagedEntry(stagedId) {
     const entry = staged.get(stagedId);
@@ -502,6 +515,8 @@ export function createPluginManager({
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
       }
 
+      assertConfigurationCompatible(manifest);
+
       const initialExposure = computeCandidatePinExposure(initialModel, manifest);
       if (initialExposure.length > 0 && !sameExposure(confirm, initialExposure)) {
         throw new PluginLifecycleError(
@@ -605,6 +620,9 @@ export function createPluginManager({
           throw new PluginLifecycleError(409, postCompat.error.code, postCompat.error.message, postCompat.error);
         }
       }
+
+      // A team base revision can be published while the worker validates.
+      assertConfigurationCompatible(manifest);
 
       // Persist hashed primary + locked dependency tarballs (retaining prior versions for rollback).
       persistTarball(entry.integrity, entry.primaryBytes);
@@ -735,6 +753,8 @@ export function createPluginManager({
       if (!compat.ok) {
         throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
       }
+
+      assertConfigurationCompatible(targetRelease.manifest);
 
       const pinExposure = computeCandidatePinExposure(controllerModel, targetRelease.manifest);
       if ((pinExposure.length > 0 && !sameExposure(confirm, pinExposure)) || (confirm !== undefined && !sameExposure(confirm, pinExposure))) {
@@ -950,6 +970,16 @@ export function createPluginManager({
         pinned,
         retainedVersions: Object.keys(record.releases).sort(),
       };
+    },
+
+    /** The settings schema each installed plugin's pinned manifest declares, by plugin ID. */
+    configurationSchemas() {
+      const schemas = {};
+      for (const record of Object.values(pluginStore.plugins)) {
+        const { configuration } = record.releases[record.version].manifest;
+        if (configuration) schemas[record.pluginId] = configuration;
+      }
+      return schemas;
     },
 
     /** Returns one retained release record (pinned or previous) and its directory for an in-flight call. */

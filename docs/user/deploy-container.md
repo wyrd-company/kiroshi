@@ -1,7 +1,7 @@
 ---
 title: Deploy Kiroshi as a container
 product: kiroshi
-order: 6
+order: 7
 ---
 
 # Deploy Kiroshi as a container
