@@ -35,6 +35,7 @@ function prepareDockerBuildContext({
   const containerSrc = join(repoRoot, "packaging", "container");
   cpSync(join(containerSrc, "Dockerfile"), join(contextDir, "Dockerfile"));
   cpSync(join(containerSrc, "entrypoint.sh"), join(contextDir, "entrypoint.sh"));
+  cpSync(join(containerSrc, "healthcheck.mjs"), join(contextDir, "healthcheck.mjs"));
   cpSync(join(containerSrc, ".dockerignore"), join(contextDir, ".dockerignore"));
   mkdirSync(join(contextDir, "candidate"), { recursive: true });
 

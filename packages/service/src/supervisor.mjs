@@ -106,8 +106,17 @@ export function readSupervisorStatus(stateDir) {
 }
 
 /** Builds child CLI arguments for `kiroshi-service run` from supervisor options. */
-export function buildChildArgs({ role, stateDir, childArgs = [] }) {
-  return [BIN_PATH, "run", "--role", role, "--state", resolve(stateDir), ...childArgs];
+export function buildChildArgs({ role, stateDir, configFile = null, childArgs = [] }) {
+  return [
+    BIN_PATH,
+    "run",
+    ...(configFile ? ["--config", resolve(configFile)] : []),
+    "--role",
+    role,
+    "--state",
+    resolve(stateDir),
+    ...childArgs,
+  ];
 }
 
 function isReadyEvent(role, parsed) {
@@ -124,6 +133,7 @@ function isReadyEvent(role, parsed) {
 export async function runSupervisor({
   stateDir,
   role = "combined",
+  configFile = null,
   childArgs = [],
   env = process.env,
   nodePath = process.execPath,
@@ -227,7 +237,7 @@ export async function runSupervisor({
 
   function spawnChild() {
     if (intentionalStop) return;
-    const args = buildChildArgs({ role, stateDir: dir, childArgs });
+    const args = buildChildArgs({ role, stateDir: dir, configFile, childArgs });
     const child = spawn(nodePath, args, {
       env: { ...env, KIROSHI_SUPERVISED: "1" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -374,6 +384,7 @@ export async function runSupervisor({
 export async function startSupervised({
   stateDir,
   role = "combined",
+  configFile = null,
   childArgs = [],
   env = process.env,
   nodePath = process.execPath,
@@ -405,22 +416,23 @@ export async function startSupervised({
       BIN_PATH,
       "supervise",
       "run",
+      ...(configFile ? ["--config", resolve(configFile)] : []),
       "--state",
       dir,
       "--role",
       role,
-      "--ready-timeout-ms",
-      String(readyTimeoutMs),
-      "--stop-timeout-ms",
-      String(stopTimeoutMs),
-      "--backoff-base-ms",
-      String(backoffBaseMs),
-      "--backoff-max-ms",
-      String(backoffMaxMs),
-      "--max-restarts",
+      "--supervisor-ready-timeout",
+      `${readyTimeoutMs}ms`,
+      "--supervisor-stop-timeout",
+      `${stopTimeoutMs}ms`,
+      "--supervisor-backoff-base",
+      `${backoffBaseMs}ms`,
+      "--supervisor-backoff-max",
+      `${backoffMaxMs}ms`,
+      "--supervisor-max-restarts",
       String(maxRestarts),
-      "--restart-window-ms",
-      String(restartWindowMs),
+      "--supervisor-restart-window",
+      `${restartWindowMs}ms`,
       "--",
       ...childArgs,
     ];

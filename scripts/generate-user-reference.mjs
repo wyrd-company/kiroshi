@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Generates Kiroshi's published reference pages under docs/user/ directly from source definitions:
-//   - docs/user/cli-and-configuration.md from `kiroshi-service --help` and runtime configuration code
+//   - docs/user/cli-and-configuration.md from `docs/specifications/configuration.schema.v1.json` and `kiroshi-service --help`
 //   - docs/user/contracts-and-schemas.md from `docs/specifications/*.schema.v1.json`
 //   - docs/user/runtime-errors.md from `packages/service/src/runtime/{errors,limits}.mjs`
-// Pass `--check` to verify committed reference pages match generated output byte-for-byte.
+// Pass `--check` to verify committed reference pages match generated output byte-for-byte,
+// and fail on any derived env/CLI collision, reserved-name override, or literal secret CLI flag.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { assertSchemaRegistryValid, loadConfigurationSchema, parseYaml } from "../packages/service/src/config/index.mjs";
 import { ERROR_HTTP_STATUS, INTERRUPTION_MESSAGES, INVALID_INPUT_MESSAGES, MAX_ERROR_MESSAGE_LENGTH } from "../packages/service/src/runtime/errors.mjs";
 import { DEFAULT_LIMITS } from "../packages/service/src/runtime/limits.mjs";
 
@@ -17,6 +19,7 @@ const USER_DOCS_DIR = join(REPO_ROOT, "docs", "user");
 const SPEC_DIR = join(REPO_ROOT, "docs", "specifications");
 
 const SCHEMA_DESCRIPTIONS = {
+  "configuration.schema.v1.json": "Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings, and MCP adapter settings",
   "frontend-extensions.schema.v1.json": "Frontend plugin declarations, the five Desktop UI extension points, lifecycle payloads, and thread field values",
   "layered-configuration.schema.v1.json": "Team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics",
   "plugin-packages.schema.v1.json": "Package `kiroshi` manifests, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions",
@@ -39,33 +42,6 @@ const ERROR_DESCRIPTIONS = {
   timeout: "Authoritative Controller deadline expired or wait queue reached saturation",
 };
 
-const ENV_DESCRIPTIONS = {
-  KIROSHI_ROLE: { flag: "`--role`", defaultValue: "`combined`", scope: "Service role for `run` and `supervise`: `combined`, `controller`, or `agent`" },
-  KIROSHI_STATE: { flag: "`--state`", defaultValue: "Required", scope: "Private directory (mode `0700`) for keys, builds, and Controller state" },
-  KIROSHI_BUILD: { flag: "`--build`", defaultValue: "Bundled frontend", scope: "Frontend build folder with `index.html`; omit to serve the active or bundled build" },
-  KIROSHI_ORIGIN: { flag: "`--origin`", defaultValue: "`http://127.0.0.1:3780`", scope: "External origin Desktop uses (loopback or private HTTPS host only)" },
-  KIROSHI_LISTEN: { flag: "`--listen`", defaultValue: "Origin host and port", scope: "Local `host:port` listener address" },
-  KIROSHI_TLS_CERT: { flag: "`--tls-cert`", defaultValue: "Unset", scope: "PEM certificate path for direct HTTPS" },
-  KIROSHI_TLS_KEY: { flag: "`--tls-key`", defaultValue: "Unset", scope: "PEM private key path for direct HTTPS" },
-  KIROSHI_PLUGIN_BUNDLES: { flag: "`--plugin-bundles`", defaultValue: "Unset", scope: "Folder of approved static plugin browser bundles served signed under `/plugins/`" },
-  KIROSHI_OIDC_ISSUER: { flag: "`--oidc-issuer`", defaultValue: "Unset", scope: "OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing)" },
-  KIROSHI_OIDC_CLIENT_ID: { flag: "`--oidc-client-id`", defaultValue: "Required with issuer", scope: "Registered OpenID Connect client ID" },
-  KIROSHI_OIDC_CLIENT_SECRET_FILE: { flag: "`--oidc-client-secret-file`", defaultValue: "Unset", scope: "Mode-`0600` file holding confidential OIDC client secret" },
-  KIROSHI_OIDC_REDIRECT_URI: { flag: "`--oidc-redirect-uri`", defaultValue: "`<origin>/oauth/callback`", scope: "Registered OpenID Connect callback URI" },
-  KIROSHI_OWNERS: { flag: "`--owners`", defaultValue: "`[]`", scope: "JSON array of service-owner OIDC subjects (`sub` claims)" },
-  KIROSHI_PAIRING_ORIGINS: { flag: "`--pairing-origins`", defaultValue: "`[]` (shared)", scope: "JSON array of allowed direct-pairing server origins (`http://` or `https://`)" },
-  KIROSHI_SESSION_TTL: { flag: "`--session-ttl`", defaultValue: "`43200`", scope: "Kiroshi session lifetime in seconds (12 hours default)" },
-  KIROSHI_AGENT_SERVER: { flag: "`--agent-server`", defaultValue: "Unset", scope: "Local T3 Code server URL for the local Agent in combined mode" },
-  KIROSHI_AGENT_STATE: { flag: "`--agent-state` / `--state`", defaultValue: "`<state>/agent` (combined)", scope: "Private state folder for the Agent key pair, identity, and pairing credentials" },
-  KIROSHI_AGENT_ENROLL_CODE: { flag: "`--agent-enroll-code`", defaultValue: "Unset", scope: "Single-use enrollment code for the local Agent in combined mode" },
-  KIROSHI_AGENT_ENROLL_CODE_FILE: { flag: "`--agent-enroll-code-file`", defaultValue: "Unset", scope: "Mode-`0600` file holding the single-use enrollment code in combined mode" },
-  KIROSHI_CONTROLLER_ORIGIN: { flag: "`--controller`", defaultValue: "Required (agent)", scope: "Controller origin for a standalone Agent (`https://`, or loopback `http://`)" },
-  KIROSHI_SERVER_URL: { flag: "`--server`", defaultValue: "Required (agent)", scope: "Local T3 Code server URL managed by a standalone Agent" },
-  KIROSHI_ENROLL_CODE: { flag: "`--enroll-code`", defaultValue: "Unset", scope: "Single-use enrollment code for initial standalone Agent enrollment" },
-  KIROSHI_ENROLL_CODE_FILE: { flag: "`--enroll-code-file`", defaultValue: "Unset", scope: "Mode-`0600` file holding the standalone Agent enrollment code" },
-  KIROSHI_CA_CERT: { flag: "`--ca-cert`", defaultValue: "Unset", scope: "Private CA PEM bundle used by an Agent to verify a private HTTPS Controller" },
-};
-
 const LIMIT_DESCRIPTIONS = {
   maxMemoryBytes: "Per-invocation V8 old space (JS) and declared WebAssembly 32-bit linear memory maximum",
   maxRssBytes: "Per-worker Linux RSS ceiling covering off-heap Buffers and ArrayBuffers",
@@ -84,29 +60,66 @@ const LIMIT_DESCRIPTIONS = {
   maxQueuedTotal: "Total queued invocations allowed on one host",
 };
 
-function generateCliReference() {
+function formatType(field) {
+  if (field.kind === "enum" && field.enumValues) {
+    return field.enumValues.map((v) => `\`${v}\``).join(" \\| ");
+  }
+  if (field.kind === "string-array") return "string array (JSON array in env/CLI)";
+  if (field.kind === "duration") return "duration (`ms`/`s`/`m`/`h`/`d`)";
+  if (field.isPath) return "path";
+  if (field.isVaultAddress) return "URL or `unix://` path";
+  return field.kind;
+}
+
+function formatDefault(field) {
+  if (field.defaultValue === undefined) return "Unset";
+  if (Array.isArray(field.defaultValue)) return `\`${JSON.stringify(field.defaultValue)}\``;
+  return `\`${String(field.defaultValue)}\``;
+}
+
+function formatEnv(field) {
+  if (field.envAliases.length === 0) return `\`${field.envVar}\``;
+  return `\`${field.envVar}\` (aliases: ${field.envAliases.map((a) => `\`${a}\``).join(", ")})`;
+}
+
+function formatCli(field) {
+  if (!field.cliFlag) return "Not exposed on CLI (secret)";
+  if (field.negatedCliFlag) return `\`${field.cliFlag}\` / \`${field.negatedCliFlag}\``;
+  return `\`${field.cliFlag}\``;
+}
+
+export function generateCliReference({
+  schemaPath = join(SPEC_DIR, "configuration.schema.v1.json"),
+  specPath = join(SPEC_DIR, "configuration.yml"),
+} = {}) {
+  const schema = loadConfigurationSchema(schemaPath);
+  const specDoc = parseYaml(readFileSync(specPath, "utf8"));
+  const specCfg = specDoc?.configuration;
+  if (!specCfg || !specCfg.files || !Array.isArray(specCfg.precedence) || !Array.isArray(specCfg.examples)) {
+    throw new Error("docs/specifications/configuration.yml must declare structured `configuration.{files,precedence,examples}`.");
+  }
+  // Enforce uniqueness, reserved-name exclusions, and zero literal secret CLI flags in `task check`.
+  const registry = assertSchemaRegistryValid(schema);
+
   const helpText = execFileSync(process.execPath, [join(REPO_ROOT, "packages", "service", "bin", "kiroshi-service.mjs"), "--help"], {
     encoding: "utf8",
   }).trim();
 
-  const envBlockMatch = /Environment:\s*([\s\S]*?)\nOptions override them\./u.exec(helpText);
-  if (!envBlockMatch) {
-    throw new Error("Could not parse Environment list from kiroshi-service --help output.");
-  }
-  const envVars = envBlockMatch[1]
-    .replace(/\s+/gu, " ")
-    .replace(/\.$/u, "")
-    .split(",")
-    .map((name) => name.trim())
-    .filter(Boolean);
-
-  const envRows = envVars.map((name) => {
-    const meta = ENV_DESCRIPTIONS[name];
-    if (!meta) {
-      throw new Error(`Unmapped environment variable in kiroshi-service --help: ${name}. Add it to scripts/generate-user-reference.mjs.`);
-    }
-    return `| \`${name}\` | ${meta.flag} | ${meta.defaultValue} | ${meta.scope} |`;
+  const fieldRows = registry.fields.map((field) => {
+    const desc = field.description.replace(/\|/gu, "\\|");
+    return `| \`${field.path}\` | ${formatType(field)} | ${formatDefault(field)} | ${formatEnv(field)} | ${formatCli(field)} | ${desc} |`;
   });
+
+  const stdinRows = registry.stdinFlags.map(
+    (entry) => `| \`${entry.cliFlag}\` | \`${entry.secretPath}\` | ${entry.description.replace(/\|/gu, "\\|")} |`,
+  );
+
+  const precedenceLines = specCfg.precedence.map(
+    (entry, index) => `${index + 1}. **${entry.layer}:** ${entry.source}`,
+  );
+  const exampleLines = specCfg.examples.map(
+    (entry) => `- [${entry.title}](${entry.path})`,
+  );
 
   return [
     "---",
@@ -115,31 +128,60 @@ function generateCliReference() {
     "order: 11",
     "---",
     "",
-    "<!-- Generated by scripts/generate-user-reference.mjs from packages/service/bin/kiroshi-service.mjs --help. Do not edit by hand. -->",
+    "<!-- Generated by scripts/generate-user-reference.mjs from docs/specifications/configuration.yml, docs/specifications/configuration.schema.v1.json, and packages/service/bin/kiroshi-service.mjs --help. Do not edit by hand. -->",
     "",
     "# CLI and configuration reference",
     "",
-    "The `@wyrd-company/kiroshi` npm package installs two identical entry points: `kiroshi` and `kiroshi-service`. Configuration loads from CLI flags and environment variables; CLI flags always override environment variables, and no flag or environment variable carries a raw OIDC client secret (use a mode-`0600` secret file).",
+    "The `@wyrd-company/kiroshi` npm package installs two identical entry points: `kiroshi` and `kiroshi-service`. Runtime configuration follows [configuration.schema.v1.json](schemas/configuration.schema.v1.json) and loads from YAML files, environment variables, and CLI flags.",
     "",
-    "## Usage (from `kiroshi-service --help`)",
+    "## Configuration sources and precedence",
+    "",
+    `Default file discovery checks \`${specCfg.files.system}\`, then \`${specCfg.files["user-xdg"]}\` (falling back to \`${specCfg.files["user-fallback"]}\`). Project-local dotfiles: \`${specCfg.files["project-local"]}\`; admin-enforced policy file: \`${specCfg.files["admin-policy"]}\`.`,
+    "",
+    "Layers apply from lowest to highest precedence:",
+    "",
+    ...precedenceLines,
+    "",
+    `Passing \`${specCfg.files["explicit-flag"]} <path>\` (\`${specCfg.files["explicit-short"]} <path>\`) or setting \`${specCfg.files["explicit-env"]}\` replaces default file discovery and fails immediately if the file is missing or unreadable. Relative paths in a configuration file resolve against that file's directory (with leading \`~/\` expanded to the home directory); relative paths from environment variables or CLI flags resolve against the current working directory; bare executable names in credential helper commands resolve strictly via \`PATH\`.`,
+    "",
+    "Mappings merge key by key across layers, except per-secret source mappings (`oidc.client-secret`, `agent.enroll-code`) and OpenBao/Vault `auth` mappings (`vault.auth` and per-secret `vault.auth`), which replace as a whole unit. Lists replace whole (`[]` clears an inherited list). Per-layer validation runs before merging so typos, duplicate YAML keys, conflicting sources, and partial secret fragments fail immediately.",
+    "",
+    "## Secret sources and inspection commands",
+    "",
+    "Each secret (`oidc.client-secret`, `agent.enroll-code`) selects exactly one source: `file` (mode-`0600`/`0400` file, trailing newline trimmed), `vault` (native HTTP/HTTPS or `unix://` OpenBao/Vault client isolated from `BAO_*`/`VAULT_*` environment variables, with top-level `vault:` defaults and server-bound `auth` inheritance), `command` (direct argument array executed without a shell, optional `timeout` defaulting to `10s`, stdout trimmed), `value` (YAML or environment only), or the one-shot CLI `--<secret>-stdin` flag.",
+    "",
+    "- Run `kiroshi config validate [--config <file>] [--json]` to check syntax, per-layer rules, and effective configuration without reading secret files, executing credential helpers, or contacting OpenBao/Vault.",
+    "- Run `kiroshi config show [--config <file>] [--json]` to print the effective merged configuration with source provenance while redacting direct secret values and inline Vault credentials as `<redacted>`.",
+    "",
+    "Downloadable valid examples validated against the schema:",
+    "",
+    ...exampleLines,
+    "",
+    "## Usage (from `kiroshi --help`)",
     "",
     "```text",
     helpText,
     "```",
     "",
-    "## Environment variables and CLI flags",
+    "## Configuration settings",
     "",
-    "| Environment variable | CLI flag | Default | Description |",
-    "| --- | --- | --- | --- |",
-    ...envRows,
+    "| YAML path | Type | Default | Environment variable | CLI flag | Description |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...fieldRows,
+    "",
+    "## One-shot CLI secret stdin flags",
+    "",
+    "| CLI flag | Secret field | Description |",
+    "| --- | --- | --- |",
+    ...stdinRows,
     "",
     "## Exit codes",
     "",
     "| Code | Meaning |",
     "| --- | --- |",
     "| `0` | Clean shutdown (`SIGTERM`/`SIGINT`) or command succeeded |",
-    "| `2` | Invalid CLI options, disallowed origin, or missing required configuration |",
-    "| `3` | Startup verification failed (state permissions, key, build integrity, certificate, or listener bind) |",
+    "| `2` | Invalid CLI options, YAML syntax or schema error, disallowed origin, or missing required configuration |",
+    "| `3` | Startup verification failed (state permissions, key, build integrity, certificate, secret retrieval, or listener bind) |",
     "",
   ].join("\n");
 }
@@ -163,7 +205,7 @@ function generateContractsReference() {
     "",
     "# Contracts and JSON Schemas",
     "",
-    "Kiroshi publishes machine-readable JSON Schemas for its public extension points, plugin package manifests, layered configuration documents, HTTP/WebSocket service API, and Controller-to-Agent protocol. Every schema is synchronized directly from Kiroshi's contract definitions and checked on every commit.",
+    "Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, public extension points, plugin package manifests, layered configuration documents, HTTP/WebSocket service API, and Controller-to-Agent protocol. Every schema is synchronized directly from Kiroshi's contract definitions and checked on every commit.",
     "",
     "## Published JSON Schemas",
     "",
@@ -259,34 +301,36 @@ function generateRuntimeErrorsReference() {
   ].join("\n");
 }
 
-const outputs = [
-  ["docs/user/cli-and-configuration.md", generateCliReference()],
-  ["docs/user/contracts-and-schemas.md", generateContractsReference()],
-  ["docs/user/runtime-errors.md", generateRuntimeErrorsReference()],
-];
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const outputs = [
+    ["docs/user/cli-and-configuration.md", generateCliReference()],
+    ["docs/user/contracts-and-schemas.md", generateContractsReference()],
+    ["docs/user/runtime-errors.md", generateRuntimeErrorsReference()],
+  ];
 
-const checkOnly = process.argv.includes("--check");
-const problems = [];
+  const checkOnly = process.argv.includes("--check");
+  const problems = [];
 
-for (const [relPath, expected] of outputs) {
-  const fullPath = join(REPO_ROOT, relPath);
-  if (checkOnly) {
-    if (!existsSync(fullPath)) {
-      problems.push(`missing generated reference page: ${relPath}`);
-      continue;
+  for (const [relPath, expected] of outputs) {
+    const fullPath = join(REPO_ROOT, relPath);
+    if (checkOnly) {
+      if (!existsSync(fullPath)) {
+        problems.push(`missing generated reference page: ${relPath}`);
+        continue;
+      }
+      const actual = readFileSync(fullPath, "utf8");
+      if (actual !== expected) {
+        problems.push(`generated reference page is out of date: ${relPath} (run node scripts/generate-user-reference.mjs)`);
+      }
+    } else {
+      writeFileSync(fullPath, expected, "utf8");
     }
-    const actual = readFileSync(fullPath, "utf8");
-    if (actual !== expected) {
-      problems.push(`generated reference page is out of date: ${relPath} (run node scripts/generate-user-reference.mjs)`);
-    }
-  } else {
-    writeFileSync(fullPath, expected, "utf8");
   }
-}
 
-if (problems.length > 0) {
-  for (const p of problems) process.stderr.write(`FAIL ${p}\n`);
-  process.exit(1);
-}
+  if (problems.length > 0) {
+    for (const p of problems) process.stderr.write(`FAIL ${p}\n`);
+    process.exit(1);
+  }
 
-process.stdout.write(checkOnly ? `PASS ${outputs.length} generated user reference pages match source definitions\n` : `GENERATED ${outputs.length} user reference pages\n`);
+  process.stdout.write(checkOnly ? `PASS ${outputs.length} generated user reference pages match source definitions\n` : `GENERATED ${outputs.length} user reference pages\n`);
+}

@@ -30,13 +30,17 @@ LABEL org.opencontainers.image.title="Kiroshi" \
       io.wyrd.kiroshi.npm.version="${KIROSHI_VERSION}" \
       io.wyrd.kiroshi.npm.integrity="${KIROSHI_PACKAGE_INTEGRITY}"
 
-# Create dedicated non-root user and private persistent state directory.
+# Create dedicated non-root user, private persistent state directory, and default /etc/kiroshi/config.yml.
 RUN groupadd --gid 10001 kiroshi \
     && useradd --uid 10001 --gid 10001 --home-dir /var/lib/kiroshi --shell /usr/sbin/nologin --create-home kiroshi \
-    && chmod 0700 /var/lib/kiroshi
+    && chmod 0700 /var/lib/kiroshi \
+    && mkdir -p /etc/kiroshi \
+    && printf 'role: combined\nstate: /var/lib/kiroshi\norigin: http://127.0.0.1:3780\nlisten: 0.0.0.0:3780\n' > /etc/kiroshi/config.yml \
+    && chmod 0644 /etc/kiroshi/config.yml
 
-# Copy foreground entrypoint and candidate tarball staging directory.
+# Copy foreground entrypoint, healthcheck helper, and candidate tarball staging directory.
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/kiroshi-entrypoint.sh
+COPY --chmod=0755 healthcheck.mjs /usr/local/bin/kiroshi-healthcheck.mjs
 COPY candidate/ /tmp/kiroshi-candidate/
 
 # Require and verify BOTH SHA-256 and SHA-512 SRI digests of the selected tarball before install
@@ -68,11 +72,6 @@ RUN set -eu; \
     test -x /usr/local/bin/kiroshi; \
     test -x /usr/local/bin/kiroshi-service
 
-ENV KIROSHI_STATE=/var/lib/kiroshi \
-    KIROSHI_ROLE=combined \
-    KIROSHI_LISTEN=0.0.0.0:3780 \
-    KIROSHI_ORIGIN=http://127.0.0.1:3780
-
 VOLUME ["/var/lib/kiroshi"]
 EXPOSE 3780
 
@@ -80,6 +79,6 @@ USER 10001:10001
 WORKDIR /var/lib/kiroshi
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e 'const r=process.env.KIROSHI_ROLE||"combined";if(r==="agent"){const fs=require("node:fs"),s=process.env.KIROSHI_AGENT_STATE||process.env.KIROSHI_STATE||"/var/lib/kiroshi";process.exit(fs.existsSync(s+"/agent-key.pem")?0:1);}const p=(process.env.KIROSHI_LISTEN||"0.0.0.0:3780").split(":").pop(),pr=process.env.KIROSHI_TLS_CERT?"https":"http",m=require("node:"+pr),req=m.get(pr+"://127.0.0.1:"+p+"/healthz",{rejectUnauthorized:false},res=>process.exit(res.statusCode===200?0:1));req.on("error",()=>process.exit(1));'
+  CMD ["node", "/usr/local/bin/kiroshi-healthcheck.mjs"]
 
 ENTRYPOINT ["/usr/local/bin/kiroshi-entrypoint.sh"]

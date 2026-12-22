@@ -45,12 +45,13 @@ Choose **Trust and Use** only when they match.
 
 ## Configuration
 
-Each option has an environment variable; an option wins over its variable.
+Kiroshi loads runtime configuration in precedence order: built-in defaults, `/etc/kiroshi/config.yml`, `$XDG_CONFIG_HOME/kiroshi/config.yml` (or `~/.config/kiroshi/config.yml`), environment variables (`KIROSHI_*`, plus `BAO_ADDR`/`VAULT_ADDR` and `BAO_TOKEN`/`VAULT_TOKEN` for top-level `vault:`), and CLI flags. Pass `--config <file>` (`-c <file>`) or set `KIROSHI_CONFIG` to replace default file discovery. Use `kiroshi config validate` and `kiroshi config show` to validate and inspect the effective merged configuration with secrets redacted. See [configuration specification](../../docs/specifications/configuration.yml) and [CLI and configuration reference](../../docs/user/cli-and-configuration.md) for the complete schema and every derived field.
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
+| `--config`, `-c` | `KIROSHI_CONFIG` | Explicit YAML configuration file replacing default `/etc/kiroshi/config.yml` and user discovery. |
 | `--state` | `KIROSHI_STATE` | The folder for the signing key and retained builds. Required. The service restricts it to its own account. |
-| `--build` | `KIROSHI_BUILD` | A build folder with `index.html` at its root. The service copies it into its state and serves the copy. Omit it to serve the active build again. |
+| `--build` | `KIROSHI_BUILD` | A build folder with `index.html` at its root. The service copies it into its state and serves the copy. Omit it to serve the active or bundled build again. |
 | `--rollback` | | Serve the known-good build instead, as described below. |
 | `--origin` | `KIROSHI_ORIGIN` | The origin Desktop enters, with any forwarded port. Default `http://127.0.0.1:3780`. |
 | `--listen` | `KIROSHI_LISTEN` | `host:port` to listen on. Default: the origin's host and port. |
@@ -58,13 +59,13 @@ Each option has an environment variable; an option wins over its variable.
 | `--plugin-bundles` | `KIROSHI_PLUGIN_BUNDLES` | A folder of approved plugin browser bundles, served signed below `/plugins/`. |
 | `--oidc-issuer` | `KIROSHI_OIDC_ISSUER` | The OpenID Connect issuer users sign in to Kiroshi with. Setting it turns on sign-in and pairing. It must be `https`, or `http` on a loopback host. |
 | `--oidc-client-id` | `KIROSHI_OIDC_CLIENT_ID` | The client ID the provider registered for this service. Required with `--oidc-issuer`. |
-| `--oidc-client-secret-file` | `KIROSHI_OIDC_CLIENT_SECRET_FILE` | A file, readable only by the service account, that holds the secret of a confidential client. Omit it for a public client. |
+| `--oidc-client-secret-file` / `-command` / `-vault-*` / `-stdin` | `KIROSHI_OIDC_CLIENT_SECRET_*` | Secret source for a confidential client (`file`, OpenBao/Vault over HTTP(S) or `unix://`, `command`, YAML/env `value`, or one-shot stdin). Omit for a public client; never passed as a literal CLI flag. |
 | `--oidc-redirect-uri` | `KIROSHI_OIDC_REDIRECT_URI` | The callback registered at the provider, whose path is `/oauth/callback`. Default: the origin followed by `/oauth/callback`. |
 | `--owners` | `KIROSHI_OWNERS` | A JSON array of the service owners' subjects at the configured `--oidc-issuer`, such as `'["248289761001"]'`. Default: none. Owner grants match issuer and subject together. |
 | `--pairing-origins` | `KIROSHI_PAIRING_ORIGINS` | A JSON array of bare `http://` or `https://` origins this Controller may pair with directly, such as `'["https://t3.example.lan:3773"]'`. Shared Controllers fail closed by default (empty list); personal loopback Controllers allow loopback servers (excluding self) by default plus any origins listed here. |
-| `--session-ttl` | `KIROSHI_SESSION_TTL` | How many seconds a Kiroshi session lasts from sign-in. Default 43200, twelve hours. |
+| `--session-ttl` | `KIROSHI_SESSION_TTL` | How long a Kiroshi session lasts from sign-in, with an explicit unit (`1s` to `30d`, default `12h`). |
 
-No option carries a secret; a client secret is read from its file. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again; [Recover a window](#recover-a-window) says how.
+No CLI flag carries a literal secret; configure secrets via a mode-`0600` file, OpenBao/Vault (`http://`, `https://`, or `unix://`), a credential helper command, or `--<secret>-stdin`. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again; [Recover a window](#recover-a-window) says how.
 
 The frontend reads `/kiroshi-config.json`, signed like every asset:
 
@@ -245,7 +246,7 @@ To promote, stop the old process, then start the replacement with the same `--st
 
 ## Staging controls
 
-A staging service can be started with `--staging-control 127.0.0.1:<port>`, a loopback listener that holds each start and interval open. `--hold-listen` starts the process, loads its key and build and then waits for `POST /listen`. `POST /watches/end` ends the open watch streams while assets keep answering; `/watches/hold` leaves new watch requests unanswered until `/watches/release`; `/watches/stall` stops heartbeats until `/watches/resume`, on every watch stream or, with `?watch=<id>`, on that one alone. `GET /watches` lists the open watch streams with their ids, the address and port each came from, when it opened and when it last sent a heartbeat. `GET /status` reports the instance, builds, watches and the totals of requests and signed requests since the process started; `GET /requests` lists the latest 5000 requests. Never enable them on a service people use.
+A staging service can be started with `--staging-control 127.0.0.1:<port>`, a loopback listener that holds each start and interval open. `--staging-hold-listen` starts the process, loads its key and build and then waits for `POST /listen`. `POST /watches/end` ends the open watch streams while assets keep answering; `/watches/hold` leaves new watch requests unanswered until `/watches/release`; `/watches/stall` stops heartbeats until `/watches/resume`, on every watch stream or, with `?watch=<id>`, on that one alone. `GET /watches` lists the open watch streams with their ids, the address and port each came from, when it opened and when it last sent a heartbeat. `GET /status` reports the instance, builds, watches and the totals of requests and signed requests since the process started; `GET /requests` lists the latest 5000 requests. Never enable them on a service people use.
 
 ## Check it
 

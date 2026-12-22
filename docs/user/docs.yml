@@ -6,6 +6,10 @@ assets:
   - assets/brand/logo-dark.svg
   - assets/brand/favicon.svg
   - assets/brand/social-image.png
+  - examples/config-agent.yml
+  - examples/config-combined.yml
+  - examples/config-controller-vault.yml
+  - schemas/configuration.schema.v1.json
   - schemas/frontend-extensions.schema.v1.json
   - schemas/layered-configuration.schema.v1.json
   - schemas/plugin-packages.schema.v1.json

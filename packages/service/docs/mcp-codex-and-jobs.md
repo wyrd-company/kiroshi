@@ -38,7 +38,7 @@ Coding agents such as Codex run on a T3 Code server's host alongside the local s
 
 ### Adapter registration, approval, renewal and revocation
 
-1. **Register the adapter:** A signed-in user registers a local adapter for one paired server via `POST /api/adapters` (`{ name, environmentId }`). The Controller verifies the user holds a pairing with `environmentId` and returns a `kadapter_` credential once (stored as a SHA-256 digest in `<state>/controller/adapters.json`). The adapter stores `kadapter_` in the OS keychain (`security` on macOS, `secret-tool` on Linux, or a strict mode-600 private file via `--keychain`). A `kadapter_` credential can only request and claim thread sessions; it cannot call operations or renew sessions.
+1. **Register the adapter:** A signed-in user registers a local adapter for one paired server via `POST /api/adapters` (`{ name, environmentId }`). The Controller verifies the user holds a pairing with `environmentId` and returns a `kadapter_` credential once (stored as a SHA-256 digest in `<state>/controller/adapters.json`). The adapter stores `kadapter_` in the OS keychain (`security` on macOS, `secret-tool` on Linux, or a strict mode-600 private file via `--mcp-adapter-keychain`). A `kadapter_` credential can only request and claim thread sessions; it cannot call operations or renew sessions.
 2. **Request approval:** The adapter reads `T3CODE_THREAD_ID` from its process environment and posts `{ threadId, tools, ttlMs }` to `POST /api/thread-sessions/requests` with `Authorization: Bearer <kadapter_...>`. The Controller derives `userId` and `environmentId` from the adapter registration and rejects any conflicting `environmentId` with `400 invalid_input` (`target_conflict`).
 3. **User approval or denial:** The signed-in user inspects `GET /api/thread-sessions/requests`, which displays the exact `adapterName`, paired `environmentId`, `threadId`, requested `tools` and `proposedExpiresAt`, then calls `POST /api/thread-sessions/requests/<requestId>/approve` or `/deny`. Only the owning user can approve or deny.
 4. **Single-use claim and keychain binding:** The adapter collects the approved `kthread_` token once via `POST /api/thread-sessions/requests/<requestId>/claim` and stores it in its keychain keyed by `(adapterId, threadId)`. Resumed sessions reload that exact credential; switching the visible `T3CODE_THREAD_ID` refuses reuse and requires fresh approval.
@@ -51,24 +51,24 @@ Launch and manage the local stdio adapter beside Codex without placing credentia
 # 1. Store the adapter registration token (`kadapter_`) in the keychain via stdin or `--token-file`:
 printf '%s\n' "$KIROSHI_ADAPTER_TOKEN" | \
   node packages/service/bin/kiroshi-service.mjs mcp-adapter store-registration \
-  --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json
+  --mcp-adapter-adapter-id "<adapter-id>" \
+  --mcp-adapter-keychain ~/.kiroshi/codex-keychain.json
 
 # 2. Start the adapter for a thread; when no cached session exists, `--request-tools` initiates user approval and waits to claim `kthread_`:
 T3CODE_THREAD_ID="thread-123" \
   node packages/service/bin/kiroshi-service.mjs mcp-adapter \
-  --controller http://127.0.0.1:3780 \
-  --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json \
+  --mcp-adapter-controller http://127.0.0.1:3780 \
+  --mcp-adapter-adapter-id "<adapter-id>" \
+  --mcp-adapter-keychain ~/.kiroshi/codex-keychain.json \
   --request-tools '[{"pluginId":"example.codex","tool":"inspect-thread"}]' \
-  --ttl-ms 900000
+  --mcp-adapter-ttl 15m
 
 # 3. Rotate a still-valid thread session without extending its approved end time:
 T3CODE_THREAD_ID="thread-123" \
   node packages/service/bin/kiroshi-service.mjs mcp-adapter \
-  --controller http://127.0.0.1:3780 \
-  --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json \
+  --mcp-adapter-controller http://127.0.0.1:3780 \
+  --mcp-adapter-adapter-id "<adapter-id>" \
+  --mcp-adapter-keychain ~/.kiroshi/codex-keychain.json \
   --renew --renew-only
 ```
 

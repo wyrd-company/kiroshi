@@ -210,6 +210,7 @@ try {
   mkdirSync(join(rawCtx, "candidate"), { recursive: true });
   cpSync(join(CONTAINER_DIR, "Dockerfile"), join(rawCtx, "Dockerfile"));
   cpSync(join(CONTAINER_DIR, "entrypoint.sh"), join(rawCtx, "entrypoint.sh"));
+  cpSync(join(CONTAINER_DIR, "healthcheck.mjs"), join(rawCtx, "healthcheck.mjs"));
   cpSync(artifact.tarballPath, join(rawCtx, "candidate", basename(artifact.tarballPath)));
 
   const expectBuildFail = (label, buildArgs, pattern) => {
@@ -379,7 +380,7 @@ try {
     "/bin/sh",
     imageTag,
     "-c",
-    "kiroshi supervise start --state /var/lib/kiroshi --role controller --ready-timeout-ms 15000 -- --origin http://127.0.0.1:3780 --listen 0.0.0.0:3780 && exec sleep 300",
+    "kiroshi supervise start --state /var/lib/kiroshi --role controller --supervisor-ready-timeout 15s -- --origin http://127.0.0.1:3780 --listen 0.0.0.0:3780 && exec sleep 300",
   );
   await waitUntil(() => {
     try {
@@ -406,8 +407,8 @@ try {
       "/var/lib/kiroshi",
       "--role",
       "controller",
-      "--ready-timeout-ms",
-      "5000",
+      "--supervisor-ready-timeout",
+      "5s",
       "--",
       "--origin",
       "http://127.0.0.1:3780",
@@ -431,7 +432,7 @@ try {
       "/bin/sh",
       imageTag,
       "-c",
-      "out=$(kiroshi supervise start --state /var/lib/kiroshi --role controller --ready-timeout-ms 15000 -- --origin http://127.0.0.1:3780 --listen 0.0.0.0:3780) && kiroshi supervise stop --state /var/lib/kiroshi >/dev/null && printf '%s' \"$out\"",
+      "out=$(kiroshi supervise start --state /var/lib/kiroshi --role controller --supervisor-ready-timeout 15s -- --origin http://127.0.0.1:3780 --listen 0.0.0.0:3780) && kiroshi supervise stop --state /var/lib/kiroshi >/dev/null && printf '%s' \"$out\"",
     ),
   );
   assert.equal(supAfterKill.running, true);
@@ -683,13 +684,13 @@ try {
     "-e",
     "KIROSHI_ROLE=agent",
     "-e",
-    `KIROSHI_CONTROLLER_ORIGIN=${httpsOrigin}`,
+    `KIROSHI_AGENT_CONTROLLER=${httpsOrigin}`,
     "-e",
-    "KIROSHI_SERVER_URL=http://127.0.0.1:3773",
+    "KIROSHI_AGENT_SERVER=http://127.0.0.1:3773",
     "-e",
-    `KIROSHI_ENROLL_CODE=${enrollCode}`,
+    `KIROSHI_AGENT_ENROLL_CODE_VALUE=${enrollCode}`,
     "-e",
-    "KIROSHI_CA_CERT=/tls/ca-cert.pem",
+    "KIROSHI_AGENT_CA_CERT=/tls/ca-cert.pem",
     imageTag,
   );
 
@@ -827,11 +828,11 @@ try {
     "-e",
     "KIROSHI_ROLE=agent",
     "-e",
-    `KIROSHI_CONTROLLER_ORIGIN=${httpsOrigin}`,
+    `KIROSHI_AGENT_CONTROLLER=${httpsOrigin}`,
     "-e",
-    "KIROSHI_SERVER_URL=http://127.0.0.1:3773",
+    "KIROSHI_AGENT_SERVER=http://127.0.0.1:3773",
     "-e",
-    "KIROSHI_CA_CERT=/tls/ca-cert.pem",
+    "KIROSHI_AGENT_CA_CERT=/tls/ca-cert.pem",
     imageTag,
   );
   const reconnected = await waitUntil(() => {
@@ -981,7 +982,7 @@ try {
       "NODE_EXTRA_CA_CERTS=/tls/ca-cert.pem",
     ];
     if (withAgent) args.push("-e", "KIROSHI_AGENT_SERVER=http://127.0.0.1:3773");
-    if (code) args.push("-e", `KIROSHI_AGENT_ENROLL_CODE=${code}`);
+    if (code) args.push("-e", `KIROSHI_AGENT_ENROLL_CODE_VALUE=${code}`);
     args.push(imageTag);
     docker(...args);
   };

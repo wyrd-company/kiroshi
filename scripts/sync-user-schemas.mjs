@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Synchronizes published JSON Schema copies under docs/user/schemas/ from docs/specifications/
-// so readers of published wyrd.foo documentation can download contracts without linking into
-// private design folders. Pass --check to fail on any drift, missing, or extraneous schema file.
+// Synchronizes published JSON Schema copies under docs/user/schemas/ (and the runtime-bundled
+// configuration schema under packages/service/src/config/) from docs/specifications/ so readers
+// of published wyrd.foo documentation and clean npm installations share the exact same schema.
+// Pass --check to fail on any drift, missing, or extraneous schema file.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,11 +11,20 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_DIR = join(REPO_ROOT, "docs", "specifications");
 const TARGET_DIR = join(REPO_ROOT, "docs", "user", "schemas");
 const SCHEMAS = [
+  "configuration.schema.v1.json",
   "frontend-extensions.schema.v1.json",
   "layered-configuration.schema.v1.json",
   "plugin-packages.schema.v1.json",
   "service-contract.api.schema.v1.json",
   "service-contract.agent.schema.v1.json",
+];
+
+const EXTRA_COPIES = [
+  [
+    join(SOURCE_DIR, "configuration.schema.v1.json"),
+    join(REPO_ROOT, "packages", "service", "src", "config", "configuration.schema.v1.json"),
+    "packages/service/src/config/configuration.schema.v1.json",
+  ],
 ];
 
 const checkOnly = process.argv.includes("--check");
@@ -46,6 +56,25 @@ for (const name of SCHEMAS) {
   }
 }
 
+for (const [src, dst, relLabel] of EXTRA_COPIES) {
+  if (!existsSync(src)) {
+    problems.push(`missing source schema for ${relLabel}`);
+    continue;
+  }
+  if (checkOnly) {
+    if (!existsSync(dst)) {
+      problems.push(`missing synced schema copy: ${relLabel}`);
+      continue;
+    }
+    if (!readFileSync(src).equals(readFileSync(dst))) {
+      problems.push(`synced schema copy out of date: ${relLabel} (run node scripts/sync-user-schemas.mjs)`);
+    }
+  } else {
+    mkdirSync(dirname(dst), { recursive: true });
+    copyFileSync(src, dst);
+  }
+}
+
 if (existsSync(TARGET_DIR)) {
   const expected = new Set(SCHEMAS);
   for (const name of readdirSync(TARGET_DIR)) {
@@ -62,4 +91,8 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-process.stdout.write(checkOnly ? `PASS ${SCHEMAS.length} published schemas match docs/specifications/\n` : `SYNCED ${SCHEMAS.length} schemas into docs/user/schemas/\n`);
+process.stdout.write(
+  checkOnly
+    ? `PASS ${SCHEMAS.length} published schemas and ${EXTRA_COPIES.length} runtime schema copy match docs/specifications/\n`
+    : `SYNCED ${SCHEMAS.length} schemas into docs/user/schemas/ and ${EXTRA_COPIES.length} runtime schema copy\n`,
+);

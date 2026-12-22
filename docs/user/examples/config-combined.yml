@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schemas/configuration.schema.v1.json
+role: combined
+state: ~/.kiroshi/service
+origin: http://127.0.0.1:3780
+oidc:
+  issuer: https://idp.example.com/realms/team
+  client-id: kiroshi-dev
+owners:
+  - "248289761001"
+agent:
+  server: http://127.0.0.1:3773
+  enroll-code:
+    file: ~/.kiroshi/enroll.code

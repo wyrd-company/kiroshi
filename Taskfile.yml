@@ -28,6 +28,7 @@ tasks:
       - "{{.RYL}} format --check ."
       - intentional check
       - node scripts/sync-user-schemas.mjs --check
+      - pnpm --dir packages/service install --frozen-lockfile
       - node scripts/check-user-docs.mjs
 
   lint:commit-msg:
@@ -39,9 +40,9 @@ tasks:
   test:
     desc: Install locked package dependencies and run all script and package test suites
     cmds:
+      - pnpm --dir packages/service install --frozen-lockfile
       - node --test scripts/
       - node --test scripts/packaging/oci-client.test.mjs scripts/packaging/release-stage.test.mjs scripts/packaging/check-upstream-freshness.test.mjs
-      - pnpm --dir packages/service install --frozen-lockfile
       - node scripts/generate-user-reference.mjs --check
       - node --test packages/service/test/
       - pnpm --dir packages/frontend-extensions install --frozen-lockfile

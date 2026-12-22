@@ -11,6 +11,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { loadConfigurationSchema, loadLayeredConfig, parseYaml, validateDraft202012 } from "../packages/service/src/config/index.mjs";
+import { validateEffectiveConfiguration } from "../packages/service/src/main.mjs";
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const USER_DOCS_DIR = join(REPO_ROOT, "docs", "user");
 const DOCS_YML = join(USER_DOCS_DIR, "docs.yml");
@@ -169,6 +172,37 @@ for (const asset of listedAssets) {
     continue;
   }
   pass(`asset ${asset} exists and is referenced`);
+}
+
+// Validate committed YAML configuration examples under docs/user/examples/ against BOTH the
+// raw Draft 2020-12 JSON Schema (`docs/specifications/configuration.schema.v1.json`) and runtime
+// effective configuration rules.
+const examplesDir = join(USER_DOCS_DIR, "examples");
+if (existsSync(examplesDir)) {
+  const publishedSchema = loadConfigurationSchema(join(REPO_ROOT, "docs", "specifications", "configuration.schema.v1.json"));
+  const exampleFiles = readdirSync(examplesDir)
+    .filter((name) => name.endsWith(".yml"))
+    .sort();
+  for (const name of exampleFiles) {
+    const full = join(examplesDir, name);
+    try {
+      const rawDoc = parseYaml(readFileSync(full, "utf8"));
+      const schemaErrors = validateDraft202012(publishedSchema, rawDoc);
+      if (schemaErrors.length > 0) {
+        fail(`example docs/user/examples/${name} failed Draft 2020-12 schema validation: ${schemaErrors.join("; ")}`);
+        continue;
+      }
+      const loaded = loadLayeredConfig({
+        cliOptions: { config: full },
+        env: {},
+        homeDir: "/home/example",
+      });
+      validateEffectiveConfiguration(loaded);
+      pass(`example docs/user/examples/${name} validates against Draft 2020-12 schema and runtime rules`);
+    } catch (error) {
+      fail(`example docs/user/examples/${name} failed schema/effective validation: ${error.message}`);
+    }
+  }
 }
 
 if (failures.length > 0) {
