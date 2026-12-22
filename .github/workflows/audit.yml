@@ -30,5 +30,5 @@ jobs:
           version: '3.55.0'
           checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
       - name: Install the frontend package's pinned pnpm
-        run: npm install --global --ignore-scripts "$(node -p 'require("./packages/frontend-extensions/package.json").packageManager')"
+        run: npm install --global --allow-scripts=pnpm "$(node -p 'require("./packages/frontend-extensions/package.json").packageManager')"
       - run: task audit

@@ -33,5 +33,5 @@ jobs:
           enable-cache: false
       - uses: ./.github/actions/intentional-release/install
       - name: Install the frontend package's pinned pnpm
-        run: npm install --global --ignore-scripts "$(node -p 'require("./packages/frontend-extensions/package.json").packageManager')"
+        run: npm install --global --allow-scripts=pnpm "$(node -p 'require("./packages/frontend-extensions/package.json").packageManager')"
       - run: task check
