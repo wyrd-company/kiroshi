@@ -134,6 +134,8 @@ export function auditNpmTarball(tarballPath) {
     "NOTICE.txt",
     "bin/kiroshi-service.mjs",
     "src/main.mjs",
+    "src/config/index.mjs",
+    "src/config/configuration.schema.v1.json",
     "src/supervisor.mjs",
     "src/version.mjs",
     "frontend/dist/index.html",
@@ -298,6 +300,7 @@ export function packKiroshiNpm({
     },
     exports: {
       ".": "./src/main.mjs",
+      "./config": "./src/config/index.mjs",
       "./protocol": "./src/protocol.mjs",
       "./runtime": "./src/runtime/index.mjs",
       "./plugins": "./src/plugins/index.mjs",

@@ -731,7 +731,7 @@ try {
   // Finding 9: missing configured enrollCodeFile must fail post-start.sh explicitly (exit 2) without starting!
   const missingEnrollRes = spawnSync(
     "docker",
-    ["exec", "-e", "KIROSHI_ENROLL_CODE_FILE=/tmp/missing-enroll.code", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"],
+    ["exec", "-e", "KIROSHI_AGENT_ENROLL_CODE_FILE=/tmp/missing-enroll.code", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"],
     { encoding: "utf8" },
   );
   assert.equal(missingEnrollRes.status, 2, `expected exit 2 for missing enrollCodeFile, got ${missingEnrollRes.status}: ${missingEnrollRes.stderr}`);
@@ -743,7 +743,7 @@ try {
   // Provide runtime enrollment code file (mode 0600, owned by dev) outside image.
   docker("exec", agentDevc1, "bash", "-c", `printf '%s' ${JSON.stringify(enrollCode)} > /tmp/enroll.code && chmod 0600 /tmp/enroll.code`);
   const aStart1 = JSON.parse(
-    docker("exec", "-e", "KIROSHI_ENROLL_CODE_FILE=/tmp/enroll.code", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"),
+    docker("exec", "-e", "KIROSHI_AGENT_ENROLL_CODE_FILE=/tmp/enroll.code", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"),
   );
   assert.equal(aStart1.running, true);
   assert.equal(aStart1.role, "agent");
