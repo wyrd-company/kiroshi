@@ -4,6 +4,6 @@ description: >-
 end-descendant-type: behavior
 evidence:
   - >-
-    The [plugin loading experiment](../spikes/plugin-loading.yml) demonstrated all three registrations in a single Node process. The test used JavaScript, shared memory and simulated users.
+      The [plugin loading experiment](../spikes/plugin-loading.yml) demonstrated all three registrations in a single Node process. The test used JavaScript, shared memory and simulated users.
   - >-
-    For each backend runtime, confirm by loading a packed plugin in Desktop and the service, changing the underlying data and checking the widget and MCP result for two callers with different grants.
+      For each backend runtime, confirm by loading a packed plugin in Desktop and the service, changing the underlying data and checking the widget and MCP result for two callers with different grants.
