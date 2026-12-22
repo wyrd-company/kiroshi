@@ -12,6 +12,7 @@ const state = {
   personalDraft: [],
   personalDirty: false,
   personalDraftVersion: 0,
+  personalDraftResetVersion: 0,
   editingLayer: null,
   pollTimer: null,
   activeAttempt: null,
@@ -233,6 +234,7 @@ function setPersonalDraft(layers, dirty = true) {
   state.personalDraft = layers;
   state.personalDirty = dirty;
   state.personalDraftVersion += 1;
+  if (!dirty) state.personalDraftResetVersion += 1;
 }
 
 function renderPersonalLayers() {
@@ -553,19 +555,24 @@ function followEvents() {
 let latestLoad = Promise.resolve(false);
 let loadCount = 0;
 /** Whether the next answer also refills the editors: asked for by a read that a newer one replaced. */
-let populateNext = false;
+let populatePersonalNext = false;
+let populateBaseNext = false;
 
 /** Drops every read still running, such as when the session ends. */
 function dropLoads() {
   loadCount += 1;
   latestLoad = Promise.resolve(false);
-  populateNext = false;
+  populatePersonalNext = false;
+  populateBaseNext = false;
 }
 
 /** Reads the configuration and shows it. Resolves to whether the page has a configuration to show. */
 function loadConfiguration(populateEditors = false) {
+  const populatePersonal = typeof populateEditors === "boolean" ? populateEditors : Boolean(populateEditors.populatePersonal);
+  const populateBase = typeof populateEditors === "boolean" ? populateEditors : Boolean(populateEditors.populateBase);
   loadCount += 1;
-  populateNext ||= populateEditors;
+  populatePersonalNext ||= populatePersonal;
+  populateBaseNext ||= populateBase;
   latestLoad = readConfiguration(loadCount);
   return latestLoad;
 }
@@ -594,16 +601,18 @@ async function readConfiguration(count) {
     showToast(res.body?.error?.message || "Failed to load configuration.", true);
     return false;
   }
-  const populateEditors = populateNext;
-  populateNext = false;
+  const populatePersonal = populatePersonalNext;
+  const populateBase = populateBaseNext;
+  populatePersonalNext = false;
+  populateBaseNext = false;
   // A personal draft in progress keeps the revision it started from, so saving it reports the conflict
   // instead of overwriting a change made elsewhere.
-  const editing = !populateEditors && state.data !== null && (state.personalDirty || !$("personal-layer-editor").hidden);
+  const editing = !populatePersonal && state.data !== null && (state.personalDirty || !$("personal-layer-editor").hidden);
   state.latest = res.body;
   state.data = editing ? { ...res.body, personal: state.data.personal } : res.body;
-  renderWorkspace({ populatePersonal: populateEditors, populateBase: populateEditors, keepPersonalDraft: editing });
+  renderWorkspace({ populatePersonal, populateBase, keepPersonalDraft: editing });
   if (state.events === null) followEvents();
-  if (populateEditors) await policyUi.loadAll();
+  if (populatePersonal) await policyUi.loadAll();
   return true;
 }
 
@@ -831,6 +840,7 @@ function wireEvents() {
     btn.disabled = true;
     const { session } = state;
     const sentDraftVersion = state.personalDraftVersion;
+    const sentResetVersion = state.personalDraftResetVersion;
     try {
       const res = await api("configuration/personal", {
         method: "PUT",
@@ -857,10 +867,11 @@ function wireEvents() {
       const draftChanged = state.personalDirty && state.personalDraftVersion !== sentDraftVersion;
       const editorOpen = !$("personal-layer-editor").hidden;
       const keepPersonalDraft = draftChanged || editorOpen;
+      const canRebasePersonal = state.personalDraftResetVersion === sentResetVersion;
       state.personalDirty = draftChanged;
       showSaved(res.body.configuration, {
         keepPersonalDraft,
-        personalBase: res.body.configuration.personal,
+        personalBase: canRebasePersonal ? res.body.configuration.personal : null,
       });
       const savedRev = res.body.configuration.personal.revision;
       if (draftChanged) {
@@ -896,7 +907,9 @@ function wireEvents() {
 
   $("base-reload-latest-btn").addEventListener("click", async () => {
     $("base-error-box").hidden = true;
-    if (await loadConfiguration(true)) showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
+    if (await loadConfiguration({ populateBase: true })) {
+      showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
+    }
   });
 
   const parseBaseForm = () => {

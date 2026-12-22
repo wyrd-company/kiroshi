@@ -444,3 +444,81 @@ test("Team Base publish preserves mid-publish editor edits and does not wipe an 
   assert.deepEqual(waiting, []);
   cleanup();
 });
+
+test("discarding and rebuilding a personal draft during a pending save keeps the original expectedRevision", async () => {
+  const { element, waiting, answer, reads, put, shown, layersShown, cleanup } = await mountControllerPage();
+  const existing = { id: "existing", name: "Existing", plugins: { "example.notes": { enabled: true, settings: {} } } };
+  await answer(reads()[0], configuration(1, [existing]));
+
+  // Add "submitted" and start saving [existing, submitted] on top of rev 1.
+  element("personal-add-layer-btn").listeners.get("click")();
+  Object.assign(element("personal-layer-id"), { value: "submitted" });
+  Object.assign(element("personal-layer-name"), { value: "Submitted" });
+  element("personal-layer-editor").listeners.get("submit")({ preventDefault() {} });
+  element("personal-save-btn").listeners.get("click")();
+  const firstSave = put();
+  assert.equal(JSON.parse(firstSave.body).expectedRevision, 1);
+
+  // While PUT is in flight, discard back to rev 1 ([existing]) and build a replacement draft [existing, replacement].
+  element("personal-reset-btn").listeners.get("click")();
+  assert.deepEqual(layersShown(), ["existing"]);
+  element("personal-add-layer-btn").listeners.get("click")();
+  Object.assign(element("personal-layer-id"), { value: "replacement" });
+  Object.assign(element("personal-layer-name"), { value: "Replacement" });
+  element("personal-layer-editor").listeners.get("submit")({ preventDefault() {} });
+  assert.deepEqual(layersShown(), ["existing", "replacement"]);
+
+  // The in-flight save lands as rev 2 ([existing, submitted]).
+  const savedLayers = [existing, { id: "submitted", name: "Submitted", plugins: { "example.notes": { enabled: true, settings: {} } } }];
+  await answer(firstSave, { configuration: configuration(2, savedLayers) });
+  await answer(reads()[0], configuration(2, savedLayers));
+
+  // The replacement draft stays on expectedRevision 1 so saving triggers a 409 conflict instead of deleting "submitted".
+  assert.deepEqual(layersShown(), ["existing", "replacement"]);
+  assert.equal(element("personal-dirty-note").hidden, false);
+  assert.equal(shown(), "rev 1");
+  element("personal-save-btn").listeners.get("click")();
+  assert.equal(JSON.parse(put().body).expectedRevision, 1);
+  await answer(put(), { error: { code: "revision_conflict", message: "Conflict." } }, 409);
+
+  // Discarding the conflicting replacement draft reveals rev 2 with "submitted".
+  element("personal-reset-btn").listeners.get("click")();
+  assert.equal(shown(), "rev 2");
+  assert.deepEqual(layersShown(), ["existing", "submitted"]);
+  assert.deepEqual(waiting, []);
+  cleanup();
+});
+
+test("Team Base Reload latest revision refills only Team Base and preserves unsaved personal drafts and open editors", async () => {
+  const { element, waiting, answer, reads, postBase, shown, layersShown, cleanup } = await mountControllerPage();
+  const baseV1 = { id: "base", plugins: { "example.notes": { enabled: true, settings: { mode: "v1" } } } };
+  await answer(reads()[0], configuration(1, [], { owner: true, baseRevision: 1, baseLayer: baseV1 }));
+
+  // Create an unsaved personal draft and also open the personal layer editor with unapplied text.
+  element("personal-add-layer-btn").listeners.get("click")();
+  Object.assign(element("personal-layer-id"), { value: "draft" });
+  Object.assign(element("personal-layer-name"), { value: "Draft" });
+  element("personal-layer-editor").listeners.get("submit")({ preventDefault() {} });
+  element("personal-add-layer-btn").listeners.get("click")();
+  element("personal-layer-id").value = "in-progress";
+
+  // Trigger a Team Base 409 conflict, then click Reload latest revision.
+  element("base-owner-form").listeners.get("submit")({ preventDefault() {} });
+  await answer(postBase(), { error: { code: "revision_conflict", message: "Base conflict." } }, 409);
+  assert.equal(element("base-reload-latest-btn").hidden, false);
+
+  const baseV2 = { id: "base", plugins: { "example.notes": { enabled: false, settings: { mode: "v2" } } } };
+  element("base-reload-latest-btn").listeners.get("click")();
+  await answer(reads()[0], configuration(2, [{ id: "elsewhere", name: "Elsewhere", plugins: {} }], { owner: true, baseRevision: 2, baseLayer: baseV2 }));
+
+  // Team Base form is refilled to rev 2 while personal draft, personal expectedRevision, and open editor stay intact.
+  assert.equal(element("base-expected-rev").value, "2");
+  assert.equal(element("base-layer-json").value, JSON.stringify(baseV2, null, 2));
+  assert.deepEqual(layersShown(), ["draft"]);
+  assert.equal(element("personal-dirty-note").hidden, false);
+  assert.equal(shown(), "rev 1");
+  assert.equal(element("personal-layer-editor").hidden, false);
+  assert.equal(element("personal-layer-id").value, "in-progress");
+  assert.deepEqual(waiting, []);
+  cleanup();
+});
