@@ -665,8 +665,7 @@ function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConf
     const combined = merged as unknown as SettingSchema;
     const reason = unsatisfiable(combined);
     if (reason !== undefined) contradict(`No value of setting "${key}" satisfies both the plugin and the team base schema: ${reason}`);
-    // A choice the combined limits refuse would be offered and never saved.
-    else settings[key] = combined.enum === undefined ? combined : { ...combined, enum: allowedChoices(combined) };
+    else settings[key] = combined;
   }
 
   const constraints = [...(manifest.constraints ?? [])];
@@ -696,6 +695,16 @@ export interface MergedConfigurationSchemas {
   readonly widenings: readonly ConfigurationConflict[];
 }
 
+/** The schema without the choices its other rules refuse, which an interface would offer and never save. */
+function offeredChoices(schema: PluginConfigurationSchema): PluginConfigurationSchema {
+  const settings = Object.entries(schema.settings).map(([key, setting]) => {
+    const choices = setting.enum === undefined ? [] : allowedChoices(setting);
+    // A base revision published before schemas were checked can leave no choice. Its rule stands as written.
+    return [key, choices.length === 0 ? setting : { ...setting, enum: choices }] as const;
+  });
+  return { ...schema, settings: Object.fromEntries(settings) };
+}
+
 /** Tightens the installed plugins' manifest schemas with a team base revision's schemas. */
 export function mergeConfigurationSchemas(manifestSchemas: ConfigurationSchemas, baseSchemas: ConfigurationSchemas): MergedConfigurationSchemas {
   const schemas: Record<string, PluginConfigurationSchema> = { ...baseSchemas };
@@ -720,6 +729,7 @@ export function mergeConfigurationSchemas(manifestSchemas: ConfigurationSchemas,
     contradictions.push(...merged.contradictions.map(conflict));
     widenings.push(...merged.widenings.map(conflict));
   }
+  for (const [pluginId, schema] of Object.entries(schemas)) schemas[pluginId] = offeredChoices(schema);
   return { schemas, contradictions, widenings };
 }
 

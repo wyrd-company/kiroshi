@@ -47,6 +47,22 @@ export function mergeEdits(earlier: PluginEdit, later: Partial<PluginEdit>): Plu
   };
 }
 
+/**
+ * An unsaved edit once another write of the plugin's settings has succeeded: the written keys leave
+ * it, except those `isNewer` says the user changed after that write began.
+ */
+export function settleEdit(edit: PluginEdit, written: PluginEdit, isNewer: (key: string) => boolean): PluginEdit {
+  const keys = [...Object.keys(written.settings), ...written.resets].filter((key) => !isNewer(key));
+  const settings = without(edit.settings, keys);
+  // Saving the plugin's reset would drop the written values, so they wait with it.
+  if (edit.resetPlugin) for (const key of keys) if (has(written.settings, key)) settings[key] = written.settings[key];
+  return { ...edit, settings, resets: edit.resets.filter((key) => !keys.includes(key)) };
+}
+
+export function isEmptyEdit(edit: PluginEdit): boolean {
+  return edit.enabled === undefined && !edit.resetPlugin && edit.resets.length === 0 && Object.keys(edit.settings).length === 0;
+}
+
 /** The `enabled` the layers give a plugin: the last personal declaration, or the team base's. */
 export function declaredEnabled(layers: readonly ConfigurationLayer[], pluginId: string, inherited: boolean): boolean {
   const last = layers.findLast((layer) => has(layer.plugins, pluginId));

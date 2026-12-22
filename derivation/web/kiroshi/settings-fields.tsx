@@ -4,7 +4,6 @@ import { useState, type ReactNode } from "react";
 
 import { SettingResetButton, SettingsRow } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
-import { Checkbox } from "../../components/ui/checkbox";
 import { DraftInput } from "../../components/ui/draft-input";
 import { Input } from "../../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
@@ -24,7 +23,7 @@ interface FieldProps {
 }
 
 const show = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export function sourceLabel(source: LayerSource | null | undefined): string {
   if (!source) return "Not set";
@@ -98,28 +97,27 @@ function ChoiceField({ label, schema, value, disabled, invalid, onChange }: Fiel
   );
 }
 
-/** A list with known values: one checkbox for each, kept in the schema's order. */
-function ChoiceListField({ label, schema, value, disabled, onChange }: FieldProps) {
-  const choices = schema.items?.enum ?? [];
-  const chosen = Array.isArray(value) ? value : [];
+/** Adds one of a list's known values. The same one can be added again: a list keeps its order and repeats. */
+function ItemPicker({ label, choices, disabled, invalid, onAdd }: Pick<FieldProps, "label" | "disabled" | "invalid"> & { readonly choices: readonly unknown[]; readonly onAdd: (item: unknown) => void }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-x-4 gap-y-2 pb-2">
-      {choices.map((choice) => (
-        <label key={show(choice)} className="flex items-center gap-2 text-sm">
-          <Checkbox
-            disabled={disabled}
-            checked={chosen.some((item) => same(item, choice))}
-            onCheckedChange={(checked) => onChange(choices.filter((item) => (same(item, choice) ? checked : chosen.some((current) => same(current, item)))))}
-          />
-          {show(choice)}
-        </label>
-      ))}
-    </div>
+    <Select value={null} disabled={disabled} onValueChange={(next: string | null) => next !== null && onAdd(choices[Number(next)])}>
+      <SelectTrigger size="sm" className="max-w-sm" aria-label={`Add to ${label}`} aria-invalid={invalid || undefined}>
+        <SelectValue>Add an item</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="start" alignItemWithTrigger={false}>
+        {choices.map((choice, index) => (
+          <SelectItem key={show(choice)} value={String(index)}>
+            {show(choice)}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
+/** A list in its own order: known values come from a picker, others are typed. */
 function ListField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
-  const type = schema.items!.type;
+  const { type, enum: choices } = schema.items!;
   const items = Array.isArray(value) ? value : [];
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -145,18 +143,22 @@ function ListField({ label, schema, value, disabled, invalid, onChange }: FieldP
           ))}
         </ul>
       ) : null}
-      <form
-        className="flex max-w-sm gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          add();
-        }}
-      >
-        <Input size="sm" aria-label={`Add to ${label}`} aria-invalid={invalid || error !== null || undefined} placeholder="Add an item" disabled={disabled} value={text} onChange={(event) => setText(event.target.value)} />
-        <Button type="submit" size="sm" variant="outline" disabled={disabled}>
-          <PlusIcon /> Add
-        </Button>
-      </form>
+      {choices ? (
+        <ItemPicker label={label} choices={choices} disabled={disabled} invalid={invalid} onAdd={(item) => onChange([...items, item])} />
+      ) : (
+        <form
+          className="flex max-w-sm gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+        >
+          <Input size="sm" aria-label={`Add to ${label}`} aria-invalid={invalid || error !== null || undefined} placeholder="Add an item" disabled={disabled} value={text} onChange={(event) => setText(event.target.value)} />
+          <Button type="submit" size="sm" variant="outline" disabled={disabled}>
+            <PlusIcon /> Add
+          </Button>
+        </form>
+      )}
       {error ? <p role="alert" className="text-xs text-destructive-foreground">{error}</p> : null}
     </div>
   );
@@ -195,8 +197,7 @@ function fieldFor(schema: SettingSchema): { readonly Field: (props: FieldProps) 
   if (schema.enum !== undefined) return { Field: ChoiceField, below: false };
   if (schema.type === "boolean") return { Field: SwitchField, below: false };
   if (isScalar(schema.type)) return { Field: ScalarField, below: false };
-  if (schema.type === "array" && schema.items?.enum !== undefined) return { Field: ChoiceListField, below: true };
-  if (schema.type === "array" && isScalar(schema.items?.type)) return { Field: ListField, below: true };
+  if (schema.type === "array" && (schema.items?.enum !== undefined || isScalar(schema.items?.type))) return { Field: ListField, below: true };
   return { Field: JsonField, below: true };
 }
 
@@ -216,6 +217,7 @@ export function SettingFieldRow({
   schema,
   value,
   source,
+  inUse,
   unsaved,
   conflicts,
   disabled,
@@ -224,6 +226,8 @@ export function SettingFieldRow({
 }: Pick<FieldProps, "schema" | "value" | "disabled" | "onChange"> & {
   readonly settingKey: string;
   readonly source: LayerSource | undefined;
+  /** What applies instead of the saved value while layers need repair, or null when the saved value does. */
+  readonly inUse: { readonly value: unknown } | null;
   readonly unsaved: boolean;
   readonly conflicts: readonly Conflict[];
   /** Absent when the user has nothing of their own to reset. */
@@ -241,6 +245,7 @@ export function SettingFieldRow({
       status={
         <>
           <span data-kiroshi-setting-source="">{unsaved ? "Not saved yet" : sourceLabel(source)}</span>
+          {inUse ? <span data-kiroshi-setting-in-use="">{inUse.value === undefined ? " · Not in use" : ` · In use: ${show(inUse.value)}`}</span> : null}
           <ConflictList conflicts={conflicts} />
         </>
       }

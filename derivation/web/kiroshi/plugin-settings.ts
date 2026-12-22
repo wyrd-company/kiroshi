@@ -4,7 +4,7 @@
 // `settings-section`. Every write goes through `PUT /api/configuration/personal`.
 import type { ActiveTarget, SettingsSnapshot, SettingsUpdateOptions, SettingsUpdateResult } from "../frontend-extensions/index.ts";
 import { KiroshiOperationError, type LiveActivationController } from "./activation.ts";
-import { applyEdit, mergeEdits, NO_EDIT, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
+import { applyEdit, isEmptyEdit, mergeEdits, NO_EDIT, settleEdit, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
 
 export interface SettingItemSchema {
   readonly type: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -138,6 +138,31 @@ export function inheritedEnabled(configuration: ConfigurationView, pluginId: str
   return Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled;
 }
 
+/**
+ * The settings the target team base and the user's saved layers give a plugin, and which layer gives
+ * each. They differ from the effective ones only while layers need repair.
+ */
+export function savedSettings(configuration: ConfigurationView, pluginId: string): { readonly settings: Readonly<Record<string, unknown>>; readonly sources: Readonly<Record<string, LayerSource>> } {
+  const { base, personal } = configuration;
+  const settings: Record<string, unknown> = {};
+  const sources: Record<string, LayerSource> = {};
+  const add = (layer: ConfigurationLayer, layerKind: LayerSource["layerKind"], revision: number): void => {
+    if (!Object.hasOwn(layer.plugins, pluginId)) return;
+    for (const [key, value] of Object.entries(layer.plugins[pluginId]!.settings ?? {})) {
+      settings[key] = value;
+      sources[key] = { layerId: layer.id, layerName: layer.name, layerKind, revision };
+    }
+  };
+  add(base.target.layer, "base", base.target.revision);
+  for (const layer of personal.layers) add(layer, "personal", personal.revision);
+  return { settings, sources };
+}
+
+/** Every plugin the configuration names, whether its settings are in use or were refused. */
+export function configuredPlugins({ base, personal, effective }: ConfigurationView): readonly string[] {
+  return [...new Set([base.target.layer, ...personal.layers, effective].flatMap(({ plugins }) => Object.keys(plugins)))];
+}
+
 function enablementOf(configuration: ConfigurationView, pluginId: string): Enablement {
   const { plugins } = configuration.effective;
   return { inherited: inheritedEnabled(configuration, pluginId), effective: Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled };
@@ -153,21 +178,25 @@ function unansweredEdit(state: PluginSettingsState, pluginId: string): PluginEdi
   return state.saving.filter((entry) => entry.pluginId === pluginId).reduce((merged, entry) => mergeEdits(merged, entry.edit), NO_EDIT);
 }
 
-/** What the page shows for a plugin: its effective values with unanswered and unsaved edits on top. */
+/**
+ * What the page shows for a plugin, and what saving keeps: its switch as in effect and its saved
+ * settings, with unanswered and unsaved edits on top. A refused setting shows here to be repaired;
+ * starting from the value in use instead would lose what the user had saved.
+ */
 export function shownValues(state: PluginSettingsState, pluginId: string): { readonly enabled: boolean; readonly settings: Readonly<Record<string, unknown>>; readonly unsaved: PluginEdit } {
   const { configuration } = state;
   if (configuration === null) return { enabled: false, settings: {}, unsaved: NO_EDIT };
   const unsaved = state.drafts[pluginId]?.edit ?? NO_EDIT;
   const edit = mergeEdits(unansweredEdit(state, pluginId), unsaved);
   const inherited = inheritedEnabled(configuration, pluginId);
-  const effective = Object.hasOwn(configuration.effective.plugins, pluginId) ? configuration.effective.plugins[pluginId]! : { enabled: false, settings: {} };
+  const { effective } = enablementOf(configuration, pluginId);
   const base = Object.hasOwn(configuration.base.target.layer.plugins, pluginId) ? configuration.base.target.layer.plugins[pluginId]!.settings ?? {} : {};
-  const settings: Record<string, unknown> = { ...(edit.resetPlugin ? base : effective.settings) };
+  const settings: Record<string, unknown> = { ...(edit.resetPlugin ? base : savedSettings(configuration, pluginId).settings) };
   for (const key of edit.resets) {
     if (Object.hasOwn(base, key)) settings[key] = base[key];
     else delete settings[key];
   }
-  return { enabled: edit.enabled ?? (edit.resetPlugin ? inherited : effective.enabled), settings: { ...settings, ...edit.settings }, unsaved };
+  return { enabled: edit.enabled ?? (edit.resetPlugin ? inherited : effective), settings: { ...settings, ...edit.settings }, unsaved };
 }
 
 /** The conflicts to show on a plugin's card: its draft's, or those of the saved layers. */
@@ -196,6 +225,9 @@ export function createPluginSettings(activation: LiveActivationController): Plug
   let loadSequence = 0;
   let previewSequence = 0;
   let writes: Promise<unknown> = Promise.resolve();
+  /** Orders the user's edits against a plugin's own writes: when each `pluginId/key` last changed, and when `pluginId/` was reset. */
+  const editedAt = new Map<string, number>();
+  let clock = 0;
 
   const emit = (patch: Partial<PluginSettingsState>): void => {
     state = Object.freeze({ ...state, ...patch });
@@ -312,6 +344,16 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     setDraft(pluginId, { conflicts: [], message: null, ...draft, ...extra, edit: mergeEdits(draft?.edit ?? NO_EDIT, edit) });
   }
 
+  /** After a plugin's own write, begun at `began`, drops the older unsaved edits of the same settings. */
+  function settleDraft(pluginId: string, written: PluginEdit, began: number): void {
+    const draft = state.drafts[pluginId];
+    if (draft === undefined) return;
+    const at = (key: string): number => editedAt.get(`${pluginId}/${key}`) ?? 0;
+    const edit = settleEdit(draft.edit, written, (key) => Math.max(at(key), at("")) > began);
+    setDraft(pluginId, isEmptyEdit(edit) ? null : { ...draft, edit, message: null });
+    void preview(pluginId);
+  }
+
   let followers = 0;
   let lastStatus: string | null = null;
   activation.subscribe(sync);
@@ -326,6 +368,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       sessionSequence += 1;
       loadSequence += 1;
       previewSequence += 1;
+      editedAt.clear();
       emit(EMPTY);
     }
     const returned = status === "signed-in" && lastStatus !== "signed-in";
@@ -354,6 +397,8 @@ export function createPluginSettings(activation: LiveActivationController): Plug
 
     async edit(pluginId, change) {
       const edit = mergeEdits(NO_EDIT, change);
+      clock += 1;
+      for (const key of [...Object.keys(edit.settings), ...edit.resets, ...(edit.resetPlugin ? [""] : [])]) editedAt.set(`${pluginId}/${key}`, clock);
       if (state.drafts[pluginId] || needsRepair(state.configuration)) {
         const conflicts = shownConflicts(state, pluginId);
         addToDraft(pluginId, change, { conflicts, message: null });
@@ -388,17 +433,22 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     },
 
     async save(pluginId) {
-      const saved = new Map(savedTogether(pluginId).map((id) => [id, state.drafts[id]!.edit]));
       const session = sessionSequence;
-      const result = await enqueue(() => put(session, [...saved]));
-      if (session !== sessionSequence) return;
-      const drafts = { ...state.drafts };
-      for (const [id, edit] of saved) {
-        // A draft that changed while this save ran keeps its later changes.
-        if (result.ok && drafts[id]?.edit === edit) delete drafts[id];
-        else if (!result.ok && drafts[id]) drafts[id] = { ...drafts[id], message: result.message, ...(result.conflicts ? { conflicts: ownConflicts(id, result.conflicts) } : {}) };
-      }
-      emit({ drafts });
+      await enqueue(async () => {
+        // A write before this one can have changed or settled the drafts.
+        if (session !== sessionSequence) return;
+        const saved = savedTogether(pluginId).flatMap((id) => (state.drafts[id] ? [[id, state.drafts[id].edit] as const] : []));
+        if (saved.length === 0) return;
+        const result = await put(session, saved);
+        if (session !== sessionSequence) return;
+        const drafts = { ...state.drafts };
+        for (const [id, edit] of saved) {
+          // A draft that changed while this save ran keeps its later changes.
+          if (result.ok && drafts[id]?.edit === edit) delete drafts[id];
+          else if (!result.ok && drafts[id]) drafts[id] = { ...drafts[id], message: result.message, ...(result.conflicts ? { conflicts: ownConflicts(id, result.conflicts) } : {}) };
+        }
+        emit({ drafts });
+      });
     },
 
     discard(pluginId) {
@@ -427,7 +477,12 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       const update = async (change: Partial<PluginEdit>): Promise<SettingsUpdateResult> => {
         const edit = mergeEdits(NO_EDIT, change);
         const session = sessionSequence;
-        const result = await enqueue(() => put(session, [[pluginId, edit]]));
+        const began = ++clock;
+        const result = await enqueue(async () => {
+          const written = await put(session, [[pluginId, edit]]);
+          if (written.ok) settleDraft(pluginId, edit, began);
+          return written;
+        });
         return result.ok ? { ok: true, settings: settingsSnapshot(result.configuration, pluginId) } : result;
       };
       return {

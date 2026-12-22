@@ -19,9 +19,11 @@ import { getKiroshiActivation, type LiveActivationState } from "./activation.ts"
 import { useKiroshiActivationState, useSuspendedContributions } from "./activation-react.ts";
 import { isPersonal } from "./personal-layers.ts";
 import {
+  configuredPlugins,
   createPluginSettings,
   missingAccess,
   needsRepair,
+  savedSettings,
   settingsSnapshot,
   shownConflicts,
   shownValues,
@@ -32,7 +34,7 @@ import {
   type PluginSettingsState,
 } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry.ts";
-import { ConflictList, SettingFieldRow, sourceLabel } from "./settings-fields.tsx";
+import { ConflictList, same, SettingFieldRow, sourceLabel } from "./settings-fields.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
 
 export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
@@ -169,7 +171,8 @@ function AccountCard({ state, settings }: { state: LiveActivationState; settings
 
 function Banner({ variant, title, children, action }: { variant: "warning" | "info" | "error"; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <Alert variant={variant} role="status">
+    // The stock description colours fall below 4.5:1 on the tinted surfaces.
+    <Alert variant={variant} role="status" className="[&_[data-slot=alert-description]]:text-foreground">
       {variant === "info" ? <InfoIcon /> : <CircleAlertIcon />}
       <AlertTitle>{title}</AlertTitle>
       {children ? <AlertDescription>{children}</AlertDescription> : null}
@@ -361,6 +364,7 @@ function PluginCard({ pluginId, settings, activation, disabled }: { pluginId: st
   const schema = Object.hasOwn(configuration.schemas, pluginId) ? configuration.schemas[pluginId] : undefined;
   const effective = Object.hasOwn(configuration.effective.plugins, pluginId) ? configuration.effective.plugins[pluginId] : undefined;
   const { enabled, settings: values, unsaved } = shownValues(settings, pluginId);
+  const saved = savedSettings(configuration, pluginId);
   const conflicts = shownConflicts(settings, pluginId);
   const draft = settings.drafts[pluginId];
   const layers = configuration.personal.layers;
@@ -396,6 +400,7 @@ function PluginCard({ pluginId, settings, activation, disabled }: { pluginId: st
       {plugin ? <PermissionsRow plugin={plugin} error={settings.grantErrors[pluginId]} disabled={disabled} /> : null}
       {plugin ? <TargetsRow plugin={plugin} /> : null}
       {fields.map(([key, field]) => {
+        const active = effective?.settings[key];
         const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
         return (
           <SettingFieldRow
@@ -403,7 +408,8 @@ function PluginCard({ pluginId, settings, activation, disabled }: { pluginId: st
             settingKey={key}
             schema={field}
             value={values[key]}
-            source={effective && Object.hasOwn(effective.provenance.settings, key) ? effective.provenance.settings[key] : undefined}
+            source={Object.hasOwn(saved.sources, key) ? saved.sources[key] : undefined}
+            inUse={same(active, saved.settings[key]) ? null : { value: active }}
             unsaved={changed || unsaved.resetPlugin}
             conflicts={conflicts.filter((conflict) => conflict.setting === key)}
             disabled={disabled}
@@ -445,7 +451,7 @@ function SignedIn({ activation }: { activation: LiveActivationState }) {
   const pluginIds =
     configuration === null
       ? []
-      : [...new Set([...plugins.map((plugin) => plugin.pluginId), ...Object.keys(configuration.effective.plugins)])].sort((a, b) => titleOf(a).localeCompare(titleOf(b)) || a.localeCompare(b));
+      : [...new Set([...plugins.map((plugin) => plugin.pluginId), ...configuredPlugins(configuration)])].sort((a, b) => titleOf(a).localeCompare(titleOf(b)) || a.localeCompare(b));
   const retryButton = (
     <Button size="sm" variant="outline" onClick={retry}>
       Retry

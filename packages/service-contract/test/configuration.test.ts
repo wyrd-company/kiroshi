@@ -739,6 +739,14 @@ describe("plugin manifest schemas", () => {
     // Only the choices the combined limits accept are left to offer.
     const { schemas, contradictions } = mergeConfigurationSchemas({ "acme.notes": notes }, { "acme.notes": { settings: { format: { type: "string", minLength: 6 } } } });
     assert.deepEqual([contradictions, schemas["acme.notes"]!.settings.format!.enum], [[], ["markdown", "summary"]]);
+    // So are those of a setting only one of the two schemas declares.
+    const days = { settings: { days: { type: "integer", enum: [7, 30], minimum: 30 } } } satisfies PluginConfigurationSchema;
+    for (const [manifests, bases] of [[{ "acme.days": days }, {}], [{}, { "acme.days": days }], [{ "acme.days": days }, { "acme.days": { settings: {} } }], [{ "acme.days": { settings: {} } }, { "acme.days": days }]] as const) {
+      assert.deepEqual(mergeConfigurationSchemas(manifests, bases).schemas["acme.days"]!.settings.days!.enum, [30]);
+    }
+    assert.deepEqual(days.settings.days.enum, [7, 30], "the declared schema stays as it was");
+    const stale = { "acme.days": { settings: { days: { type: "integer", enum: [7], minimum: 30 } } } } satisfies Record<string, PluginConfigurationSchema>;
+    assert.deepEqual(mergeConfigurationSchemas({}, stale).schemas, stale, "an impossible older base schema stays as published");
   });
 
   it("validates base values and personal values against the manifest schema", () => {

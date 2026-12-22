@@ -16,7 +16,7 @@ for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", 
 }
 const load = (file) => import(pathToFileURL(join(scratch, file)).href);
 const { applyEdit, declaredEnabled, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
-const { createPluginSettings, missingAccess, settingsSnapshot, shownConflicts, shownValues } = await load("host/plugin-settings.ts");
+const { configuredPlugins, createPluginSettings, missingAccess, savedSettings, settingsSnapshot, shownConflicts, shownValues } = await load("host/plugin-settings.ts");
 const { KiroshiOperationError } = await load("host/activation.ts");
 const { createSettingsSectionScope } = await load("frontend-extensions/index.ts");
 
@@ -89,7 +89,7 @@ describe("where an edit lands", () => {
 /** A Controller holding one user's layers. `limit` above `max` is refused, for any plugin. */
 function fakeActivation({ layers = [], max = 100 } = {}) {
   const base = { id: "base", name: "Team base", plugins: { [P]: { enabled: true, settings: { limit: 10 } } } };
-  const server = { revision: 1, layers, max, offline: false, requests: [], respond: null, held: null, stopped: [] };
+  const server = { revision: 1, layers, max, offline: false, requests: [], respond: null, held: null, stopped: [], lastValid: null };
   const conflictsOf = (candidate) =>
     candidate.flatMap((entry) =>
       Object.entries(entry.plugins).flatMap(([pluginId, { settings = {} }]) =>
@@ -112,6 +112,7 @@ function fakeActivation({ layers = [], max = 100 } = {}) {
     }
     const conflicts = conflictsOf(server.layers);
     for (const pluginId of server.stopped) if (conflicts.length > 0) Object.assign(plugins[pluginId], { enabled: false, settings: {} });
+    if (conflicts.length > 0 && server.lastValid) for (const [pluginId, settings] of Object.entries(server.lastValid)) plugins[pluginId].settings = settings;
     return structuredClone({
       base: { target: { revision: 1, layer: base } },
       session: { activeBaseRevision: 1, targetBaseRevision: 1, latestBaseRevision: 1, updatePending: false, rolledBack: conflicts.length > 0 },
@@ -252,6 +253,67 @@ describe("the settings controller", () => {
     await settings.edit(P, { settings: { limit: 40 } });
     await settings.save(P);
     assert.deepEqual(activation.server.layers[0].plugins[P], { enabled: false, settings: { limit: 40 } });
+  });
+
+  test("repairing one setting keeps every other value the user had saved", async () => {
+    const saved = [layer("work", { [P]: { enabled: true, settings: { tags: ["a", "b", "c"] } } }), layer("personal", { [P]: { enabled: true, settings: { limit: 90 } } })];
+    const activation = fakeActivation({ layers: saved, max: 50 });
+    activation.server.lastValid = { [P]: { limit: 10, tags: ["a"] } };
+    const settings = createPluginSettings(activation);
+    await settings.reload();
+    const { configuration } = settings.getState();
+    assert.deepEqual(configuration.effective.plugins[P].settings, { limit: 10, tags: ["a"] });
+    const { tags } = shownValues(settings.getState(), P).settings;
+    assert.deepEqual(tags, ["a", "b", "c"], "the page edits what is saved, not the older value in use");
+    assert.equal(shownValues(settings.getState(), P).settings.limit, 90);
+    const { sources } = savedSettings(configuration, P);
+    assert.deepEqual([sources.tags.layerName, sources.limit.layerName], ["work", "personal"]);
+    await settings.edit(P, { settings: { tags: [...tags, "d"], limit: 40 } });
+    await settings.save(P);
+    assert.deepEqual(activation.server.layers[1].plugins[P].settings, { tags: ["a", "b", "c", "d"], limit: 40 });
+  });
+
+  test("a plugin whose settings are all refused still has a card", async () => {
+    const { settings } = await start({ layers: [layer("personal", { "acme.gone": { enabled: true, settings: { limit: 90 } } })], max: 50 });
+    const { configuration } = settings.getState();
+    assert.deepEqual(configuredPlugins({ ...configuration, effective: { ...configuration.effective, plugins: {} } }), [P, "acme.gone"]);
+  });
+
+  test("a plugin's own save replaces an older draft of the same setting", async () => {
+    const { settings, server } = await start();
+    const host = settings.hostCalls(P);
+    const draft = () => settings.getState().drafts[P]?.edit;
+    await settings.edit(P, { settings: { limit: 500, kept: 1 } });
+    assert.equal((await host.updateSettings({ limit: 500 })).ok, false);
+    assert.deepEqual(draft().settings, { limit: 500, kept: 1 }, "a refused save leaves the draft alone");
+    assert.equal((await host.updateSettings({ limit: 20 })).ok, true);
+    assert.deepEqual(draft().settings, { kept: 1 });
+    assert.equal(shownValues(settings.getState(), P).settings.limit, 20);
+    await until(() => shownConflicts(settings.getState(), P).length === 0);
+
+    // An edit made after the plugin's save began is newer than it.
+    let answer;
+    server.held = new Promise((done) => (answer = done));
+    const saving = host.updateSettings({ limit: 30, kept: 2 });
+    await settings.edit(P, { settings: { limit: 35 } });
+    answer();
+    await saving;
+    assert.deepEqual(draft().settings, { limit: 35 });
+
+    // Save chosen while the plugin's save waits uses the draft as that save leaves it.
+    const [, , last] = await Promise.all([host.updateSettings({ limit: 40 }), settings.save(P), host.resetSetting("kept")]);
+    assert.equal(last.ok, true);
+    assert.equal(draft(), undefined);
+    assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 40 });
+  });
+
+  test("a plugin's own save survives an older draft that resets the plugin", async () => {
+    const { settings, server } = await start({ layers: [layer("personal", { [P]: { enabled: true, settings: { limit: 90, a: 1 } } })], max: 50 });
+    await settings.edit(P, { resetPlugin: true });
+    assert.equal((await settings.hostCalls(P).updateSettings({ limit: 40 })).ok, true);
+    assert.deepEqual(shownValues(settings.getState(), P).settings, { limit: 40 });
+    await settings.save(P);
+    assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 40 });
   });
 
   test("conflicting plugins are repaired together", async () => {

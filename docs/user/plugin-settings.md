@@ -75,7 +75,7 @@ A plugin with no `frontend` gets the same settings card. The settings stay edita
 | `string` | `minLength`, `maxLength` | Text field |
 | `number`, `integer` | `minimum`, `maximum` | Number field |
 | `array` of `string`, `number` or `integer` | `minItems`, `maxItems` | List with add and remove |
-| `array` whose `items` declare `enum` | `minItems`, `maxItems` | Checkboxes |
+| `array` whose `items` declare `enum` | `minItems`, `maxItems` | List with a menu of those values to add. It keeps their order and can repeat one |
 | any other `array`, and `object` | `minItems`, `maxItems` for an array | JSON editor |
 
 - Any type can declare `enum`, which renders a menu of those values.
