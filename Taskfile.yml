@@ -4,6 +4,7 @@ tasks:
   check:
     desc: Check documentation, published user docs, generated references and schemas, scripts, the Kiroshi service after a frozen install, the Kiroshi change set, the frontend extension package, the service contract and the Kiroshi client
     cmds:
+      - intentional check
       - node scripts/check-docs.mjs
       - node scripts/sync-user-schemas.mjs --check
       - node scripts/check-user-docs.mjs
