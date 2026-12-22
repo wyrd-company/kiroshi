@@ -11,6 +11,8 @@ const state = {
   latest: null,
   personalDraft: [],
   personalDirty: false,
+  personalDraftVersion: 0,
+  personalDraftResetVersion: 0,
   editingLayer: null,
   pollTimer: null,
   activeAttempt: null,
@@ -228,6 +230,13 @@ function renderEffective() {
   }
 }
 
+function setPersonalDraft(layers, dirty = true) {
+  state.personalDraft = layers;
+  state.personalDirty = dirty;
+  state.personalDraftVersion += 1;
+  if (!dirty) state.personalDraftResetVersion += 1;
+}
+
 function renderPersonalLayers() {
   const list = $("personal-layers-list");
   list.replaceChildren();
@@ -280,8 +289,7 @@ function renderPersonalLayers() {
     upBtn.addEventListener("click", () => {
       const next = [...state.personalDraft];
       [next[index - 1], next[index]] = [next[index], next[index - 1]];
-      state.personalDraft = next;
-      state.personalDirty = true;
+      setPersonalDraft(next, true);
       renderPersonalLayers();
     });
 
@@ -294,8 +302,7 @@ function renderPersonalLayers() {
     downBtn.addEventListener("click", () => {
       const next = [...state.personalDraft];
       [next[index + 1], next[index]] = [next[index], next[index + 1]];
-      state.personalDraft = next;
-      state.personalDirty = true;
+      setPersonalDraft(next, true);
       renderPersonalLayers();
     });
 
@@ -312,8 +319,10 @@ function renderPersonalLayers() {
     delBtn.textContent = "Remove";
     delBtn.setAttribute("aria-label", `Remove layer ${layer.name}`);
     delBtn.addEventListener("click", () => {
-      state.personalDraft = state.personalDraft.filter((candidate) => candidate !== layer);
-      state.personalDirty = true;
+      setPersonalDraft(
+        state.personalDraft.filter((candidate) => candidate !== layer),
+        true,
+      );
       if (state.editingLayer === layer) closePersonalEditor();
       renderPersonalLayers();
     });
@@ -452,7 +461,7 @@ function renderHistory() {
   }
 }
 
-function renderWorkspace(populateEditors = false, keepDraft = false) {
+function renderWorkspace({ populatePersonal = false, populateBase = false, keepPersonalDraft = false } = {}) {
   const { user, session, personal, conflicts, pendingConflicts } = state.data;
   $("signin-view").hidden = true;
   $("workspace-view").hidden = false;
@@ -500,15 +509,14 @@ function renderWorkspace(populateEditors = false, keepDraft = false) {
     rollbackList.replaceChildren();
   }
 
-  if (populateEditors || !(state.personalDirty || keepDraft)) {
-    state.personalDraft = structuredClone(personal.layers);
-    state.personalDirty = false;
+  if (populatePersonal || !(state.personalDirty || keepPersonalDraft)) {
+    setPersonalDraft(structuredClone(personal.layers), false);
     closePersonalEditor();
   }
 
   renderEffective();
   renderPersonalLayers();
-  renderBaseTab(populateEditors);
+  renderBaseTab(populateBase);
   renderHistory();
 }
 
@@ -547,19 +555,24 @@ function followEvents() {
 let latestLoad = Promise.resolve(false);
 let loadCount = 0;
 /** Whether the next answer also refills the editors: asked for by a read that a newer one replaced. */
-let populateNext = false;
+let populatePersonalNext = false;
+let populateBaseNext = false;
 
 /** Drops every read still running, such as when the session ends. */
 function dropLoads() {
   loadCount += 1;
   latestLoad = Promise.resolve(false);
-  populateNext = false;
+  populatePersonalNext = false;
+  populateBaseNext = false;
 }
 
 /** Reads the configuration and shows it. Resolves to whether the page has a configuration to show. */
 function loadConfiguration(populateEditors = false) {
+  const populatePersonal = typeof populateEditors === "boolean" ? populateEditors : Boolean(populateEditors.populatePersonal);
+  const populateBase = typeof populateEditors === "boolean" ? populateEditors : Boolean(populateEditors.populateBase);
   loadCount += 1;
-  populateNext ||= populateEditors;
+  populatePersonalNext ||= populatePersonal;
+  populateBaseNext ||= populateBase;
   latestLoad = readConfiguration(loadCount);
   return latestLoad;
 }
@@ -588,16 +601,18 @@ async function readConfiguration(count) {
     showToast(res.body?.error?.message || "Failed to load configuration.", true);
     return false;
   }
-  const populateEditors = populateNext;
-  populateNext = false;
+  const populatePersonal = populatePersonalNext;
+  const populateBase = populateBaseNext;
+  populatePersonalNext = false;
+  populateBaseNext = false;
   // A personal draft in progress keeps the revision it started from, so saving it reports the conflict
   // instead of overwriting a change made elsewhere.
-  const editing = !populateEditors && state.data !== null && (state.personalDirty || !$("personal-layer-editor").hidden);
+  const editing = !populatePersonal && state.data !== null && (state.personalDirty || !$("personal-layer-editor").hidden);
   state.latest = res.body;
   state.data = editing ? { ...res.body, personal: state.data.personal } : res.body;
-  renderWorkspace(populateEditors, editing);
+  renderWorkspace({ populatePersonal, populateBase, keepPersonalDraft: editing });
   if (state.events === null) followEvents();
-  if (populateEditors) await policyUi.loadAll();
+  if (populatePersonal) await policyUi.loadAll();
   return true;
 }
 
@@ -605,12 +620,21 @@ async function readConfiguration(count) {
  * Shows a save's answer, unless a read already showed its revision or a later one, then reads again
  * for a change that neither holds. Revisions only ever rise.
  */
-function showSaved(configuration, populateEditors) {
+function showSaved(configuration, { populateBase = false, keepPersonalDraft = false, personalBase = null } = {}) {
   const { latest } = state;
   const isNewer = latest === null || configuration.personal.revision > latest.personal.revision || configuration.base.latest.revision > latest.base.latest.revision;
   if (isNewer) state.latest = configuration;
-  state.data = state.latest;
-  renderWorkspace(populateEditors);
+  if (keepPersonalDraft) {
+    const currentPersonal = state.data?.personal ?? null;
+    const nextPersonal =
+      personalBase && (currentPersonal === null || personalBase.revision > currentPersonal.revision)
+        ? personalBase
+        : (currentPersonal ?? state.latest.personal);
+    state.data = { ...state.latest, personal: nextPersonal };
+  } else {
+    state.data = state.latest;
+  }
+  renderWorkspace({ populateBase, keepPersonalDraft });
   reloadConfiguration();
 }
 
@@ -696,8 +720,7 @@ async function signOut() {
     state.session = "";
     state.data = null;
     state.latest = null;
-    state.personalDraft = [];
-    state.personalDirty = false;
+    setPersonalDraft([], false);
     closePersonalEditor();
     policyUi.reset();
     sessionStorage.removeItem(SESSION_KEY);
@@ -745,8 +768,7 @@ function wireEvents() {
     if (!state.personalDirty) dropPersonalDraft();
   });
   $("personal-load-example-btn").addEventListener("click", () => {
-    state.personalDraft = structuredClone(state.data.examples.personalLayers);
-    state.personalDirty = true;
+    setPersonalDraft(structuredClone(state.data.examples.personalLayers), true);
     closePersonalEditor();
     $("personal-error-box").hidden = true;
     renderPersonalLayers();
@@ -775,7 +797,7 @@ function wireEvents() {
     }
     const layer = { id, name, plugins };
     if (state.editingLayer === null) {
-      state.personalDraft = [...state.personalDraft, layer];
+      setPersonalDraft([...state.personalDraft, layer], true);
     } else {
       const targetIndex = state.personalDraft.indexOf(state.editingLayer);
       if (targetIndex === -1) {
@@ -785,9 +807,8 @@ function wireEvents() {
       }
       const next = [...state.personalDraft];
       next[targetIndex] = layer;
-      state.personalDraft = next;
+      setPersonalDraft(next, true);
     }
-    state.personalDirty = true;
     $("personal-error-box").hidden = true;
     closePersonalEditor();
     renderPersonalLayers();
@@ -815,8 +836,11 @@ function wireEvents() {
 
   $("personal-save-btn").addEventListener("click", async () => {
     const btn = $("personal-save-btn");
+    if (btn.disabled) return;
     btn.disabled = true;
     const { session } = state;
+    const sentDraftVersion = state.personalDraftVersion;
+    const sentResetVersion = state.personalDraftResetVersion;
     try {
       const res = await api("configuration/personal", {
         method: "PUT",
@@ -840,9 +864,23 @@ function wireEvents() {
         return;
       }
       $("personal-error-box").hidden = true;
-      state.personalDirty = false;
-      showSaved(res.body.configuration, false);
-      showToast(`Saved personal layers (rev ${res.body.configuration.personal.revision}). Changes applied immediately.`);
+      const draftChanged = state.personalDirty && state.personalDraftVersion !== sentDraftVersion;
+      const editorOpen = !$("personal-layer-editor").hidden;
+      const keepPersonalDraft = draftChanged || editorOpen;
+      const canRebasePersonal = state.personalDraftResetVersion === sentResetVersion;
+      state.personalDirty = draftChanged;
+      showSaved(res.body.configuration, {
+        keepPersonalDraft,
+        personalBase: canRebasePersonal ? res.body.configuration.personal : null,
+      });
+      const savedRev = res.body.configuration.personal.revision;
+      if (draftChanged) {
+        showToast(`Saved earlier personal layers (rev ${savedRev}). Newer draft edits are still unsaved.`);
+      } else if (editorOpen) {
+        showToast(`Saved personal layers (rev ${savedRev}). Unapplied edits in the open layer editor were kept.`);
+      } else {
+        showToast(`Saved personal layers (rev ${savedRev}). Changes applied immediately.`);
+      }
     } finally {
       btn.disabled = false;
     }
@@ -869,7 +907,9 @@ function wireEvents() {
 
   $("base-reload-latest-btn").addEventListener("click", async () => {
     $("base-error-box").hidden = true;
-    if (await loadConfiguration(true)) showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
+    if (await loadConfiguration({ populateBase: true })) {
+      showToast(`Reloaded latest base revision (rev ${state.data.base.latest.revision}).`);
+    }
   });
 
   const parseBaseForm = () => {
@@ -914,6 +954,8 @@ function wireEvents() {
 
   $("base-owner-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    const btn = $("base-publish-btn");
+    if (btn.disabled) return;
     let parsed;
     try {
       parsed = parseBaseForm();
@@ -925,9 +967,14 @@ function wireEvents() {
       $("base-layer-json").focus();
       return;
     }
-    const btn = $("base-publish-btn");
     btn.disabled = true;
     const { session } = state;
+    const sentBaseForm = {
+      expectedRevision: $("base-expected-rev").value,
+      summary: $("base-summary").value,
+      layerJson: $("base-layer-json").value,
+      schemasJson: $("base-schemas-json").value,
+    };
     try {
       const res = await api("configuration/base", { method: "POST", body: parsed });
       if (state.session !== session) return;
@@ -948,8 +995,24 @@ function wireEvents() {
         return;
       }
       $("base-error-box").hidden = true;
-      showSaved(res.body.configuration, true);
-      showToast(`Published team base revision ${res.body.published.revision}. Applies to users at next sign-in.`);
+      const baseChanged =
+        $("base-expected-rev").value !== sentBaseForm.expectedRevision ||
+        $("base-summary").value !== sentBaseForm.summary ||
+        $("base-layer-json").value !== sentBaseForm.layerJson ||
+        $("base-schemas-json").value !== sentBaseForm.schemasJson;
+      const keepPersonalDraft = state.personalDirty || !$("personal-layer-editor").hidden;
+      showSaved(res.body.configuration, {
+        populateBase: !baseChanged,
+        keepPersonalDraft,
+      });
+      if (baseChanged && $("base-expected-rev").value === sentBaseForm.expectedRevision) {
+        $("base-expected-rev").value = String(res.body.published.revision);
+      }
+      if (baseChanged) {
+        showToast(`Published team base revision ${res.body.published.revision}. Newer edits in the Team Base editor were kept.`);
+      } else {
+        showToast(`Published team base revision ${res.body.published.revision}. Applies to users at next sign-in.`);
+      }
     } finally {
       btn.disabled = false;
     }
