@@ -15,8 +15,9 @@
 //   declaring `bundleDependencies`, so clean installations outside this checkout need no workspace
 //   `link:` protocol and hit no Node.js node_modules type-stripping restrictions.
 // - Bundles `frontend/dist/`, `frontend/provenance.json`, `LICENSE`, and `NOTICE.txt`.
-// - Audits the generated tarball for absence of dev state, test files, secrets, symlinks, and
-//   workspace link specifiers, and writes `npm-artifact.json` with SHA-256 and SHA-512 SRI digests.
+// - Audits the generated tarball for absence of dev state, test files, secrets, symlinks,
+//   frontend source maps, and workspace link specifiers, and writes `npm-artifact.json` with
+//   SHA-256 and SHA-512 SRI digests.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -166,6 +167,14 @@ export function auditNpmTarball(tarballPath) {
   const tsInNodeModules = normalized.filter((path) => path.startsWith("node_modules/") && path.endsWith(".ts"));
   if (tsInNodeModules.length > 0) {
     throw new Error(`Bundled node_modules contains TypeScript files: ${tsInNodeModules.join(", ")}`);
+  }
+
+  // Ensure no source maps are shipped in frontend/dist/.
+  const frontendSourceMaps = normalized.filter((path) => path.startsWith("frontend/dist/") && /\.map$/iu.test(path));
+  if (frontendSourceMaps.length > 0) {
+    throw new Error(
+      `Packed npm tarball contains forbidden source maps in frontend/dist/: ${frontendSourceMaps.slice(0, 10).join(", ")}${frontendSourceMaps.length > 10 ? ` (+${frontendSourceMaps.length - 10} more)` : ""}`,
+    );
   }
 
   return { entryCount: normalized.length, entries: normalized, packageJson: pkg };
