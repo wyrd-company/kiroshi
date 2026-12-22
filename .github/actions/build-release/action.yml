@@ -1,0 +1,59 @@
+name: Build Kiroshi GitHub Release provenance files
+description: Writes the pinned release provenance manifest and license notices for the public GitHub Release.
+inputs:
+  target:
+    description: Build target name passed by release-chain build.yml
+    required: true
+  output-directory:
+    description: Directory where GitHub Release files are written
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26.14.0"
+        package-manager-cache: false
+    - name: Write release provenance and license files
+      shell: bash
+      env:
+        OUT_DIR: ${{ inputs.output-directory }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$OUT_DIR"
+        cp LICENSE "$OUT_DIR/LICENSE"
+        node --input-type=module - <<'JS'
+        import { createHash } from "node:crypto";
+        import { execFileSync } from "node:child_process";
+        import { readFileSync, writeFileSync } from "node:fs";
+        import { join } from "node:path";
+
+        const outDir = process.env.OUT_DIR;
+        const pkg = JSON.parse(readFileSync("packages/service/package.json", "utf8"));
+        const inputPath = "release-inputs/v0.1.17.json";
+        const inputBytes = readFileSync(inputPath);
+        const releaseInput = JSON.parse(inputBytes.toString("utf8"));
+        const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+        const provenance = {
+          schema: 1,
+          product: "kiroshi",
+          version: pkg.version,
+          revision,
+          target: process.env.TARGET,
+          releaseInput: {
+            path: inputPath,
+            tag: releaseInput.tag,
+            commit: releaseInput.commit,
+            tree: releaseInput.tree,
+            version: releaseInput.version,
+            sha256: createHash("sha256").update(inputBytes).digest("hex"),
+          },
+          artifacts: {
+            npm: `@wyrd-company/kiroshi@${pkg.version}`,
+            containerImage: `ghcr.io/wyrd-company/kiroshi:${pkg.version}`,
+            devContainerFeature: `ghcr.io/wyrd-company/kiroshi-features/kiroshi:${pkg.version}`,
+          },
+        };
+        writeFileSync(join(outDir, `kiroshi-${pkg.version}-provenance.json`), `${JSON.stringify(provenance, null, 2)}\n`, "utf8");
+        JS

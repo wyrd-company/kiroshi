@@ -1,0 +1,73 @@
+name: Smoke test candidate Kiroshi container image by digest
+description: Pulls the digest-pinned candidate container image and verifies non-root execution, version/provenance, /healthz, and clean SIGTERM shutdown.
+inputs:
+  image:
+    description: Full GHCR image name
+    required: true
+  digest:
+    description: Staged sha256:<64-hex> digest
+    required: true
+  image-ref:
+    description: Digest-pinned image reference (image@sha256:...)
+    required: true
+  version:
+    description: Expected Kiroshi version
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Pull and smoke test candidate container image
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image-ref }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        docker pull "$IMAGE_REF"
+        uid="$(docker run --rm --entrypoint id "$IMAGE_REF" -u)"
+        if [[ "$uid" != "10001" ]]; then
+          echo "::error::Expected container UID 10001, got $uid"
+          exit 1
+        fi
+        version_json="$(docker run --rm --entrypoint kiroshi "$IMAGE_REF" version --json)"
+        echo "$version_json"
+        jq -e --arg v "$VERSION" \
+          '.version == $v and .frontend.bundled == true and .notices.license == true and .notices.notice == true' \
+          <<<"$version_json" >/dev/null
+        name="kiroshi-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        vol="kiroshi-smoke-vol-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        cleanup() {
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          docker volume rm -f "$vol" >/dev/null 2>&1 || true
+        }
+        trap cleanup EXIT
+        docker volume create "$vol" >/dev/null
+        docker run -d --name "$name" \
+          -p 127.0.0.1:13780:3780 \
+          -v "${vol}:/var/lib/kiroshi" \
+          -e KIROSHI_ROLE=controller \
+          -e KIROSHI_ORIGIN=http://127.0.0.1:13780 \
+          -e KIROSHI_LISTEN=0.0.0.0:3780 \
+          "$IMAGE_REF" >/dev/null
+        ready=0
+        for _ in $(seq 1 30); do
+          if curl -fsS http://127.0.0.1:13780/healthz >/tmp/healthz.json 2>/dev/null; then
+            ready=1
+            break
+          fi
+          sleep 1
+        done
+        if [[ "$ready" -ne 1 ]]; then
+          docker logs "$name" || true
+          echo "::error::Candidate container did not become healthy on /healthz."
+          exit 1
+        fi
+        cat /tmp/healthz.json
+        jq -e '.status == "ok"' /tmp/healthz.json >/dev/null
+        docker stop -t 10 "$name" >/dev/null
+        exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$name")"
+        if [[ "$exit_code" != "0" ]]; then
+          echo "::error::Expected clean SIGTERM exit code 0, got $exit_code"
+          exit 1
+        fi
+        echo "PASS smoke-image $IMAGE_REF ($VERSION)"

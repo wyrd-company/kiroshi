@@ -1,0 +1,61 @@
+name: Publish docs to wyrd.foo
+
+# Called by release.yml as the wyrd-foo release hook for kiroshi-docs (which depends on kiroshi,
+# so both code+docs releases and docs-only releases publish through this single hook).
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Release tag to publish; empty for the tag the caller runs at
+        type: string
+        default: ""
+      dry-run:
+        description: Compute and commit into a clone of wyrd.foo without pushing
+        type: boolean
+        default: false
+    secrets:
+      WYRD_TOOLS_DOCS_PUBLISHER_APP_ID:
+        required: true
+      WYRD_TOOLS_DOCS_PUBLISHER_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag or commit to publish
+        type: string
+        required: true
+      feature:
+        description: Feature Kiroshi on the wyrd.foo front page
+        type: boolean
+        default: false
+      feature-days:
+        description: How long the feature lasts, in days
+        type: string
+        default: "14"
+      feature-reason:
+        description: Short feature reason (default New release)
+        type: string
+        default: ""
+      dry-run:
+        description: Push nothing to wyrd.foo
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish to wyrd.foo
+    permissions:
+      contents: read
+    uses: wyrd-company/wyrd.foo/.github/workflows/publish-docs.yml@v2
+    with:
+      ref: ${{ inputs.ref || github.ref_name }}
+      feature: ${{ inputs.feature || false }}
+      feature-product: ""
+      feature-days: ${{ inputs.feature-days || '14' }}
+      feature-reason: ${{ inputs.feature-reason || '' }}
+      dry-run: ${{ inputs.dry-run || false }}
+    secrets:
+      WYRD_TOOLS_DOCS_PUBLISHER_APP_ID: ${{ secrets.WYRD_TOOLS_DOCS_PUBLISHER_APP_ID }}
+      WYRD_TOOLS_DOCS_PUBLISHER_PRIVATE_KEY: ${{ secrets.WYRD_TOOLS_DOCS_PUBLISHER_PRIVATE_KEY }}

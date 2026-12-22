@@ -1,0 +1,42 @@
+name: Smoke test candidate Kiroshi Dev Container Feature by digest
+description: Pulls the digest-pinned Feature and collection from GHCR and tests installation and startup against the staged npm package.
+inputs:
+  feature:
+    description: Full GHCR Feature repository
+    required: true
+  digest:
+    description: Feature manifest sha256:<64-hex> digest
+    required: true
+  feature-ref:
+    description: Digest-pinned Feature reference
+    required: true
+  collection-ref:
+    description: Digest-pinned collection metadata reference
+    required: true
+  version:
+    description: Expected release version
+    required: true
+  npm-directory:
+    description: Directory holding packed npm tarballs and intentional-release-npm.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26.14.0"
+        package-manager-cache: false
+    - name: Smoke test candidate Dev Container Feature
+      shell: bash
+      env:
+        FEATURE_REF: ${{ inputs.feature-ref }}
+        COLLECTION_REF: ${{ inputs.collection-ref }}
+        VERSION: ${{ inputs.version }}
+        NPM_DIR: ${{ inputs.npm-directory }}
+      run: |
+        set -euo pipefail
+        node scripts/packaging/smoke-devcontainer-feature.mjs \
+          --feature-ref "$FEATURE_REF" \
+          --collection-ref "$COLLECTION_REF" \
+          --version "$VERSION" \
+          --npm-directory "$NPM_DIR"

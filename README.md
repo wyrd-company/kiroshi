@@ -2,7 +2,7 @@
 
 Kiroshi brings your team's tools into T3 Code Desktop through plugins.
 
-Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host design](docs/technical-designs/plugin-host.yml).
+Read the [user documentation on wyrd.foo](https://wyrd.foo/docs/kiroshi) (source in [docs/user/](docs/user/)), or explore the [product vision](docs/concepts/kiroshi.yml) and [plugin host design](docs/technical-designs/plugin-host.yml).
 
 - [Release routine](docs/technical-designs/release-routine.yml) describes how each stock T3 Code release becomes base Kiroshi.
 - [Release inputs](release-inputs/README.md) pin each upstream release and explain how to build its stock reference, verify the matching Desktop and open the reference in it.
@@ -18,15 +18,16 @@ Read the [product vision](docs/concepts/kiroshi.yml) or explore the [plugin host
 - [Assumptions](docs/assumptions/) and [experiments](docs/spikes/) distinguish what we expect from what we have verified.
 - [Risks](docs/risks/) describe what could go wrong and how to respond. Likelihood and impact are initial estimates on a scale from 1 to 5.
 
-## Planned releases
+## Releases
 
 | Delivery format | Package or registry path | Guide |
 | --- | --- | --- |
 | npm package | `@wyrd-company/kiroshi` | [npm packaging and operations](docs/packaging/npm.md) |
 | GitHub Container Registry image | `ghcr.io/wyrd-company/kiroshi` | [GHCR container image deployment](docs/packaging/container-image.md) |
 | Dev Container Feature | `ghcr.io/wyrd-company/kiroshi-features/kiroshi` | [Dev Container Feature guide](docs/packaging/devcontainer-feature.md) |
+| Published documentation | `wyrd.foo/docs/kiroshi` | [User documentation source](docs/user/docs.yml) |
 
-Each format runs the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server, or both in combined mode, which is the complete standalone installation. See the [release staging and publication runbook](docs/packaging/release-runbook.md) for binding one accepted revision across all three formats and rehearsing against isolated test registries.
+Each format runs the Kiroshi Controller alone, a Kiroshi Agent alongside a T3 Code server, or both in combined mode, which is the complete standalone installation. Releases are versioned with Intentional and built, smoke-tested, gated, and published through Intentional Release (`release-chain`); see the [release runbook](docs/packaging/release-runbook.md).
 
 ## Checks
 
