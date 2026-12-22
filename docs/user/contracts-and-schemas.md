@@ -8,12 +8,13 @@ order: 10
 
 # Contracts and JSON Schemas
 
-Kiroshi publishes machine-readable JSON Schemas for its public extension points, plugin package manifests, layered configuration documents, HTTP/WebSocket service API, and Controller-to-Agent protocol. Every schema is synchronized directly from Kiroshi's contract definitions and checked on every commit.
+Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, public extension points, plugin package manifests, layered configuration documents, HTTP/WebSocket service API, and Controller-to-Agent protocol. Every schema is synchronized directly from Kiroshi's contract definitions and checked on every commit.
 
 ## Published JSON Schemas
 
 | Contract | Schema file | Definitions | Covers |
 | --- | --- | --- | --- |
+| Kiroshi runtime configuration | [configuration.schema.v1.json](schemas/configuration.schema.v1.json) | 5 | Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings, and MCP adapter settings |
 | Kiroshi frontend extension contract 1.0 | [frontend-extensions.schema.v1.json](schemas/frontend-extensions.schema.v1.json) | 38 | Frontend plugin declarations, the five Desktop UI extension points, lifecycle payloads, and thread field values |
 | Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 28 | Team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
 | Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 25 | Package `kiroshi` manifests, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
