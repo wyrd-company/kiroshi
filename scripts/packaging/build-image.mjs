@@ -72,6 +72,9 @@ function prepareDockerBuildContext({
   if (resolvedIntegrity) buildArgs.push("--build-arg", `KIROSHI_PACKAGE_INTEGRITY=${resolvedIntegrity}`);
   if (npmRegistry) buildArgs.push("--build-arg", `KIROSHI_NPM_REGISTRY=${npmRegistry}`);
   if (network) buildArgs.push("--network", network);
+  // Disable BuildKit's inline provenance attestation manifest so docker push writes one clean image
+  // manifest without racing GHCR package creation; release-chain attests OCI provenance separately.
+  buildArgs.push("--provenance=false");
   buildArgs.push(...extraBuildArgs);
 
   return { contextDir, buildArgs, resolvedVersion, resolvedRevision, resolvedSha256, resolvedIntegrity };
