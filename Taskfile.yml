@@ -40,6 +40,7 @@ tasks:
   test:
     desc: Install locked package dependencies and run all script and package test suites
     cmds:
+      - pnpm --dir packages/service install --frozen-lockfile
       - node --test scripts/
       - node --test scripts/packaging/oci-client.test.mjs scripts/packaging/release-stage.test.mjs scripts/packaging/check-upstream-freshness.test.mjs
       - node scripts/generate-user-reference.mjs --check
