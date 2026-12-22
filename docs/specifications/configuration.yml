@@ -8,46 +8,7 @@ relationships:
 description: |
   Runtime configuration controls how every [Kiroshi Controller](../terms/kiroshi-controller.yml), [Kiroshi Agent](../terms/kiroshi-agent.yml), combined-mode installation, process supervisor, and Codex MCP stdio adapter starts and retrieves its secrets. It is distinct from [layered plugin configuration](layered-configuration.yml), which manages team and personal plugin settings through the Controller API after startup.
 
-  One JSON Schema 2020-12 document, [configuration.schema.v1.json](configuration.schema.v1.json), defines the complete configuration structure, field types, defaults, path fields, secret-source shapes, and documented cross-tool aliases. Generated user reference documentation in [CLI and configuration reference](../user/cli-and-configuration.md), published schema copies, and CLI option validation all derive from this single schema and are verified by `task check`.
-
-  ## Files, discovery, and path resolution
-
-  Every persistent runtime setting lives in a `kebab-case` YAML configuration file (`.yml`). Only meta-options (`--config` / `-c` / `KIROSHI_CONFIG`, `--help` / `-h`, `--version` / `-v`) and per-invocation inputs (`--json`, `--no-color`, `--rollback`, `--enroll-only`, `--retry-enroll`, `--oidc-client-secret-stdin`, `--agent-enroll-code-stdin`, and one-shot `mcp-adapter` action flags) remain outside the file.
-
-  Because Kiroshi's Controller, Agent, and combined modes run together or share one installation lifecycle, all roles share one `config.yml` shape with top-level sections per concept (`tls`, `oidc`, `agent`, `vault`, `supervisor`, `mcp-adapter`, `staging`).
-
-  Under default discovery, Kiroshi loads optional configuration files in order:
-
-  1. System configuration file: `/etc/kiroshi/config.yml`.
-  2. User configuration file: `$XDG_CONFIG_HOME/kiroshi/config.yml` when `XDG_CONFIG_HOME` is set, non-empty, and absolute; otherwise `~/.config/kiroshi/config.yml`.
-
-  Passing `--config <path>` (or `-c <path>`) or setting `KIROSHI_CONFIG` replaces default discovery and fails immediately if the specified file is missing or unreadable. Under default discovery, absent optional files are skipped while unreadable or invalid files fail immediately. Kiroshi is a self-hosted service and CLI rather than a project-local repository tool and does not load repository-local dotfiles or `/etc/kiroshi/policy.yml`.
-
-  Relative path values are resolved safely per layer: a leading `~/` expands to the user's home directory with no other tilde or shell expansion; relative paths declared in a configuration file (including `unix://` socket paths, TLS bundles, secret `file` paths, and `command[0]` values containing a path separator) resolve against the declaring file's directory; relative paths supplied by environment variables or CLI flags resolve against the current working directory; and bare executable names in `command[0]` (no path separator) resolve strictly via `PATH`.
-
-  ## Precedence, naming, and merging
-
-  Layers apply from lowest to highest precedence: built-in defaults, system file (`/etc/kiroshi/config.yml`), user file (`$XDG_CONFIG_HOME/kiroshi/config.yml` or `~/.config/kiroshi/config.yml`), environment variables, and CLI flags. When `--config` / `-c` or `KIROSHI_CONFIG` is set, that single file replaces both default files.
-
-  Environment variable names derive mechanically from YAML paths as `KIROSHI_UPPER_SNAKE_CASE` (for example `oidc.client-id` becomes `KIROSHI_OIDC_CLIENT_ID`). Documented cross-tool aliases sit in the environment layer with deterministic precedence: `KIROSHI_VAULT_ADDRESS` > `BAO_ADDR` > `VAULT_ADDR` for `vault.address`, and `KIROSHI_VAULT_AUTH_TOKEN` > `BAO_TOKEN` > `VAULT_TOKEN` for top-level `vault.auth.token`. `NO_COLOR` unconditionally disables terminal colour. CLI flag names derive mechanically as `--kebab-case` (with `--no-<flag>` negation for every boolean setting). Literal secret fields (`value`, `vault.auth.token`, `vault.auth.secret-id`) are never exposed as CLI flags. List settings (`owners`, `pairing-origins`, `command`) use JSON array encoding in environment variables and CLI flags, where `[]` clears an inherited list.
-
-  Mappings merge key by key across layers, except per-secret source mappings (`oidc.client-secret`, `agent.enroll-code`) and OpenBao/Vault `auth` mappings (`vault.auth` and per-secret `vault.auth`), which replace as a whole unit across layers. Lists replace the lower layer's list whole. Unset values never overwrite lower layers, while explicit zero, `false`, or `[]` values override lower layers.
-
-  ## Secret sources and OpenBao/Vault isolation
-
-  Every secret (`oidc.client-secret`, `agent.enroll-code`) uses the shared secret-source mapping selecting exactly one method: `file` (mode-`0600`/`0400` file, trailing newline trimmed), `vault` (native HTTP/HTTPS or `unix://` OpenBao/Vault read), `command` (argument array executed directly without a shell, with optional `timeout` defaulting to `10s`, starting in the declaring file's directory or CWD, returning a single trimmed string on stdout), or `value` (direct string in YAML or environment only, never as a CLI flag). One-shot `--<secret>-stdin` flags read a secret once from standard input.
-
-  Native OpenBao/Vault reads use Node.js `node:http` and `node:https` directly and never read `BAO_*`, `VAULT_*`, or proxy environment variables inside the client; every transport parameter (TLS verification, CA bundle, client certificate, server name, proxy, token, namespace) comes strictly from effective configuration after documented alias resolution. Every `vault` address accepts `unix://<path>`, sending origin-form HTTP/1.1 requests (`GET /v1/...`, `POST /v1/...`) over the socket while ignoring TLS, CA, server-name, and proxy settings. Canonical server identities compare normalized URLs (scheme, lowercase host, explicit or default port, normalized path) or lexically resolved `unix://` paths without following symlinks.
-
-  Top-level `vault:` connection defaults merge across layers and fill missing connection fields on effective per-secret `vault:` blocks after the merge. A per-secret `vault:` block without its own `auth` inherits the merged top-level `vault.auth` mapping whole; one with its own `auth` inherits none of it. Every `auth` mapping binds to the server in effect in the layer that declared it (its own block's `address`, or else the top-level `vault.address` merged up to that layer); an `auth` mapping declared with no server in effect stays unbound so exporting `VAULT_TOKEN` alone never breaks configurations that do not rely on it. After merging, a `vault:` block uses an `auth` mapping only when its effective server matches the bound server; otherwise it drops `auth` and effective validation fails unless that block supplies its own valid `auth` (including `auth: { mode: none }` for peer-authenticated sockets). `auth: { mode: cert }` fails effective validation on `unix://` sockets.
-
-  Long-lived OIDC confidential client secrets re-fetch from their configured source when a Vault lease expires or when the identity provider rejects client authentication, so credential rotation requires no restart. Consumed single-use Agent enrollment codes are skipped once `identity.json` exists. Secret values and inline Vault credentials are replaced with `<redacted>` in logs, error messages, and inspection output.
-
-  ## Validation and inspection commands
-
-  Every selected layer is validated strictly before merging: unknown keys in YAML files and CLI flags, duplicate YAML keys, invalid types or untyped durations, conflicting secret sources within one layer, and partial secret or Vault auth fragments fail immediately. Unrecognized environment variables are ignored so unrelated process variables never fail startup. Effective validation checks required fields, role constraints, origin rules, and Vault server binding on the merged result and reports each error with its field path, source layer, and expected value.
-
-  `kiroshi config validate` validates syntax, per-layer rules, and effective configuration without executing credential helpers, reading secret files, or contacting OpenBao/Vault (exit `0` when valid, exit `2` on error). `kiroshi config show` prints the effective merged configuration with provenance and redacts every direct secret `value` and inline `vault.auth` credential as `<redacted>` without resolving any external secret source.
+  The normative machine-readable definition is the JSON Schema 2020-12 asset [configuration.schema.v1.json](configuration.schema.v1.json), which defines the complete YAML configuration structure, field types, defaults, path fields, secret-source shapes (`file`, `vault`, `command`, `value`), and documented cross-tool aliases. Generated user reference documentation in [CLI and configuration reference](../user/cli-and-configuration.md), published schema copies, and CLI option validation all derive from this schema. File discovery, path resolution, precedence, merging, OpenBao/Vault isolation, and inspection command behavior are specified in the [runtime configuration technical design](../technical-designs/runtime-configuration.yml).
 format: json-schema
 configuration:
   files:
