@@ -66,3 +66,4 @@ tasks:
       - node scripts/check-docs.mjs
       - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json
       - task: test
+      - node scripts/check-licenses.mjs
