@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildId, listing } from "../../packages/service/src/builds.mjs";
+import { packKiroshiNpm } from "./pack-npm.mjs";
 import { assertSafeRegistryTarget, publishReleaseStage } from "./publish-stage.mjs";
 import { REQUIRED_CHECKS, stageRelease, verifyReleaseManifest } from "./release-stage.mjs";
 
@@ -264,5 +265,25 @@ test("verifyReleaseManifest inspects packed npm package.json, provenance, archiv
         allowDirty: true,
       }),
     /Destination mismatch: staged Feature is configured for npm registry/u,
+  );
+});
+
+test("packKiroshiNpm rejects frontend/dist containing source map files", () => {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+  const distWithMap = makeFrontendDist(join(scratch, "dist-with-map"), "stage-map");
+  writeFileSync(join(distWithMap, "assets", "index-12345678.js"), "console.log('ok');\n");
+  writeFileSync(join(distWithMap, "assets", "index-12345678.js.map"), '{"version":3}\n');
+  const input17 = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
+
+  assert.throws(
+    () =>
+      packKiroshiNpm({
+        version: "0.1.2-test.1",
+        frontendDist: distWithMap,
+        releaseInputFile: input17,
+        outDir: join(scratch, "out-with-map"),
+        revision: head,
+      }),
+    /Packed npm tarball contains forbidden source maps in frontend\/dist\/: frontend\/dist\/assets\/index-12345678\.js\.map/u,
   );
 });
