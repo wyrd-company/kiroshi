@@ -1,0 +1,66 @@
+{
+  "targets": {
+    "github-release": {
+      "kind": "github-release",
+      "release_unit": "kiroshi",
+      "follows": [],
+      "consumer_path": {}
+    },
+    "npm": {
+      "kind": "npm",
+      "release_unit": "kiroshi",
+      "follows": [],
+      "consumer_path": {
+        "packages": [
+          "@wyrd-company/kiroshi"
+        ],
+        "registry": "https://registry.npmjs.org"
+      }
+    },
+    "ghcr": {
+      "kind": "ghcr",
+      "release_unit": "kiroshi",
+      "follows": [
+        "npm"
+      ],
+      "consumer_path": {
+        "image": "wyrd-company/kiroshi",
+        "registry": "ghcr.io"
+      }
+    },
+    "devcontainer-feature": {
+      "kind": "devcontainer-feature",
+      "release_unit": "kiroshi",
+      "follows": [
+        "npm"
+      ],
+      "consumer_path": {
+        "feature_id": "kiroshi",
+        "namespace": "wyrd-company/kiroshi-features",
+        "registry": "ghcr.io"
+      }
+    }
+  },
+  "hooks": {
+    "wyrd-foo": {
+      "release_unit": "kiroshi-docs",
+      "follows": [
+        "github-release"
+      ],
+      "tag_input": "ref"
+    }
+  },
+  "environments": [],
+  "workflows": {
+    "built": "build.yml",
+    "smoked:github-release": "smoke.yml",
+    "smoked:npm": "smoke.yml",
+    "smoked:ghcr": "smoke.yml",
+    "smoked:devcontainer-feature": "smoke.yml",
+    "published:github-release": "publish-github-release.yml",
+    "published:npm": "publish-npm.yml",
+    "published:ghcr": "publish-ghcr.yml",
+    "published:devcontainer-feature": "publish-devcontainer-feature.yml",
+    "ran:wyrd-foo": "publish-docs.yml"
+  }
+}
