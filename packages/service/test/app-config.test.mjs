@@ -989,6 +989,7 @@ writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(args));
 writeFileSync(${JSON.stringify(capturedEnvFile)}, JSON.stringify({
   KIROSHI_STATE: process.env.KIROSHI_STATE ?? null,
   KIROSHI_AGENT_SERVER: process.env.KIROSHI_AGENT_SERVER ?? null,
+  KIROSHI_AGENT_ENROLL_CODE_FILE: process.env.KIROSHI_AGENT_ENROLL_CODE_FILE ?? null,
 }));
 process.exit(0);
 `,
@@ -1023,6 +1024,94 @@ process.exit(0);
   const capturedEnv = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
   assert.equal(capturedEnv.KIROSHI_STATE, envStateDir);
   assert.equal(capturedEnv.KIROSHI_AGENT_SERVER, "http://127.0.0.1:3773");
+
+  // Round 3 regression: Feature enrollCodeFile is still applied when agent.server comes from
+  // KIROSHI_AGENT_SERVER or user YAML, without overriding the supplied server or an explicit enroll source.
+  const featureEnrollShare = join(root, "share-feature-enroll");
+  mkdirSync(featureEnrollShare, { recursive: true });
+  writeFileSync(
+    join(featureEnrollShare, "config.env"),
+    [
+      `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
+      `KIROSHI_BIN=${JSON.stringify(spyForDiscovery)}`,
+      `KIROSHI_FEATURE_CONFIG_FILE=""`,
+      `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
+      `KIROSHI_FEATURE_ENROLL_CODE_FILE=${JSON.stringify(enrollFile)}`,
+    ].join("\n") + "\n",
+  );
+
+  // Case 1: agent.server supplied via KIROSHI_AGENT_SERVER.
+  const hookEnvServerRes = spawnSync("bash", [postStartScript], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      HOME: join(root, "empty-home-env-srv"),
+      KIROSHI_SHARE: featureEnrollShare,
+      KIROSHI_STATE: join(root, "env-srv-state"),
+      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
+      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
+      KIROSHI_AGENT_SERVER: "http://127.0.0.1:4999",
+    },
+  });
+  assert.equal(hookEnvServerRes.status, 0, hookEnvServerRes.stderr);
+  const envSrvCaptured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
+  assert.equal(envSrvCaptured.KIROSHI_AGENT_SERVER, "http://127.0.0.1:4999");
+  assert.equal(envSrvCaptured.KIROSHI_AGENT_ENROLL_CODE_FILE, enrollFile);
+
+  // Case 2: agent.server supplied via user YAML (~/.config/kiroshi/config.yml).
+  const yamlServerHome = join(root, "yaml-srv-home");
+  mkdirSync(join(yamlServerHome, ".config", "kiroshi"), { recursive: true });
+  writeFileSync(
+    join(yamlServerHome, ".config", "kiroshi", "config.yml"),
+    [
+      `state: ${join(root, "yaml-srv-state")}`,
+      "agent:",
+      "  server: http://127.0.0.1:4888",
+    ].join("\n") + "\n",
+  );
+  const hookYamlServerRes = spawnSync("bash", [postStartScript], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      HOME: yamlServerHome,
+      KIROSHI_SHARE: featureEnrollShare,
+      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
+      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
+    },
+  });
+  assert.equal(hookYamlServerRes.status, 0, hookYamlServerRes.stderr);
+  const yamlSrvCaptured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
+  assert.equal(yamlSrvCaptured.KIROSHI_AGENT_SERVER, null, "must not clobber user YAML agent.server with Feature default");
+  assert.equal(yamlSrvCaptured.KIROSHI_AGENT_ENROLL_CODE_FILE, enrollFile);
+
+  // Case 3: explicit agent.enroll-code in user YAML is NOT overridden by Feature enrollCodeFile.
+  const explicitEnrollFile = join(root, "explicit-enroll.code");
+  writeFileSync(explicitEnrollFile, "explicit-code\n", { mode: 0o600 });
+  const yamlExplicitHome = join(root, "yaml-explicit-home");
+  mkdirSync(join(yamlExplicitHome, ".config", "kiroshi"), { recursive: true });
+  writeFileSync(
+    join(yamlExplicitHome, ".config", "kiroshi", "config.yml"),
+    [
+      `state: ${join(root, "yaml-explicit-state")}`,
+      "agent:",
+      "  server: http://127.0.0.1:4888",
+      "  enroll-code:",
+      `    file: ${explicitEnrollFile}`,
+    ].join("\n") + "\n",
+  );
+  const hookExplicitEnrollRes = spawnSync("bash", [postStartScript], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      HOME: yamlExplicitHome,
+      KIROSHI_SHARE: featureEnrollShare,
+      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
+      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
+    },
+  });
+  assert.equal(hookExplicitEnrollRes.status, 0, hookExplicitEnrollRes.stderr);
+  const explicitCaptured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
+  assert.equal(explicitCaptured.KIROSHI_AGENT_ENROLL_CODE_FILE, null, "must not override explicit YAML agent.enroll-code");
 
   // Round 2 regression: validation failure in post-start.sh surfaces diagnostic on stderr.
   const hookBadRes = spawnSync("bash", [postStartScript], {

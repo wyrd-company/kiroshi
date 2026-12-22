@@ -29,10 +29,10 @@ if [ -n "${KIROSHI_MAX_RESTARTS:-}" ]; then
 fi
 
 # When using default file discovery (no explicit --config / configFile) in combined mode with
-# OIDC enabled and no agent.server configured in YAML or env, apply the Feature's serverUrl
-# (and existing enrollCodeFile) defaults BEFORE effective validation so combined-mode enrollment
-# validates cleanly without overriding user YAML settings.
-if [ -z "${CONFIG_FILE}" ] && [ -z "${KIROSHI_AGENT_SERVER:-}" ] && [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ]; then
+# OIDC enabled, evaluate the Feature's serverUrl and existing enrollCodeFile defaults independently
+# BEFORE effective validation so neither overrides user YAML/env settings and both remain available
+# whether agent.server comes from Feature defaults, user YAML, or environment variables.
+if [ -z "${CONFIG_FILE}" ] && { [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ] || [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ]; }; then
   FEATURE_FALLBACK="$("${KIROSHI_NODE_BIN}" -e '
     const fs = require("node:fs");
     const path = require("node:path");
@@ -55,16 +55,22 @@ if [ -z "${CONFIG_FILE}" ] && [ -z "${KIROSHI_AGENT_SERVER:-}" ] && [ -n "${KIRO
         const loaded = loadLayeredConfig({ cliOptions: values, env: process.env });
         const cfg = loaded.config || {};
         const role = cfg.role || "combined";
-        const needsServer = role === "combined" && Boolean(cfg.oidc && cfg.oidc.issuer) && !(cfg.agent && cfg.agent.server);
-        const needsEnroll = needsServer && !(cfg.agent && cfg.agent["enroll-code"]);
+        const isCombinedOidc = role === "combined" && Boolean(cfg.oidc && cfg.oidc.issuer);
+        const needsServer = isCombinedOidc && !(cfg.agent && cfg.agent.server);
+        const needsEnroll = isCombinedOidc && !(cfg.agent && cfg.agent["enroll-code"]);
         console.log(JSON.stringify({ needsServer, needsEnroll }));
       })
       .catch(() => console.log("{}"));
   ' "${KIROSHI_BIN}" "${SUPERVISE_ARGS[@]}" 2>/dev/null || echo "{}")"
+  SERVER_AVAILABLE=1
   if printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsServer":true'; then
-    export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
+    if [ -z "${KIROSHI_AGENT_SERVER:-}" ] && [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ]; then
+      export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
+    else
+      SERVER_AVAILABLE=0
+    fi
   fi
-  if printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsEnroll":true' && [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ] && [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ]; then
+  if [ "${SERVER_AVAILABLE}" -eq 1 ] && printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsEnroll":true' && [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ] && [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ]; then
     export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
   fi
 fi
