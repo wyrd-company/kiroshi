@@ -1,0 +1,47 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Hybrid plugin settings contract, Settings navigation placement, and end-to-end scope
+relationships:
+  related-to:
+    - plugin-settings
+    - plugin-host
+    - frontend-extensions
+    - layered-configuration
+    - plugin-packages
+    - service-contract
+description: >-
+  Settles three product and contract decisions for collecting user plugin settings inside T3 Code Settings: how plugins declare and render settings UI, when the **Plugins** settings entry is visible and where Kiroshi sign-in lives, and whether user permission grants and backend settings delivery ship as part of the same contract.
+considered-options:
+  - >-
+    **Hybrid settings contract (selected for D1):** Kiroshi owns each plugin card (enablement, grants, status, conflicts) and automatically renders schema-driven settings from `package.json` `kiroshi.configuration` merged with team-base schemas, while plugins that need dynamic Agent discovery can opt into a `settings-section` frontend extension point (Frontend Contract `1.1`) whose host writes back through the same layered personal configuration.
+  - >-
+    **Schema-driven settings only (rejected for D1):** Plugins declare only static `PluginConfigurationSchema` fields and Kiroshi renders all controls with no custom settings extension point. Avoids a new frontend extension point, but cannot support dynamic host discovery (such as querying a paired Agent for available Git identities) without turning the configuration schema into a UI DSL.
+  - >-
+    **Custom frontend extension point only (rejected for D1):** Add a `settings-section` extension point and require every configurable plugin to ship a frontend bundle. Gives full UI flexibility, but forces backend-only plugins to ship browser bundles and creates a chicken-and-egg problem because suspended, disabled, or ungranted plugins cannot mount custom bundles.
+  - >-
+    **Always show `Settings → Plugins` when a Kiroshi service is active and move Kiroshi sign-in there (selected for D2):** Display `Settings → Plugins` whenever `/kiroshi-config.json` is present (including while signed out), moving Kiroshi sign-in and hidden-widget recovery out of `Settings → About → Legal` while keeping the mandatory unofficial-build notice in Legal and keeping `Settings → Plugins` completely absent when no Kiroshi service is configured.
+  - >-
+    **Hide `Settings → Plugins` until signed in and keep sign-in in Legal (rejected for D2):** Avoids adding a Settings nav item while signed out, but leaves Kiroshi sign-in buried inside `Settings → About → Legal`.
+  - >-
+    **Include self-consent grants in `Settings → Plugins` and `config.read` backend settings delivery in the same contract (selected for D3):** Surface user grant approvals inside each host-owned plugin card using existing `/api/plugins/:pluginId/grants` endpoints, and add the read-only Controller-authorized `config.read` host operation (Backend Contract `1.1`) so backend workers can read the user's effective layered settings.
+  - >-
+    **Defer grants UI and backend settings delivery to follow-up work (rejected for D3):** Keeps the initial surface smaller, but forces users into `/controller` to unblock plugins and leaves backend plugins unable to read the settings saved in `Settings → Plugins`.
+decision-outcome:
+  chosen-option: >-
+    Adopt the **Hybrid** plugin settings contract (D1), show **Settings → Plugins** whenever a Kiroshi service is active with Kiroshi sign-in moved there from Legal (D2), and include self-consent permission grants and the `config.read` backend host operation in the same design (D3).
+  justification: >-
+    Simple and backend-only plugins get native settings rows, team-base provenance, reset-to-base, and offline editability with zero frontend code, while dynamic-discovery plugins such as `@wyrd-company/kiroshi-plugin-git-identity` can mount a `settings-section` panel that queries paired Agents and persists selections into the same layered configuration. Keeping the outer plugin card host-owned ensures users can always inspect settings, fix rollback conflicts, approve missing grants, or re-enable plugins even when a plugin bundle is suspended. Putting Kiroshi sign-in in `Settings → Plugins` gives users one discoverable entry point when connected to a Kiroshi service while keeping stock T3 Code Settings completely unchanged when no Kiroshi service is present.
+expected-outcomes:
+  positive:
+    - >-
+      Backend-only plugins configure cleanly through `kiroshi.configuration` with no browser bundle and automatic team-base layering, provenance, and validation.
+    - >-
+      Dynamic plugins can discover host-local resources from paired Kiroshi Agents inside T3 Code Settings while still honoring team-base constraints and rollback rules.
+    - >-
+      Users can sign in to Kiroshi, approve required grants, enable plugins, and configure settings end-to-end inside T3 Code Desktop without leaving for `/controller`.
+    - >-
+      Backend plugins on both the Controller and Kiroshi Agents can read resolved per-user settings through one uniform, Controller-authorized host operation (`config.read`) without distributing configuration layers to Agents.
+  negative:
+    - >-
+      Extends four Kiroshi contracts together in minor additive revisions (`frontend-extensions` `1.1`, `service-contract` backend/Agent `1.1`, `plugin-packages` manifest `configuration`, and `layered-configuration` schema merge and `title` metadata), which implementation tasks must keep synchronized with generated TypeScript types and published JSON Schemas.
+    - >-
+      Adds one Kiroshi navigation item to T3 Code Settings whenever a Kiroshi service is active, even before the user signs in to Kiroshi.
