@@ -77,9 +77,9 @@ test("the Controller page shows the newest configuration whatever order answers 
     sessionStorage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: (key) => stored.delete(key) },
     location: { href: "http://127.0.0.1:1/controller" },
     WebSocket: FakeSocket,
-    fetch: (path, { method }) =>
+    fetch: (path, { method, body }) =>
       path.startsWith("/api/configuration") || path.startsWith("/api/auth")
-        ? new Promise((respond) => waiting.push({ path, method, respond }))
+        ? new Promise((respond) => waiting.push({ path, method, body, respond }))
         : Promise.resolve({ status: 503, ok: false, json: async () => null }),
   });
   element("personal-layer-editor").hidden = true;
@@ -140,11 +140,45 @@ test("the Controller page shows the newest configuration whatever order answers 
   await answer(reads()[0], configuration(10));
 
   // A draft in progress keeps the revision it started from, so saving it reports the conflict.
-  element("personal-layer-editor").hidden = false;
+  const put = () => waiting.find(({ method }) => method === "PUT");
+  const layersShown = () => element("personal-layers-list").children.map(({ dataset }) => dataset.layerId);
+  element("personal-add-layer-btn").listeners.get("click")();
+  Object.assign(element("personal-layer-id"), { value: "mine" });
+  Object.assign(element("personal-layer-name"), { value: "Mine" });
+  element("personal-layer-editor").listeners.get("submit")({ preventDefault() {} });
   socket.receive({ type: "event" });
-  await answer(reads()[0], configuration(11));
+  await answer(reads()[0], configuration(11, [{ id: "elsewhere", name: "Elsewhere", plugins: {} }]));
   assert.equal(shown(), "rev 10");
-  element("personal-layer-editor").hidden = true;
+  assert.deepEqual(layersShown(), ["mine"]);
+  element("personal-save-btn").listeners.get("click")();
+  assert.equal(JSON.parse(put().body).expectedRevision, 10);
+  await answer(put(), { error: { code: "revision_conflict", message: "Conflict." } }, 409);
+  assert.deepEqual(layersShown(), ["mine"]);
+
+  // Discarding it shows what the draft held back, and the next save starts from there.
+  element("personal-reset-btn").listeners.get("click")();
+  assert.equal(shown(), "rev 11");
+  assert.deepEqual(layersShown(), ["elsewhere"]);
+  element("personal-save-btn").listeners.get("click")();
+  assert.equal(JSON.parse(put().body).expectedRevision, 11);
+  await answer(put(), { configuration: configuration(12, [{ id: "elsewhere", name: "Elsewhere", plugins: {} }]) });
+  await answer(reads()[0], configuration(12, [{ id: "elsewhere", name: "Elsewhere", plugins: {} }]));
+
+  // Cancelling an open editor does the same, but keeps a draft that has other unsaved changes.
+  element("personal-add-layer-btn").listeners.get("click")();
+  socket.receive({ type: "event" });
+  await answer(reads()[0], configuration(13, [{ id: "newest", name: "Newest", plugins: {} }]));
+  assert.equal(shown(), "rev 12");
+  element("personal-editor-cancel").listeners.get("click")();
+  assert.equal(shown(), "rev 13");
+  assert.deepEqual(layersShown(), ["newest"]);
+  element("personal-add-layer-btn").listeners.get("click")();
+  Object.assign(element("personal-layer-id"), { value: "mine" });
+  element("personal-layer-editor").listeners.get("submit")({ preventDefault() {} });
+  element("personal-add-layer-btn").listeners.get("click")();
+  element("personal-editor-cancel").listeners.get("click")();
+  assert.deepEqual(layersShown(), ["newest", "mine"]);
+  element("personal-reset-btn").listeners.get("click")();
 
   // An answer to the ended session changes nothing.
   socket.receive({ type: "event" });
@@ -153,10 +187,10 @@ test("the Controller page shows the newest configuration whatever order answers 
   const endedSave = waiting.find(({ method }) => method === "PUT");
   element("sign-out-btn").listeners.get("click")();
   await answer(waiting.find(({ path }) => path === "/api/auth/sign-out"), {});
-  await answer(ended, configuration(12));
-  await answer(endedSave, { configuration: configuration(13) });
+  await answer(ended, configuration(14));
+  await answer(endedSave, { configuration: configuration(15) });
   assert.equal(element("workspace-view").hidden, true);
-  assert.equal(shown(), "rev 10");
+  assert.equal(shown(), "rev 13");
   assert.deepEqual(waiting, []);
   element("toast-dismiss").listeners.get("click")();
 });

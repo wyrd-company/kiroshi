@@ -614,6 +614,13 @@ function showSaved(configuration, populateEditors) {
   reloadConfiguration();
 }
 
+/** Ends a personal draft without saving it: the page shows the newest configuration, which the draft held back. */
+function dropPersonalDraft() {
+  state.personalDirty = false;
+  state.data = state.latest;
+  renderWorkspace();
+}
+
 function clearPolling() {
   if (state.pollTimer !== null) {
     clearTimeout(state.pollTimer);
@@ -733,7 +740,10 @@ function wireEvents() {
 
   // Personal layers controls
   $("personal-add-layer-btn").addEventListener("click", () => openPersonalEditor(null));
-  $("personal-editor-cancel").addEventListener("click", closePersonalEditor);
+  $("personal-editor-cancel").addEventListener("click", () => {
+    closePersonalEditor();
+    if (!state.personalDirty) dropPersonalDraft();
+  });
   $("personal-load-example-btn").addEventListener("click", () => {
     state.personalDraft = structuredClone(state.data.examples.personalLayers);
     state.personalDirty = true;
@@ -743,11 +753,8 @@ function wireEvents() {
     showToast("Loaded synthetic personal layers into draft. Choose Save personal layers to apply.");
   });
   $("personal-reset-btn").addEventListener("click", () => {
-    state.personalDraft = structuredClone(state.data.personal.layers);
-    state.personalDirty = false;
-    closePersonalEditor();
     $("personal-error-box").hidden = true;
-    renderPersonalLayers();
+    dropPersonalDraft();
     showToast("Discarded unsaved personal draft.");
   });
 
