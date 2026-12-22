@@ -441,7 +441,7 @@ describe("layered configuration schema and rules", () => {
       latestBase: v3.base,
       personal: v3Personal.personal,
       lastValidBase: v3.base,
-      rollbackSnapshots: [v2Personal.effective],
+      rollbackSnapshots: [{ effective: v2Personal.effective, base: v2.base }],
     });
     assert.equal(oldSessionWithSnapshot.rolledBack, true);
     assert.equal(oldSessionWithSnapshot.activeBaseRevision, 2);
@@ -674,7 +674,14 @@ describe("plugin manifest schemas", () => {
     for (const value of cases) {
       assert.equal(pluginConfigurationSchemaProblems(value).length === 0, validate(value), JSON.stringify(value));
     }
-    assert.match(pluginConfigurationSchemaProblems(one({ type: "integer", minimum: 5, maximum: 1 }))[0]!.message, /must not exceed/u);
+    // Rules no value can satisfy together, which JSON Schema accepts.
+    const impossible = (setting: unknown, message: RegExp) => assert.match(pluginConfigurationSchemaProblems(one(setting))[0]?.message ?? "accepted", message);
+    impossible({ type: "integer", minimum: 5, maximum: 1 }, /exceeds/u);
+    impossible({ type: "integer", minimum: 1.2, maximum: 1.8 }, /no integer/u);
+    impossible({ type: "integer", enum: [7, 14], minimum: 30 }, /every "enum" value/u);
+    impossible({ type: "string", enum: ["ab"], maxLength: 1 }, /every "enum" value/u);
+    impossible({ type: "array", enum: [["a"]], items: { type: "string", enum: ["b"] } }, /every "enum" value/u);
+    assert.deepEqual(pluginConfigurationSchemaProblems(one({ type: "integer", enum: [7, 14], minimum: 10 })), []);
     assert.match(pluginConfigurationSchemaProblems(one({ type: "integer", enum: [1, "2"] }))[0]!.message, /must be of type integer/u);
   });
 
@@ -726,7 +733,12 @@ describe("plugin manifest schemas", () => {
     refused("format", { type: "string", enum: ["markdown", "html"] }, /does not accept/u);
     refused("format", { type: "string", enum: ["html"] }, /allows no/u);
     refused("format", { type: "string", maxLenght: 3 }, /Unknown configuration schema member/u);
+    refused("limit", { type: "integer", enum: [200] }, /every "enum" value/u);
+    refused("format", { type: "string", minLength: 9 }, /every "enum" value/u);
     assert.equal(publish({ "acme.notes": { settings: { limit: { type: "integer", maximum: 50 } } } }).outcome, "published");
+    // Only the choices the combined limits accept are left to offer.
+    const { schemas, contradictions } = mergeConfigurationSchemas({ "acme.notes": notes }, { "acme.notes": { settings: { format: { type: "string", minLength: 6 } } } });
+    assert.deepEqual([contradictions, schemas["acme.notes"]!.settings.format!.enum], [[], ["markdown", "summary"]]);
   });
 
   it("validates base values and personal values against the manifest schema", () => {
@@ -747,22 +759,23 @@ describe("plugin manifest schemas", () => {
   it("skips rollback snapshots an upgraded plugin no longer accepts, and isolates the plugin when none is left", () => {
     const target = base(2, { "acme.notes": { enabled: true, settings: { limit: 10 } }, "acme.other": { enabled: true, settings: { a: true } } });
     const layers = personal({ "acme.notes": { enabled: true, settings: { limit: 90 } }, "acme.other": { enabled: true, settings: { a: false } } });
-    const snapshot = (baseRevision: number, limit: number) => {
-      const resolved = resolveEffectiveConfiguration({ base: base(baseRevision, { "acme.notes": { enabled: true, settings: { limit } } }), personal: emptyPersonalState() });
+    const snapshot = (baseRevision: number, settings: Record<string, unknown>, schemas: BaseConfigurationRevision["schemas"] = {}) => {
+      const saved = base(baseRevision, { "acme.notes": { enabled: true, settings } }, schemas);
+      const resolved = resolveEffectiveConfiguration({ base: saved, personal: emptyPersonalState() });
       assert.equal(resolved.outcome, "valid");
-      return resolved.effective;
+      return { effective: resolved.effective, base: saved };
     };
     const upgraded = { "acme.notes": { settings: { limit: { type: "integer", maximum: 50 } } } } satisfies Record<string, PluginConfigurationSchema>;
     const evaluate = (rollbackSnapshots: ReturnType<typeof snapshot>[], manifestSchemas: Record<string, PluginConfigurationSchema> = upgraded, targetBase = target) =>
       evaluateSessionConfiguration({ targetBase, latestBase: targetBase, personal: layers, lastValidBase: targetBase, rollbackSnapshots, manifestSchemas });
 
-    const older = evaluate([snapshot(2, 90), snapshot(1, 40)]);
+    const older = evaluate([snapshot(2, { limit: 90 }), snapshot(1, { limit: 40 })]);
     assert.equal(older.rolledBack, true);
     assert.equal(older.activeBaseRevision, 1);
     assert.equal(older.effective.plugins["acme.notes"]!.settings.limit, 40);
 
     // The empty first revision predates the plugin, so it is no rollback for it.
-    const isolated = evaluate([snapshot(2, 90), { baseRevision: 0, personalRevision: 0, plugins: {} }]);
+    const isolated = evaluate([snapshot(2, { limit: 90 }), { effective: { baseRevision: 0, personalRevision: 0, plugins: {} }, base: emptyBaseRevision() }]);
     assert.equal(isolated.rolledBack, true);
     assert.equal(isolated.activeBaseRevision, 2);
     assert.deepEqual(isolated.effective.plugins["acme.notes"]!.settings, { limit: 10 });
@@ -773,14 +786,16 @@ describe("plugin manifest schemas", () => {
     assertSchema("EffectiveConfiguration", isolated.effective);
 
     // The base entry fails the upgraded schema too, so the plugin stops with no settings.
-    const stopped = evaluate([snapshot(2, 90)], { "acme.notes": { settings: { limit: { type: "integer", maximum: 5 } } } });
+    const stopped = evaluate([snapshot(2, { limit: 90 })], { "acme.notes": { settings: { limit: { type: "integer", maximum: 5 } } } });
     assert.equal(stopped.effective.plugins["acme.notes"]!.enabled, false);
     assert.deepEqual(stopped.effective.plugins["acme.notes"]!.settings, {});
     assert.equal(stopped.effective.plugins["acme.other"]!.enabled, true);
     assertSchema("EffectiveConfiguration", stopped.effective);
 
     // An older pinned base whose schema the upgraded manifest contradicts affects only that plugin.
-    const contradictory = evaluate([], upgraded, { ...target, schemas: { "acme.notes": { settings: { limit: { type: "string" } } } } });
+    // Its own snapshot sets no value for the setting, and is no rollback either.
+    const textLimit = { "acme.notes": { settings: { limit: { type: "string" } } } } satisfies BaseConfigurationRevision["schemas"];
+    const contradictory = evaluate([snapshot(2, {}, textLimit)], upgraded, { ...target, schemas: textLimit });
     assert.equal(contradictory.effective.plugins["acme.notes"]!.enabled, false);
     assert.equal(contradictory.conflicts[0]!.code, "invalid_schema");
     assert.equal(contradictory.effective.plugins["acme.other"]!.enabled, true);

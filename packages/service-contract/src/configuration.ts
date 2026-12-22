@@ -481,9 +481,32 @@ const CONSTRAINT_MEMBERS: Readonly<Record<SettingConstraint["kind"], { readonly 
   forbid_when: { required: ["setting", "forbiddenValue", "whenSetting", "equals"], settings: ["setting", "whenSetting"] },
 };
 
+/** The `enum` values a setting schema's own limits and `items` accept. */
+function allowedChoices(schema: SettingSchema): readonly unknown[] {
+  const source: LayerSource = { layerId: BASE_LAYER_ID, layerName: BASE_LAYER_ID, layerKind: "base", revision: 0 };
+  return (schema.enum ?? []).filter((value) => {
+    const refused: ConfigurationConflict[] = [];
+    validateSettingValue("", "", value, schema, source, refused);
+    return refused.length === 0;
+  });
+}
+
+/** Why no value can satisfy a well-formed setting schema, or undefined when one can. */
+function unsatisfiable(schema: SettingSchema): string | undefined {
+  for (const [index, lower] of LOWER_BOUNDS.entries()) {
+    const upper = UPPER_BOUNDS[index]!;
+    const [min, max] = [schema[lower], schema[upper]];
+    if (min === undefined || max === undefined) continue;
+    if (min > max) return `"${lower}" ${min} exceeds "${upper}" ${max}.`;
+    if (index === 0 && schema.type === "integer" && Math.ceil(min) > Math.floor(max)) return `there is no integer between "${lower}" ${min} and "${upper}" ${max}.`;
+  }
+  if (schema.enum !== undefined && allowedChoices(schema).length === 0) return `its other rules refuse every "enum" value.`;
+  return undefined;
+}
+
 /**
- * Every way a value differs from the published `PluginConfigurationSchema`, plus bounds that no
- * value can satisfy and enum values of another type. Plugin manifests and new team base revisions
+ * Every way a value differs from the published `PluginConfigurationSchema`, plus rules that no
+ * value can satisfy together and enum values of another type. Plugin manifests and new team base revisions
  * are held to it, so settings interfaces can render any schema the Controller returns.
  */
 export function pluginConfigurationSchemaProblems(schema: unknown): readonly ConfigurationSchemaProblem[] {
@@ -528,6 +551,7 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
         add(path, `The schema for setting "${key}" must be an object.`, key);
         continue;
       }
+      const before = problems.length;
       unknownMembers(value, SETTING_MEMBERS, path, key);
       text(value.title, `${path}.title`, 1, MAX_SCHEMA_TITLE_LENGTH, key);
       text(value.description, `${path}.description`, 0, MAX_SCHEMA_DESCRIPTION_LENGTH, key);
@@ -540,9 +564,6 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
           const valid = typeof limit === "number" && Number.isFinite(limit) && (index === 0 || (Number.isInteger(limit) && limit >= 0));
           if (!valid) add(`${path}.${bound}`, `"${bound}" must be a ${index === 0 ? "number" : "non-negative integer"}.`, key);
         }
-        if (typeof value[lower] === "number" && typeof value[upper] === "number" && value[lower] > value[upper]) {
-          add(`${path}.${lower}`, `"${lower}" must not exceed "${upper}".`, key);
-        }
       }
       if (value.items !== undefined) {
         if (!isRecord(value.items)) add(`${path}.items`, `"items" must be an object with a type.`, key);
@@ -551,6 +572,8 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
           valueSchema(value.items, `${path}.items`, key);
         }
       }
+      const reason = problems.length === before ? unsatisfiable(value as unknown as SettingSchema) : undefined;
+      if (reason !== undefined) add(path, `No value of setting "${key}" is possible: ${reason}`, key);
     }
   }
 
@@ -628,13 +651,6 @@ function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConf
       merged[bound] = Math.min(declaredLimit, other);
       if (other > declaredLimit) widenings.push({ setting: key, message: `The team base schema raises "${bound}" of setting "${key}" to ${other}, above the plugin's ${declaredLimit}.` });
     }
-    for (const [index, lower] of LOWER_BOUNDS.entries()) {
-      const upper = UPPER_BOUNDS[index]!;
-      const [min, max] = [merged[lower], merged[upper]];
-      if (typeof min === "number" && typeof max === "number" && min > max) {
-        contradict(`No value of setting "${key}" satisfies both the plugin and the team base schema: "${lower}" ${min} exceeds "${upper}" ${max}.`);
-      }
-    }
     const values = mergeEnum(declared.enum, tightening.enum);
     if (values.values !== undefined) merged.enum = values.values;
     if (values.values?.length === 0) contradict(`The team base schema allows no "enum" value of setting "${key}" that the plugin accepts.`);
@@ -645,7 +661,12 @@ function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConf
       if (items.values?.length === 0) contradict(`The team base schema allows no item of setting "${key}" that the plugin accepts.`);
       else if (items.widened) widenings.push({ setting: key, message: `The team base schema adds item values to setting "${key}" that the plugin does not accept.` });
     }
-    if (contradictions.length === before) settings[key] = merged as unknown as SettingSchema;
+    if (contradictions.length > before) continue;
+    const combined = merged as unknown as SettingSchema;
+    const reason = unsatisfiable(combined);
+    if (reason !== undefined) contradict(`No value of setting "${key}" satisfies both the plugin and the team base schema: ${reason}`);
+    // A choice the combined limits refuse would be offered and never saved.
+    else settings[key] = combined.enum === undefined ? combined : { ...combined, enum: allowedChoices(combined) };
   }
 
   const constraints = [...(manifest.constraints ?? [])];
@@ -1301,11 +1322,18 @@ export function resolveEffectiveConfiguration(input: ResolveEffectiveInput): Res
   };
 }
 
-/** Whether a saved effective configuration still satisfies the installed plugins' own schemas. It already satisfied its base revision's. */
-function satisfiesManifests(effective: EffectiveConfiguration, manifestSchemas: ConfigurationSchemas): boolean {
-  const conflicts: ConfigurationConflict[] = [];
+/** A user's saved effective configuration, and the team base revision it was saved on. */
+export interface RollbackSnapshot {
+  readonly effective: EffectiveConfiguration;
+  readonly base: BaseConfigurationRevision;
+}
+
+/** Whether a saved configuration still satisfies the installed plugins' schemas as its own base revision tightens them. */
+function stillValid({ effective, base }: RollbackSnapshot, manifestSchemas: ConfigurationSchemas): boolean {
+  const { schemas, contradictions } = mergeConfigurationSchemas(manifestSchemas, base.schemas);
+  const conflicts = contradictions.filter(({ pluginId }) => pluginId !== undefined && own(effective.plugins, pluginId));
   for (const [pluginId, plugin] of Object.entries(effective.plugins)) {
-    if (own(manifestSchemas, pluginId)) validateSettings(pluginId, plugin.settings, plugin.provenance.settings, manifestSchemas[pluginId]!, conflicts);
+    if (own(schemas, pluginId)) validateSettings(pluginId, plugin.settings, plugin.provenance.settings, schemas[pluginId]!, conflicts);
   }
   return conflicts.length === 0;
 }
@@ -1519,8 +1547,9 @@ export function updatePersonalConfiguration(input: {
  *   saved personal settings that only validate on a newer base), rolls back the active effective
  *   configuration without ever advancing past `targetBase.revision`, and returns the visible
  *   conflict details.
- * - Checks every rollback candidate against the installed plugins' schemas, because a plugin upgrade
- *   can tighten its own schema after the values were saved. When none passes, only the conflicting
+ * - Checks every rollback candidate against the installed plugins' schemas merged with those of the
+ *   candidate's own base revision, because a plugin upgrade can tighten or contradict either after
+ *   the values were saved. When none passes, only the conflicting
  *   plugins fall back to their team base entry, or are disabled, and every other plugin keeps its
  *   configuration.
  * - Reports `updatePending` and `pendingConflicts` when `latestBase` is newer than `targetBase`.
@@ -1531,7 +1560,7 @@ export function evaluateSessionConfiguration(input: {
   readonly personal: PersonalConfigurationState;
   readonly lastValidBase?: BaseConfigurationRevision;
   /** The user's saved effective configurations, newest base revision first. */
-  readonly rollbackSnapshots?: readonly EffectiveConfiguration[];
+  readonly rollbackSnapshots?: readonly RollbackSnapshot[];
   readonly manifestSchemas?: ConfigurationSchemas;
   readonly grantsByPlugin?: Readonly<Record<string, readonly AccessName[]>>;
   readonly assignedTargetsByPlugin?: Readonly<Record<string, readonly string[]>>;
@@ -1599,8 +1628,10 @@ export function evaluateSessionConfiguration(input: {
   const refusedByManifest = [...new Set(attempt.conflicts.flatMap(({ pluginId }) => (pluginId !== undefined && own(manifestSchemas, pluginId) ? [pluginId] : [])))];
   const snapshot = rollbackSnapshots.find(
     (candidate) =>
-      candidate.baseRevision <= targetBase.revision && refusedByManifest.every((pluginId) => own(candidate.plugins, pluginId)) && satisfiesManifests(candidate, manifestSchemas),
-  );
+      candidate.effective.baseRevision <= targetBase.revision &&
+      refusedByManifest.every((pluginId) => own(candidate.effective.plugins, pluginId)) &&
+      stillValid(candidate, manifestSchemas),
+  )?.effective;
   if (snapshot !== undefined) {
     return {
       activeBaseRevision: snapshot.baseRevision,

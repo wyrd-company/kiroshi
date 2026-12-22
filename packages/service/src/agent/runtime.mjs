@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
 import { resolveSecretSource } from "../config/index.mjs";
@@ -311,6 +311,7 @@ export async function startAgent(
     const conn = {
       ws,
       phase: "start", // start | authenticating | authenticated | reconciling | reconciled | closed
+      protocol: null,
       agentChallenge: null,
       agentSeq: 0,
       controllerSeq: 0,
@@ -546,6 +547,9 @@ export async function startAgent(
               if (stopReason !== null || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) {
                 return Promise.resolve({ error: { code: "interrupted", reason: "connection_lost", target: { kind: "server", environmentId: enrollment.approvedEnvironmentId }, message: "Connection closed." } });
               }
+              if (!protocolDefinesHostOperation(conn.protocol, hostOpName)) {
+                return Promise.resolve({ error: { code: "backend_failed", message: `The Controller speaks Agent protocol ${conn.protocol}, which does not define ${hostOpName}.` } });
+              }
               progress = "waiting_host_operation";
               return new Promise((resolve) => {
                 let done = false;
@@ -699,6 +703,7 @@ export async function startAgent(
           failProtocol("Expected welcome with a supported protocol version.");
           return;
         }
+        conn.protocol = message.protocol;
         conn.phase = "authenticating";
         conn.agentChallenge = generateChallenge();
         const signature = signChallenge(store.identity.key, "agent", message.challenge);

@@ -100,7 +100,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         return Number.isInteger(rev) && rev >= 0 && rev <= maxRevision && typeof snapshot?.baseRevision === "number" && snapshot.baseRevision <= maxRevision;
       })
       .sort(([a], [b]) => Number(b) - Number(a))
-      .map(([, snapshot]) => snapshot);
+      .map(([, effective]) => ({ effective, base: baseAt(effective.baseRevision) }));
 
   function getForSession(user, sessionBaseRevision) {
     const latest = latestBase();

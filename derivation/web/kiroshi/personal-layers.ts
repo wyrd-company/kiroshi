@@ -74,16 +74,26 @@ function resetSettings(layers: readonly ConfigurationLayer[], pluginId: string, 
   return next;
 }
 
+/** A plugin's `enabled` before an edit. */
+export interface Enablement {
+  /** What the team base gives, which applies when no personal layer declares the plugin. */
+  readonly inherited: boolean;
+  /** What is in effect. While layers need repair it can differ from what they declare. */
+  readonly effective: boolean;
+}
+
 /**
  * The user's personal layers with an edit applied. A value goes to the last layer that already
  * declares the plugin, so no later layer hides it; otherwise to the layer `personal`, which is
- * appended when it does not exist. Changing a setting never enables or disables the plugin.
+ * appended when it does not exist. Changing or resetting a setting keeps the `enabled` in effect,
+ * so repairing a refused value never turns on a plugin that the refusal had turned off.
  */
-export function applyEdit(layers: readonly ConfigurationLayer[], pluginId: string, edit: PluginEdit, inherited: boolean): readonly ConfigurationLayer[] {
+export function applyEdit(layers: readonly ConfigurationLayer[], pluginId: string, edit: PluginEdit, { inherited, effective }: Enablement): readonly ConfigurationLayer[] {
+  const enabled = edit.enabled ?? (edit.resetPlugin ? inherited : effective);
   let next = layers;
   if (edit.resetPlugin) next = next.map((layer) => (has(layer.plugins, pluginId) ? { ...layer, plugins: without(layer.plugins, [pluginId]) } : layer));
   if (edit.resets.length > 0) next = resetSettings(next, pluginId, edit.resets, inherited);
-  if (edit.enabled === undefined && Object.keys(edit.settings).length === 0) return next;
+  if (edit.enabled === undefined && Object.keys(edit.settings).length === 0 && declaredEnabled(next, pluginId, inherited) === enabled) return next;
 
   const declaring = next.findLastIndex((layer) => has(layer.plugins, pluginId));
   let index = declaring === -1 ? next.findIndex((layer) => layer.id === PERSONAL_LAYER.id) : declaring;
@@ -93,9 +103,6 @@ export function applyEdit(layers: readonly ConfigurationLayer[], pluginId: strin
   }
   const layer = next[index]!;
   const current = has(layer.plugins, pluginId) ? layer.plugins[pluginId]! : undefined;
-  const entry: PluginLayerEntry = {
-    enabled: edit.enabled ?? current?.enabled ?? inherited,
-    settings: { ...current?.settings, ...edit.settings },
-  };
+  const entry: PluginLayerEntry = { enabled, settings: { ...current?.settings, ...edit.settings } };
   return next.with(index, { ...layer, plugins: { ...layer.plugins, [pluginId]: entry } });
 }

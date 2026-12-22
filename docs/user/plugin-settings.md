@@ -212,6 +212,7 @@ The panel shows only while the plugin is on, has its required permissions and ha
 
 ## Check it
 
-1. Stage, trust and bind the package on a development Controller, as [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md) describes.
-2. Open **Settings → Plugins** in Desktop, turn the plugin on and approve its permission.
-3. Change a setting and choose an identity. Both show your personal layer as their source, and `GET /api/configuration` lists them under `effective`.
+1. Stage and trust the package on a development Controller, then bind it to an online Agent that supports backend contract `1.1`, as [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md) describes. The panel asks Agents only, so bound to the Controller alone it stays empty.
+2. Pair your account with that Agent's T3 Code server: send the server's pairing `link` and its `environmentId` to `POST /api/pairings`. [Enroll and manage Kiroshi Agents](manage-agents.md) covers enrolling and checking the Agent.
+3. Open **Settings → Plugins** in Desktop, turn the plugin on and approve its permission. The panel lists the identities.
+4. Change a setting and choose an identity. Both show your personal layer as their source, and `GET /api/configuration` lists them under `effective`.

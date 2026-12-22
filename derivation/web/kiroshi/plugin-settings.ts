@@ -4,7 +4,7 @@
 // `settings-section`. Every write goes through `PUT /api/configuration/personal`.
 import type { ActiveTarget, SettingsSnapshot, SettingsUpdateOptions, SettingsUpdateResult } from "../frontend-extensions/index.ts";
 import { KiroshiOperationError, type LiveActivationController } from "./activation.ts";
-import { applyEdit, mergeEdits, NO_EDIT, type ConfigurationLayer, type PluginEdit } from "./personal-layers.ts";
+import { applyEdit, mergeEdits, NO_EDIT, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
 
 export interface SettingItemSchema {
   readonly type: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -138,9 +138,19 @@ export function inheritedEnabled(configuration: ConfigurationView, pluginId: str
   return Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled;
 }
 
+function enablementOf(configuration: ConfigurationView, pluginId: string): Enablement {
+  const { plugins } = configuration.effective;
+  return { inherited: inheritedEnabled(configuration, pluginId), effective: Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled };
+}
+
 /** Required access the user has not approved. A grant of `connection.call` covers `connection.call:issues`. */
 export function missingAccess({ access, userGrants }: Pick<InstalledPlugin, "access" | "userGrants">): readonly string[] {
   return access.required.filter((name) => !userGrants.includes(name) && !userGrants.includes(name.split(":")[0]!));
+}
+
+/** A plugin's edits sent and not yet answered, as one. They are always older than its draft. */
+function unansweredEdit(state: PluginSettingsState, pluginId: string): PluginEdit {
+  return state.saving.filter((entry) => entry.pluginId === pluginId).reduce((merged, entry) => mergeEdits(merged, entry.edit), NO_EDIT);
 }
 
 /** What the page shows for a plugin: its effective values with unanswered and unsaved edits on top. */
@@ -148,7 +158,7 @@ export function shownValues(state: PluginSettingsState, pluginId: string): { rea
   const { configuration } = state;
   if (configuration === null) return { enabled: false, settings: {}, unsaved: NO_EDIT };
   const unsaved = state.drafts[pluginId]?.edit ?? NO_EDIT;
-  const edit = mergeEdits(state.saving.filter((entry) => entry.pluginId === pluginId).reduce((merged, entry) => mergeEdits(merged, entry.edit), NO_EDIT), unsaved);
+  const edit = mergeEdits(unansweredEdit(state, pluginId), unsaved);
   const inherited = inheritedEnabled(configuration, pluginId);
   const effective = Object.hasOwn(configuration.effective.plugins, pluginId) ? configuration.effective.plugins[pluginId]! : { enabled: false, settings: {} };
   const base = Object.hasOwn(configuration.base.target.layer.plugins, pluginId) ? configuration.base.target.layer.plugins[pluginId]!.settings ?? {} : {};
@@ -175,12 +185,14 @@ export function settingsSnapshot(configuration: ConfigurationView, pluginId: str
   };
 }
 
-type WriteResult = { readonly ok: true } | Extract<SettingsUpdateResult, { ok: false }>;
+type WriteResult = { readonly ok: true; readonly configuration: ConfigurationView } | Extract<SettingsUpdateResult, { ok: false }>;
 
 export function createPluginSettings(activation: LiveActivationController): PluginSettingsController {
   let state = EMPTY;
   const listeners = new Set<() => void>();
   let account: string | null = null;
+  /** Counts sign-ins and sign-outs. An answer to a request from an earlier one is dropped, even for the same user. */
+  let sessionSequence = 0;
   let loadSequence = 0;
   let previewSequence = 0;
   let writes: Promise<unknown> = Promise.resolve();
@@ -220,49 +232,58 @@ export function createPluginSettings(activation: LiveActivationController): Plug
   }
 
   const layersWith = (configuration: ConfigurationView, edits: readonly (readonly [pluginId: string, edit: PluginEdit])[]): readonly ConfigurationLayer[] =>
-    edits.reduce((layers, [pluginId, edit]) => applyEdit(layers, pluginId, edit, inheritedEnabled(configuration, pluginId)), configuration.personal.layers);
+    edits.reduce((layers, [pluginId, edit]) => applyEdit(layers, pluginId, edit, enablementOf(configuration, pluginId)), configuration.personal.layers);
 
-  /** Saves edits in one revision, after every write asked for before it, against the latest revision then loaded. */
-  function write(edits: () => readonly (readonly [pluginId: string, edit: PluginEdit])[]): Promise<WriteResult> {
-    const writing = account;
-    const run = async (): Promise<WriteResult> => {
-      if (account !== writing || state.configuration === null) return { ok: false, code: "unauthenticated", message: "Sign in to Kiroshi to change plugin settings." };
-      const { configuration } = state;
-      const loadsBefore = loadSequence;
-      let response: { readonly status: number; readonly body: unknown };
-      try {
-        response = await activation.request("configuration/personal", {
-          method: "PUT",
-          body: { expectedRevision: configuration.personal.revision, layers: layersWith(configuration, edits()) },
-        });
-      } catch (error) {
-        const signedOut = error instanceof KiroshiOperationError && error.status === 401;
-        return { ok: false, code: signedOut ? "unauthenticated" : "service_unreachable", message: error instanceof Error ? error.message : "The Kiroshi service could not be reached." };
-      }
-      const { status, body } = response;
-      if (status === 200) {
-        // A reload that ran beside this save may hold the revision before it, or a later change that
-        // this answer lacks. Load again rather than guess which is newer.
-        const overlapped = state.loading || loadSequence !== loadsBefore;
-        loadSequence += 1;
-        emit({ configuration: (body as { configuration: ConfigurationView }).configuration, loading: false, error: null });
-        if (overlapped) void reload();
-        return { ok: true };
-      }
-      if (status === 409) {
-        await reload();
-        return { ok: false, code: "revision_conflict", message: "Your personal settings changed in another window. The latest values are loaded; apply this change again." };
-      }
-      if (status === 422) {
-        const conflicts = (body as { error?: { conflicts?: readonly Readonly<Record<string, unknown>>[] } }).error?.conflicts ?? [];
-        return { ok: false, code: "validation_failed", message: messageOf(body, "The settings are not valid."), conflicts };
-      }
-      if (status >= 500) return { ok: false, code: "service_unreachable", message: messageOf(body, `The Kiroshi service failed to save (HTTP ${status}).`) };
-      return { ok: false, code: "request_failed", message: messageOf(body, `The Kiroshi service refused the change (HTTP ${status}).`) };
-    };
-    const result = writes.then(run);
+  const SESSION_ENDED: WriteResult = { ok: false, code: "unauthenticated", message: "Sign in to Kiroshi to change plugin settings." };
+
+  /** Runs after every write asked for before it. */
+  function enqueue<Result>(task: () => Promise<Result>): Promise<Result> {
+    const result = writes.then(task);
     writes = result.catch(() => {});
     return result;
+  }
+
+  /**
+   * Saves edits in one revision, against the latest one loaded. Only the next task in the queue may
+   * call it. `session` is the one the user made the edits in; neither the write nor its answer may
+   * reach another.
+   */
+  async function put(session: number, edits: readonly (readonly [pluginId: string, edit: PluginEdit])[]): Promise<WriteResult> {
+    const { configuration } = state;
+    if (session !== sessionSequence || configuration === null) return SESSION_ENDED;
+    const loadsBefore = loadSequence;
+    let response: { readonly status: number; readonly body: unknown };
+    try {
+      response = await activation.request("configuration/personal", {
+        method: "PUT",
+        body: { expectedRevision: configuration.personal.revision, layers: layersWith(configuration, edits) },
+      });
+    } catch (error) {
+      const signedOut = session !== sessionSequence || (error instanceof KiroshiOperationError && error.status === 401);
+      return { ok: false, code: signedOut ? "unauthenticated" : "service_unreachable", message: error instanceof Error ? error.message : "The Kiroshi service could not be reached." };
+    }
+    if (session !== sessionSequence) return SESSION_ENDED;
+    const { status, body } = response;
+    if (status === 200) {
+      // A reload that ran beside this save may hold the revision before it, or a later change that
+      // this answer lacks. Load again rather than guess which is newer.
+      const overlapped = state.loading || loadSequence !== loadsBefore;
+      const saved = (body as { configuration: ConfigurationView }).configuration;
+      loadSequence += 1;
+      emit({ configuration: saved, loading: false, error: null });
+      if (overlapped) void reload();
+      return { ok: true, configuration: saved };
+    }
+    if (status === 409) {
+      await reload();
+      return { ok: false, code: "revision_conflict", message: "Your personal settings changed in another window. The latest values are loaded; apply this change again." };
+    }
+    if (status === 422) {
+      const conflicts = (body as { error?: { conflicts?: readonly Readonly<Record<string, unknown>>[] } }).error?.conflicts ?? [];
+      return { ok: false, code: "validation_failed", message: messageOf(body, "The settings are not valid."), conflicts };
+    }
+    if (status >= 500) return { ok: false, code: "service_unreachable", message: messageOf(body, `The Kiroshi service failed to save (HTTP ${status}).`) };
+    return { ok: false, code: "request_failed", message: messageOf(body, `The Kiroshi service refused the change (HTTP ${status}).`) };
   }
 
   const ownConflicts = (pluginId: string, conflicts: readonly unknown[] | undefined): readonly Conflict[] =>
@@ -274,7 +295,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
   /** Shows what would still refuse the drafts, without saving them. */
   async function preview(pluginId: string): Promise<void> {
     const { configuration } = state;
-    if (configuration === null) return;
+    if (configuration === null || !state.drafts[pluginId]) return;
     const sequence = ++previewSequence;
     const pluginIds = savedTogether(pluginId);
     const layers = layersWith(configuration, pluginIds.map((id) => [id, state.drafts[id]!.edit]));
@@ -302,6 +323,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     const next = config && user ? `${config.origin}\u0000${user.userId}` : null;
     if (next !== account) {
       account = next;
+      sessionSequence += 1;
       loadSequence += 1;
       previewSequence += 1;
       emit(EMPTY);
@@ -339,19 +361,37 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         return;
       }
       const entry = { pluginId, edit };
+      const session = sessionSequence;
       emit({ saving: [...state.saving, entry] });
-      const editing = account;
-      const result = await write(() => [[pluginId, edit]]);
-      if (account !== editing) return;
-      emit({ saving: state.saving.filter((candidate) => candidate !== entry) });
-      if (!result.ok) addToDraft(pluginId, edit, { message: result.message, conflicts: ownConflicts(pluginId, result.conflicts) });
+      const joined = await enqueue(async () => {
+        // A refused save before this one can have taken this edit into its draft.
+        if (session !== sessionSequence || !state.saving.includes(entry)) return false;
+        const result = await put(session, [[pluginId, edit]]);
+        if (session !== sessionSequence) return false;
+        if (result.ok) {
+          emit({ saving: state.saving.filter((candidate) => candidate !== entry) });
+          return false;
+        }
+        // The edits still waiting behind the refused one join its draft, so a correction the user
+        // already made is neither hidden by the refused value nor saved without it.
+        const draft = state.drafts[pluginId];
+        const others = draft !== undefined || state.saving.filter((candidate) => candidate.pluginId === pluginId).length > 1;
+        const refused = mergeEdits(unansweredEdit(state, pluginId), draft?.edit ?? NO_EDIT);
+        const answered = others && result.code === "validation_failed" ? null : result.message;
+        emit({
+          saving: state.saving.filter((candidate) => candidate.pluginId !== pluginId),
+          drafts: { ...state.drafts, [pluginId]: { edit: refused, message: answered, conflicts: ownConflicts(pluginId, result.conflicts) } },
+        });
+        return others;
+      });
+      if (joined) await preview(pluginId);
     },
 
     async save(pluginId) {
       const saved = new Map(savedTogether(pluginId).map((id) => [id, state.drafts[id]!.edit]));
-      const saving = account;
-      const result = await write(() => [...saved]);
-      if (account !== saving) return;
+      const session = sessionSequence;
+      const result = await enqueue(() => put(session, [...saved]));
+      if (session !== sessionSequence) return;
       const drafts = { ...state.drafts };
       for (const [id, edit] of saved) {
         // A draft that changed while this save ran keeps its later changes.
@@ -369,15 +409,15 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     async setGrant(pluginId, access, granted) {
       const { [pluginId]: _previous, ...grantErrors } = state.grantErrors;
       emit({ grantErrors });
-      const changing = account;
+      const session = sessionSequence;
       const fail = (message: string): void => {
-        if (account === changing) emit({ grantErrors: { ...state.grantErrors, [pluginId]: message } });
+        if (session === sessionSequence) emit({ grantErrors: { ...state.grantErrors, [pluginId]: message } });
       };
       try {
         const response = await activation.request(`plugins/${pluginId}/grants`, { method: granted ? "POST" : "DELETE", body: { access: [access] } });
         if (response.status !== 200) return fail(messageOf(response.body, "The permission could not be changed."));
         const { granted: userGrants } = response.body as { readonly granted: readonly string[] };
-        if (account === changing) emit({ plugins: state.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, userGrants } : plugin)) });
+        if (session === sessionSequence) emit({ plugins: state.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, userGrants } : plugin)) });
       } catch (error) {
         fail(error instanceof Error ? error.message : "The permission could not be changed.");
       }
@@ -386,8 +426,9 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     hostCalls(pluginId) {
       const update = async (change: Partial<PluginEdit>): Promise<SettingsUpdateResult> => {
         const edit = mergeEdits(NO_EDIT, change);
-        const result = await write(() => [[pluginId, edit]]);
-        return result.ok ? { ok: true, settings: settingsSnapshot(state.configuration!, pluginId) } : result;
+        const session = sessionSequence;
+        const result = await enqueue(() => put(session, [[pluginId, edit]]));
+        return result.ok ? { ok: true, settings: settingsSnapshot(result.configuration, pluginId) } : result;
       };
       return {
         updateSettings: (patch, options) => update({ settings: { ...patch }, resets: [...(options?.reset ?? [])] }),

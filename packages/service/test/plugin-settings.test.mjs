@@ -3,9 +3,12 @@
 // tightens its own settings schema does to pins and to settings already saved.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+
+import { WebSocket, WebSocketServer } from "ws";
 
 import { openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
@@ -14,9 +17,11 @@ import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startContr
 const PLUGIN = "example.identity";
 const OPERATION = `${PLUGIN}/v1/settings`;
 const SERVER = "http://127.0.0.1:45901";
+const OLD_SERVER = "http://127.0.0.1:45902";
 
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-plugin-settings-"));
 let provider;
+let servers;
 let controller;
 let agent;
 let owner;
@@ -89,8 +94,9 @@ async function subscribe(session, { apiVersion = "1.1" } = {}) {
 
 before(async () => {
   provider = await startOidcProvider();
-  const servers = createFakeServers();
+  servers = createFakeServers();
   servers.add(SERVER, "env-a", { label: "Server A" });
+  servers.add(OLD_SERVER, "env-old", { label: "Old server" });
   controller = await startController({ scratch, provider, connector: servers.connector });
 
   provider.setUser({ sub: "owner-1", name: "Ana Owner", email: "ana@example.com" });
@@ -166,6 +172,67 @@ test("config.read returns the caller's own effective settings on the Controller 
     const smuggled = await readSettings(member, target, { pass: { userId: "someone-else" } });
     assert.equal(smuggled.body.result.error.code, "invalid_input");
     assert.equal(smuggled.body.result.error.reason, "malformed_request");
+  }
+});
+
+/** Relays an Agent's connection, telling the Controller that the Agent offered protocol 1.0 and the Agent that they agreed on its own. */
+async function startDowngradingProxy() {
+  const http = createServer();
+  const relay = new WebSocketServer({ server: http });
+  relay.on("connection", (client) => {
+    const upstream = new WebSocket(`ws://127.0.0.1:${controller.port}/ws/agent`, { headers: { Host: new URL(controller.origin).host } });
+    const opened = new Promise((done) => upstream.once("open", done));
+    client.on("message", async (raw) => {
+      const message = JSON.parse(raw);
+      await opened;
+      upstream.send(JSON.stringify(message.type === "hello" ? { ...message, protocol: "1.0" } : message));
+    });
+    upstream.on("message", (raw) => {
+      const message = JSON.parse(raw);
+      client.send(JSON.stringify(message.type === "welcome" ? { ...message, protocol: "1.1" } : message));
+    });
+    upstream.on("error", () => client.terminate());
+    upstream.on("close", () => client.close());
+    client.on("close", () => upstream.close());
+  });
+  await new Promise((done) => http.listen(0, "127.0.0.1", done));
+  return {
+    url: `ws://127.0.0.1:${http.address().port}`,
+    close: () => {
+      for (const client of relay.clients) client.terminate();
+      http.close();
+    },
+  };
+}
+
+test("config.read never crosses a connection that settled on Agent protocol 1.0", async () => {
+  const proxy = await startDowngradingProxy();
+  let old;
+  try {
+    // The first run is an Agent that ignores what the connection settled on, so the Controller must
+    // refuse the frame. The second knows, and answers its worker without sending one.
+    for (const [name, options] of [["ignorant", { connectUrl: proxy.url, hostHeader: new URL(controller.origin).host }], ["aware", { protocolVersion: "1.0" }]]) {
+      old = await enrollAndApproveAgent({ scratch, controller, ownerSession: owner, serverUrl: OLD_SERVER, connector: servers.connector, name, agentRuntimeOptions: options });
+      await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "identity", selector: { kind: "agent", agentId: old.agentId } });
+      const paired = await controller.api("pairings", { method: "POST", session: member, body: { link: servers.link(OLD_SERVER), environmentId: "env-old" } });
+      assert.equal(paired.status, 201, JSON.stringify(paired.body));
+      const target = { kind: "server", environmentId: "env-old" };
+      let read;
+      await waitFor(async () => (read = await readSettings(member, target)).body.error?.code !== "unavailable", { label: "the plugin active on the old Agent" });
+      const refusals = controller.extensions.agents.transcripts().filter(({ agentId, frames }) => agentId === old.agentId && frames.some(({ from, message }) => from === "controller" && message.type === "protocol_error"));
+      if (name === "ignorant") {
+        assert.equal(read.body.error?.reason, "connection_lost", JSON.stringify(read.body));
+        assert.match(refusals[0].frames.at(-1).message.message, /1\.0 does not define config\.read/u);
+      } else {
+        assert.equal(read.body.result?.error?.code, "backend_failed", JSON.stringify(read.body));
+        assert.deepEqual(refusals, []);
+      }
+      await old.agent.stop();
+      await applyOwnerChange(controller, owner, { kind: "agent.revoke", agentId: old.agentId });
+    }
+  } finally {
+    await old?.agent.stop();
+    proxy.close();
   }
 });
 
@@ -251,15 +318,43 @@ test("the package in the published settings guide installs, and its backend and 
   const directory = writePluginPackage(join(scratch, "guide"), JSON.parse(own(JSON.stringify(manifest))), { "backend.mjs": own(block("// backend\\.mjs")), "frontend.mjs": own(frontend) });
   await installLocalPlugin(controller, owner, directory);
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "guide", plugins: ["example.guide"] });
-  await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "guide", selector: { kind: "controller" } });
+  for (const selector of [{ kind: "controller" }, { kind: "agent", agentId: agent.agentId }]) await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "guide", selector });
   await savePersonal(member, { "example.guide": { enabled: true, settings: { defaultIdentity: "Ana <ana@work.example.com>" } } });
   await controller.api("plugins/example.guide/grants", { method: "POST", session: member, body: { access: ["config.read"] } });
   const call = await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide", operation: "example.guide/v1/discover", target: { kind: "controller" }, input: {} } });
   assert.equal(call.body.result?.selected, "Ana <ana@work.example.com>", JSON.stringify(call.body));
 
-  const { createRegistry } = await import("../../frontend-extensions/src/index.ts");
+  const { createRegistry, createSettingsSectionScope } = await import("../../frontend-extensions/src/index.ts");
+  const { fakeContainer } = await import("../../frontend-extensions/test/support/fake-dom.ts");
   const definition = (await import(`${directory}/frontend.mjs`)).default;
   const registry = createRegistry([{ source: "guide", definition }]);
   assert.deepEqual(registry.diagnostics, []);
-  assert.equal(registry.contributions("settings-section").length, 1);
+  const [section] = registry.contributions("settings-section");
+
+  // The panel, as Desktop mounts it for a user who paired the Agent's server.
+  const targets = await waitFor(async () => {
+    const { body } = await controller.api("plugins", { session: member });
+    const { assignedTargets } = body.plugins.find(({ pluginId }) => pluginId === "example.guide");
+    return assignedTargets.length === 2 && assignedTargets.every(({ status }) => status === "active") && assignedTargets.map(({ target, status }) => ({ target, status }));
+  }, { label: "the guide's plugin active on both targets" });
+  const { effective } = await configuration(member);
+  const { settings, provenance } = effective.plugins["example.guide"];
+  const scope = createSettingsSectionScope({
+    pluginId: "example.guide",
+    settings: { effective: settings, provenance, conflicts: [], revisions: { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision } },
+    targets,
+  });
+  const saved = [];
+  const host = {
+    callOperation: async (operation, { target, input }) => (await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide-panel", operation, target, input } })).body,
+    updateSettings: async (patch) => (saved.push(patch), { ok: true }),
+    reportError: (message) => assert.fail(message),
+  };
+  const { fake, element } = fakeContainer();
+  (section.contribution ?? section).mount({ element, scope, host, signal: new AbortController().signal });
+  const buttons = () => fake.descendants().filter(({ tagName }) => tagName === "BUTTON");
+  await waitFor(() => buttons().length === 2, { label: "the panel's identities" });
+  assert.deepEqual(buttons().map((button) => [button.textContent, button.getAttribute("aria-pressed")]), [["Ana <ana@example.com>", "false"], ["Ana <ana@work.example.com>", "true"]]);
+  buttons()[0].click();
+  assert.deepEqual(saved, [{ defaultIdentity: "Ana <ana@example.com>" }]);
 });

@@ -1,6 +1,6 @@
 // Controller-side Kiroshi Agent management and the `/ws/agent` protocol endpoint.
 //
-// Enforces the service roles design and service contract Agent protocol 1.0:
+// Enforces the service roles design and service contract Agent protocol 1.1:
 // - Single-use, expiring enrollment codes created only by service owners (stored as SHA-256 digests).
 // - Mutual Ed25519 challenge-response authentication using the Controller identity key kept beside
 //   the frontend signing key (`<state>/identity/controller-key.pem`).
@@ -28,6 +28,7 @@ import {
   failedRequirement,
   isAgentValue,
   negotiateVersion,
+  protocolDefinesHostOperation,
   reachConfirmed,
   recordReports,
   releaseOutcome,
@@ -506,6 +507,10 @@ export function createAgents({
         return;
       }
       if (trace) trace.frames.push({ from: "agent", message });
+      if (message.type === "host_request" && conn.protocol !== null && !protocolDefinesHostOperation(conn.protocol, message.operation)) {
+        failProtocol(`Agent protocol ${conn.protocol} does not define ${message.operation}.`);
+        return;
+      }
 
       if (message.type === "protocol_error") {
         conn.phase = "closed";

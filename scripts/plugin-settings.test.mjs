@@ -15,14 +15,15 @@ for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", 
   cpSync(new URL(`../derivation/web/kiroshi/${file}`, import.meta.url), join(scratch, "host", file));
 }
 const load = (file) => import(pathToFileURL(join(scratch, file)).href);
-const { applyEdit, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
+const { applyEdit, declaredEnabled, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
 const { createPluginSettings, missingAccess, settingsSnapshot, shownConflicts, shownValues } = await load("host/plugin-settings.ts");
 const { KiroshiOperationError } = await load("host/activation.ts");
 const { createSettingsSectionScope } = await load("frontend-extensions/index.ts");
 
 const P = "acme.notes";
 const layer = (id, plugins) => ({ id, name: id, plugins });
-const apply = (layers, edit, inherited = false) => applyEdit(layers, P, mergeEdits(NO_EDIT, edit), inherited);
+/** Applies an edit while `effective` is on, or, as on a clean page, while what the layers declare is. */
+const apply = (layers, edit, inherited = false, effective = declaredEnabled(layers, P, inherited)) => applyEdit(layers, P, mergeEdits(NO_EDIT, edit), { inherited, effective });
 
 describe("where an edit lands", () => {
   const other = { "acme.other": { enabled: true } };
@@ -67,6 +68,14 @@ describe("where an edit lands", () => {
     assert.deepEqual(apply(layers, { resetPlugin: true }), [layer("work", other), layer("personal", {})]);
   });
 
+  test("repairing a setting keeps a plugin off that its conflict turned off", () => {
+    const layers = [layer("personal", { [P]: { enabled: true, settings: { limit: 500 } } })];
+    assert.deepEqual(apply(layers, { settings: { limit: 5 } }, true, false)[0].plugins[P], { enabled: false, settings: { limit: 5 } });
+    assert.deepEqual(apply(layers, { resets: ["limit"] }, true, false)[0].plugins[P], { enabled: false, settings: {} });
+    assert.equal(apply(layers, { settings: { limit: 5 }, enabled: true }, true, false)[0].plugins[P].enabled, true);
+    assert.deepEqual(apply(layers, { resetPlugin: true }, true, false), [layer("personal", {})], "resetting the plugin returns to the team's choice");
+  });
+
   test("later edits in a draft win", () => {
     let edit = mergeEdits(NO_EDIT, { settings: { a: 1, b: 1 } });
     edit = mergeEdits(edit, { resets: ["a"] });
@@ -80,7 +89,7 @@ describe("where an edit lands", () => {
 /** A Controller holding one user's layers. `limit` above `max` is refused, for any plugin. */
 function fakeActivation({ layers = [], max = 100 } = {}) {
   const base = { id: "base", name: "Team base", plugins: { [P]: { enabled: true, settings: { limit: 10 } } } };
-  const server = { revision: 1, layers, max, offline: false, requests: [], respond: null, held: null, rolledBack: false };
+  const server = { revision: 1, layers, max, offline: false, requests: [], respond: null, held: null, stopped: [] };
   const conflictsOf = (candidate) =>
     candidate.flatMap((entry) =>
       Object.entries(entry.plugins).flatMap(([pluginId, { settings = {} }]) =>
@@ -102,6 +111,7 @@ function fakeActivation({ layers = [], max = 100 } = {}) {
       }
     }
     const conflicts = conflictsOf(server.layers);
+    for (const pluginId of server.stopped) if (conflicts.length > 0) Object.assign(plugins[pluginId], { enabled: false, settings: {} });
     return structuredClone({
       base: { target: { revision: 1, layer: base } },
       session: { activeBaseRevision: 1, targetBaseRevision: 1, latestBaseRevision: 1, updatePending: false, rolledBack: conflicts.length > 0 },
@@ -140,6 +150,7 @@ function fakeActivation({ layers = [], max = 100 } = {}) {
       if (path === "configuration/personal") {
         if (body.expectedRevision !== server.revision) return { status: 409, body: { error: { code: "revision_conflict", message: "changed" } } };
         const conflicts = conflictsOf(body.layers);
+        if (conflicts.length > 0) await server.held;
         if (conflicts.length > 0) return { status: 422, body: { error: { code: "invalid_configuration", message: "The proposed layers are invalid.", conflicts } } };
         server.revision += 1;
         server.layers = body.layers;
@@ -211,6 +222,36 @@ describe("the settings controller", () => {
     await settings.save(P);
     assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 50, other: true });
     assert.deepEqual(settings.getState().drafts, {});
+  });
+
+  test("a correction made while a save is refused replaces the refused value", async () => {
+    const { settings, server } = await start();
+    let answer;
+    server.held = new Promise((done) => (answer = done));
+    const edits = [settings.edit(P, { settings: { limit: 500, first: 1 } })];
+    await until(() => server.requests.at(-1)[0] === "PUT");
+    edits.push(settings.edit(P, { settings: { limit: 50 } }), settings.edit("acme.other", { settings: { limit: 7 } }), settings.edit(P, { settings: { last: 1 } }));
+    assert.equal(shownValues(settings.getState(), P).settings.limit, 50);
+    answer();
+    await Promise.all(edits);
+    const state = settings.getState();
+    assert.deepEqual(state.drafts[P].edit.settings, { limit: 50, first: 1, last: 1 });
+    assert.equal(shownValues(state, P).settings.limit, 50);
+    assert.deepEqual([state.drafts[P].message, shownConflicts(state, P), state.saving], [null, [], []], "the correction answers the refusal");
+    assert.deepEqual(server.layers.map((entry) => Object.keys(entry.plugins)), [["acme.other"]], "nothing of the draft is saved on its own");
+    await settings.save(P);
+    assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 50, first: 1, last: 1 });
+  });
+
+  test("repairing a setting saves the switch as the page shows it", async () => {
+    const activation = fakeActivation({ layers: [layer("personal", { [P]: { enabled: true, settings: { limit: 90 } } })], max: 50 });
+    activation.server.stopped = [P];
+    const settings = createPluginSettings(activation);
+    await settings.reload();
+    assert.equal(shownValues(settings.getState(), P).enabled, false);
+    await settings.edit(P, { settings: { limit: 40 } });
+    await settings.save(P);
+    assert.deepEqual(activation.server.layers[0].plugins[P], { enabled: false, settings: { limit: 40 } });
   });
 
   test("conflicting plugins are repaired together", async () => {
@@ -288,6 +329,40 @@ describe("the settings controller", () => {
     assert.deepEqual([settings.getState().configuration, settings.getState().drafts], [null, {}]);
     activation.become({ status: "signed-in", user: { userId: "ben" } });
     await until(() => settings.getState().configuration !== null);
+  });
+
+  test("an answer to an ended session's save changes nothing in the next one", async () => {
+    for (const next of ["ben", "ana"]) {
+      const { settings, activation, server } = await start();
+      let answer;
+      server.held = new Promise((done) => (answer = done));
+      const host = settings.hostCalls(P);
+      const writes = [settings.edit(P, { settings: { limit: 20 } }), host.updateSettings({ a: 1 })];
+      await until(() => server.revision === 2);
+      activation.become({ status: "signed-out", user: null });
+      activation.become({ status: "signed-in", user: { userId: next } });
+      server.revision = 9;
+      server.layers = [];
+      await until(() => settings.getState().configuration !== null);
+      const before = settings.getState();
+      answer();
+      const [, result] = await Promise.all(writes);
+      assert.equal(result.code, "unauthenticated");
+      assert.equal(settings.getState(), before, `${next}'s settings stay as loaded`);
+      assert.equal(server.revision, 9, "a write queued before the switch is never sent");
+      assert.equal(server.requests.filter(([method]) => method === "PUT").length, 1);
+    }
+  });
+
+  test("a plugin's save that ends after a switch returns no settings", async () => {
+    const { settings, activation, server } = await start();
+    let answer;
+    server.held = new Promise((done) => (answer = done));
+    const saving = settings.hostCalls(P).updateSettings({ limit: 20 });
+    await until(() => server.revision === 2);
+    activation.become({ status: "signed-in", user: { userId: "ben" } });
+    answer();
+    assert.deepEqual([(await saving).ok, (await saving).settings], [false, undefined]);
   });
 
   test("the page follows changes and recovers after an outage", async () => {

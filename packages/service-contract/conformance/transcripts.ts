@@ -28,9 +28,13 @@ const probeRepinned: AssignedPlugin = { ...probe, version: "1.1.0", packages: [{
 const deleted = (pairingId: string, sessionId: string): DeletionAck => ({ pairingId, sessionId, steps: [...DELETION_STEPS] });
 const confirmed = { state: "confirmed", environmentId: "env-a" } as const;
 
+const hello = (protocol: string): readonly Frame[] => [
+  a({ type: "hello", protocol }),
+  c({ type: "welcome", protocol, challenge: "Y2hhbGxlbmdlLWE" }),
+];
+
 const open: readonly Frame[] = [
-  a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
-  c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdlLWE" }),
+  ...hello(AGENT_PROTOCOL_VERSION),
   a({ type: "authenticate", agentId: "agent-a", signature: "c2lnbmF0dXJlLWE", challenge: "Y2hhbGxlbmdlLWM" }),
   c({ type: "authenticated", signature: "c2lnbmF0dXJlLWM" }),
 ];
@@ -623,5 +627,22 @@ export const transcripts: readonly TranscriptCase[] = [
     complete: true,
     violates: [],
   },
+  ...([
+    { protocol: "1.0", operation: "state.read", violates: [] },
+    { protocol: "1.0", operation: "config.read", violates: ["version-defines"] },
+    { protocol: "1.1", operation: "config.read", violates: [] },
+  ] as const).map(
+    ({ protocol, operation, violates }): TranscriptCase => ({
+      name: `protocol ${protocol} ${violates.length === 0 ? "defines" : "does not define"} ${operation}`,
+      frames: [
+        ...hello(protocol),
+        ...reconciled.slice(2),
+        dispatch("inv-61"),
+        a({ type: "dispatch_accepted", invocationId: "inv-61" }),
+        a({ type: "host_request", invocationId: "inv-61", requestId: "req-61", operation, input: {} }),
+      ],
+      violates,
+    }),
+  ),
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];
