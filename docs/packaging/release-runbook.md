@@ -41,7 +41,9 @@ intentional add --release-unit kiroshi:minor --message "Describe the user-visibl
 
 ## 3. Recovery and retry
 
-If any publish or hook job fails partway (for example, if npm serves the package and a GHCR tag write or `wyrd.foo` hook encounters a transient error), use **Re-run failed jobs** on the `release.yml` run. Every publisher is idempotent: npm skips an already-published version whose integrity matches, and GHCR/Feature publishers verify and finish tagging the exact staged digests without rebuilding. To cancel a release that should not publish, run `abandon.yml`.
+Before clicking **Re-run failed jobs** on any `release.yml` run after `approve` has already succeeded (because GitHub skips already-succeeded `smoke` and `approve` jobs on a retry), run `node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.17.json` immediately before triggering the retry. If upstream has moved past the pinned stable release, do **not** click **Re-run failed jobs**: when no public target has published yet, run `abandon.yml`, refresh `release-inputs/`, repeat acceptance, and cut a new release; when an earlier public target (such as npm or the GitHub Release) already published that version before a downstream GHCR or `wyrd.foo` failure, stop and escalate to the release operator so the remaining targets are not silently published against a stale upstream without refreshing `release-inputs/` and cutting a superseding release.
+
+When `check-upstream-freshness.mjs` confirms upstream has not moved, **Re-run failed jobs** safely resumes from the failed step because every publisher is idempotent: npm skips an already-published version whose integrity matches, and GHCR/Feature publishers verify and finish tagging the exact staged digests without rebuilding. To cancel a release that should not publish, run `abandon.yml`.
 
 ## 4. Local staging and isolated test-registry rehearsal
 
