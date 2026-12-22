@@ -111,7 +111,16 @@ Retention keeps the loaded document working. A new document request, such as Rel
 | [`web/kiroshi/plugin-settings.ts`](web/kiroshi/plugin-settings.ts) | Loading, the queue of configuration writes, drafts, grants and the `settings-section` host calls, without React |
 | [`web/kiroshi/personal-layers.ts`](web/kiroshi/personal-layers.ts) | Where an edit lands in a user's ordered personal layers |
 
-`scripts/plugin-settings.test.mjs` covers the last two. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules. `docs/user/assets/settings-plugins.png` shows the page in Desktop with a 1440 by 900 window, signed in as a member with the example package of [Add settings to a plugin](../docs/user/plugin-settings.md) installed; capture it again when the page's look changes.
+`scripts/plugin-settings.test.mjs` covers the last two. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules.
+
+When the page's look changes, capture its documentation media again, `docs/user/assets/settings-plugins.png` and `docs/user/assets/settings-plugins.gif`, from a finished build:
+
+```sh
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.17.json --out <out>
+node scripts/capture-docs/capture.mjs --build <out>
+```
+
+[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with the example package of [Add settings to a plugin](../docs/user/plugin-settings.md) installed, and turns the plugin on, approves its permission and saves a setting.
 
 ### Identity and notices
 

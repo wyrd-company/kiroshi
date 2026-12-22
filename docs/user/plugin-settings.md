@@ -142,26 +142,35 @@ export default {
           if (!result.ok) list.append(` ${result.message}`);
         }
 
+        let latest = 0;
         async function render({ settings, targets }) {
-          list.replaceChildren();
-          for (const { target, status } of targets) {
-            if (target.kind !== "agent" || status !== "active") continue;
-            const { result } = await host.callOperation("example.identity/v1/discover", {
-              target: { kind: "server", environmentId: target.environmentId },
-              input: {},
-              signal,
-            });
-            for (const identity of result.identities) {
-              const button = list.ownerDocument.createElement("button");
-              button.textContent = identity;
-              button.setAttribute("aria-pressed", String(identity === settings.effective.defaultIdentity));
-              button.addEventListener("click", () => void choose(identity), { signal });
-              list.append(button);
+          const current = (latest += 1);
+          const isStale = () => signal.aborted || current !== latest;
+          const buttons = [];
+          try {
+            for (const { target, status } of targets) {
+              if (target.kind !== "agent" || status !== "active") continue;
+              const { result } = await host.callOperation("example.identity/v1/discover", {
+                target: { kind: "server", environmentId: target.environmentId },
+                input: {},
+                signal,
+              });
+              if (isStale()) return;
+              for (const identity of result.identities) {
+                const button = list.ownerDocument.createElement("button");
+                button.textContent = identity;
+                button.setAttribute("aria-pressed", String(identity === settings.effective.defaultIdentity));
+                button.addEventListener("click", () => void choose(identity), { signal });
+                buttons.push(button);
+              }
             }
+            list.replaceChildren(...buttons);
+          } catch (error) {
+            if (!isStale()) host.reportError(error.message);
           }
         }
 
-        const show = (next) => render(next).catch((error) => signal.aborted || host.reportError(error.message));
+        const show = (next) => void render(next);
         show(scope);
         return { update: show };
       },
@@ -169,6 +178,8 @@ export default {
   ],
 };
 ```
+
+A new scope can arrive while the panel still waits for an earlier discovery, and the answers can come back in any order. `isStale` drops every answer and error except the latest one's, so the panel never mixes two choices.
 
 ### What the panel receives
 
@@ -201,7 +212,7 @@ Both resolve to `{ ok: true, settings }` or `{ ok: false, code, message, conflic
 
 Save user choices this way and not with `state.write`. Settings saved here follow the team's defaults and limits, show where they came from, and can be reset.
 
-The panel shows only while the plugin is on, has its required permissions and has a target online. Kiroshi shows the reason in its place otherwise.
+The panel shows only while the plugin is on, has its required permissions and has a target that can run it. Kiroshi shows the reason in its place otherwise.
 
 ## 4. Change the schema in a later version
 

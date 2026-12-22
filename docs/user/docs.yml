@@ -2,6 +2,7 @@
 schemaVersion: 1
 assets:
   - assets/demo.gif
+  - assets/settings-plugins.gif
   - assets/settings-plugins.png
   - assets/brand/logo.svg
   - assets/brand/logo-dark.svg

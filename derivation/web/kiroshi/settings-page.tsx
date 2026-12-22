@@ -27,6 +27,7 @@ import {
   settingsSnapshot,
   shownConflicts,
   shownValues,
+  targetAvailability,
   type Conflict,
   type ConfigurationView,
   type InstalledPlugin,
@@ -312,6 +313,7 @@ const SECTION_UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "grant-revoked": "Approve the required permissions to use this.",
   "server-unreachable": "None of this plugin's targets can be reached. The settings above still save.",
 };
+const CANNOT_RUN_TEXT = "None of this plugin's targets can run it now. “Runs on” above says why. The settings above still save.";
 const PAUSED_TEXT = "Paused until the Kiroshi service answers.";
 
 function CustomSections({ configuration, plugin, activation }: { configuration: ConfigurationView; plugin: InstalledPlugin; activation: LiveActivationState }) {
@@ -321,8 +323,11 @@ function CustomSections({ configuration, plugin, activation }: { configuration: 
   const scope = useSectionScope(configuration, plugin);
   const settingsCalls = useMemo(() => pluginSettings().hostCalls(pluginId), [pluginId]);
   // Before the bundle first loads, nothing says whether it has a settings section.
-  const offline = plugin.hasFrontend && activation.suspendedByPlugin[pluginId]?.reason === "server-unreachable";
-  const explain = (reason: UnavailableReason) => (activation.status === "reconnecting" ? PAUSED_TEXT : SECTION_UNAVAILABLE_TEXT[reason]);
+  const suspendedWhole = plugin.hasFrontend && activation.suspendedByPlugin[pluginId]?.reason === "server-unreachable";
+  // Activation suspends for any inactive target; only the targets' own reasons say whether one is offline.
+  const cannotRun = targetAvailability(plugin) === "unavailable";
+  const explain = (reason: UnavailableReason) =>
+    activation.status === "reconnecting" ? PAUSED_TEXT : reason === "server-unreachable" && cannotRun ? CANNOT_RUN_TEXT : SECTION_UNAVAILABLE_TEXT[reason];
   return (
     <>
       {sections.map((section) => (
@@ -334,8 +339,8 @@ function CustomSections({ configuration, plugin, activation }: { configuration: 
       {suspended.map((section) => (
         <SettingsRow key={section.qualifiedId} title={section.title} description={explain(section.reason)} data-kiroshi-unavailable={section.reason} />
       ))}
-      {offline && sections.length === 0 && suspended.length === 0 ? (
-        <SettingsRow title="Plugin offline" description={explain("server-unreachable")} data-kiroshi-unavailable="server-unreachable" />
+      {suspendedWhole && sections.length === 0 && suspended.length === 0 ? (
+        <SettingsRow title={cannotRun ? "Plugin unavailable" : "Plugin offline"} description={explain("server-unreachable")} data-kiroshi-unavailable="server-unreachable" />
       ) : null}
     </>
   );
@@ -346,11 +351,11 @@ function availability(plugin: InstalledPlugin | undefined, enabled: boolean, act
   if (!plugin) return { label: "Not installed", variant: "warning" };
   if (!enabled) return { label: "Off", variant: "secondary" };
   if (missingAccess(plugin).length > 0) return { label: "Needs permission", variant: "warning" };
-  const targets = plugin.assignedTargets.filter((entry) => entry.paired);
-  if (targets.length === 0) return { label: "Not assigned", variant: "warning" };
-  if (targets.every((entry) => entry.status === "inactive")) return { label: "Offline", variant: "warning" };
-  // Revoked trust, a missing dependency or an unreachable service.
-  if (activation.suspendedByPlugin[plugin.pluginId]) return { label: "Unavailable", variant: "warning" };
+  const targets = targetAvailability(plugin);
+  if (targets === "unassigned") return { label: "Not assigned", variant: "warning" };
+  if (targets === "offline") return { label: "Offline", variant: "warning" };
+  // No target able to run it, revoked trust, a missing dependency or an unreachable service.
+  if (targets === "unavailable" || activation.suspendedByPlugin[plugin.pluginId]) return { label: "Unavailable", variant: "warning" };
   return { label: "On", variant: "success" };
 }
 

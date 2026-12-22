@@ -116,11 +116,34 @@ test("the Controller page shows the newest configuration whatever order answers 
   await answer(during, configuration(4));
   assert.equal(shown(), "rev 6");
 
+  // A read shows a later revision before the save's answer arrives: the page never goes back.
+  element("personal-save-btn").listeners.get("click")();
+  const slow = waiting.find(({ method }) => method === "PUT");
+  socket.receive({ type: "event" });
+  await answer(reads()[0], configuration(8, [{ id: "later", name: "Later", plugins: {} }]));
+  assert.equal(shown(), "rev 8");
+  await answer(slow, { configuration: configuration(7) });
+  assert.equal(shown(), "rev 8");
+  await answer(reads()[0], configuration(8));
+  assert.equal(shown(), "rev 8");
+
+  // The same while the save's own draft is still unsaved, which holds the shown revision back.
+  element("personal-layer-editor").hidden = false;
+  element("personal-save-btn").listeners.get("click")();
+  const drafted = waiting.find(({ method }) => method === "PUT");
+  socket.receive({ type: "event" });
+  await answer(reads()[0], configuration(10));
+  assert.equal(shown(), "rev 8");
+  element("personal-layer-editor").hidden = true;
+  await answer(drafted, { configuration: configuration(9) });
+  assert.equal(shown(), "rev 10");
+  await answer(reads()[0], configuration(10));
+
   // A draft in progress keeps the revision it started from, so saving it reports the conflict.
   element("personal-layer-editor").hidden = false;
   socket.receive({ type: "event" });
-  await answer(reads()[0], configuration(7));
-  assert.equal(shown(), "rev 6");
+  await answer(reads()[0], configuration(11));
+  assert.equal(shown(), "rev 10");
   element("personal-layer-editor").hidden = true;
 
   // An answer to the ended session changes nothing.
@@ -130,10 +153,10 @@ test("the Controller page shows the newest configuration whatever order answers 
   const endedSave = waiting.find(({ method }) => method === "PUT");
   element("sign-out-btn").listeners.get("click")();
   await answer(waiting.find(({ path }) => path === "/api/auth/sign-out"), {});
-  await answer(ended, configuration(8));
-  await answer(endedSave, { configuration: configuration(9) });
+  await answer(ended, configuration(12));
+  await answer(endedSave, { configuration: configuration(13) });
   assert.equal(element("workspace-view").hidden, true);
-  assert.equal(shown(), "rev 6");
+  assert.equal(shown(), "rev 10");
   assert.deepEqual(waiting, []);
   element("toast-dismiss").listeners.get("click")();
 });

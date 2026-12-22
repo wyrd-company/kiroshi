@@ -351,10 +351,39 @@ test("the package in the published settings guide installs, and its backend and 
     reportError: (message) => assert.fail(message),
   };
   const { fake, element } = fakeContainer();
-  (section.contribution ?? section).mount({ element, scope, host, signal: new AbortController().signal });
+  const mounted = new AbortController();
+  const panel = (section.contribution ?? section).mount({ element, scope, host, signal: mounted.signal });
   const buttons = () => fake.descendants().filter(({ tagName }) => tagName === "BUTTON");
   await waitFor(() => buttons().length === 2, { label: "the panel's identities" });
   assert.deepEqual(buttons().map((button) => [button.textContent, button.getAttribute("aria-pressed")]), [["Ana <ana@example.com>", "false"], ["Ana <ana@work.example.com>", "true"]]);
   buttons()[0].click();
   assert.deepEqual(saved, [{ defaultIdentity: "Ana <ana@example.com>" }]);
+
+  // Discoveries that overlap: only the latest scope's answer shows, and only its failure is reported.
+  const discoveries = [];
+  const reported = [];
+  host.callOperation = () => new Promise((resolve, reject) => discoveries.push({ resolve, reject }));
+  host.reportError = (message) => reported.push(message);
+  const choosing = (defaultIdentity) => panel.update(createSettingsSectionScope({ ...structuredClone(scope), settings: { ...structuredClone(scope.settings), effective: { defaultIdentity } } }));
+  const answer = async (index, identities) => {
+    if (identities) discoveries[index].resolve({ result: { identities } });
+    else discoveries[index].reject(new Error(`discovery ${index} failed`));
+    await new Promise((done) => setImmediate(done));
+  };
+  const pressed = () => buttons().map((button) => [button.textContent, button.getAttribute("aria-pressed")]);
+  choosing("a");
+  choosing("b");
+  await answer(1, ["a", "b"]);
+  await answer(0, ["a", "b"]);
+  assert.deepEqual(pressed(), [["a", "false"], ["b", "true"]]);
+  choosing("a");
+  choosing("b");
+  await answer(2, null);
+  assert.deepEqual(reported, []);
+  await answer(3, null);
+  assert.deepEqual(reported, ["discovery 3 failed"]);
+  choosing("a");
+  mounted.abort();
+  await answer(4, null);
+  assert.deepEqual([reported.length, pressed().length], [1, 2]);
 });

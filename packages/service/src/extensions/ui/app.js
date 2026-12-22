@@ -7,6 +7,8 @@ const SESSION_KEY = "kiroshi.controller.session";
 const state = {
   session: sessionStorage.getItem(SESSION_KEY) || "",
   data: null,
+  // The newest configuration the Controller answered, whole: `data` can keep an older personal part for a draft.
+  latest: null,
   personalDraft: [],
   personalDirty: false,
   editingLayer: null,
@@ -591,6 +593,7 @@ async function readConfiguration(count) {
   // A personal draft in progress keeps the revision it started from, so saving it reports the conflict
   // instead of overwriting a change made elsewhere.
   const editing = !populateEditors && state.data !== null && (state.personalDirty || !$("personal-layer-editor").hidden);
+  state.latest = res.body;
   state.data = editing ? { ...res.body, personal: state.data.personal } : res.body;
   renderWorkspace(populateEditors, editing);
   if (state.events === null) followEvents();
@@ -598,9 +601,15 @@ async function readConfiguration(count) {
   return true;
 }
 
-/** Shows a save's answer, then reads again: a later change can have arrived before the answer did. */
+/**
+ * Shows a save's answer, unless a read already showed its revision or a later one, then reads again
+ * for a change that neither holds. Revisions only ever rise.
+ */
 function showSaved(configuration, populateEditors) {
-  state.data = configuration;
+  const { latest } = state;
+  const isNewer = latest === null || configuration.personal.revision > latest.personal.revision || configuration.base.latest.revision > latest.base.latest.revision;
+  if (isNewer) state.latest = configuration;
+  state.data = state.latest;
   renderWorkspace(populateEditors);
   reloadConfiguration();
 }
@@ -679,6 +688,7 @@ async function signOut() {
     dropLoads();
     state.session = "";
     state.data = null;
+    state.latest = null;
     state.personalDraft = [];
     state.personalDirty = false;
     closePersonalEditor();
@@ -825,7 +835,7 @@ function wireEvents() {
       $("personal-error-box").hidden = true;
       state.personalDirty = false;
       showSaved(res.body.configuration, false);
-      showToast(`Saved personal layers (rev ${state.data.personal.revision}). Changes applied immediately.`);
+      showToast(`Saved personal layers (rev ${res.body.configuration.personal.revision}). Changes applied immediately.`);
     } finally {
       btn.disabled = false;
     }

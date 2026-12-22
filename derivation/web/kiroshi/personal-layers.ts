@@ -47,16 +47,27 @@ export function mergeEdits(earlier: PluginEdit, later: Partial<PluginEdit>): Plu
   };
 }
 
+/** Names an edit's parts that are not settings. A setting key starts with a letter, so neither can be one. */
+export const ENABLED_PART = "#enabled";
+export const RESET_PART = "#reset";
+
+/** The parts an edit changes: its setting keys, its switch and its reset of the whole plugin. */
+export function editedParts(edit: PluginEdit): readonly string[] {
+  return [...Object.keys(edit.settings), ...edit.resets, ...(edit.enabled === undefined ? [] : [ENABLED_PART]), ...(edit.resetPlugin ? [RESET_PART] : [])];
+}
+
 /**
- * An unsaved edit once another write of the plugin's settings has succeeded: the written keys leave
- * it, except those `isNewer` says the user changed after that write began.
+ * An unsaved edit once a write of the same plugin has succeeded: the written parts leave it, except
+ * those `isNewer` says the user changed after that write began.
  */
-export function settleEdit(edit: PluginEdit, written: PluginEdit, isNewer: (key: string) => boolean): PluginEdit {
-  const keys = [...Object.keys(written.settings), ...written.resets].filter((key) => !isNewer(key));
-  const settings = without(edit.settings, keys);
+export function settleEdit(edit: PluginEdit, written: PluginEdit, isNewer: (part: string) => boolean): PluginEdit {
+  const parts = editedParts(written).filter((part) => !isNewer(part));
+  const { enabled, ...rest } = edit;
+  const settings = without(edit.settings, parts);
+  const resetPlugin = edit.resetPlugin && !parts.includes(RESET_PART);
   // Saving the plugin's reset would drop the written values, so they wait with it.
-  if (edit.resetPlugin) for (const key of keys) if (has(written.settings, key)) settings[key] = written.settings[key];
-  return { ...edit, settings, resets: edit.resets.filter((key) => !keys.includes(key)) };
+  if (resetPlugin) for (const key of parts) if (has(written.settings, key)) settings[key] = written.settings[key];
+  return { ...rest, ...(enabled === undefined || parts.includes(ENABLED_PART) ? {} : { enabled }), settings, resets: edit.resets.filter((key) => !parts.includes(key)), resetPlugin };
 }
 
 export function isEmptyEdit(edit: PluginEdit): boolean {

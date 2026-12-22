@@ -16,7 +16,7 @@ for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", 
 }
 const load = (file) => import(pathToFileURL(join(scratch, file)).href);
 const { applyEdit, declaredEnabled, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
-const { configuredPlugins, createPluginSettings, missingAccess, savedSettings, settingsSnapshot, shownConflicts, shownValues } = await load("host/plugin-settings.ts");
+const { configuredPlugins, createPluginSettings, missingAccess, savedSettings, settingsSnapshot, shownConflicts, shownValues, targetAvailability } = await load("host/plugin-settings.ts");
 const { KiroshiOperationError } = await load("host/activation.ts");
 const { createSettingsSectionScope } = await load("frontend-extensions/index.ts");
 
@@ -316,6 +316,47 @@ describe("the settings controller", () => {
     assert.deepEqual(server.layers[0].plugins[P].settings, { limit: 40 });
   });
 
+  test("a saved draft keeps only the changes made while it saved", async () => {
+    const { settings, activation, server } = await start();
+    const draft = () => settings.getState().drafts[P]?.edit;
+    /** Saves the draft `before` makes, and makes the `during` changes before the save is answered. */
+    const saveWhile = async (before, ...during) => {
+      await settings.edit(P, { settings: { limit: 500 } });
+      for (const change of [{ settings: { limit: 20 } }, ...before]) await settings.edit(P, change);
+      let answer;
+      server.held = new Promise((done) => (answer = done));
+      const { revision } = server;
+      const saving = settings.save(P);
+      await until(() => server.revision === revision + 1);
+      for (const change of during) await settings.edit(P, change);
+      answer();
+      await saving;
+    };
+
+    await saveWhile([{ enabled: false }, { resets: ["gone"] }], { settings: { other: 1 } });
+    assert.deepEqual(draft(), { settings: { other: 1 }, resets: [], resetPlugin: false });
+    // Another window's later value survives saving what is left.
+    server.revision += 1;
+    server.layers = [layer("personal", { [P]: { enabled: true, settings: { limit: 33 } } })];
+    activation.changed();
+    await until(() => shownValues(settings.getState(), P).settings.limit === 33);
+    await settings.save(P);
+    assert.deepEqual(server.layers[0].plugins[P], { enabled: true, settings: { limit: 33, other: 1 } });
+    assert.equal(draft(), undefined);
+
+    // A setting changed again, and the switch, stay.
+    await saveWhile([{ enabled: false, settings: { kept: 1 } }], { settings: { limit: 21 } }, { enabled: true });
+    assert.deepEqual(draft(), { enabled: true, settings: { limit: 21 }, resets: [], resetPlugin: false });
+    settings.discard(P);
+
+    // A reset of the plugin that was saved is over; one asked for while saving still waits.
+    await saveWhile([{ resetPlugin: true }], { settings: { other: 2 } });
+    assert.deepEqual(draft(), { settings: { other: 2 }, resets: [], resetPlugin: false });
+    settings.discard(P);
+    await saveWhile([{ enabled: false }], { resetPlugin: true });
+    assert.deepEqual(draft(), { settings: {}, resets: [], resetPlugin: true });
+  });
+
   test("conflicting plugins are repaired together", async () => {
     const plugins = { [P]: { enabled: true, settings: { limit: 90 } }, "acme.other": { enabled: true, settings: { limit: 80 } } };
     const { settings, server } = await start({ layers: [layer("personal", plugins)], max: 50 });
@@ -360,8 +401,12 @@ describe("the settings controller", () => {
       server.revision += 1;
       activation.changed();
       if (reloadEndsFirst) await until(() => settings.getState().configuration.personal.revision === before + 2);
+      const shown = [];
+      const stop = settings.subscribe(() => shown.push(settings.getState().configuration.personal.revision));
       answer();
       await saving;
+      stop();
+      if (reloadEndsFirst) assert.deepEqual(shown.filter((revision) => revision !== before + 2), [], "the page never goes back");
       await until(() => settings.getState().configuration.personal.revision === before + 2);
     }
   });
@@ -452,6 +497,15 @@ describe("the settings controller", () => {
     const access = { required: ["config.read", "connection.call:issues"], optional: ["state.read"] };
     assert.deepEqual(missingAccess({ access, userGrants: [] }), access.required);
     assert.deepEqual(missingAccess({ access, userGrants: ["config.read", "connection.call"] }), []);
+  });
+
+  test("a plugin is offline only when reaching a target is all it lacks", () => {
+    const having = (...reasons) => targetAvailability({ assignedTargets: reasons.map((reason) => ({ target: { kind: "controller" }, status: reason ? "inactive" : "active", ...(reason ? { reason } : {}), paired: true })) });
+    assert.equal(having(), "unassigned");
+    assert.equal(targetAvailability({ assignedTargets: [{ target: { kind: "controller" }, status: "active", paired: false }] }), "unassigned");
+    assert.equal(having("incompatible", undefined), "active");
+    assert.equal(having("agent_disconnected", "server_unavailable"), "offline");
+    for (const reason of ["incompatible", "exposure_unconfirmed", "reconciling", "server_changed"]) assert.equal(having(reason, "agent_disconnected"), "unavailable", reason);
   });
 
   test("a permission changes only the user's grants", async () => {

@@ -20,6 +20,10 @@ Chats, tools and every other setting work without signing in. **Sign out** on th
 
 ## Turn a plugin on
 
+![Turning on the Git identity plugin, approving its permission and changing its Cache time in Settings → Plugins](assets/settings-plugins.gif)
+
+The recording turns on **Enabled** on a card marked **Off**, and the badge changes to **Needs permission**. It then checks the required permission, which changes the badge to **On**. Last, it changes **Cache time** from 15 to 30, and the source under the setting changes from **Team base** to **Personal**.
+
 Each installed plugin has a card. Two things must be true before it runs for you:
 
 1. **Enabled** is on. Your team may already have turned it on for you.
@@ -34,7 +38,7 @@ The badge beside the title says what is missing:
 | Needs permission | A required permission is not approved |
 | Not assigned | No target you can use runs it. Ask the service owner |
 | Offline | Every target that runs it is unreachable. Its settings still save |
-| Unavailable | The service withdrew the plugin, or something it depends on is missing |
+| Unavailable | No target can run the plugin now, though at least one can be reached, or the service withdrew it. **Runs on** gives each target's reason, such as an Agent that is not compatible |
 | Not installed | Your configuration names a plugin that the service owner has not installed |
 
 ## Change a setting
@@ -57,4 +61,4 @@ When you have hidden a plugin's widget, the account card counts the hidden ones.
 
 ## Keep several personal layers
 
-The page changes the last of your personal layers that already names the plugin, or a layer named Personal. To add, order or edit layers yourself, use **Personal Layers** in the Controller's web interface at `/controller`. The account card links to it when you have more than one layer.
+The page changes the last of your personal layers that already names the plugin. When none does, it uses the layer whose ID is `personal`, whatever its name, and adds that layer with the name Personal if you have none. To add, order or edit layers yourself, use **Personal Layers** in the Controller's web interface at `/controller`. The account card links to it when you have more than one layer.
