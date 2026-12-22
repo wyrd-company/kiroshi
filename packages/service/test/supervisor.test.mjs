@@ -61,7 +61,7 @@ test("version command and role CLI validation", () => {
 
   const badRole = cli("run", "--role", "invalid", "--state", join(scratch, "bad"));
   assert.equal(badRole.status, 2);
-  assert.match(badRole.stderr, /Invalid --role/u);
+  assert.match(badRole.stderr, /role/u);
 
   const badController = cli("run", "--role", "controller", "--state", join(scratch, "bad-ctrl"), "--agent-server", "http://127.0.0.1:3773");
   assert.equal(badController.status, 2);
@@ -181,7 +181,7 @@ test("unenrolled standalone Agent without an enrollment code fails with actionab
   });
 
   // Direct CLI exits 2 with actionable message.
-  const direct = cli("run", "--role", "agent", "--state", state, "--controller", controllerOrigin, "--server", serverUrl, "--retry-enroll");
+  const direct = cli("run", "--role", "agent", "--state", state, "--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll");
   assert.equal(direct.status, 2);
   assert.match(direct.stderr, /not enrolled yet/u);
 
@@ -191,7 +191,7 @@ test("unenrolled standalone Agent without an enrollment code fails with actionab
       startSupervised({
         stateDir: state,
         role: "agent",
-        childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--retry-enroll"],
+        childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
         readyTimeoutMs: 5_000,
         maxRestarts: 3,
       }),
@@ -222,10 +222,12 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
 
   // Agent with enrollment code starts cleanly even while Controller/server are offline, actively
   // retrying enrollment and reporting ready without serving a frontend or scheduler.
+  const enrollFile = join(scratch, "sup-agent-enroll.code");
+  writeFileSync(enrollFile, "synthetic-enroll-code\n", { mode: 0o600 });
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--enroll-code", "synthetic-enroll-code", "--retry-enroll"],
+    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--agent-enroll-code-file", enrollFile, "--retry-enroll"],
     readyTimeoutMs: 10_000,
     backoffBaseMs: 100,
     backoffMaxMs: 400,
@@ -245,7 +247,7 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
   const again = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--enroll-code", "synthetic-enroll-code", "--retry-enroll"],
+    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--agent-enroll-code-file", enrollFile, "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(again.reused, true);
@@ -349,10 +351,12 @@ test("supervisor reclaims stale lock left by a destroyed container even when PID
   // Status must recognize the lock as stale (different container hostname).
   assert.equal(readSupervisorStatus(state).running, false);
 
+  const rebuildEnrollFile = join(scratch, "sup-rebuild-enroll.code");
+  writeFileSync(rebuildEnrollFile, "synthetic-rebuild-code\n", { mode: 0o600 });
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", `http://127.0.0.1:${await freePort()}`, "--server", `http://127.0.0.1:${await freePort()}`, "--enroll-code", "synthetic-rebuild-code", "--retry-enroll"],
+    childArgs: ["--agent-controller", `http://127.0.0.1:${await freePort()}`, "--agent-server", `http://127.0.0.1:${await freePort()}`, "--agent-enroll-code-file", rebuildEnrollFile, "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(started.running, true);

@@ -444,6 +444,8 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   assert.equal(await combinedBoot.stop(), 0);
 
   // Start REAL combined mode (Controller + local Agent alongside localT3).
+  const localEnrollFile = join(scratch, "local-enroll.code");
+  writeFileSync(localEnrollFile, `${localEnrollCode}\n`, { mode: 0o600 });
   const combinedProc1 = spawnBin(binV1, [
     "run",
     "--role",
@@ -460,8 +462,8 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     JSON.stringify(["alice-subject"]),
     "--agent-server",
     localT3.url,
-    "--agent-enroll-code",
-    localEnrollCode,
+    "--agent-enroll-code-file",
+    localEnrollFile,
   ]);
   t.after(() => combinedProc1.stop());
   const combinedReady1 = await combinedProc1.waitForEvent("ready");
@@ -497,18 +499,20 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
 
   // Enroll & approve separate standalone Agent alongside remoteT3, then pair remoteT3 through it.
   const remoteAgentState = join(scratch, "state-remote-agent");
+  const remoteEnrollFile = join(scratch, "remote-enroll.code");
+  writeFileSync(remoteEnrollFile, `${remoteEnrollCode}\n`, { mode: 0o600 });
   const agentProc1 = spawnBin(binV1, [
     "run",
     "--role",
     "agent",
     "--state",
     remoteAgentState,
-    "--controller",
+    "--agent-controller",
     combinedOrigin,
-    "--server",
+    "--agent-server",
     remoteT3.url,
-    "--enroll-code",
-    remoteEnrollCode,
+    "--agent-enroll-code-file",
+    remoteEnrollFile,
   ]);
   t.after(() => agentProc1.stop());
   const enrolledEv = await agentProc1.waitForEvent("agent-enrolled");
@@ -689,9 +693,9 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     "agent",
     "--state",
     remoteAgentState,
-    "--controller",
+    "--agent-controller",
     combinedOrigin,
-    "--server",
+    "--agent-server",
     remoteT3.url,
   ]);
   t.after(() => agentProc2.stop());

@@ -68,11 +68,12 @@ export async function startController({
     "oidc-client-id": "kiroshi-personal",
     owners: JSON.stringify(owners),
     ...(combinedServer ? { "agent-server": combinedServer } : {}),
-    ...(combinedEnrollCode ? { "agent-enroll-code": combinedEnrollCode } : {}),
     ...extraOptions,
   };
   const events = [];
-  const running = await startService(resolveConfiguration(rawOpts, {}), {
+  const running = await startService(
+    resolveConfiguration(rawOpts, combinedEnrollCode ? { KIROSHI_AGENT_ENROLL_CODE_VALUE: combinedEnrollCode } : {}),
+    {
     connector,
     agentOptions: { heartbeatMs: 5_000, recordTranscripts: true, ...agentOptions },
     localAgentOptions: { heartbeatMs: 5_000, probeMs: 1_500, retryBaseMs: 50, retryMaxMs: 250, recordTranscripts: true, ...localAgentOptions },
@@ -128,11 +129,10 @@ export async function enrollAndApproveAgent({
   const config = resolveAgentConfiguration(
     {
       state: stateDir,
-      controller: controller.origin,
-      server: serverUrl,
-      "enroll-code": codeRes.body.code,
+      "agent-controller": controller.origin,
+      "agent-server": serverUrl,
     },
-    {},
+    { KIROSHI_AGENT_ENROLL_CODE_VALUE: codeRes.body.code },
   );
   const agent = await startAgent(config, {
     connector,

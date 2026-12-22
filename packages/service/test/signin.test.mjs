@@ -48,7 +48,7 @@ const resolve = (options) => resolveConfiguration({ state: join(scratch, "unused
 test("sign-in settings that would leak the code or cannot work are refused at startup", () => {
   const issuer = "http://127.0.0.1:5556/dex";
   assert.equal(resolve({}).signIn, null, "no issuer leaves sign-in off");
-  assert.throws(() => resolve({ "oidc-client-id": "x" }), /--oidc-client-id needs --oidc-issuer/u);
+  assert.throws(() => resolve({ "oidc-client-id": "x" }), /--oidc-client-id needs oidc\.issuer/u);
   assert.throws(() => resolve({ "oidc-issuer": "http://idp.example.com", "oidc-client-id": "x" }), /https URL, or http only on a loopback host/u);
   assert.throws(() => resolve({ "oidc-issuer": issuer }), /--oidc-client-id/u);
   assert.throws(
@@ -64,7 +64,8 @@ test("sign-in settings that would leak the code or cannot work are refused at st
   assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "oidc-redirect-uri": "http://localhost:3780/oauth/callback" }), /plain HTTP beyond loopback/u, "RFC 8252 asks for a loopback IP literal, not localhost");
   assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "oidc-redirect-uri": "http://127.0.0.1:3780/other" }), /path is \/oauth\/callback/u);
   assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", owners: "alice" }), /JSON array/u);
-  assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "session-ttl": "0" }), /whole number of seconds/u);
+  assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "session-ttl": "0s" }), /positive duration/u);
+  assert.throws(() => resolve({ "oidc-issuer": issuer, "oidc-client-id": "x", "session-ttl": "60" }), /positive duration/u);
 
   const personal = resolve({ "oidc-issuer": issuer, "oidc-client-id": "kiroshi" }).signIn;
   assert.equal(personal.oidc.redirectUri, "http://127.0.0.1:3780/oauth/callback", "a loopback service's callback defaults to its own origin");
@@ -77,7 +78,7 @@ test("sign-in settings that would leak the code or cannot work are refused at st
   assert.equal(proxyTls.origin.origin, "https://kiroshi.lan:8443");
   assert.equal(proxyTls.tls, null, "external TLS termination at a proxy keeps working without local --tls-cert/--tls-key");
   assert.equal(proxyTls.signIn.oidc.redirectUri, "https://kiroshi.lan:8443/oauth/callback");
-  const shared = resolve({ "oidc-issuer": "https://idp.example.com/realms/team", "oidc-client-id": "kiroshi", origin: "https://kiroshi.lan:8443", owners: '["alice"]', "session-ttl": "60" }).signIn;
+  const shared = resolve({ "oidc-issuer": "https://idp.example.com/realms/team", "oidc-client-id": "kiroshi", origin: "https://kiroshi.lan:8443", owners: '["alice"]', "session-ttl": "60s" }).signIn;
   assert.deepEqual([shared.oidc.redirectUri, shared.oidc.insecure, shared.owners, shared.sessionTtlMs], ["https://kiroshi.lan:8443/oauth/callback", false, ["alice"], 60_000]);
 });
 
@@ -339,7 +340,7 @@ test("requests from other, null, or empty origins and other hosts are refused on
 });
 
 test("missing, invalid, signed-out and expired sessions are refused on HTTP and close the WebSocket", async () => {
-  const service = await start({ "session-ttl": "2" });
+  const service = await start({ "session-ttl": "2s" });
   try {
     assert.equal((await service.api("auth/session")).body.error.reason, "missing");
     assert.equal((await service.api("auth/session", { session: "kiroshi_forged" })).body.error.reason, "invalid");
@@ -983,7 +984,7 @@ test("bounded expiry timers step cleanly past Node's 32-bit delay cap and preser
   assert.equal(afterCancel, 0);
 
   // 2. End-to-end 30-day session on real HTTP + event WebSocket with zero TimeoutOverflowWarning and prompt sign-out revocation.
-  const service = await start({ "session-ttl": "2592000" });
+  const service = await start({ "session-ttl": "30d" });
   const warnings = [];
   const onWarning = (w) => warnings.push(w.name);
   process.on("warning", onWarning);
