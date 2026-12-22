@@ -244,7 +244,6 @@
     },
     "vaultAuth": {
       "type": "object",
-      "additionalProperties": false,
       "description": "OpenBao/Vault authentication method. Replaces as a whole unit across configuration layers and is bound to the server in effect when declared.",
       "oneOf": [
         {

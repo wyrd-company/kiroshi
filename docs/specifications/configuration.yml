@@ -49,5 +49,33 @@ description: |
 
   `kiroshi config validate` validates syntax, per-layer rules, and effective configuration without executing credential helpers, reading secret files, or contacting OpenBao/Vault (exit `0` when valid, exit `2` on error). `kiroshi config show` prints the effective merged configuration with provenance and redacts every direct secret `value` and inline `vault.auth` credential as `<redacted>` without resolving any external secret source.
 format: json-schema
+configuration:
+  files:
+    system: /etc/kiroshi/config.yml
+    user-xdg: $XDG_CONFIG_HOME/kiroshi/config.yml
+    user-fallback: ~/.config/kiroshi/config.yml
+    explicit-flag: --config
+    explicit-short: -c
+    explicit-env: KIROSHI_CONFIG
+    project-local: none
+    admin-policy: none
+  precedence:
+    - layer: Built-in defaults
+      source: Defined in `configuration.schema.v1.json`.
+    - layer: System configuration file
+      source: "`/etc/kiroshi/config.yml` (optional under default discovery)."
+    - layer: User configuration file
+      source: "`$XDG_CONFIG_HOME/kiroshi/config.yml` when `XDG_CONFIG_HOME` is set, non-empty, and absolute; otherwise `~/.config/kiroshi/config.yml` (optional under default discovery)."
+    - layer: Environment variables
+      source: "`KIROSHI_UPPER_SNAKE_CASE` derived from each YAML path, plus documented OpenBao/Vault aliases (`KIROSHI_VAULT_ADDRESS` > `BAO_ADDR` > `VAULT_ADDR`, and `KIROSHI_VAULT_AUTH_TOKEN` > `BAO_TOKEN` > `VAULT_TOKEN`). Unrecognized environment variables are ignored. `NO_COLOR` unconditionally disables terminal colour."
+    - layer: CLI flags
+      source: "`--kebab-case` derived from each YAML path (with `--no-<flag>` for booleans). Literal secrets are never accepted as CLI flags."
+  examples:
+    - title: Combined mode example (config-combined.yml)
+      path: examples/config-combined.yml
+    - title: Shared Controller with OpenBao/Vault over Unix socket (config-controller-vault.yml)
+      path: examples/config-controller-vault.yml
+    - title: Standalone Agent with credential helper (config-agent.yml)
+      path: examples/config-agent.yml
 validation-criteria: >-
   Validate YAML configuration layers and committed examples under `docs/user/examples/` against `configuration.schema.v1.json`. Run `task check`: `node scripts/sync-user-schemas.mjs --check` verifies the published copy in `docs/user/schemas/configuration.schema.v1.json` and the bundled runtime copy in `packages/service/src/config/configuration.schema.v1.json` match byte-for-byte; `node scripts/generate-user-reference.mjs --check` verifies unique derived environment variable and CLI flag names, reserved-name exclusions, CLI parser parity, and up-to-date `docs/user/cli-and-configuration.md`; `node scripts/check-user-docs.mjs` validates committed YAML examples against the schema; and `node --test packages/service/test/` exercises discovery, precedence, path resolution, per-layer and effective validation, credential helpers, native OpenBao/Vault Unix-socket reads, full `BAO_*`/`VAULT_*` environment isolation, server-bound auth inheritance, redaction, and `config validate` / `config show`.
