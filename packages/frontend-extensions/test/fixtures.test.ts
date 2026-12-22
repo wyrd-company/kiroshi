@@ -173,12 +173,12 @@ describe("companion fixture", () => {
 
 describe("specification example", () => {
   it("is fixtures/spec-example.ts, which registers and mounts", async () => {
-    const specification = await readFile(new URL("../../../docs/specifications/frontend-extensions.yml", import.meta.url), "utf8");
-    const block = /```ts\n([\s\S]*?)\n  ```/.exec(specification)?.[1];
-    assert.ok(block, "the specification has a TypeScript example");
+    const design = await readFile(new URL("../../../docs/technical-designs/frontend-extension-runtime.yml", import.meta.url), "utf8");
+    const block = /```ts\n([\s\S]*?)\n    ```/.exec(design)?.[1];
+    assert.ok(block, "the frontend extension runtime design has a TypeScript example");
     const example = block
       .split("\n")
-      .map((line) => line.replace(/^ {2}/, ""))
+      .map((line) => line.replace(/^ {4}/, ""))
       .join("\n")
       .replace('from "@wyrd-company/kiroshi-frontend-extensions"', 'from "../src/index.ts"');
     assert.equal(`${example}\n`, await readFile(new URL("spec-example.ts", FIXTURES), "utf8"));
