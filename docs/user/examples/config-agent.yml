@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schemas/configuration.schema.v1.json
+role: agent
+state: /var/lib/kiroshi-agent
+agent:
+  controller: https://kiroshi.lan:8443
+  server: http://127.0.0.1:3773
+  ca-cert: /etc/kiroshi/ca.pem
+  enroll-code:
+    command:
+      - kiroshi-credential-helper
+      - get-enroll-code
+    timeout: 10s
