@@ -88,15 +88,29 @@ export function createSignIn({
   const byState = new Map();
   const byConfirmToken = new Map();
   let provider = null;
+  let providerSecret = undefined;
   const peerStarts = new Map();
 
+  const resolveSecret = async ({ forceRefresh = false } = {}) => {
+    if (settings.clientSecretProvider) {
+      return settings.clientSecretProvider.get({ forceRefresh });
+    }
+    return settings.clientSecret;
+  };
+
   // Discovery waits for the first sign-in, so a provider that is down at startup costs the service
-  // nothing but sign-in; a failed discovery is retried on the next attempt.
-  const configuration = async () => {
-    provider ??= discover(settings).catch((error) => {
-      provider = null;
-      throw error;
-    });
+  // nothing but sign-in; a failed discovery is retried on the next attempt. Re-fetches the client
+  // secret automatically when its Vault lease expires or when `forceRefresh` is requested after an
+  // authentication failure.
+  const configuration = async ({ forceRefresh = false } = {}) => {
+    const currentSecret = await resolveSecret({ forceRefresh });
+    if (forceRefresh || !provider || currentSecret !== providerSecret) {
+      providerSecret = currentSecret;
+      provider = discover({ ...settings, clientSecret: currentSecret }).catch((error) => {
+        provider = null;
+        throw error;
+      });
+    }
     return provider;
   };
 
@@ -268,10 +282,34 @@ export function createSignIn({
         return { status: 400, kind: "message", title: "Not signed in", message: "The identity provider did not sign you in. Return to T3 Code and try again." };
       }
       try {
-        const config = await configuration();
+        let config = await configuration();
         const current = new URL(settings.redirectUri);
         current.search = params.toString();
-        const tokens = await oidc.authorizationCodeGrant(config, current, { pkceCodeVerifier: attempt.verifier, expectedState: attempt.state, expectedNonce: attempt.nonce, idTokenExpected: true });
+        let tokens;
+        try {
+          tokens = await oidc.authorizationCodeGrant(config, current, {
+            pkceCodeVerifier: attempt.verifier,
+            expectedState: attempt.state,
+            expectedNonce: attempt.nonce,
+            idTokenExpected: true,
+          });
+        } catch (grantError) {
+          const isClientAuthError =
+            Boolean(settings.clientSecretProvider) &&
+            (grantError?.error === "invalid_client" ||
+              grantError?.status === 401 ||
+              grantError?.cause?.status === 401 ||
+              /invalid_client/iu.test(grantError?.message ?? ""));
+          if (!isClientAuthError) throw grantError;
+          // Re-fetch rotatable client secret once and retry token exchange without requiring restart.
+          config = await configuration({ forceRefresh: true });
+          tokens = await oidc.authorizationCodeGrant(config, current, {
+            pkceCodeVerifier: attempt.verifier,
+            expectedState: attempt.state,
+            expectedNonce: attempt.nonce,
+            idTokenExpected: true,
+          });
+        }
         const claims = tokens.claims();
         const now = clock();
         if (attempt.expiresAt <= now) {

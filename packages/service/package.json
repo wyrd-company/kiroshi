@@ -10,6 +10,7 @@
   },
   "exports": {
     ".": "./src/main.mjs",
+    "./config": "./src/config/index.mjs",
     "./protocol": "./src/protocol.mjs",
     "./runtime": "./src/runtime/index.mjs",
     "./plugins": "./src/plugins/index.mjs",

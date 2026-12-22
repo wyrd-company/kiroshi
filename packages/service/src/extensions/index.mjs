@@ -1,12 +1,12 @@
 // The extension component: Kiroshi sign-in, sessions, pairings and the event WebSocket, which the
 // service loads only when sign-in is configured. It answers the paths Desktop never forwards as
 // frontend assets, so the signed frontend and its watch stream are served exactly as without it.
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { availability } from "@wyrd-company/kiroshi-service-contract";
 
 import { localRuntime } from "../agent/crypto.mjs";
+import { createSecretProvider } from "../config/index.mjs";
 import { createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
@@ -21,19 +21,10 @@ import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
-import { acquireStoreLock, checkPrivate, privateDirectory } from "./store.mjs";
+import { acquireStoreLock, privateDirectory } from "./store.mjs";
 
 /** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
 export const CONTROLLER_STORE = "controller";
-
-/** Reads the client secret from a file only the service account can read. */
-function readSecret(file) {
-  const path = resolve(file);
-  checkPrivate(path);
-  const secret = readFileSync(path, "utf8").trim();
-  if (!secret) throw new Error(`${path} is empty.`);
-  return secret;
-}
 
 /**
  * - `state` is the service's state folder and `origin` its external origin.
@@ -46,6 +37,7 @@ export function createExtensions({
   listen = null,
   boundAddress = () => null,
   settings,
+  clientSecretProvider = null,
   combined = false,
   agentOptions = {},
   jobOptions = {},
@@ -60,7 +52,8 @@ export function createExtensions({
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
   const storeLock = acquireStoreLock(dir);
   try {
-  const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
+  const secretSource = settings.oidc.clientSecretSource ?? (settings.oidc.clientSecretFile ? { kind: "file", file: settings.oidc.clientSecretFile } : null);
+  const resolvedSecretProvider = clientSecretProvider ?? (secretSource ? createSecretProvider(secretSource, { name: "oidc.client-secret", clock }) : null);
   const configuration = createConfiguration({ dir, log });
   const accounts = createAccounts({
     dir,
@@ -70,7 +63,13 @@ export function createExtensions({
     clock,
     onSessionCreate: () => ({ baseRevision: configuration.latestBaseRevision() }),
   });
-  const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
+  const signIn = createSignIn({
+    oidc: { ...settings.oidc, clientSecretProvider: resolvedSecretProvider },
+    origin,
+    accounts,
+    log,
+    ...(discover ? { discover } : {}),
+  });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
   const agents = createAgents({ state, dir, origin, accounts, combined, log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
@@ -176,9 +175,12 @@ export function createExtensions({
     jobs,
     frontendActivation,
     resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
-    /** Recovers the Controller worker journal, validates installed plugins, and recovers background jobs before accepting calls. */
+    /** Recovers the Controller worker journal, resolves configured secrets, validates installed plugins, and recovers background jobs before accepting calls. */
     initialize() {
       initPromise ??= (async () => {
+        if (resolvedSecretProvider) {
+          await resolvedSecretProvider.get();
+        }
         const recovery = await controllerWorkerHost.recover();
         const startup = await plugins.validateStartup();
         agents.syncAfterPluginMutation(null, "startup", "");
