@@ -4,6 +4,6 @@ description: >-
 end-descendant-type: behavior
 evidence:
   - >-
-    The [runtime experiment](../spikes/backend-runtimes.yml) compares one asynchronous host operation in JavaScript and a Wasm module compiled from Rust. It does not exercise installed packages or live clients.
+      The [runtime experiment](../spikes/backend-runtimes.yml) compares one asynchronous host operation in JavaScript and a Wasm module compiled from Rust. It does not exercise installed packages or live clients.
   - >-
-    Install two versions of one package that differ only in the backend implementation. Invoke the same operation through the TypeScript client, an MCP tool and a background job. Compare results and error codes for valid inputs, invalid inputs, an unavailable dependency, cancellation and a revoked grant. A caller change or an access difference disproves the assumption.
+      Install two versions of one package that differ only in the backend implementation. Invoke the same operation through the TypeScript client, an MCP tool and a background job. Compare results and error codes for valid inputs, invalid inputs, an unavailable dependency, cancellation and a revoked grant. A caller change or an access difference disproves the assumption.
