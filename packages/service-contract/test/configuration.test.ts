@@ -16,12 +16,14 @@ import {
   emptyPersonalState,
   enabledPluginIds,
   evaluateSessionConfiguration,
+  mergeConfigurationSchemas,
+  pluginConfigurationSchemaProblems,
   publishBaseRevision,
   resolveEffectiveConfiguration,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
   updatePersonalConfiguration,
 } from "../src/index.ts";
-import type { CallerModel, ControllerModel } from "../src/index.ts";
+import type { BaseConfigurationRevision, CallerModel, ConfigurationLayer, ControllerModel, PluginConfigurationSchema } from "../src/index.ts";
 
 const SCHEMA_FILE = fileURLToPath(new URL("../../../docs/specifications/layered-configuration.schema.v1.json", import.meta.url));
 const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { readonly $id: string };
@@ -439,7 +441,7 @@ describe("layered configuration schema and rules", () => {
       latestBase: v3.base,
       personal: v3Personal.personal,
       lastValidBase: v3.base,
-      lastValidEffective: v2Personal.effective,
+      rollbackSnapshots: [v2Personal.effective],
     });
     assert.equal(oldSessionWithSnapshot.rolledBack, true);
     assert.equal(oldSessionWithSnapshot.activeBaseRevision, 2);
@@ -614,5 +616,173 @@ describe("layered configuration schema and rules", () => {
     assert.equal(benNotesUnassigned.outcome, "error");
     assert.equal(benNotesUnassigned.error.code, "unavailable");
     assert.equal("reason" in benNotesUnassigned.error ? benNotesUnassigned.error.reason : undefined, "not_assigned");
+  });
+});
+
+describe("plugin manifest schemas", () => {
+  const notes: PluginConfigurationSchema = {
+    title: "Notes",
+    settings: {
+      format: { type: "string", title: "Format", enum: ["markdown", "plain", "summary"] },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      ceiling: { type: "integer" },
+      tags: { type: "array", items: { type: "string", enum: ["a", "b"] } },
+    },
+    constraints: [{ kind: "lte", setting: "limit", limitSetting: "ceiling" }],
+  };
+  const base = (revision: number, plugins: ConfigurationLayer["plugins"], schemas: BaseConfigurationRevision["schemas"] = {}): BaseConfigurationRevision => ({
+    ...emptyBaseRevision(),
+    revision,
+    layer: { id: BASE_LAYER_ID, name: "Team base", plugins },
+    schemas,
+  });
+  const personal = (plugins: ConfigurationLayer["plugins"], revision = 1) => ({ revision, updatedAt: null, layers: [{ id: "personal", name: "Personal", plugins }] });
+  const publish = (schemas: unknown, layer: unknown = { id: "base", name: "Team base", plugins: {} }) =>
+    publishBaseRevision({ current: emptyBaseRevision(), request: { expectedRevision: 0, layer, schemas }, publisher: owner, now: "2026-12-22T10:00:00Z", manifestSchemas: { "acme.notes": notes } });
+
+  it("accepts and rejects the same schemas as the published JSON Schema", () => {
+    const validate = ajv.getSchema(`${schema.$id}#/$defs/PluginConfigurationSchema`)!;
+    const one = (setting: unknown) => ({ settings: { one: setting } });
+    const cases: readonly unknown[] = [
+      notes,
+      ...Object.values(SYNTHETIC_CONFIGURATION_EXAMPLES.schemas),
+      { settings: {} },
+      {},
+      null,
+      { settings: [] },
+      { settings: {}, extra: 1 },
+      { settings: {}, title: "" },
+      { settings: { "1bad": { type: "string" } } },
+      one("string"),
+      one({ type: "date" }),
+      one({ type: "string", title: "" }),
+      one({ type: "string", title: "x".repeat(101) }),
+      one({ type: "string", description: "x".repeat(301) }),
+      one({ type: "string", default: "x" }),
+      one({ type: "string", enum: [] }),
+      one({ type: "string", maxLength: -1 }),
+      one({ type: "string", minLength: 1.5 }),
+      one({ type: "integer", minimum: "1" }),
+      one({ type: "array", items: { type: "string", minLength: 1 } }),
+      one({ type: "array", items: "string" }),
+      { settings: {}, constraints: {} },
+      { settings: {}, constraints: [{ kind: "gte", setting: "a", limitSetting: "b" }] },
+      { settings: {}, constraints: [{ kind: "lte", setting: "a" }] },
+      { settings: {}, constraints: [{ kind: "in_list", setting: "a", listSetting: "b", equals: 1 }] },
+      { settings: {}, constraints: [{ kind: "forbid_when", setting: "a", forbiddenValue: true, whenSetting: "b", equals: false, message: "" }] },
+    ];
+    for (const value of cases) {
+      assert.equal(pluginConfigurationSchemaProblems(value).length === 0, validate(value), JSON.stringify(value));
+    }
+    assert.match(pluginConfigurationSchemaProblems(one({ type: "integer", minimum: 5, maximum: 1 }))[0]!.message, /must not exceed/u);
+    assert.match(pluginConfigurationSchemaProblems(one({ type: "integer", enum: [1, "2"] }))[0]!.message, /must be of type integer/u);
+  });
+
+  it("tightens a manifest schema with the team base schema", () => {
+    const { schemas, contradictions, widenings } = mergeConfigurationSchemas(
+      { "acme.notes": notes },
+      {
+        "acme.notes": {
+          settings: {
+            format: { type: "string", enum: ["plain", "markdown"] },
+            limit: { type: "integer", maximum: 20 },
+            tags: { type: "array", maxItems: 2, items: { type: "string", enum: ["b"] } },
+            team: { type: "string" },
+          },
+          constraints: [{ kind: "lte", setting: "limit", limitSetting: "ceiling" }, { kind: "forbid_when", setting: "limit", forbiddenValue: 13, whenSetting: "team", equals: "x" }],
+        },
+        "acme.other": { settings: { a: { type: "boolean" } } },
+      },
+    );
+    assert.deepEqual([contradictions, widenings], [[], []]);
+    assert.deepEqual(schemas["acme.notes"], {
+      title: "Notes",
+      settings: {
+        format: { type: "string", title: "Format", enum: ["markdown", "plain"] },
+        limit: { type: "integer", minimum: 1, maximum: 20 },
+        ceiling: { type: "integer" },
+        tags: { type: "array", maxItems: 2, items: { type: "string", enum: ["b"] } },
+        team: { type: "string" },
+      },
+      constraints: [...notes.constraints!, { kind: "forbid_when", setting: "limit", forbiddenValue: 13, whenSetting: "team", equals: "x" }],
+    });
+    assert.deepEqual(schemas["acme.other"], { settings: { a: { type: "boolean" } } });
+  });
+
+  it("refuses a published base schema that contradicts or widens a manifest schema", () => {
+    const refused = (setting: string, value: unknown, message: RegExp) => {
+      const result = publish({ "acme.notes": { settings: { [setting]: value } } });
+      assert.equal(result.outcome, "invalid");
+      assert.equal(result.conflicts[0]!.code, "invalid_schema");
+      assert.equal(result.conflicts[0]!.setting, setting);
+      assert.match(result.conflicts[0]!.message, message);
+      for (const conflict of result.conflicts) assertSchema("ConfigurationConflict", conflict);
+    };
+    refused("limit", { type: "string" }, /type string/u);
+    refused("tags", { type: "array", items: { type: "integer" } }, /items/u);
+    refused("limit", { type: "integer", maximum: 200 }, /above the plugin's 100/u);
+    refused("limit", { type: "integer", minimum: 0 }, /below the plugin's 1/u);
+    refused("limit", { type: "integer", minimum: 101 }, /exceeds/u);
+    refused("format", { type: "string", enum: ["markdown", "html"] }, /does not accept/u);
+    refused("format", { type: "string", enum: ["html"] }, /allows no/u);
+    refused("format", { type: "string", maxLenght: 3 }, /Unknown configuration schema member/u);
+    assert.equal(publish({ "acme.notes": { settings: { limit: { type: "integer", maximum: 50 } } } }).outcome, "published");
+  });
+
+  it("validates base values and personal values against the manifest schema", () => {
+    const invalidBase = publish({}, { id: "base", name: "Team base", plugins: { "acme.notes": { enabled: true, settings: { limit: 101 } } } });
+    assert.equal(invalidBase.outcome, "invalid");
+    const update = updatePersonalConfiguration({
+      targetBase: base(1, { "acme.notes": { enabled: true, settings: { ceiling: 10 } } }),
+      currentPersonal: emptyPersonalState(),
+      request: { expectedRevision: 0, layers: personal({ "acme.notes": { enabled: true, settings: { limit: 11 } } }).layers },
+      now: "2026-12-22T10:00:00Z",
+      manifestSchemas: { "acme.notes": notes },
+    });
+    assert.equal(update.outcome, "invalid");
+    assert.equal(update.conflicts[0]!.code, "constraint_violation");
+    assert.equal(update.conflicts[0]!.relatedSetting, "ceiling");
+  });
+
+  it("skips rollback snapshots an upgraded plugin no longer accepts, and isolates the plugin when none is left", () => {
+    const target = base(2, { "acme.notes": { enabled: true, settings: { limit: 10 } }, "acme.other": { enabled: true, settings: { a: true } } });
+    const layers = personal({ "acme.notes": { enabled: true, settings: { limit: 90 } }, "acme.other": { enabled: true, settings: { a: false } } });
+    const snapshot = (baseRevision: number, limit: number) => {
+      const resolved = resolveEffectiveConfiguration({ base: base(baseRevision, { "acme.notes": { enabled: true, settings: { limit } } }), personal: emptyPersonalState() });
+      assert.equal(resolved.outcome, "valid");
+      return resolved.effective;
+    };
+    const upgraded = { "acme.notes": { settings: { limit: { type: "integer", maximum: 50 } } } } satisfies Record<string, PluginConfigurationSchema>;
+    const evaluate = (rollbackSnapshots: ReturnType<typeof snapshot>[], manifestSchemas: Record<string, PluginConfigurationSchema> = upgraded, targetBase = target) =>
+      evaluateSessionConfiguration({ targetBase, latestBase: targetBase, personal: layers, lastValidBase: targetBase, rollbackSnapshots, manifestSchemas });
+
+    const older = evaluate([snapshot(2, 90), snapshot(1, 40)]);
+    assert.equal(older.rolledBack, true);
+    assert.equal(older.activeBaseRevision, 1);
+    assert.equal(older.effective.plugins["acme.notes"]!.settings.limit, 40);
+
+    // The empty first revision predates the plugin, so it is no rollback for it.
+    const isolated = evaluate([snapshot(2, 90), { baseRevision: 0, personalRevision: 0, plugins: {} }]);
+    assert.equal(isolated.rolledBack, true);
+    assert.equal(isolated.activeBaseRevision, 2);
+    assert.deepEqual(isolated.effective.plugins["acme.notes"]!.settings, { limit: 10 });
+    assert.equal(isolated.effective.plugins["acme.notes"]!.enabled, true);
+    assert.equal(isolated.effective.plugins["acme.notes"]!.provenance.settings.limit!.layerKind, "base");
+    assert.deepEqual(isolated.effective.plugins["acme.other"]!.settings, { a: false }, "another plugin keeps its personal settings");
+    assert.equal(isolated.conflicts[0]!.setting, "limit");
+    assertSchema("EffectiveConfiguration", isolated.effective);
+
+    // The base entry fails the upgraded schema too, so the plugin stops with no settings.
+    const stopped = evaluate([snapshot(2, 90)], { "acme.notes": { settings: { limit: { type: "integer", maximum: 5 } } } });
+    assert.equal(stopped.effective.plugins["acme.notes"]!.enabled, false);
+    assert.deepEqual(stopped.effective.plugins["acme.notes"]!.settings, {});
+    assert.equal(stopped.effective.plugins["acme.other"]!.enabled, true);
+    assertSchema("EffectiveConfiguration", stopped.effective);
+
+    // An older pinned base whose schema the upgraded manifest contradicts affects only that plugin.
+    const contradictory = evaluate([], upgraded, { ...target, schemas: { "acme.notes": { settings: { limit: { type: "string" } } } } });
+    assert.equal(contradictory.effective.plugins["acme.notes"]!.enabled, false);
+    assert.equal(contradictory.conflicts[0]!.code, "invalid_schema");
+    assert.equal(contradictory.effective.plugins["acme.other"]!.enabled, true);
   });
 });

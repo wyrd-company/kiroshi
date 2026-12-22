@@ -1,4 +1,6 @@
 // Controller host-operation handlers for Kiroshi plugins:
+// - `config.read`: the caller's resolved settings for the calling plugin alone, always read on the
+//   Controller from the invocation's own user, plugin and base revision.
 // - `state.read` / `state.write`: durable per-(userId, pluginId) state kept on the Controller.
 // - `thread.read` / `thread.command`: verified thread-context enforcement and execution via the
 //   pairing holder (never trusting caller- or plugin-supplied environmentId/threadId/userId).
@@ -36,6 +38,7 @@ export function createHostOperations({
   pairings,
   pairingPolicy = null,
   connectionExecutor = null,
+  readSettings = null,
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},
 }) {
@@ -305,11 +308,17 @@ export function createHostOperations({
 
     /**
      * Builds the host-operation handler map executed on the Controller for local invocations and
-     * Controller-side host ops (`state.read`, `state.write`, `plugin.invoke`, plus local
+     * Controller-side host ops (`config.read`, `state.read`, `state.write`, `plugin.invoke`, plus local
      * `thread.read`, `thread.command`, `connection.call`).
      */
     createHandlers({ invokeNested, depth = 0, callerContext = null } = {}) {
       return {
+        // `userId`, `pluginId` and the base revision come from the authorized invocation, never the worker.
+        async "config.read"({ userId, pluginId }) {
+          if (typeof readSettings !== "function") return sanitizeError("backend_failed", "Plugin configuration is not available.");
+          return { result: readSettings({ userId, pluginId, baseRevision: callerContext?.baseRevision }) };
+        },
+
         async "state.read"({ userId, pluginId, input }) {
           const userBucket = stateStore.users[userId];
           const pluginBucket = userBucket?.[pluginId];

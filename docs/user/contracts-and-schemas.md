@@ -16,10 +16,10 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | --- | --- | --- | --- |
 | Kiroshi runtime configuration | [configuration.schema.v1.json](schemas/configuration.schema.v1.json) | 5 | Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings, and MCP adapter settings |
 | Kiroshi frontend extension contract 1.0 | [frontend-extensions.schema.v1.json](schemas/frontend-extensions.schema.v1.json) | 38 | Frontend plugin declarations, the five Desktop UI extension points, lifecycle payloads, and thread field values |
-| Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 28 | Team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
-| Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 25 | Package `kiroshi` manifests, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
-| Kiroshi service API 1.0 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 122 | Versioned `v1/` API requests and responses (`Kiroshi-Api-Version: 1.0`), `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
-| Kiroshi Agent protocol 1.0 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 54 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
+| Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 28 | Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
+| Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 25 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
+| Kiroshi service API 1.1 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 124 | Versioned `v1/` API requests and responses (`Kiroshi-Api-Version: 1.1`), `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
+| Kiroshi Agent protocol 1.1 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 54 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
 
 ## API versioning and authentication headers
 

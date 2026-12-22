@@ -58,6 +58,7 @@
       "type": "object",
       "properties": {
         "type": { "$ref": "#/$defs/SettingType" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100, "description": "The setting's label in settings interfaces." },
         "description": { "type": "string", "maxLength": 300 },
         "enum": {
           "type": "array",
@@ -129,6 +130,7 @@
         "description": { "type": "string", "maxLength": 300 },
         "settings": {
           "type": "object",
+          "propertyNames": { "$ref": "#/$defs/SettingKey" },
           "additionalProperties": { "$ref": "#/$defs/SettingSchema" }
         },
         "constraints": {

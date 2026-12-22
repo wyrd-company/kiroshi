@@ -1085,6 +1085,8 @@ export function createAgents({
       syncConnectedAgents();
       if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust" || kind === "plugin.remove") {
         eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+        // The plugin's own settings schema changed with its pin.
+        eventsBridge?.notifyConfigurationChanged?.();
       }
       if (stored.revision !== beforeRevision) {
         log("plugin-mutation-synced", { kind, pluginId, revision: stored.revision });
@@ -1484,7 +1486,7 @@ export function createAgents({
             return;
           }
 
-          // Controller-side host operation (`state.read`, `state.write`, `plugin.invoke`).
+          // Controller-side host operation (`config.read`, `state.read`, `state.write`, `plugin.invoke`).
           const ac = new AbortController();
           hostAborts.add(ac);
           let hostOutcome;

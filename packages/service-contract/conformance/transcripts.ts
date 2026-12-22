@@ -331,6 +331,7 @@ export const transcripts: readonly TranscriptCase[] = [
   {
     name: "a newer Agent speaks the older Controller's version",
     frames: [a({ type: "hello", protocol: "1.3" }), c({ type: "welcome", protocol: "1.0", challenge: "Y2hhbGxlbmdl" })],
+    controllerVersions: ["1.0"],
     violates: [],
   },
   {

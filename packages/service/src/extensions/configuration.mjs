@@ -9,10 +9,12 @@ import {
   emptyBaseRevision,
   emptyPersonalState,
   evaluateSessionConfiguration,
+  mergeConfigurationSchemas,
   publishBaseRevision,
   resolveEffectiveConfiguration,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
   updatePersonalConfiguration,
+  validateProposedSchemas,
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "./store.mjs";
@@ -49,8 +51,9 @@ const historySummary = (entry) => ({
  * - `dir` is the Controller store folder (`<state>/controller`).
  * - `clock` returns milliseconds since epoch (injectable for deterministic tests).
  * - `log` records structured service events (never secrets or tokens).
+ * - `manifestSchemas` returns the installed plugins' own `kiroshi.configuration` schemas by plugin ID.
  */
-export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
+export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}) }) {
   const file = join(dir, CONFIGURATION_FILE);
   const initial = readRecord(file, null);
   const store = {
@@ -58,6 +61,14 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
     personal: initial?.personal && typeof initial.personal === "object" && !Array.isArray(initial.personal) ? initial.personal : {},
   };
   const personalChangeListeners = new Set();
+  const basePublishListeners = new Set();
+  const notify = (listeners, ...args) => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(...args);
+      } catch {}
+    }
+  };
 
   const save = () => writeRecord(file, store);
   const latestBase = () => store.baseHistory[store.baseHistory.length - 1];
@@ -81,19 +92,15 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
     return { state: emptyPersonalState(), lastValidBaseRevision: 0, validSnapshots: {} };
   };
 
-  const snapshotAtOrBefore = (validSnapshots, maxRevision) => {
-    let bestRev = -1;
-    let best = undefined;
-    for (const [revKey, snapshot] of Object.entries(validSnapshots)) {
-      const rev = Number(revKey);
-      if (!Number.isInteger(rev) || rev < 0 || rev > maxRevision) continue;
-      if (snapshot && typeof snapshot === "object" && typeof snapshot.baseRevision === "number" && snapshot.baseRevision <= maxRevision && rev > bestRev) {
-        bestRev = rev;
-        best = snapshot;
-      }
-    }
-    return best;
-  };
+  /** The user's saved effective configurations up to `maxRevision`, newest base revision first. */
+  const snapshotsAtOrBefore = (validSnapshots, maxRevision) =>
+    Object.entries(validSnapshots)
+      .filter(([revKey, snapshot]) => {
+        const rev = Number(revKey);
+        return Number.isInteger(rev) && rev >= 0 && rev <= maxRevision && typeof snapshot?.baseRevision === "number" && snapshot.baseRevision <= maxRevision;
+      })
+      .sort(([a], [b]) => Number(b) - Number(a))
+      .map(([, snapshot]) => snapshot);
 
   function getForSession(user, sessionBaseRevision) {
     const latest = latestBase();
@@ -101,13 +108,14 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
     const entry = personalEntry(user.userId);
     // Never supply a rollback base newer than the session's pinned base revision.
     const lastValidBase = entry.lastValidBaseRevision <= targetBase.revision ? baseAt(entry.lastValidBaseRevision) : undefined;
-    const lastValidEffective = snapshotAtOrBefore(entry.validSnapshots, targetBase.revision);
+    const manifests = manifestSchemas();
     const evaluated = evaluateSessionConfiguration({
       targetBase,
       latestBase: latest,
       personal: entry.state,
       ...(lastValidBase !== undefined ? { lastValidBase } : {}),
-      ...(lastValidEffective !== undefined ? { lastValidEffective } : {}),
+      rollbackSnapshots: snapshotsAtOrBefore(entry.validSnapshots, targetBase.revision),
+      manifestSchemas: manifests,
       // Configuration never grants permissions or assigns targets.
       grantsByPlugin: {},
       assignedTargetsByPlugin: {},
@@ -140,6 +148,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
       base: {
         latest,
         active: activeBase,
+        target: targetBase,
         history: store.baseHistory.map(historySummary).reverse(),
       },
       session: {
@@ -151,6 +160,8 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
         rolledBack: evaluated.rolledBack,
       },
       personal: entry.state,
+      // What a personal update is validated against, so an interface renders the rules that apply on save.
+      schemas: mergeConfigurationSchemas(manifests, targetBase.schemas).schemas,
       effective: evaluated.effective,
       conflicts: evaluated.conflicts,
       pendingConflicts: evaluated.pendingConflicts,
@@ -170,6 +181,33 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
       return () => personalChangeListeners.delete(listener);
     },
 
+    /** Registers a listener invoked whenever a new team base revision is published. */
+    onBasePublish(listener) {
+      basePublishListeners.add(listener);
+      return () => basePublishListeners.delete(listener);
+    },
+
+    /** One plugin's resolved settings for a user, as `config.read` returns them. */
+    effectiveSettings(user, sessionBaseRevision, pluginId) {
+      const { effective } = getForSession(user, sessionBaseRevision ?? latestBase().revision);
+      const plugin = Object.hasOwn(effective.plugins, pluginId) ? effective.plugins[pluginId] : null;
+      return { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision, settings: structuredClone(plugin?.settings ?? {}) };
+    },
+
+    /**
+     * What stops a plugin release from being pinned: its schema contradicts the latest team base
+     * schema for the plugin, or refuses a value the latest team base sets. Empty when neither does.
+     */
+    pinConflicts(manifest) {
+      if (!manifest.configuration) return [];
+      const base = latestBase();
+      const candidate = { [manifest.pluginId]: manifest.configuration };
+      const { contradictions } = mergeConfigurationSchemas(candidate, base.schemas);
+      if (contradictions.length > 0) return contradictions;
+      const resolved = resolveEffectiveConfiguration({ base, personal: emptyPersonalState(), manifestSchemas: candidate });
+      return resolved.outcome === "valid" ? [] : resolved.conflicts;
+    },
+
     /** Returns the caller's configuration view, effective values, provenance, timing and conflicts. */
     get(user, sessionBaseRevision) {
       return getForSession(user, sessionBaseRevision);
@@ -187,6 +225,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
         request,
         publisher: publisherOf(user),
         now,
+        manifestSchemas: manifestSchemas(),
       });
       if (result.outcome === "revision_conflict") {
         log("configuration-base-conflict", { user: user.userId, expected: result.expectedRevision, current: result.currentRevision });
@@ -206,6 +245,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
       store.baseHistory.push(result.base);
       save();
       log("configuration-base-published", { user: user.userId, revision: result.base.revision, plugins: Object.keys(result.base.layer.plugins).length });
+      notify(basePublishListeners, result.base.revision);
       return {
         published: result.base,
         configuration: getForSession(user, sessionBaseRevision),
@@ -222,6 +262,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
         currentPersonal: entry.state,
         request,
         now,
+        manifestSchemas: manifestSchemas(),
         grantsByPlugin: {},
         assignedTargetsByPlugin: {},
       });
@@ -251,6 +292,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
         const higherCheck = resolveEffectiveConfiguration({
           base: higherBase,
           personal: result.personal,
+          manifestSchemas: manifestSchemas(),
           grantsByPlugin: {},
           assignedTargetsByPlugin: {},
         });
@@ -266,11 +308,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
       };
       save();
       log("configuration-personal-updated", { user: user.userId, revision: result.personal.revision, layers: result.personal.layers.length });
-      for (const listener of [...personalChangeListeners]) {
-        try {
-          listener(user.userId, result.effective);
-        } catch {}
-      }
+      notify(personalChangeListeners, user.userId, result.effective);
       return {
         updated: result.personal,
         configuration: getForSession(user, sessionBaseRevision),
@@ -293,7 +331,9 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
           layer: request.layer,
           schemas: request.schemas !== undefined ? request.schemas : current.schemas,
         };
-        const resolved = resolveEffectiveConfiguration({ base: candidate, personal: emptyPersonalState() });
+        const schemaConflicts = validateProposedSchemas(candidate.schemas, manifestSchemas());
+        if (schemaConflicts.length > 0) return { valid: false, conflicts: schemaConflicts };
+        const resolved = resolveEffectiveConfiguration({ base: candidate, personal: emptyPersonalState(), manifestSchemas: manifestSchemas() });
         return resolved.outcome === "valid"
           ? { valid: true, effective: resolved.effective, conflicts: [] }
           : { valid: false, conflicts: resolved.conflicts };
@@ -304,6 +344,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {} }) {
         const resolved = resolveEffectiveConfiguration({
           base: targetBase,
           personal: { revision: entry.state.revision + 1, updatedAt: null, layers: request.layers },
+          manifestSchemas: manifestSchemas(),
           grantsByPlugin: {},
           assignedTargetsByPlugin: {},
         });

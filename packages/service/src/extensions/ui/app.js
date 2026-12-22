@@ -13,6 +13,8 @@ const state = {
   pollTimer: null,
   activeAttempt: null,
   busy: false,
+  events: null,
+  eventsTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -134,6 +136,7 @@ function wireTabs() {
 
 function renderSignedOut() {
   clearPolling();
+  closeEvents();
   $("account-bar").hidden = true;
   $("workspace-view").hidden = true;
   $("signin-view").hidden = false;
@@ -447,7 +450,7 @@ function renderHistory() {
   }
 }
 
-function renderWorkspace(populateEditors = false) {
+function renderWorkspace(populateEditors = false, keepDraft = false) {
   const { user, session, personal, conflicts, pendingConflicts } = state.data;
   $("signin-view").hidden = true;
   $("workspace-view").hidden = false;
@@ -495,7 +498,7 @@ function renderWorkspace(populateEditors = false) {
     rollbackList.replaceChildren();
   }
 
-  if (populateEditors || !state.personalDirty) {
+  if (populateEditors || !(state.personalDirty || keepDraft)) {
     state.personalDraft = structuredClone(personal.layers);
     state.personalDirty = false;
     closePersonalEditor();
@@ -505,6 +508,50 @@ function renderWorkspace(populateEditors = false) {
   renderPersonalLayers();
   renderBaseTab(populateEditors);
   renderHistory();
+}
+
+/**
+ * Reloads the configuration after it changed elsewhere, such as in Settings → Plugins or another tab.
+ * A personal draft in progress keeps the revision it started from, so saving it reports the conflict
+ * instead of overwriting the other change.
+ */
+async function reloadChangedConfiguration() {
+  const res = await api("configuration");
+  if (!res.ok || !state.session || !state.data) return;
+  const editing = state.personalDirty || !$("personal-layer-editor").hidden;
+  state.data = editing ? { ...res.body, personal: state.data.personal } : res.body;
+  renderWorkspace(false, editing);
+}
+
+function closeEvents() {
+  clearTimeout(state.eventsTimer);
+  const socket = state.events;
+  state.events = null;
+  socket?.close();
+}
+
+/** Follows this user's `configuration` events, reconnecting and reloading after an interruption. */
+function followEvents(reconnecting = false) {
+  closeEvents();
+  const session = state.session;
+  const url = new URL("/ws", location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(url);
+  state.events = socket;
+  const send = (message) => socket.send(JSON.stringify(message));
+  socket.addEventListener("open", () => send({ type: "hello", apiVersion: "1.1", session }));
+  socket.addEventListener("message", ({ data }) => {
+    if (state.events !== socket) return;
+    const message = JSON.parse(data);
+    if (message.type === "welcome") send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
+    else if (message.type === "event" || (message.type === "subscribed" && reconnecting)) void reloadChangedConfiguration();
+    // The session ended: loading again answers 401, which signs this page out.
+    else if (message.type === "error") void loadConfiguration();
+  });
+  socket.addEventListener("close", () => {
+    if (state.events !== socket || !state.session) return;
+    state.eventsTimer = setTimeout(() => followEvents(true), 5000);
+  });
 }
 
 async function loadConfiguration(populateEditors = false) {
@@ -521,6 +568,7 @@ async function loadConfiguration(populateEditors = false) {
   }
   state.data = res.body;
   renderWorkspace(populateEditors);
+  if (state.events === null) followEvents();
   await policyUi.loadAll();
   return true;
 }

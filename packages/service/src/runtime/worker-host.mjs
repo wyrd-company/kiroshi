@@ -18,7 +18,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { releaseOutcome, startWorker } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, BACKEND_CONTRACT_VERSION, releaseOutcome, startWorker } from "@wyrd-company/kiroshi-service-contract";
 
 import {
   backendFailed,
@@ -36,7 +36,6 @@ import { isProcessRunning, readProcessRssBytes, terminateMatchingProcess } from 
 
 const BOOTSTRAP_PATH = fileURLToPath(new URL("./worker-bootstrap.mjs", import.meta.url));
 const CONTROL_OVERHEAD_BYTES = 4096;
-const SUPPORTED_BACKEND_CONTRACT = "1.0";
 const SUPPORTED_RUNTIMES = new Set(["javascript", "wasm"]);
 
 /** Resolves a package-relative backend module path and blocks path traversal or symlink escapes. */
@@ -749,8 +748,8 @@ export function createWorkerHost({
       if (!SUPPORTED_RUNTIMES.has(backend.runtime)) {
         return { ok: false, error: invalidInputError("malformed_request", "Backend runtime must be `javascript` or `wasm`.") };
       }
-      if (backend.backendContract !== SUPPORTED_BACKEND_CONTRACT) {
-        return { ok: false, error: invalidInputError("malformed_request", `Unsupported backend contract ${JSON.stringify(backend.backendContract)}; expected ${SUPPORTED_BACKEND_CONTRACT}.`) };
+      if (typeof backend.backendContract !== "string" || !acceptsVersion(BACKEND_CONTRACT_VERSION, backend.backendContract)) {
+        return { ok: false, error: invalidInputError("malformed_request", `Unsupported backend contract ${JSON.stringify(backend.backendContract)}; expected ${BACKEND_CONTRACT_VERSION} or an earlier minor version.`) };
       }
       const resolved = packageDir ? resolveContainedModulePath(packageDir, backend.module) : { ok: true, path: resolve(backend.module) };
       if (!resolved.ok) {

@@ -67,16 +67,16 @@ export const callCases: readonly CallCase[] = [
   },
 
   // Versions and names, before anything is resolved.
-  { name: "an unsupported API version is refused first", state: bound, caller: ana, request: notes({ kind: "controller" }), apiVersion: "2.0", expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.0"] } } },
-  { name: "a later minor API version is refused", state: bound, caller: ana, request: notes({ kind: "controller" }), apiVersion: "1.1", expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.0"] } } },
+  { name: "an unsupported API version is refused first", state: bound, caller: ana, request: notes({ kind: "controller" }), apiVersion: "2.0", expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.1"] } } },
+  { name: "a later minor API version is refused", state: bound, caller: ana, request: notes({ kind: "controller" }), apiVersion: "1.2", expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.1"] } } },
   {
-    name: "a 1.1 request with a member 1.0 does not define is refused for its version, not its shape",
+    name: "a 1.2 request with a member 1.1 does not define is refused for its version, not its shape",
     state: bound,
     caller: ana,
     request: { ...notes({ kind: "controller" }), priority: "high" } as CallInput,
-    apiVersion: "1.1",
+    apiVersion: "1.2",
     malformed: true,
-    expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.0"] } },
+    expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.1"] } },
   },
   {
     name: "the same request declared as 1.0 is malformed",
