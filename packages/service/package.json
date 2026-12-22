@@ -1,6 +1,6 @@
 {
   "name": "@wyrd-company/kiroshi-service",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "The Kiroshi service: serves a Kiroshi frontend build to unmodified T3 Code Desktop as signed assets, with its credential-free configuration, and signs users in and pairs their T3 Code servers for extensions.",
   "license": "Apache-2.0",
