@@ -380,6 +380,7 @@ async function build(options, input, inputFile) {
     report.retention = { ...analysis, stylesheetReferences: stylesheetReferences(dist, analysis.retain.css), unlisted: unlistedFiles(dist, manifest) };
 
     const tree = await digestTree(dist);
+    const sourceMaps = tree.files.filter((file) => /\.map$/iu.test(file.path)).map((file) => file.path);
     writeFileSync(join(out, "dist.sha256"), tree.listing);
     report.output = {
       directory: dist,
@@ -402,6 +403,13 @@ async function build(options, input, inputFile) {
     }
     if (!report.sourceUnchanged) return finish("failed", `install or build changed source files: ${changed.split("\n").join(", ")}`, 1);
     if (report.output.originRelative.length > 0) return finish("failed", report.output.originRelative.join("; "), 1);
+    if (sourceMaps.length > 0) {
+      return finish(
+        "failed",
+        `build emitted ${sourceMaps.length} source map file${sourceMaps.length === 1 ? "" : "s"}: ${sourceMaps.slice(0, 5).join(", ")}${sourceMaps.length > 5 ? ", ..." : ""}`,
+        1,
+      );
+    }
     if (report.identity.problems.length > 0) return finish("failed", `identity: ${report.identity.problems.join("; ")}`, 1);
     if (report.comparison && !report.comparison.stockMatchesReference) return finish("failed", `${stockDir} does not match the stock reference the release input records`, 1);
 

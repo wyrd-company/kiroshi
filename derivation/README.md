@@ -46,6 +46,7 @@ The build fetches the tag into an empty directory, checks the release as the sto
 
 - install and build changed no source file;
 - `index.html` references its assets by origin-relative URLs;
+- no source map (`*.map`) files are emitted in the build output;
 - no output file is a protected upstream brand file, which means a stock file a change replaces for identity or any file in upstream's `assets/` folder, and no script, page or stylesheet draws the T3 wordmark;
 - `NOTICE.txt` carries the unofficial-build statement and the release's own `LICENSE` text, and the title and web app manifest name Kiroshi;
 - with `--stock`, the stock folder still matches the reference the release input records;

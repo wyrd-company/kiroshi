@@ -310,3 +310,26 @@ test("the derived inherited theme retains its identifier and uses Rose", () => {
   writePlan(plan, checkout);
   assert.match(readFileSync(join(checkout, path), "utf8"), /id: "t3-chat",\n  label: "Rose",/u);
 });
+
+test("the derived Vite config disables source maps in build output", () => {
+  const path = "apps/web/vite.config.ts";
+  const checkout = fixture({
+    [path]: [
+      'const buildSourcemap: boolean | "hidden" =',
+      '  sourcemapEnv === "0" || sourcemapEnv === "false"',
+      "    ? false",
+      '    : sourcemapEnv === "hidden"',
+      '      ? "hidden"',
+      "      : true;",
+      'const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });',
+      "",
+    ].join("\n"),
+  });
+  const changes = actualChangeSet.changes.filter((change) => change.file === path);
+  const plan = planChangeSet({ schema: 1, changes }, { checkout, kiroshiRoot: kiroshi() });
+  assert.deepEqual(plan.diagnostics, []);
+  writePlan(plan, checkout);
+  const updated = readFileSync(join(checkout, path), "utf8");
+  assert.match(updated, /const buildSourcemap: boolean \| "hidden" = false;/u);
+  assert.match(updated, /baseName: "Kiroshi"/u);
+});
