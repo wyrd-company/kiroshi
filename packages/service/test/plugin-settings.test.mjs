@@ -2,7 +2,7 @@
 // renders, `config.read` on both targets, `configuration` events, and what a plugin upgrade that
 // tightens its own settings schema does to pins and to settings already saved.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -239,4 +239,27 @@ test("an upgrade whose schema contradicts the latest team base keeps the working
   assert.equal((await publish({ [PLUGIN]: { enabled: true, settings: { limit: 12 } } }, { [PLUGIN]: { settings: { limit: { type: "integer", maximum: 14 } } } })).status, 201);
   const exposure = (await controller.api("plugins/pin", { method: "POST", session: owner, body: { pluginId: PLUGIN, version: "1.0.0" } })).body.error?.exposure;
   assert.equal((await controller.api("plugins/pin", { method: "POST", session: owner, body: { pluginId: PLUGIN, version: "1.0.0", confirm: exposure } })).status, 200);
+});
+
+test("the package in the published settings guide installs, and its backend and panel work", async () => {
+  const guide = readFileSync(new URL("../../../docs/user/plugin-settings.md", import.meta.url), "utf8");
+  const block = (start) => new RegExp(`\`\`\`(?:json|js)\\n(${start}[\\s\\S]*?)\`\`\``, "u").exec(guide)?.[1] ?? assert.fail(`the guide has no block starting ${start}`);
+  const manifest = JSON.parse(block("\\{"));
+  const frontend = block("// frontend\\.mjs");
+  // The guide's plugin has the ID the other tests use; installing it as an upgrade would fail on their team base.
+  const own = (text) => text.replaceAll("example.identity", "example.guide");
+  const directory = writePluginPackage(join(scratch, "guide"), JSON.parse(own(JSON.stringify(manifest))), { "backend.mjs": own(block("// backend\\.mjs")), "frontend.mjs": own(frontend) });
+  await installLocalPlugin(controller, owner, directory);
+  await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "guide", plugins: ["example.guide"] });
+  await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "guide", selector: { kind: "controller" } });
+  await savePersonal(member, { "example.guide": { enabled: true, settings: { defaultIdentity: "Ana <ana@work.example.com>" } } });
+  await controller.api("plugins/example.guide/grants", { method: "POST", session: member, body: { access: ["config.read"] } });
+  const call = await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide", operation: "example.guide/v1/discover", target: { kind: "controller" }, input: {} } });
+  assert.equal(call.body.result?.selected, "Ana <ana@work.example.com>", JSON.stringify(call.body));
+
+  const { createRegistry } = await import("../../frontend-extensions/src/index.ts");
+  const definition = (await import(`${directory}/frontend.mjs`)).default;
+  const registry = createRegistry([{ source: "guide", definition }]);
+  assert.deepEqual(registry.diagnostics, []);
+  assert.equal(registry.contributions("settings-section").length, 1);
 });

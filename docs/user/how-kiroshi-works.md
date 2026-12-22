@@ -1,7 +1,7 @@
 ---
 title: How Kiroshi works
 product: kiroshi
-order: 5
+order: 6
 ---
 
 # How Kiroshi works
@@ -25,7 +25,7 @@ Desktop verifies the signature, instance ID, status, content type, and exact byt
 Kiroshi keeps three independent controls separate so installing or enabling a plugin never silently grants authority:
 
 1. **Owner package trust:** a service owner stages a package statically, inspects its manifest and detected lifecycle scripts (which Kiroshi never runs), and pins a specific `(pluginId, version, integrity, runtime)` release. Installing a package activates it on zero targets until a policy binding assigns it.
-2. **Layered configuration:** service owners publish versioned team base layers (applied at a user's next sign-in), while each user manages their own ordered personal layers (applied immediately). Enabling a plugin in configuration grants no permission and assigns no target.
+2. **Layered configuration:** service owners publish versioned team base layers (applied at a user's next sign-in), while each user changes their own settings in **Settings → Plugins** in Desktop or manages ordered personal layers in `/controller` (applied immediately). A plugin package declares its settings and their limits, and the team base can only make those limits stricter. Enabling a plugin in configuration grants no permission and assigns no target.
 3. **Per-user permission grants:** each user explicitly approves a plugin's declared `required` and `optional` access names. Revoking a grant interrupts the user's in-flight invocations immediately without affecting other users or owner trust.
 
 ## Disposable worker runtimes
@@ -33,4 +33,4 @@ Kiroshi keeps three independent controls separate so installing or enabling a pl
 Every plugin invocation runs inside a disposable worker process with enforced memory, RSS, payload size, host-operation count, and deadline limits.
 
 - **JavaScript backends** run under the target's operating system account and therefore have ambient access to files and stores readable by that account. Whenever a role change widens ambient reach, Kiroshi holds JavaScript backends on that target until an owner confirms the wider exposure.
-- **Standalone WebAssembly backends** require zero imports and one bounded 32-bit linear memory (`memory`), acting strictly through Controller-authorized host operations (`state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, and nested `plugin.invoke`).
+- **Standalone WebAssembly backends** require zero imports and one bounded 32-bit linear memory (`memory`), acting strictly through Controller-authorized host operations (`config.read`, `state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, and nested `plugin.invoke`).

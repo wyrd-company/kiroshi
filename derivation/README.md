@@ -100,6 +100,19 @@ Chunks that run only in workers, the entries of other documents and files loaded
 
 Retention keeps the loaded document working. A new document request, such as Reload, still needs the service; see the [frontend transitions](../docs/technical-designs/frontend-transitions.yml).
 
+### Settings → Plugins
+
+[`settings-changes.mjs`](settings-changes.mjs) attaches `/settings/plugins` to the stock Settings layout, places its entry after the stock ones, and lists it with the pages that no machine or project scope applies to. It edits no generated route file and none of the stock section lists. The entry renders nothing unless `/kiroshi-config.json` names a Kiroshi service, so Settings is stock without one.
+
+| File | Holds |
+| --- | --- |
+| [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The page and its entry: sign-in, banners and a card for each plugin |
+| [`web/kiroshi/settings-fields.tsx`](web/kiroshi/settings-fields.tsx) | The control for each setting type a schema can declare |
+| [`web/kiroshi/plugin-settings.ts`](web/kiroshi/plugin-settings.ts) | Loading, the queue of configuration writes, drafts, grants and the `settings-section` host calls, without React |
+| [`web/kiroshi/personal-layers.ts`](web/kiroshi/personal-layers.ts) | Where an edit lands in a user's ordered personal layers |
+
+`scripts/plugin-settings.test.mjs` covers the last two. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules. `docs/user/assets/settings-plugins.png` shows the page in Desktop with a 1440 by 900 window, signed in as a member with the example package of [Add settings to a plugin](../docs/user/plugin-settings.md) installed; capture it again when the page's look changes.
+
 ### Identity and notices
 
 Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md) asks it to use its own branding, to say prominently that it is unofficial and to keep references to T3 Code factual. The change set:

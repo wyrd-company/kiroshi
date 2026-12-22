@@ -1,7 +1,7 @@
 ---
 title: Use MCP tools and Codex adapters
 product: kiroshi
-order: 3
+order: 4
 ---
 
 # Use MCP tools and Codex adapters
