@@ -19,9 +19,9 @@ decision-outcome:
 expected-outcomes:
   positive:
     - >-
-      Users find Kiroshi sign-in, hidden-widget recovery, and plugin settings in one place instead of hunting inside `Settings → About → Legal`.
+        Users find Kiroshi sign-in, hidden-widget recovery, and plugin settings in one place instead of hunting inside `Settings → About → Legal`.
     - >-
-      Stock builds and empty-extension-point checks keep byte-for-byte stock Settings parity when no Kiroshi service is present.
+        Stock builds and empty-extension-point checks keep byte-for-byte stock Settings parity when no Kiroshi service is present.
   negative:
     - >-
-      Adds one navigation item to T3 Code Settings whenever a Kiroshi service is active, even before the user signs in to Kiroshi.
+        Adds one navigation item to T3 Code Settings whenever a Kiroshi service is active, even before the user signs in to Kiroshi.

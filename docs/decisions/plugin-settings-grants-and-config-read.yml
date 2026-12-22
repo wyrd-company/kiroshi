@@ -21,9 +21,9 @@ decision-outcome:
 expected-outcomes:
   positive:
     - >-
-      Users can enable a plugin, approve its required grants, configure its settings, and use its backend operations end to end inside T3 Code Desktop.
+        Users can enable a plugin, approve its required grants, configure its settings, and use its backend operations end to end inside T3 Code Desktop.
     - >-
-      Backend plugins on both the Controller and Kiroshi Agents read resolved settings through one uniform, Controller-authorized host operation without Agents caching user configuration.
+        Backend plugins on both the Controller and Kiroshi Agents read resolved settings through one uniform, Controller-authorized host operation without Agents caching user configuration.
   negative:
     - >-
-      Requires a minor Backend Contract and Agent protocol bump (`1.1`) alongside the frontend settings work.
+        Requires a minor Backend Contract and Agent protocol bump (`1.1`) alongside the frontend settings work.
