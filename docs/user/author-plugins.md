@@ -1,0 +1,87 @@
+---
+title: Author a Kiroshi plugin
+product: kiroshi
+order: 9
+---
+
+# Author a Kiroshi plugin
+
+A Kiroshi plugin is a standard npm-format package carrying a `kiroshi` manifest in `package.json` with a backend entry point (`javascript` or standalone zero-import `wasm`) and an optional self-contained ES module frontend bundle.
+
+## 1. Declare the `package.json` manifest
+
+Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and optional `frontend.module`:
+
+```json
+{
+  "name": "@example/notes",
+  "version": "1.0.0",
+  "type": "module",
+  "kiroshi": {
+    "pluginId": "example.notes",
+    "hostApi": "^1.0.0",
+    "access": {
+      "required": ["state.read"],
+      "optional": ["state.write"]
+    },
+    "frontend": {
+      "module": "frontend.mjs"
+    },
+    "backend": {
+      "runtime": "javascript",
+      "module": "backend.mjs",
+      "backendContract": "1.0",
+      "operations": [
+        {
+          "name": "example.notes/v1/read",
+          "input": { "type": "object", "required": ["key"], "properties": { "key": { "type": "string" } } },
+          "result": { "type": "object", "required": ["value"], "properties": { "value": { "type": "string" } } },
+          "access": ["state.read"],
+          "thread": "none",
+          "tool": { "name": "read-note", "target": "controller" }
+        }
+      ]
+    }
+  }
+}
+```
+
+Including a `tool: { name, target }` block exposes the operation over `/mcp` as `example.notes__read-note`. Operations without `tool` stay callable from UI widgets, clients, and background jobs without being exposed to MCP clients.
+
+## 2. Implement a backend (contract `1.0`)
+
+Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
+
+### JavaScript backend
+
+Export synchronous functions `invoke(message)` and `resume(outcome)` (never `async` or generator functions). Return one `[tag, payload]` tuple per step:
+
+- `[0, result]` — return the final JSON result matching the operation's `result` schema.
+- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with the result.
+- `[2, { code, message }]` — return a caller-safe plugin error whose `code` starts with `<pluginId>/`.
+
+### Standalone WebAssembly backend
+
+Compile a core WebAssembly v1 binary with **zero imports** and **no JavaScript wrapper**:
+
+- Export one non-shared 32-bit linear memory named `memory` with an explicit page maximum within `maxMemoryBytes` (default `64 MiB`).
+- Export `alloc(i32) -> i32`, `invoke(i32, i32) -> i32`, and `resume(i32, i32) -> i32`.
+- Return a pointer to a 12-byte little-endian record `[tag, payloadOffset, payloadLength]` pointing to UTF-8 JSON inside `memory`.
+
+## 3. Implement frontend contributions (optional)
+
+Export a self-contained ES module whose default export conforms to `FrontendPluginDefinition` with zero runtime imports of upstream T3 Code modules, Node built-ins, or credentials. Supported extension points:
+
+| Point | Placement | Context |
+| --- | --- | --- |
+| `sidebar-widget` | Stacked in the Kiroshi sidebar region | `activeThread`, `activeProject` |
+| `sidebar-page` | Navigation entry opening `/kiroshi/<pluginId>/<pageId>` | `location` (`path`, `search`) |
+| `thread-details-widget` | Block inside the thread details card | `thread`, `project`, `isServerThread` |
+| `right-panel-tab` | Tab in the right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` |
+| `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks |
+
+Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
+
+## 4. Validate against the published schemas
+
+Validate your `package.json`, frontend contribution declarations, and API payloads against the published JSON Schemas in [Contracts and JSON Schemas](contracts-and-schemas.md), then stage and bind the package locally on a development Controller as described in [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md).

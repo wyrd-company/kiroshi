@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://wyrd.foo/schemas/docs/v1.json
+schemaVersion: 1
+assets:
+  - assets/brand/logo.svg
+  - assets/brand/logo-dark.svg
+  - assets/brand/favicon.svg
+  - assets/brand/social-image.png
+  - schemas/frontend-extensions.schema.v1.json
+  - schemas/layered-configuration.schema.v1.json
+  - schemas/plugin-packages.schema.v1.json
+  - schemas/service-contract.api.schema.v1.json
+  - schemas/service-contract.agent.schema.v1.json
+products:
+  kiroshi:
+    name: Kiroshi
+    version: 0.0.0
+    docs-version: 0.0.0
+    tagline: Bring your team's tools into T3 Code Desktop through plugins.
+    blurb: An unofficial T3 Code web frontend with additive extension points and a Node.js plugin-host service (Controller and Agents) that serves signed frontend assets and runs JavaScript and WebAssembly plugins.
+    status: preview
+    category: Agent Tooling
+    logo: assets/brand/logo.svg
+    logo-dark: assets/brand/logo-dark.svg
+    favicon: assets/brand/favicon.svg
+    social-image: assets/brand/social-image.png
+    highlights:
+      - Serves a signed Kiroshi frontend build to unmodified T3 Code Desktop without replacing stock connections, sign-in, or servers.
+      - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
+      - Supports standalone combined mode, a shared private HTTPS Controller, and Agent-only deployments alongside remote or Dev Container T3 Code servers.
+      - Separates owner package trust, layered team-and-personal configuration, and per-user permission grants across every caller surface.
+      - Exposes explicitly registered plugin tools over MCP and binds Codex stdio adapters to user-approved thread sessions.
+    media:
+      - src: assets/brand/social-image.png
+        caption: Kiroshi pairs a signed T3 Code custom frontend with a Controller and Agent plugin-host service.
+        alt: Kiroshi geometric K emblem beside the Kiroshi wordmark and subtitle.
+    nav:
+      - section: Users
+        groups:
+          - group: Tutorials
+            pages:
+              - getting-started
+          - group: How-to guides
+            pages:
+              - devcontainer
+              - mcp-and-codex
+              - upgrade-and-rollback
+          - group: Explanation
+            pages:
+              - how-kiroshi-works
+      - section: Administration
+        groups:
+          - group: How-to guides
+            pages:
+              - deploy-container
+              - manage-agents
+              - manage-plugins-and-policies
+      - section: Developers
+        groups:
+          - group: How-to guides
+            pages:
+              - author-plugins
+          - group: References
+            pages:
+              - contracts-and-schemas
+      - section: References
+        groups:
+          - group: Reference
+            pages:
+              - cli-and-configuration
+              - runtime-errors
+    kinds:
+      - kind: app
+        install:
+          - method: npm
+            os:
+              - macos
+              - linux
+              - windows
+            default: true
+            command: npm install --global --omit=dev --ignore-scripts @wyrd-company/kiroshi
+          - method: docker
+            command: docker pull ghcr.io/wyrd-company/kiroshi:latest
+      - kind: devcontainer-feature
+        ref: ghcr.io/wyrd-company/kiroshi-features/kiroshi:0
