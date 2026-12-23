@@ -1,0 +1,31 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Run the Dev Container Feature under s6-overlay and update it in place
+relationships:
+  related-to:
+    - service-distribution
+description: >-
+  The Dev Container Feature baked one pinned Kiroshi version into the image and started it from a Dev Container lifecycle hook. A new Agent version needed a container rebuild, which interrupts every session in a long-lived workspace, and a plain container restart did not start the Agent. Our [Dev Container conventions](https://github.com/wyrd-company/devcontainers/blob/main/AGENTS.md) require services to run under s6-overlay and agent tools to be upgradeable without a rebuild. This decision settles how the Feature meets them, and where it departs from them.
+considered-options:
+  "1": >-
+    **Follow the conventions, with two exceptions:** Run Kiroshi as an s6 service, install it in the service user's home, and add a command that replaces it in the running container. Keep declaring the state volume, and keep passing options as Kiroshi's system configuration.
+  "2": >-
+    **Follow the conventions without exceptions:** As option 1, but document the state mount for users to add, and pass every option as a command-line flag.
+  "3": >-
+    **Keep the lifecycle hook and add an update command:** The Feature keeps working on any Debian image, and Kiroshi's own supervisor restarts it.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Option 3 leaves the Agent down after a plain container restart, and workspaces that wrapped the hook in s6 had two starters racing for one supervisor. The state volume stays declared because an existing Agent would otherwise lose its identity at the next rebuild and need approval again; the operator chose this over documenting the mount. Options stay in `/etc/kiroshi/config.yml` because Kiroshi documents that a user's YAML file and `KIROSHI_*` variables override it, and flags would silently win over both.
+expected-outcomes:
+  positive:
+    - >-
+        `kiroshi-update` changes the version in seconds, and the Agent keeps its identity, approval, and plugin state.
+    - >-
+        The Agent starts whenever the container starts, and s6-overlay is the only thing that starts it.
+  negative:
+    - >-
+        The Feature no longer works on an image without s6-overlay.
+    - >-
+        A Feature version no longer names a Kiroshi version. Two containers built at different times can run different releases unless they set `version`.
+    - >-
+        s6-overlay restarts a misconfigured service about once a second and does not give up, so its log repeats the error until someone fixes the configuration.

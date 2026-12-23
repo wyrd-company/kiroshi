@@ -6,14 +6,18 @@ order: 2
 
 # Run Kiroshi in a Dev Container
 
-The Kiroshi Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kiroshi`) provisions Node.js `>=26.14.0` when needed, installs a pinned `@wyrd-company/kiroshi` release with SHA-512 verification and lifecycle scripts disabled, mounts a persistent volume scoped to `${devcontainerId}` at `/var/lib/kiroshi`, and supervises Kiroshi from `postStartCommand`.
+The Kiroshi Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kiroshi`) installs Kiroshi and runs it as an [s6-overlay](https://github.com/just-containers/s6-overlay) service under the development user. You can [update Kiroshi](#update-kiroshi) in the running container, without a rebuild.
+
+The Feature needs a Debian or Ubuntu image that starts s6-overlay 3, such as `ghcr.io/wyrd-company/devcontainers/base`, and `"overrideCommand": false` so that the image's own entrypoint runs. It installs Kiroshi 0.2.0 or later.
 
 ## Combined mode (personal standalone development container)
 
-Use `role: "combined"` when a personal development container runs its own Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin. During `0.x` releases, reference `:latest` or pin an exact version (`:0.1.0`) or minor line (`:0.1`); floating major tags (`:1`) begin at `1.0.0`.
+Use `role: "combined"` when a personal development container runs its own Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin. During `0.x` releases, reference the Feature as `:latest` or pin an exact version (`:0.3.0`) or minor line (`:0.3`); floating major tags (`:1`) begin at `1.0.0`. The tag selects the Feature, and its `version` option selects Kiroshi.
 
 ```json
 {
+  "image": "ghcr.io/wyrd-company/devcontainers/base:noble",
+  "overrideCommand": false,
   "features": {
     "ghcr.io/wyrd-company/kiroshi-features/kiroshi:latest": {
       "role": "combined",
@@ -31,12 +35,16 @@ Use `role: "combined"` when a personal development container runs its own Contro
 
 Replace `<owner-subject>` with your OpenID Connect subject identifier. Register `<origin>/oauth/callback` at your provider.
 
+Kiroshi listens on `127.0.0.1` inside the container, which port forwarding reaches. Set `host` to `0.0.0.0` when you publish the port with Docker instead. With the Caddy Feature installed, set `dnsName` to a private name, such as `kiroshi.example.lan`, to serve Kiroshi at `https://<dnsName>`.
+
 ## Agent-only mode (connected to a shared Controller)
 
-Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its development containers. In Agent-only mode, the Feature exposes no port, starts no frontend HTTP server and no scheduler, and supervises one Kiroshi Agent connected outbound to `controllerOrigin`.
+Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its development containers. In Agent-only mode, the Feature exposes no port, starts no frontend HTTP server and no scheduler, and runs one Kiroshi Agent connected outbound to `controllerOrigin`.
 
 ```json
 {
+  "image": "ghcr.io/wyrd-company/devcontainers/base:noble",
+  "overrideCommand": false,
   "features": {
     "ghcr.io/wyrd-company/kiroshi-features/kiroshi:latest": {
       "role": "agent",
@@ -52,23 +60,49 @@ The Agent requests enrollment on first start and waits until a service owner app
 
 Never bake secrets or enrollment codes into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` or `enrollCodeFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
 
-## Supervise, inspect, and rebuild
+## Update Kiroshi
 
-- Check supervisor status, child PID, role, and restart count:
-
-```sh
-/usr/local/share/kiroshi/status.sh
-```
-
-- Stop the supervisor cleanly and keep it stopped:
+Run the update command as the development user:
 
 ```sh
-/usr/local/share/kiroshi/stop.sh
+kiroshi-update
 ```
 
-- Re-running `/usr/local/share/kiroshi/post-start.sh` holds an atomic per-installation lock at `/var/lib/kiroshi/supervisor.lock` and reuses the already-running supervisor without starting a second process.
-- Because the Feature declares a named volume (`kiroshi-state-${devcontainerId}` mounted at `/var/lib/kiroshi`), rebuilding the development container preserves the signing key, Agent Ed25519 key, pairings, settings, installed plugin pins, and cached packages.
+It installs the latest release beside the running one, restarts the service on it, and checks that it stays running. The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
+
+- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too; the previous version stays installed.
+- Install now and restart later: `kiroshi-update --no-restart`.
+- See the selected, running, and installed versions: `kiroshi-update --status`.
+
+A rebuild installs the Feature's `version` option again, which is `latest` by default. To keep one version across rebuilds, set `version` to it.
+
+## Stop and restart the service
+
+s6-overlay restarts Kiroshi when it exits. The commands need root; the Wyrd base image lets its `vscode` user run them with `sudo`:
+
+```sh
+sudo /command/s6-svc -r /run/service/kiroshi    # restart
+sudo /command/s6-svc -d /run/service/kiroshi    # stop, until started again or the container restarts
+sudo /command/s6-svc -u /run/service/kiroshi    # start
+sudo /command/s6-svstat /run/service/kiroshi    # status
+```
+
+Kiroshi writes its log to the container's log, which `docker logs` shows.
+
+## State across rebuilds
+
+The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var/lib/kiroshi`. It keeps the signing key, the Agent's key, pairings, settings, installed plugin pins, and cached packages when you rebuild the container.
+
+## Upgrade from Feature 0.2
+
+The volume is the same, so an Agent keeps its identity and approval. Before you rebuild:
+
+- Use an image with s6-overlay 3 and set `"overrideCommand": false`.
+- Remove `readyTimeoutMs` and `maxRestarts`, and any use of the scripts in `/usr/local/share/kiroshi`. s6-overlay replaces them.
+- Set `version` if you pinned the Feature to pin Kiroshi. The Feature now installs the latest Kiroshi by default.
+- Set `host` to `0.0.0.0` if you publish the port with Docker.
+- Run `kiroshi` in place of `kiroshi-service`, which now starts the service.
 
 ## Verify the setup
 
-In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. In Agent-only mode, confirm `/usr/local/share/kiroshi/status.sh` reports the Agent running and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).
+In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).

@@ -1,57 +1,30 @@
 # Kiroshi Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kiroshi`)
 
-The Kiroshi Dev Container Feature provisions Node.js `>=26.14.0` (if not already present), installs an exact pinned `@wyrd-company/kiroshi` npm package (verified against `packageIntegrity` when set, with lifecycle scripts disabled), mounts a named persistent volume scoped to `${devcontainerId}` at `/var/lib/kiroshi`, and configures `postStartCommand` to start the bundled single-instance Kiroshi supervisor under the development user.
+This page is for maintainers of the Feature. [Run Kiroshi in a Dev Container](../user/devcontainer.md) covers its use, and the [Feature README](../../packaging/devcontainer-feature/src/kiroshi/README.md) lists its options.
 
-## Combined mode (standalone development container)
+The Feature follows the conventions in the [devcontainers repository's AGENTS.md](https://github.com/wyrd-company/devcontainers/blob/main/AGENTS.md). [Run the Dev Container Feature under s6-overlay](../decisions/devcontainer-feature-under-s6.yml) records why, and where it departs from them.
 
-Use `role: "combined"` (the default) when a personal development container runs its own Kiroshi Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin.
+## What the installer sets up
 
-```json
-{
-  "features": {
-    "ghcr.io/wyrd-company/kiroshi-features/kiroshi:<version>": {
-      "version": "<version>",
-      "role": "combined",
-      "port": "3780",
-      "origin": "http://127.0.0.1:3780",
-      "serverUrl": "http://127.0.0.1:3773",
-      "oidcIssuer": "https://idp.example.com/realms/team",
-      "oidcClientId": "kiroshi-dev",
-      "owners": "[\"<owner-subject>\"]"
-    }
-  },
-  "forwardPorts": [3780]
-}
-```
+| Path | Purpose |
+| --- | --- |
+| `~/.local/share/kiroshi/versions/<version>` | One npm installation per version, owned by the service user, with a `node` link to its runtime |
+| `~/.local/share/kiroshi/current` | Link to the selected version |
+| `~/.local/share/kiroshi/node/<version>` | Private Node.js, downloaded only when the container's own is too old |
+| `/usr/local/bin/kiroshi` | Runs the selected version |
+| `/usr/local/bin/kiroshi-service` | Starts the service in the foreground |
+| `/usr/local/bin/kiroshi-update` | Installs and selects a version; the installer uses it too |
+| `/usr/local/lib/kiroshi/config.env` | Settings the two commands above read |
+| `/etc/kiroshi/config.yml` | The Feature's options, as Kiroshi's system configuration layer |
+| `/etc/s6-overlay/s6-rc.d/kiroshi` | The s6 service, which waits for `ansible-setup` when that exists |
+| `/etc/sudoers.d/kiroshi` | Lets the service user restart this one service |
+| `/var/lib/kiroshi` | State, on the declared volume |
 
-## Agent-only mode (connected to a shared Controller)
+`kiroshi-update` installs into a new directory and switches the link last, so a failed update leaves the running version alone. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.
 
-Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its development containers. In Agent-only mode the Feature forwards no port, starts no frontend HTTP server and no scheduler, and supervises exactly one Agent connected outbound to `controllerOrigin`. Desktop keeps the shared Controller's origin selected continuously even while individual development containers stop, restart, or rebuild.
+## Verify a change
 
-```json
-{
-  "features": {
-    "ghcr.io/wyrd-company/kiroshi-features/kiroshi:<version>": {
-      "version": "<version>",
-      "role": "agent",
-      "controllerOrigin": "https://kiroshi.lan:8443",
-      "serverUrl": "http://127.0.0.1:3773",
-      "caCert": "/etc/kiroshi/ca.pem"
-    }
-  }
-}
-```
-
-The Agent requests enrollment on first start and waits until a service owner approves it on the Controller. Set `enrollCodeFile` only to enroll with a single-use code instead.
-
-Never bake secrets or enrollment codes into `devcontainer.json` or the container image; supply `oidcClientSecretFile` or `enrollCodeFile` at runtime via a mode-`0600` file owned by the development user, or pass `configFile` (or `KIROSHI_CONFIG`) pointing to a YAML configuration file that uses OpenBao/Vault or a credential helper.
-
-## Supervision, crash recovery, and rebuild persistence
-
-- **Single-supervisor idempotency:** `/usr/local/share/kiroshi/post-start.sh` holds an atomic per-installation lock (`/var/lib/kiroshi/supervisor.lock`) and waits up to `readyTimeoutMs` (default 30 seconds) for readiness. Repeating `postStartCommand` reuses the already-running supervisor without spawning a second process.
-- **Process-group crash recovery:** the supervisor spawns the Kiroshi child in its own POSIX process group. If the child crashes unexpectedly, the supervisor immediately kills the entire child process group so no worker process survives, then restarts the child with capped exponential backoff up to `maxRestarts` (default 5 restarts within 60 seconds).
-- **Intentional stop and status:** run `/usr/local/share/kiroshi/stop.sh` to stop the supervisor cleanly and keep it stopped; run `/usr/local/share/kiroshi/status.sh` to inspect supervisor state, child PID, role, and restart count.
-- **Rebuild persistence:** because the Feature declares `source=kiroshi-state-${devcontainerId},target=/var/lib/kiroshi,type=volume`, rebuilding the development container preserves the signing key, Agent Ed25519 key, pairings, settings, installed plugin pins, and cached packages without reinstalling plugins. In Agent-only mode, the rebuilt Agent reconnects with its retained key and completes assignment reconciliation before running work.
+Run `node scripts/packaging/verify-devcontainer-feature.mjs` with Docker available. Its three parts run at the same time; name one (`install`, `combined`, or `agent`) to run it alone.
 
 ## Signed-frontend stall recovery note
 
