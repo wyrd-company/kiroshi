@@ -253,6 +253,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ ROLE: "server" }, /Invalid role/u],
     [{ PORT: "70000" }, /port must be/u],
     [{ HOST: "::1" }, /host must be/u],
+    [{ PORT: "3773" }, /serverUrl must name the T3 Code server, not Kiroshi itself/u],
+    [{ ORIGIN: "https://sample.lan", SERVERURL: "https://sample.lan/" }, /serverUrl must name the T3 Code server, not Kiroshi itself/u],
     [{ VERSION: "newest" }, /not 'latest' or an exact version/u],
     [{ PACKAGEINTEGRITY: artifact.integrity }, /requires an exact version/u],
     [{ VERSION: version, PACKAGEINTEGRITY: "sha512-AAAA" }, /packageIntegrity must be a SHA-512 digest/u],

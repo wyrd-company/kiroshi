@@ -153,6 +153,10 @@ if [ -n "${dns_name}" ]; then
     origin="${origin:-https://${dns_name}}"
 fi
 origin="${origin:-http://127.0.0.1:${port}}"
+if [ "${role}" = combined ]; then
+    [[ ! "${server_url}" =~ ^[Hh][Tt][Tt][Pp]://(localhost|127\.0\.0\.1|\[::1\]):0*$((10#${port}))([/?#]|$) ]] && [ "${server_url%/}" != "${origin%/}" ] \
+        || err "serverUrl must name the T3 Code server, not Kiroshi itself. Kiroshi uses port ${port} and origin ${origin}."
+fi
 
 service_user="$(pick_service_user "${SERVICEUSER:-automatic}")"
 service_group="$(id -gn "${service_user}")"

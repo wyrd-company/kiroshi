@@ -13,12 +13,16 @@ if [ -n "${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}" ]; then
 elif [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     # Combined mode accepts a local Agent only once sign-in is configured, and that can happen
     # outside the Feature's options. Apply serverUrl and enrollCodeFile then, where the user set none.
-    effective() { kiroshi config show --json 2>/dev/null | jq -e ".config.agent | $1" >/dev/null; }
-    if [ -n "${KIROSHI_FEATURE_SERVER_URL}" ] && ! effective .server \
-        && KIROSHI_AGENT_SERVER="${KIROSHI_AGENT_SERVER:-${KIROSHI_FEATURE_SERVER_URL}}" effective .server; then
-        export KIROSHI_AGENT_SERVER="${KIROSHI_AGENT_SERVER:-${KIROSHI_FEATURE_SERVER_URL}}"
+    # A serverUrl that Kiroshi refuses is still applied, so that it stops with the reason and does not
+    # run without its Agent.
+    effective() { kiroshi config show --json 2>/dev/null | jq -e ".config | $1" >/dev/null; }
+    if [ -n "${KIROSHI_FEATURE_SERVER_URL}" ] && [ -z "${KIROSHI_AGENT_SERVER:-}" ] && ! effective .agent.server; then
+        # Without a server, Kiroshi refuses an enrollment code, so sign-in then shows only with serverUrl set.
+        if effective .oidc.issuer || KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}" effective .agent.server; then
+            export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
+        fi
     fi
-    if [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] && effective '.server and (."enroll-code" | not)'; then
+    if [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] && effective '.agent.server and (.agent."enroll-code" | not)'; then
         export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
     fi
 fi

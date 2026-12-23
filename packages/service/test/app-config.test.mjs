@@ -963,6 +963,9 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
   assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_ENROLL_CODE_FILE: explicitEnrollFile }, featureEnroll: enrollFile }), {
     args: run, server: "http://127.0.0.1:3773", enroll: explicitEnrollFile,
   });
+  // A serverUrl that Kiroshi refuses, here its own origin, is passed on so that Kiroshi stops with the reason.
+  const clash = { KIROSHI_ORIGIN: "http://127.0.0.1:3773", KIROSHI_LISTEN: "127.0.0.1:3773" };
+  assert.deepEqual(launch({ env: { ...oidc, ...clash } }), { args: run, server: "http://127.0.0.1:3773", enroll: null });
   // A server from the environment or YAML is kept, and enrollCodeFile still applies to it.
   assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_SERVER: "http://127.0.0.1:4999" }, featureEnroll: enrollFile }), {
     args: run, server: "http://127.0.0.1:4999", enroll: enrollFile,
