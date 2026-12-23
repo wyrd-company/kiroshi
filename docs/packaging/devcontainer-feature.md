@@ -18,7 +18,7 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 | `/usr/local/lib/kiroshi/config.env` | Settings the two commands above read |
 | `/etc/kiroshi/config.yml` | The Feature's options, as Kiroshi's system configuration layer |
 | `/etc/s6-overlay/s6-rc.d/kiroshi` | The s6 service, which waits for `ansible-setup` when that exists |
-| `/etc/sudoers.d/kiroshi` | Lets the service user restart this one service and nothing else; the installer adds `sudo` when the image has none |
+| `/etc/sudoers.d/kiroshi` | Lets the service user restart this one service and read whether it should run, and nothing else; the installer adds `sudo` when the image has none |
 | `/var/lib/kiroshi` | State, on the declared volume |
 
 `kiroshi-update` installs into a new directory and switches the link last, so a release that fails to install leaves the selected and running version alone. A release that installs but does not stay running remains selected: the command exits with an error that names the last version that stayed running, and `kiroshi-update <that version>` restores it. That version stays installed until another one has worked. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.

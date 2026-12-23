@@ -422,7 +422,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const updated = spawnSync("docker", ["exec", "-u", "sample", minimal, "kiroshi-update", nextVersion], { encoding: "utf8" });
   assert.equal(updated.status, 0, updated.stderr);
   assert.equal(serviceProcess(minimal).version, nextVersion);
-  assert.notEqual(spawnSync("docker", ["exec", "-u", "sample", minimal, "sudo", "-n", "/command/s6-svc", "-d", SERVICE]).status, 0, "only the restart is granted");
+  assert.notEqual(spawnSync("docker", ["exec", "-u", "sample", minimal, "sudo", "-n", "/command/s6-svc", "-d", SERVICE]).status, 0, "stopping the service is not granted");
   console.log("PASS install: updates as another service user on an image that had no sudo, with ~/.local behind a link");
 
   // An empty mount over the home leaves no Kiroshi: the service says so, and kiroshi-update installs one.
@@ -472,10 +472,16 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(asUser(name, "kiroshi-update", "--no-restart", nextVersion).status, 0);
   assert.ok(execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n").includes(version));
   assert.equal(execUser(name, "readlink", `/home/${USER}/.local/share/kiroshi/known-good`), `versions/${version}`);
+  // Going back while the launcher has already chosen the other version, but Kiroshi does not run yet.
+  docker("exec", "-d", "-u", "root", name, "sh", "-c",
+    `/command/s6-svc -r ${SERVICE}; until pgrep -u ${USER} -f "bin/kiroshi config show" >/dev/null; do :; done
+     p=$(pgrep -o -u ${USER} -f "^[^ ]*bash /usr/local/bin/kiroshi-service"); kill -STOP $p; touch /tmp/paused; sleep 4; kill -CONT $p`);
+  await waitUntil(() => asUser(name, "test", "-e", "/tmp/paused").status === 0, "a launch in progress");
   // The registry is out of reach, which must not stop the way back.
   const offline = asUser(name, "bash", "-c",
     `sed 's|^KIROSHI_NPM_REGISTRY=.*|KIROSHI_NPM_REGISTRY=http://127.0.0.1:9|' /usr/local/lib/kiroshi/config.env > /tmp/offline.env && KIROSHI_FEATURE_ENV=/tmp/offline.env kiroshi-update ${version}`);
   assert.equal(offline.status, 0, offline.stderr);
+  assert.equal(serviceProcess(name)?.version, version, "a successful update runs the requested version");
   await waitUntil(() => health()?.version === version, "health after going back");
   const installed = execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n");
   assert.deepEqual(installed.sort(), [version, brokenVersion, nextVersion].sort());
@@ -883,6 +889,11 @@ try {
   sudoS6(devC1, "s6-svc", "-wD", "-d");
   await sleep(2_500);
   assert.equal(serviceProcess(devC1), null, "a stopped service must stay stopped");
+  const whileStopped = asUser(devC1, "kiroshi-update", version);
+  assert.equal(whileStopped.status, 0, whileStopped.stderr);
+  assert.match(whileStopped.stdout, /The service is stopped/u);
+  await sleep(2_000);
+  assert.equal(serviceProcess(devC1), null, "an update must not start a stopped service");
   sudoS6(devC1, "s6-svc", "-u");
   await waitUntil(healthz, "health after starting again");
   console.log("PASS combined: starts under s6, paired example.memo@1.0.0 write, crash recovery, and intentional stop");

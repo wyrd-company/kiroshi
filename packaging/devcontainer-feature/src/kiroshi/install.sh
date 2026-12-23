@@ -283,9 +283,10 @@ RUN
 chmod 0755 "${service_dir}/run"
 touch /etc/s6-overlay/user-bundles.d/user/contents.d/kiroshi
 
-# kiroshi-update restarts the service with this one command and does everything else unprivileged.
+# kiroshi-update asks whether the service should run and restarts it with these two commands, and does
+# everything else unprivileged.
 if [ "${service_user}" != root ]; then
-    printf '%s ALL=(root) NOPASSWD: /command/s6-svc -r /run/service/kiroshi\n' "${service_user}" >/etc/sudoers.d/kiroshi
+    printf '%s ALL=(root) NOPASSWD: /command/s6-svc -r /run/service/kiroshi, /command/s6-svstat -o wantedup /run/service/kiroshi\n' "${service_user}" >/etc/sudoers.d/kiroshi
     chmod 0440 /etc/sudoers.d/kiroshi
     visudo --check --file=/etc/sudoers.d/kiroshi >/dev/null
 fi

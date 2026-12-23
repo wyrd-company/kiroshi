@@ -4,7 +4,7 @@
 #
 # The Feature installer uses this command at build time, so a version installed later in a running
 # container is installed the same way. Everything it writes belongs to the service user. Only the
-# service restart needs root, through one fixed sudo command.
+# service's status and restart need root, through two fixed sudo commands.
 set -euo pipefail
 
 # shellcheck source=/dev/null
@@ -109,8 +109,14 @@ mkdir -p "${root}/versions" "${root}/node"
 exec 9>"${root}/update.lock"
 flock 9
 
+rm -rf "${root}"/.update.*
 scratch="$(mktemp -d "${root}/.update.XXXXXXXX")"
 trap 'rm -rf "${scratch}"' EXIT
+
+# Moves a version away before it is deleted, so an interruption cannot leave half of it selectable.
+discard() {
+    [ ! -e "${root}/versions/$1" ] || mv "${root}/versions/$1" "${scratch}/discarded-$1"
+}
 
 download() {
     curl --fail --location --silent --show-error --retry 5 --retry-all-errors --output "$2" "$1"
@@ -198,7 +204,7 @@ if [ -n "${integrity}" ] || [ ! -x "${root}/versions/${version}/node" ]; then
     ln -s "${node}" "${scratch}/version/node"
     reported="$("${scratch}/version/node" "${scratch}/version/bin/kiroshi" version --json | jq -r .version)"
     [ "${reported}" = "${version}" ] || err "The installed package reports version '${reported}', expected ${version}."
-    rm -rf "${root}/versions/${version}"
+    discard "${version}"
     mv "${scratch}/version" "${root}/versions/${version}"
     new=true
 fi
@@ -216,14 +222,23 @@ if [ "${new}" = true ]; then
     for installed in "${root}/versions"/*; do
         case "${installed##*/}" in
             "${version}"|"${previous}"|"${known_good}"|"${running}") ;;
-            *) rm -rf "${installed}" ;;
+            *) discard "${installed##*/}" ;;
         esac
     done
 fi
 
 [ "${restart}" = true ] || exit 0
-if [ ! -d "${service_dir}" ] || [ -z "$(running_pid)" ]; then
-    log "The service is not running; it uses ${version} when it next starts."
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
+}
+# A service that is starting has no Kiroshi process yet, so only s6 knows whether it was stopped.
+wanted=false
+if [ -d "${service_dir}" ]; then
+    wanted="$(as_root /command/s6-svstat -o wantedup "${service_dir}")" \
+        || err "Selected Kiroshi ${version}, but unable to read the service's status."
+fi
+if [ "${wanted}" != true ]; then
+    log "The service is stopped; it uses ${version} when it next starts."
     exit 0
 fi
 # A version that was just installed again may have moved its Node.js, which the running one still uses.
@@ -233,12 +248,8 @@ if [ "${working}" = "${version}" ] && [ "${new}" = false ]; then
 fi
 
 old_pid="$(running_pid)"
-if [ "$(id -u)" -eq 0 ]; then
-    /command/s6-svc -r "${service_dir}"
-else
-    sudo -n /command/s6-svc -r "${service_dir}" \
-        || err "Unable to restart the service. Run 's6-svc -r ${service_dir}' as root to start ${version}."
-fi
+as_root /command/s6-svc -r "${service_dir}" \
+    || err "Unable to restart the service. Run 's6-svc -r ${service_dir}' as root to start ${version}."
 
 for _ in $(seq 1 30); do
     pid="$(running_pid)"
