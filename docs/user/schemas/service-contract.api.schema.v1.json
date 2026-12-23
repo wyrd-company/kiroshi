@@ -134,7 +134,13 @@
       "properties": {
         "kind": { "const": "agent" },
         "agentId": { "$ref": "#/$defs/Name" },
-        "environmentId": { "$ref": "#/$defs/Identifier" }
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "label": {
+          "description": "Human-readable name for the Agent or paired server.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
       },
       "required": ["kind", "agentId", "environmentId"],
       "additionalProperties": false

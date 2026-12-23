@@ -192,7 +192,15 @@ A new scope can arrive while the panel still waits for an earlier discovery, and
 | `settings.provenance` | The layer that supplied `enabled` and each value: `layerId`, `layerName`, `layerKind` (`base` or `personal`) and `revision` |
 | `settings.conflicts` | Why some of the user's saved values are not in use |
 | `settings.revisions` | `baseRevision` and `personalRevision` |
-| `targets` | Each target the plugin is assigned to and the user can call, with `status` (`active` or `inactive`) and a `reason` when inactive |
+| `targets` | Each target the plugin is assigned to and the user can call, with optional `target.label` on Agents (from the Agent name or paired server label), `status` (`active` or `inactive`) and a `reason` when inactive |
+
+### Claim keys your panel renders itself
+
+Add `manages: ["defaultIdentity"]` to a `settings-section` declaration to tell Kiroshi that your panel renders those setting keys. While your `settings-section` is mounted, Kiroshi hides its generic controls (such as raw JSON editors for structured objects or duplicate text fields) for those keys, while keeping schema validation, layering, provenance and resets intact. Whenever the section is suspended, failed or unmounted, Kiroshi automatically falls back to the generic controls so the user can still edit or repair those settings.
+
+### Read settings and open Settings from other widgets
+
+Non-`settings-section` contributions (`sidebar-widget`, `sidebar-page`, `thread-details-widget`, `right-panel-tab`, and `thread-field`) can read your plugin's own effective settings with `host.getSettings()` and subscribe to live updates with `host.onSettingsChange(listener)`. Any view contribution can also jump directly to its card in **Settings → Plugins** by calling `host.openSettings()`.
 
 ### Save from the panel
 
