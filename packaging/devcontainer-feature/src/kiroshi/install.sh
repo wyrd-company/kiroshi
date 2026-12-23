@@ -154,8 +154,8 @@ if [ -n "${dns_name}" ]; then
 fi
 origin="${origin:-http://127.0.0.1:${port}}"
 if [ "${role}" = combined ]; then
-    [[ ! "${server_url}" =~ ^[Hh][Tt][Tt][Pp]://(localhost|127\.0\.0\.1|\[::1\]):0*$((10#${port}))([/?#]|$) ]] && [ "${server_url%/}" != "${origin%/}" ] \
-        || err "serverUrl must name the T3 Code server, not Kiroshi itself. Kiroshi uses port ${port} and origin ${origin}."
+    [[ ! "${server_url}" =~ ^[Hh][Tt][Tt][Pp]://(localhost|127\.0\.0\.1|\[::1\]):0*$((10#${port}))([/?#]|$) ]] \
+        || err "serverUrl must name the T3 Code server, not Kiroshi itself, which uses port ${port}."
 fi
 
 service_user="$(pick_service_user "${SERVICEUSER:-automatic}")"
@@ -190,6 +190,7 @@ install -d -m 0755 "${lib_dir}"
     printf 'KIROSHI_FEATURE_CONFIG_FILE=%q\n' "${config_file}"
     printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${server_url}"
     printf 'KIROSHI_FEATURE_ENROLL_CODE_FILE=%q\n' "${enroll_code_file}"
+    printf 'KIROSHI_FEATURE_LISTEN=%q\n' "${dns_name:+${host}:${port}}"
 } >"${lib_dir}/config.env"
 chmod 0644 "${lib_dir}/config.env"
 install -m 0755 "${feature_dir}/kiroshi-update" "${feature_dir}/kiroshi-service" /usr/local/bin/
@@ -246,10 +247,13 @@ check_options() {
 check_options 'if .role == "agent" then {agent: {controller: "https://controller.lan"}} * .
     elif .owners or .oidc or ."pairing-origins" then {oidc: {issuer: "https://idp.invalid", "client-id": "stand-in"}} * .
     else . end'
-# In combined mode kiroshi-service adds serverUrl once sign-in is configured.
+# In combined mode kiroshi-service adds serverUrl once sign-in is configured, which Kiroshi allows only
+# on an HTTPS or loopback origin.
 # shellcheck disable=SC2016
 [ "${role}" != combined ] || check_options --arg server "${server_url}" \
-    '{role: "agent", state, agent: {controller: "https://controller.lan", server: $server}}'
+    'if .origin | test("^(https:|http://(localhost|127\\.|\\[::1\\]))"; "i") then
+        {oidc: {issuer: "https://idp.invalid", "client-id": "stand-in"}} * . * {agent: {server: $server}}
+    else {role: "agent", state, agent: {controller: "https://controller.lan", server: $server}} end'
 
 install -d -m 0700 -o "${service_user}" -g "${service_group}" "${state_dir}"
 

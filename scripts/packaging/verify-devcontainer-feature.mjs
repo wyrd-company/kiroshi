@@ -254,7 +254,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ PORT: "70000" }, /port must be/u],
     [{ HOST: "::1" }, /host must be/u],
     [{ PORT: "3773" }, /serverUrl must name the T3 Code server, not Kiroshi itself/u],
-    [{ ORIGIN: "https://sample.lan", SERVERURL: "https://sample.lan/" }, /serverUrl must name the T3 Code server, not Kiroshi itself/u],
+    [{ ORIGIN: "https://sample.lan", SERVERURL: "https://sample.lan:443/" }, /Kiroshi refuses these options: .*own origin/u],
     [{ VERSION: "newest" }, /not 'latest' or an exact version/u],
     [{ PACKAGEINTEGRITY: artifact.integrity }, /requires an exact version/u],
     [{ VERSION: version, PACKAGEINTEGRITY: "sha512-AAAA" }, /packageIntegrity must be a SHA-512 digest/u],
@@ -371,7 +371,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // A volume kept from another user ID is handed to the service user.
   const remapped = `kiroshi-devc-remap-${runId}`;
   createdContainers.push(remapped);
-  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "--entrypoint", "bash", tag("integrated"), "-c",
+  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=127.0.0.1:4000", "--entrypoint", "bash", tag("integrated"), "-c",
     "touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
   const blocked = `kiroshi-devc-blocked-${runId}`;
   createdContainers.push(blocked);
@@ -1160,13 +1160,13 @@ try {
   const fpAfter = execUser(agentDevc2, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi");
   assert.equal(fpAfter, fpBefore, "Agent Ed25519 key fingerprint must survive Dev Container rebuild");
 
-  const reconnected = await waitUntil(() => {
+  await waitUntil(() => {
     const a = queryAgents().agents?.find((x) => x.agentId === agentId);
-    return a?.connected && a.acknowledged?.revision > 0 && a.acknowledged.active?.some((p) => p.pluginId === "example.memo" && p.version === "1.0.0")
+    // The Controller shows the last known version until the Agent sends its own.
+    return a?.connected && a.runtime.kiroshi === version && a.acknowledged?.revision > 0 && a.acknowledged.active?.some((p) => p.pluginId === "example.memo" && p.version === "1.0.0")
       ? a
       : null;
   }, "Agent-only Dev Container #2 reconnected and reconciled example.memo@1.0.0");
-  assert.equal(reconnected.runtime.kiroshi, version);
 
   const agentRead = readAgentMemo("devc-agent-read-2");
   assert.equal(agentRead.result.exists, true);

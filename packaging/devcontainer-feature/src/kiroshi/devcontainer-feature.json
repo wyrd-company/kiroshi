@@ -64,7 +64,7 @@
     "dnsName": {
       "type": "string",
       "default": "",
-      "description": "Optional fully qualified DNS name that serves Kiroshi through the Caddy Feature. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`."
+      "description": "Optional fully qualified DNS name that serves Kiroshi through the Caddy Feature. Kiroshi then always listens on `host` and `port`. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`."
     },
     "controllerOrigin": {
       "type": "string",

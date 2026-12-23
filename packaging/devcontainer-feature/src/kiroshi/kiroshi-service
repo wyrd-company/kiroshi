@@ -8,23 +8,32 @@ version_dir="$(readlink -f "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current
 kiroshi() { "${version_dir}/node" "${version_dir}/bin/kiroshi" "$@"; }
 
 args=()
-if [ -n "${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}" ]; then
-    args+=(--config "${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}")
-elif [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
+config_file="${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}"
+[ -z "${config_file}" ] || args+=(--config "${config_file}")
+
+# Kiroshi's own view of the user's settings and the options: {config} when valid, {errors} when not.
+settings="$(kiroshi config show "${args[@]}" --json 2>/dev/null || true)"
+settings_say() { jq -e "$1" >/dev/null 2>&1 <<<"${settings}"; }
+
+if [ -z "${config_file}" ] && [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     # Combined mode accepts a local Agent only once sign-in is configured, and that can happen
-    # outside the Feature's options. Apply serverUrl and enrollCodeFile then, where the user set none.
-    # A serverUrl that Kiroshi refuses is still applied, so that it stops with the reason and does not
-    # run without its Agent.
-    effective() { kiroshi config show --json 2>/dev/null | jq -e ".config | $1" >/dev/null; }
-    if [ -n "${KIROSHI_FEATURE_SERVER_URL}" ] && [ -z "${KIROSHI_AGENT_SERVER:-}" ] && ! effective .agent.server; then
-        # Without a server, Kiroshi refuses an enrollment code, so sign-in then shows only with serverUrl set.
-        if effective .oidc.issuer || KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}" effective .agent.server; then
-            export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
-        fi
+    # outside the Feature's options. Add serverUrl and enrollCodeFile then, where the user set none.
+    # An enrollment code without a server is the one error that serverUrl settles. Any other one, and
+    # a serverUrl that Kiroshi refuses, must stop the service with Kiroshi's reason.
+    if settings_say '(.config | .role == "combined" and .oidc.issuer and (.agent.server | not))
+        or (.errors | length > 0 and all(.message | test("require agent\\.server")))'; then
+        export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
+        settings="$(kiroshi config show --json 2>/dev/null || true)"
     fi
-    if [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] && effective '.agent.server and (.agent."enroll-code" | not)'; then
+    if [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] \
+        && settings_say '.config | .role == "combined" and .agent.server and (.agent."enroll-code" | not)'; then
         export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
     fi
+fi
+
+# The Caddy site proxies to this address, so nothing else may change it.
+if [ -n "${KIROSHI_FEATURE_LISTEN:-}" ] && ! settings_say '.config.role == "agent"'; then
+    args+=(--listen "${KIROSHI_FEATURE_LISTEN}")
 fi
 
 exec "${version_dir}/node" "${version_dir}/bin/kiroshi" run "${args[@]}" --retry-enroll

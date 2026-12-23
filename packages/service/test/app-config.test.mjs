@@ -927,7 +927,7 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
 
   const launcher = fileURLToPath(new URL("../../../packaging/devcontainer-feature/src/kiroshi/kiroshi-service", import.meta.url));
   let homes = 0;
-  const launch = ({ configFile = "", featureEnroll = "", yaml = null, env = {} }) => {
+  const launch = ({ configFile = "", featureEnroll = "", listen = "", yaml = null, env = {} }) => {
     const home = join(root, `home-${(homes += 1)}`);
     mkdirSync(join(home, ".config", "kiroshi"), { recursive: true });
     if (yaml) writeFileSync(join(home, ".config", "kiroshi", "config.yml"), yaml);
@@ -940,6 +940,7 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
         `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(configFile)}`,
         'KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"',
         `KIROSHI_FEATURE_ENROLL_CODE_FILE=${JSON.stringify(featureEnroll)}`,
+        `KIROSHI_FEATURE_LISTEN=${JSON.stringify(listen)}`,
         "",
       ].join("\n"),
     );
@@ -972,6 +973,24 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
   });
   const yaml = "agent:\n  server: http://127.0.0.1:4888\n";
   assert.deepEqual(launch({ env: oidc, yaml, featureEnroll: enrollFile }), { args: run, server: null, enroll: enrollFile });
+  // A server in YAML that Kiroshi refuses is not replaced, so that Kiroshi stops with the reason.
+  assert.deepEqual(launch({ env: oidc, yaml: "agent:\n  server: http://127.0.0.1:3780\n" }), { args: run, server: null, enroll: null });
+  // An enrollment source in YAML without a server gets the Feature's.
+  assert.deepEqual(launch({ env: oidc, yaml: `agent:\n  enroll-code:\n    file: ${explicitEnrollFile}\n`, featureEnroll: enrollFile }), {
+    args: run, server: "http://127.0.0.1:3773", enroll: null,
+  });
+  // A code file that is missing is still passed on, so that Kiroshi reports it.
+  const missing = join(root, "missing.code");
+  assert.deepEqual(launch({ env: oidc, featureEnroll: missing }), { args: run, server: "http://127.0.0.1:3773", enroll: missing });
+  // A Controller has no local Agent, wherever the role comes from.
+  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_ROLE: "controller" }, featureEnroll: enrollFile }), { args: run, server: null, enroll: null });
+  assert.deepEqual(launch({ env: oidc, yaml: "role: controller\n", featureEnroll: enrollFile }), { args: run, server: null, enroll: null });
+  // With dnsName, the address that Caddy proxies to wins over every other source, except in an Agent, which has none.
+  const listen = "127.0.0.1:3780";
+  assert.deepEqual(launch({ listen, env: { KIROSHI_LISTEN: "127.0.0.1:4000" } }).args, ["run", "--listen", listen, "--retry-enroll"]);
+  writeFileSync(configFile, `role: controller\nstate: ${root}\nlisten: 127.0.0.1:4000\n`);
+  assert.deepEqual(launch({ listen, configFile }).args, ["run", "--config", configFile, "--listen", listen, "--retry-enroll"]);
+  assert.deepEqual(launch({ listen, env: { KIROSHI_ROLE: "agent", KIROSHI_AGENT_CONTROLLER: "https://kiroshi.lan", KIROSHI_AGENT_SERVER: "http://127.0.0.1:3773" } }).args, run);
   // An enrollment source in YAML is kept.
   assert.deepEqual(launch({ env: oidc, yaml: `${yaml}  enroll-code:\n    file: ${explicitEnrollFile}\n`, featureEnroll: enrollFile }), {
     args: run, server: null, enroll: null,
