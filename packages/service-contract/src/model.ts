@@ -50,6 +50,8 @@ export interface TargetFacts {
 
 export interface AgentModel extends TargetFacts {
   readonly agentId: Name;
+  /** Optional human-readable Agent name configured by a service owner. */
+  readonly name?: string;
   readonly state: AgentState;
   /** The approved server identity, or for a pending Agent the identity its server's public descriptor gave. */
   readonly server: ServerIdentity;

@@ -661,4 +661,53 @@ describe("settings section writes", () => {
     assert.equal(!late.ok && late.code, "disposed");
     assert.equal(calls.length, 1);
   });
+
+  it("guards openSettings, getSettings and onSettingsChange on non-settings contributions", () => {
+    let capturedHost: ContributionHost | undefined;
+    const settingsListeners = new Set<(snapshot: unknown) => void>();
+    const seen: unknown[] = [];
+    let openedSettings = 0;
+    let unsubscribed = 0;
+    const initial = {
+      effective: { defaultIdentity: "bob" },
+      provenance: { enabled: null, settings: {} },
+      conflicts: [],
+      revisions: { baseRevision: 1, personalRevision: 2 },
+    };
+
+    const { view } = start(
+      (context) => {
+        capturedHost = context.host;
+        context.host.onSettingsChange?.((snapshot) => seen.push(snapshot?.effective));
+      },
+      {
+        host: {
+          openSettings: () => {
+            openedSettings += 1;
+          },
+          getSettings: () => initial,
+          onSettingsChange: (listener) => {
+            settingsListeners.add(listener as (snapshot: unknown) => void);
+            return () => {
+              settingsListeners.delete(listener as (snapshot: unknown) => void);
+              unsubscribed += 1;
+            };
+          },
+        },
+      },
+    );
+
+    capturedHost?.openSettings?.();
+    assert.equal(openedSettings, 1);
+    assert.deepEqual(capturedHost?.getSettings?.(), initial);
+
+    for (const notify of settingsListeners) notify({ ...initial, effective: { defaultIdentity: "ira" } });
+    assert.deepEqual(seen, [{ defaultIdentity: "ira" }]);
+
+    view.suspend("plugin-disabled");
+    capturedHost?.openSettings?.();
+    assert.equal(openedSettings, 1, "openSettings is dropped after suspension");
+    assert.equal(capturedHost?.getSettings?.(), null, "getSettings returns null after suspension");
+    assert.equal(unsubscribed, 1, "suspending unsubscribes settings listeners");
+  });
 });

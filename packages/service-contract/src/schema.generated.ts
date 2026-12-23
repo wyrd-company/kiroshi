@@ -70,6 +70,8 @@ export interface AgentTarget {
   readonly kind: "agent";
   readonly agentId: Name;
   readonly environmentId: Identifier;
+  /** Human-readable name for the Agent or paired server. */
+  readonly label?: string;
 }
 
 /** Where a call ran or a plugin is placed: the Controller or one Agent. */
@@ -725,8 +727,8 @@ export type Integrity = string;
 export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"] as const;
 export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 
-/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session. */
-export const CALLER_KINDS = ["user", "job", "thread-session"] as const;
+/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1). */
+export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
 export interface Caller {

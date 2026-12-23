@@ -217,6 +217,12 @@ export const API_SCHEMA: unknown = {
         },
         "environmentId": {
           "$ref": "#/$defs/Identifier"
+        },
+        "label": {
+          "description": "Human-readable name for the Agent or paired server.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
@@ -2486,11 +2492,12 @@ export const AGENT_SCHEMA: unknown = {
       ]
     },
     "CallerKind": {
-      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session.",
+      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1).",
       "enum": [
         "user",
         "job",
-        "thread-session"
+        "thread-session",
+        "trigger"
       ]
     },
     "Caller": {

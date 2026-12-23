@@ -9,6 +9,7 @@ import type {
   ScopeByPoint,
   SettingSource,
   SettingsSectionScope,
+  SettingsSnapshot,
   SettingsTargetStatus,
   SidebarPageScope,
   SidebarWidgetScope,
@@ -152,7 +153,12 @@ function activeTarget(input: unknown, what: string): ActiveTarget {
   const source = record(input, what);
   if (source.kind === "controller") return Object.freeze({ kind: "controller" });
   if (source.kind !== "agent") throw new TypeError(`${what}.kind must be controller or agent`);
-  return Object.freeze({ kind: "agent", agentId: text(source.agentId, `${what}.agentId`), environmentId: text(source.environmentId, `${what}.environmentId`) });
+  return Object.freeze({
+    kind: "agent",
+    agentId: text(source.agentId, `${what}.agentId`),
+    environmentId: text(source.environmentId, `${what}.environmentId`),
+    ...(source.label === undefined ? {} : { label: text(source.label, `${what}.label`) }),
+  });
 }
 
 function targetStatus(input: unknown, what: string): SettingsTargetStatus {
@@ -165,25 +171,29 @@ function targetStatus(input: unknown, what: string): SettingsTargetStatus {
   });
 }
 
+export function createSettingsSnapshot(input: unknown, what = "settings"): SettingsSnapshot {
+  const settings = record(input, what);
+  const provenance = record(settings.provenance, `${what}.provenance`);
+  const revisions = record(settings.revisions, `${what}.revisions`);
+  return Object.freeze({
+    effective: jsonRecord(settings.effective, `${what}.effective`),
+    provenance: Object.freeze({
+      enabled: optional(provenance.enabled, (value) => settingSource(value, `${what}.provenance.enabled`)),
+      settings: mapRecord(provenance.settings, `${what}.provenance.settings`, settingSource),
+    }),
+    conflicts: list(settings.conflicts, `${what}.conflicts`, jsonRecord),
+    revisions: Object.freeze({
+      baseRevision: revision(revisions.baseRevision, `${what}.revisions.baseRevision`),
+      personalRevision: revision(revisions.personalRevision, `${what}.revisions.personalRevision`),
+    }),
+  });
+}
+
 export function createSettingsSectionScope(input: unknown): SettingsSectionScope {
   const source = record(input, "scope");
-  const settings = record(source.settings, "scope.settings");
-  const provenance = record(settings.provenance, "scope.settings.provenance");
-  const revisions = record(settings.revisions, "scope.settings.revisions");
   return Object.freeze({
     pluginId: text(source.pluginId, "scope.pluginId"),
-    settings: Object.freeze({
-      effective: jsonRecord(settings.effective, "scope.settings.effective"),
-      provenance: Object.freeze({
-        enabled: optional(provenance.enabled, (value) => settingSource(value, "scope.settings.provenance.enabled")),
-        settings: mapRecord(provenance.settings, "scope.settings.provenance.settings", settingSource),
-      }),
-      conflicts: list(settings.conflicts, "scope.settings.conflicts", jsonRecord),
-      revisions: Object.freeze({
-        baseRevision: revision(revisions.baseRevision, "scope.settings.revisions.baseRevision"),
-        personalRevision: revision(revisions.personalRevision, "scope.settings.revisions.personalRevision"),
-      }),
-    }),
+    settings: createSettingsSnapshot(source.settings, "scope.settings"),
     targets: list(source.targets, "scope.targets", targetStatus),
   });
 }

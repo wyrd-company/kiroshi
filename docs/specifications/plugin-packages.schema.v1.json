@@ -162,6 +162,26 @@
       "required": ["name", "operation", "schedule", "scope", "target"],
       "additionalProperties": false
     },
+    "TriggerEvent": {
+      "description": "Server-side lifecycle event a backend trigger can subscribe to.",
+      "type": "string",
+      "enum": ["thread.created"]
+    },
+    "ManifestTrigger": {
+      "description": "A server-side event trigger declared by a plugin's backend manifest.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/OperationName" },
+        "event": { "$ref": "#/$defs/TriggerEvent" },
+        "operation": { "$ref": "#/$defs/QualifiedOperationName" },
+        "target": {
+          "type": "string",
+          "enum": ["controller", "thread-server"]
+        }
+      },
+      "required": ["name", "event", "operation", "target"],
+      "additionalProperties": false
+    },
     "BackendEntryPoint": {
       "description": "Optional backend entry point run inside a disposable worker process.",
       "type": "object",
@@ -181,6 +201,10 @@
         "jobs": {
           "type": "array",
           "items": { "$ref": "#/$defs/ManifestJob" }
+        },
+        "triggers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestTrigger" }
         }
       },
       "required": ["runtime", "module", "backendContract", "operations"],
