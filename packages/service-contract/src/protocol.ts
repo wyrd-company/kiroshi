@@ -27,6 +27,9 @@ export function protocolDefinesCallerKind(protocol: string, kind: CallerKind): b
   return since === undefined || acceptsVersion(protocol, since);
 }
 
+/** Enrollment refusals that arrived with a later Agent protocol version than 1.0, and that version. */
+const ENROLLMENT_REFUSAL_VERSIONS: Readonly<Partial<Record<string, ApiVersion>>> = { too_many_pending: "1.2", key_revoked: "1.2" };
+
 /** Whether the Agent protocol version a connection settled on lets an Agent request enrollment without a code. */
 export function protocolDefinesEnrollmentRequest(protocol: string): boolean {
   return acceptsVersion(protocol, "1.2");
@@ -206,6 +209,10 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (frame.from !== "controller" || !answers.includes(message.type)) {
         violate(index, "auth-answer", `${frame.from} ${message.type} before ${answers.join(" or ")}`);
         return;
+      }
+      if (message.type === "enrollment_refused") {
+        const since = ENROLLMENT_REFUSAL_VERSIONS[message.reason];
+        if (since !== undefined && !acceptsVersion(protocol, since)) violate(index, "version-defines", `enrollment refusal ${message.reason}, which protocol ${protocol} does not define`);
       }
       if (message.type === "authenticated") phase = "authenticated";
       else {
