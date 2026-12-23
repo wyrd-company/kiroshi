@@ -978,3 +978,113 @@ test("delayed GET /api/configuration cannot overwrite a newer syncConfiguration 
   assert.deepEqual(seen, ["saved"]);
   unsub();
 });
+
+test("syncConfiguration with an older save response does not discard an in-flight GET carrying a newer revision", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3782";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+
+  const makePayload = (value, rev) => ({
+    effective: {
+      baseRevision: 1,
+      personalRevision: rev,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { defaultIdentity: value },
+          provenance: {
+            enabled: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            settings: {
+              defaultIdentity: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            },
+          },
+        },
+      },
+    },
+    conflicts: [],
+  });
+
+  let releaseNewerGet = null;
+  let configCalls = 0;
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) {
+        configCalls += 1;
+        if (configCalls === 1) return jsonResponse(200, makePayload("initial", 1));
+        return new Promise((resolve) => {
+          releaseNewerGet = () => resolve(jsonResponse(200, makePayload("from-window-b", 3)));
+        });
+      }
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.defaultIdentity ?? null);
+  });
+
+  await activation.start();
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "initial");
+
+  // Window B saves revision 3, triggering a configuration WS event that starts GET(rev 3).
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const emit = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  emit({ type: "welcome", apiVersion: "1.1" });
+  const [, , cfgSub] = socket.sent;
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 1,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 1, personalRevision: 3 },
+  });
+  while (!releaseNewerGet) {
+    await new Promise((done) => setTimeout(done, 5));
+  }
+
+  // While GET(rev 3) is still in flight, Window A processes its own delayed save response for rev 2.
+  activation.syncConfiguration(makePayload("from-window-a", 2));
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "from-window-a");
+
+  // Releasing GET(rev 3) MUST update widgets to revision 3 rather than being discarded.
+  releaseNewerGet();
+  await new Promise((done) => setTimeout(done, 20));
+
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "from-window-b");
+  assert.deepEqual(seen, ["initial", "from-window-a", "from-window-b"]);
+  unsub();
+});

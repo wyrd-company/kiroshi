@@ -479,12 +479,23 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     };
     const effective = candidate.effective;
     if (!effective || typeof effective !== "object" || typeof effective.baseRevision !== "number" || typeof effective.personalRevision !== "number") return;
-    if (
-      configurationLoaded &&
-      (effective.baseRevision < lastConfigurationRevisions.baseRevision ||
-        effective.personalRevision < lastConfigurationRevisions.personalRevision)
-    ) {
-      return;
+    if (configurationLoaded) {
+      const olderBase = effective.baseRevision < lastConfigurationRevisions.baseRevision;
+      const olderPersonal = effective.personalRevision < lastConfigurationRevisions.personalRevision;
+      if (olderBase || olderPersonal) {
+        // If one revision axis is strictly newer while the other is stale (overlapping base and
+        // personal writes), fetch the combined latest state rather than reverting either axis.
+        if (
+          (effective.baseRevision > lastConfigurationRevisions.baseRevision ||
+            effective.personalRevision > lastConfigurationRevisions.personalRevision) &&
+          !closed &&
+          sessionToken &&
+          state.config
+        ) {
+          void refreshConfiguration(authGeneration);
+        }
+        return;
+      }
     }
     const plugins = effective.plugins && typeof effective.plugins === "object" ? effective.plugins : {};
     const conflicts = Array.isArray(candidate.conflicts) ? candidate.conflicts : [];
@@ -1298,9 +1309,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     },
 
     syncConfiguration(configuration) {
-      // Invalidate any earlier in-flight GET /api/configuration so a delayed response cannot
-      // overwrite a newer settings snapshot published from a completed write.
-      configurationSequence += 1;
+      // Keep configurationSequence untouched so an in-flight GET carrying a newer revision
+      // (for example, triggered by a concurrent save in another window) is not discarded;
+      // applyConfigurationPayload drops any older GET using monotonic revision comparisons.
       applyConfigurationPayload(configuration);
     },
 
