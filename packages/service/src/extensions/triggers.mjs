@@ -73,10 +73,12 @@ export function createTriggerRunner({
     if (triggers.length === 0) return;
 
     const thread = { environmentId, threadId: event.threadId };
+    // Never forward raw thread shell content through invocation input: thread content is guarded
+    // by the user's `thread.read` grant and must be fetched through the authorized `thread.read`
+    // host operation when a plugin declares and receives that grant.
     const input = {
       event: "thread.created",
       thread,
-      ...(event.data !== undefined ? { data: event.data } : {}),
     };
 
     for (const { pluginId, trigger } of triggers) {

@@ -134,7 +134,14 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
         },
         // Use the single-connection RPC stream directly so server disconnect ends the stream
         // immediately rather than silently reconnecting without environment reconfirmation.
-        watchThreads: (signal) => threadEvents(client.rpc.stream("orchestration.subscribeShell", { requestCompletionMarker: true }, { signal })),
+        watchThreads: (signal) =>
+          threadEvents(
+            client.rpc.stream("orchestration.subscribeShell", { requestCompletionMarker: true }, { signal }),
+            {
+              loadArchivedSnapshot: () =>
+                client.rpc.call("orchestration.getArchivedShellSnapshot", {}, signal).catch(() => null),
+            },
+          ),
         readThread: (threadId, signal) => client.rpc.call("orchestration.getThreadProjection", { threadId }, signal),
         threadCommand: (threadId, command, args, signal) => {
           if (typeof command !== "string" || command.trim().length === 0) {
@@ -159,27 +166,51 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
   };
 }
 
+const parseTimestampMs = (value) => {
+  if (typeof value !== "string" || value.length === 0) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+};
+
 /**
  * The thread items of a stock shell stream, as `{ threadId, kind, data }` with plain JSON data,
  * after one `{ ready: true }` once the server's first snapshot shows the stream is live.
  */
-export async function* threadEvents(items) {
+export async function* threadEvents(items, { loadArchivedSnapshot = null } = {}) {
   let ready = false;
+  let baselineMs = null;
   const knownThreadIds = new Set();
+
+  const recordBaselineThread = (thread) => {
+    const id = thread?.id ?? thread?.threadId;
+    if (typeof id === "string") knownThreadIds.add(id);
+    for (const candidate of [thread?.createdAt, thread?.updatedAt]) {
+      const ms = parseTimestampMs(candidate);
+      if (ms !== null && (baselineMs === null || ms > baselineMs)) baselineMs = ms;
+    }
+  };
+
+  const recordSnapshot = (snapshot) => {
+    for (const list of [snapshot?.threads, snapshot?.archivedThreads]) {
+      if (!Array.isArray(list)) continue;
+      for (const thread of list) recordBaselineThread(thread);
+    }
+  };
+
   for await (const entry of items) {
     if (entry?.kind === "decode-error") continue;
     const item = entry?.kind === "item" ? entry.value : entry;
     if (!item || typeof item !== "object") continue;
-    if (!ready && item.kind === "snapshot") {
-      for (const list of [item.snapshot?.threads, item.snapshot?.archivedThreads]) {
-        if (!Array.isArray(list)) continue;
-        for (const thread of list) {
-          const id = thread?.id ?? thread?.threadId;
-          if (typeof id === "string") knownThreadIds.add(id);
+    if (item.kind === "snapshot") {
+      recordSnapshot(item.snapshot);
+      if (!ready) {
+        if (typeof loadArchivedSnapshot === "function") {
+          const archived = await Promise.resolve(loadArchivedSnapshot()).catch(() => null);
+          recordSnapshot(archived);
         }
+        ready = true;
+        yield { ready: true };
       }
-      ready = true;
-      yield { ready: true };
       continue;
     }
     if (item.kind === "thread.created") {
@@ -194,8 +225,15 @@ export async function* threadEvents(items) {
       const threadId = item.thread?.id ?? item.thread?.threadId;
       if (typeof threadId === "string") {
         const cloned = JSON.parse(JSON.stringify(item));
-        if (ready && !knownThreadIds.has(threadId)) {
-          knownThreadIds.add(threadId);
+        const isFirstSight = ready && !knownThreadIds.has(threadId);
+        knownThreadIds.add(threadId);
+        const createdMs = parseTimestampMs(item.thread?.createdAt);
+        const isArchivedOrDeleted =
+          item.location === "archive" ||
+          item.thread?.archivedAt != null ||
+          item.thread?.deletedAt != null;
+        const predatesBaseline = createdMs !== null && baselineMs !== null && createdMs < baselineMs;
+        if (isFirstSight && !isArchivedOrDeleted && !predatesBaseline) {
           yield { threadId, kind: "thread.created", data: cloned };
         }
         yield { threadId, kind: "thread.updated", data: cloned };
@@ -204,7 +242,9 @@ export async function* threadEvents(items) {
     }
     const threadId = item.kind === "thread.patched" || item.kind === "thread.removed" ? item.threadId : undefined;
     if (typeof threadId === "string") {
-      if (item.kind === "thread.removed") knownThreadIds.delete(threadId);
+      // Retain removed/archived thread IDs in `knownThreadIds` so restoring an archived thread
+      // later emits `thread.updated` without re-triggering `thread.created`.
+      knownThreadIds.add(threadId);
       yield { threadId, kind: item.kind, data: JSON.parse(JSON.stringify(item)) };
     }
   }

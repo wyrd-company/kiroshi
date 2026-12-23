@@ -61,7 +61,7 @@ To react automatically when a new thread is created on a user's paired server (f
 ]
 ```
 
-Triggers run under the pairing user's authority through the same access, enablement, grant, and placement checks as direct calls, and pass `{ event: "thread.created", thread: { environmentId, threadId }, data }` as the operation `input`.
+Triggers run under the pairing user's authority through the same access, enablement, grant, and placement checks as direct calls, and pass `{ event: "thread.created", thread: { environmentId, threadId } }` as the operation `input`. Thread content stays behind the user's `thread.read` grant: a trigger that needs thread messages or metadata must declare `thread.read` and fetch them through the authorized `thread.read` host operation.
 
 ## 2. Implement a backend
 

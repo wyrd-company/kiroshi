@@ -100,6 +100,7 @@ export function resume(outcome) {
           target: captured.target,
           thread: captured.thread,
           event: captured.input.event,
+          input: captured.input,
           defaultIdentity: outcome.result.settings.defaultIdentity ?? null,
         },
       },
@@ -200,6 +201,20 @@ test("agent targets carry human-readable labels across plugins, availability, an
   assert.equal(rename.status, 200);
   const { body: afterRename } = await controller.v1("availability", { session: member });
   assert.equal(afterRename.plugins[0].targets.find((t) => t.kind === "agent").label, "Workstation 1");
+
+  // Confirmations must reject labeled targets and accept canonical targets only.
+  const rejectedConfirm = await controller.v1("changes", {
+    method: "POST",
+    session: owner,
+    body: {
+      change: {
+        kind: "reach.confirm",
+        target: { kind: "agent", agentId: agent.agentId, environmentId: "env-devbox", label: "Workstation 1" },
+        stores: ["agent"],
+      },
+    },
+  });
+  assert.equal(rejectedConfirm.status, 400);
 });
 
 test("worker invoke(message) receives resolved target and verified thread on both Controller and Agent", async () => {
@@ -231,11 +246,23 @@ test("worker invoke(message) receives resolved target and verified thread on bot
   assert.deepEqual(onAgent.body.result.settings, { defaultIdentity: "boblangley" });
 });
 
-test("server-side thread.created triggers run on thread-server and controller, respect user enablement, and deduplicate", async () => {
-  // Emit a thread.created event from the Agent-hosted server.
-  servers.emit(AGENT_SERVER, { threadId: "thread-new-1", kind: "thread.created", data: { title: "New thread" } });
+test("server-side thread.created triggers run on thread-server and controller, respect user enablement, keep thread content behind thread.read, and deduplicate", async () => {
+  // Emit a thread.created event carrying stock shell content (title & message text); the plugin
+  // does NOT hold `thread.read`, so none of that content may leak into trigger invocation input.
+  servers.emit(AGENT_SERVER, {
+    threadId: "thread-new-1",
+    kind: "thread.created",
+    data: {
+      kind: "thread.updated",
+      thread: {
+        id: "thread-new-1",
+        title: "Confidential thread title",
+        latestVisibleMessage: { text: "Secret prompt text" },
+      },
+    },
+  });
   // Emit duplicate immediately to prove deduplication.
-  servers.emit(AGENT_SERVER, { threadId: "thread-new-1", kind: "thread.created", data: { title: "New thread" } });
+  servers.emit(AGENT_SERVER, { threadId: "thread-new-1", kind: "thread.created", data: { title: "Confidential thread title" } });
 
   const handlers = controller.extensions.hostOperations.createHandlers();
 
@@ -249,6 +276,10 @@ test("server-side thread.created triggers run on thread-server and controller, r
 
   const agentRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "agent:env-devbox:thread-new-1" } });
   assert.equal(agentRec.result.value.event, "thread.created");
+  assert.deepEqual(agentRec.result.value.input, {
+    event: "thread.created",
+    thread: { environmentId: "env-devbox", threadId: "thread-new-1" },
+  });
   assert.equal(agentRec.result.value.defaultIdentity, "boblangley");
   assert.equal(agentRec.result.value.target.kind, "agent");
   assert.equal(agentRec.result.value.target.environmentId, "env-devbox");
@@ -256,6 +287,10 @@ test("server-side thread.created triggers run on thread-server and controller, r
 
   const ctrlRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "controller:env-devbox:thread-new-1" } });
   assert.deepEqual(ctrlRec.result.value.target, { kind: "controller" });
+  assert.deepEqual(ctrlRec.result.value.input, {
+    event: "thread.created",
+    thread: { environmentId: "env-devbox", threadId: "thread-new-1" },
+  });
   assert.equal(ctrlRec.result.value.defaultIdentity, "boblangley");
 
   // Disabled user must NOT have executed the trigger even though they hold a pairing for the same server.
@@ -278,17 +313,40 @@ test("server-side thread.created triggers run on thread-server and controller, r
   assert.deepEqual(directRec.result.value.thread, { environmentId: "env-direct", threadId: "thread-direct-1" });
 });
 
-test("threadEvents synthesizes thread.created once for unseen threads after snapshot and ignores pre-existing threads", async () => {
+test("threadEvents synthesizes thread.created once for newly created threads and never for restored archived threads", async () => {
   async function* stream() {
-    yield { kind: "item", value: { kind: "snapshot", snapshot: { threads: [{ id: "existing-1" }], archivedThreads: [{ id: "archived-1" }] } } };
-    yield { kind: "item", value: { kind: "thread.updated", thread: { id: "existing-1", title: "Edited existing" } } };
-    yield { kind: "item", value: { kind: "thread.updated", thread: { id: "brand-new", title: "Created" } } };
-    yield { kind: "item", value: { kind: "thread.updated", thread: { id: "brand-new", title: "Updated again" } } };
-    yield { kind: "item", value: { kind: "thread.removed", threadId: "brand-new" } };
+    yield {
+      kind: "item",
+      value: {
+        kind: "snapshot",
+        snapshot: {
+          threads: [{ id: "existing-1", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T11:00:00Z" }],
+          archivedThreads: [],
+        },
+      },
+    };
+    // Editing an existing active thread does not fire thread.created.
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "existing-1", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T11:05:00Z" } } };
+    // Archiving (thread.removed) and restoring (thread.updated) an existing thread must NOT fire thread.created.
+    yield { kind: "item", value: { kind: "thread.removed", location: "active", threadId: "existing-1" } };
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "existing-1", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T11:06:00Z", archivedAt: null } } };
+    // Restoring a thread that was already archived before connection (from loadArchivedSnapshot) must NOT fire thread.created.
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "archived-before-connect", createdAt: "2026-12-19T08:00:00Z", updatedAt: "2026-12-20T11:07:00Z", archivedAt: null } } };
+    // Restoring an unlisted older thread whose createdAt predates the snapshot baseline must NOT fire thread.created.
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "older-archived", createdAt: "2026-12-20T09:00:00Z", updatedAt: "2026-12-20T11:08:00Z", archivedAt: null } } };
+    // A genuinely newly created thread after the baseline DOES fire thread.created once, even if later archived and restored.
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "brand-new", createdAt: "2026-12-20T11:10:00Z", updatedAt: "2026-12-20T11:10:00Z", archivedAt: null } } };
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "brand-new", createdAt: "2026-12-20T11:10:00Z", updatedAt: "2026-12-20T11:11:00Z", archivedAt: null } } };
+    yield { kind: "item", value: { kind: "thread.removed", location: "active", threadId: "brand-new" } };
+    yield { kind: "item", value: { kind: "thread.updated", location: "active", thread: { id: "brand-new", createdAt: "2026-12-20T11:10:00Z", updatedAt: "2026-12-20T11:12:00Z", archivedAt: null } } };
   }
 
   const emitted = [];
-  for await (const event of threadEvents(stream())) {
+  for await (const event of threadEvents(stream(), {
+    loadArchivedSnapshot: async () => ({
+      threads: [{ id: "archived-before-connect", createdAt: "2026-12-19T08:00:00Z", updatedAt: "2026-12-19T09:00:00Z" }],
+    }),
+  })) {
     emitted.push(event);
   }
 
@@ -297,10 +355,15 @@ test("threadEvents synthesizes thread.created once for unseen threads after snap
     [
       "ready",
       "thread.updated:existing-1",
+      "thread.removed:existing-1",
+      "thread.updated:existing-1",
+      "thread.updated:archived-before-connect",
+      "thread.updated:older-archived",
       "thread.created:brand-new",
       "thread.updated:brand-new",
       "thread.updated:brand-new",
       "thread.removed:brand-new",
+      "thread.updated:brand-new",
     ],
   );
 });
