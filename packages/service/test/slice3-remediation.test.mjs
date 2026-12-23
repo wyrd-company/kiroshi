@@ -1233,6 +1233,17 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     });
     assert.equal(callRes.status, 200);
     assert.equal(callRes.body.result.pluginId, "rem.comb");
+
+    // The combined installation's own Agent asked to enroll: the owner sees its fingerprint and approves it, a member sees nothing to approve.
+    const local = await waitFor(() => combinedController.localAgent().enrollment(), { label: "combined Agent requested enrollment" });
+    await memberUi.loadAll();
+    assert.equal(dom.$("pending-agents").hidden, true);
+    await ownerUi.loadAll();
+    assert.equal(dom.$("pending-agents").hidden, false);
+    const [pendingItem] = dom.$("pending-agents-list").children;
+    assert.ok(pendingItem.allText().includes(local.fingerprint), pendingItem.allText());
+    await pendingItem.findAll((el) => el.textContent === "Approve")[0].click();
+    await waitFor(() => combinedController.localAgent().status().reconciled, { label: "approved from the page" });
   } finally {
     dom.restore();
     await agentA?.stop();

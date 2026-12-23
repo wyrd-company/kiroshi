@@ -14,7 +14,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { resolveAgentConfiguration } from "../src/agent/config.mjs";
 import { generateChallenge, loadEd25519Identity, signChallenge } from "../src/agent/crypto.mjs";
 import { startAgent } from "../src/agent/runtime.mjs";
-import { AGENT_WS_PATH } from "../src/extensions/agents.mjs";
+import { AGENT_WS_PATH, MAX_PENDING_AGENTS } from "../src/extensions/agents.mjs";
 import { resolveConfiguration, startService } from "../src/main.mjs";
 import { makeBuild } from "./support/builds.mjs";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
@@ -701,13 +701,8 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     const owner = await as(controller, OWNER);
     const alice = await as(controller, ALICE);
 
-    // Local Agent is NOT auto-enrolled or auto-approved on startup.
-    assert.equal(controller.localAgent().status().enrolled, false);
-    assert.deepEqual((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents, []);
-
-    // Owner creates an enrollment code and enrolls the local Agent through loopback /ws/agent.
-    const localCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Combined Local" } })).body.code;
-    await controller.localAgent().enroll(localCode);
+    // The local Agent requests enrollment through loopback /ws/agent on startup, like a separate Agent.
+    await waitFor(() => controller.localAgent().enrollment(), { label: "local Agent requested enrollment" });
     const localId = controller.localAgent().enrollment().agentId;
 
     // Local Agent stays pending until owner approves (no authority shortcut from sharing the instance).
@@ -755,6 +750,99 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     assertAllTranscriptsClean(controller);
   } finally {
     await remoteAgent?.stop();
+    await controller.stop();
+  }
+});
+
+test("an Agent requests enrollment without a code and connects once the owner approves it", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A, { label: "Env A" });
+  const controller = await startController({ fake });
+  const agents = [];
+  try {
+    const owner = await as(controller, OWNER);
+    const list = async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents;
+    const change = (body) => controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: body } });
+    const stateDir = join(scratch, "agent-requested");
+
+    // An owner's open page hears about the request.
+    const events = await openEvents(controller);
+    events.send({ type: "hello", apiVersion: "1.1", session: owner.session });
+    await events.next((m) => m.type === "welcome");
+    events.send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
+    await events.next((m) => m.type === "subscribed");
+
+    const agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir });
+    agents.push(agent);
+    const { agentId } = agent.enrollment();
+    assert.ok(await events.next((m) => m.type === "event" && m.subscriptionId === "agents"));
+    events.socket.close();
+
+    const [pending] = await list();
+    assert.deepEqual(
+      [pending.agentId, pending.name, pending.state, pending.fingerprint, pending.connected],
+      [agentId, "Env A", "pending", agent.identity.fingerprint, false],
+    );
+    await waitFor(() => agent.status().lastAuthReason === "pending", { label: "Agent waits for approval" });
+
+    // An Agent that lost the answer to its request asks again with its key and gets the same record.
+    await agent.stop();
+    rmSync(join(stateDir, "identity.json"));
+    const again = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir });
+    agents.push(again);
+    assert.equal(again.enrollment().agentId, agentId);
+    assert.equal((await list()).length, 1);
+
+    assert.equal((await change({ kind: "agent.approve", agentId })).status, 200);
+    await waitFor(async () => (await list())[0].connected, { label: "approved Agent connected" });
+
+    // A revoked Agent cannot ask again with the same key.
+    await change({ kind: "agent.revoke", agentId });
+    await again.stop();
+    rmSync(join(stateDir, "identity.json"));
+    await assert.rejects(
+      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir }),
+      (error) => error.code === "enrollment_refused" && error.reason === "key_revoked",
+    );
+    assertAllTranscriptsClean(controller);
+  } finally {
+    for (const agent of agents) await agent.stop();
+    await controller.stop();
+  }
+});
+
+test("the Controller limits pending enrollment requests, and an earlier protocol still needs a code", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A, { label: "Env A" });
+  const controller = await startController({ fake });
+  const agents = [];
+  const request = async () => {
+    const agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
+    agents.push(agent);
+    await agent.stop();
+    return agent;
+  };
+  try {
+    const owner = await as(controller, OWNER);
+    // The Agent stops with an actionable error when the connection settles on 1.1, as with a 0.2.0 Controller.
+    await assert.rejects(
+      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, protocolVersion: "1.1" }),
+      (error) => error.code === "version_mismatch" && /needs an enrollment code/u.test(error.message),
+    );
+
+    for (let i = 0; i < MAX_PENDING_AGENTS; i += 1) await request();
+    await assert.rejects(request(), (error) => error.reason === "too_many_pending");
+
+    // Rejecting one makes room, and an owner's code is not subject to the limit.
+    const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
+    agents.push(await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code }));
+    for (const agent of [agents[0], agents.at(-1)]) {
+      await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.revoke", agentId: agent.enrollment().agentId } } });
+    }
+    await request();
+    assertAllTranscriptsClean(controller);
+  } finally {
+    for (const agent of agents) await agent.stop();
     await controller.stop();
   }
 });

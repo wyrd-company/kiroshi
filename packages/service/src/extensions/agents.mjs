@@ -1,7 +1,8 @@
 // Controller-side Kiroshi Agent management and the `/ws/agent` protocol endpoint.
 //
-// Enforces the service roles design and service contract Agent protocol 1.1:
-// - Single-use, expiring enrollment codes created only by service owners (stored as SHA-256 digests).
+// Enforces the service roles design and service contract Agent protocol 1.2:
+// - Enrollment requests from Agents, which stay pending until a service owner approves them.
+// - Optional single-use, expiring enrollment codes created only by service owners (stored as SHA-256 digests).
 // - Mutual Ed25519 challenge-response authentication using the Controller identity key kept beside
 //   the frontend signing key (`<state>/identity/controller-key.pem`).
 // - Strict schema validation (`isAgentValue`) on every inbound and outbound Agent protocol frame,
@@ -29,6 +30,7 @@ import {
   isAgentValue,
   negotiateVersion,
   protocolDefinesCallerKind,
+  protocolDefinesEnrollmentRequest,
   protocolDefinesHostOperation,
   reachConfirmed,
   recordReports,
@@ -62,6 +64,8 @@ const DEFAULT_END_WAIT_MS = 5_000;
 const DEFAULT_REVOKE_WAIT_MS = 2_000;
 const DEFAULT_ENROLL_TTL_SECONDS = 600;
 const MAX_ENROLL_TTL_SECONDS = 24 * 60 * 60;
+/** Anyone who can reach the Controller can request enrollment, so requests stop at this many pending Agents. */
+export const MAX_PENDING_AGENTS = 50;
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
 const PACKAGE_CHUNK_BYTES = 64 * 1024;
 const MISSED_HEARTBEATS_LIMIT = 3;
@@ -541,39 +545,51 @@ export function createAgents({
 
       if (conn.phase === "welcomed") {
         if (message.type === "enroll") {
-          const codeDigest = digest(message.code);
-          const codeEntry = codes.find((candidate) => candidate.digest === codeDigest);
-          if (!codeEntry) {
-            sendFrame({ type: "enrollment_refused", reason: "code_invalid" });
-            log("agent-enrollment-refused", { connectionId, reason: "code_invalid" });
-            closeNormally(1008, "code_invalid");
+          const refuse = (reason) => {
+            sendFrame({ type: "enrollment_refused", reason });
+            log("agent-enrollment-refused", { connectionId, reason });
+            closeNormally(1008, reason);
+          };
+          const requested = message.code === undefined;
+          if (requested && !protocolDefinesEnrollmentRequest(conn.protocol)) {
+            failProtocol(`Agent protocol ${conn.protocol} does not define enrollment without a code.`);
             return;
           }
-          if (codeEntry.used) {
-            sendFrame({ type: "enrollment_refused", reason: "code_used" });
-            log("agent-enrollment-refused", { connectionId, reason: "code_used" });
-            closeNormally(1008, "code_used");
-            return;
-          }
-          if (codeEntry.expiresAt <= clock()) {
-            sendFrame({ type: "enrollment_refused", reason: "code_expired" });
-            log("agent-enrollment-refused", { connectionId, reason: "code_expired" });
-            closeNormally(1008, "code_expired");
-            return;
+          const codeDigest = requested ? null : digest(message.code);
+          const codeEntry = requested ? null : codes.find((candidate) => candidate.digest === codeDigest);
+          if (!requested) {
+            if (!codeEntry) return refuse("code_invalid");
+            if (codeEntry.used) return refuse("code_used");
+            if (codeEntry.expiresAt <= clock()) return refuse("code_expired");
           }
           if (!importRawPublicKey(message.publicKey) || !verifyChallenge(message.publicKey, "agent", conn.challenge, message.signature)) {
             failProtocol("Enrollment signature or public key is invalid.");
             return;
           }
-          codeEntry.used = true;
-          saveCodes();
+          const fingerprint = agentKeyFingerprint(message.publicKey);
+          const accept = (agentId) => {
+            if (trace) trace.agentId = agentId;
+            const signature = signChallenge(controllerIdentity.key, "controller", message.challenge);
+            sendFrame({ type: "enrolled", agentId, fingerprint, controllerKey: controllerIdentity.publicKey, signature });
+            log("agent-enrolled", { agentId, fingerprint, environmentId: message.server.environmentId, requested });
+            closeNormally(1000, "enrolled");
+          };
+          if (requested) {
+            // The Agent proved it holds this key, so a repeated request (its first answer was lost) gets its own record back.
+            const known = stored.agents.find((candidate) => candidate.fingerprint === fingerprint);
+            if (known?.state === "revoked") return refuse("key_revoked");
+            if (known) return accept(known.agentId);
+            if (stored.agents.filter((candidate) => candidate.state === "pending").length >= MAX_PENDING_AGENTS) return refuse("too_many_pending");
+          } else {
+            codeEntry.used = true;
+            saveCodes();
+          }
 
           const agentId = `agent-${stored.nextId}`;
           stored.nextId += 1;
-          const fingerprint = agentKeyFingerprint(message.publicKey);
           const agent = {
             agentId,
-            name: codeEntry.name ?? message.server.label ?? agentId,
+            name: (codeEntry?.name ?? message.server.label) || agentId,
             state: "pending",
             publicKey: message.publicKey,
             fingerprint,
@@ -587,18 +603,8 @@ export function createAgents({
           stored.agents.push(agent);
           saveAgents();
           getRuntime(agentId);
-          if (trace) trace.agentId = agentId;
-
-          const signature = signChallenge(controllerIdentity.key, "controller", message.challenge);
-          sendFrame({
-            type: "enrolled",
-            agentId,
-            fingerprint,
-            controllerKey: controllerIdentity.publicKey,
-            signature,
-          });
-          log("agent-enrolled", { agentId, fingerprint, environmentId: message.server.environmentId });
-          closeNormally(1000, "enrolled");
+          accept(agentId);
+          eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
           return;
         }
 
@@ -799,7 +805,8 @@ export function createAgents({
           conn.sentAssignment = latestAssignment;
           sendFrame({ type: "assignment", revision: stored.revision, assignment: latestAssignment });
         }
-        eventsBridge?.notifyAvailabilityChanged?.();
+        // Forced so an owner's open Agents page shows a newly approved Agent connecting even before it runs any plugin.
+        eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
         log("agent-reconciled", { agentId: agent.agentId, revision: message.revision, serverState: rt.serverState, active: message.active.length });
         return;
       }

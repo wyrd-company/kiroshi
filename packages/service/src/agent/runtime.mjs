@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesEnrollmentRequest, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
 import { resolveSecretSource } from "../config/index.mjs";
@@ -62,7 +62,6 @@ export async function startAgent(
     protocolVersion = AGENT_PROTOCOL_VERSION,
     autoConnect = true,
     retryInitialEnroll = false,
-    requireEnrollmentOrCode = false,
     recordTranscripts = false,
     workerLimits = {},
     connectionExecutor = null,
@@ -155,13 +154,10 @@ export async function startAgent(
   };
 
   /**
-   * Performs single-use enrollment against the Controller, pinning the Controller's identity key
-   * and recording the pending Agent's ID and fingerprint.
+   * Requests enrollment from the Controller, with a single-use code when one is configured, pinning
+   * the Controller's identity key and recording the pending Agent's ID and fingerprint.
    */
-  async function enroll(code) {
-    if (!code || typeof code !== "string") {
-      throw new Error("An enrollment code from a service owner is required to enroll a new Agent.");
-    }
+  async function enroll(code = null) {
     let descriptor;
     try {
       descriptor = await serverSessions.readDescriptor();
@@ -226,12 +222,17 @@ export async function startAgent(
             finish(reject, new Error("Controller did not welcome a supported protocol version."));
             return;
           }
+          if (!code && !protocolDefinesEnrollmentRequest(message.protocol)) {
+            ws.close(1000, "enrollment_request_unsupported");
+            finish(reject, Object.assign(new Error(`The Controller speaks Agent protocol ${message.protocol}, which needs an enrollment code. Upgrade the Controller, or configure agent.enroll-code.`), { code: "version_mismatch" }));
+            return;
+          }
           phase = "enrolling";
           agentChallenge = generateChallenge();
           const signature = signChallenge(store.identity.key, "agent", message.challenge);
           sendFrame({
             type: "enroll",
-            code,
+            ...(code ? { code } : {}),
             publicKey: store.identity.publicKey,
             signature,
             challenge: agentChallenge,
@@ -287,6 +288,7 @@ export async function startAgent(
       fingerprint: enrollment.fingerprint,
       environmentId: enrollment.approvedEnvironmentId,
       controller: enrollment.controllerOrigin,
+      approveAt: `${enrollment.controllerOrigin}/controller`,
     });
     return enrollment;
   }
@@ -1097,7 +1099,8 @@ export async function startAgent(
       }
     } catch (error) {
       if (stopped) return;
-      if (error?.code === "enrollment_refused" || error?.code === "version_mismatch") {
+      const refused = error?.code === "enrollment_refused" && error.reason !== "too_many_pending";
+      if (refused || error?.code === "version_mismatch") {
         log("agent-enroll-stopped", { code: error.code, reason: error.reason ?? error.message });
         return;
       }
@@ -1116,7 +1119,7 @@ export async function startAgent(
     });
     enrollCode = resolved?.value ?? null;
   }
-  if (!enrollment && enrollCode) {
+  if (!enrollment && autoConnect) {
     if (retryInitialEnroll) {
       // Keep combined-mode Controller serving or supervised Agent retrying while waiting for the server/Controller.
       enrollAttemptActive = true;
@@ -1124,13 +1127,6 @@ export async function startAgent(
     } else {
       await enroll(enrollCode);
     }
-  } else if (!enrollment && requireEnrollmentOrCode) {
-    throw Object.assign(
-      new Error(
-        `Agent at ${configuration.state} is not enrolled yet. Create a single-use enrollment code on the Controller (POST /api/agents/enrollment-codes) and configure agent.enroll-code (--agent-enroll-code-file, --agent-enroll-code-command, --agent-enroll-code-stdin, or Vault) on first start.`,
-      ),
-      { code: "ENROLLMENT_REQUIRED" },
-    );
   }
   if (enrollment && !configuration.enrollOnly && autoConnect) {
     connectOnce();

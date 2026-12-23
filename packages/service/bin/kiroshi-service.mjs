@@ -195,9 +195,9 @@ async function runAgentCommand(loaded, env = process.env) {
     });
   }
   try {
-    runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll, requireEnrollmentOrCode: true });
+    runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll });
   } catch (error) {
-    fail(error?.code === "ENROLLMENT_REQUIRED" ? 2 : 3, error.message);
+    fail(3, error.message);
   }
   if (pendingSignal) {
     shutdown(pendingSignal);

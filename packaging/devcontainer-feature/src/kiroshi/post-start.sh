@@ -129,12 +129,9 @@ if [ "${EFF_ROLE}" = "agent" ]; then
   if [ ! -f "${EFF_STATE}/identity.json" ]; then
     if [ "${EFF_ENROLL_KIND}" = "file" ]; then
       if [ ! -f "${EFF_ENROLL_FILE}" ]; then
-        echo "kiroshi post-start: Agent at ${EFF_STATE} is not enrolled and configured enrollCodeFile '${EFF_ENROLL_FILE}' does not exist. Mint a single-use code on the Controller (POST /api/agents/enrollment-codes) and write it to ${EFF_ENROLL_FILE} (mode 0600)." >&2
+        echo "kiroshi post-start: Agent at ${EFF_STATE} is not enrolled and configured enrollCodeFile '${EFF_ENROLL_FILE}' does not exist. Write a single-use code from the Controller to it (mode 0600), or remove enrollCodeFile so the Agent requests enrollment for a service owner to approve." >&2
         exit 2
       fi
-    elif [ -z "${EFF_ENROLL_KIND}" ]; then
-      echo "kiroshi post-start: Agent at ${EFF_STATE} is not enrolled yet. Configure agent.enroll-code (file, Vault, or command) with a single-use code from the Controller (POST /api/agents/enrollment-codes)." >&2
-      exit 2
     fi
   fi
 fi
