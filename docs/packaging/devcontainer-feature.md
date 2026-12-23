@@ -25,7 +25,7 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 
 ## Verify a change
 
-Run `node scripts/packaging/verify-devcontainer-feature.mjs` with Docker available. Its three parts run at the same time; name one (`install`, `combined`, or `agent`) to run it alone. Each image it builds must pass `scripts/packaging/check-sudo-no-all.sh`, a copy of the same check in the devcontainers repository.
+Run `node scripts/packaging/verify-devcontainer-feature.mjs` with Docker available. Its four parts run at the same time; name one (`install`, `cli`, `combined`, or `agent`) to run it alone. The `cli` part builds the user guide's combined-mode example with the [Dev Container CLI](https://github.com/devcontainers/cli), which it downloads from npm. Each image it builds must pass `scripts/packaging/check-sudo-no-all.sh`, a copy of the same check in the devcontainers repository.
 
 ## Signed-frontend stall recovery note
 

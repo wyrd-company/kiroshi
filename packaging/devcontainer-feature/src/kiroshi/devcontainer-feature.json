@@ -19,7 +19,7 @@
     "npmRegistry": {
       "type": "string",
       "default": "https://registry.npmjs.org",
-      "description": "npm registry URL that installs and updates read @wyrd-company/kiroshi from."
+      "description": "npm registry URL that installs and updates read @wyrd-company/kiroshi from. It stays in the image, so it must not contain credentials."
     },
     "nodeVersion": {
       "type": "string",
@@ -79,7 +79,7 @@
     "oidcIssuer": {
       "type": "string",
       "default": "",
-      "description": "OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles."
+      "description": "OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles. The other `oidc` options apply only when this is set."
     },
     "oidcClientId": {
       "type": "string",
@@ -99,12 +99,12 @@
     "owners": {
       "type": "string",
       "default": "",
-      "description": "JSON array of service owner OIDC subjects."
+      "description": "Comma-separated OIDC subjects of the service owners. Applies with `oidcIssuer`, or when your own configuration sets the issuer."
     },
     "pairingOrigins": {
       "type": "string",
       "default": "",
-      "description": "JSON array of additional allowed direct-pairing origins."
+      "description": "Comma-separated additional allowed direct-pairing origins, such as `https://t3.example.lan:3773`."
     },
     "caCert": {
       "type": "string",

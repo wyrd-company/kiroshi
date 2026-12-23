@@ -20,7 +20,7 @@ pick_service_user() {
     local requested="$1" candidate
     if [ -n "${requested}" ] && [ "${requested}" != automatic ] && [ "${requested}" != auto ]; then
         id -u "${requested}" >/dev/null 2>&1 || err "Requested service user '${requested}' does not exist."
-        echo "${requested}"
+        id -un "${requested}"
         return
     fi
     for candidate in "${_REMOTE_USER:-}" "${_CONTAINER_USER:-}" vscode root; do
@@ -49,12 +49,20 @@ case "$(uname -m)" in
     *) err "Unsupported architecture: $(uname -m)." ;;
 esac
 
+role="${ROLE:-combined}"
+# An option the role does not use is ignored, whatever it holds. read_list reads two of them by name.
+# shellcheck disable=SC2034
+case "${role}" in
+    combined) CONTROLLERORIGIN="" CACERT="" ;;
+    controller) CONTROLLERORIGIN="" CACERT="" SERVERURL="" ENROLLCODEFILE="" ;;
+    agent) HOST="" PORT="" ORIGIN="" OWNERS="" PAIRINGORIGINS="" OIDCISSUER="" OIDCCLIENTID="" OIDCCLIENTSECRETFILE="" OIDCREDIRECTURI="" ;;
+    *) err "Invalid role '${role}' (expected combined, controller, or agent)." ;;
+esac
 version="${VERSION:-latest}"
 package_integrity="${PACKAGEINTEGRITY:-}"
 npm_registry="${NPMREGISTRY:-https://registry.npmjs.org}"
 node_version="${NODEVERSION:-26.14.0}"
 config_file="${CONFIGFILE:-}"
-role="${ROLE:-combined}"
 host="${HOST:-127.0.0.1}"
 port="${PORT:-3780}"
 origin="${ORIGIN:-}"
@@ -69,29 +77,55 @@ for option in VERSION PACKAGEINTEGRITY NPMREGISTRY NODEVERSION CONFIGFILE HOST O
 done
 [[ "${version}" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] \
     || err "'${version}' is not 'latest' or an exact version such as 0.3.0."
-case "${role}" in
-    combined|controller|agent) ;;
-    *) err "Invalid role '${role}' (expected combined, controller, or agent)." ;;
-esac
-# These checks cover the form of each value; Kiroshi judges the rest when it starts, because a user's
-# own configuration can still complete or replace it. jq may not be installed yet.
-# An Agent has neither list.
-[ "${role}" != agent ] || OWNERS="" PAIRINGORIGINS=""
-json_list() { printf '%s' "^[[:space:]]*\\[[[:space:]]*($1([[:space:]]*,[[:space:]]*$1)*)?[[:space:]]*\\][[:space:]]*\$"; }
-owners="$(json_list '"([^"\[:cntrl:]]|\\(["\/bfnrt]|u[0-9A-Fa-f]{4}))+"')"
-[ -z "${OWNERS:-}" ] || [[ "${OWNERS}" =~ ${owners} ]] \
-    || err 'OWNERS must be a JSON array of non-empty strings, such as ["subject"].'
+# These checks catch a malformed value before anything is installed. Kiroshi judges the rest below.
 port_number='([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])'
 bare_origin='[Hh][Tt][Tt][Pp][Ss]?://(\[[0-9A-Fa-f:.]+\]|[^][:space:][:cntrl:][<>^|%"\/?#@:]+)'"(:(${port_number})?)?"
-origins="$(json_list "\"${bare_origin}/?\"")"
-# JSON may write "/" as "\/".
-[ -z "${PAIRINGORIGINS:-}" ] || [[ "${PAIRINGORIGINS//\\\//\/}" =~ ${origins} ]] \
-    || err 'PAIRINGORIGINS must be a JSON array of http or https origins, such as ["https://t3.example.lan:3773"].'
-for option in ORIGIN CONTROLLERORIGIN SERVERURL OIDCISSUER OIDCREDIRECTURI; do
+for option in ORIGIN CONTROLLERORIGIN; do
+    [ -z "${!option:-}" ] || [[ "${!option}" =~ ^${bare_origin}/?$ ]] \
+        || err "${option} must be an http or https origin without a path, such as https://kiroshi.example.lan."
+done
+for option in SERVERURL OIDCISSUER; do
     [ -z "${!option:-}" ] || [[ "${!option}" =~ ^${bare_origin}([/?#].*)?$ ]] || err "${option} must be an http or https URL."
 done
-# A registry URL may carry credentials.
-[[ "${npm_registry}" =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^/[:space:]] ]] || err "NPMREGISTRY must be an http or https URL."
+[ -z "${OIDCREDIRECTURI:-}" ] || [[ "${OIDCREDIRECTURI}" =~ ^${bare_origin}/oauth/callback$ ]] \
+    || err "OIDCREDIRECTURI must be an http or https URL that ends in /oauth/callback."
+# The registry URL stays in the image, so it must not carry credentials.
+[[ "${npm_registry}" =~ ^${bare_origin}(/[^?#]*)?$ ]] \
+    || err "NPMREGISTRY must be an http or https URL without credentials or a query."
+
+trim() {
+    local value="$1"
+    value="${value#"${value%%[![:space:]]*}"}"
+    printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+# Reads a comma-separated list into the named array. A JSON array works too, with or without its
+# quotes: the Dev Container CLI hands options over through a shell file and drops them.
+read_list() {
+    local option="$1" value item
+    local -n list="$2"
+    list=()
+    value="${!option:-}"
+    value="$(trim "${value//\\\//\/}")"
+    if [[ "${value}" =~ ^\[(.*)\]$ ]]; then value="$(trim "${BASH_REMATCH[1]}")"; fi
+    [ -n "${value}" ] || return 0
+    while [ -n "${value}" ]; do
+        item="$(trim "${value%%,*}")"
+        if [[ "${item}" =~ ^\"(.*)\"$ ]]; then item="${BASH_REMATCH[1]}"; fi
+        if [ -z "${item}" ] || [[ "${item}" =~ ${unsafe} ]] || [[ "${value}" =~ ,[[:space:]]*$ ]]; then
+            err "${option} must be a comma-separated list, such as first,second."
+        fi
+        list+=("${item}")
+        [[ "${value}" == *,* ]] || break
+        value="${value#*,}"
+    done
+}
+owners=() pairing_origins=()
+read_list OWNERS owners
+read_list PAIRINGORIGINS pairing_origins
+for item in "${pairing_origins[@]}"; do
+    [[ "${item}" =~ ^${bare_origin}/?$ ]] \
+        || err "PAIRINGORIGINS must list http or https origins, such as https://t3.example.lan:3773."
+done
 [ -z "${package_integrity}" ] || [[ "${package_integrity}" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] \
     || err "packageIntegrity must be a SHA-512 digest: sha512- and 88 base64 characters."
 [ -z "${package_integrity}" ] || [ "${version}" != latest ] || err "packageIntegrity requires an exact version."
@@ -170,12 +204,13 @@ chmod 0755 /usr/local/bin/kiroshi
 # The options become Kiroshi's system configuration, the lowest layer, so a user's YAML, configFile,
 # and KIROSHI_* variables override them. JSON is valid YAML.
 install -d -m 0755 /etc/kiroshi
+json_array() { jq -cn 'if $ARGS.positional == [] then null else $ARGS.positional end' --args "$@"; }
 jq -n \
     --arg role "${role}" --arg state "${state_dir}" --arg listen "${host}:${port}" --arg origin "${origin}" \
     --arg controller "${CONTROLLERORIGIN:-}" --arg server "${server_url}" --arg ca "${CACERT:-}" \
     --arg enroll "${enroll_code_file}" --arg issuer "${OIDCISSUER:-}" --arg client "${OIDCCLIENTID:-}" \
     --arg secret "${OIDCCLIENTSECRETFILE:-}" --arg redirect "${OIDCREDIRECTURI:-}" \
-    --argjson owners "${OWNERS:-null}" --argjson pairing "${PAIRINGORIGINS:-null}" '
+    --argjson owners "$(json_array "${owners[@]}")" --argjson pairing "$(json_array "${pairing_origins[@]}")" '
     def file: if . == "" then null else {file: .} end;
     def compact: with_entries(select(.value != null and .value != "" and .value != {}));
     {role: $role, state: $state}
@@ -190,6 +225,17 @@ jq -n \
       end
     | compact' >/etc/kiroshi/config.yml
 chmod 0644 /etc/kiroshi/config.yml
+
+# The installed release checks its own rules, so a value it refuses fails the build and not the service.
+# Settings that may come from the user's configuration later get stand-in values here.
+probe="$(mktemp)"
+trap 'rm -f "${probe}"' EXIT
+jq 'if .role == "agent" then {agent: {controller: "https://controller.lan"}} * .
+    elif .owners or .oidc then {oidc: {issuer: "https://idp.invalid", "client-id": "stand-in"}} * .
+    else . end' /etc/kiroshi/config.yml >"${probe}"
+chmod 0644 "${probe}"
+refusal="$(as_service_user env -i HOME="${service_home}" PATH="${PATH}" /usr/local/bin/kiroshi config validate --config "${probe}" 2>&1)" \
+    || err "Kiroshi refuses these options: ${refusal//" [file (${probe})]"/}"
 
 install -d -m 0700 -o "${service_user}" -g "${service_group}" "${state_dir}"
 

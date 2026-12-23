@@ -26,14 +26,14 @@ Use `role: "combined"` when a personal development container runs its own Contro
       "serverUrl": "http://127.0.0.1:3773",
       "oidcIssuer": "https://idp.example.com/realms/team",
       "oidcClientId": "kiroshi-dev",
-      "owners": "[\"<owner-subject>\"]"
+      "owners": "<owner-subject>"
     }
   },
   "forwardPorts": [3780]
 }
 ```
 
-Replace `<owner-subject>` with your OpenID Connect subject identifier. Register `<origin>/oauth/callback` at your provider.
+Replace `<owner-subject>` with your OpenID Connect subject identifier. Separate several with commas. Register `<origin>/oauth/callback` at your provider.
 
 Kiroshi listens on `127.0.0.1` inside the container, which port forwarding reaches. Set `host` to `0.0.0.0` when you publish the port with Docker instead. With the Caddy Feature installed, set `dnsName` to a private name, such as `kiroshi.example.lan`, to serve Kiroshi at `https://<dnsName>`.
 
@@ -108,7 +108,8 @@ The volume is the same, so an Agent keeps its identity and approval. Before you 
 
 - Use an image with s6-overlay 3 and set `"overrideCommand": false`.
 - Remove `readyTimeoutMs` and `maxRestarts`, and any use of the scripts in `/usr/local/share/kiroshi`. s6-overlay replaces them.
-- Set `version` if you pinned the Feature to pin Kiroshi. The Feature now installs the latest Kiroshi by default.
+- Set `version` if you pinned the Feature to pin Kiroshi. The Feature now installs the latest Kiroshi by default. Each 0.2 Feature also checked that release's digest; to keep that check, set `packageIntegrity` too.
+- Write `owners` and `pairingOrigins` as comma-separated lists. The Dev Container CLI removes the quotes from a JSON array.
 - Set `host` to `0.0.0.0` if you publish the port with Docker.
 - Run `kiroshi` in place of `kiroshi-service`, which now starts the service.
 

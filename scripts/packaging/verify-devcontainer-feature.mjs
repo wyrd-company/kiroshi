@@ -2,12 +2,13 @@
 // Live Docker verification suite for the Kiroshi Dev Container Feature
 // (`packaging/devcontainer-feature/src/kiroshi/`) on the s6-overlay base image it requires.
 //
-// Usage: verify-devcontainer-feature.mjs [install|combined|agent]
+// Usage: verify-devcontainer-feature.mjs [install|cli|combined|agent]
 //
-// Without an argument the three parts run at the same time, each with its own stand-in npm registry,
+// Without an argument the parts run at the same time, each with its own stand-in npm registry,
 // network, containers and volumes:
 //   - install: options, refusals and the files the installer writes; the service user's environment;
 //     a changed user ID; the update command's refusals and its report of a release that cannot start.
+//   - cli: the user guide's combined-mode setup, built, started and rebuilt by the Dev Container CLI.
 //   - combined: OIDC sign-in, local Agent, paired stateful plugin (`example.memo@1.0.0`), crash
 //     recovery, intentional stop, an update in the running container, and a rebuild.
 //   - agent: an Agent-only container on a shared Controller, a late enrollment code, an update in the
@@ -31,7 +32,7 @@ import { packKiroshiNpm } from "./pack-npm.mjs";
 import { FEATURE_BASE_IMAGE } from "./stand-in-npm-registry.mjs";
 import { writeSyntheticMemoPlugin } from "./synthetic-t3-server.mjs";
 
-const PARTS = ["install", "combined", "agent"];
+const PARTS = ["install", "cli", "combined", "agent"];
 const part = process.argv[2] ?? null;
 if (part === null) {
   const codes = await Promise.all(
@@ -149,6 +150,7 @@ async function oidcSignIn(origin) {
 }
 `;
 
+const DEVCONTAINER_CLI = "0.93.0";
 const USER = "vscode";
 const SERVICE = "/run/service/kiroshi";
 // The base image has no Node.js, so the checks use the one the Feature provides.
@@ -193,6 +195,55 @@ function serviceProcess(name) {
   return match ? { pid: Number(match[1]), version: match[2] } : null;
 }
 
+/** Builds and starts the user guide's combined-mode container with the Dev Container CLI, then rebuilds it. */
+async function verifyCli({ version }) {
+  const workspace = join(scratch, "workspace");
+  mkdirSync(join(workspace, ".devcontainer"), { recursive: true });
+  cpSync(FEATURE_SRC, join(workspace, ".devcontainer", "kiroshi"), { recursive: true });
+  const guide = readFileSync(join(REPO_ROOT, "docs", "user", "devcontainer.md"), "utf8");
+  const config = JSON.parse(/```json\n([\s\S]*?)```/u.exec(guide)[1]);
+  const [options] = Object.values(config.features);
+  assert.equal(options.role, "combined");
+  assert.equal(options.owners, "<owner-subject>");
+  config.features = {
+    "./kiroshi": { ...options, version, npmRegistry: registryUrl, owners: "sample-owner, sample|two", pairingOrigins: "https://sample.lan:3773,http://[::1]:3773" },
+  };
+  // One of the user's own settings, on top of the options.
+  config.containerEnv = { KIROSHI_SESSION_TTL: "1h" };
+  writeFileSync(join(workspace, ".devcontainer", "devcontainer.json"), JSON.stringify(config));
+  const up = async (...args) => {
+    const { stdout } = await execFileAsync(
+      "npm",
+      ["exec", "--yes", "--ignore-scripts", `--package=@devcontainers/cli@${DEVCONTAINER_CLI}`, "--", "devcontainer", "up", "--workspace-folder", workspace, ...args],
+      { cwd: scratch, maxBuffer: 64 * 1024 * 1024 },
+    ).catch((error) => assert.fail(`devcontainer up failed:\n${error.stdout}${error.stderr}`.slice(-6000)));
+    const { containerId } = JSON.parse(stdout.trim().split("\n").at(-1));
+    createdContainers.push(containerId);
+    const inspected = JSON.parse(docker("inspect", containerId))[0];
+    // The CLI derives a second image when it changes the user's ID.
+    createdImages.push(inspected.Config.Image.replace(/-uid$/u, ""), inspected.Config.Image);
+    const volume = inspected.Mounts.find(({ Destination }) => Destination === "/var/lib/kiroshi");
+    assert.match(volume.Name, /^kiroshi-state-/u);
+    createdVolumes.push(volume.Name);
+    await waitUntil(() => JSON.parse(execUser(containerId, "curl", "-fsS", "http://127.0.0.1:3780/healthz")).version === version, "Kiroshi in a container the CLI started", 60_000);
+    return { containerId, image: inspected.Config.Image, volume: volume.Name };
+  };
+  const first = await up();
+  await checkSudo(first.image);
+  const shown = JSON.parse(execUser(first.containerId, "env", "KIROSHI_SESSION_TTL=1h", "kiroshi", "config", "show", "--json")).config;
+  assert.deepEqual(shown.owners, ["sample-owner", "sample|two"]);
+  assert.deepEqual(shown["pairing-origins"], ["https://sample.lan:3773", "http://[::1]:3773"]);
+  const key = () => docker("exec", first.containerId, "sh", "-c", "cd /var/lib/kiroshi && find . -name '*.pem' -exec sha256sum {} + | sort");
+  const before = key();
+  assert.notEqual(before, "");
+  const second = await up("--remove-existing-container");
+  assert.notEqual(second.containerId, first.containerId);
+  assert.equal(second.volume, first.volume);
+  first.containerId = second.containerId;
+  assert.equal(key(), before, "a rebuild keeps the keys");
+  console.log("PASS cli: the Dev Container CLI built the guide's example, started it, and rebuilt it with the same state");
+}
+
 async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) {
   const tag = (name) => `kiroshi-devc-${name}:${runId}`;
   const inImage = (image, script) => docker("run", "--rm", "--user", USER, "--entrypoint", "bash", image, "-c", script);
@@ -207,15 +258,22 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ VERSION: version, PACKAGEINTEGRITY: "sha512-AAAA" }, /packageIntegrity must be a SHA-512 digest/u],
     [{ VERSION: version, PACKAGEINTEGRITY: `sha512-${"A".repeat(86)}==` }, /does not match packageIntegrity/u],
     [{ SERVICEUSER: "nobody-here" }, /does not exist/u],
-    [{ CACERT: "/tls/{x}" }, /must not contain/u],
+    [{ ROLE: "agent", CACERT: "/tls/{x}" }, /must not contain/u],
     [{ CONFIGFILE: "/etc/$(id).yml" }, /must not contain/u],
-    [{ OWNERS: "alice" }, /OWNERS must be a JSON array/u],
-    [{ OWNERS: '["sample-owner",]' }, /OWNERS must be a JSON array/u],
-    [{ OWNERS: '[""]' }, /OWNERS must be a JSON array/u],
-    [{ PAIRINGORIGINS: '["https://sample.lan"' }, /PAIRINGORIGINS must be a JSON array/u],
-    [{ PAIRINGORIGINS: '["sample.lan"]' }, /PAIRINGORIGINS must be a JSON array/u],
-    [{ PAIRINGORIGINS: '["https://sample.lan:port"]' }, /PAIRINGORIGINS must be a JSON array/u],
-    ...["NPMREGISTRY", "ORIGIN", "CONTROLLERORIGIN", "SERVERURL", "OIDCISSUER", "OIDCREDIRECTURI"].map((option) => [{ [option]: "sample.lan" }, new RegExp(`${option} must be an http or https URL`, "u")]),
+    [{ OWNERS: '["sample-owner",]' }, /OWNERS must be a comma-separated list/u],
+    [{ OWNERS: '[""]' }, /OWNERS must be a comma-separated list/u],
+    [{ PAIRINGORIGINS: '["https://sample.lan"' }, /PAIRINGORIGINS must be a comma-separated list/u],
+    [{ PAIRINGORIGINS: '["sample.lan"]' }, /PAIRINGORIGINS must list http or https origins/u],
+    [{ PAIRINGORIGINS: '["https://sample.lan:port"]' }, /PAIRINGORIGINS must list http or https origins/u],
+    ...["NPMREGISTRY", "ORIGIN", "SERVERURL", "OIDCISSUER", "OIDCREDIRECTURI"].map((option) => [{ [option]: "sample.lan" }, new RegExp(`${option} must be an http or https`, "u")]),
+    [{ ROLE: "agent", CONTROLLERORIGIN: "https://sample.lan/settings" }, /CONTROLLERORIGIN must be an http or https origin/u],
+    [{ ORIGIN: "https://sample.lan/settings" }, /ORIGIN must be an http or https origin/u],
+    [{ OIDCREDIRECTURI: "https://sample.lan/callback" }, /OIDCREDIRECTURI must be/u],
+    [{ NPMREGISTRY: "https://sample.lan:abc" }, /NPMREGISTRY must be/u],
+    [{ NPMREGISTRY: "https://sample:token@sample.lan" }, /without credentials/u],
+    // Only Kiroshi knows these rules, so it judges them once it is installed.
+    [{ ROLE: "controller", ORIGIN: "https://kiroshi.example.test" }, /Kiroshi refuses these options: .*not a loopback, private network or \.lan host/u],
+    [{ ROLE: "agent", CONTROLLERORIGIN: "http://sample.lan" }, /Kiroshi refuses these options: .*plain HTTP beyond loopback/u],
     [{ ROLE: "agent", DNSNAME: "kiroshi.example.lan" }, /dnsName requires the combined or controller role/u],
     [{ DNSNAME: "kiroshi.example.lan" }, /requires the Caddy Feature/u],
   ];
@@ -252,8 +310,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
         "run", "--rm", ...env, "-v", `${FEATURE_SRC}:/feature:ro`, "--entrypoint", "bash", FEATURE_BASE_IMAGE, "/feature/install.sh",
       ]).then(() => null, (e) => e);
       assert.match(error?.stderr ?? "", message, `expected ${JSON.stringify(options)} to be refused`);
-      // Only a digest needs the package first.
-      if (!String(message).includes("packageIntegrity/")) assert.equal(error.stdout, "", `${JSON.stringify(options)} must be refused before apt runs`);
+      // Only a digest and Kiroshi's own rules need the package first.
+      if (!/match packageIntegrity|Kiroshi refuses/u.test(message.source)) assert.equal(error.stdout, "", `${JSON.stringify(options)} must be refused before apt runs`);
     }),
     buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" } }),
     // No sudo in the image, a service user the base image grants nothing, and ~/.local kept elsewhere.
@@ -262,8 +320,9 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       options: { VERSION: version, ROLE: "controller", SERVICEUSER: "sample" },
       before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample && install -d -o sample /srv/sample-local && ln -s /srv/sample-local /home/sample/.local",
     }),
-    // Lists with an escape and spaces, which the installer checks itself and then hands to jq.
-    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", PAIRINGORIGINS: '["HTTPS:\\/\\/sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "sample-owner", "sample\\\\two" ]' } }),
+    // Lists as JSON; the cli part passes them comma-separated. Options of other roles are ignored.
+    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", SERVICEUSER: "1000", SERVERURL: "unused", PAIRINGORIGINS: '["HTTPS:\\/\\/sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "sample-owner", "sample two" ]' } }),
+    buildFeatureImage({ tag: tag("agent-options"), options: { VERSION: version, ROLE: "agent", CONTROLLERORIGIN: "https://sample.lan", HOST: "::1", PORT: "unused", ORIGIN: "unused", OWNERS: "[", OIDCISSUER: "unused" } }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
     buildFeatureImage({
       tag: tag("integrated"),
@@ -277,7 +336,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const edge = "/etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup";
   assert.equal(inImage(tag("plain"), `test ! -e ${edge} && test ! -e /etc/caddy && echo ok`), "ok");
   assert.equal(inImage(tag("integrated"), "find /etc/s6-overlay/s6-rc.d -path '*/dependencies.d/ansible-setup'"), edge, "only Kiroshi waits for ansible-setup");
-  assert.deepEqual(JSON.parse(inImage(tag("lists"), "jq -c .owners /etc/kiroshi/config.yml")), ["sample-owner", "sample\\two"]);
+  assert.deepEqual(JSON.parse(inImage(tag("lists"), "jq -c .owners /etc/kiroshi/config.yml")), ["sample-owner", "sample two"]);
   assert.deepEqual(JSON.parse(inImage(tag("lists"), 'jq -c \'."pairing-origins"\' /etc/kiroshi/config.yml')), ["HTTPS://sample.lan:3773", "http://[::1]:3773/"]);
   const { installsAfter } = JSON.parse(readFileSync(join(FEATURE_SRC, "devcontainer-feature.json"), "utf8"));
   assert.ok(installsAfter.includes("ghcr.io/wyrd-company/devcontainers/ansible"));
@@ -453,6 +512,9 @@ try {
 
   if (part === "install") {
     await verifyInstall({ version, nextVersion, brokenVersion, artifact });
+    failed = false;
+  } else if (part === "cli") {
+    await verifyCli({ version });
     failed = false;
   } else {
   // Prepare synthetic stateful plugin `example.memo@1.0.0` and persistent synthetic T3 session dir.

@@ -21,7 +21,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | --- | --- | --- | --- |
 | `version` | string | `latest` | Kiroshi release to install: `latest` or an exact version such as `0.3.0`. `kiroshi-update` changes it later without a rebuild. |
 | `packageIntegrity` | string | empty | Optional SHA-512 SRI digest (sha512-...) the npm package must have. Requires an exact `version`. |
-| `npmRegistry` | string | `https://registry.npmjs.org` | [npm](https://www.npmjs.com) registry URL that installs and updates read @wyrd-company/kiroshi from. |
+| `npmRegistry` | string | `https://registry.npmjs.org` | [npm](https://www.npmjs.com) registry URL that installs and updates read @wyrd-company/kiroshi from. It stays in the image, so it must not contain credentials. |
 | `nodeVersion` | string | `26.14.0` | [Node.js](https://nodejs.org) version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs. |
 | `configFile` | string | empty | Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, so keep its state under `/var/lib/kiroshi`: set `state: /var/lib/kiroshi`, and any `agent.state` or `KIROSHI_AGENT_STATE` to a directory under it. |
 | `role` | string | `combined` | Kiroshi service role: combined (default standalone installation), controller, or agent (Agent-only, no frontend or scheduler). |
@@ -32,12 +32,12 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `dnsName` | string | empty | Optional fully qualified DNS name that serves Kiroshi through the [Caddy](https://caddyserver.com) Feature. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`. |
 | `controllerOrigin` | string | empty | Shared Kiroshi Controller origin when role is agent. |
 | `serverUrl` | string | `http://127.0.0.1:3773` | Local [T3 Code](https://github.com/pingdotgg/t3code) server URL inside the development container for combined and agent roles. |
-| `oidcIssuer` | string | empty | OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles. |
+| `oidcIssuer` | string | empty | OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles. The other `oidc` options apply only when this is set. |
 | `oidcClientId` | string | empty | OpenID Connect client ID for Kiroshi sign-in. |
 | `oidcClientSecretFile` | string | empty | Runtime path to a mode-600 file holding the confidential OIDC client secret (never baked into the image). |
 | `oidcRedirectUri` | string | empty | Optional registered OIDC callback URI (defaults to <origin>/oauth/callback). |
-| `owners` | string | empty | JSON array of service owner OIDC subjects. |
-| `pairingOrigins` | string | empty | JSON array of additional allowed direct-pairing origins. |
+| `owners` | string | empty | Comma-separated OIDC subjects of the service owners. Applies with `oidcIssuer`, or when your own configuration sets the issuer. |
+| `pairingOrigins` | string | empty | Comma-separated additional allowed direct-pairing origins, such as `https://t3.example.lan:3773`. |
 | `caCert` | string | empty | Path to a private CA certificate PEM file used by an Agent to verify a private HTTPS Controller. |
 | `enrollCodeFile` | string | empty | Optional runtime path to a mode-600 file holding a single-use Agent enrollment code. Without it, the Agent requests enrollment and waits for a service owner to approve it. |
 
