@@ -330,6 +330,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   const pluginSettingsListeners = new Map<string, Set<(settings: SettingsSnapshot | null) => void>>();
   let configurationLoaded = false;
   let lastConfigurationRevisions = { baseRevision: 0, personalRevision: 0 };
+  let lastAppliedPersonalRevision = 0;
+  let lastAppliedLatestBaseRevision: number | null = null;
   let configurationSequence = 0;
   const previouslySeenPlugins = new Set<string>();
   const knownContributionsByPlugin = new Map<string, readonly ContributionDisplayMetadata[]>();
@@ -462,6 +464,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   function clearPluginSettings(): void {
     configurationLoaded = false;
     lastConfigurationRevisions = { baseRevision: 0, personalRevision: 0 };
+    lastAppliedPersonalRevision = 0;
+    lastAppliedLatestBaseRevision = null;
     configurationSequence += 1;
     const ids = new Set([...pluginSettingsMap.keys(), ...pluginSettingsListeners.keys()]);
     for (const pluginId of ids) notifyPluginSettings(pluginId, null);
@@ -470,6 +474,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   function applyConfigurationPayload(raw: unknown): void {
     if (typeof raw !== "object" || raw === null) return;
     const candidate = raw as {
+      readonly personal?: { readonly revision?: unknown };
+      readonly session?: { readonly latestBaseRevision?: unknown };
+      readonly base?: { readonly latest?: { readonly revision?: unknown } };
       readonly effective?: {
         readonly baseRevision?: unknown;
         readonly personalRevision?: unknown;
@@ -479,27 +486,36 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     };
     const effective = candidate.effective;
     if (!effective || typeof effective !== "object" || typeof effective.baseRevision !== "number" || typeof effective.personalRevision !== "number") return;
+    // Order snapshots by the session's monotonic personal revision (and latest published base
+    // revision when personal revision ties) rather than `effective.baseRevision`, because a
+    // legitimate configuration rollback can lower `effective.baseRevision` while advancing
+    // `personal.revision`.
+    const currentPersonalRevision =
+      typeof candidate.personal?.revision === "number" ? candidate.personal.revision : effective.personalRevision;
+    const currentLatestBaseRevision =
+      typeof candidate.session?.latestBaseRevision === "number"
+        ? candidate.session.latestBaseRevision
+        : typeof candidate.base?.latest?.revision === "number"
+          ? candidate.base.latest.revision
+          : null;
     if (configurationLoaded) {
-      const olderBase = effective.baseRevision < lastConfigurationRevisions.baseRevision;
-      const olderPersonal = effective.personalRevision < lastConfigurationRevisions.personalRevision;
-      if (olderBase || olderPersonal) {
-        // If one revision axis is strictly newer while the other is stale (overlapping base and
-        // personal writes), fetch the combined latest state rather than reverting either axis.
-        if (
-          (effective.baseRevision > lastConfigurationRevisions.baseRevision ||
-            effective.personalRevision > lastConfigurationRevisions.personalRevision) &&
-          !closed &&
-          sessionToken &&
-          state.config
-        ) {
-          void refreshConfiguration(authGeneration);
-        }
+      if (currentPersonalRevision < lastAppliedPersonalRevision) return;
+      if (
+        currentPersonalRevision === lastAppliedPersonalRevision &&
+        currentLatestBaseRevision !== null &&
+        lastAppliedLatestBaseRevision !== null &&
+        currentLatestBaseRevision < lastAppliedLatestBaseRevision
+      ) {
         return;
       }
     }
     const plugins = effective.plugins && typeof effective.plugins === "object" ? effective.plugins : {};
     const conflicts = Array.isArray(candidate.conflicts) ? candidate.conflicts : [];
     configurationLoaded = true;
+    lastAppliedPersonalRevision = currentPersonalRevision;
+    if (currentLatestBaseRevision !== null) {
+      lastAppliedLatestBaseRevision = Math.max(lastAppliedLatestBaseRevision ?? 0, currentLatestBaseRevision);
+    }
     lastConfigurationRevisions = { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision };
     const pluginIds = new Set([
       ...Object.keys(plugins),

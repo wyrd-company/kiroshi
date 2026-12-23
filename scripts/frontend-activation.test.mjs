@@ -1088,3 +1088,133 @@ test("syncConfiguration with an older save response does not discard an in-fligh
   assert.deepEqual(seen, ["initial", "from-window-a", "from-window-b"]);
   unsub();
 });
+
+test("legitimate configuration rollback applies lower effective baseRevision without looping GET requests", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3783";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+
+  const base2State = {
+    personal: { revision: 1, layers: [] },
+    session: { pinnedBaseRevision: 2, activeBaseRevision: 2, targetBaseRevision: 2, latestBaseRevision: 2, updatePending: false, rolledBack: false },
+    effective: {
+      baseRevision: 2,
+      personalRevision: 1,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { itemLimit: 12 },
+          provenance: { enabled: null, settings: {} },
+        },
+      },
+    },
+    conflicts: [],
+  };
+
+  // Another window pinned to base 1 saved personal revision 2 (40 items), so this base-2 window
+  // legitimately rolls back from effective (2, 1) to effective (1, 2).
+  const rolledBackState = {
+    personal: { revision: 2, layers: [] },
+    session: { pinnedBaseRevision: 2, activeBaseRevision: 1, targetBaseRevision: 2, latestBaseRevision: 2, updatePending: false, rolledBack: true },
+    effective: {
+      baseRevision: 1,
+      personalRevision: 2,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { itemLimit: 40 },
+          provenance: { enabled: null, settings: {} },
+        },
+      },
+    },
+    conflicts: [],
+  };
+
+  let currentResponse = base2State;
+  let configGetCount = 0;
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) {
+        configGetCount += 1;
+        return jsonResponse(200, currentResponse);
+      }
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.itemLimit ?? null);
+  });
+
+  await activation.start();
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.itemLimit, 12);
+  assert.equal(configGetCount, 1);
+
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const emit = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  emit({ type: "welcome", apiVersion: "1.1" });
+  const [, , cfgSub] = socket.sent;
+
+  // Deliver WS event after rollback and verify exactly 1 GET updates widgets to 40 items.
+  currentResponse = rolledBackState;
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 1,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 2, personalRevision: 2 },
+  });
+  await new Promise((done) => setTimeout(done, 30));
+
+  assert.equal(configGetCount, 2, "rollback must fetch configuration once, never loop");
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.itemLimit, 40);
+  assert.deepEqual(activation.pluginSettings("example.git-identity")?.revisions, { baseRevision: 1, personalRevision: 2 });
+
+  // Repeated delivery of the same rollback response stays bounded and idempotent.
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 2,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 2, personalRevision: 2 },
+  });
+  await new Promise((done) => setTimeout(done, 30));
+
+  assert.equal(configGetCount, 3, "repeated rollback event must trigger at most one GET");
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.itemLimit, 40);
+  assert.deepEqual(seen, [12, 40]);
+  unsub();
+});
