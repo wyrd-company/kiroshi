@@ -79,7 +79,7 @@ kiroshi-update
 
 It installs the latest release beside the running one, restarts the service on it, and checks that it stays running. The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
 
-- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too; the last version that worked stays installed, and a failed update names it.
+- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too; the last version that worked stays installed, and a failed update names it. Going back to an installed version needs no network.
 - Install now and restart later: `kiroshi-update --no-restart`.
 - See the selected, running, and installed versions: `kiroshi-update --status`.
 
@@ -109,7 +109,7 @@ The volume is the same, so an Agent keeps its identity and approval. Before you 
 - Use an image with s6-overlay 3 and set `"overrideCommand": false`.
 - Remove `readyTimeoutMs` and `maxRestarts`, and any use of the scripts in `/usr/local/share/kiroshi`. s6-overlay replaces them.
 - Set `version` if you pinned the Feature to pin Kiroshi. The Feature now installs the latest Kiroshi by default. Each 0.2 Feature also checked that release's digest; to keep that check, set `packageIntegrity` too.
-- Write `owners` and `pairingOrigins` as comma-separated lists. The Dev Container CLI removes the quotes from a JSON array.
+- Write `owners` and `pairingOrigins` as comma-separated lists. The Dev Container CLI removes the quotes from a JSON array. Put a subject that contains a comma or a quote in `~/.config/kiroshi/config.yml` instead.
 - Set `host` to `0.0.0.0` if you publish the port with Docker.
 - Run `kiroshi` in place of `kiroshi-service`, which now starts the service.
 

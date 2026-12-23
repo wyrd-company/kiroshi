@@ -50,6 +50,7 @@ export async function smokeFeature({ featureRef, collectionRef, version, npmDire
   assert.ok(colFeature, "Collection metadata missing kiroshi feature");
   assert.equal(colFeature.version, version);
   assert.equal(colFeature.options?.version?.default, "latest");
+  assert.equal(colFeature.options?.packageIntegrity?.default, "", "a digest cannot go with latest");
   assert.equal(colFeature.options?.npmRegistry?.default, "https://registry.npmjs.org");
 
   const runId = randomBytes(4).toString("hex");
@@ -69,6 +70,7 @@ export async function smokeFeature({ featureRef, collectionRef, version, npmDire
     assert.equal(meta.id, "kiroshi");
     assert.equal(meta.version, version);
     assert.equal(meta.options?.version?.default, "latest");
+    assert.equal(meta.options?.packageIntegrity?.default, "", "a digest cannot go with latest");
     assert.equal(meta.options?.npmRegistry?.default, "https://registry.npmjs.org");
 
     // Installs with the published defaults, then hands PID 1 to s6-overlay as a built container does.

@@ -25,7 +25,7 @@ pick_service_user() {
     fi
     for candidate in "${_REMOTE_USER:-}" "${_CONTAINER_USER:-}" vscode root; do
         if [ -n "${candidate}" ] && id -u "${candidate}" >/dev/null 2>&1; then
-            echo "${candidate}"
+            id -un "${candidate}"
             return
         fi
     done
@@ -99,7 +99,8 @@ trim() {
     printf '%s' "${value%"${value##*[![:space:]]}"}"
 }
 # Reads a comma-separated list into the named array. A JSON array works too, with or without its
-# quotes: the Dev Container CLI hands options over through a shell file and drops them.
+# quotes: the Dev Container CLI hands options over through a shell file and drops them. Items with
+# commas, quotes or escapes belong in the user's own configuration.
 read_list() {
     local option="$1" value item
     local -n list="$2"
@@ -204,7 +205,7 @@ chmod 0755 /usr/local/bin/kiroshi
 # The options become Kiroshi's system configuration, the lowest layer, so a user's YAML, configFile,
 # and KIROSHI_* variables override them. JSON is valid YAML.
 install -d -m 0755 /etc/kiroshi
-json_array() { jq -cn 'if $ARGS.positional == [] then null else $ARGS.positional end' --args "$@"; }
+json_array() { printf '%s\n' "$@" | jq -Rnc '[inputs | select(. != "")] | if . == [] then null else . end'; }
 jq -n \
     --arg role "${role}" --arg state "${state_dir}" --arg listen "${host}:${port}" --arg origin "${origin}" \
     --arg controller "${CONTROLLERORIGIN:-}" --arg server "${server_url}" --arg ca "${CACERT:-}" \
@@ -227,15 +228,24 @@ jq -n \
 chmod 0644 /etc/kiroshi/config.yml
 
 # The installed release checks its own rules, so a value it refuses fails the build and not the service.
-# Settings that may come from the user's configuration later get stand-in values here.
 probe="$(mktemp)"
 trap 'rm -f "${probe}"' EXIT
-jq 'if .role == "agent" then {agent: {controller: "https://controller.lan"}} * .
-    elif .owners or .oidc then {oidc: {issuer: "https://idp.invalid", "client-id": "stand-in"}} * .
-    else . end' /etc/kiroshi/config.yml >"${probe}"
-chmod 0644 "${probe}"
-refusal="$(as_service_user env -i HOME="${service_home}" PATH="${PATH}" /usr/local/bin/kiroshi config validate --config "${probe}" 2>&1)" \
-    || err "Kiroshi refuses these options: ${refusal//" [file (${probe})]"/}"
+check_options() {
+    local refusal
+    jq "$@" /etc/kiroshi/config.yml >"${probe}"
+    chmod 0644 "${probe}"
+    refusal="$(as_service_user env -i HOME="${service_home}" PATH="${PATH}" /usr/local/bin/kiroshi config validate --config "${probe}" 2>&1)" \
+        || err "Kiroshi refuses these options: ${refusal//" [file (${probe})]"/}"
+}
+# The Controller, and sign-in for the options that need it, may come from the user's configuration
+# later, so they get stand-in values here.
+check_options 'if .role == "agent" then {agent: {controller: "https://controller.lan"}} * .
+    elif .owners or .oidc or ."pairing-origins" then {oidc: {issuer: "https://idp.invalid", "client-id": "stand-in"}} * .
+    else . end'
+# In combined mode kiroshi-service adds serverUrl once sign-in is configured.
+# shellcheck disable=SC2016
+[ "${role}" != combined ] || check_options --arg server "${server_url}" \
+    '{role: "agent", state, agent: {controller: "https://controller.lan", server: $server}}'
 
 install -d -m 0700 -o "${service_user}" -g "${service_group}" "${state_dir}"
 

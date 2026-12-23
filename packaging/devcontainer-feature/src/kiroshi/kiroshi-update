@@ -154,19 +154,23 @@ provide_node() {
     echo "${root}/node/${version}/bin/node"
 }
 
-download "${KIROSHI_NPM_REGISTRY%/}/${package/\//%2f}" "${scratch}/package.json" \
-    || err "Unable to read ${package} from ${KIROSHI_NPM_REGISTRY}."
-if [ "${requested}" = latest ]; then
-    version="$(jq -er '."dist-tags".latest' "${scratch}/package.json")" || err "The registry names no latest release."
-else
-    version="${requested}"
-fi
-release="$(jq -ec --arg version "${version}" '.versions[$version]' "${scratch}/package.json")" \
-    || err "Kiroshi ${version} is not published at ${KIROSHI_NPM_REGISTRY}."
-
 # Only the installer sets KIROSHI_PACKAGE_INTEGRITY. A copy that is already installed was not checked
 # against it, so it is replaced.
 integrity="${KIROSHI_PACKAGE_INTEGRITY:-}"
+# Going back to an installed version must work without the registry.
+if [ -z "${integrity}" ] && [ -d "${root}/versions/${requested}" ]; then
+    version="${requested}"
+else
+    download "${KIROSHI_NPM_REGISTRY%/}/${package/\//%2f}" "${scratch}/package.json" \
+        || err "Unable to read ${package} from ${KIROSHI_NPM_REGISTRY}."
+    if [ "${requested}" = latest ]; then
+        version="$(jq -er '."dist-tags".latest' "${scratch}/package.json")" || err "The registry names no latest release."
+    else
+        version="${requested}"
+    fi
+    release="$(jq -ec --arg version "${version}" '.versions[$version]' "${scratch}/package.json")" \
+        || err "Kiroshi ${version} is not published at ${KIROSHI_NPM_REGISTRY}."
+fi
 new=false
 if [ -n "${integrity}" ] || [ ! -d "${root}/versions/${version}" ]; then
     minimum_node="$(jq -r '.engines.node // ""' <<<"${release}")"

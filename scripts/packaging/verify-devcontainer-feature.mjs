@@ -273,6 +273,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ NPMREGISTRY: "https://sample:token@sample.lan" }, /without credentials/u],
     // Only Kiroshi knows these rules, so it judges them once it is installed.
     [{ ROLE: "controller", ORIGIN: "https://kiroshi.example.test" }, /Kiroshi refuses these options: .*not a loopback, private network or \.lan host/u],
+    [{ SERVERURL: "http://10.20.30.256:3773" }, /Kiroshi refuses these options: .*agent\.server/u],
     [{ ROLE: "agent", CONTROLLERORIGIN: "http://sample.lan" }, /Kiroshi refuses these options: .*plain HTTP beyond loopback/u],
     [{ ROLE: "agent", DNSNAME: "kiroshi.example.lan" }, /dnsName requires the combined or controller role/u],
     [{ DNSNAME: "kiroshi.example.lan" }, /requires the Caddy Feature/u],
@@ -314,14 +315,17 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       if (!/match packageIntegrity|Kiroshi refuses/u.test(message.source)) assert.equal(error.stdout, "", `${JSON.stringify(options)} must be refused before apt runs`);
     }),
     buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" } }),
+    // Plain HTTP beyond loopback is valid as long as nobody signs in.
     // No sudo in the image, a service user the base image grants nothing, and ~/.local kept elsewhere.
     buildFeatureImage({
       tag: tag("no-sudo"),
-      options: { VERSION: version, ROLE: "controller", SERVICEUSER: "sample" },
+      options: { VERSION: version, ROLE: "controller", SERVICEUSER: "sample", ORIGIN: "http://sample.lan:3780" },
       before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample && install -d -o sample /srv/sample-local && ln -s /srv/sample-local /home/sample/.local",
     }),
     // Lists as JSON; the cli part passes them comma-separated. Options of other roles are ignored.
-    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", SERVICEUSER: "1000", SERVERURL: "unused", PAIRINGORIGINS: '["HTTPS:\\/\\/sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "sample-owner", "sample two" ]' } }),
+    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", _REMOTE_USER: "1000", SERVERURL: "unused", PAIRINGORIGINS: '["HTTPS:\\/\\/sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "-sample-owner", "sample two" ]' } }),
+    // Sign-in may come from the user's own configuration, so these alone must build.
+    buildFeatureImage({ tag: tag("pairing-only"), options: { VERSION: version, PAIRINGORIGINS: "https://sample.lan:3773" } }),
     buildFeatureImage({ tag: tag("agent-options"), options: { VERSION: version, ROLE: "agent", CONTROLLERORIGIN: "https://sample.lan", HOST: "::1", PORT: "unused", ORIGIN: "unused", OWNERS: "[", OIDCISSUER: "unused" } }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
     buildFeatureImage({
@@ -336,7 +340,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const edge = "/etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup";
   assert.equal(inImage(tag("plain"), `test ! -e ${edge} && test ! -e /etc/caddy && echo ok`), "ok");
   assert.equal(inImage(tag("integrated"), "find /etc/s6-overlay/s6-rc.d -path '*/dependencies.d/ansible-setup'"), edge, "only Kiroshi waits for ansible-setup");
-  assert.deepEqual(JSON.parse(inImage(tag("lists"), "jq -c .owners /etc/kiroshi/config.yml")), ["sample-owner", "sample two"]);
+  assert.deepEqual(JSON.parse(inImage(tag("lists"), "jq -c .owners /etc/kiroshi/config.yml")), ["-sample-owner", "sample two"]);
   assert.deepEqual(JSON.parse(inImage(tag("lists"), 'jq -c \'."pairing-origins"\' /etc/kiroshi/config.yml')), ["HTTPS://sample.lan:3773", "http://[::1]:3773/"]);
   const { installsAfter } = JSON.parse(readFileSync(join(FEATURE_SRC, "devcontainer-feature.json"), "utf8"));
   assert.ok(installsAfter.includes("ghcr.io/wyrd-company/devcontainers/ansible"));
@@ -435,7 +439,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(asUser(name, "kiroshi-update", "--no-restart", nextVersion).status, 0);
   assert.ok(execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n").includes(version));
   assert.equal(execUser(name, "readlink", `/home/${USER}/.local/share/kiroshi/known-good`), `versions/${version}`);
-  assert.equal(asUser(name, "kiroshi-update", version).status, 0);
+  // The registry is out of reach, which must not stop the way back.
+  const offline = asUser(name, "bash", "-c",
+    `sed 's|^KIROSHI_NPM_REGISTRY=.*|KIROSHI_NPM_REGISTRY=http://127.0.0.1:9|' /usr/local/lib/kiroshi/config.env > /tmp/offline.env && KIROSHI_FEATURE_ENV=/tmp/offline.env kiroshi-update ${version}`);
+  assert.equal(offline.status, 0, offline.stderr);
   await waitUntil(() => health()?.version === version, "health after going back");
   const installed = execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n");
   assert.deepEqual(installed.sort(), [version, brokenVersion, nextVersion].sort());
