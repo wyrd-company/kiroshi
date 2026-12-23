@@ -37,7 +37,7 @@ Downloadable valid examples validated against the schema:
 
 - [Combined mode example (config-combined.yml)](examples/config-combined.yml)
 - [Shared Controller with OpenBao/Vault over Unix socket (config-controller-vault.yml)](examples/config-controller-vault.yml)
-- [Standalone Agent with credential helper (config-agent.yml)](examples/config-agent.yml)
+- [Standalone Agent example (config-agent.yml)](examples/config-agent.yml)
 
 ## Usage (from `kiroshi --help`)
 
@@ -131,7 +131,7 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `oidc.redirect-uri` | string | Unset | `KIROSHI_OIDC_REDIRECT_URI` | `--oidc-redirect-uri` | Registered OpenID Connect callback URI whose path is `/oauth/callback`. Defaults to `<origin>/oauth/callback`. |
 | `agent.controller` | string | Unset | `KIROSHI_AGENT_CONTROLLER` | `--agent-controller` | Controller origin for a standalone Agent (`https://`, or loopback `http://`). In combined mode, the local Agent connects to the local Controller automatically. |
 | `agent.server` | string | Unset | `KIROSHI_AGENT_SERVER` | `--agent-server` | Local T3 Code server URL managed by the Agent (`http://` or `https://` without credentials). |
-| `agent.state` | path | Unset | `KIROSHI_AGENT_STATE` | `--agent-state` | Private state directory for the Agent Ed25519 key pair, pinned Controller identity, and pairing credentials. Defaults to `<state>/agent` in combined mode or top-level `state` in standalone Agent mode. |
+| `agent.state` | path | Unset | `KIROSHI_AGENT_STATE` | `--agent-state` | Private state directory for the Agent Ed25519 key pair, pinned Controller identity, and pairing credentials. Defaults to `<state>/agent` in combined mode or top-level `state` in standalone Agent mode. A standalone Agent with neither uses `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent` when `XDG_STATE_HOME` is unset, empty or relative. |
 | `agent.ca-cert` | path | Unset | `KIROSHI_AGENT_CA_CERT` | `--agent-ca-cert` | Private CA PEM bundle used by a standalone Agent to verify a private HTTPS Controller. |
 | `agent.enroll-code.file` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_FILE` | `--agent-enroll-code-file` | Path to a mode-`0600` (or `0400`) file containing the secret (trailing newline trimmed). |
 | `agent.enroll-code.vault.address` | URL or `unix://` path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_ADDRESS` | `--agent-enroll-code-vault-address` | OpenBao/Vault server URL or `unix://` socket path overriding top-level `vault.address`. |

@@ -81,6 +81,16 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     $("exposure-confirm-list").replaceChildren();
   }
 
+  /** Says what an owner's decision about an Agent did, or null for any other change. Read before the page reloads. */
+  function describeAgentDecision(change) {
+    const agent = pState.agents.find((candidate) => candidate.agentId === change.agentId);
+    if (!agent) return null;
+    const name = `${agent.name} (${agent.agentId})`;
+    if (change.kind === "agent.approve") return `Approved ${name}. It connects within about 10 seconds.`;
+    if (change.kind === "agent.revoke") return agent.state === "pending" ? `Rejected ${name}.` : `Revoked ${name}.`;
+    return null;
+  }
+
   async function submitChange(change, confirm, errorPrefix = "policies") {
     clearSectionError(errorPrefix);
     const body = confirm === undefined ? { change } : { change, confirm };
@@ -98,11 +108,12 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       return false;
     }
     clearExposureConfirmation();
+    const decision = describeAgentDecision(change);
     await loadAll();
     if (res.body.outcome === "unchanged") {
       showToast("No placement change was needed (already at that state).");
     } else {
-      showToast(`Applied placement change (rev ${res.body.revision}).`);
+      showToast(decision ?? `Applied placement change (rev ${res.body.revision}).`);
     }
     return true;
   }
@@ -354,10 +365,63 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     }
   }
 
+  /** Lists the Agents that asked to enroll, for the owner to compare fingerprints and approve or reject. */
+  function renderPendingAgents(isOwner) {
+    const pending = pState.agents.filter((agent) => agent.state === "pending");
+    $("pending-agents").hidden = !isOwner;
+    $("pending-agents-empty").hidden = pending.length > 0;
+    $("pending-agents-help").hidden = pending.length === 0;
+    const list = $("pending-agents-list");
+    list.replaceChildren();
+    for (const agent of pending) {
+      const li = document.createElement("li");
+      li.dataset.agentId = agent.agentId;
+      const line = (tag, text, className = "") => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        el.className = className;
+        li.append(el);
+      };
+      line("strong", `${agent.name} (${agent.agentId})`);
+      line("code", agent.fingerprint, "pending-agent-fingerprint");
+      const runtime = agent.runtime ? ` · ${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi}` : "";
+      line("span", `Server ${agent.server.environmentId}${runtime}`, "muted");
+      const current = pState.agents.find((other) => other.state === "approved" && other.server.environmentId === agent.server.environmentId);
+      if (current) line("span", `Approving this Agent revokes ${current.name} (${current.agentId}), which runs beside the same server.`, "badge badge-warning");
+      const actions = document.createElement("div");
+      actions.className = "action-row";
+      for (const [label, className, kind] of [
+        ["Approve", "btn btn-primary", "agent.approve"],
+        ["Reject", "btn btn-danger", "agent.revoke"],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = className;
+        button.textContent = label;
+        button.setAttribute("aria-label", `${label} ${agent.name} (${agent.agentId})`);
+        button.addEventListener("click", () => void submitChange({ kind, agentId: agent.agentId }, undefined, "agents"));
+        actions.append(button);
+      }
+      li.append(actions);
+      list.append(li);
+    }
+  }
+
+  /** Reads the Agents again after an event, leaving the page alone while the owner is editing on it. */
+  async function refreshAgents() {
+    if (!getUser()) return;
+    const res = await contractApi("v1/agents");
+    if (!res.ok) return;
+    pState.agents = res.body.agents ?? [];
+    if ($("agents-tbody").contains(document.activeElement)) renderPendingAgents(Boolean(getUser()?.owner));
+    else renderAgentsAndSessions();
+  }
+
   function renderAgentsAndSessions() {
     const user = getUser();
     const isOwner = Boolean(user?.owner);
-    $("enroll-code-form").hidden = !isOwner;
+    renderPendingAgents(isOwner);
+    const listed = pState.agents.filter((agent) => agent.state !== "pending");
 
     const currentRev = pState.assignment?.revision ?? 0;
     const targetMap = new Map(
@@ -366,12 +430,12 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
         .map((t) => [t.target.agentId, t.plugins]),
     );
 
-    $("agents-empty").hidden = pState.agents.length > 0;
-    $("agents-table-wrap").hidden = pState.agents.length === 0;
+    $("agents-empty").hidden = listed.length > 0;
+    $("agents-table-wrap").hidden = listed.length === 0;
     const tbody = $("agents-tbody");
     tbody.replaceChildren();
 
-    for (const agent of pState.agents) {
+    for (const agent of listed) {
       const tr = document.createElement("tr");
       tr.dataset.agentId = agent.agentId;
 
@@ -517,16 +581,6 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       if (isOwner) {
         const actions = document.createElement("div");
         actions.className = "action-row";
-        if (agent.state === "pending") {
-          const approveBtn = document.createElement("button");
-          approveBtn.type = "button";
-          approveBtn.className = "btn btn-primary";
-          approveBtn.textContent = "Approve";
-          approveBtn.addEventListener("click", () => {
-            void submitChange({ kind: "agent.approve", agentId: agent.agentId }, undefined, "agents");
-          });
-          actions.append(approveBtn);
-        }
         if (agent.state !== "revoked") {
           const revokeBtn = document.createElement("button");
           revokeBtn.type = "button";
@@ -763,6 +817,9 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
   }
 
   function wire() {
+    $("agent-start-command").textContent =
+      `kiroshi agent --agent-controller ${location.origin} --agent-server http://127.0.0.1:3773`;
+
     $("plugin-source-kind").addEventListener("change", () => {
       const isReg = $("plugin-source-kind").value === "registry";
       $("plugin-local-path-field").hidden = isReg;
@@ -918,6 +975,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
   return {
     wire,
     loadAll,
+    refreshAgents,
     reset() {
       pState.plugins = [];
       pState.targetReach = [];

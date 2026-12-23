@@ -129,7 +129,7 @@
           "type": "string",
           "minLength": 1,
           "x-path": true,
-          "description": "Private state directory for the Agent Ed25519 key pair, pinned Controller identity, and pairing credentials. Defaults to `<state>/agent` in combined mode or top-level `state` in standalone Agent mode."
+          "description": "Private state directory for the Agent Ed25519 key pair, pinned Controller identity, and pairing credentials. Defaults to `<state>/agent` in combined mode or top-level `state` in standalone Agent mode. A standalone Agent with neither uses `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent` when `XDG_STATE_HOME` is unset, empty or relative."
         },
         "ca-cert": {
           "type": "string",
@@ -140,7 +140,7 @@
         "enroll-code": {
           "$ref": "#/$defs/secretSource",
           "x-secret-source": true,
-          "description": "Secret source for the single-use enrollment code on first Agent start (`file`, `vault`, `command`, or `value`). Skipped once `identity.json` exists. Never accepted as a literal CLI flag; use `--agent-enroll-code-stdin` for one-shot stdin input."
+          "description": "Optional secret source for a single-use enrollment code on first Agent start; without it the Agent requests enrollment and waits for a service owner to approve it (`file`, `vault`, `command`, or `value`). Skipped once `identity.json` exists. Never accepted as a literal CLI flag; use `--agent-enroll-code-stdin` for one-shot stdin input."
         }
       }
     },

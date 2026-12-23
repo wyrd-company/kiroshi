@@ -142,14 +142,14 @@
       "type": "object",
       "properties": {
         "type": { "const": "enroll" },
-        "code": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 128, "description": "A single-use code a service owner created. Required before protocol 1.2; without it, the message requests enrollment." },
         "publicKey": { "$ref": "#/$defs/Base64Url" },
         "signature": { "$ref": "#/$defs/Base64Url" },
         "challenge": { "$ref": "#/$defs/Base64Url" },
         "server": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ServerIdentity" },
         "runtime": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Runtime" }
       },
-      "required": ["type", "code", "publicKey", "signature", "challenge", "server", "runtime"],
+      "required": ["type", "publicKey", "signature", "challenge", "server", "runtime"],
       "additionalProperties": false
     },
     "Enrolled": {
@@ -166,9 +166,9 @@
       "additionalProperties": false
     },
     "EnrollmentRefused": {
-      "description": "Controller: refuses an expired, used or unknown code, and closes.",
+      "description": "Controller: refuses an expired, used or unknown code, or, since protocol 1.2, a request without a code when too many Agents already await approval or the key belongs to a revoked Agent, and closes.",
       "type": "object",
-      "properties": { "type": { "const": "enrollment_refused" }, "reason": { "enum": ["code_invalid", "code_expired", "code_used"] } },
+      "properties": { "type": { "const": "enrollment_refused" }, "reason": { "enum": ["code_invalid", "code_expired", "code_used", "too_many_pending", "key_revoked"] } },
       "required": ["type", "reason"],
       "additionalProperties": false
     },

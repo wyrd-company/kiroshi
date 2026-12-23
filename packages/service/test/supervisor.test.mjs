@@ -172,37 +172,6 @@ test("supervisor enforces bounded restart retries and stops in failed state when
   assert.match(logText, /supervisor-retries-exhausted/u);
 });
 
-test("unenrolled standalone Agent without an enrollment code fails with actionable error instead of reporting ready", async (t) => {
-  const state = join(scratch, "sup-agent-no-code");
-  const controllerOrigin = `http://127.0.0.1:${await freePort()}`;
-  const serverUrl = `http://127.0.0.1:${await freePort()}`;
-  t.after(async () => {
-    await stopSupervised(state).catch(() => {});
-  });
-
-  // Direct CLI exits 2 with actionable message.
-  const direct = cli("run", "--role", "agent", "--state", state, "--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll");
-  assert.equal(direct.status, 2);
-  assert.match(direct.stderr, /not enrolled yet/u);
-
-  // Supervisor also fails fast without reporting ready.
-  await assert.rejects(
-    () =>
-      startSupervised({
-        stateDir: state,
-        role: "agent",
-        childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
-        readyTimeoutMs: 5_000,
-        maxRestarts: 3,
-      }),
-    /exited before becoming ready/u,
-  );
-  const st = readSupervisorStatus(state);
-  assert.equal(st.running, false);
-  assert.equal(st.state, "failed");
-  assert.equal(st.restarts, 0, "config error exit 2 should fail fast without retrying");
-});
-
 test("supervisor runs agent-only role with active enrollment retry, no frontend port, reuses one supervisor, and recovers after child kill", async (t) => {
   const state = join(scratch, "sup-agent");
   const unusedPort = await freePort();
@@ -220,14 +189,12 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
     await new Promise((done) => serverProbe.close(() => done()));
   });
 
-  // Agent with enrollment code starts cleanly even while Controller/server are offline, actively
+  // An Agent without an enrollment code starts cleanly even while Controller/server are offline, actively
   // retrying enrollment and reporting ready without serving a frontend or scheduler.
-  const enrollFile = join(scratch, "sup-agent-enroll.code");
-  writeFileSync(enrollFile, "synthetic-enroll-code\n", { mode: 0o600 });
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--agent-enroll-code-file", enrollFile, "--retry-enroll"],
+    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
     readyTimeoutMs: 10_000,
     backoffBaseMs: 100,
     backoffMaxMs: 400,
@@ -247,7 +214,7 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
   const again = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--agent-enroll-code-file", enrollFile, "--retry-enroll"],
+    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(again.reused, true);

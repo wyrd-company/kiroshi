@@ -60,6 +60,11 @@ function validateControllerOrigin(value, path, provenance) {
 /** Resolves standalone Agent configuration from a pre-loaded layered config object. */
 export function resolveAgentFromLayered(loaded, { enrollOnly = false } = {}) {
   const { config, provenance } = loaded;
+  if (!config.agent?.state && !config.state && loaded.defaultAgentState) {
+    // Written back so `config show` and the supervisor see the folder the Agent uses.
+    config.agent = { ...config.agent, state: loaded.defaultAgentState };
+    provenance?.set("agent.state", "default");
+  }
   const agent = config.agent ?? {};
   const statePath = agent.state ?? config.state;
   if (!statePath) {
@@ -74,6 +79,8 @@ export function resolveAgentFromLayered(loaded, { enrollOnly = false } = {}) {
   const caCertFile = agent["ca-cert"] ? resolve(agent["ca-cert"]) : null;
   return {
     state: resolve(statePath),
+    // Compared by path, because the supervisor passes the default folder to its child as an explicit --state.
+    defaultState: Boolean(loaded.defaultAgentState) && resolve(statePath) === resolve(loaded.defaultAgentState),
     controller,
     server,
     enrollCodeSource: agent["enroll-code"] ?? null,

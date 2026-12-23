@@ -539,31 +539,42 @@
               </div>
             </div>
 
-            <form id="enroll-code-form" class="editor-card" aria-labelledby="enroll-code-heading" hidden>
-              <h3 id="enroll-code-heading">Create Single-Use Agent Enrollment Code</h3>
-              <div class="form-row">
-                <div class="field">
-                  <label for="enroll-name">Optional display name</label>
-                  <input id="enroll-name" type="text" maxlength="100" placeholder="Build Agent A">
+            <section id="pending-agents" class="editor-card" aria-labelledby="pending-agents-heading" hidden>
+              <h3 id="pending-agents-heading">Agents waiting for approval</h3>
+              <div id="pending-agents-empty">
+                <p>No Agent is waiting. To add one, start it beside its T3 Code server with this Controller's address, and it appears here:</p>
+                <div class="code-box"><code id="agent-start-command"></code></div>
+              </div>
+              <p id="pending-agents-help" hidden>Approve an Agent only if its fingerprint matches the one it printed where it runs. <code>kiroshi fingerprint</code> prints it again; add <code>--state</code> if that Agent was started with it.</p>
+              <ul id="pending-agents-list" class="pending-agents-list"></ul>
+              <details>
+                <summary>Use an enrollment code instead</summary>
+              <form id="enroll-code-form" class="editor-card" aria-label="Create a single-use Agent enrollment code">
+                <div class="form-row">
+                  <div class="field">
+                    <label for="enroll-name">Optional display name</label>
+                    <input id="enroll-name" type="text" maxlength="100" placeholder="Build Agent A">
+                  </div>
+                  <div class="field">
+                    <label for="enroll-ttl">Expires in (seconds)</label>
+                    <input id="enroll-ttl" type="number" min="60" max="86400" value="600">
+                  </div>
                 </div>
-                <div class="field">
-                  <label for="enroll-ttl">Expires in (seconds)</label>
-                  <input id="enroll-ttl" type="number" min="60" max="86400" value="600">
+                <div class="action-row">
+                  <button type="submit" class="btn btn-primary">Generate enrollment code</button>
                 </div>
-              </div>
-              <div class="action-row">
-                <button type="submit" class="btn btn-primary">Generate enrollment code</button>
-              </div>
-              <div id="enroll-code-output" class="code-box" hidden>
-                <span class="code-label">Single-use code</span>
-                <code id="enroll-code-value"></code>
-                <span id="enroll-code-expiry" class="muted"></span>
-              </div>
-            </form>
+                <div id="enroll-code-output" class="code-box" hidden>
+                  <span class="code-label">Single-use code</span>
+                  <code id="enroll-code-value"></code>
+                  <span id="enroll-code-expiry" class="muted"></span>
+                </div>
+              </form>
+              </details>
+            </section>
 
             <div id="agents-empty" class="empty-state" hidden>
               <h3>No visible Agents</h3>
-              <p>Enroll a Kiroshi Agent alongside a T3 Code server, or pair a server through its Agent to see it here.</p>
+              <p>Approved Agents appear here, along with any Agent whose T3 Code server you paired.</p>
             </div>
             <div id="agents-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="agents-caption" hidden>
               <table class="data-table">

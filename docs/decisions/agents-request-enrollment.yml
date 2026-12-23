@@ -1,0 +1,28 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Let Agents request enrollment and have an owner approve them
+relationships:
+  related-to:
+    - service-roles
+    - service-protocol
+description: >-
+  Adding a Kiroshi Agent took a service owner creating a single-use code on the Controller, moving it to the Agent's host, starting the Agent with it, and then approving the Agent anyway. This decision settles how an Agent the Controller has never seen gets enrolled.
+considered-options:
+  "1": >-
+    **Let the Agent request enrollment:** The Agent starts with only the Controller's address, generates its key and asks to enroll. It stays pending, with no access, until an owner compares its fingerprint and approves it.
+  "2": >-
+    **Keep requiring a code:** Only Agents that hold a code from an owner can appear as pending.
+  "3": >-
+    **Approve automatically with a shared credential:** Any Agent that holds an installation-wide secret is approved without an owner.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    The owner's approval, not the code, is what grants an Agent anything, so the code added steps without deciding access. Wyrwood enrolls its agents this way. Option 3 would let one leaked secret bring trusted plugin code to a host nobody reviewed. Codes remain available, because removing them would break installations that use them.
+expected-outcomes:
+  positive:
+    - >-
+        Adding an Agent takes one command on its host and one approval on the Controller, and no secret moves between them.
+  negative:
+    - >-
+        Anyone who can reach the Controller can add a pending request, so the Controller limits them to 50 and an owner has to reject unwanted ones.
+    - >-
+        Owners must compare fingerprints, because a stranger's request can claim any server's name and environment ID.

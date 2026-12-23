@@ -42,12 +42,13 @@ Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its dev
       "role": "agent",
       "controllerOrigin": "https://kiroshi.lan:8443",
       "serverUrl": "http://127.0.0.1:3773",
-      "caCert": "/etc/kiroshi/ca.pem",
-      "enrollCodeFile": "/run/secrets/kiroshi-enroll.code"
+      "caCert": "/etc/kiroshi/ca.pem"
     }
   }
 }
 ```
+
+The Agent requests enrollment on first start and waits until a service owner approves it on the Controller. Set `enrollCodeFile` only to enroll with a single-use code instead.
 
 Never bake secrets or enrollment codes into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` or `enrollCodeFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
 

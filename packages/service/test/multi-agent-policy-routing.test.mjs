@@ -593,8 +593,6 @@ test("combined mode matches separate mode: same access decisions, reach confirma
   fakeServers.add(serverC, "env-c", { label: "Combined Server C" });
   fakeServers.addThread(serverC, "t-c", { title: "Combined Thread C" });
 
-  // Pre-seed enrollment code by starting Controller without combinedServer first? No — combined mode
-  // accepts `agent-enroll-code` OR enrolling via localAgent.enroll(code) after start!
   const controller = await startController({
     scratch,
     provider,
@@ -607,12 +605,9 @@ test("combined mode matches separate mode: same access decisions, reach confirma
     provider.setUser({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
     const anaSession = (await signIn(controller, provider)).done.body.session;
 
-    const codeRes = await controller.api("agents/enrollment-codes", { method: "POST", session: anaSession, body: { name: "agent-c" } });
-    assert.equal(codeRes.status, 201);
     const localAgent = controller.localAgent();
     assert.ok(localAgent, "combined mode starts localAgent");
-    const enrolled = await localAgent.enroll(codeRes.body.code);
-    const agentCId = enrolled.agentId;
+    const { agentId: agentCId } = await waitFor(() => localAgent.enrollment(), { label: "combined agent requested enrollment" });
 
     await applyOwnerChange(controller, anaSession, { kind: "agent.approve", agentId: agentCId });
     await waitFor(() => localAgent.status().reconciled, { label: "combined agent reconciled" });

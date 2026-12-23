@@ -527,7 +527,7 @@ function closeEvents() {
   socket?.close();
 }
 
-/** Follows this user's `configuration` events, reconnecting after an interruption. */
+/** Follows this user's `configuration` and `availability` events, reconnecting after an interruption. */
 function followEvents() {
   closeEvents();
   const session = state.session;
@@ -540,7 +540,12 @@ function followEvents() {
   socket.addEventListener("message", ({ data }) => {
     if (state.events !== socket) return;
     const message = JSON.parse(data);
-    if (message.type === "welcome") send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
+    if (message.type === "welcome") {
+      send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
+      send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
+    }
+    // Agents that ask to enroll, connect or leave announce themselves as availability events.
+    else if (message.subscriptionId === "agents") policyUi.refreshAgents().catch(() => {});
     // A change can land before the subscription starts, so each start reads again too. An error means the
     // session ended: the read answers 401, which signs this page out.
     else if (message.type === "event" || message.type === "subscribed" || message.type === "error") reloadConfiguration();

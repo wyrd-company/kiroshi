@@ -76,6 +76,8 @@ curl -fsS http://127.0.0.1:3780/healthz
 kiroshi status --state ~/.kiroshi/service
 ```
 
+Then open `http://127.0.0.1:3780/controller`, sign in, select **Agents & Tags**, and approve the local Agent waiting there. [Enroll and manage Kiroshi Agents](manage-agents.md) explains the fingerprint check.
+
 ## Next steps
 
 - Understand the Controller, Agent, and trust boundaries in [How Kiroshi works](how-kiroshi-works.md).

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +14,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { resolveAgentConfiguration } from "../src/agent/config.mjs";
 import { generateChallenge, loadEd25519Identity, signChallenge } from "../src/agent/crypto.mjs";
 import { startAgent } from "../src/agent/runtime.mjs";
-import { AGENT_WS_PATH } from "../src/extensions/agents.mjs";
+import { AGENT_WS_PATH, MAX_PENDING_AGENTS } from "../src/extensions/agents.mjs";
 import { resolveConfiguration, startService } from "../src/main.mjs";
 import { makeBuild } from "./support/builds.mjs";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
@@ -587,6 +587,20 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     fake.emit(SERVER_B, { threadId: "tb-2", kind: "thread.updated", data: { step: 2 } });
     assert.ok(await bobWs.next((m) => m.type === "event" && m.event.threadId === "tb-2"));
 
+    // Rejecting a second Agent that asks to run beside Agent B's server leaves B's live subscriptions alone.
+    const rival = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B });
+    const rejected = await controller.api("v1/changes", {
+      method: "POST",
+      session: owner.session,
+      headers: V1,
+      body: { change: { kind: "agent.revoke", agentId: rival.enrollment().agentId } },
+    });
+    assert.deepEqual([rejected.status, rejected.body.outcome], [200, "applied"]);
+    await rival.stop();
+    fake.emit(SERVER_B, { threadId: "tb-3", kind: "thread.updated", data: { step: 3 } });
+    assert.ok(await bobWs.next((m) => m.type === "event" && m.event.threadId === "tb-3"));
+    assert.equal(bobWs.messages.filter((m) => m.type === "subscription_ended").length, 0);
+
     // 7. Revoke connected Agent B -> sends revoke, Agent B ends pairing in 4-step order (deleted), subscription ends with agent_revoked.
     const revokeB = await controller.api("v1/changes", {
       method: "POST",
@@ -701,13 +715,8 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     const owner = await as(controller, OWNER);
     const alice = await as(controller, ALICE);
 
-    // Local Agent is NOT auto-enrolled or auto-approved on startup.
-    assert.equal(controller.localAgent().status().enrolled, false);
-    assert.deepEqual((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents, []);
-
-    // Owner creates an enrollment code and enrolls the local Agent through loopback /ws/agent.
-    const localCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Combined Local" } })).body.code;
-    await controller.localAgent().enroll(localCode);
+    // The local Agent requests enrollment through loopback /ws/agent on startup, like a separate Agent.
+    await waitFor(() => controller.localAgent().enrollment(), { label: "local Agent requested enrollment" });
     const localId = controller.localAgent().enrollment().agentId;
 
     // Local Agent stays pending until owner approves (no authority shortcut from sharing the instance).
@@ -755,6 +764,99 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     assertAllTranscriptsClean(controller);
   } finally {
     await remoteAgent?.stop();
+    await controller.stop();
+  }
+});
+
+test("an Agent requests enrollment without a code and connects once the owner approves it", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A, { label: "Env A" });
+  const controller = await startController({ fake });
+  const agents = [];
+  try {
+    const owner = await as(controller, OWNER);
+    const list = async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents;
+    const change = (body) => controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: body } });
+    const stateDir = join(scratch, "agent-requested");
+
+    // An owner's open page hears about the request.
+    const events = await openEvents(controller);
+    events.send({ type: "hello", apiVersion: "1.1", session: owner.session });
+    await events.next((m) => m.type === "welcome");
+    events.send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
+    await events.next((m) => m.type === "subscribed");
+
+    const agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir });
+    agents.push(agent);
+    const { agentId } = agent.enrollment();
+    assert.ok(await events.next((m) => m.type === "event" && m.subscriptionId === "agents"));
+    events.socket.close();
+
+    const [pending] = await list();
+    assert.deepEqual(
+      [pending.agentId, pending.name, pending.state, pending.fingerprint, pending.connected],
+      [agentId, "Env A", "pending", agent.identity.fingerprint, false],
+    );
+    await waitFor(() => agent.status().lastAuthReason === "pending", { label: "Agent waits for approval" });
+
+    // An Agent that lost the answer to its request asks again with its key and gets the same record.
+    await agent.stop();
+    rmSync(join(stateDir, "identity.json"));
+    const again = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir });
+    agents.push(again);
+    assert.equal(again.enrollment().agentId, agentId);
+    assert.equal((await list()).length, 1);
+
+    assert.equal((await change({ kind: "agent.approve", agentId })).status, 200);
+    await waitFor(async () => (await list())[0].connected, { label: "approved Agent connected" });
+
+    // A revoked Agent cannot ask again with the same key.
+    await change({ kind: "agent.revoke", agentId });
+    await again.stop();
+    rmSync(join(stateDir, "identity.json"));
+    await assert.rejects(
+      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir }),
+      (error) => error.code === "enrollment_refused" && error.reason === "key_revoked",
+    );
+    assertAllTranscriptsClean(controller);
+  } finally {
+    for (const agent of agents) await agent.stop();
+    await controller.stop();
+  }
+});
+
+test("the Controller limits pending enrollment requests, and an earlier protocol still needs a code", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A, { label: "Env A" });
+  const controller = await startController({ fake });
+  const agents = [];
+  const request = async () => {
+    const agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
+    agents.push(agent);
+    await agent.stop();
+    return agent;
+  };
+  try {
+    const owner = await as(controller, OWNER);
+    // The Agent stops with an actionable error when the connection settles on 1.1, as with a 0.2.0 Controller.
+    await assert.rejects(
+      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, protocolVersion: "1.1" }),
+      (error) => error.code === "version_mismatch" && /needs an enrollment code/u.test(error.message),
+    );
+
+    for (let i = 0; i < MAX_PENDING_AGENTS; i += 1) await request();
+    await assert.rejects(request(), (error) => error.reason === "too_many_pending");
+
+    // Rejecting one makes room, and an owner's code is not subject to the limit.
+    const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
+    agents.push(await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code }));
+    for (const agent of [agents[0], agents.at(-1)]) {
+      await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.revoke", agentId: agent.enrollment().agentId } } });
+    }
+    await request();
+    assertAllTranscriptsClean(controller);
+  } finally {
+    for (const agent of agents) await agent.stop();
     await controller.stop();
   }
 });
@@ -869,6 +971,34 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
 
     const fp = await exec(process.execPath, [BIN, "fingerprint", "--state", cliState]);
     assert.match(fp.stdout, /^fingerprint: SHA256:[A-Za-z0-9_-]{43}\npublic key: [A-Za-z0-9_-]+\n$/u);
+
+    // A first start needs only the two addresses: the Agent keeps its state in the default private folder.
+    const env = { ...process.env, XDG_STATE_HOME: join(scratch, "xdg-state"), XDG_CONFIG_HOME: join(scratch, "xdg-config") };
+    const addresses = ["--agent-controller", controller.origin, "--agent-server", t3Url];
+    const bare = await exec(process.execPath, [BIN, "agent", ...addresses, "--enroll-only"], { env });
+    const bareFingerprint = JSON.parse(bare.stdout.split("\n").find((line) => line.includes('"agent-enrolled"'))).fingerprint;
+    const defaultState = join(scratch, "xdg-state", "kiroshi", "agent");
+    assert.equal(statSync(defaultState).mode & 0o777, 0o700);
+    assert.ok((await exec(process.execPath, [BIN, "fingerprint"], { env })).stdout.includes(bareFingerprint));
+    const shown = JSON.parse((await exec(process.execPath, [BIN, "config", "show", "--json", "--role", "agent", ...addresses], { env })).stdout);
+    assert.equal(shown.config.agent.state, defaultState);
+    // An Agent for another server must not take over that identity.
+    await assert.rejects(
+      exec(process.execPath, [BIN, "agent", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9", "--enroll-only"], { env }),
+      (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr),
+    );
+    try {
+      // The supervisor hands its child the default folder explicitly; the check still applies.
+      await assert.rejects(
+        exec(process.execPath, [BIN, "supervise", "start", "--role", "agent", "--supervisor-max-restarts", "0", "--supervisor-ready-timeout", "10s", "--", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9"], { env }),
+        (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr + readFileSync(join(defaultState, "supervisor.log"), "utf8")),
+      );
+      // For the same server, the supervised Agent keeps its enrollment.
+      await exec(process.execPath, [BIN, "supervise", "start", "--role", "agent", "--", ...addresses], { env });
+      assert.match(readFileSync(join(defaultState, "supervisor.log"), "utf8"), new RegExp(`"agent-ready".*"enrolled":true.*${bareFingerprint}`, "u"));
+    } finally {
+      await exec(process.execPath, [BIN, "supervise", "stop", "--role", "agent"], { env });
+    }
 
     // Standalone CLI process stays alive across `pending` authentication failures, reconnects once
     // approved, and shuts down cleanly on SIGTERM.

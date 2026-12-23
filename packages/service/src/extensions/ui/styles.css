@@ -834,3 +834,21 @@ textarea {
     scroll-behavior: auto !important;
   }
 }
+
+.pending-agents-list {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-agents-list li {
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+}
+
+.pending-agent-fingerprint {
+  overflow-wrap: anywhere;
+}

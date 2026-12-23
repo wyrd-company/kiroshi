@@ -64,16 +64,14 @@ docker run -d --name kiroshi-agent \
   --network container:<t3-server-container> \
   -v kiroshi-agent-state:/var/lib/kiroshi \
   -v /etc/kiroshi/ca.pem:/tls/ca.pem:ro \
-  -v /etc/kiroshi/enroll.code:/run/secrets/enroll.code:ro \
   -e KIROSHI_ROLE=agent \
   -e KIROSHI_AGENT_CONTROLLER=https://kiroshi.lan:8443 \
   -e KIROSHI_AGENT_SERVER=http://127.0.0.1:3773 \
   -e KIROSHI_AGENT_CA_CERT=/tls/ca.pem \
-  -e KIROSHI_AGENT_ENROLL_CODE_FILE=/run/secrets/enroll.code \
   ghcr.io/wyrd-company/kiroshi:latest
 ```
 
-After enrollment and owner approval (see [Enroll and manage Kiroshi Agents](manage-agents.md)), remove the single-use enrollment code file and omit `KIROSHI_AGENT_ENROLL_CODE_FILE` on future container replacements.
+The Agent requests enrollment and waits until a service owner approves it (see [Enroll and manage Kiroshi Agents](manage-agents.md)). Replacement containers keep the enrollment in the `kiroshi-agent-state` volume.
 
 ## Verify the deployment
 

@@ -74,6 +74,13 @@ function resolveDefaultUserConfigPath(env, homeDir) {
   return join(homeDir, ".config", "kiroshi", "config.yml");
 }
 
+/** The standalone Agent's state folder when none is configured, or null without a home folder. */
+function resolveDefaultAgentState(env, homeDir) {
+  const xdg = env.XDG_STATE_HOME;
+  if (typeof xdg === "string" && xdg.length > 0 && isAbsolute(xdg)) return join(xdg, "kiroshi", "agent");
+  return homeDir ? join(homeDir, ".local", "state", "kiroshi", "agent") : null;
+}
+
 function getNested(obj, segments) {
   let cursor = obj;
   for (const seg of segments) {
@@ -1281,6 +1288,7 @@ export function loadLayeredConfig({
   }
 
   return {
+    defaultAgentState: resolveDefaultAgentState(env, homeDir),
     config: effective,
     provenance,
     files: loadedFiles,

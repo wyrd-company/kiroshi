@@ -134,6 +134,56 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
+    name: "an Agent requests enrollment without a code",
+    frames: [
+      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
+      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrolled", agentId: "agent-a", fingerprint: "SHA256:ZmluZ2VycHJpbnQ", controllerKey: "Y29udHJvbGxlci1rZXk", signature: "Y29udHJvbGxlci1zaWduYXR1cmU" }),
+    ],
+    violates: [],
+  },
+  {
+    name: "a request without a code is refused while too many Agents await approval",
+    frames: [
+      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
+      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "too_many_pending" }),
+    ],
+    violates: [],
+  },
+  {
+    name: "protocol 1.1 does not define a request without a code",
+    frames: [
+      a({ type: "hello", protocol: "1.1" }),
+      c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrolled", agentId: "agent-a", fingerprint: "SHA256:ZmluZ2VycHJpbnQ", controllerKey: "Y29udHJvbGxlci1rZXk", signature: "Y29udHJvbGxlci1zaWduYXR1cmU" }),
+    ],
+    violates: ["version-defines"],
+  },
+  {
+    name: "protocol 1.1 does not define the refusal too_many_pending",
+    frames: [
+      a({ type: "hello", protocol: "1.1" }),
+      c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", code: "enroll-spent", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "too_many_pending" }),
+    ],
+    violates: ["version-defines"],
+  },
+  {
+    name: "protocol 1.1 does not define the refusal key_revoked",
+    frames: [
+      a({ type: "hello", protocol: "1.1" }),
+      c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", code: "enroll-spent", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "key_revoked" }),
+    ],
+    violates: ["version-defines"],
+  },
+  {
     name: "a spent or expired enrollment code is refused and closes the connection",
     frames: [
       a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),

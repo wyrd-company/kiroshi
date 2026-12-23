@@ -195,9 +195,9 @@ async function runAgentCommand(loaded, env = process.env) {
     });
   }
   try {
-    runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll, requireEnrollmentOrCode: true });
+    runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll });
   } catch (error) {
-    fail(error?.code === "ENROLLMENT_REQUIRED" ? 2 : 3, error.message);
+    fail(3, error.message);
   }
   if (pendingSignal) {
     shutdown(pendingSignal);
@@ -295,8 +295,11 @@ try {
 
 const effectiveState =
   loaded.config.role === "agent"
-    ? (loaded.config.agent?.state ?? loaded.config.state)
-    : (loaded.config.state ?? loaded.config.agent?.state);
+    ? (loaded.config.agent?.state ?? loaded.config.state ?? loaded.defaultAgentState)
+    : (loaded.config.state ??
+      loaded.config.agent?.state ??
+      // `kiroshi agent` needs no role setting, so its fingerprint is found without one too.
+      (command === "fingerprint" && existsSync(join(loaded.defaultAgentState ?? "", AGENT_KEY_FILE)) ? loaded.defaultAgentState : undefined));
 
 if (command === "fingerprint" || command === "status") {
   if (!effectiveState) fail(2, "Set state (--state, KIROSHI_STATE, or config.yml).");

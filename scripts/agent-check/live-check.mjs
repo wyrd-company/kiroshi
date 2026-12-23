@@ -576,8 +576,7 @@ async function main() {
   const combApi = api(combinedOrigin);
   const combOwner = await signInViaDex(combinedOrigin, USERS.owner);
   const combAlice = await signInViaDex(combinedOrigin, USERS.alice);
-  const combCode = (await combApi("agents/enrollment-codes", { method: "POST", session: combOwner.session, body: { name: "Combined Local" } })).body.code;
-  await combined.localAgent().enroll(combCode);
+  await waitFor("combined local Agent requested enrollment", () => combined.localAgent().enrollment());
   const localId = combined.localAgent().enrollment().agentId;
   const combPending = (await combApi("v1/agents", { session: combOwner.session, headers: V1 })).body.agents.find((a) => a.agentId === localId);
   await combApi("v1/changes", { method: "POST", session: combOwner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: localId } } });
