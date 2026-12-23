@@ -272,6 +272,7 @@ RUN chmod +x /tmp/feature/*.sh && env ${envArgs} /tmp/feature/install.sh && rm -
   const tag = `kiroshi-feat-layer-verify:${version}`;
   createdImages.push(tag);
   await execFileAsync("docker", ["build", "--network", "host", "-q", "-t", tag, extractDir], { maxBuffer: 16 * 1024 * 1024 });
+  await execFileAsync("bash", [join(REPO_ROOT, "scripts", "packaging", "check-sudo-no-all.sh"), tag]);
   const { stdout: verOut } = await execFileAsync("docker", ["run", "--rm", "--user", "vscode", "--entrypoint", "kiroshi", tag, "version", "--json"]);
   const verJson = JSON.parse(verOut.trim());
   assert.equal(verJson.version, version);

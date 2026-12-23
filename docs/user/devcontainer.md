@@ -70,7 +70,7 @@ kiroshi-update
 
 It installs the latest release beside the running one, restarts the service on it, and checks that it stays running. The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
 
-- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too; the previous version stays installed.
+- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too; the last version that worked stays installed, and a failed update names it.
 - Install now and restart later: `kiroshi-update --no-restart`.
 - See the selected, running, and installed versions: `kiroshi-update --status`.
 

@@ -69,6 +69,26 @@ running_version() {
     { tr '\0' '\n' <"/proc/${pid}/cmdline"; } 2>/dev/null | sed -n "1s|^${root}/versions/\([^/]*\)/node\$|\1|p" || true
 }
 
+# s6 restarts a service that exits, so only a process that has lasted counts as working.
+working_version() {
+    local pid age
+    pid="$(running_pid)"
+    [ -n "${pid}" ] || return 0
+    age="$(ps -o etimes= -p "${pid}" || true)"
+    [ "${age:-0}" -lt 5 ] || running_version
+}
+
+# "known-good" links to the last version that worked. It stays put while a version that never worked
+# is selected, so it is the one to go back to.
+known_good_version() {
+    [ ! -d "${root}/known-good/" ] || basename "$(readlink "${root}/known-good")"
+}
+
+link_version() {
+    ln -s "versions/$2" "${scratch}/$1"
+    mv -T "${scratch}/$1" "${root}/$1"
+}
+
 if [ "${status}" = true ]; then
     running="$(running_version)"
     printf 'selected version: %s\n' "$(selected_version)"
@@ -146,6 +166,7 @@ release="$(jq -ec --arg version "${version}" '.versions[$version]' "${scratch}/p
 # Only the installer sets KIROSHI_PACKAGE_INTEGRITY. A copy that is already installed was not checked
 # against it, so it is replaced.
 integrity="${KIROSHI_PACKAGE_INTEGRITY:-}"
+new=false
 if [ -n "${integrity}" ] || [ ! -d "${root}/versions/${version}" ]; then
     minimum_node="$(jq -r '.engines.node // ""' <<<"${release}")"
     [[ "${minimum_node}" =~ ^\>=([0-9]+\.[0-9]+\.[0-9]+)$ ]] \
@@ -173,28 +194,33 @@ if [ -n "${integrity}" ] || [ ! -d "${root}/versions/${version}" ]; then
     [ "${reported}" = "${version}" ] || err "The installed package reports version '${reported}', expected ${version}."
     rm -rf "${root}/versions/${version}"
     mv "${scratch}/version" "${root}/versions/${version}"
+    new=true
 fi
 
+working="$(working_version)"
+[ -z "${working}" ] || link_version known-good "${working}"
 previous="$(selected_version)"
-ln -s "versions/${version}" "${scratch}/current"
-mv -T "${scratch}/current" "${root}/current"
+known_good="$(known_good_version)"
+link_version current "${version}"
 log "Selected Kiroshi ${version}."
 
-# Each version takes over 200 MB. Keep the one to go back to and the one still running.
-running="$(running_version)"
-for installed in "${root}/versions"/*; do
-    case "${installed##*/}" in
-        "${version}"|"${previous}"|"${running}") ;;
-        *) rm -rf "${installed}" ;;
-    esac
-done
+# Each version takes over 200 MB, so a new one replaces those that are no longer needed.
+if [ "${new}" = true ]; then
+    running="$(running_version)"
+    for installed in "${root}/versions"/*; do
+        case "${installed##*/}" in
+            "${version}"|"${previous}"|"${known_good}"|"${running}") ;;
+            *) rm -rf "${installed}" ;;
+        esac
+    done
+fi
 
 [ "${restart}" = true ] || exit 0
 if [ ! -d "${service_dir}" ] || [ -z "$(running_pid)" ]; then
     log "The service is not running; it uses ${version} when it next starts."
     exit 0
 fi
-if [ "$(running_version)" = "${version}" ]; then
+if [ "${working}" = "${version}" ]; then
     log "The service already runs ${version}."
     exit 0
 fi
@@ -206,16 +232,18 @@ else
         || err "Unable to restart the service. Run 's6-svc -r ${service_dir}' as root to start ${version}."
 fi
 
-# s6 restarts a service that exits, so only a process that survives counts as started.
 for _ in $(seq 1 30); do
     if [ "$(running_version)" = "${version}" ]; then
         pid="$(running_pid)"
         sleep 5
         if [ -n "${pid}" ] && [ "$(running_pid)" = "${pid}" ]; then
+            link_version known-good "${version}"
             log "The service runs Kiroshi ${version}."
             exit 0
         fi
     fi
     sleep 1
 done
-err "Kiroshi ${version} does not stay running; see the container log. To go back, run: kiroshi-update ${previous}"
+go_back="${known_good:-${previous}}"
+[ "${go_back}" != "${version}" ] || err "Kiroshi ${version} does not stay running; see the container log."
+err "Kiroshi ${version} does not stay running; see the container log. To go back, run: kiroshi-update ${go_back}"

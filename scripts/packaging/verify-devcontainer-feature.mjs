@@ -156,6 +156,9 @@ const NODE = `/home/${USER}/.local/share/kiroshi/current/node`;
 let registryProcess = null;
 let registryUrl = null;
 
+/** The devcontainers check that no user may run arbitrary commands through sudo. */
+const checkSudo = (tag) => execFileAsync("bash", [join(REPO_ROOT, "scripts", "packaging", "check-sudo-no-all.sh"), tag]);
+
 /** Builds a Dev Container image on the s6-overlay base with the Feature's own `install.sh`. */
 async function buildFeatureImage({ tag, options, before = "", after = "" }) {
   const ctx = mkdtempSync(join(scratch, "devc-ctx-"));
@@ -174,7 +177,7 @@ ${after}
   );
   createdImages.push(tag);
   await execFileAsync("docker", ["build", "-q", "-t", tag, ctx], { maxBuffer: 64 * 1024 * 1024 });
-  await execFileAsync("bash", [join(REPO_ROOT, "scripts", "packaging", "check-sudo-no-all.sh"), tag]);
+  await checkSudo(tag);
 }
 
 /** Runs a command as the development user and returns its result without throwing. */
@@ -318,13 +321,20 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(serviceProcess(name).pid, pid);
   assert.match(execUser(name, "kiroshi-update", "--status"), new RegExp(`selected version: ${nextVersion}\nrunning version: ${version}`, "u"));
   assert.equal(asUser(name, "kiroshi-update", version).status, 0);
+  // Staged first, then retried while it keeps exiting: the way back is always the version that worked.
+  assert.equal(asUser(name, "kiroshi-update", "--no-restart", brokenVersion).status, 0);
   const broken = asUser(name, "kiroshi-update", brokenVersion);
   assert.equal(broken.status, 1, broken.stdout);
-  assert.match(broken.stderr, new RegExp(`does not stay running.*kiroshi-update ${version}`, "u"));
+  assert.match(broken.stderr, new RegExp(`does not stay running.*kiroshi-update ${version}\n`, "u"));
+  assert.equal(asUser(name, "kiroshi-update", "--no-restart", brokenVersion).status, 0);
+  // A further release installed meanwhile must not push out the version that worked.
+  assert.equal(asUser(name, "kiroshi-update", "--no-restart", nextVersion).status, 0);
+  assert.ok(execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n").includes(version));
+  assert.equal(execUser(name, "readlink", `/home/${USER}/.local/share/kiroshi/known-good`), `versions/${version}`);
   assert.equal(asUser(name, "kiroshi-update", version).status, 0);
   await waitUntil(() => health()?.version === version, "health after going back");
   const installed = execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n");
-  assert.deepEqual(installed.sort(), [version, brokenVersion].sort(), "only the selected and previous versions are kept");
+  assert.deepEqual(installed.sort(), [version, brokenVersion, nextVersion].sort());
   console.log("PASS install: refused bad updates, queued one, reported a release that cannot run, and went back");
 }
 
@@ -769,6 +779,7 @@ try {
   const ctrlImage = `kiroshi-feat-ctrl:${runId}`;
   createdImages.push(ctrlImage);
   buildKiroshiImage({ tag: ctrlImage, npmArtifactFile: join(packOut, version, "npm-artifact.json") });
+  await checkSudo(ctrlImage);
 
   const sharedOrigin = "https://kiroshi.lan:8443";
   const ctrlVol = `kiroshi-feat-ctrl-vol-${runId}`;

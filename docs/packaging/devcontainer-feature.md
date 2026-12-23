@@ -10,6 +10,7 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 | --- | --- |
 | `~/.local/share/kiroshi/versions/<version>` | One npm installation per version, owned by the service user, with a `node` link to its runtime |
 | `~/.local/share/kiroshi/current` | Link to the selected version |
+| `~/.local/share/kiroshi/known-good` | Link to the last version that stayed running, which `kiroshi-update` names as the one to go back to |
 | `~/.local/share/kiroshi/node/<version>` | Private Node.js, downloaded only when the container's own is too old |
 | `/usr/local/bin/kiroshi` | Runs the selected version |
 | `/usr/local/bin/kiroshi-service` | Starts the service in the foreground |
@@ -20,7 +21,7 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 | `/etc/sudoers.d/kiroshi` | Lets the service user restart this one service and nothing else; the installer adds `sudo` when the image has none |
 | `/var/lib/kiroshi` | State, on the declared volume |
 
-`kiroshi-update` installs into a new directory and switches the link last, so a release that fails to install leaves the selected and running version alone. A release that installs but does not stay running remains selected: the command exits with an error that names the previous version, and `kiroshi-update <previous version>` restores it. The previous version stays installed for this. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.
+`kiroshi-update` installs into a new directory and switches the link last, so a release that fails to install leaves the selected and running version alone. A release that installs but does not stay running remains selected: the command exits with an error that names the last version that stayed running, and `kiroshi-update <that version>` restores it. That version stays installed until another one has worked. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.
 
 ## Verify a change
 
