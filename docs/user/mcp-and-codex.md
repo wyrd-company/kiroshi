@@ -1,7 +1,7 @@
 ---
 title: Use MCP tools and Codex adapters
 product: kiroshi
-order: 3
+order: 4
 ---
 
 # Use MCP tools and Codex adapters
@@ -35,13 +35,13 @@ Replace `<session-token>` with a Kiroshi user session (`kiroshi_`) or an approve
 The local stdio adapter runs beside Codex on a T3 Code server host, speaks MCP JSON-RPC 2.0 over stdin/stdout, and authenticates to the Controller without passing credentials in process arguments or model inputs.
 
 1. Register an adapter for one paired server using your signed-in Kiroshi user session (`POST /api/adapters` with `{ "name": "<label>", "environmentId": "<env-id>" }`). The Controller returns a `kadapter_` token once.
-2. Store the registration token in the OS keychain (or a strict mode-`0600` file via `--keychain`):
+2. Store the registration token in the OS keychain (or a strict mode-`0600` file via `--mcp-adapter-keychain`):
 
 ```sh
 printf '%s\n' "$KIROSHI_ADAPTER_TOKEN" | \
   kiroshi mcp-adapter store-registration \
-  --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json
+  --mcp-adapter-adapter-id "<adapter-id>" \
+  --mcp-adapter-keychain ~/.kiroshi/codex-keychain.json
 ```
 
 3. Start the adapter with `T3CODE_THREAD_ID` set. When no cached thread session exists, `--request-tools` submits a request for your explicit approval and waits to claim the resulting `kthread_` credential:
@@ -49,11 +49,11 @@ printf '%s\n' "$KIROSHI_ADAPTER_TOKEN" | \
 ```sh
 T3CODE_THREAD_ID="<thread-id>" \
   kiroshi mcp-adapter \
-  --controller http://127.0.0.1:3780 \
-  --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json \
+  --mcp-adapter-controller http://127.0.0.1:3780 \
+  --mcp-adapter-adapter-id "<adapter-id>" \
+  --mcp-adapter-keychain ~/.kiroshi/codex-keychain.json \
   --request-tools '[{"pluginId":"example.codex","tool":"inspect-thread"}]' \
-  --ttl-ms 900000
+  --mcp-adapter-ttl 15m
 ```
 
 4. Approve the pending request as the owning user through `GET /api/thread-sessions/requests` and `POST /api/thread-sessions/requests/<requestId>/approve`.
@@ -62,9 +62,9 @@ T3CODE_THREAD_ID="<thread-id>" \
 ```sh
 T3CODE_THREAD_ID="<thread-id>" \
   kiroshi mcp-adapter \
-  --controller http://127.0.0.1:3780 \
-  --adapter-id "<adapter-id>" \
-  --keychain ~/.kiroshi/codex-keychain.json \
+  --mcp-adapter-controller http://127.0.0.1:3780 \
+  --mcp-adapter-adapter-id "<adapter-id>" \
+  --mcp-adapter-keychain ~/.kiroshi/codex-keychain.json \
   --renew --renew-only
 ```
 

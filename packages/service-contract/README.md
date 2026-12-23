@@ -9,6 +9,7 @@
 | [`src/versions.ts`](src/versions.ts), [`src/names.ts`](src/names.ts), [`src/ranges.ts`](src/ranges.ts) | Contract versions and the rule that accepts one, qualified operation names, and the range grammar runtime requirements use. |
 | [`src/model.ts`](src/model.ts) | The form in which an implementation presents its records to the rules. |
 | [`src/decide.ts`](src/decide.ts) | `decideCall` and `decideSubscription`: the access decision, in its order, before anything is dispatched. |
+| [`src/configuration.ts`](src/configuration.ts), [`src/packages.ts`](src/packages.ts) | Layered configuration: plugin settings schemas, how a team base tightens them, resolution, provenance and rollback; and plugin manifests, trust, pins and host operation inputs. |
 | [`src/assignment.ts`](src/assignment.ts), [`src/changes.ts`](src/changes.ts) | Effective assignment with the bindings that explain it, what each user may see, and owner changes with their confirmations and refusals. |
 | [`src/reads.ts`](src/reads.ts), [`src/calls.ts`](src/calls.ts), [`src/results.ts`](src/results.ts) | What each kind of caller may read, call IDs and cancellation kept per caller, and releasing a result only when it matches its operation. |
 | [`src/protocol.ts`](src/protocol.ts), [`src/routing.ts`](src/routing.ts) | The order of Agent protocol messages, as a checker over transcripts, and which connection carries what. |

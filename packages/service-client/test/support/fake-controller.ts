@@ -45,6 +45,7 @@ import type {
   CallerModel,
   CallLedger,
   ClientMessage,
+  ConfigurationEvent,
   ControllerModel,
   OperationDescriptor,
   ReadResource,
@@ -93,6 +94,8 @@ export interface FakeController {
   /** Calls the fake is holding until they are cancelled, by `<caller key> <call ID>`. */
   readonly held: ReadonlyMap<string, unknown>;
   state: ControllerModel;
+  /** Sends every configuration subscription its next event. */
+  changeConfiguration(event: ConfigurationEvent): void;
   /** Delivers a thread event observed through a pairing to the subscriptions it reaches. */
   emit(pairingId: string, event: ThreadEvent): void;
   /** Sends a raw message on every event connection, to test the client's own checks. */
@@ -165,6 +168,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
   let ledger: CallLedger = emptyLedger;
   let threads: ThreadSubscription[] = [];
   let availabilities: AvailabilitySubscription[] = [];
+  const configurations = new Map<string, number>();
   const owners = new Map<string, WebSocket>();
 
   const check = (definition: string, value: unknown, side: string): void => {
@@ -193,6 +197,12 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
     ran,
     held,
     state: START,
+    changeConfiguration(event) {
+      for (const [subscriptionId, seq] of configurations) {
+        configurations.set(subscriptionId, seq + 1);
+        send(owners.get(subscriptionId), { type: "event", subscriptionId, seq: seq + 1, event });
+      }
+    },
     emit(pairingId, event) {
       const pairing = pairings.find((candidate) => candidate.pairingId === pairingId)!;
       const result = deliverThreadEvent(threads, pairing, event);
@@ -373,12 +383,15 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
         owners.set(message.subscriptionId, socket);
         if (message.topic === "thread") {
           threads.push({ subscriptionId: message.subscriptionId, userId: caller.userId, environmentId: message.environmentId, ...(message.threadId !== undefined && { threadId: message.threadId }), seq: 0 });
+        } else if (message.topic === "configuration") {
+          configurations.set(message.subscriptionId, 0);
         } else {
           availabilities.push(openAvailability(fake.state, message.subscriptionId, caller.enabled, caller.pairings));
         }
         return send(socket, { type: "subscribed", subscriptionId: message.subscriptionId });
       }
       if (message.type === "unsubscribe") {
+        configurations.delete(message.subscriptionId);
         threads = threads.filter((subscription) => subscription.subscriptionId !== message.subscriptionId);
         availabilities = availabilities.filter((subscription) => subscription.subscriptionId !== message.subscriptionId);
         return send(socket, { type: "subscription_ended", subscriptionId: message.subscriptionId });

@@ -24,13 +24,14 @@ import {
   type ThreadScope,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation } from "./activation.ts";
+import { getKiroshiActivation, pluginSettingsHref } from "./activation.ts";
 import {
   useContributionHostBridge,
   useKiroshiActivationState,
   usePluginSuspensionReason,
   useSuspendedContributions,
 } from "./activation-react.ts";
+import type { PluginSettingsHostCalls } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
 import {
@@ -38,7 +39,7 @@ import {
   type RightPanelSurface,
 } from "../../rightPanelStore";
 
-type Point = "thread-details-widget" | "right-panel-tab";
+type Point = "thread-details-widget" | "right-panel-tab" | "settings-section";
 
 const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",
@@ -50,7 +51,7 @@ const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
 
 function useViewNavigation(
   pluginId: string,
-): Pick<HostByPoint[Point], "openThread" | "openPage"> {
+): Pick<HostByPoint[Point], "openThread" | "openPage" | "openSettings"> {
   const router = useRouter();
   return {
     openThread: (thread) => {
@@ -61,21 +62,29 @@ function useViewNavigation(
     openPage: (pageId, location) => {
       router.history.push(pageHref(pluginId, pageId, location));
     },
+    openSettings: () => {
+      router.history.push(pluginSettingsHref(pluginId));
+    },
   };
 }
 
-function ContributionView<P extends Point>({
+export function ContributionView<P extends Point>({
   contribution,
   scope,
   focusRequest,
   onClose,
   onFocusLeave,
+  onStateChange,
+  settingsCalls,
 }: {
   contribution: RegisteredContribution<P>;
   scope: ScopeByPoint[P];
   focusRequest?: PanelFocusRequest | undefined;
   onClose?: (() => void) | undefined;
   onFocusLeave?: ((element: HTMLElement) => void) | undefined;
+  onStateChange?: ((state: ContributionState) => void) | undefined;
+  /** The settings writes only a settings section can make. */
+  settingsCalls?: PluginSettingsHostCalls | undefined;
 }) {
   const view = useRef<HostedView<P> | null>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -96,11 +105,15 @@ function ContributionView<P extends Point>({
         ...hostBridge,
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
+        ...settingsCalls,
       } as HostByPoint[P],
       onStateChange: (next) => {
         latestState = next;
         pendingFailureFocus.current = null;
-        if (!disposed) setState(next);
+        if (!disposed) {
+          setState(next);
+          onStateChange?.(next);
+        }
       },
       onFocusLeave: () => {
         if (latestState?.status === "failed" || latestState?.status === "unavailable") {

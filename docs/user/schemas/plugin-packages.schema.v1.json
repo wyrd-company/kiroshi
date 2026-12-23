@@ -162,6 +162,26 @@
       "required": ["name", "operation", "schedule", "scope", "target"],
       "additionalProperties": false
     },
+    "TriggerEvent": {
+      "description": "Server-side lifecycle event a backend trigger can subscribe to.",
+      "type": "string",
+      "enum": ["thread.created"]
+    },
+    "ManifestTrigger": {
+      "description": "A server-side event trigger declared by a plugin's backend manifest.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/OperationName" },
+        "event": { "$ref": "#/$defs/TriggerEvent" },
+        "operation": { "$ref": "#/$defs/QualifiedOperationName" },
+        "target": {
+          "type": "string",
+          "enum": ["controller", "thread-server"]
+        }
+      },
+      "required": ["name", "event", "operation", "target"],
+      "additionalProperties": false
+    },
     "BackendEntryPoint": {
       "description": "Optional backend entry point run inside a disposable worker process.",
       "type": "object",
@@ -181,6 +201,10 @@
         "jobs": {
           "type": "array",
           "items": { "$ref": "#/$defs/ManifestJob" }
+        },
+        "triggers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestTrigger" }
         }
       },
       "required": ["runtime", "module", "backendContract", "operations"],
@@ -198,6 +222,10 @@
           "additionalProperties": { "$ref": "#/$defs/VersionRange" }
         },
         "access": { "$ref": "#/$defs/AccessDeclaration" },
+        "configuration": {
+          "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/PluginConfigurationSchema",
+          "description": "The plugin's named settings and cross-setting constraints, which `Settings → Plugins` renders and the Controller validates."
+        },
         "frontend": { "$ref": "#/$defs/FrontendEntryPoint" },
         "backend": { "$ref": "#/$defs/BackendEntryPoint" }
       },

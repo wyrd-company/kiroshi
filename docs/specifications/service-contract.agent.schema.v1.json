@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.0",
+  "title": "Kiroshi Agent protocol 1.1",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [{ "$ref": "#/$defs/AgentMessage" }, { "$ref": "#/$defs/ControllerMessage" }],
   "$defs": {
@@ -16,12 +16,12 @@
       "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
     },
     "HostOperationName": {
-      "description": "A host operation Kiroshi defines.",
-      "enum": ["state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"]
+      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1.",
+      "enum": ["config.read", "state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"]
     },
     "CallerKind": {
-      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session.",
-      "enum": ["user", "job", "thread-session"]
+      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1).",
+      "enum": ["user", "job", "thread-session", "trigger"]
     },
     "Caller": {
       "type": "object",

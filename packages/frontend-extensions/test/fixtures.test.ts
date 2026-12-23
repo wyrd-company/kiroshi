@@ -18,7 +18,7 @@ import {
   matchesFieldFilter,
   threadKey,
 } from "../src/index.ts";
-import type { ContributionHost, RightPanelTabHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
+import type { ContributionHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
 import companion, { COMPANION_PLUGIN_ID, syntheticTurns } from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic, { SYNTHETIC_PLUGIN_ID, syntheticStatus } from "../fixtures/synthetic-plugin.ts";
@@ -35,6 +35,14 @@ const registry = createRegistry([
 const threadA: ThreadRef = { environmentId: "env-a", threadId: "thread-1" };
 const threadB: ThreadRef = { environmentId: "env-b", threadId: "thread-1" };
 
+function settingsScope(effective: Record<string, unknown>, status: "active" | "inactive"): unknown {
+  return {
+    pluginId: SYNTHETIC_PLUGIN_ID,
+    settings: { effective, provenance: { enabled: null, settings: {} }, conflicts: [], revisions: { baseRevision: 1, personalRevision: 0 } },
+    targets: [{ target: { kind: "controller" }, status }],
+  };
+}
+
 const scopes: { readonly [P in ViewPointId]: readonly [unknown, unknown] } = {
   "sidebar-widget": [
     { activeThread: threadA, activeProject: { environmentId: "env-a", projectId: "project-1" } },
@@ -49,6 +57,7 @@ const scopes: { readonly [P in ViewPointId]: readonly [unknown, unknown] } = {
     { thread: threadA, project: null, isServerThread: true, visible: true },
     { thread: threadA, project: null, isServerThread: true, visible: false },
   ],
+  "settings-section": [settingsScope({}, "active"), settingsScope({ greeting: "hello" }, "inactive")],
 };
 
 const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } = {
@@ -56,15 +65,24 @@ const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } =
   "sidebar-page": ["path /", "path /recent?page=2"],
   "thread-details-widget": ["thread env-a/thread-1; project env-a/project-1; server", "thread env-b/thread-1; project none; draft"],
   "right-panel-tab": ["thread env-a/thread-1; project none; server; visible", "thread env-a/thread-1; project none; server; hidden"],
+  "settings-section": ["settings {}; 0 conflicts; 1/1 targets active", 'settings {"greeting":"hello"}; 0 conflicts; 0/1 targets active'],
 };
 
-function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & ContributionHost {
+function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & SettingsSectionHost & ContributionHost {
   return {
     reportError: (message) => log.push(`reportError ${message}`),
     openThread: (thread) => log.push(`openThread ${threadKey(thread)}`),
     openPage: (pageId, location) => log.push(`openPage ${pageId} ${JSON.stringify(location ?? {})}`),
     navigate: (location, options) => log.push(`navigate ${JSON.stringify(location)} ${JSON.stringify(options ?? {})}`),
     close: () => log.push("close"),
+    updateSettings: async (patch) => {
+      log.push(`updateSettings ${JSON.stringify(patch)}`);
+      return { ok: false, code: "revision_conflict", message: "Changed elsewhere." };
+    },
+    resetSetting: async (key) => {
+      log.push(`resetSetting ${key}`);
+      return { ok: false, code: "revision_conflict", message: "Changed elsewhere." };
+    },
   };
 }
 
@@ -173,12 +191,12 @@ describe("companion fixture", () => {
 
 describe("specification example", () => {
   it("is fixtures/spec-example.ts, which registers and mounts", async () => {
-    const specification = await readFile(new URL("../../../docs/specifications/frontend-extensions.yml", import.meta.url), "utf8");
-    const block = /```ts\n([\s\S]*?)\n  ```/.exec(specification)?.[1];
-    assert.ok(block, "the specification has a TypeScript example");
+    const design = await readFile(new URL("../../../docs/technical-designs/frontend-extension-runtime.yml", import.meta.url), "utf8");
+    const block = /```ts\n([\s\S]*?)\n    ```/.exec(design)?.[1];
+    assert.ok(block, "the frontend extension runtime design has a TypeScript example");
     const example = block
       .split("\n")
-      .map((line) => line.replace(/^ {2}/, ""))
+      .map((line) => line.replace(/^ {4}/, ""))
       .join("\n")
       .replace('from "@wyrd-company/kiroshi-frontend-extensions"', 'from "../src/index.ts"');
     assert.equal(`${example}\n`, await readFile(new URL("spec-example.ts", FIXTURES), "utf8"));

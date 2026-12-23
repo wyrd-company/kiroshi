@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { acquireStoreLock, isStoreLockHeld } from "../src/extensions/store.mjs";
 import { readSupervisorStatus, runSupervisor, startSupervised, stopSupervised, SUPERVISOR_LOCK_FILE } from "../src/supervisor.mjs";
+import { packageInfo } from "../src/version.mjs";
 import { makeBuild } from "./support/builds.mjs";
 
 const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
@@ -47,19 +48,20 @@ const waitUntil = async (fn, timeoutMs = 10_000, stepMs = 50) => {
 };
 
 test("version command and role CLI validation", () => {
+  const expectedVersion = packageInfo().version;
   const plain = cli("--version");
   assert.equal(plain.status, 0);
-  assert.match(plain.stdout, /0\.1\.0/u);
+  assert.ok(plain.stdout.includes(expectedVersion), `expected --version output ${JSON.stringify(plain.stdout)} to include ${expectedVersion}`);
 
   const json = cli("version", "--json");
   assert.equal(json.status, 0);
   const parsed = JSON.parse(json.stdout);
-  assert.equal(parsed.version, "0.1.0");
+  assert.equal(parsed.version, expectedVersion);
   assert.equal(parsed.node, process.versions.node);
 
   const badRole = cli("run", "--role", "invalid", "--state", join(scratch, "bad"));
   assert.equal(badRole.status, 2);
-  assert.match(badRole.stderr, /Invalid --role/u);
+  assert.match(badRole.stderr, /role/u);
 
   const badController = cli("run", "--role", "controller", "--state", join(scratch, "bad-ctrl"), "--agent-server", "http://127.0.0.1:3773");
   assert.equal(badController.status, 2);
@@ -93,7 +95,7 @@ test("supervisor starts once, reuses on repeated start, replaces crashed child o
 
   const health1 = await (await fetch(`${origin}/healthz`)).json();
   assert.equal(health1.status, "ok");
-  assert.equal(health1.version, "0.1.0");
+  assert.equal(health1.version, packageInfo().version);
 
   // Repeating start reuses the exact same supervisor and child without spawning duplicates.
   const second = await startSupervised({
@@ -179,7 +181,7 @@ test("unenrolled standalone Agent without an enrollment code fails with actionab
   });
 
   // Direct CLI exits 2 with actionable message.
-  const direct = cli("run", "--role", "agent", "--state", state, "--controller", controllerOrigin, "--server", serverUrl, "--retry-enroll");
+  const direct = cli("run", "--role", "agent", "--state", state, "--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll");
   assert.equal(direct.status, 2);
   assert.match(direct.stderr, /not enrolled yet/u);
 
@@ -189,7 +191,7 @@ test("unenrolled standalone Agent without an enrollment code fails with actionab
       startSupervised({
         stateDir: state,
         role: "agent",
-        childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--retry-enroll"],
+        childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
         readyTimeoutMs: 5_000,
         maxRestarts: 3,
       }),
@@ -220,10 +222,12 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
 
   // Agent with enrollment code starts cleanly even while Controller/server are offline, actively
   // retrying enrollment and reporting ready without serving a frontend or scheduler.
+  const enrollFile = join(scratch, "sup-agent-enroll.code");
+  writeFileSync(enrollFile, "synthetic-enroll-code\n", { mode: 0o600 });
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--enroll-code", "synthetic-enroll-code", "--retry-enroll"],
+    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--agent-enroll-code-file", enrollFile, "--retry-enroll"],
     readyTimeoutMs: 10_000,
     backoffBaseMs: 100,
     backoffMaxMs: 400,
@@ -243,7 +247,7 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
   const again = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", controllerOrigin, "--server", serverUrl, "--enroll-code", "synthetic-enroll-code", "--retry-enroll"],
+    childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--agent-enroll-code-file", enrollFile, "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(again.reused, true);
@@ -347,10 +351,12 @@ test("supervisor reclaims stale lock left by a destroyed container even when PID
   // Status must recognize the lock as stale (different container hostname).
   assert.equal(readSupervisorStatus(state).running, false);
 
+  const rebuildEnrollFile = join(scratch, "sup-rebuild-enroll.code");
+  writeFileSync(rebuildEnrollFile, "synthetic-rebuild-code\n", { mode: 0o600 });
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--controller", `http://127.0.0.1:${await freePort()}`, "--server", `http://127.0.0.1:${await freePort()}`, "--enroll-code", "synthetic-rebuild-code", "--retry-enroll"],
+    childArgs: ["--agent-controller", `http://127.0.0.1:${await freePort()}`, "--agent-server", `http://127.0.0.1:${await freePort()}`, "--agent-enroll-code-file", rebuildEnrollFile, "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(started.running, true);

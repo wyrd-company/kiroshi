@@ -27,6 +27,7 @@ import type {
   PluginVersion,
   ResolvedTarget,
   SubscribeAvailability,
+  SubscribeConfiguration,
   SubscribeThread,
   Target,
   ThreadRef,
@@ -200,16 +201,25 @@ export type SubscriptionDecision = { readonly outcome: "subscribed" } | { readon
 /**
  * Decides a subscription. Thread events come only through the caller's own pairing with the
  * server, from whichever of the Controller or the server's Agent holds it, and only while that
- * holder is ready.
+ * holder is ready. The `configuration` topic arrived with API 1.1, so a connection that declared
+ * 1.0 cannot name it.
  */
-export function decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability): SubscriptionDecision {
+export function decideSubscription(
+  state: ControllerModel,
+  caller: CallerModel,
+  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration,
+  options: { readonly apiVersion: string } = { apiVersion: API_VERSION },
+): SubscriptionDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
   if (caller.kind === "thread-session") {
     const own = caller.thread;
     const inside = request.topic === "thread" && own !== undefined && request.environmentId === own.environmentId && request.threadId === own.threadId;
     if (!inside) return { outcome: "error", error: { code: "denied", message: message("outside_session_scope"), reason: "outside_session_scope" } };
   }
-  if (request.topic === "availability") return { outcome: "subscribed" };
+  if (request.topic === "configuration" && !acceptsVersion(options.apiVersion, "1.1")) {
+    return { outcome: "error", error: { code: "invalid_input", message: "The `configuration` topic needs API 1.1.", reason: "malformed_request" } };
+  }
+  if (request.topic === "availability" || request.topic === "configuration") return { outcome: "subscribed" };
   const pairing = caller.pairings.find((candidate) => candidate.environmentId === request.environmentId);
   if (pairing === undefined) return { outcome: "error", error: { code: "denied", message: message("no_pairing"), reason: "no_pairing" } };
   if (pairing.holder === "controller") return { outcome: "subscribed" };

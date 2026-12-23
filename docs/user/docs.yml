@@ -2,10 +2,16 @@
 schemaVersion: 1
 assets:
   - assets/demo.gif
+  - assets/settings-plugins.gif
+  - assets/settings-plugins.png
   - assets/brand/logo.svg
   - assets/brand/logo-dark.svg
   - assets/brand/favicon.svg
   - assets/brand/social-image.png
+  - examples/config-agent.yml
+  - examples/config-combined.yml
+  - examples/config-controller-vault.yml
+  - schemas/configuration.schema.v1.json
   - schemas/frontend-extensions.schema.v1.json
   - schemas/layered-configuration.schema.v1.json
   - schemas/plugin-packages.schema.v1.json
@@ -45,6 +51,7 @@ products:
               - getting-started
           - group: How-to guides
             pages:
+              - use-plugins
               - devcontainer
               - mcp-and-codex
               - upgrade-and-rollback
@@ -63,6 +70,7 @@ products:
           - group: How-to guides
             pages:
               - author-plugins
+              - plugin-settings
           - group: References
             pages:
               - contracts-and-schemas

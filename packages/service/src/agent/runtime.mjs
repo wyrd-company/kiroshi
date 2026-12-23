@@ -5,9 +5,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
+import { resolveSecretSource } from "../config/index.mjs";
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
 import { createPairingPolicy, createSafeFetch } from "../extensions/transport.mjs";
 import { createAgentPackageStore } from "../plugins/manager.mjs";
@@ -65,6 +66,8 @@ export async function startAgent(
     recordTranscripts = false,
     workerLimits = {},
     connectionExecutor = null,
+    readStdin = undefined,
+    vaultClientFactory = undefined,
     log = () => {},
   } = {},
 ) {
@@ -274,6 +277,7 @@ export async function startAgent(
       controllerOrigin: configuration.controller.origin,
       controllerKey: enrolled.controllerKey,
       approvedEnvironmentId: descriptor.environmentId,
+      ...(descriptor.label ? { serverLabel: descriptor.label } : {}),
       serverUrl: configuration.server,
     };
     store.writeEnrollment(enrollment);
@@ -308,6 +312,7 @@ export async function startAgent(
     const conn = {
       ws,
       phase: "start", // start | authenticating | authenticated | reconciling | reconciled | closed
+      protocol: null,
       agentChallenge: null,
       agentSeq: 0,
       controllerSeq: 0,
@@ -537,11 +542,20 @@ export async function startAgent(
             modulePath: resolved.modulePath,
             operation,
             input: message.input,
-            targetResolved: { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId },
+            targetResolved: {
+              kind: "agent",
+              agentId: enrollment.agentId,
+              environmentId: enrollment.approvedEnvironmentId,
+              ...(enrollment.serverLabel ? { label: enrollment.serverLabel } : {}),
+            },
+            ...(message.thread ? { thread: message.thread } : {}),
             deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : Date.now() + 30_000,
             hostOperation({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) {
               if (stopReason !== null || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) {
                 return Promise.resolve({ error: { code: "interrupted", reason: "connection_lost", target: { kind: "server", environmentId: enrollment.approvedEnvironmentId }, message: "Connection closed." } });
+              }
+              if (!protocolDefinesHostOperation(conn.protocol, hostOpName)) {
+                return Promise.resolve({ error: { code: "backend_failed", message: `The Controller speaks Agent protocol ${conn.protocol}, which does not define ${hostOpName}.` } });
               }
               progress = "waiting_host_operation";
               return new Promise((resolve) => {
@@ -696,6 +710,7 @@ export async function startAgent(
           failProtocol("Expected welcome with a supported protocol version.");
           return;
         }
+        conn.protocol = message.protocol;
         conn.phase = "authenticating";
         conn.agentChallenge = generateChallenge();
         const signature = signChallenge(store.identity.key, "agent", message.challenge);
@@ -1092,18 +1107,27 @@ export async function startAgent(
   }
 
   let enrollAttemptActive = false;
-  if (!enrollment && configuration.enrollCode) {
+  let enrollCode = configuration.enrollCode ?? null;
+  if (!enrollment && !enrollCode && configuration.enrollCodeSource) {
+    const resolved = await resolveSecretSource(configuration.enrollCodeSource, {
+      name: "agent.enroll-code",
+      ...(readStdin ? { readStdin } : {}),
+      ...(vaultClientFactory ? { vaultClientFactory } : {}),
+    });
+    enrollCode = resolved?.value ?? null;
+  }
+  if (!enrollment && enrollCode) {
     if (retryInitialEnroll) {
       // Keep combined-mode Controller serving or supervised Agent retrying while waiting for the server/Controller.
       enrollAttemptActive = true;
-      void tryInitialEnroll(configuration.enrollCode);
+      void tryInitialEnroll(enrollCode);
     } else {
-      await enroll(configuration.enrollCode);
+      await enroll(enrollCode);
     }
   } else if (!enrollment && requireEnrollmentOrCode) {
     throw Object.assign(
       new Error(
-        `Agent at ${configuration.state} is not enrolled yet. Create a single-use enrollment code on the Controller (POST /api/agents/enrollment-codes) and pass --enroll-code or --enroll-code-file (or KIROSHI_ENROLL_CODE_FILE) on first start.`,
+        `Agent at ${configuration.state} is not enrolled yet. Create a single-use enrollment code on the Controller (POST /api/agents/enrollment-codes) and configure agent.enroll-code (--agent-enroll-code-file, --agent-enroll-code-command, --agent-enroll-code-stdin, or Vault) on first start.`,
       ),
       { code: "ENROLLMENT_REQUIRED" },
     );

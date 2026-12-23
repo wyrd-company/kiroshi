@@ -1,12 +1,12 @@
 // The extension component: Kiroshi sign-in, sessions, pairings and the event WebSocket, which the
 // service loads only when sign-in is configured. It answers the paths Desktop never forwards as
 // frontend assets, so the signed frontend and its watch stream are served exactly as without it.
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { availability } from "@wyrd-company/kiroshi-service-contract";
 
 import { localRuntime } from "../agent/crypto.mjs";
+import { createSecretProvider } from "../config/index.mjs";
 import { createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
@@ -21,19 +21,11 @@ import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
-import { acquireStoreLock, checkPrivate, privateDirectory } from "./store.mjs";
+import { acquireStoreLock, privateDirectory } from "./store.mjs";
+import { createTriggerRunner } from "./triggers.mjs";
 
 /** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
 export const CONTROLLER_STORE = "controller";
-
-/** Reads the client secret from a file only the service account can read. */
-function readSecret(file) {
-  const path = resolve(file);
-  checkPrivate(path);
-  const secret = readFileSync(path, "utf8").trim();
-  if (!secret) throw new Error(`${path} is empty.`);
-  return secret;
-}
 
 /**
  * - `state` is the service's state folder and `origin` its external origin.
@@ -46,6 +38,7 @@ export function createExtensions({
   listen = null,
   boundAddress = () => null,
   settings,
+  clientSecretProvider = null,
   combined = false,
   agentOptions = {},
   jobOptions = {},
@@ -60,8 +53,11 @@ export function createExtensions({
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
   const storeLock = acquireStoreLock(dir);
   try {
-  const clientSecret = settings.oidc.clientSecretFile ? readSecret(settings.oidc.clientSecretFile) : undefined;
-  const configuration = createConfiguration({ dir, log });
+  const secretSource = settings.oidc.clientSecretSource ?? (settings.oidc.clientSecretFile ? { kind: "file", file: settings.oidc.clientSecretFile } : null);
+  const resolvedSecretProvider = clientSecretProvider ?? (secretSource ? createSecretProvider(secretSource, { name: "oidc.client-secret", clock }) : null);
+  // The plugin manager starts after configuration, which reads its schemas only when it answers a request.
+  let plugins;
+  const configuration = createConfiguration({ dir, log, manifestSchemas: () => plugins.configurationSchemas() });
   const accounts = createAccounts({
     dir,
     issuer: settings.oidc.issuer,
@@ -70,7 +66,13 @@ export function createExtensions({
     clock,
     onSessionCreate: () => ({ baseRevision: configuration.latestBaseRevision() }),
   });
-  const signIn = createSignIn({ oidc: { ...settings.oidc, clientSecret }, origin, accounts, log, ...(discover ? { discover } : {}) });
+  const signIn = createSignIn({
+    oidc: { ...settings.oidc, clientSecretProvider: resolvedSecretProvider },
+    origin,
+    accounts,
+    log,
+    ...(discover ? { discover } : {}),
+  });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
   const agents = createAgents({ state, dir, origin, accounts, combined, log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
@@ -82,11 +84,12 @@ export function createExtensions({
     limits: workerLimits,
     log,
   });
-  const plugins = createPluginManager({
+  plugins = createPluginManager({
     storeDir: join(dir, "plugins"),
     controllerRuntime: localRuntime(),
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
+    configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
     log,
   });
   const hostOperations = createHostOperations({
@@ -94,6 +97,7 @@ export function createExtensions({
     pairings,
     pairingPolicy,
     connectionExecutor,
+    readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(accounts.user(userId), baseRevision, pluginId),
     log,
   });
   const dispatcher = createOperationDispatcher({
@@ -119,11 +123,23 @@ export function createExtensions({
     storeLockHeld: true,
     log,
   });
+  const triggers = createTriggerRunner({
+    accounts,
+    pairings,
+    agents,
+    events,
+    plugins,
+    configuration,
+    dispatcher,
+    log,
+  });
   pairings.attachEvents(events);
   agents.attach({ pairings, events, plugins, dispatcher });
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
     events.notifyAvailabilityChanged(userId);
+    events.notifyConfigurationChanged(userId);
   });
+  const unsubBasePublish = configuration.onBasePublish(() => events.notifyConfigurationChanged());
   const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
     events.notifyAvailabilityChanged(userId, { force: true });
   });
@@ -142,6 +158,10 @@ export function createExtensions({
     const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
     const userPairings = pairings.contractPairingsForUser(user.userId);
     return availability(model, enabled, userPairings);
+  });
+  events.attachConfigurationProvider((user, baseRevision) => {
+    const { effective, session, personal } = configuration.get(user, baseRevision);
+    return { baseRevision: effective.baseRevision, latestBaseRevision: session.latestBaseRevision, personalRevision: personal.revision };
   });
   const api = createApi({
     origin,
@@ -174,15 +194,20 @@ export function createExtensions({
     hostOperations,
     dispatcher,
     jobs,
+    triggers,
     frontendActivation,
     resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
-    /** Recovers the Controller worker journal, validates installed plugins, and recovers background jobs before accepting calls. */
+    /** Recovers the Controller worker journal, resolves configured secrets, validates installed plugins, and recovers background jobs before accepting calls. */
     initialize() {
       initPromise ??= (async () => {
+        if (resolvedSecretProvider) {
+          await resolvedSecretProvider.get();
+        }
         const recovery = await controllerWorkerHost.recover();
         const startup = await plugins.validateStartup();
         agents.syncAfterPluginMutation(null, "startup", "");
         jobs.recover(clock(), recovery?.reports ?? []);
+        triggers.reconcile();
         return startup;
       })();
       return initPromise;
@@ -215,8 +240,10 @@ export function createExtensions({
     },
     async close() {
       unsubConfigAvailability?.();
+      unsubBasePublish();
       unsubGrantAvailability?.();
       unsubTrustAvailability?.();
+      triggers.close();
       jobs.close();
       dispatcher.close();
       await agents.close();

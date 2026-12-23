@@ -1,6 +1,6 @@
 // Controller-side Kiroshi Agent management and the `/ws/agent` protocol endpoint.
 //
-// Enforces the service roles design and service contract Agent protocol 1.0:
+// Enforces the service roles design and service contract Agent protocol 1.1:
 // - Single-use, expiring enrollment codes created only by service owners (stored as SHA-256 digests).
 // - Mutual Ed25519 challenge-response authentication using the Controller identity key kept beside
 //   the frontend signing key (`<state>/identity/controller-key.pem`).
@@ -28,6 +28,8 @@ import {
   failedRequirement,
   isAgentValue,
   negotiateVersion,
+  protocolDefinesCallerKind,
+  protocolDefinesHostOperation,
   reachConfirmed,
   recordReports,
   releaseOutcome,
@@ -173,6 +175,7 @@ export function createAgents({
     const rt = getRuntime(agent.agentId);
     return {
       agentId: agent.agentId,
+      ...(agent.name ? { name: agent.name } : {}),
       state: agent.state,
       server: agent.server,
       tags: agent.tags ?? [],
@@ -506,6 +509,10 @@ export function createAgents({
         return;
       }
       if (trace) trace.frames.push({ from: "agent", message });
+      if (message.type === "host_request" && conn.protocol !== null && !protocolDefinesHostOperation(conn.protocol, message.operation)) {
+        failProtocol(`Agent protocol ${conn.protocol} does not define ${message.operation}.`);
+        return;
+      }
 
       if (message.type === "protocol_error") {
         conn.phase = "closed";
@@ -1085,6 +1092,8 @@ export function createAgents({
       syncConnectedAgents();
       if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust" || kind === "plugin.remove") {
         eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+        // The plugin's own settings schema changed with its pin.
+        eventsBridge?.notifyConfigurationChanged?.();
       }
       if (stored.revision !== beforeRevision) {
         log("plugin-mutation-synced", { kind, pluginId, revision: stored.revision });
@@ -1144,6 +1153,7 @@ export function createAgents({
       }
       agent.name = name;
       saveAgents();
+      eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
       return toAgentRecord(agent);
     },
 
@@ -1345,6 +1355,9 @@ export function createAgents({
       if (!currentEntry.reachConfirmed) {
         return failNow("exposure_unconfirmed", "This plugin's reach on the target Agent awaits owner confirmation.");
       }
+      if (conn.protocol !== null && !protocolDefinesCallerKind(conn.protocol, caller.kind)) {
+        return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which does not support ${caller.kind} invocations.`);
+      }
 
       const routed = dispatchTo(router, agent.agentId, invocationId);
       if ("refused" in routed) {
@@ -1484,7 +1497,7 @@ export function createAgents({
             return;
           }
 
-          // Controller-side host operation (`state.read`, `state.write`, `plugin.invoke`).
+          // Controller-side host operation (`config.read`, `state.read`, `state.write`, `plugin.invoke`).
           const ac = new AbortController();
           hostAborts.add(ac);
           let hostOutcome;

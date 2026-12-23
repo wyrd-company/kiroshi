@@ -114,6 +114,8 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
         callOperation: (operation, options) => activation.callOperation(registration.pluginId, operation, options),
         activeTargets: () => activation.activeTargets(registration.pluginId),
         onActiveTargetsChange: (listener) => activation.onActiveTargetsChange(registration.pluginId, listener),
+        getSettings: () => activation.pluginSettings(registration.pluginId),
+        onSettingsChange: (listener) => activation.onPluginSettingsChange(registration.pluginId, listener),
       });
       const initialSuspension = suspendedByPlugin[registration.pluginId]?.reason ?? null;
       if (initialSuspension !== null) host.suspend(initialSuspension);

@@ -1,16 +1,18 @@
 ---
 title: Deploy Kiroshi as a container
 product: kiroshi
-order: 6
+order: 7
 ---
 
 # Deploy Kiroshi as a container
 
 The `ghcr.io/wyrd-company/kiroshi` container image runs a pinned, SHA-256 and SHA-512 verified `@wyrd-company/kiroshi` release on Node.js `26.14.0` as foreground PID 1 under non-root user `kiroshi` (`10001:10001`). Stopping the container sends `SIGTERM` for a clean exit.
 
-## Persistent storage and secret files
+## Persistent storage, configuration files, and secrets
 
-Mount a persistent volume at `/var/lib/kiroshi` (`KIROSHI_STATE=/var/lib/kiroshi`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private permissions automatically. For host bind mounts, ensure ownership is `10001:10001` with mode `0700`, and mount any secret file (`KIROSHI_OIDC_CLIENT_SECRET_FILE`, `KIROSHI_ENROLL_CODE_FILE`) readable only by UID `10001` (`mode 0600`).
+Mount a persistent volume at `/var/lib/kiroshi` (`state: /var/lib/kiroshi` in the image's default `/etc/kiroshi/config.yml`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private permissions automatically. For host bind mounts, ensure ownership is `10001:10001` with mode `0700`, and mount any secret file (`KIROSHI_OIDC_CLIENT_SECRET_FILE`, `KIROSHI_AGENT_ENROLL_CODE_FILE`) readable only by UID `10001` (`mode 0600`).
+
+You can configure the container by mounting a YAML file at `/etc/kiroshi/config.yml` (or passing `--config` / `KIROSHI_CONFIG`), overriding settings with `KIROSHI_*` environment variables, or retrieving secrets natively from OpenBao/Vault over HTTPS or a mounted `unix://` socket. See [CLI and configuration reference](cli-and-configuration.md) for the full schema and downloadable examples.
 
 ## Personal loopback deployment
 
@@ -64,15 +66,15 @@ docker run -d --name kiroshi-agent \
   -v /etc/kiroshi/ca.pem:/tls/ca.pem:ro \
   -v /etc/kiroshi/enroll.code:/run/secrets/enroll.code:ro \
   -e KIROSHI_ROLE=agent \
-  -e KIROSHI_CONTROLLER_ORIGIN=https://kiroshi.lan:8443 \
-  -e KIROSHI_SERVER_URL=http://127.0.0.1:3773 \
-  -e KIROSHI_CA_CERT=/tls/ca.pem \
-  -e KIROSHI_ENROLL_CODE_FILE=/run/secrets/enroll.code \
+  -e KIROSHI_AGENT_CONTROLLER=https://kiroshi.lan:8443 \
+  -e KIROSHI_AGENT_SERVER=http://127.0.0.1:3773 \
+  -e KIROSHI_AGENT_CA_CERT=/tls/ca.pem \
+  -e KIROSHI_AGENT_ENROLL_CODE_FILE=/run/secrets/enroll.code \
   ghcr.io/wyrd-company/kiroshi:latest
 ```
 
-After enrollment and owner approval (see [Enroll and manage Kiroshi Agents](manage-agents.md)), remove the single-use enrollment code file and omit `KIROSHI_ENROLL_CODE_FILE` on future container replacements.
+After enrollment and owner approval (see [Enroll and manage Kiroshi Agents](manage-agents.md)), remove the single-use enrollment code file and omit `KIROSHI_AGENT_ENROLL_CODE_FILE` on future container replacements.
 
 ## Verify the deployment
 
-Run `docker inspect --format '{{.State.Health.Status}}' kiroshi` and confirm `healthy`, then inspect the signing fingerprint with `docker exec kiroshi kiroshi fingerprint --state /var/lib/kiroshi` before approving it in Desktop.
+Run `docker exec kiroshi kiroshi config validate` to validate the effective configuration, run `docker inspect --format '{{.State.Health.Status}}' kiroshi` and confirm `healthy`, then inspect the signing fingerprint with `docker exec kiroshi kiroshi fingerprint --state /var/lib/kiroshi` before approving it in Desktop.

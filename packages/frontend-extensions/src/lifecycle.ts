@@ -9,6 +9,8 @@ import type {
   OperationCallOptions,
   OperationCallResult,
   ScopeByPoint,
+  SettingsSnapshot,
+  SettingsUpdateResult,
   UnavailableReason,
   ViewInstance,
   ViewPointId,
@@ -67,7 +69,10 @@ interface Attempt<P extends ViewPointId> {
 }
 
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
-const HOST_CALLS = ["openThread", "openPage", "navigate", "close"] as const;
+const HOST_CALLS = ["openThread", "openPage", "openSettings", "navigate", "close"] as const;
+
+/** The settings writes a settings section can make. They answer with a result and never throw. */
+const SETTINGS_CALLS = ["updateSettings", "resetSetting"] as const;
 
 /** The message without surrounding whitespace, shortened to whole code points as the schema counts them. */
 export function reportedMessage(message: unknown): string {
@@ -206,6 +211,19 @@ export function hostView<P extends ViewPointId>(
         }
       };
     }
+    for (const name of SETTINGS_CALLS) {
+      const call = host[name];
+      if (typeof call !== "function") continue;
+      guarded[name] = async (...args: unknown[]): Promise<SettingsUpdateResult> => {
+        if (!isCurrent(current)) return { ok: false, code: "disposed", message: "The settings section is no longer active." };
+        try {
+          return (await call.apply(host, args)) as SettingsUpdateResult;
+        } catch (error) {
+          raise("host", error);
+          return { ok: false, code: "request_failed", message: "The settings could not be saved." };
+        }
+      };
+    }
     const callOperation = host.callOperation;
     if (typeof callOperation === "function") {
       guarded.callOperation = <Result = unknown>(operation: unknown, callOptions: unknown): Promise<OperationCallResult<Result>> => {
@@ -244,6 +262,51 @@ export function hostView<P extends ViewPointId>(
             if (!isCurrent(current)) return;
             try {
               (listener as (next: readonly ActiveTarget[]) => void)(targets);
+            } catch (error) {
+              raise("update", error);
+            }
+          });
+          unsubscribe = typeof stop === "function" ? (stop as () => void) : undefined;
+        } catch (error) {
+          raise("host", error);
+          return () => {};
+        }
+        const cleanup = () => {
+          const stop = unsubscribe;
+          unsubscribe = undefined;
+          if (!stop) return;
+          try {
+            stop();
+          } catch (error) {
+            raise("host", error);
+          }
+        };
+        current.controller.signal.addEventListener("abort", cleanup, { once: true });
+        return cleanup;
+      };
+    }
+    const getSettings = host.getSettings;
+    if (typeof getSettings === "function") {
+      guarded.getSettings = (): SettingsSnapshot | null => {
+        if (!isCurrent(current)) return null;
+        try {
+          return getSettings.call(host) as SettingsSnapshot | null;
+        } catch (error) {
+          raise("host", error);
+          return null;
+        }
+      };
+    }
+    const onSettingsChange = host.onSettingsChange;
+    if (typeof onSettingsChange === "function") {
+      guarded.onSettingsChange = (listener: unknown): (() => void) => {
+        if (!isCurrent(current) || typeof listener !== "function") return () => {};
+        let unsubscribe: (() => void) | undefined;
+        try {
+          const stop = onSettingsChange.call(host, (settings: SettingsSnapshot | null) => {
+            if (!isCurrent(current)) return;
+            try {
+              (listener as (next: SettingsSnapshot | null) => void)(settings);
             } catch (error) {
               raise("update", error);
             }

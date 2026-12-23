@@ -30,6 +30,7 @@ import type {
   SessionState,
   SourceLoss,
   SubscribeAvailability,
+  SubscribeConfiguration,
   SubscribeThread,
   SubscriptionDecision,
   SubscriptionEnded,
@@ -63,7 +64,7 @@ import { pairings } from "./world.ts";
 
 /** The protocol and lifecycle rules an implementation provides. */
 export interface LifecycleRules {
-  decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability): SubscriptionDecision;
+  decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration, options?: { readonly apiVersion: string }): SubscriptionDecision;
   classifyServerFailure(failure: ServerFailure): ServerFailureEffect;
   observeServer(approved: string, sessions: readonly HeldSession[]): ServerObservation;
   recordSession(current: SessionState | undefined, event: SessionEvent): SessionState;
@@ -222,7 +223,7 @@ export function runLifecycle(implementation: LifecycleRules, register: Register)
 
   for (const entry of subscriptionCases) {
     register(`subscription: ${entry.name}`, () => {
-      const decision = implementation.decideSubscription(entry.state, entry.caller, entry.request);
+      const decision = implementation.decideSubscription(entry.state, entry.caller, entry.request, ...(entry.apiVersion === undefined ? [] : [{ apiVersion: entry.apiVersion }]));
       assert.deepEqual(decision.outcome === "error" ? { outcome: "error", error: errorShape(decision.error) } : decision, entry.expect);
     });
   }

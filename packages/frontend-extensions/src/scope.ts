@@ -2,10 +2,15 @@
 // contract names, as strings and booleans, and freezes the result, so stock objects,
 // credentials, the desktop bridge and clients never reach a contribution through a scope.
 import type {
+  ActiveTarget,
   PageLocation,
   ProjectRef,
   RightPanelTabScope,
   ScopeByPoint,
+  SettingSource,
+  SettingsSectionScope,
+  SettingsSnapshot,
+  SettingsTargetStatus,
   SidebarPageScope,
   SidebarWidgetScope,
   ThreadDetailsWidgetScope,
@@ -107,11 +112,98 @@ export function createRightPanelTabScope(input: unknown): RightPanelTabScope {
   return Object.freeze({ ...threadScope(source), visible: flag(source.visible, "scope.visible") });
 }
 
+function revision(value: unknown, what: string): number {
+  if (!Number.isInteger(value) || (value as number) < 0) throw new TypeError(`${what} must be a revision number`);
+  return value as number;
+}
+
+/** A frozen copy of a plain JSON value. */
+function json(value: unknown, what: string): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return value;
+  if (Array.isArray(value)) return Object.freeze(value.map((item, index) => json(item, `${what}[${index}]`)));
+  if (typeof value !== "object") throw new TypeError(`${what} must be a JSON value`);
+  return jsonRecord(value, what);
+}
+
+function mapRecord<Value>(value: unknown, what: string, copy: (item: unknown, what: string) => Value): Readonly<Record<string, Value>> {
+  const result: Record<string, Value> = {};
+  for (const [key, item] of Object.entries(record(value, what))) setOwn(result, key, copy(item, `${what}.${key}`));
+  return Object.freeze(result);
+}
+
+const jsonRecord = (value: unknown, what: string): Readonly<Record<string, unknown>> => mapRecord(value, what, json);
+
+function list<Value>(value: unknown, what: string, copy: (item: unknown, what: string) => Value): readonly Value[] {
+  if (!Array.isArray(value)) throw new TypeError(`${what} must be an array`);
+  return Object.freeze(value.map((item, index) => copy(item, `${what}[${index}]`)));
+}
+
+function settingSource(input: unknown, what: string): SettingSource {
+  const source = record(input, what);
+  if (source.layerKind !== "base" && source.layerKind !== "personal") throw new TypeError(`${what}.layerKind must be base or personal`);
+  return Object.freeze({
+    layerId: text(source.layerId, `${what}.layerId`),
+    layerName: text(source.layerName, `${what}.layerName`),
+    layerKind: source.layerKind,
+    revision: revision(source.revision, `${what}.revision`),
+  });
+}
+
+function activeTarget(input: unknown, what: string): ActiveTarget {
+  const source = record(input, what);
+  if (source.kind === "controller") return Object.freeze({ kind: "controller" });
+  if (source.kind !== "agent") throw new TypeError(`${what}.kind must be controller or agent`);
+  return Object.freeze({
+    kind: "agent",
+    agentId: text(source.agentId, `${what}.agentId`),
+    environmentId: text(source.environmentId, `${what}.environmentId`),
+    ...(source.label === undefined ? {} : { label: text(source.label, `${what}.label`) }),
+  });
+}
+
+function targetStatus(input: unknown, what: string): SettingsTargetStatus {
+  const source = record(input, what);
+  if (source.status !== "active" && source.status !== "inactive") throw new TypeError(`${what}.status must be active or inactive`);
+  return Object.freeze({
+    target: activeTarget(source.target, `${what}.target`),
+    status: source.status,
+    ...(source.reason === undefined ? {} : { reason: text(source.reason, `${what}.reason`) }),
+  });
+}
+
+export function createSettingsSnapshot(input: unknown, what = "settings"): SettingsSnapshot {
+  const settings = record(input, what);
+  const provenance = record(settings.provenance, `${what}.provenance`);
+  const revisions = record(settings.revisions, `${what}.revisions`);
+  return Object.freeze({
+    effective: jsonRecord(settings.effective, `${what}.effective`),
+    provenance: Object.freeze({
+      enabled: optional(provenance.enabled, (value) => settingSource(value, `${what}.provenance.enabled`)),
+      settings: mapRecord(provenance.settings, `${what}.provenance.settings`, settingSource),
+    }),
+    conflicts: list(settings.conflicts, `${what}.conflicts`, jsonRecord),
+    revisions: Object.freeze({
+      baseRevision: revision(revisions.baseRevision, `${what}.revisions.baseRevision`),
+      personalRevision: revision(revisions.personalRevision, `${what}.revisions.personalRevision`),
+    }),
+  });
+}
+
+export function createSettingsSectionScope(input: unknown): SettingsSectionScope {
+  const source = record(input, "scope");
+  return Object.freeze({
+    pluginId: text(source.pluginId, "scope.pluginId"),
+    settings: createSettingsSnapshot(source.settings, "scope.settings"),
+    targets: list(source.targets, "scope.targets", targetStatus),
+  });
+}
+
 const builders: { readonly [P in ViewPointId]: (input: unknown) => ScopeByPoint[P] } = {
   "sidebar-widget": createSidebarWidgetScope,
   "sidebar-page": createSidebarPageScope,
   "thread-details-widget": createThreadDetailsWidgetScope,
   "right-panel-tab": createRightPanelTabScope,
+  "settings-section": createSettingsSectionScope,
 };
 
 export function createScope<P extends ViewPointId>(point: P, input: unknown): ScopeByPoint[P] {

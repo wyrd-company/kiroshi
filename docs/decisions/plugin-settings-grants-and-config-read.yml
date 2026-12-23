@@ -1,0 +1,29 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Include self-consent permission grants and config.read backend delivery in the plugin settings contract
+relationships:
+  related-to:
+    - plugin-settings
+    - plugin-host
+    - service-roles
+    - service-contract
+    - plugin-packages
+description: >-
+  The Controller already exposes self-consent grant endpoints (`/api/plugins/:pluginId/grants`), while backend plugin workers currently receive only enablement gating from layered configuration and have no way to read their user's effective settings. This decision settles whether in-Settings grant controls and backend settings delivery belong in the same design contract.
+considered-options:
+  "1": >-
+    **Include self-consent grants in `Settings → Plugins` and the `config.read` host operation in the same design:** Surface user grant approvals inside each host-owned plugin card using existing `/api/plugins/:pluginId/grants` routes, and add the read-only Controller-executed `config.read` host operation (Backend Contract `1.1` / Agent protocol `1.1`) so backend workers read resolved per-user settings under standard grant authorization.
+  "2": >-
+    **Defer grants UI and backend settings delivery to separate follow-up work:** Keep this design limited to frontend settings editing, leaving users to approve grants in `/controller` and leaving backend workers unable to read settings saved in `Settings → Plugins`.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    A plugin that collects settings in Desktop is only useful end to end when the user can approve its required grants without switching to `/controller` and when the plugin's backend workers on the Controller or Kiroshi Agents can read those resolved settings. Delivering settings through a read-only Controller-executed `config.read` host operation reuses Kiroshi's existing authorization pipeline without distributing configuration layers to Agents.
+expected-outcomes:
+  positive:
+    - >-
+        Users can enable a plugin, approve its required grants, configure its settings, and use its backend operations end to end inside T3 Code Desktop.
+    - >-
+        Backend plugins on both the Controller and Kiroshi Agents read resolved settings through one uniform, Controller-authorized host operation without Agents caching user configuration.
+  negative:
+    - >-
+        Requires a minor Backend Contract and Agent protocol bump (`1.1`) alongside the frontend settings work.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -130,9 +130,9 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
       "agent",
       "--state",
       join(scratch, "hb-cli-state"),
-      "--controller",
+      "--agent-controller",
       "http://127.0.0.1:3780",
-      "--server",
+      "--agent-server",
       SERVER_A,
       "--heartbeat-ms",
       "100",
@@ -144,7 +144,7 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
   // Both peers share the fixed protocol heartbeat interval on the CLI (`AGENT_HEARTBEAT_MS = 15s`),
   // and `resolveAgentConfiguration` does not expose an Agent-only override.
   assert.equal(AGENT_HEARTBEAT_MS, 15_000);
-  const defaultCfg = resolveAgentConfiguration({ state: join(scratch, "hb-default-cfg"), controller: "http://127.0.0.1:3780", server: SERVER_A }, {});
+  const defaultCfg = resolveAgentConfiguration({ state: join(scratch, "hb-default-cfg"), "agent-controller": "http://127.0.0.1:3780", "agent-server": SERVER_A }, {});
   assert.equal("heartbeatMs" in defaultCfg, false);
 
   // With both peers sharing the same heartbeat interval (80ms in test), Agent B maintains one
@@ -166,13 +166,13 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
     const codeB = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Agent B" } })).body.code;
     const dirA = join(scratch, "hb-agent-a");
     const dirB = join(scratch, "hb-agent-b");
-    agentA = await startAgent(resolveAgentConfiguration({ state: dirA, controller: controller.origin, server: SERVER_A, "enroll-code": codeA }, {}), {
+    agentA = await startAgent(resolveAgentConfiguration({ state: dirA, "agent-controller": controller.origin, "agent-server": SERVER_A }, { KIROSHI_AGENT_ENROLL_CODE_VALUE: codeA }), {
       connector: fake.connector,
       heartbeatMs: 80,
       backoffBaseMs: 30,
       backoffMaxMs: 120,
     });
-    agentB = await startAgent(resolveAgentConfiguration({ state: dirB, controller: controller.origin, server: SERVER_B, "enroll-code": codeB }, {}), {
+    agentB = await startAgent(resolveAgentConfiguration({ state: dirB, "agent-controller": controller.origin, "agent-server": SERVER_B }, { KIROSHI_AGENT_ENROLL_CODE_VALUE: codeB }), {
       connector: fake.connector,
       heartbeatMs: 80,
       backoffBaseMs: 30,
@@ -223,7 +223,7 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
     assert.equal(evB2.seq, 2);
 
     // 3. Restart Agent A -> recovers cleanly while B stays continuously connected.
-    agentA = await startAgent(resolveAgentConfiguration({ state: dirA, controller: controller.origin, server: SERVER_A }, {}), {
+    agentA = await startAgent(resolveAgentConfiguration({ state: dirA, "agent-controller": controller.origin, "agent-server": SERVER_A }, {}), {
       connector: fake.connector,
       heartbeatMs: 80,
       backoffBaseMs: 30,
@@ -235,7 +235,7 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
     await agentA.stop();
     agentA = null;
     const codeA2 = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Agent A2" } })).body.code;
-    agentA2 = await startAgent(resolveAgentConfiguration({ state: join(scratch, "hb-agent-a2"), controller: controller.origin, server: SERVER_A, "enroll-code": codeA2 }, {}), {
+    agentA2 = await startAgent(resolveAgentConfiguration({ state: join(scratch, "hb-agent-a2"), "agent-controller": controller.origin, "agent-server": SERVER_A }, { KIROSHI_AGENT_ENROLL_CODE_VALUE: codeA2 }), {
       connector: fake.connector,
       heartbeatMs: 80,
       backoffBaseMs: 30,
@@ -281,7 +281,7 @@ test("Finding 2: definitive stock session rejection learned during reconnect is 
     const alice = await as(controller, ALICE);
     const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
     agent = await startAgent(
-      resolveAgentConfiguration({ state: agentDir, controller: controller.origin, server: SERVER_A, "enroll-code": code }, {}),
+      resolveAgentConfiguration({ state: agentDir, "agent-controller": controller.origin, "agent-server": SERVER_A }, { KIROSHI_AGENT_ENROLL_CODE_VALUE: code }),
       { connector: fake.connector, heartbeatMs: 120, backoffBaseMs: 30, backoffMaxMs: 120, retryBaseMs: 30, retryMaxMs: 120 },
     );
     const agentId = agent.enrollment().agentId;
@@ -302,7 +302,7 @@ test("Finding 2: definitive stock session rejection learned during reconnect is 
     fake.revoke(SERVER_A, sessionId);
 
     agent = await startAgent(
-      resolveAgentConfiguration({ state: agentDir, controller: controller.origin, server: SERVER_A }, {}),
+      resolveAgentConfiguration({ state: agentDir, "agent-controller": controller.origin, "agent-server": SERVER_A }, {}),
       { connector: fake.connector, heartbeatMs: 120, backoffBaseMs: 30, backoffMaxMs: 120, retryBaseMs: 30, retryMaxMs: 120 },
     );
 
@@ -380,7 +380,7 @@ test("Finding 3: reconciliation ends locally held pairings absent from Controlle
     const alice = await as(controller, ALICE);
     const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
     agent = await startAgent(
-      resolveAgentConfiguration({ state: agentDir, controller: controller.origin, server: SERVER_A, "enroll-code": code }, {}),
+      resolveAgentConfiguration({ state: agentDir, "agent-controller": controller.origin, "agent-server": SERVER_A }, { KIROSHI_AGENT_ENROLL_CODE_VALUE: code }),
       {
         connectUrl: `ws://127.0.0.1:${proxyPort}/ws/agent`,
         hostHeader: new URL(controller.origin).host,
@@ -448,12 +448,14 @@ test("Finding 4: combined mode keeps serving signed frontend when local T3 Code 
   let controller;
   let watch;
   try {
+    const enrollFile = join(scratch, "combined-down-enroll.code");
+    writeFileSync(enrollFile, `${enrollCode}\n`, { mode: 0o600 });
     controller = await startController({
       fake,
       state: sharedState,
       build: sharedBuild,
       port,
-      options: { "agent-server": SERVER_A, "agent-enroll-code": enrollCode },
+      options: { "agent-server": SERVER_A, "agent-enroll-code-file": enrollFile },
     });
 
     // Controller must still be up serving its signed frontend and watch stream while Server A is down.

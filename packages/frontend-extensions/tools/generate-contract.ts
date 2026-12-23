@@ -42,6 +42,7 @@ const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
 const MEMBER_CONSTANTS: Readonly<Record<string, string>> = {
   PluginDeclaration: "PLUGIN_DECLARATION_MEMBERS",
   ViewContributionDeclaration: "VIEW_CONTRIBUTION_MEMBERS",
+  SettingsSectionDeclaration: "SETTINGS_SECTION_MEMBERS",
   ChoiceFieldDeclaration: "CHOICE_FIELD_MEMBERS",
   FieldChoice: "FIELD_CHOICE_MEMBERS",
 };
@@ -57,6 +58,9 @@ const LIMIT_CONSTANTS: readonly (readonly [name: string, pointer: string, descri
   ["ORDER_MIN", "/$defs/Order/minimum", "The lowest order."],
   ["ORDER_MAX", "/$defs/Order/maximum", "The highest order."],
   ["CONTRIBUTIONS_MAX", "/$defs/PluginDeclaration/properties/contributions/maxItems", "The most contributions one plugin definition can declare."],
+  ["SETTING_KEY_PATTERN", "/$defs/SettingKey/pattern", "A setting key form."],
+  ["SETTING_KEY_MAX_LENGTH", "/$defs/SettingKey/maxLength", "The longest setting key."],
+  ["SETTINGS_MANAGES_MAX", "/$defs/SettingsSectionDeclaration/properties/manages/maxItems", "The most setting keys one settings section can claim."],
   ["FIELD_TEXT_MAX_LENGTH", "/$defs/FieldText/maxLength", "The longest text field value."],
   ["FIELD_CHOICES_MAX", "/$defs/ChoiceFieldDeclaration/properties/choices/maxItems", "The most choices a choice field can declare."],
   ["REPORTED_MESSAGE_MAX_LENGTH", "/$defs/ReportedMessage/maxLength", "The longest message a plugin can report."],

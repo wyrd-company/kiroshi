@@ -43,7 +43,7 @@ Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its dev
 }
 ```
 
-Never bake secrets or enrollment codes into `devcontainer.json` or the container image; supply `oidcClientSecretFile` or `enrollCodeFile` at runtime via a mode-`0600` file owned by the development user.
+Never bake secrets or enrollment codes into `devcontainer.json` or the container image; supply `oidcClientSecretFile` or `enrollCodeFile` at runtime via a mode-`0600` file owned by the development user, or pass `configFile` (or `KIROSHI_CONFIG`) pointing to a YAML configuration file that uses OpenBao/Vault or a credential helper.
 
 ## Supervision, crash recovery, and rebuild persistence
 

@@ -57,7 +57,10 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   const sessions = new Map();
   const agentSubs = new Set();
   const availabilitySubs = new Set();
+  const configurationSubs = new Set();
+  const threadEventListeners = new Set();
   let availabilityProvider = null;
+  let configurationProvider = null;
 
   const fail = (socket, error) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "error", error }));
@@ -82,6 +85,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       subscriptions.delete(id);
       if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
       if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
+      if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
       subscription.abort.abort();
       send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
     };
@@ -190,7 +194,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     function onMessage(message) {
       if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
       if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
-      if (entry.kind === "thread-session") {
+      if (entry.kind === "thread-session" || message.topic === "configuration") {
         const model = agents?.getControllerModel?.(entry.user.userId) ?? {
           revision: 0,
           owners: [],
@@ -206,17 +210,18 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         const decision = decideSubscription(
           model,
           {
-            kind: "thread-session",
+            kind: entry.kind,
             userId: entry.user.userId,
             sessionId: entry.sessionId,
             authentication: "ok",
             enabled: [],
             grants: {},
             pairings: pairings.contractPairingsForUser(entry.user.userId),
-            thread: entry.thread,
-            tools: entry.tools,
+            ...(entry.thread ? { thread: entry.thread } : {}),
+            ...(entry.tools ? { tools: entry.tools } : {}),
           },
           message,
+          { apiVersion: entry.apiVersion },
         );
         if (decision.outcome === "error") {
           send({ type: "subscription_ended", subscriptionId: message.subscriptionId, error: decision.error });
@@ -252,6 +257,21 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         availabilitySubs.add(availSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
+      if (message.topic === "configuration") {
+        const configSub = {
+          user: entry.user,
+          baseRevision: entry.baseRevision,
+          push(revisions) {
+            const outbound = { type: "event", subscriptionId: message.subscriptionId, seq: sub.seq + 1, event: { topic: "configuration", ...revisions } };
+            if (!isApiValue("EventMessage", outbound)) return;
+            sub.seq = outbound.seq;
+            send(outbound);
+          },
+        };
+        sub.configurationSub = configSub;
+        configurationSubs.add(configSub);
+        return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      }
       void subscribeThread(message);
     }
 
@@ -269,6 +289,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         entry = {
           kind: verified.kind ?? "user",
           key: verified.key,
+          apiVersion: message.apiVersion,
           user: verified.user,
           sessionId: verified.sessionId ?? null,
           thread: verified.thread ?? null,
@@ -290,6 +311,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       for (const subscription of subscriptions.values()) {
         if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
         if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
+        if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
         subscription.abort.abort();
       }
       if (sessions.delete(socket)) log("events-close", { open: sessions.size });
@@ -304,6 +326,20 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       availabilityProvider = provider;
     },
 
+    /** Registers a callback returning the revisions a `configuration` event carries for a user's session. */
+    attachConfigurationProvider(provider) {
+      configurationProvider = provider;
+    },
+
+    /** Tells one user's configuration subscribers, or everyone's when `userId` is omitted, to reload their configuration. */
+    notifyConfigurationChanged(userId = null) {
+      if (!configurationProvider) return;
+      for (const sub of [...configurationSubs]) {
+        if (userId !== null && sub.user.userId !== userId) continue;
+        sub.push(configurationProvider(sub.user, sub.baseRevision));
+      }
+    },
+
     /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */
     notifyAvailabilityChanged(userId = null, { force = false } = {}) {
       if (!availabilityProvider) return;
@@ -314,6 +350,12 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       }
     },
 
+    /** Registers an internal listener for Agent-forwarded thread events (used by server-side triggers). */
+    onThreadEvent(listener) {
+      threadEventListeners.add(listener);
+      return () => threadEventListeners.delete(listener);
+    },
+
     /** Delivers a thread event forwarded by an Agent through a pairing it holds. */
     deliverAgentThreadEvent(pairingId, threadEvent) {
       const pairing = pairings.getById?.(pairingId);
@@ -321,6 +363,13 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       for (const sub of [...agentSubs]) {
         if (sub.userId === pairing.userId && sub.environmentId === pairing.environmentId && threadEvent.environmentId === pairing.environmentId) {
           sub.deliver(threadEvent);
+        }
+      }
+      if (threadEvent.environmentId === pairing.environmentId) {
+        for (const listener of [...threadEventListeners]) {
+          try {
+            listener({ userId: pairing.userId, environmentId: pairing.environmentId, pairingId, event: threadEvent });
+          } catch {}
         }
       }
     },

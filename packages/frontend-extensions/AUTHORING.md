@@ -1,6 +1,6 @@
 # Frontend plugin authoring guide
 
-This guide explains how to author, package, register, and wire a Kiroshi frontend plugin across all five Desktop UI extension points using the [frontend extension contract](../../docs/specifications/frontend-extensions.yml) and live Kiroshi service operations.
+This guide explains how to author, package, register, and wire a Kiroshi frontend plugin across all six Desktop UI extension points using the [frontend extension contract](../../docs/specifications/frontend-extensions.yml) and live Kiroshi service operations.
 
 ## Package manifest
 
@@ -52,7 +52,7 @@ Installing a package activates nothing by itself. The Kiroshi Controller serves 
 
 When a user is signed out of Kiroshi, zero plugin bundles are fetched or registered and stock Desktop remains completely usable.
 
-## Declaring the five extension points
+## Declaring the six extension points
 
 Every contribution declares a unique `id` within the plugin, a human-readable `title`, an optional integer `order` (`-1000` to `1000`, default `0`), and its lifecycle function (`mount` for views or `observe` for thread fields):
 
@@ -63,10 +63,13 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 | `thread-details-widget` | Block inside the stock thread details card | `thread`, `project`, `isServerThread` | One per card; updated when the active thread changes |
 | `right-panel-tab` | Tab in the stock right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` | One per open tab and thread; disposed when switching threads |
 | `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks | One per field while the sidebar lists threads |
+| `settings-section` | Panel in the plugin's card in **Settings → Plugins**, after its schema-driven settings | `pluginId`, `settings`, `targets` | One while the page is open; updated when the plugin's settings, conflicts or targets change |
+
+`settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"`. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
 
 ## Calling live operations and targeting
 
-View contributions receive `host.callOperation`, `host.activeTargets`, and `host.onActiveTargetsChange` on `MountContext.host`. Thread fields receive the same optional functions directly on `FieldContext`. The host runtime attaches the user's Kiroshi bearer session, sends `Kiroshi-Api-Version: 1.0`, and automatically cancels in-flight calls and unsubscribes target listeners when the contribution is disposed, fails, or is suspended.
+View contributions receive `host.callOperation`, `host.activeTargets`, and `host.onActiveTargetsChange` on `MountContext.host`. Thread fields receive the same optional functions directly on `FieldContext`. The host runtime attaches the user's Kiroshi bearer session, sends its `Kiroshi-Api-Version`, and automatically cancels in-flight calls and unsubscribes target listeners when the contribution is disposed, fails, or is suspended.
 
 ```ts
 import type { FrontendPluginDefinition, OperationTarget } from "@wyrd-company/kiroshi-frontend-extensions";

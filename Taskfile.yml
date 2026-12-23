@@ -1,22 +1,70 @@
-version: '3'
+version: "3"
+
+# The same task name means the same thing in every repository. CI, hooks, and
+# docs call these tasks; the commands that run them live only here.
+
+vars:
+  RUMDL: uvx --no-build --exclude-newer '3 days' --from rumdl==0.4.2 rumdl
+  RYL: uvx --no-build --exclude-newer '3 days' --from ryl==0.30.1 ryl
 
 tasks:
-  check:
-    desc: Check documentation, published user docs, generated references and schemas, scripts, the Kiroshi service after a frozen install, the Kiroshi change set, the frontend extension package, the service contract and the Kiroshi client
+  default:
+    desc: List the tasks
     cmds:
+      - task --list
+    silent: true
+
+  format:
+    desc: Rewrite Markdown and YAML files to the repository's formatting
+    cmds:
+      - "{{.RUMDL}} fmt ."
+      - "{{.RYL}} format ."
+
+  lint:
+    desc: Check Markdown, YAML, release intents, and user docs without changing files
+    cmds:
+      - "{{.RUMDL}} check ."
+      - "{{.RYL}} check ."
+      - "{{.RYL}} format --check ."
       - intentional check
-      - node scripts/check-docs.mjs
       - node scripts/sync-user-schemas.mjs --check
+      - pnpm --dir packages/service install --frozen-lockfile
       - node scripts/check-user-docs.mjs
+
+  lint:commit-msg:
+    desc: Check a commit message follows Conventional Commits
+    # The commit-msg hook passes the path of the message file as CLI_ARGS.
+    cmds:
+      - node scripts/check-commit-message.mjs {{.CLI_ARGS}}
+
+  test:
+    desc: Install locked package dependencies and run all script and package test suites
+    cmds:
+      - pnpm --dir packages/service install --frozen-lockfile
       - node --test scripts/
       - node --test scripts/packaging/oci-client.test.mjs scripts/packaging/release-stage.test.mjs scripts/packaging/check-upstream-freshness.test.mjs
-      - pnpm --dir packages/service install --frozen-lockfile
       - node scripts/generate-user-reference.mjs --check
       - node --test packages/service/test/
-      - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json
       - pnpm --dir packages/frontend-extensions install --frozen-lockfile
       - pnpm --dir packages/frontend-extensions run check
       - pnpm --dir packages/service-contract install --frozen-lockfile
       - pnpm --dir packages/service-contract run check
       - pnpm --dir packages/service-client install --frozen-lockfile
       - pnpm --dir packages/service-client run check
+
+  audit:
+    desc: Run live dependency vulnerability audits across all packages
+    cmds:
+      - pnpm --dir packages/service audit
+      - pnpm --dir packages/frontend-extensions audit
+      - pnpm --dir packages/service-contract audit
+      - pnpm --dir packages/service-client audit
+
+  check:
+    desc: Run everything pull request CI runs, before pushing
+    cmds:
+      - task: lint
+      - node scripts/check-docs.mjs
+      - node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json
+      - task: test
+      - node scripts/check-licenses.mjs

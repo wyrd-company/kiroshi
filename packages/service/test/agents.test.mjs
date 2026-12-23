@@ -112,16 +112,20 @@ async function as(controller, user) {
   return (await signIn(controller, provider)).done.body;
 }
 
+/** Whether a listed Agent can take a pairing: the Controller refuses one until the Agent has reconciled. */
+const canPair = (agent) => agent.connected && agent.reason !== "reconciling";
+
 async function enrollAndStartAgent({ controller, fake, serverUrl, stateDir, code, heartbeatMs = 120, protocolVersion } = {}) {
   seq += 1;
   const dir = stateDir ?? join(scratch, `agent-${seq}`);
-  const config = resolveAgentConfiguration({
-    state: dir,
-    controller: controller.origin,
-    server: serverUrl,
-    ...(code ? { "enroll-code": code } : {}),
-    "heartbeat-ms": String(heartbeatMs),
-  }, {});
+  const config = resolveAgentConfiguration(
+    {
+      state: dir,
+      "agent-controller": controller.origin,
+      "agent-server": serverUrl,
+    },
+    code ? { KIROSHI_AGENT_ENROLL_CODE_VALUE: code } : {},
+  );
   return startAgent(config, {
     connector: fake.connector,
     backoffBaseMs: 30,
@@ -411,9 +415,8 @@ test("rejects unenrolled, pending, substituted, version-mismatched, wrong-Contro
     const roguePort = rogueServer.address().port;
     const rogueConfig = resolveAgentConfiguration({
       state: agent.store.dir,
-      controller: `http://127.0.0.1:${roguePort}`,
-      server: SERVER_A,
-      "heartbeat-ms": "120",
+      "agent-controller": `http://127.0.0.1:${roguePort}`,
+      "agent-server": SERVER_A,
     }, {});
     const spoofCheck = await startAgent(rogueConfig, { connector: fake.connector, backoffBaseMs: 500, backoffMaxMs: 500 });
     await waitFor(() => rogueMessages.some((m) => m.type === "protocol_error"), { label: "Agent rejects rogue Controller" });
@@ -455,7 +458,7 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA } } });
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idB } } });
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.tags", agentId: idA, tags: ["team-a"] } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.every((a) => a.connected));
+    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.every(canPair));
 
     await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
     await controller.api("pairings", { method: "POST", session: bob.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A } });
@@ -565,7 +568,7 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     await oldReconnect.stop();
 
     // 6. Revoke Agent A2 while disconnected -> reconnecting does not restore it; Agent B is unaffected!
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idA2).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === idA2)));
     await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_A), environmentId: ENV_A_NEW } });
     const stateA2 = agentA2.store.dir;
     await agentA2.stop();
@@ -633,7 +636,7 @@ test("Agent-held pairing handoff cases: mismatch deletion, replacing a direct Co
     agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA });
     const idA = agentA.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA)));
 
     // Direct pairing still serves status before replacement.
     assert.equal((await controller.api(`pairings/${ENV_A}`, { session: alice.session })).body.holder, "controller");
@@ -665,7 +668,7 @@ test("Agent-held pairing handoff cases: mismatch deletion, replacing a direct Co
     agentSpoof = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_SPOOF, code: codeSpoof });
     const idSpoof = agentSpoof.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idSpoof } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idSpoof).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idSpoof)));
 
     const mismatch = await controller.api("pairings", {
       method: "POST",
@@ -735,7 +738,7 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     remoteAgent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B, code: remoteCode });
     const remoteId = remoteAgent.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: remoteId } } });
-    await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId).connected);
+    await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId)));
     await controller.api("pairings", { method: "POST", session: alice.session, body: { link: fake.link(SERVER_B), environmentId: ENV_B } });
     await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId).ready);
 
@@ -826,7 +829,7 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
   );
   // Plain HTTP non-loopback Controller -> exit 2.
   await assert.rejects(
-    exec(process.execPath, [BIN, "agent", "--state", join(scratch, "cli-bad2"), "--controller", "http://kiroshi.lan:8443", "--server", "http://127.0.0.1:3773"]),
+    exec(process.execPath, [BIN, "agent", "--state", join(scratch, "cli-bad2"), "--agent-controller", "http://kiroshi.lan:8443", "--agent-server", "http://127.0.0.1:3773"]),
     (err) => err.code === 2,
   );
 
@@ -846,19 +849,21 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
     const owner = await as(controller, OWNER);
     const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
     const cliState = join(scratch, "cli-agent-state");
-    const enrolled = await exec(process.execPath, [
-      BIN,
-      "agent",
-      "--state",
-      cliState,
-      "--controller",
-      controller.origin,
-      "--server",
-      t3Url,
-      "--enroll-code",
-      code,
-      "--enroll-only",
-    ]);
+    const enrolled = await exec(
+      process.execPath,
+      [
+        BIN,
+        "agent",
+        "--state",
+        cliState,
+        "--agent-controller",
+        controller.origin,
+        "--agent-server",
+        t3Url,
+        "--enroll-only",
+      ],
+      { env: { ...process.env, KIROSHI_AGENT_ENROLL_CODE_VALUE: code } },
+    );
     assert.match(enrolled.stdout, /"event":"agent-enrolled"/u);
     assert.equal(enrolled.stdout.includes(code), false, "enrollment code is never logged");
 
@@ -869,9 +874,14 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
     // approved, and shuts down cleanly on SIGTERM.
     const daemonCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "CLI Daemon" } })).body.code;
     const daemonState = join(scratch, "cli-agent-daemon");
-    const child = spawn(process.execPath, [BIN, "agent", "--state", daemonState, "--controller", controller.origin, "--server", t3Url, "--enroll-code", daemonCode], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawn(
+      process.execPath,
+      [BIN, "agent", "--state", daemonState, "--agent-controller", controller.origin, "--agent-server", t3Url],
+      {
+        env: { ...process.env, KIROSHI_AGENT_ENROLL_CODE_VALUE: daemonCode },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     let daemonOut = "";
     child.stdout.on("data", (chunk) => (daemonOut += chunk.toString()));
     try {

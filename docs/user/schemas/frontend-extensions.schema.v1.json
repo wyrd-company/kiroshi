@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:frontend-extensions:schema:v1",
-  "title": "Kiroshi frontend extension contract 1.0",
+  "title": "Kiroshi frontend extension contract 1.1",
   "description": "Every value that crosses the Kiroshi frontend extension contract. The root validates a plugin declaration: a plugin definition without its functions. frontend-extensions.yml specifies the functions and the rules that this schema cannot express, such as unique contribution IDs.",
   "$ref": "#/$defs/PluginDeclaration",
   "$defs": {
@@ -11,11 +11,12 @@
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
     },
     "ExtensionPointId": {
-      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field"]
+      "description": "Where a contribution appears. `settings-section` arrived with contract version 1.1.",
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section"]
     },
     "ViewPointId": {
       "description": "Extension points whose contributions mount a view into a host element.",
-      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"]
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section"]
     },
     "PluginId": {
       "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
@@ -128,6 +129,101 @@
       "required": ["thread", "project", "isServerThread", "visible"],
       "additionalProperties": false
     },
+    "ActiveTarget": {
+      "description": "A target that runs a plugin's backend: the Controller, or the Kiroshi Agent beside a paired T3 Code server.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "kind": { "const": "controller" } },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "agent" },
+            "agentId": { "$ref": "#/$defs/Identifier" },
+            "environmentId": { "$ref": "#/$defs/Identifier" },
+            "label": {
+              "description": "Human-readable name for the Agent or paired server.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "required": ["kind", "agentId", "environmentId"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SettingsTargetStatus": {
+      "description": "One target the plugin is assigned to that the user can call, and why it is inactive when it is.",
+      "type": "object",
+      "properties": {
+        "target": { "$ref": "#/$defs/ActiveTarget" },
+        "status": { "enum": ["active", "inactive"] },
+        "reason": { "type": "string", "minLength": 1 }
+      },
+      "required": ["target", "status"],
+      "additionalProperties": false
+    },
+    "SettingSource": {
+      "description": "Which configuration layer and revision supplied a value.",
+      "type": "object",
+      "properties": {
+        "layerId": { "type": "string", "minLength": 1 },
+        "layerName": { "type": "string", "minLength": 1 },
+        "layerKind": { "enum": ["base", "personal"] },
+        "revision": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["layerId", "layerName", "layerKind", "revision"],
+      "additionalProperties": false
+    },
+    "SettingsSnapshot": {
+      "description": "A plugin's resolved settings for the user, where each value came from and what refuses them.",
+      "type": "object",
+      "properties": {
+        "effective": {
+          "description": "Every resolved setting value, by setting key.",
+          "type": "object"
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "`null` when no layer declares the plugin.",
+              "oneOf": [{ "$ref": "#/$defs/SettingSource" }, { "type": "null" }]
+            },
+            "settings": { "type": "object", "additionalProperties": { "$ref": "#/$defs/SettingSource" } }
+          },
+          "required": ["enabled", "settings"],
+          "additionalProperties": false
+        },
+        "conflicts": {
+          "description": "This plugin's active configuration conflicts, as the layered configuration contract defines them.",
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "revisions": {
+          "type": "object",
+          "properties": { "baseRevision": { "type": "integer", "minimum": 0 }, "personalRevision": { "type": "integer", "minimum": 0 } },
+          "required": ["baseRevision", "personalRevision"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["effective", "provenance", "conflicts", "revisions"],
+      "additionalProperties": false
+    },
+    "SettingsSectionScope": {
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "settings": { "$ref": "#/$defs/SettingsSnapshot" },
+        "targets": { "type": "array", "items": { "$ref": "#/$defs/SettingsTargetStatus" } }
+      },
+      "required": ["pluginId", "settings", "targets"],
+      "additionalProperties": false
+    },
     "FieldValueType": { "enum": ["text", "number", "boolean", "choice"] },
     "FieldCapability": { "enum": ["display", "group", "filter"] },
     "FieldCapabilities": {
@@ -198,14 +294,40 @@
         }
       ]
     },
+    "SettingKey": {
+      "description": "A setting key declared under `kiroshi.configuration.settings`.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
     "ViewContributionDeclaration": {
-      "description": "A view contribution without its `mount` function.",
+      "description": "A view contribution (other than `settings-section`) without its `mount` function.",
       "type": "object",
       "properties": {
-        "point": { "$ref": "#/$defs/ViewPointId" },
+        "point": { "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"] },
         "id": { "$ref": "#/$defs/ContributionId" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" }
+      },
+      "required": ["point", "id", "title"],
+      "additionalProperties": false
+    },
+    "SettingsSectionDeclaration": {
+      "description": "A settings section contribution without its `mount` function. `manages` lists setting keys from `kiroshi.configuration.settings` that this section renders itself, hiding Kiroshi's generic controls while the section is mounted.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "settings-section" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "manages": {
+          "description": "Distinct setting keys rendered by this settings section.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/SettingKey" },
+          "maxItems": 128,
+          "uniqueItems": true
+        }
       },
       "required": ["point", "id", "title"],
       "additionalProperties": false
@@ -276,6 +398,7 @@
     "ContributionDeclaration": {
       "oneOf": [
         { "$ref": "#/$defs/ViewContributionDeclaration" },
+        { "$ref": "#/$defs/SettingsSectionDeclaration" },
         { "$ref": "#/$defs/TextFieldDeclaration" },
         { "$ref": "#/$defs/NumberFieldDeclaration" },
         { "$ref": "#/$defs/BooleanFieldDeclaration" },
@@ -299,7 +422,17 @@
         }
       },
       "required": ["pluginId", "contractVersion", "contributions"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": { "type": "object", "properties": { "contractVersion": { "const": "1.0" } }, "required": ["contractVersion"] },
+      "then": {
+        "type": "object",
+        "properties": {
+          "contributions": {
+            "type": "array",
+            "items": { "not": { "type": "object", "properties": { "point": { "const": "settings-section" } }, "required": ["point"] } }
+          }
+        }
+      }
     },
     "DiagnosticCode": {
       "enum": [

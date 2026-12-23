@@ -58,7 +58,8 @@ function isAllowedFrontendAsset(manifest, relPath) {
   return normalized === entry;
 }
 
-function frontendOnlyBindings(model, pluginId) {
+/** Where a plugin without a backend, which the assignment does not carry, is bound and whether each target is ready. */
+export function frontendOnlyBindings(model, pluginId) {
   const targets = [];
   const boundPolicies = new Set(
     (model.policies ?? []).filter((policy) => policy.plugins.includes(pluginId)).map((policy) => policy.name),
@@ -80,8 +81,9 @@ function frontendOnlyBindings(model, pluginId) {
     );
     if (!matched) continue;
     const ready = agent.state === "approved" && agent.connected && agent.reconciled && agent.serverState === "confirmed";
+    const label = agent.name?.trim() || agent.server.label?.trim();
     targets.push({
-      target: { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId },
+      target: { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId, ...(label ? { label } : {}) },
       status: ready ? "active" : "inactive",
       ...(ready ? {} : { reason: !agent.connected ? "agent_disconnected" : "server_unavailable" }),
     });

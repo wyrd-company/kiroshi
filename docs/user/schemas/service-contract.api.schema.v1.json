@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.0",
+  "title": "Kiroshi service API 1.1",
   "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     { "$ref": "#/$defs/CallRequest" },
@@ -139,9 +139,30 @@
       "required": ["kind", "agentId", "environmentId"],
       "additionalProperties": false
     },
+    "LabeledAgentTarget": {
+      "description": "One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "agent" },
+        "agentId": { "$ref": "#/$defs/Name" },
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "label": {
+          "description": "Human-readable name for the Agent or paired server.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": ["kind", "agentId", "environmentId"],
+      "additionalProperties": false
+    },
     "ResolvedTarget": {
-      "description": "Where a call ran or a plugin is placed: the Controller or one Agent.",
+      "description": "Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels).",
       "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/AgentTarget" }]
+    },
+    "LabeledTarget": {
+      "description": "A resolved target annotated with an optional display label for user-facing assignment and availability views.",
+      "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/LabeledAgentTarget" }]
     },
     "ThreadRef": {
       "description": "A thread on one T3 Code server.",
@@ -376,7 +397,7 @@
     "PluginAvailability": {
       "description": "The targets where a plugin is active for this caller: the Controller, and Agents whose servers the caller has paired.",
       "type": "object",
-      "properties": { "pluginId": { "$ref": "#/$defs/PluginId" }, "targets": { "type": "array", "items": { "$ref": "#/$defs/ResolvedTarget" } } },
+      "properties": { "pluginId": { "$ref": "#/$defs/PluginId" }, "targets": { "type": "array", "items": { "$ref": "#/$defs/LabeledTarget" } } },
       "required": ["pluginId", "targets"],
       "additionalProperties": false
     },
@@ -414,6 +435,13 @@
       "required": ["type", "subscriptionId", "topic"],
       "additionalProperties": false
     },
+    "SubscribeConfiguration": {
+      "description": "API 1.1. Subscribes to notifications that the caller's effective or pending layered configuration changed. Only a user session may subscribe.",
+      "type": "object",
+      "properties": { "type": { "const": "subscribe" }, "subscriptionId": { "$ref": "#/$defs/Identifier" }, "topic": { "const": "configuration" } },
+      "required": ["type", "subscriptionId", "topic"],
+      "additionalProperties": false
+    },
     "Unsubscribe": {
       "type": "object",
       "properties": { "type": { "const": "unsubscribe" }, "subscriptionId": { "$ref": "#/$defs/Identifier" } },
@@ -422,7 +450,7 @@
     },
     "ClientMessage": {
       "description": "A message a caller sends on the event WebSocket.",
-      "oneOf": [{ "$ref": "#/$defs/ClientHello" }, { "$ref": "#/$defs/SubscribeThread" }, { "$ref": "#/$defs/SubscribeAvailability" }, { "$ref": "#/$defs/Unsubscribe" }]
+      "oneOf": [{ "$ref": "#/$defs/ClientHello" }, { "$ref": "#/$defs/SubscribeThread" }, { "$ref": "#/$defs/SubscribeAvailability" }, { "$ref": "#/$defs/SubscribeConfiguration" }, { "$ref": "#/$defs/Unsubscribe" }]
     },
     "ServerWelcome": {
       "type": "object",
@@ -462,7 +490,19 @@
       "required": ["topic", "revision", "plugins"],
       "additionalProperties": false
     },
-    "Event": { "oneOf": [{ "$ref": "#/$defs/ThreadEvent" }, { "$ref": "#/$defs/AvailabilityEvent" }] },
+    "ConfigurationEvent": {
+      "description": "API 1.1. The caller's configuration, the latest team base revision or an installed plugin's configuration schema changed. It carries revision numbers only; the caller reloads its configuration.",
+      "type": "object",
+      "properties": {
+        "topic": { "const": "configuration" },
+        "baseRevision": { "$ref": "#/$defs/Revision", "description": "The team base revision active in the caller's session." },
+        "latestBaseRevision": { "$ref": "#/$defs/Revision", "description": "The latest published team base revision." },
+        "personalRevision": { "$ref": "#/$defs/Revision", "description": "The revision of the caller's personal layers." }
+      },
+      "required": ["topic", "baseRevision", "latestBaseRevision", "personalRevision"],
+      "additionalProperties": false
+    },
+    "Event": { "oneOf": [{ "$ref": "#/$defs/ThreadEvent" }, { "$ref": "#/$defs/AvailabilityEvent" }, { "$ref": "#/$defs/ConfigurationEvent" }] },
     "EventMessage": {
       "description": "One event. `seq` starts at 1 for each subscription and increases by one, so a gap cannot pass unnoticed.",
       "type": "object",
@@ -680,7 +720,7 @@
     },
     "TargetAssignment": {
       "type": "object",
-      "properties": { "target": { "$ref": "#/$defs/ResolvedTarget" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/Placement" } } },
+      "properties": { "target": { "$ref": "#/$defs/LabeledTarget" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/Placement" } } },
       "required": ["target", "plugins"],
       "additionalProperties": false
     },

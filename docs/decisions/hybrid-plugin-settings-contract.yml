@@ -1,0 +1,33 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Use a hybrid schema-driven and custom extension-point contract for plugin settings
+relationships:
+  related-to:
+    - plugin-settings
+    - plugin-host
+    - frontend-extensions
+    - layered-configuration
+    - plugin-packages
+description: >-
+  Kiroshi needs a contract that lets plugins collect per-user settings inside T3 Code Settings while supporting both simple backend-only plugins and plugins that discover options dynamically from paired Kiroshi Agents (such as `@wyrd-company/kiroshi-plugin-git-identity`).
+considered-options:
+  "1": >-
+    **Hybrid settings contract:** Kiroshi renders a host-owned plugin card (enablement, permission grants, target status, conflicts) and automatic schema-driven controls from `package.json` `kiroshi.configuration` merged with team-base schemas, while plugins needing dynamic Agent discovery can opt into a `settings-section` frontend extension point (Frontend Contract `1.1`) whose host writes back through `PUT /api/configuration/personal`.
+  "2": >-
+    **Schema-driven settings only:** Plugins declare only static `PluginConfigurationSchema` fields and Kiroshi renders all controls with no custom settings extension point. Avoids adding a frontend extension point, but cannot support dynamic host discovery or live testing without turning the configuration schema into a UI DSL.
+  "3": >-
+    **Custom frontend extension point only:** Add a `settings-section` extension point and require every configurable plugin to ship a browser bundle. Gives full UI flexibility, but forces backend-only plugins to ship browser bundles and leaves disabled, ungranted, or offline plugins unconfigurable because suspended bundles cannot mount.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Simple and backend-only plugins get native settings rows, team-base provenance, reset-to-base, and offline editability with zero frontend code, while dynamic-discovery plugins can mount a `settings-section` panel that queries paired Agents and persists selections into the same layered configuration. Keeping the outer plugin card host-owned ensures users can inspect settings, fix rollback conflicts, approve missing grants, or re-enable plugins even while a plugin bundle is suspended.
+expected-outcomes:
+  positive:
+    - >-
+        Backend-only plugins configure through `kiroshi.configuration` with no browser bundle and automatic team-base layering, provenance, and validation.
+    - >-
+        Dynamic plugins discover host-local resources from paired Kiroshi Agents inside T3 Code Settings while honoring team-base constraints and rollback rules.
+    - >-
+        Host-owned cards break the chicken-and-egg problem for disabled, ungranted, or offline plugins.
+  negative:
+    - >-
+        Extends `frontend-extensions` (`1.1`), `plugin-packages` (`kiroshi.configuration`), and `layered-configuration` (schema merge and `title` metadata) together, which implementation tasks must keep synchronized with generated types and JSON Schemas.

@@ -72,8 +72,20 @@ export interface AgentTarget {
   readonly environmentId: Identifier;
 }
 
-/** Where a call ran or a plugin is placed: the Controller or one Agent. */
+/** One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views. */
+export interface LabeledAgentTarget {
+  readonly kind: "agent";
+  readonly agentId: Name;
+  readonly environmentId: Identifier;
+  /** Human-readable name for the Agent or paired server. */
+  readonly label?: string;
+}
+
+/** Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels). */
 export type ResolvedTarget = ControllerTarget | AgentTarget;
+
+/** A resolved target annotated with an optional display label for user-facing assignment and availability views. */
+export type LabeledTarget = ControllerTarget | LabeledAgentTarget;
 
 /** A thread on one T3 Code server. */
 export interface ThreadRef {
@@ -256,7 +268,7 @@ export interface OperationList {
 /** The targets where a plugin is active for this caller: the Controller, and Agents whose servers the caller has paired. */
 export interface PluginAvailability {
   readonly pluginId: PluginId;
-  readonly targets: readonly ResolvedTarget[];
+  readonly targets: readonly LabeledTarget[];
 }
 
 /** `GET /v1/availability`: each plugin enabled for the caller and where it is active for them. */
@@ -289,13 +301,20 @@ export interface SubscribeAvailability {
   readonly topic: "availability";
 }
 
+/** API 1.1. Subscribes to notifications that the caller's effective or pending layered configuration changed. Only a user session may subscribe. */
+export interface SubscribeConfiguration {
+  readonly type: "subscribe";
+  readonly subscriptionId: Identifier;
+  readonly topic: "configuration";
+}
+
 export interface Unsubscribe {
   readonly type: "unsubscribe";
   readonly subscriptionId: Identifier;
 }
 
 /** A message a caller sends on the event WebSocket. */
-export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | Unsubscribe;
+export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | Unsubscribe;
 
 export interface ServerWelcome {
   readonly type: "welcome";
@@ -328,7 +347,18 @@ export interface AvailabilityEvent {
   readonly plugins: readonly PluginAvailability[];
 }
 
-export type Event = ThreadEvent | AvailabilityEvent;
+/** API 1.1. The caller's configuration, the latest team base revision or an installed plugin's configuration schema changed. It carries revision numbers only; the caller reloads its configuration. */
+export interface ConfigurationEvent {
+  readonly topic: "configuration";
+  /** The team base revision active in the caller's session. */
+  readonly baseRevision: Revision;
+  /** The latest published team base revision. */
+  readonly latestBaseRevision: Revision;
+  /** The revision of the caller's personal layers. */
+  readonly personalRevision: Revision;
+}
+
+export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent;
 
 /** One event. `seq` starts at 1 for each subscription and increases by one, so a gap cannot pass unnoticed. */
 export interface EventMessage {
@@ -500,7 +530,7 @@ export interface InactivePlacement {
 export type Placement = ActivePlacement | InactivePlacement;
 
 export interface TargetAssignment {
-  readonly target: ResolvedTarget;
+  readonly target: LabeledTarget;
   readonly plugins: readonly Placement[];
 }
 
@@ -703,12 +733,12 @@ export type Base64Url = string;
 /** A Subresource Integrity SHA-512 hash, as npm lockfiles record it. */
 export type Integrity = string;
 
-/** A host operation Kiroshi defines. */
-export const HOST_OPERATIONS = ["state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"] as const;
+/** A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1. */
+export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"] as const;
 export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 
-/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session. */
-export const CALLER_KINDS = ["user", "job", "thread-session"] as const;
+/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1). */
+export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
 export interface Caller {

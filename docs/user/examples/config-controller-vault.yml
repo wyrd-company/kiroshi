@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=../schemas/configuration.schema.v1.json
+role: controller
+state: /var/lib/kiroshi
+origin: https://kiroshi.lan:8443
+listen: 0.0.0.0:8443
+tls:
+  cert: /etc/kiroshi/tls/cert.pem
+  key: /etc/kiroshi/tls/key.pem
+vault:
+  address: unix:///run/openbao/bao.sock
+  mount: secret
+  kv-version: 2
+  auth:
+    mode: none
+oidc:
+  issuer: https://idp.example.com/realms/team
+  client-id: kiroshi
+  client-secret:
+    vault:
+      path: apps/kiroshi
+      key: oidc-client-secret
+owners:
+  - "248289761001"
+session-ttl: 12h

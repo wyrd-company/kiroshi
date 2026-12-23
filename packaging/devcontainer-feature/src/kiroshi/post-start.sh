@@ -1,86 +1,144 @@
 #!/usr/bin/env bash
 # postStartCommand hook for the Kiroshi Dev Container Feature.
-# Runs as the development user, reuses an already-running supervisor on repeated starts,
-# waits up to KIROSHI_FEATURE_READY_TIMEOUT_MS for readiness, and exits non-zero on failure.
+# Feature defaults live in /etc/kiroshi/config.yml (system layer) so user YAML files,
+# configFile (--config), and environment variables follow Kiroshi's normal precedence ladder
+# without Feature defaults overriding them as CLI flags.
 set -euo pipefail
 
-KIROSHI_SHARE="/usr/local/share/kiroshi"
+KIROSHI_SHARE="${KIROSHI_SHARE:-/usr/local/share/kiroshi}"
 # shellcheck source=/dev/null
 source "${KIROSHI_SHARE}/config.env"
 
-ROLE="${KIROSHI_ROLE_OVERRIDE:-${KIROSHI_ROLE}}"
-STATE="${KIROSHI_STATE_OVERRIDE:-${KIROSHI_STATE}}"
-READY_TIMEOUT_MS="${KIROSHI_READY_TIMEOUT_MS:-${KIROSHI_FEATURE_READY_TIMEOUT_MS:-30000}}"
-MAX_RESTARTS="${KIROSHI_MAX_RESTARTS:-${KIROSHI_FEATURE_MAX_RESTARTS:-5}}"
+CONFIG_FILE="${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE:-}}"
 
-mkdir -p "${STATE}"
-chmod 0700 "${STATE}"
+SUPERVISE_ARGS=()
+if [ -n "${CONFIG_FILE}" ]; then
+  SUPERVISE_ARGS+=(--config "${CONFIG_FILE}")
+fi
+if [ -n "${KIROSHI_ROLE_OVERRIDE:-}" ]; then
+  SUPERVISE_ARGS+=(--role "${KIROSHI_ROLE_OVERRIDE}")
+fi
+if [ -n "${KIROSHI_STATE_OVERRIDE:-}" ]; then
+  SUPERVISE_ARGS+=(--state "${KIROSHI_STATE_OVERRIDE}")
+fi
+if [ -n "${KIROSHI_READY_TIMEOUT_MS:-}" ]; then
+  SUPERVISE_ARGS+=(--supervisor-ready-timeout "${KIROSHI_READY_TIMEOUT_MS}ms")
+fi
+if [ -n "${KIROSHI_MAX_RESTARTS:-}" ]; then
+  SUPERVISE_ARGS+=(--supervisor-max-restarts "${KIROSHI_MAX_RESTARTS}")
+fi
+
+# When using default file discovery (no explicit --config / configFile) in combined mode with
+# OIDC enabled, evaluate the Feature's serverUrl and existing enrollCodeFile defaults independently
+# BEFORE effective validation so neither overrides user YAML/env settings and both remain available
+# whether agent.server comes from Feature defaults, user YAML, or environment variables.
+if [ -z "${CONFIG_FILE}" ] && { [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ] || [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ]; }; then
+  FEATURE_FALLBACK="$("${KIROSHI_NODE_BIN}" -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const { pathToFileURL } = require("node:url");
+    const { parseArgs } = require("node:util");
+    const binReal = fs.realpathSync(process.argv[1]);
+    const cfgMod = path.resolve(path.dirname(binReal), "../src/config/index.mjs");
+    if (!fs.existsSync(cfgMod)) {
+      console.log("{}");
+      process.exit(0);
+    }
+    import(pathToFileURL(fs.realpathSync(cfgMod)).href)
+      .then(({ loadLayeredConfig, buildConfigCliOptionDefs }) => {
+        const { values } = parseArgs({
+          args: process.argv.slice(2),
+          options: buildConfigCliOptionDefs(),
+          strict: false,
+          allowPositionals: true,
+        });
+        const loaded = loadLayeredConfig({ cliOptions: values, env: process.env });
+        const cfg = loaded.config || {};
+        const role = cfg.role || "combined";
+        const isCombinedOidc = role === "combined" && Boolean(cfg.oidc && cfg.oidc.issuer);
+        const needsServer = isCombinedOidc && !(cfg.agent && cfg.agent.server);
+        const needsEnroll = isCombinedOidc && !(cfg.agent && cfg.agent["enroll-code"]);
+        console.log(JSON.stringify({ needsServer, needsEnroll }));
+      })
+      .catch(() => console.log("{}"));
+  ' "${KIROSHI_BIN}" "${SUPERVISE_ARGS[@]}" 2>/dev/null || echo "{}")"
+  SERVER_AVAILABLE=1
+  if printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsServer":true'; then
+    if [ -z "${KIROSHI_AGENT_SERVER:-}" ] && [ -n "${KIROSHI_FEATURE_SERVER_URL:-}" ]; then
+      export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
+    else
+      SERVER_AVAILABLE=0
+    fi
+  fi
+  if [ "${SERVER_AVAILABLE}" -eq 1 ] && printf '%s' "${FEATURE_FALLBACK}" | grep -q '"needsEnroll":true' && [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE:-}" ] && [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ]; then
+    export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
+  fi
+fi
+
+# Resolve the exact effective configuration (respecting /etc/kiroshi/config.yml, user config.yml,
+# --config / KIROSHI_CONFIG, and env vars) without reading secret files or contacting Vault.
+# Surface any validation diagnostic directly on stderr instead of swallowing it.
+ERR_FILE="$(mktemp)"
+set +e
+EFFECTIVE_JSON="$("${KIROSHI_NODE_BIN}" "${KIROSHI_BIN}" config show --json "${SUPERVISE_ARGS[@]}" 2>"${ERR_FILE}")"
+rc=$?
+set -e
+if [ "${rc}" -ne 0 ]; then
+  if [ -s "${ERR_FILE}" ]; then
+    cat "${ERR_FILE}" >&2
+  fi
+  if [ -n "${EFFECTIVE_JSON}" ]; then
+    printf '%s\n' "${EFFECTIVE_JSON}" >&2
+  fi
+  rm -f "${ERR_FILE}"
+  exit "${rc}"
+fi
+rm -f "${ERR_FILE}"
+
+eval "$("${KIROSHI_NODE_BIN}" -e '
+const data = JSON.parse(process.argv[1]).config || {};
+const role = data.role || "combined";
+const state = (role === "agent" ? (data.agent && data.agent.state) : null) || data.state || "";
+const oidcIssuer = (data.oidc && data.oidc.issuer) || "";
+const agentServer = (data.agent && data.agent.server) || "";
+const enroll = (data.agent && data.agent["enroll-code"]) || null;
+const enrollKind = enroll ? (enroll.file ? "file" : enroll.vault ? "vault" : enroll.command ? "command" : enroll.value ? "value" : "other") : "";
+const enrollFile = (enroll && enroll.file) || "";
+const q = String.fromCharCode(39);
+const esc = (s) => q + String(s).split(q).join(q + "\\\\" + q + q) + q;
+console.log("EFF_ROLE=" + esc(role));
+console.log("EFF_STATE=" + esc(state));
+console.log("EFF_OIDC_ISSUER=" + esc(oidcIssuer));
+console.log("EFF_AGENT_SERVER=" + esc(agentServer));
+console.log("EFF_ENROLL_KIND=" + esc(enrollKind));
+console.log("EFF_ENROLL_FILE=" + esc(enrollFile));
+' "${EFFECTIVE_JSON}")"
+
+if [ -z "${EFF_STATE}" ]; then
+  echo "kiroshi post-start: state is required in configuration." >&2
+  exit 2
+fi
+
+mkdir -p "${EFF_STATE}"
+chmod 0700 "${EFF_STATE}"
 
 CHILD_ARGS=()
 
-if [ "${ROLE}" = "agent" ]; then
-  # Agent-only mode: starts NO frontend HTTP listener and NO scheduler; connects outbound only.
-  CONTROLLER="${KIROSHI_CONTROLLER_ORIGIN:-${KIROSHI_FEATURE_CONTROLLER_ORIGIN}}"
-  SERVER="${KIROSHI_SERVER_URL:-${KIROSHI_FEATURE_SERVER_URL}}"
-  CA_CERT="${KIROSHI_CA_CERT:-${KIROSHI_FEATURE_CA_CERT}}"
-  ENROLL_FILE="${KIROSHI_ENROLL_CODE_FILE:-${KIROSHI_FEATURE_ENROLL_CODE_FILE}}"
-
-  if [ -z "${CONTROLLER}" ]; then
-    echo "kiroshi post-start: controllerOrigin (or KIROSHI_CONTROLLER_ORIGIN) is required in agent role." >&2
-    exit 2
-  fi
-  if [ -z "${SERVER}" ]; then
-    echo "kiroshi post-start: serverUrl (or KIROSHI_SERVER_URL) is required in agent role." >&2
-    exit 2
-  fi
-
-  CHILD_ARGS+=(--controller "${CONTROLLER}" --server "${SERVER}" --retry-enroll)
-  [ -n "${CA_CERT}" ] && CHILD_ARGS+=(--ca-cert "${CA_CERT}")
-  if [ ! -f "${STATE}/identity.json" ]; then
-    if [ -n "${ENROLL_FILE}" ]; then
-      if [ ! -f "${ENROLL_FILE}" ]; then
-        echo "kiroshi post-start: Agent at ${STATE} is not enrolled and configured enrollCodeFile '${ENROLL_FILE}' does not exist. Mint a single-use code on the Controller (POST /api/agents/enrollment-codes) and write it to ${ENROLL_FILE} (mode 0600)." >&2
+if [ "${EFF_ROLE}" = "agent" ]; then
+  CHILD_ARGS+=(--retry-enroll)
+  if [ ! -f "${EFF_STATE}/identity.json" ]; then
+    if [ "${EFF_ENROLL_KIND}" = "file" ]; then
+      if [ ! -f "${EFF_ENROLL_FILE}" ]; then
+        echo "kiroshi post-start: Agent at ${EFF_STATE} is not enrolled and configured enrollCodeFile '${EFF_ENROLL_FILE}' does not exist. Mint a single-use code on the Controller (POST /api/agents/enrollment-codes) and write it to ${EFF_ENROLL_FILE} (mode 0600)." >&2
         exit 2
       fi
-      CHILD_ARGS+=(--enroll-code-file "${ENROLL_FILE}")
-    elif [ -z "${KIROSHI_ENROLL_CODE:-}" ]; then
-      echo "kiroshi post-start: Agent at ${STATE} is not enrolled yet. Configure enrollCodeFile (or set KIROSHI_ENROLL_CODE_FILE / KIROSHI_ENROLL_CODE) with a single-use code from the Controller (POST /api/agents/enrollment-codes)." >&2
+    elif [ -z "${EFF_ENROLL_KIND}" ]; then
+      echo "kiroshi post-start: Agent at ${EFF_STATE} is not enrolled yet. Configure agent.enroll-code (file, Vault, or command) with a single-use code from the Controller (POST /api/agents/enrollment-codes)." >&2
       exit 2
     fi
-  elif [ -n "${ENROLL_FILE}" ] && [ -f "${ENROLL_FILE}" ]; then
-    CHILD_ARGS+=(--enroll-code-file "${ENROLL_FILE}")
-  fi
-else
-  # Combined or controller role: listens on 0.0.0.0:<port> inside container for Dev Container port forwarding.
-  PORT="${KIROSHI_PORT:-${KIROSHI_FEATURE_PORT:-3780}}"
-  ORIGIN="${KIROSHI_ORIGIN:-${KIROSHI_FEATURE_ORIGIN:-http://127.0.0.1:${PORT}}}"
-  LISTEN="${KIROSHI_LISTEN:-0.0.0.0:${PORT}}"
-  OIDC_ISSUER="${KIROSHI_OIDC_ISSUER:-${KIROSHI_FEATURE_OIDC_ISSUER}}"
-  OIDC_CLIENT_ID="${KIROSHI_OIDC_CLIENT_ID:-${KIROSHI_FEATURE_OIDC_CLIENT_ID}}"
-  OIDC_SECRET_FILE="${KIROSHI_OIDC_CLIENT_SECRET_FILE:-${KIROSHI_FEATURE_OIDC_CLIENT_SECRET_FILE}}"
-  OIDC_REDIRECT_URI="${KIROSHI_OIDC_REDIRECT_URI:-${KIROSHI_FEATURE_OIDC_REDIRECT_URI}}"
-  OWNERS="${KIROSHI_OWNERS:-${KIROSHI_FEATURE_OWNERS}}"
-  PAIRING_ORIGINS="${KIROSHI_PAIRING_ORIGINS:-${KIROSHI_FEATURE_PAIRING_ORIGINS}}"
-
-  CHILD_ARGS+=(--origin "${ORIGIN}" --listen "${LISTEN}")
-  [ -n "${OIDC_ISSUER}" ] && CHILD_ARGS+=(--oidc-issuer "${OIDC_ISSUER}")
-  [ -n "${OIDC_CLIENT_ID}" ] && CHILD_ARGS+=(--oidc-client-id "${OIDC_CLIENT_ID}")
-  [ -n "${OIDC_SECRET_FILE}" ] && CHILD_ARGS+=(--oidc-client-secret-file "${OIDC_SECRET_FILE}")
-  [ -n "${OIDC_REDIRECT_URI}" ] && CHILD_ARGS+=(--oidc-redirect-uri "${OIDC_REDIRECT_URI}")
-  [ -n "${OWNERS}" ] && CHILD_ARGS+=(--owners "${OWNERS}")
-  [ -n "${PAIRING_ORIGINS}" ] && CHILD_ARGS+=(--pairing-origins "${PAIRING_ORIGINS}")
-
-  if [ "${ROLE}" = "combined" ] && [ -n "${OIDC_ISSUER}" ]; then
-    SERVER="${KIROSHI_AGENT_SERVER:-${KIROSHI_SERVER_URL:-${KIROSHI_FEATURE_SERVER_URL}}}"
-    ENROLL_FILE="${KIROSHI_AGENT_ENROLL_CODE_FILE:-${KIROSHI_FEATURE_ENROLL_CODE_FILE}}"
-    [ -n "${SERVER}" ] && CHILD_ARGS+=(--agent-server "${SERVER}")
-    [ -n "${ENROLL_FILE}" ] && [ -f "${ENROLL_FILE}" ] && CHILD_ARGS+=(--agent-enroll-code-file "${ENROLL_FILE}")
   fi
 fi
 
 exec "${KIROSHI_NODE_BIN}" "${KIROSHI_BIN}" supervise start \
-  --state "${STATE}" \
-  --role "${ROLE}" \
-  --ready-timeout-ms "${READY_TIMEOUT_MS}" \
-  --max-restarts "${MAX_RESTARTS}" \
+  "${SUPERVISE_ARGS[@]}" \
   -- "${CHILD_ARGS[@]}"

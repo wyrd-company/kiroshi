@@ -189,7 +189,7 @@ test("Controller web UI serves strict-CSP plugin/policy assets and drives the co
 
     // Reconnect agent-b -> reconciles and reports empty active list matching current UI assignment.
     agentB = await startAgent(
-      resolveAgentConfiguration({ state: enrolledB.stateDir, controller: controller.origin, server: serverB }, {}),
+      resolveAgentConfiguration({ state: enrolledB.stateDir, "agent-controller": controller.origin, "agent-server": serverB }, {}),
       { connector: fakeServers.connector, heartbeatMs: 5_000, probeMs: 1_500, backoffBaseMs: 50, backoffMaxMs: 250, retryBaseMs: 50, retryMaxMs: 250 },
     );
     await waitFor(async () => {

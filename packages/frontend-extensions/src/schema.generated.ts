@@ -4,11 +4,12 @@
 /** `MAJOR.MINOR`. */
 export type ContractVersion = string;
 
-export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field"] as const;
+/** Where a contribution appears. `settings-section` arrived with contract version 1.1. */
+export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section"] as const;
 export type ExtensionPointId = (typeof EXTENSION_POINTS)[number];
 
 /** Extension points whose contributions mount a view into a host element. */
-export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"] as const;
+export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section"] as const;
 export type ViewPointId = (typeof VIEW_POINTS)[number];
 
 /** Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. */
@@ -69,6 +70,55 @@ export interface RightPanelTabScope {
   readonly visible: boolean;
 }
 
+/** A target that runs a plugin's backend: the Controller, or the Kiroshi Agent beside a paired T3 Code server. */
+export type ActiveTarget = {
+  readonly kind: "controller";
+} | {
+  readonly kind: "agent";
+  readonly agentId: Identifier;
+  readonly environmentId: Identifier;
+  /** Human-readable name for the Agent or paired server. */
+  readonly label?: string;
+};
+
+/** One target the plugin is assigned to that the user can call, and why it is inactive when it is. */
+export interface SettingsTargetStatus {
+  readonly target: ActiveTarget;
+  readonly status: "active" | "inactive";
+  readonly reason?: string;
+}
+
+/** Which configuration layer and revision supplied a value. */
+export interface SettingSource {
+  readonly layerId: string;
+  readonly layerName: string;
+  readonly layerKind: "base" | "personal";
+  readonly revision: number;
+}
+
+/** A plugin's resolved settings for the user, where each value came from and what refuses them. */
+export interface SettingsSnapshot {
+  /** Every resolved setting value, by setting key. */
+  readonly effective: Readonly<Record<string, unknown>>;
+  readonly provenance: {
+    /** `null` when no layer declares the plugin. */
+    readonly enabled: SettingSource | null;
+    readonly settings: Readonly<Record<string, SettingSource>>;
+  };
+  /** This plugin's active configuration conflicts, as the layered configuration contract defines them. */
+  readonly conflicts: readonly Readonly<Record<string, unknown>>[];
+  readonly revisions: {
+    readonly baseRevision: number;
+    readonly personalRevision: number;
+  };
+}
+
+export interface SettingsSectionScope {
+  readonly pluginId: PluginId;
+  readonly settings: SettingsSnapshot;
+  readonly targets: readonly SettingsTargetStatus[];
+}
+
 export const FIELD_VALUE_TYPES = ["text", "number", "boolean", "choice"] as const;
 export type FieldValueType = (typeof FIELD_VALUE_TYPES)[number];
 
@@ -109,12 +159,25 @@ export type FieldFilter = {
   readonly values: readonly string[];
 };
 
-/** A view contribution without its `mount` function. */
+/** A setting key declared under `kiroshi.configuration.settings`. */
+export type SettingKey = string;
+
+/** A view contribution (other than `settings-section`) without its `mount` function. */
 export interface ViewContributionDeclaration {
-  readonly point: ViewPointId;
+  readonly point: "sidebar-widget" | "sidebar-page" | "thread-details-widget" | "right-panel-tab";
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
+}
+
+/** A settings section contribution without its `mount` function. `manages` lists setting keys from `kiroshi.configuration.settings` that this section renders itself, hiding Kiroshi's generic controls while the section is mounted. */
+export interface SettingsSectionDeclaration {
+  readonly point: "settings-section";
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  /** Distinct setting keys rendered by this settings section. */
+  readonly manages?: readonly SettingKey[];
 }
 
 /** A text thread field without its `observe` function. */
@@ -159,7 +222,7 @@ export interface ChoiceFieldDeclaration {
   readonly choices: readonly FieldChoice[];
 }
 
-export type ContributionDeclaration = ViewContributionDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
+export type ContributionDeclaration = ViewContributionDeclaration | SettingsSectionDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
 
 /** A plugin definition without its functions. */
 export interface PluginDeclaration {
@@ -227,6 +290,12 @@ export const ORDER_MIN = -1000;
 export const ORDER_MAX = 1000;
 /** The most contributions one plugin definition can declare. */
 export const CONTRIBUTIONS_MAX = 64;
+/** A setting key form. */
+export const SETTING_KEY_PATTERN = new RegExp("^[A-Za-z][A-Za-z0-9._-]*$", "u");
+/** The longest setting key. */
+export const SETTING_KEY_MAX_LENGTH = 64;
+/** The most setting keys one settings section can claim. */
+export const SETTINGS_MANAGES_MAX = 128;
 /** The longest text field value. */
 export const FIELD_TEXT_MAX_LENGTH = 200;
 /** The most choices a choice field can declare. */
@@ -237,6 +306,8 @@ export const REPORTED_MESSAGE_MAX_LENGTH = 200;
 export const PLUGIN_DECLARATION_MEMBERS = ["pluginId", "contractVersion", "contributions"] as const;
 /** The members a ViewContributionDeclaration has. The schema allows no others. */
 export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "title", "order"] as const;
+/** The members a SettingsSectionDeclaration has. The schema allows no others. */
+export const SETTINGS_SECTION_MEMBERS = ["point", "id", "title", "order", "manages"] as const;
 /** The members a ChoiceFieldDeclaration has. The schema allows no others. */
 export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "valueType", "capabilities", "choices"] as const;
 /** The members a FieldChoice has. The schema allows no others. */

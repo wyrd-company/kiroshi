@@ -1,14 +1,14 @@
-// Starts the Kiroshi service from its runtime configuration: checks the origin, loads the signing
-// identity, selects and verifies the build, and then listens. With staging controls it also
-// answers a loopback control listener that the release routine's transition check uses to hold
-// each start and interval open.
+// Starts the Kiroshi service from its runtime configuration: loads and validates layered
+// YAML/env/CLI configuration, checks the origin, loads the signing identity, selects and
+// verifies the build, resolves configured secrets, and then listens.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 
-import { resolveCombinedAgent } from "./agent/config.mjs";
+import { resolveAgentFromLayered, resolveCombinedAgentFromLayered } from "./agent/config.mjs";
 import { selectBuild } from "./builds.mjs";
-import { resolveSignIn } from "./extensions/config.mjs";
+import { ConfigValidationError, createSecretProvider, loadLayeredConfig, parseDurationMs } from "./config/index.mjs";
+import { resolveSignInFromLayered } from "./extensions/config.mjs";
 import { loadIdentity, restrictDirectory } from "./identity.mjs";
 import { asksForFingerprint, desktopOrigin, isLoopbackHost } from "./origin.mjs";
 import { createFrontendServer } from "./server.mjs";
@@ -17,62 +17,195 @@ import { packageInfo } from "./version.mjs";
 export const DEFAULT_ORIGIN = "http://127.0.0.1:3780";
 
 /** An error in the configuration the operator gave. */
-export class ConfigurationError extends Error {}
+export class ConfigurationError extends Error {
+  constructor(message, issues = null) {
+    super(message);
+    this.name = "ConfigurationError";
+    if (issues) this.issues = issues;
+  }
+}
 
-const parseAddress = (value, name) => {
+const sourceOf = (provenance, path) => provenance?.get(path) ?? "config";
+
+const parseAddress = (value, path, provenance) => {
   const match = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/u.exec(value ?? "");
   const port = Number(match?.[2]);
-  if (!match || port > 65535) throw new ConfigurationError(`${name} must be host:port, such as 127.0.0.1:3780, not ${JSON.stringify(value)}.`);
+  if (!match || port > 65535) {
+    throw new ConfigValidationError({
+      path,
+      source: sourceOf(provenance, path),
+      message: `must be host:port, such as 127.0.0.1:3780, not ${JSON.stringify(value)}.`,
+    });
+  }
   return { host: match[1].replace(/^\[|\]$/gu, ""), port };
 };
 
+function wrapConfigError(error) {
+  if (error instanceof ConfigurationError) return error;
+  if (error instanceof ConfigValidationError) return new ConfigurationError(error.message, error.issues);
+  return new ConfigurationError(error.message);
+}
+
 /**
- * Resolves the runtime configuration from options and environment variables. Every value is a
- * path, address or flag; the service reads no secret from its configuration.
+ * Validates and builds the Controller / combined runtime configuration from a pre-loaded
+ * layered configuration object without resolving any external secrets.
  */
-export function resolveConfiguration(options, env = process.env) {
-  const pick = (name, variable) => options[name] ?? env[variable];
-  const state = pick("state", "KIROSHI_STATE");
-  if (!state) throw new ConfigurationError("Set --state or KIROSHI_STATE to the folder that keeps the signing key and builds.");
+export function resolveServiceFromLayered(loaded, { rollback = false, forbidLocalAgent = false } = {}) {
+  const { config, provenance } = loaded;
+  if (!config.state) {
+    throw new ConfigurationError(
+      "state [config]: Set state (--state or KIROSHI_STATE) to the folder that keeps the signing key and builds.",
+      [{ path: "state", source: "config", message: "Set state (--state or KIROSHI_STATE) to the folder that keeps the signing key and builds." }],
+    );
+  }
   let origin;
   try {
-    origin = desktopOrigin(pick("origin", "KIROSHI_ORIGIN") ?? DEFAULT_ORIGIN);
+    origin = desktopOrigin(config.origin ?? DEFAULT_ORIGIN);
   } catch (error) {
-    throw new ConfigurationError(`--origin: ${error.message}`);
+    throw new ConfigurationError(
+      `origin [${sourceOf(provenance, "origin")}]: ${error.message}`,
+      [{ path: "origin", source: sourceOf(provenance, "origin"), message: error.message }],
+    );
   }
   const defaultPort = origin.port || (origin.protocol === "https:" ? "443" : "80");
-  const listen = parseAddress(pick("listen", "KIROSHI_LISTEN") ?? `${origin.hostname}:${defaultPort}`, "--listen");
-  const cert = pick("tls-cert", "KIROSHI_TLS_CERT");
-  const key = pick("tls-key", "KIROSHI_TLS_KEY");
-  if (Boolean(cert) !== Boolean(key)) throw new ConfigurationError("Pass both --tls-cert and --tls-key, or neither.");
-  const staging = options["staging-control"] ? parseAddress(options["staging-control"], "--staging-control") : null;
-  if (staging && !isLoopbackHost(staging.host)) throw new ConfigurationError("--staging-control must listen on a loopback address.");
-  if (options["hold-listen"] && !staging) throw new ConfigurationError("--hold-listen needs --staging-control, which releases it.");
+  let listen;
+  try {
+    listen = parseAddress(config.listen ?? `${origin.hostname}:${defaultPort}`, "listen", provenance);
+  } catch (error) {
+    throw wrapConfigError(error);
+  }
+
+  const tlsCfg = config.tls ?? {};
+  const cert = tlsCfg.cert;
+  const key = tlsCfg.key;
+  if (Boolean(cert) !== Boolean(key)) {
+    const src = cert ? sourceOf(provenance, "tls.cert") : sourceOf(provenance, "tls.key");
+    throw new ConfigurationError(
+      `tls [${src}]: Pass both tls.cert (--tls-cert) and tls.key (--tls-key), or neither.`,
+      [{ path: "tls", source: src, message: "Pass both tls.cert (--tls-cert) and tls.key (--tls-key), or neither." }],
+    );
+  }
+
+  const stagingCfg = config.staging ?? {};
+  let staging = null;
+  if (stagingCfg.control) {
+    try {
+      staging = parseAddress(stagingCfg.control, "staging.control", provenance);
+    } catch (error) {
+      throw wrapConfigError(error);
+    }
+    if (!isLoopbackHost(staging.host)) {
+      const src = sourceOf(provenance, "staging.control");
+      throw new ConfigurationError(
+        `staging.control [${src}]: must listen on a loopback address.`,
+        [{ path: "staging.control", source: src, message: "must listen on a loopback address." }],
+      );
+    }
+  }
+  const holdListen = Boolean(stagingCfg["hold-listen"]);
+  if (holdListen && !staging) {
+    const src = sourceOf(provenance, "staging.hold-listen");
+    throw new ConfigurationError(
+      `staging.hold-listen [${src}]: needs staging.control (--staging-control), which releases it.`,
+      [{ path: "staging.hold-listen", source: src, message: "needs staging.control (--staging-control), which releases it." }],
+    );
+  }
+
   let signIn;
   try {
-    signIn = resolveSignIn(pick, origin);
+    signIn = resolveSignInFromLayered(loaded, origin);
   } catch (error) {
-    throw new ConfigurationError(error.message);
+    throw wrapConfigError(error);
   }
-  let combinedAgent;
-  try {
-    combinedAgent = resolveCombinedAgent(pick, state, origin, signIn);
-  } catch (error) {
-    throw new ConfigurationError(error.message);
+
+  const agentCfg = config.agent ?? {};
+  if (forbidLocalAgent && (agentCfg.server || agentCfg.state || agentCfg["enroll-code"])) {
+    const offending = agentCfg.server ? "agent.server" : agentCfg.state ? "agent.state" : "agent.enroll-code";
+    const src = sourceOf(provenance, offending);
+    throw new ConfigurationError(
+      `${offending} [${src}]: role "controller" does not run a local Agent. Omit agent.* settings or use role "combined".`,
+      [{ path: offending, source: src, message: 'role "controller" does not run a local Agent. Omit agent.* settings or use role "combined".' }],
+    );
   }
+
+  let combinedAgent = null;
+  if (!forbidLocalAgent) {
+    try {
+      combinedAgent = resolveCombinedAgentFromLayered(loaded, config.state, origin, signIn);
+    } catch (error) {
+      throw wrapConfigError(error);
+    }
+  }
+
   return {
-    state: resolve(state),
-    build: pick("build", "KIROSHI_BUILD") ? resolve(pick("build", "KIROSHI_BUILD")) : null,
-    rollback: Boolean(options.rollback),
+    role: config.role ?? "combined",
+    state: resolve(config.state),
+    build: config.build ? resolve(config.build) : null,
+    rollback: Boolean(rollback),
     origin,
     listen,
     tls: cert ? { certFile: resolve(cert), keyFile: resolve(key) } : null,
-    pluginBundles: pick("plugin-bundles", "KIROSHI_PLUGIN_BUNDLES") ? resolve(pick("plugin-bundles", "KIROSHI_PLUGIN_BUNDLES")) : null,
+    pluginBundles: config["plugin-bundles"] ? resolve(config["plugin-bundles"]) : null,
     staging,
-    holdListen: Boolean(options["hold-listen"]),
+    holdListen,
     signIn,
     combinedAgent,
+    layered: loaded,
   };
+}
+
+/**
+ * Validates the complete effective configuration for `config validate` and `config show`
+ * (matching the effective `role` without reading secrets, executing helpers, or contacting Vault).
+ */
+export function validateEffectiveConfiguration(loaded) {
+  const role = loaded.config.role ?? "combined";
+  if (role === "agent") {
+    try {
+      resolveAgentFromLayered(loaded);
+    } catch (error) {
+      throw wrapConfigError(error);
+    }
+  } else {
+    resolveServiceFromLayered(loaded, { forbidLocalAgent: role === "controller" });
+  }
+  const sup = loaded.config.supervisor ?? {};
+  for (const key of ["ready-timeout", "stop-timeout", "backoff-base", "backoff-max", "restart-window"]) {
+    if (sup[key] !== undefined && parseDurationMs(sup[key]) === null) {
+      const path = `supervisor.${key}`;
+      const src = sourceOf(loaded.provenance, path);
+      throw new ConfigurationError(`${path} [${src}]: invalid duration ${JSON.stringify(sup[key])}.`, [
+        { path, source: src, message: `invalid duration ${JSON.stringify(sup[key])}.` },
+      ]);
+    }
+  }
+  return loaded;
+}
+
+/**
+ * Resolves the runtime configuration from CLI options, environment variables, and YAML files.
+ * Never reads secret files, executes credential helpers, or contacts OpenBao/Vault.
+ */
+export function resolveConfiguration(options = {}, env = process.env, loadOpts = {}) {
+  const { rollback, ...configCliOptions } = options;
+  const skipDefaultDiscovery =
+    loadOpts.skipDefaultDiscovery ??
+    (env !== process.env && !loadOpts.systemConfigPath && !loadOpts.homeDir && !options.config && !env?.KIROSHI_CONFIG);
+  let loaded;
+  try {
+    loaded = loadLayeredConfig({
+      cliOptions: configCliOptions,
+      env,
+      skipDefaultDiscovery,
+      ...loadOpts,
+    });
+  } catch (error) {
+    throw wrapConfigError(error);
+  }
+  return resolveServiceFromLayered(loaded, {
+    rollback: Boolean(rollback),
+    forbidLocalAgent: Boolean(loadOpts.forbidLocalAgent),
+  });
 }
 
 const readBody = (request) =>
@@ -124,7 +257,23 @@ function startControl(service, address, release, log) {
  * `connector` and `discover` replace the extension component's T3 Code and identity provider
  * clients in tests.
  */
-export async function startService(configuration, { log = () => {}, connector, discover, resolver, agentOptions = {}, localAgentOptions = {}, jobOptions = {}, workerLimits = {}, connectionExecutor = null, clock = Date.now } = {}) {
+export async function startService(
+  configuration,
+  {
+    log = () => {},
+    connector,
+    discover,
+    resolver,
+    agentOptions = {},
+    localAgentOptions = {},
+    jobOptions = {},
+    workerLimits = {},
+    connectionExecutor = null,
+    readStdin,
+    vaultClientFactory,
+    clock = Date.now,
+  } = {},
+) {
   restrictDirectory(configuration.state);
   const identity = loadIdentity(configuration.state);
   const pkg = packageInfo();
@@ -138,6 +287,14 @@ export async function startService(configuration, { log = () => {}, connector, d
   let extensions = null;
   let localAgent = null;
   if (configuration.signIn) {
+    const clientSecretProvider = configuration.signIn.oidc.clientSecretSource
+      ? createSecretProvider(configuration.signIn.oidc.clientSecretSource, {
+          name: "oidc.client-secret",
+          clock,
+          ...(readStdin ? { readStdin } : {}),
+          ...(vaultClientFactory ? { vaultClientFactory } : {}),
+        })
+      : null;
     const { createExtensions } = await import("./extensions/index.mjs");
     extensions = createExtensions({
       state: configuration.state,
@@ -145,6 +302,7 @@ export async function startService(configuration, { log = () => {}, connector, d
       listen: configuration.listen,
       boundAddress: () => service?.server?.address?.() ?? null,
       settings: configuration.signIn,
+      clientSecretProvider,
       combined: Boolean(configuration.combinedAgent),
       agentOptions,
       jobOptions,
@@ -163,13 +321,25 @@ export async function startService(configuration, { log = () => {}, connector, d
       throw error;
     }
   }
-  service = createFrontendServer({ folder: selected.folder, build: selected.id, knownGood: selected.knownGood, identity, origin: configuration.origin, pluginBundles: configuration.pluginBundles, tls, log, extensions });
+  service = createFrontendServer({
+    folder: selected.folder,
+    build: selected.id,
+    knownGood: selected.knownGood,
+    identity,
+    origin: configuration.origin,
+    pluginBundles: configuration.pluginBundles,
+    tls,
+    log,
+    extensions,
+  });
   log("ready", {
     version: pkg.version,
     ...(pkg.bundledFrontend.provenance ? { provenance: pkg.bundledFrontend.provenance } : {}),
     origin: configuration.origin.origin,
     fingerprint: identity.fingerprint,
-    approval: asksForFingerprint(configuration.origin) ? "Desktop asks the user to compare this fingerprint" : "loopback: Desktop trusts the origin without a fingerprint prompt",
+    approval: asksForFingerprint(configuration.origin)
+      ? "Desktop asks the user to compare this fingerprint"
+      : "loopback: Desktop trusts the origin without a fingerprint prompt",
     build: selected.id,
     files: selected.files,
     knownGood: selected.knownGood,
@@ -198,6 +368,8 @@ export async function startService(configuration, { log = () => {}, connector, d
         retryInitialEnroll: true,
         workerLimits,
         connectionExecutor,
+        ...(readStdin ? { readStdin } : {}),
+        ...(vaultClientFactory ? { vaultClientFactory } : {}),
         log,
         ...localAgentOptions,
       });

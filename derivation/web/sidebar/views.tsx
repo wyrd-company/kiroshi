@@ -17,7 +17,7 @@ import {
   type ThreadRef,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation, type SuspendedContributionNotice } from "../host/activation.ts";
+import { getKiroshiActivation, pluginSettingsHref, type SuspendedContributionNotice } from "../host/activation.ts";
 import {
   useContributionHostBridge,
   useKiroshiActivationState,
@@ -67,7 +67,11 @@ function useContributionNavigation(pluginId: string, closeMobile?: () => void) {
     closeMobile?.();
     void router.navigate({ href: pageHref(pluginId, pageId, location) });
   };
-  return { openThread, openPage };
+  const openSettings: NonNullable<HostByPoint["sidebar-widget"]["openSettings"]> = () => {
+    closeMobile?.();
+    void router.navigate({ href: pluginSettingsHref(pluginId) });
+  };
+  return { openThread, openPage, openSettings };
 }
 
 function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, restoreFocus }: {

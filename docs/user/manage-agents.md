@@ -1,7 +1,7 @@
 ---
 title: Enroll and manage Kiroshi Agents
 product: kiroshi
-order: 7
+order: 8
 ---
 
 # Enroll and manage Kiroshi Agents
@@ -23,26 +23,26 @@ Replace `<owner-session>` with your signed-in service-owner bearer token.
 
 ## 2. Start and enroll the Agent
 
-Start the Agent beside its local T3 Code server with a private state directory, the Controller origin, the local server URL, and the single-use code (or `--enroll-code-file` pointing to a mode-`0600` file):
+Start the Agent beside its local T3 Code server with a private state directory, the Controller origin, the local server URL, and a secret source for the single-use enrollment code (`--agent-enroll-code-file`, `--agent-enroll-code-command`, `--agent-enroll-code-stdin`, or an OpenBao/Vault source in `config.yml`):
 
 ```sh
 kiroshi agent \
   --state ~/.kiroshi/agent-a \
-  --controller https://kiroshi.lan:8443 \
-  --server http://127.0.0.1:3773 \
-  --enroll-code-file /etc/kiroshi/enroll.code \
-  --ca-cert /etc/kiroshi/ca.pem
+  --agent-controller https://kiroshi.lan:8443 \
+  --agent-server http://127.0.0.1:3773 \
+  --agent-enroll-code-file /etc/kiroshi/enroll.code \
+  --agent-ca-cert /etc/kiroshi/ca.pem
 ```
 
 The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), pins the Controller's identity key, and prints `agent-enrolled` with its `agentId` and `SHA256:...` fingerprint. You can print the fingerprint again with `kiroshi fingerprint --state ~/.kiroshi/agent-a`.
 
 ## 3. Approve the Agent on the Controller
 
-Inspect pending Agents via `GET /api/v1/agents` (with `Kiroshi-Api-Version: 1.0`), verify the printed fingerprint matches, and approve the Agent as a service owner:
+Inspect pending Agents via `GET /api/v1/agents` (with `Kiroshi-Api-Version: 1.1`), verify the printed fingerprint matches, and approve the Agent as a service owner:
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
-  -H "Kiroshi-Api-Version: 1.0" \
+  -H "Kiroshi-Api-Version: 1.1" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{"change":{"kind":"agent.approve","agentId":"<agent-id>"}}'

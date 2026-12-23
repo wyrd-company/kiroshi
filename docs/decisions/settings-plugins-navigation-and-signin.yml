@@ -1,0 +1,27 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Show Settings → Plugins whenever a Kiroshi service is active and move Kiroshi sign-in there
+relationships:
+  related-to:
+    - plugin-settings
+    - plugin-host
+    - release-routine
+description: >-
+  Kiroshi adds a **Plugins** section to T3 Code Settings and already renders Kiroshi sign-in and hidden-widget recovery inside `Settings → About → Legal`. This decision settles when the `Settings → Plugins` navigation entry appears and where Kiroshi sign-in controls live.
+considered-options:
+  "1": >-
+    **Show `Settings → Plugins` whenever a Kiroshi service is active and move Kiroshi sign-in there:** Display `Settings → Plugins` whenever `/kiroshi-config.json` is present (including while signed out), moving Kiroshi sign-in and hidden-widget recovery out of `Settings → About → Legal` while keeping the mandatory unofficial-build trademark notice in Legal and keeping `Settings → Plugins` completely absent when no Kiroshi service is configured.
+  "2": >-
+    **Hide `Settings → Plugins` until signed in and keep sign-in in Legal:** Avoid adding a Settings navigation entry while signed out, leaving Kiroshi sign-in inside `Settings → About → Legal`.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Showing `Settings → Plugins` whenever a Kiroshi service is active gives users one obvious entry point in Desktop for signing in to Kiroshi, managing plugins, and restoring hidden widgets, while leaving stock T3 Code Settings completely unchanged when `/kiroshi-config.json` is absent.
+expected-outcomes:
+  positive:
+    - >-
+        Users find Kiroshi sign-in, hidden-widget recovery, and plugin settings in one place instead of hunting inside `Settings → About → Legal`.
+    - >-
+        Stock builds and empty-extension-point checks keep byte-for-byte stock Settings parity when no Kiroshi service is present.
+  negative:
+    - >-
+        Adds one navigation item to T3 Code Settings whenever a Kiroshi service is active, even before the user signs in to Kiroshi.

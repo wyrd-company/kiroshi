@@ -4,6 +4,7 @@
 // define. It imports nothing outside src/, so a plugin bundle that imports it with `import type`
 // depends on no upstream module and no credential.
 import type {
+  ActiveTarget,
   BooleanFieldDeclaration,
   ChoiceFieldDeclaration,
   ContractVersion,
@@ -13,6 +14,9 @@ import type {
   PageLocation,
   PluginDeclaration,
   RightPanelTabScope,
+  SettingsSectionDeclaration,
+  SettingsSectionScope,
+  SettingsSnapshot,
   SidebarPageScope,
   SidebarWidgetScope,
   TextFieldDeclaration,
@@ -25,7 +29,7 @@ import type {
 export * from "./schema.generated.ts";
 
 /** The contract version this definition and the extension runtime built from it implement. */
-export const CONTRACT_VERSION = "1.0" satisfies ContractVersion;
+export const CONTRACT_VERSION = "1.1" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
@@ -36,6 +40,7 @@ export interface ScopeByPoint {
   readonly "sidebar-page": SidebarPageScope;
   readonly "thread-details-widget": ThreadDetailsWidgetScope;
   readonly "right-panel-tab": RightPanelTabScope;
+  readonly "settings-section": SettingsSectionScope;
 }
 
 // Host calls available to a contribution
@@ -44,11 +49,6 @@ export interface ScopeByPoint {
 export type OperationTarget =
   | { readonly kind: "controller" }
   | { readonly kind: "server"; readonly environmentId: Identifier };
-
-/** A target where a plugin is currently active and usable for the signed-in user. */
-export type ActiveTarget =
-  | { readonly kind: "controller" }
-  | { readonly kind: "agent"; readonly agentId: Identifier; readonly environmentId: Identifier };
 
 export interface OperationCallOptions {
   readonly target: OperationTarget;
@@ -70,12 +70,18 @@ export interface ContributionHost {
   openThread(thread: ThreadRef): void;
   /** Opens one of the same plugin's sidebar pages. */
   openPage(pageId: string, location?: Partial<PageLocation>): void;
+  /** Opens `Settings → Plugins`, focused on this plugin's card when available. */
+  openSettings?(): void;
   /** Calls a published Kiroshi plugin operation through the host runtime. */
   callOperation?<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
   /** Returns the targets where this contribution's plugin is currently active. */
   activeTargets?(): readonly ActiveTarget[];
   /** Subscribes to live changes in the targets where this plugin is active. */
   onActiveTargetsChange?(listener: (targets: readonly ActiveTarget[]) => void): () => void;
+  /** Returns this plugin's current effective settings snapshot, or null while configuration has not loaded. */
+  getSettings?(): SettingsSnapshot | null;
+  /** Subscribes to live changes in this plugin's effective settings. */
+  onSettingsChange?(listener: (settings: SettingsSnapshot | null) => void): () => void;
 }
 
 export interface NavigateOptions {
@@ -91,11 +97,47 @@ export interface RightPanelTabHost extends ContributionHost {
   close(): void;
 }
 
+export interface SettingsUpdateOptions {
+  /** Setting keys to remove from the user's personal layers in the same revision as the patch. */
+  readonly reset?: readonly string[];
+}
+
+export type SettingsUpdateErrorCode =
+  /** The Controller refused the combined settings; `conflicts` says why. */
+  | "validation_failed"
+  /** Another window saved first. The latest settings arrive as a scope update; apply the change again. */
+  | "revision_conflict"
+  | "unauthenticated"
+  | "service_unreachable"
+  | "request_failed"
+  /** The contribution was no longer mounted, so nothing was sent. */
+  | "disposed";
+
+export type SettingsUpdateResult =
+  | { readonly ok: true; readonly settings: SettingsSnapshot }
+  | {
+      readonly ok: false;
+      readonly code: SettingsUpdateErrorCode;
+      readonly message: string;
+      readonly conflicts?: readonly Readonly<Record<string, unknown>>[];
+    };
+
+export interface SettingsSectionHost extends ContributionHost {
+  /**
+   * Saves values, and optional resets, to the user's personal layers in one revision. Calls run one
+   * at a time in the order they were made. A failure changes nothing and never rejects.
+   */
+  updateSettings(patch: Readonly<Record<string, unknown>>, options?: SettingsUpdateOptions): Promise<SettingsUpdateResult>;
+  /** Removes one setting from the user's personal layers, so the team default applies. */
+  resetSetting(key: string): Promise<SettingsUpdateResult>;
+}
+
 export interface HostByPoint {
   readonly "sidebar-widget": ContributionHost;
   readonly "sidebar-page": SidebarPageHost;
   readonly "thread-details-widget": ContributionHost;
   readonly "right-panel-tab": RightPanelTabHost;
+  readonly "settings-section": SettingsSectionHost;
 }
 
 // View contributions
@@ -134,6 +176,7 @@ export type SidebarWidgetContribution = ViewContribution<"sidebar-widget">;
 export type SidebarPageContribution = ViewContribution<"sidebar-page">;
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
 export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
+export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
 
 // Thread fields
 
@@ -155,6 +198,10 @@ export interface FieldContext {
   readonly activeTargets?: () => readonly ActiveTarget[];
   /** Subscribes to live changes in the targets where this plugin is active. */
   readonly onActiveTargetsChange?: (listener: (targets: readonly ActiveTarget[]) => void) => () => void;
+  /** Returns this plugin's current effective settings snapshot, or null while configuration has not loaded. */
+  readonly getSettings?: () => SettingsSnapshot | null;
+  /** Subscribes to live changes in this plugin's effective settings. */
+  readonly onSettingsChange?: (listener: (settings: SettingsSnapshot | null) => void) => () => void;
 }
 
 /** A callback can be `async`, with the same handling as for `ViewInstance`. */
@@ -186,6 +233,7 @@ export type Contribution =
   | SidebarPageContribution
   | ThreadDetailsWidgetContribution
   | RightPanelTabContribution
+  | SettingsSectionContribution
   | ThreadFieldContribution;
 
 export type ContributionOf<P extends Contribution["point"]> = Extract<Contribution, { readonly point: P }>;

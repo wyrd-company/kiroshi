@@ -5,6 +5,7 @@ import { API_VERSION_HEADER, authorizeRead, availability, visibleAssignment, vis
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
+import { frontendOnlyBindings } from "./frontend-activation.mjs";
 import { filterUsableToolOperations } from "./mcp.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
@@ -160,20 +161,26 @@ export function createPluginRoutes({
       (request) => {
         const { user } = authenticate(request);
         const model = agents.getControllerModel(user.userId);
-        const assignment = visibleAssignment(model, user.userId, pairings.contractPairingsForUser(user.userId));
+        const userPairings = pairings.contractPairingsForUser(user.userId);
+        const assignment = visibleAssignment(model, user.userId, userPairings);
+        // A service owner sees every Agent, including those whose server they have not paired and cannot call.
+        const paired = (target) =>
+          target.kind === "controller" || userPairings.some((pairing) => pairing.holder === target.agentId && pairing.environmentId === target.environmentId);
         const installed = plugins.listInstalledPlugins().map((entry) => {
           const manifest = entry.pinned.manifest;
-          const assignedTargets = assignment.targets
-            .filter((t) => t.plugins.some((p) => p.pluginId === entry.pluginId))
-            .map((t) => {
-              const placement = t.plugins.find((p) => p.pluginId === entry.pluginId);
-              return {
-                target: t.target,
-                status: placement.status,
-                ...(placement.reason ? { reason: placement.reason } : {}),
-                bindings: placement.bindings,
-              };
-            });
+          const placements = manifest.release
+            ? assignment.targets.flatMap(({ target, plugins: placed }) => {
+                const placement = placed.find((p) => p.pluginId === entry.pluginId);
+                return placement ? [{ target, ...placement }] : [];
+              })
+            : frontendOnlyBindings(model, entry.pluginId).filter(({ target }) => user.owner || paired(target));
+          const assignedTargets = placements.map(({ target, status, reason, bindings = [] }) => ({
+            target,
+            status,
+            ...(reason ? { reason } : {}),
+            bindings,
+            paired: paired(target),
+          }));
           return {
             pluginId: entry.pluginId,
             version: entry.version,
@@ -184,6 +191,7 @@ export function createPluginRoutes({
             hasFrontend: Boolean(manifest.frontend),
             requirements: manifest.requirements,
             access: manifest.access,
+            configuration: manifest.configuration ?? null,
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,

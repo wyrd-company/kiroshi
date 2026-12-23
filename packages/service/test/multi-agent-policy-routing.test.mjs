@@ -508,7 +508,7 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
 
     // 4. Restart/reconnect Agent B -> reconciles and removes withdrawn packages BEFORE first dispatch!
     agentB = await startAgent(
-      resolveAgentConfiguration({ state: enrolledB.stateDir, controller: controller.origin, server: serverB }, {}),
+      resolveAgentConfiguration({ state: enrolledB.stateDir, "agent-controller": controller.origin, "agent-server": serverB }, {}),
       { connector: fakeServers.connector, heartbeatMs: 5_000, probeMs: 1_500, backoffBaseMs: 50, backoffMaxMs: 250, retryBaseMs: 50, retryMaxMs: 250, recordTranscripts: true },
     );
     await waitFor(() => agentB.status().reconciled && agentB.status().server.state === "confirmed", { label: "agent-b reconciled after restart" });

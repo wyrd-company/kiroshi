@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>wyrd-company/.github:renovate-config",
+    "local>wyrd-company/kiroshi//.github/intentional/renovate"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "packages/service/test/fixtures/**"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Keep PyPI lint tools pinned via uvx in Taskfile.yml current.",
+      "managerFilePatterns": [
+        "/^Taskfile\\.yml$/"
+      ],
+      "matchStrings": [
+        "--from (?<depName>[a-z0-9-]+)==(?<currentValue>[^\\s'\"]+)"
+      ],
+      "datasourceTemplate": "pypi"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group pnpm packageManager updates across all standalone packages so CI and local installs stay aligned.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "packageManager"
+      ],
+      "matchPackageNames": [
+        "pnpm"
+      ],
+      "groupName": "pnpm packageManager"
+    }
+  ]
+}

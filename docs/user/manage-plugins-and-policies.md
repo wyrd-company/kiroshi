@@ -1,7 +1,7 @@
 ---
 title: Manage plugins, policies, and layered configuration
 product: kiroshi
-order: 8
+order: 9
 ---
 
 # Manage plugins, policies, and layered configuration
@@ -17,6 +17,8 @@ Kiroshi disables all npm lifecycle scripts during staging, packing, Controller i
 
 Installing and trusting a plugin activates it on zero targets until a policy binding assigns it.
 
+Kiroshi refuses to trust or pin a version (`incompatible_upgrade`) whose settings schema contradicts the latest team base: a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer lists each conflict and the working version stays pinned.
+
 ## 2. Bind plugins to targets with policies
 
 Use **Policies & Bindings** in `/controller` (or `POST /api/v1/changes`) to collect installed plugins into policies and bind those policies to:
@@ -31,9 +33,25 @@ When a binding targets a host whose ambient operating system reach widened, Java
 
 1. Open `/controller`, sign in with your owner OpenID Connect account, and navigate to **Team Base**.
 2. Publish a new versioned base layer (`POST /api/configuration/base`). Every declared plugin entry requires an explicit boolean `enabled` field.
-3. Users receive new base revisions on their next sign-in and manage their own **Personal Layers** (`PUT /api/configuration/personal`), which validate and apply immediately.
+3. Users receive new base revisions on their next sign-in. They change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or manage several **Personal Layers** in `/controller`. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
 
-If a base update conflicts with a user's personal layers at sign-in, Kiroshi rolls back to the last valid revision and reports the exact conflicting layer, plugin, and setting. Enabling a plugin in configuration grants no permission and assigns no target.
+### Set team limits on a plugin's settings
+
+A plugin's package declares its settings and their limits. In the base's `schemas`, you can make them stricter for your team:
+
+```json
+{
+  "example.identity": {
+    "settings": {
+      "cacheMinutes": { "type": "integer", "maximum": 60 }
+    }
+  }
+}
+```
+
+You can raise a minimum, lower a maximum, keep some of an `enum`'s values, add `constraints`, or describe settings the package does not declare. Repeat the setting's `type`. Kiroshi refuses a base that changes a type or loosens a limit (`invalid_schema`). Users see the combined limits in **Settings → Plugins**.
+
+If a base update conflicts with a user's personal layers at sign-in, Kiroshi rolls back to the last valid revision and reports the exact conflicting layer, plugin, and setting. If a plugin upgrade refuses a value the user saved and no earlier settings of theirs are valid, only that plugin falls back to its team base entry, or turns off, and the user's other plugins keep their settings. Enabling a plugin in configuration grants no permission and assigns no target.
 
 ## 4. Roll back or remove a plugin
 

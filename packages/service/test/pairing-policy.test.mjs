@@ -75,7 +75,7 @@ test("pairing-origins configuration validation rejects invalid, unsafe and self 
   const resolve = (options) => resolveConfiguration({ state: join(scratch, "cfg"), "oidc-issuer": provider.issuer, "oidc-client-id": "kiroshi-personal", ...options }, {});
   assert.throws(
     () => resolveConfiguration({ state: join(scratch, "cfg"), "pairing-origins": '["http://10.0.0.11:3773"]' }, {}),
-    /--pairing-origins needs --oidc-issuer/u,
+    /--pairing-origins needs oidc\.issuer/u,
   );
   for (const bad of [
     "http://10.0.0.11:3773",

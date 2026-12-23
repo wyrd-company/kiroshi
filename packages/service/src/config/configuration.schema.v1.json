@@ -1,0 +1,623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wyrd.foo/docs/kiroshi/schemas/configuration.schema.v1.json",
+  "title": "Kiroshi runtime configuration",
+  "description": "Runtime configuration contract for the Kiroshi Controller, Agent, combined service, supervisor, and MCP adapter. Loaded from YAML configuration files, environment variables, and CLI flags.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "role": {
+      "type": "string",
+      "enum": ["combined", "controller", "agent"],
+      "default": "combined",
+      "description": "Service role for `run` and `supervise`: `combined` (Controller plus optional local Agent), `controller` (Controller only), or `agent` (standalone Agent only)."
+    },
+    "state": {
+      "type": "string",
+      "minLength": 1,
+      "x-path": true,
+      "description": "Private directory (mode `0700`) holding signing keys, retained builds, and Controller or standalone Agent state."
+    },
+    "origin": {
+      "type": "string",
+      "minLength": 1,
+      "default": "http://127.0.0.1:3780",
+      "description": "External origin Desktop enters (including any forwarded port); must be a loopback host or an HTTPS private-network, `.lan`, `.local`, `home.arpa`, or `.ts.net` host."
+    },
+    "listen": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Local `host:port` listener address for the Controller HTTP/HTTPS server. Defaults to the `origin` host and port."
+    },
+    "build": {
+      "type": "string",
+      "minLength": 1,
+      "x-path": true,
+      "description": "Frontend build folder containing `index.html` at its root. Omit to serve the retained active or bundled frontend build."
+    },
+    "plugin-bundles": {
+      "type": "string",
+      "minLength": 1,
+      "x-path": true,
+      "description": "Directory of approved static plugin browser bundles served signed below `/plugins/`."
+    },
+    "owners": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": [],
+      "description": "Service-owner OIDC subjects (`sub` claims) at the configured `oidc.issuer`. Encoded as a JSON array in environment variables and CLI flags."
+    },
+    "pairing-origins": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": [],
+      "description": "Bare `http://` or `https://` T3 Code server origins this Controller may pair with directly. Shared Controllers fail closed by default (`[]`); personal loopback Controllers also allow loopback servers excluding self. Encoded as a JSON array in environment variables and CLI flags."
+    },
+    "session-ttl": {
+      "$ref": "#/$defs/positiveDuration",
+      "default": "12h",
+      "description": "Kiroshi session lifetime with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`)."
+    },
+    "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Direct HTTPS certificate and private key for the Controller listener. Set both `cert` and `key`, or omit both when terminating TLS at a proxy or using loopback HTTP.",
+      "properties": {
+        "cert": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM certificate file path for direct Controller HTTPS."
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM private key file path for direct Controller HTTPS."
+        }
+      }
+    },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "OpenID Connect sign-in settings for the Kiroshi Controller. Setting `issuer` enables sign-in, pairings, and extensions.",
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing)."
+        },
+        "client-id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered OpenID Connect client ID. Required when `oidc.issuer` is set."
+        },
+        "client-secret": {
+          "$ref": "#/$defs/secretSource",
+          "x-secret-source": true,
+          "description": "Secret source for a confidential OIDC client (`file`, `vault`, `command`, or `value`). Omit for a public PKCE client. Never accepted as a literal CLI flag; use `--oidc-client-secret-stdin` for one-shot stdin input."
+        },
+        "redirect-uri": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered OpenID Connect callback URI whose path is `/oauth/callback`. Defaults to `<origin>/oauth/callback`."
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kiroshi Agent settings for standalone Agent mode (`role: agent` / `agent` command) and the local Agent in combined mode (`role: combined`).",
+      "properties": {
+        "controller": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Controller origin for a standalone Agent (`https://`, or loopback `http://`). In combined mode, the local Agent connects to the local Controller automatically."
+        },
+        "server": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Local T3 Code server URL managed by the Agent (`http://` or `https://` without credentials)."
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "Private state directory for the Agent Ed25519 key pair, pinned Controller identity, and pairing credentials. Defaults to `<state>/agent` in combined mode or top-level `state` in standalone Agent mode."
+        },
+        "ca-cert": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "Private CA PEM bundle used by a standalone Agent to verify a private HTTPS Controller."
+        },
+        "enroll-code": {
+          "$ref": "#/$defs/secretSource",
+          "x-secret-source": true,
+          "description": "Secret source for the single-use enrollment code on first Agent start (`file`, `vault`, `command`, or `value`). Skipped once `identity.json` exists. Never accepted as a literal CLI flag; use `--agent-enroll-code-stdin` for one-shot stdin input."
+        }
+      }
+    },
+    "vault": {
+      "$ref": "#/$defs/vaultDefaults",
+      "description": "Top-level OpenBao/Vault connection and authentication defaults shared across per-secret `vault` blocks. Connection fields merge across layers; `vault.auth` replaces as a whole unit and is bound to the server in effect in the layer that declared it."
+    },
+    "supervisor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Process supervision timings and restart limits for `supervise` commands.",
+      "properties": {
+        "ready-timeout": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "30s",
+          "description": "Maximum wait for the supervised Kiroshi child to report readiness."
+        },
+        "stop-timeout": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "5s",
+          "description": "Graceful `SIGTERM` wait before `SIGKILL` of the child process group."
+        },
+        "backoff-base": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "250ms",
+          "description": "Initial delay before restarting a crashed child."
+        },
+        "backoff-max": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "5s",
+          "description": "Maximum capped exponential backoff delay between restarts."
+        },
+        "max-restarts": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 5,
+          "description": "Maximum crash restarts permitted within `supervisor.restart-window` before stopping in `failed` state."
+        },
+        "restart-window": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "60s",
+          "description": "Sliding window used to count recent crash restarts against `supervisor.max-restarts`."
+        }
+      }
+    },
+    "mcp-adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Settings for the local Codex MCP stdio adapter (`mcp-adapter` command).",
+      "properties": {
+        "controller": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Kiroshi Controller origin the MCP stdio adapter connects to."
+        },
+        "adapter-id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered adapter identifier issued by the Kiroshi Controller."
+        },
+        "keychain": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "Optional mode-`0600` file keychain path instead of the OS keychain."
+        },
+        "ttl": {
+          "$ref": "#/$defs/positiveDuration",
+          "description": "Requested thread session lifetime when requesting or renewing an MCP thread session."
+        },
+        "wait-approval": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "2m",
+          "description": "Maximum time to wait for interactive user approval of a new thread session."
+        }
+      }
+    },
+    "staging": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Loopback staging-control listener used only by release transition checks. Never enable in production.",
+      "properties": {
+        "control": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Loopback `host:port` address for the staging-control HTTP server."
+        },
+        "hold-listen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Load identity and build, then wait for `POST /listen` on `staging.control` before binding the service listener."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "positiveDuration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(?:ms|s|m|h|d)$",
+      "description": "Positive duration with an explicit unit (`ms`, `s`, `m`, `h`, or `d`), such as `250ms`, `10s`, `2m`, `12h`, or `30d`."
+    },
+    "vaultAuth": {
+      "type": "object",
+      "description": "OpenBao/Vault authentication method. Replaces as a whole unit across configuration layers and is bound to the server in effect when declared.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": {
+              "const": "none",
+              "description": "Unauthenticated or Unix-socket peer-authenticated access."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "token"],
+          "properties": {
+            "mode": {
+              "const": "token",
+              "description": "Direct OpenBao/Vault token authentication."
+            },
+            "token": {
+              "type": "string",
+              "minLength": 1,
+              "x-secret-value": true,
+              "description": "Inline OpenBao/Vault token (redacted in `config show`; never exposed as a CLI flag; top-level `vault.auth.token` also accepts `BAO_TOKEN` and `VAULT_TOKEN`)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "token-file"],
+          "properties": {
+            "mode": {
+              "const": "token",
+              "description": "Token authentication read from a file on disk."
+            },
+            "token-file": {
+              "type": "string",
+              "minLength": 1,
+              "x-path": true,
+              "description": "Path to a file containing the OpenBao/Vault token (trailing newline trimmed)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "role-id", "secret-id"],
+          "properties": {
+            "mode": {
+              "const": "approle",
+              "description": "AppRole authentication with inline `secret-id`."
+            },
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "default": "approle",
+              "description": "AppRole auth mount path."
+            },
+            "role-id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "AppRole `role_id`."
+            },
+            "secret-id": {
+              "type": "string",
+              "minLength": 1,
+              "x-secret-value": true,
+              "description": "Inline AppRole `secret_id` (redacted in `config show`; never exposed as a CLI flag)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "role-id", "secret-id-file"],
+          "properties": {
+            "mode": {
+              "const": "approle",
+              "description": "AppRole authentication with `secret-id-file`."
+            },
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "default": "approle",
+              "description": "AppRole auth mount path."
+            },
+            "role-id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "AppRole `role_id`."
+            },
+            "secret-id-file": {
+              "type": "string",
+              "minLength": 1,
+              "x-path": true,
+              "description": "Path to a file containing the AppRole `secret_id`."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "role"],
+          "properties": {
+            "mode": {
+              "const": "kubernetes",
+              "description": "Kubernetes service-account JWT authentication."
+            },
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "default": "kubernetes",
+              "description": "Kubernetes auth mount path."
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "description": "OpenBao/Vault Kubernetes auth role name."
+            },
+            "jwt-file": {
+              "type": "string",
+              "minLength": 1,
+              "x-path": true,
+              "default": "/var/run/secrets/kubernetes.io/serviceaccount/token",
+              "description": "Path to the Kubernetes service account JWT file."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": {
+              "const": "cert",
+              "description": "TLS client-certificate authentication (requires `client-cert` and `client-key`; invalid on `unix://` sockets)."
+            },
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "default": "cert",
+              "description": "TLS cert auth mount path."
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional certificate role name (`name` field on login)."
+            }
+          }
+        }
+      ]
+    },
+    "vaultDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "x-vault-address": true,
+          "x-env-aliases": ["BAO_ADDR", "VAULT_ADDR"],
+          "description": "OpenBao/Vault server URL (`https://`, `http://`) or Unix socket (`unix:///path/to/socket` or relative `unix://./bao.sock`)."
+        },
+        "mount": {
+          "type": "string",
+          "minLength": 1,
+          "default": "secret",
+          "description": "KV secrets engine mount path."
+        },
+        "kv-version": {
+          "type": "integer",
+          "enum": [1, 2],
+          "default": 2,
+          "description": "KV secrets engine version (`1` or `2`)."
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional OpenBao/Vault namespace sent in `X-Vault-Namespace`."
+        },
+        "timeout": {
+          "$ref": "#/$defs/positiveDuration",
+          "default": "10s",
+          "description": "Request timeout for OpenBao/Vault HTTP and Unix-socket API calls."
+        },
+        "ca-cert": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM CA certificate bundle for verifying the OpenBao/Vault HTTPS server (ignored for `unix://` sockets)."
+        },
+        "client-cert": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM client certificate for mutual TLS with OpenBao/Vault (ignored for `unix://` sockets)."
+        },
+        "client-key": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM client private key for mutual TLS with OpenBao/Vault (ignored for `unix://` sockets)."
+        },
+        "tls-server-name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "SNI server name override for HTTPS OpenBao/Vault connections (ignored for `unix://` sockets)."
+        },
+        "tls-skip-verify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Disable TLS certificate verification for HTTPS OpenBao/Vault connections (testing only; ignored for `unix://` sockets)."
+        },
+        "proxy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Explicit HTTP proxy URL for TCP OpenBao/Vault connections (ignored for `unix://` sockets)."
+        },
+        "auth": {
+          "$ref": "#/$defs/vaultAuth",
+          "x-vault-auth": true,
+          "x-top-level-vault-auth": true
+        }
+      }
+    },
+    "vaultSecretSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "key"],
+      "properties": {
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "x-vault-address": true,
+          "description": "OpenBao/Vault server URL or `unix://` socket path overriding top-level `vault.address`."
+        },
+        "mount": {
+          "type": "string",
+          "minLength": 1,
+          "description": "KV mount path overriding top-level `vault.mount`."
+        },
+        "kv-version": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "KV engine version (`1` or `2`) overriding top-level `vault.kv-version`."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Secret path inside the KV mount (for example `apps/kiroshi`)."
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Key name inside the secret payload."
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional OpenBao/Vault namespace overriding top-level `vault.namespace`."
+        },
+        "timeout": {
+          "$ref": "#/$defs/positiveDuration",
+          "description": "Request timeout overriding top-level `vault.timeout`."
+        },
+        "ca-cert": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM CA bundle overriding top-level `vault.ca-cert` (ignored for `unix://` sockets)."
+        },
+        "client-cert": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM client certificate overriding top-level `vault.client-cert` (ignored for `unix://` sockets)."
+        },
+        "client-key": {
+          "type": "string",
+          "minLength": 1,
+          "x-path": true,
+          "description": "PEM client private key overriding top-level `vault.client-key` (ignored for `unix://` sockets)."
+        },
+        "tls-server-name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "SNI server name overriding top-level `vault.tls-server-name` (ignored for `unix://` sockets)."
+        },
+        "tls-skip-verify": {
+          "type": "boolean",
+          "description": "TLS skip-verify override (ignored for `unix://` sockets)."
+        },
+        "proxy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Explicit HTTP proxy URL override (ignored for `unix://` sockets)."
+        },
+        "auth": {
+          "$ref": "#/$defs/vaultAuth",
+          "x-vault-auth": true
+        }
+      }
+    },
+    "secretSource": {
+      "type": "object",
+      "description": "Shared secret-source mapping selecting exactly one retrieval method: `file`, `vault`, `command`, or `value`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "x-path": true,
+              "description": "Path to a mode-`0600` (or `0400`) file containing the secret (trailing newline trimmed)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["vault"],
+          "properties": {
+            "vault": {
+              "$ref": "#/$defs/vaultSecretSource"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "properties": {
+            "command": {
+              "type": "array",
+              "minItems": 1,
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "Credential helper executable and arguments (`[\"cmd\", \"arg1\"]`), executed directly without a shell; stdout is trimmed to the secret string."
+            },
+            "timeout": {
+              "$ref": "#/$defs/positiveDuration",
+              "default": "10s",
+              "description": "Execution timeout for the credential helper command (valid only with `command`)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "x-secret-value": true,
+              "description": "Direct secret value for local development or testing (redacted in `config show`; never exposed as a CLI flag)."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

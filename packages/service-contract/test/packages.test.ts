@@ -26,6 +26,8 @@ const SCHEMA_FILE = fileURLToPath(new URL("../../../docs/specifications/plugin-p
 const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { readonly $id: string };
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 ajv.addSchema(schema);
+// The manifest's `configuration` is the layered configuration contract's own schema.
+ajv.addSchema(JSON.parse(readFileSync(fileURLToPath(new URL("../../../docs/specifications/layered-configuration.schema.v1.json", import.meta.url)), "utf8")));
 
 const assertSchema = (definition: string, value: unknown): void => {
   const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
@@ -373,8 +375,38 @@ describe("plugin package schema and rules", () => {
     assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call"]), true);
     assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call:other"]), false);
 
+    const config = validateHostOperationRequest("config.read", {});
+    assert.deepEqual(config, { ok: true, operation: "config.read", requiredAccess: "config.read" });
+    for (const input of [{ key: "limit" }, [], null, "all"]) assert.equal(validateHostOperationRequest("config.read", input).ok, false, JSON.stringify(input));
+
     assert.equal(validateHostOperationRequest("state.read", { key: "" }).ok, false);
     assert.equal(validateHostOperationRequest("unknown.op", {}).ok, false);
+  });
+
+  it("validates a plugin's settings schema and the backend contract config.read needs", () => {
+    const pkg = validPkg();
+    const configuration = { settings: { limit: { type: "integer", title: "Limit", minimum: 1 } } };
+    const withConfiguration = { ...pkg.kiroshi, configuration };
+    assertSchema("KiroshiManifest", withConfiguration);
+    const valid = validatePluginManifest({ ...pkg, kiroshi: withConfiguration });
+    assert.ok(valid.ok);
+    assert.deepEqual(valid.manifest.configuration, configuration);
+
+    const invalid = validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, configuration: { settings: { limit: { type: "integer", min: 1 } } } } });
+    assert.ok(!invalid.ok);
+    assert.deepEqual(invalid.issues, [{ field: "kiroshi.configuration.settings.limit.min", message: 'Unknown configuration schema member "min".' }]);
+
+    const reading = (backendContract: string) =>
+      validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, access: { required: ["state.read"], optional: ["config.read"] }, backend: { ...pkg.kiroshi.backend, backendContract } } });
+    const old = reading("1.0");
+    assert.ok(!old.ok);
+    assert.equal(old.issues[0]!.field, "kiroshi.backend.backendContract");
+    const current = reading("1.1");
+    assert.ok(current.ok);
+    // A Controller or Agent that speaks backend contract 1.0 cannot run it.
+    const pin = checkPinCompatibility({ controllerRuntime, installed: [], candidate: current.manifest });
+    assert.ok(!pin.ok);
+    assert.equal(pin.error.code, "refused");
   });
 
   it("validates optional backend job declarations against schema and operation references", () => {
@@ -455,6 +487,67 @@ describe("plugin package schema and rules", () => {
     assert.equal(res.ok, false);
     if (!res.ok) {
       assert.ok(res.issues.some((issue) => issue.field === "kiroshi.backend.operations[0].input"));
+    }
+  });
+
+  it("validates optional backend trigger declarations against schema, backendContract 1.1, and operation references", () => {
+    const withTriggers = validPkg();
+    const manifestWithTriggers = {
+      ...withTriggers.kiroshi,
+      backend: {
+        ...withTriggers.kiroshi.backend,
+        backendContract: "1.1",
+        triggers: [
+          {
+            name: "on-new-thread",
+            event: "thread.created",
+            operation: "example.notes/v1/echo",
+            target: "thread-server",
+          },
+        ],
+      },
+    };
+    assertSchema("KiroshiManifest", manifestWithTriggers);
+    const parsed = validatePluginManifest({ ...withTriggers, kiroshi: manifestWithTriggers });
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.deepEqual(parsed.manifest.backend?.triggers, [
+        {
+          name: "on-new-thread",
+          event: "thread.created",
+          operation: "example.notes/v1/echo",
+          target: "thread-server",
+        },
+      ]);
+    }
+
+    const oldContract = validatePluginManifest({
+      ...withTriggers,
+      kiroshi: {
+        ...withTriggers.kiroshi,
+        backend: {
+          ...withTriggers.kiroshi.backend,
+          backendContract: "1.0",
+          triggers: [{ name: "on-new-thread", event: "thread.created", operation: "example.notes/v1/echo", target: "controller" }],
+        },
+      },
+    });
+    assert.equal(oldContract.ok, false);
+
+    const unknownOp = validatePluginManifest({
+      ...withTriggers,
+      kiroshi: {
+        ...withTriggers.kiroshi,
+        backend: {
+          ...withTriggers.kiroshi.backend,
+          backendContract: "1.1",
+          triggers: [{ name: "on-new-thread", event: "thread.created", operation: "example.notes/v1/missing", target: "controller" }],
+        },
+      },
+    });
+    assert.equal(unknownOp.ok, false);
+    if (!unknownOp.ok) {
+      assert.ok(unknownOp.issues.some((issue) => issue.field === "kiroshi.backend.triggers[0].operation"));
     }
   });
 });

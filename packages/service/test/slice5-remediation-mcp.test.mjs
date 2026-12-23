@@ -576,7 +576,7 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
     const keychainFile = join(scratch, "cli-keychain.json");
 
     await new Promise((resolveDone, rejectDone) => {
-      const setup = spawn(process.execPath, [CLI_BIN, "mcp-adapter", "store-registration", "--adapter-id", reg.body.adapterId, "--keychain", keychainFile], {
+      const setup = spawn(process.execPath, [CLI_BIN, "mcp-adapter", "store-registration", "--mcp-adapter-adapter-id", reg.body.adapterId, "--mcp-adapter-keychain", keychainFile], {
         stdio: ["pipe", "pipe", "pipe"],
       });
       setup.on("exit", (code) => (code === 0 ? resolveDone() : rejectDone(new Error(`store-registration exited ${code}`))));
@@ -589,18 +589,18 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
       [
         CLI_BIN,
         "mcp-adapter",
-        "--controller",
+        "--mcp-adapter-controller",
         controller.origin,
-        "--adapter-id",
+        "--mcp-adapter-adapter-id",
         reg.body.adapterId,
-        "--keychain",
+        "--mcp-adapter-keychain",
         keychainFile,
         "--request-tools",
         JSON.stringify([{ pluginId: "example.clitool", tool: "read" }]),
-        "--ttl-ms",
-        "60000",
-        "--wait-approval-ms",
-        "10000",
+        "--mcp-adapter-ttl",
+        "60s",
+        "--mcp-adapter-wait-approval",
+        "10s",
       ],
       {
         env: { ...process.env, T3CODE_THREAD_ID: "thread-cli" },
@@ -656,7 +656,7 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
     const renewExit = await new Promise((resolveDone) => {
       const renewProc = spawn(
         process.execPath,
-        [CLI_BIN, "mcp-adapter", "--controller", controller.origin, "--adapter-id", reg.body.adapterId, "--keychain", keychainFile, "--renew", "--renew-only"],
+        [CLI_BIN, "mcp-adapter", "--mcp-adapter-controller", controller.origin, "--mcp-adapter-adapter-id", reg.body.adapterId, "--mcp-adapter-keychain", keychainFile, "--renew", "--renew-only"],
         { env: { ...process.env, T3CODE_THREAD_ID: "thread-cli" }, stdio: ["pipe", "pipe", "pipe"] },
       );
       renewProc.on("exit", (code) => resolveDone(code));

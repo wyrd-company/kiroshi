@@ -18,6 +18,10 @@ import {
   PLUGIN_ID_MAX_LENGTH,
   PLUGIN_DECLARATION_MEMBERS,
   PLUGIN_ID_PATTERN,
+  SETTING_KEY_MAX_LENGTH,
+  SETTING_KEY_PATTERN,
+  SETTINGS_MANAGES_MAX,
+  SETTINGS_SECTION_MEMBERS,
   TITLE_MAX_LENGTH,
   VIEW_CONTRIBUTION_MEMBERS,
   VIEW_POINTS,
@@ -63,6 +67,8 @@ interface RegisteredBase<P extends ExtensionPointId> {
 export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P> {
   /** The `mount` the registry validated. Call it with `contribution` as `this`. */
   readonly mount: ViewContribution<P>["mount"];
+  /** For `settings-section`, setting keys the section renders itself (frozen, empty when omitted). */
+  readonly manages?: readonly string[];
 }
 
 export interface RegisteredField extends RegisteredBase<"thread-field"> {
@@ -104,6 +110,16 @@ export type VersionCheck =
       readonly code: "invalid-contract-version" | "incompatible-contract-version";
       readonly message: string;
     };
+
+/** Extension points a later minor version than 1.0 added, and that version. */
+const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1" };
+
+/** The version `point` needs when `declared`, a version the runtime accepts, predates it. */
+function laterVersionOf(point: ExtensionPointId, declared: unknown): ContractVersion | undefined {
+  const since = POINT_VERSIONS[point];
+  const minor = (version: unknown): number => parseVersion(String(version))?.[1] ?? 0;
+  return since !== undefined && minor(declared) < minor(since) ? since : undefined;
+}
 
 function parseVersion(version: string): readonly [number, number] | null {
   const match = CONTRACT_VERSION_PATTERN.exec(version);
@@ -164,7 +180,9 @@ export function checkIntegration(declaration: unknown): IntegrationCheck {
     };
   }
   const version = checkContractVersion(contractVersion);
-  return version.ok ? version : { ok: false, code: version.code, message: `${point}: ${version.message}` };
+  if (!version.ok) return { ok: false, code: version.code, message: `${point}: ${version.message}` };
+  const since = laterVersionOf(point, contractVersion);
+  return since === undefined ? version : { ok: false, code: "unknown-extension-point", message: `extension point ${point} needs contract version ${since}` };
 }
 
 function isPoint(value: unknown): value is ExtensionPointId {
@@ -251,6 +269,7 @@ interface ContributionSnapshot {
   readonly valueType: unknown;
   readonly capabilities: unknown;
   readonly choices: unknown;
+  readonly manages: unknown;
   readonly mount: unknown;
   readonly observe: unknown;
   /** Own enumerable members whose values are not functions: the members of its declaration. */
@@ -284,7 +303,7 @@ function copyArray(value: unknown, max: number): unknown[] | "not-array" | "too-
 
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, mount: undefined, observe: undefined, dataMembers: [] };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -295,6 +314,7 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     valueType: value.valueType,
     capabilities: value.capabilities,
     choices: value.choices,
+    manages: value.manages,
     mount: value.mount,
     observe: value.observe,
   };
@@ -304,6 +324,8 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     if (typeof member !== "function") dataMembers.push(key);
   }
   const capabilities = copyArray(read.capabilities, FIELD_CAPABILITIES.length);
+  const managesRaw = read.manages;
+  const managesCopy = managesRaw === undefined ? undefined : copyArray(managesRaw, SETTINGS_MANAGES_MAX);
   const choices = read.choices;
   const choiceCopy = choices === undefined ? undefined : copyArray(choices, FIELD_CHOICES_MAX);
   return {
@@ -325,6 +347,7 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
               ? { isObject: true, value: choice.value, label: choice.label, members: Object.keys(choice) }
               : { isObject: false },
           ),
+    manages: managesCopy === undefined ? undefined : managesCopy === "not-array" ? managesRaw : managesCopy,
     mount: read.mount,
     observe: read.observe,
     dataMembers,
@@ -400,7 +423,7 @@ function fieldProblems(value: ContributionSnapshot): string[] {
   return problems;
 }
 
-function contributionProblems(value: ContributionSnapshot, index: number): Problem[] {
+function contributionProblems(value: ContributionSnapshot, index: number, contractVersion: unknown): Problem[] {
   if (!value.isObject) {
     return [{ code: "invalid-contribution", message: `contribution ${index} must be an object` }];
   }
@@ -409,6 +432,10 @@ function contributionProblems(value: ContributionSnapshot, index: number): Probl
   const label = id === undefined ? `contribution ${index}` : `contribution ${describeValue(id)}`;
   if (!isPoint(value.point)) {
     return [{ code: "unknown-extension-point", message: `${label} names unknown extension point ${describeValue(value.point)}`, ...where }];
+  }
+  const since = laterVersionOf(value.point, contractVersion);
+  if (since !== undefined) {
+    return [{ code: "unknown-extension-point", message: `${label} names extension point ${value.point}, which needs contractVersion ${since}`, ...where }];
   }
   const problems: Problem[] = [];
   if (!isValidContributionId(value.id)) {
@@ -424,14 +451,28 @@ function contributionProblems(value: ContributionSnapshot, index: number): Probl
   }
   if (isViewPoint(value.point)) {
     if (typeof value.mount !== "function") invalid("mount must be a function");
+    if (value.point === "settings-section" && value.manages !== undefined) {
+      const manages = value.manages;
+      if (
+        !Array.isArray(manages) ||
+        manages.length > SETTINGS_MANAGES_MAX ||
+        new Set(manages).size !== manages.length ||
+        manages.some((key) => typeof key !== "string" || key.length > SETTING_KEY_MAX_LENGTH || !SETTING_KEY_PATTERN.test(key))
+      ) {
+        invalid(`manages must list at most ${SETTINGS_MANAGES_MAX} distinct valid setting keys`);
+      }
+    }
   } else {
     for (const problem of fieldProblems(value)) invalid(problem);
   }
   // A definition is its declaration plus functions: any other data member is one the schema does
   // not define. A non-function `mount` or `observe` and a misplaced `choices` have their own diagnostics.
-  const members: readonly string[] = isViewPoint(value.point)
-    ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
-    : [...CHOICE_FIELD_MEMBERS, "observe"];
+  const members: readonly string[] =
+    value.point === "settings-section"
+      ? [...SETTINGS_SECTION_MEMBERS, "mount"]
+      : isViewPoint(value.point)
+        ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
+        : [...CHOICE_FIELD_MEMBERS, "observe"];
   for (const member of value.dataMembers) {
     if (members.includes(member)) continue;
     invalid(`has unknown member ${describeValue(member)}`);
@@ -453,7 +494,10 @@ function register(source: string, pluginId: string, contributions: readonly Cont
       source,
       contribution: value.object,
     };
-    if (point !== "thread-field") return Object.freeze({ ...base, mount: value.mount }) as unknown as RegisteredContribution<ExtensionPointId>;
+    if (point !== "thread-field") {
+      const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
+      return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }) }) as unknown as RegisteredContribution<ExtensionPointId>;
+    }
     const choices = Array.isArray(value.choices)
       ? Object.freeze((value.choices as readonly ChoiceSnapshot[]).map((choice) => Object.freeze({ value: choice.value as string, label: choice.label as string })))
       : null;
@@ -549,7 +593,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       });
       return;
     }
-    const problems = contributions.flatMap((value, position) => contributionProblems(value, position));
+    const problems = contributions.flatMap((value, position) => contributionProblems(value, position, snapshot.contractVersion));
     for (const member of read.unknownMembers) {
       problems.unshift({ code: "invalid-definition", message: `the definition has unknown member ${describeValue(member)}` });
     }
