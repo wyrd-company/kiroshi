@@ -367,3 +367,114 @@ test("threadEvents synthesizes thread.created once for newly created threads and
     ],
   );
 });
+
+test("threadEvents handles startup snapshot boundaries consistently across restores and unrelated archives", async () => {
+  // Sequence 1: server has no active threads and one archived thread restored between snapshots.
+  let archivedCalls = 0;
+  const openEmptyThenRestore = () => (async function* () {
+    yield { kind: "item", value: { kind: "snapshot", snapshot: { snapshotSequence: 10, threads: [], archivedThreads: [] } } };
+    // Restored pre-existing thread absent from active snapshot and post-snapshot archived list.
+    yield {
+      kind: "item",
+      value: {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 11,
+        thread: { id: "restored-between-snapshots", createdAt: "2026-12-20T09:00:00Z", updatedAt: "2026-12-20T11:00:00Z", archivedAt: null },
+      },
+    };
+    // Also test a restore on a server with no archived snapshot support at all (still caught by updatedAt > createdAt).
+    yield {
+      kind: "item",
+      value: {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 12,
+        thread: { id: "restored-no-archived-rpc", createdAt: "2026-12-20T09:30:00Z", updatedAt: "2026-12-20T11:00:05Z", archivedAt: null },
+      },
+    };
+  })();
+
+  const seq1 = [];
+  for await (const event of threadEvents(openEmptyThenRestore, {
+    loadArchivedSnapshot: async () => {
+      archivedCalls += 1;
+      if (archivedCalls === 1) {
+        return { snapshotSequence: 10, threads: [{ id: "restored-between-snapshots", createdAt: "2026-12-20T09:00:00Z", updatedAt: "2026-12-20T09:05:00Z" }] };
+      }
+      return { snapshotSequence: 11, threads: [] };
+    },
+  })) {
+    seq1.push(event.ready ? "ready" : `${event.kind}:${event.threadId}`);
+  }
+  assert.deepEqual(seq1, [
+    "ready",
+    "thread.updated:restored-between-snapshots",
+    "thread.updated:restored-no-archived-rpc",
+  ]);
+
+  // Sequence 2: an unrelated thread archived during startup (advancing updatedAt) must NOT suppress a real creation,
+  // while an active thread archived in the narrow gap between archivedBefore (seq 10) and activeSnapshot (seq 11) is suppressed on later restore.
+  let seq2ArchivedCalls = 0;
+  const openWithArchiveAndNew = () => (async function* () {
+    yield {
+      kind: "item",
+      value: {
+        kind: "snapshot",
+        snapshot: {
+          snapshotSequence: 11,
+          threads: [{ id: "active-1", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z" }],
+          archivedThreads: [],
+        },
+      },
+    };
+    // Real new thread created at 11:01:00Z (before unrelated archive's updatedAt at 11:05:00Z).
+    yield {
+      kind: "item",
+      value: {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 12,
+        thread: { id: "real-new", createdAt: "2026-12-20T11:01:00Z", updatedAt: "2026-12-20T11:01:00Z", archivedAt: null },
+      },
+    };
+    // Thread that was active at seq 10, archived at seq 11 (in archivedAfter), then restored later at seq 13.
+    yield {
+      kind: "item",
+      value: {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 13,
+        thread: { id: "archived-in-gap", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T11:06:00Z", archivedAt: null },
+      },
+    };
+  })();
+
+  const seq2 = [];
+  for await (const event of threadEvents(openWithArchiveAndNew, {
+    loadArchivedSnapshot: async () => {
+      seq2ArchivedCalls += 1;
+      if (seq2ArchivedCalls === 1) {
+        return {
+          snapshotSequence: 10,
+          threads: [{ id: "unrelated-archived", createdAt: "2026-12-20T09:00:00Z", updatedAt: "2026-12-20T11:05:00Z", archivedAt: "2026-12-20T11:05:00Z" }],
+        };
+      }
+      return {
+        snapshotSequence: 11,
+        threads: [
+          { id: "unrelated-archived", createdAt: "2026-12-20T09:00:00Z", updatedAt: "2026-12-20T11:05:00Z", archivedAt: "2026-12-20T11:05:00Z" },
+          { id: "archived-in-gap", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T11:05:30Z", archivedAt: "2026-12-20T11:05:30Z" },
+        ],
+      };
+    },
+  })) {
+    seq2.push(event.ready ? "ready" : `${event.kind}:${event.threadId}`);
+  }
+  assert.deepEqual(seq2, [
+    "ready",
+    "thread.created:real-new",
+    "thread.updated:real-new",
+    "thread.updated:archived-in-gap",
+  ]);
+});
