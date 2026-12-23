@@ -81,6 +81,16 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     $("exposure-confirm-list").replaceChildren();
   }
 
+  /** Says what an owner's decision about an Agent did, or null for any other change. Read before the page reloads. */
+  function describeAgentDecision(change) {
+    const agent = pState.agents.find((candidate) => candidate.agentId === change.agentId);
+    if (!agent) return null;
+    const name = `${agent.name} (${agent.agentId})`;
+    if (change.kind === "agent.approve") return `Approved ${name}. It connects within about 10 seconds.`;
+    if (change.kind === "agent.revoke") return agent.state === "pending" ? `Rejected ${name}.` : `Revoked ${name}.`;
+    return null;
+  }
+
   async function submitChange(change, confirm, errorPrefix = "policies") {
     clearSectionError(errorPrefix);
     const body = confirm === undefined ? { change } : { change, confirm };
@@ -98,11 +108,12 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       return false;
     }
     clearExposureConfirmation();
+    const decision = describeAgentDecision(change);
     await loadAll();
     if (res.body.outcome === "unchanged") {
       showToast("No placement change was needed (already at that state).");
     } else {
-      showToast(`Applied placement change (rev ${res.body.revision}).`);
+      showToast(decision ?? `Applied placement change (rev ${res.body.revision}).`);
     }
     return true;
   }
@@ -807,7 +818,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
 
   function wire() {
     $("agent-start-command").textContent =
-      `kiroshi agent --state ~/.kiroshi/agent --agent-controller ${location.origin} --agent-server http://127.0.0.1:3773`;
+      `kiroshi agent --agent-controller ${location.origin} --agent-server http://127.0.0.1:3773`;
 
     $("plugin-source-kind").addEventListener("change", () => {
       const isReg = $("plugin-source-kind").value === "registry";

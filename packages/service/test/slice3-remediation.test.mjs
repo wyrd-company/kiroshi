@@ -1201,13 +1201,14 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     assert.equal(memberDenied.body.error.reason, "not_owner");
 
     // Owner UI sees additional stores AND the Confirm reach button; clicking it activates the held JS backend!
+    const ownerToasts = [];
     const ownerUi = createPolicyUi({
       $: dom.$,
       api: (path, opts = {}) =>
         combinedController
           .api(path, { ...opts, session: combOwnerSession })
           .then((r) => ({ ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body })),
-      showToast: () => {},
+      showToast: (text) => ownerToasts.push(text),
       getUser: () => ({ userId: "owner-1", owner: true }),
     });
     await ownerUi.loadAll();
@@ -1244,6 +1245,7 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     assert.ok(pendingItem.allText().includes(local.fingerprint), pendingItem.allText());
     await pendingItem.findAll((el) => el.textContent === "Approve")[0].click();
     await waitFor(() => combinedController.localAgent().status().reconciled, { label: "approved from the page" });
+    await waitFor(() => ownerToasts.some((text) => text.startsWith("Approved ") && text.includes(`(${local.agentId})`)), { label: "the page names the approved Agent" });
   } finally {
     dom.restore();
     await agentA?.stop();

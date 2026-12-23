@@ -10,17 +10,18 @@ A Kiroshi Agent runs alongside one T3 Code server and connects outbound to a sin
 
 ## 1. Start the Agent
 
-Start the Agent beside its local T3 Code server with a private state directory, the Controller's address and the local server URL. Pass `--agent-ca-cert` when the Controller uses a private certificate authority:
+Start the Agent beside its local T3 Code server with the Controller's address and the local server URL:
 
 ```sh
 kiroshi agent \
-  --state ~/.kiroshi/agent-a \
   --agent-controller https://kiroshi.lan:8443 \
-  --agent-server http://127.0.0.1:3773 \
-  --agent-ca-cert /etc/kiroshi/ca.pem
+  --agent-server http://127.0.0.1:3773
 ```
 
-The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), asks the Controller to enroll it, pins the Controller's identity key, and prints `agent-enrolled` with its `SHA256:...` fingerprint and the page where an owner approves it. It then waits, with no access to plugins or users' sessions. You can print the fingerprint again with `kiroshi fingerprint --state ~/.kiroshi/agent-a`.
+- **Private certificate authority:** add `--agent-ca-cert <pem>` when the Controller's certificate comes from one.
+- **State directory:** the Agent keeps its key and enrollment in `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent` by default. Choose another with `--state <dir>`. Each Agent on a machine needs its own.
+
+The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), asks the Controller to enroll it, pins the Controller's identity key, and prints `agent-enrolled` with its `SHA256:...` fingerprint and the page where an owner approves it. It then waits, with no access to plugins or users' sessions. You can print the fingerprint again with `kiroshi fingerprint`, adding `--state <dir>` if you chose a state directory.
 
 ## 2. Approve the Agent on the Controller
 

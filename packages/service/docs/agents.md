@@ -6,11 +6,10 @@ A Kiroshi Agent is a long-running Kiroshi instance that runs alongside one T3 Co
 
 Each Agent runs alongside one T3 Code server it reaches locally and needs no inbound listening port, frontend build, signing identity, or OIDC settings.
 
-1. Start the Agent alongside its T3 Code server with a private state folder, the Controller's origin and the local T3 Code server URL. Pass `--agent-ca-cert` when the Controller uses a private certificate authority:
+1. Start the Agent alongside its T3 Code server with the Controller's origin and the local T3 Code server URL. Pass `--agent-ca-cert` when the Controller uses a private certificate authority:
 
 ```sh
 node packages/service/bin/kiroshi-service.mjs agent \
-  --state ~/.kiroshi/agent-a \
   --agent-controller https://kiroshi.lan:8443 \
   --agent-server http://127.0.0.1:3773 \
   --agent-ca-cert /etc/kiroshi/ca.pem
@@ -19,7 +18,7 @@ node packages/service/bin/kiroshi-service.mjs agent \
 The Agent generates an Ed25519 key pair in `<state>/agent-key.pem` (mode 600), reads its T3 Code server's public descriptor at `/.well-known/t3/environment`, requests enrollment at `/ws/agent`, pins the Controller's Ed25519 identity key (`<controller-state>/identity/controller-key.pem`), and prints `agent-enrolled` with its `agentId`, `SHA256:...` fingerprint and the page where an owner approves it. You can inspect the same fingerprint later with:
 
 ```sh
-node packages/service/bin/kiroshi-service.mjs fingerprint --state ~/.kiroshi/agent-a
+node packages/service/bin/kiroshi-service.mjs fingerprint
 ```
 
 2. As a service owner, open **Agents & Tags** on `<origin>/controller`, compare the fingerprint with the one the Agent printed, and select **Approve** or **Reject**. The API equivalent is `GET /api/v1/agents` and then:
@@ -40,7 +39,7 @@ The Controller keeps at most 50 pending Agents and refuses more requests with `t
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
-| `--state` / `--agent-state` | `KIROSHI_STATE` / `KIROSHI_AGENT_STATE` | Private folder for the Agent's key pair, pinned Controller identity, pairing credentials, and pending reports. Required. |
+| `--state` / `--agent-state` | `KIROSHI_STATE` / `KIROSHI_AGENT_STATE` | Private folder for the Agent's key pair, pinned Controller identity, pairing credentials, and pending reports. Defaults to `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent`. Each Agent on a machine needs its own, so an Agent for a second server refuses to start on the default folder of the first. |
 | `--agent-controller` | `KIROSHI_AGENT_CONTROLLER` | Controller origin (`https://`, or `http://` only on loopback). Required. |
 | `--agent-server` | `KIROSHI_AGENT_SERVER` | Local T3 Code server URL this Agent runs alongside. Required. |
 | `--agent-enroll-code-file` / `-command` / `-vault-*` / `-stdin` | `KIROSHI_AGENT_ENROLL_CODE_*` | Optional secret source for a single-use enrollment code on initial enrollment (never a literal CLI flag; never logged). |

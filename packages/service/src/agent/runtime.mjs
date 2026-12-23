@@ -72,6 +72,10 @@ export async function startAgent(
 ) {
   const store = openAgentStore(configuration.state);
   let enrollment = store.readEnrollment();
+  // Two Agents sharing the default folder would share one identity and keep replacing each other.
+  if (configuration.defaultState && enrollment?.serverUrl && enrollment.serverUrl !== configuration.server) {
+    throw new Error(`The default state folder ${configuration.state} belongs to the Agent for ${enrollment.serverUrl}. For another Agent, set its own folder with --state. If that server moved to ${configuration.server}, pass --state ${configuration.state} to keep its enrollment.`);
+  }
   const ca = configuration.caCertFile ? readFileSync(configuration.caCertFile) : tlsOptions.ca;
 
   // Recover the Agent's disposable worker journal BEFORE connecting or accepting any work.

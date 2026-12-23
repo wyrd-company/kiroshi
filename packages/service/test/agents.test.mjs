@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -587,6 +587,20 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     fake.emit(SERVER_B, { threadId: "tb-2", kind: "thread.updated", data: { step: 2 } });
     assert.ok(await bobWs.next((m) => m.type === "event" && m.event.threadId === "tb-2"));
 
+    // Rejecting a second Agent that asks to run beside Agent B's server leaves B's live subscriptions alone.
+    const rival = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B });
+    const rejected = await controller.api("v1/changes", {
+      method: "POST",
+      session: owner.session,
+      headers: V1,
+      body: { change: { kind: "agent.revoke", agentId: rival.enrollment().agentId } },
+    });
+    assert.deepEqual([rejected.status, rejected.body.outcome], [200, "applied"]);
+    await rival.stop();
+    fake.emit(SERVER_B, { threadId: "tb-3", kind: "thread.updated", data: { step: 3 } });
+    assert.ok(await bobWs.next((m) => m.type === "event" && m.event.threadId === "tb-3"));
+    assert.equal(bobWs.messages.filter((m) => m.type === "subscription_ended").length, 0);
+
     // 7. Revoke connected Agent B -> sends revoke, Agent B ends pairing in 4-step order (deleted), subscription ends with agent_revoked.
     const revokeB = await controller.api("v1/changes", {
       method: "POST",
@@ -957,6 +971,22 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
 
     const fp = await exec(process.execPath, [BIN, "fingerprint", "--state", cliState]);
     assert.match(fp.stdout, /^fingerprint: SHA256:[A-Za-z0-9_-]{43}\npublic key: [A-Za-z0-9_-]+\n$/u);
+
+    // A first start needs only the two addresses: the Agent keeps its state in the default private folder.
+    const env = { ...process.env, XDG_STATE_HOME: join(scratch, "xdg-state"), XDG_CONFIG_HOME: join(scratch, "xdg-config") };
+    const addresses = ["--agent-controller", controller.origin, "--agent-server", t3Url];
+    const bare = await exec(process.execPath, [BIN, "agent", ...addresses, "--enroll-only"], { env });
+    const bareFingerprint = JSON.parse(bare.stdout.split("\n").find((line) => line.includes('"agent-enrolled"'))).fingerprint;
+    const defaultState = join(scratch, "xdg-state", "kiroshi", "agent");
+    assert.equal(statSync(defaultState).mode & 0o777, 0o700);
+    assert.ok((await exec(process.execPath, [BIN, "fingerprint"], { env })).stdout.includes(bareFingerprint));
+    const shown = JSON.parse((await exec(process.execPath, [BIN, "config", "show", "--json", "--role", "agent", ...addresses], { env })).stdout);
+    assert.equal(shown.config.agent.state, defaultState);
+    // An Agent for another server must not take over that identity.
+    await assert.rejects(
+      exec(process.execPath, [BIN, "agent", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9", "--enroll-only"], { env }),
+      (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr),
+    );
 
     // Standalone CLI process stays alive across `pending` authentication failures, reconnects once
     // approved, and shuts down cleanly on SIGTERM.
