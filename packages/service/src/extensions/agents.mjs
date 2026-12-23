@@ -1235,7 +1235,7 @@ export function createAgents({
 
           if (wasState !== "revoked" && nextAgent.state === "revoked") {
             current.publicKey = null;
-            revokedAgents.push({ agent: current, oldEnvId });
+            revokedAgents.push({ agent: current, wasApproved });
           } else if (wasApproved && oldEnvId !== nextAgent.server.environmentId) {
             reidentifiedAgents.push({ agent: current, oldEnvId });
           }
@@ -1255,11 +1255,12 @@ export function createAgents({
         });
         saveAgents();
 
-        for (const { agent } of revokedAgents) {
+        for (const { agent, wasApproved } of revokedAgents) {
           // Mark the Agent's active invocations revoked BEFORE ending pairings so pairing-ended
           // listeners cannot emit a spurious `cancel(access_revoked)` ahead of `revoke`.
           markLiveConnectionRevoking(agent);
-          eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
+          // A rejected request never served its environment; another approved Agent may be serving it now.
+          if (wasApproved) eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
           const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_revoked") : [];
           if (ended.length > 0) {
             agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
