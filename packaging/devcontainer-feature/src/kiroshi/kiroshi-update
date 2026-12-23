@@ -212,6 +212,8 @@ fi
 working="$(working_version)"
 [ -z "${working}" ] || link_version known-good "${working}"
 previous="$(selected_version)"
+# Until a version is known to work, the first one to be replaced is the best way back.
+[ -z "${previous}" ] || [ "${previous}" = "${version}" ] || [ -n "$(known_good_version)" ] || link_version known-good "${previous}"
 known_good="$(known_good_version)"
 link_version current "${version}"
 log "Selected Kiroshi ${version}."
@@ -264,6 +266,5 @@ for _ in $(seq 1 30); do
     fi
     sleep 1
 done
-go_back="${known_good:-${previous}}"
-[ -n "${go_back}" ] && [ "${go_back}" != "${version}" ] || err "Kiroshi ${version} does not stay running; see the container log."
-err "Kiroshi ${version} does not stay running; see the container log. To go back, run: kiroshi-update ${go_back}"
+[ -n "${known_good}" ] && [ "${known_good}" != "${version}" ] || err "Kiroshi ${version} does not stay running; see the container log."
+err "Kiroshi ${version} does not stay running; see the container log. To go back, run: kiroshi-update ${known_good}"

@@ -29,6 +29,8 @@ decision-outcome:
 
     - **Option validation:** The installer refuses malformed values before it changes the image. The installed Kiroshi release then validates the configuration that the options produce, so a value it refuses, such as a public host name, fails the build after packages are installed. A setting that is only missing passes, because the user's own configuration can supply it.
 
+    - **Container environment:** The run script loads it with `with-contenv` only after it has switched to the service user, so the environment cannot influence what the script does as root.
+
     - **Secrets:** `oidcClientSecretFile` and `enrollCodeFile` name files that the user provides at runtime. A `configFile` can read the same secrets from OpenBao without a file.
 expected-outcomes:
   positive:

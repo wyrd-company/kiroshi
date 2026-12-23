@@ -10,7 +10,7 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 | --- | --- |
 | `~/.local/share/kiroshi/versions/<version>` | One npm installation per version, owned by the service user, with a `node` link to its runtime |
 | `~/.local/share/kiroshi/current` | Link to the selected version |
-| `~/.local/share/kiroshi/known-good` | Link to the last version that stayed running, which `kiroshi-update` names as the one to go back to |
+| `~/.local/share/kiroshi/known-good` | Link to the last version that stayed running, or until one has, to the first version that was replaced, which `kiroshi-update` names as the one to go back to |
 | `~/.local/share/kiroshi/node/<version>` | Private Node.js, downloaded only when the container's own is too old |
 | `/usr/local/bin/kiroshi` | Runs the selected version |
 | `/usr/local/bin/kiroshi-service` | Starts the service in the foreground |

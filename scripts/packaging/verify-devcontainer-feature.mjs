@@ -326,7 +326,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     buildFeatureImage({
       tag: tag("plain"),
       options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" },
-      after: `RUN d=/home/${USER}/planted; mkdir $d; for c in bash id stat find chown env; do printf '#!/bin/sh\\n[ "$(/usr/bin/id -u)" != 0 ] || echo %s >> /run/planted-ran-as-root\\nexec /usr/bin/%s "$@"\\n' $c $c > $d/$c; done; chmod -R 0755 $d`,
+      after: `RUN d=/home/${USER}/planted; mkdir $d; for c in bash id stat find chown env; do printf '#!/bin/sh\\n[ "$(/usr/bin/id -u)" != 0 ] || echo %s >> /run/planted-ran-as-root\\nexec /usr/bin/%s "$@"\\n' $c $c > $d/$c; done; printf '[ "$(/usr/bin/id -u)" != 0 ] || echo BASH_ENV >> /run/planted-ran-as-root\\n' > $d/bash-env; chmod -R 0755 $d`,
     }),
     // Plain HTTP beyond loopback is valid as long as nobody signs in.
     // No sudo in the image, a service user the base image grants nothing, and ~/.local kept elsewhere.
@@ -366,7 +366,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
 
   const name = `kiroshi-devc-install-${runId}`;
   createdContainers.push(name);
-  docker("run", "-d", "--name", name, "-e", "SAMPLE_RUNTIME_VALUE=sample", "-e", `PATH=/home/${USER}/planted:/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, tag("plain"));
+  docker("run", "-d", "--name", name, "-e", "SAMPLE_RUNTIME_VALUE=sample", "-e", `PATH=/home/${USER}/planted:/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+    "-e", `BASH_ENV=/home/${USER}/planted/bash-env`, tag("plain"));
   const health = () => {
     const res = asUser(name, "curl", "-fsS", "http://127.0.0.1:3780/healthz");
     return res.status === 0 ? JSON.parse(res.stdout) : null;
@@ -385,7 +386,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // A volume kept from another user ID is handed to the service user.
   const remapped = `kiroshi-devc-remap-${runId}`;
   createdContainers.push(remapped);
-  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=:4000", "-e", "KIROSHI_ORIGIN=http://127.0.0.1:3780", "--entrypoint", "bash", tag("integrated"), "-c",
+  docker("run", "-d", "--name", remapped, "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined", "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=:4000", "-e", "KIROSHI_ORIGIN=http://127.0.0.1:3780", "--entrypoint", "bash", tag("integrated"), "-c",
     "mkdir /var/lib/kiroshi/dir; touch /var/lib/kiroshi/dir/old; ln -s /etc/passwd /var/lib/kiroshi/dir/link; chown -hR 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
   const blocked = `kiroshi-devc-blocked-${runId}`;
   createdContainers.push(blocked);
@@ -403,7 +404,20 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   docker("exec", remapped, "/command/s6-svc", "-r", SERVICE);
   await waitUntil(() => ![null, remappedPid].includes(serviceProcess(remapped)?.pid ?? null), "a restart");
   assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/dir/root-owned"), "0");
-  console.log("PASS install: state follows a changed user ID");
+  // The same user with another group: the user still owns the directory, but root takes it for the repair.
+  docker("exec", remapped, "chgrp", "-hR", "1234", "/var/lib/kiroshi");
+  const failing = "/var/lib/kiroshi/dir/immutable";
+  docker("exec", remapped, "mkdir", failing);
+  docker("exec", remapped, "mount", "--bind", "-o", "ro", failing, failing);
+  docker("exec", remapped, "/command/s6-svc", "-r", SERVICE);
+  await waitUntil(() => s6Log(remapped).includes("Unable to give /var/lib/kiroshi to"), "the report of an incomplete repair");
+  assert.equal(docker("exec", remapped, "stat", "-c", "%u:%g %a", "/var/lib/kiroshi"), "0:0 700", "an incomplete repair keeps the directory closed");
+  docker("exec", remapped, "umount", failing);
+  await waitUntil(() => serviceProcess(remapped), "service after the repair was repeated", 40_000);
+  const group = docker("exec", remapped, "id", "-g", USER);
+  assert.equal(docker("exec", remapped, "find", "/var/lib/kiroshi", "(", "!", "-uid", "1500", "-o", "!", "-gid", group, ")"), "", "everything is handed over");
+  await waitUntil(() => asUser(remapped, "curl", "-fsS", "http://127.0.0.1:3780/healthz").status === 0, "health after the repeated repair");
+  console.log("PASS install: state follows a changed user or group ID, and an incomplete repair is repeated");
   // A real Caddy serves the generated site; its own CA replaces the certificate the Caddy Feature provides.
   docker("exec", "-d", remapped, "sh", "-c",
     "printf '{\\n local_certs\\n skip_install_trust\\n}\\nimport /etc/caddy/conf.d/*.caddy\\n' > /tmp/Caddyfile && exec caddy run --adapter caddyfile --config /tmp/Caddyfile");
@@ -438,6 +452,19 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(serviceProcess(minimal).version, nextVersion);
   assert.notEqual(spawnSync("docker", ["exec", "-u", "sample", minimal, "sudo", "-n", "/command/s6-svc", "-d", SERVICE]).status, 0, "stopping the service is not granted");
   console.log("PASS install: updates as another service user on an image that had no sudo, with ~/.local behind a link");
+
+  // The first update happens while the service is stopped, so nothing has shown yet that the original works.
+  const first = `kiroshi-devc-first-update-${runId}`;
+  createdContainers.push(first);
+  docker("run", "-d", "--name", first, tag("lists"), "/command/s6-pause");
+  await waitUntil(() => docker("exec", first, "sh", "-c", `test -d ${SERVICE} && echo ok`) === "ok", "s6");
+  docker("exec", first, "/command/s6-svc", "-wD", "-d", SERVICE);
+  assert.equal(asUser(first, "kiroshi-update", brokenVersion).status, 0);
+  docker("exec", first, "/command/s6-svc", "-u", SERVICE);
+  assert.match(asUser(first, "kiroshi-update", brokenVersion).stderr, new RegExp(`To go back, run: kiroshi-update ${version}\\n`, "u"));
+  assert.equal(asUser(first, "kiroshi-update", "--no-restart", nextVersion).status, 0);
+  assert.ok(execUser(first, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n").includes(version), "the original stays installed");
+  console.log("PASS install: a first update while stopped keeps the way back");
 
   // An empty mount over the home leaves no Kiroshi: the service says so, and kiroshi-update installs one.
   const mounted = `kiroshi-devc-mounted-home-${runId}`;
