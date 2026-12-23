@@ -81,17 +81,25 @@ json_list() { printf '%s' "^[[:space:]]*\\[[[:space:]]*($1([[:space:]]*,[[:space
 owners="$(json_list '"([^"\[:cntrl:]]|\\(["\/bfnrt]|u[0-9A-Fa-f]{4}))+"')"
 [ -z "${OWNERS:-}" ] || [[ "${OWNERS}" =~ ${owners} ]] \
     || err 'OWNERS must be a JSON array of non-empty strings, such as ["subject"].'
-origins="$(json_list '"https?://[^[:space:][:cntrl:]"\/?#@]+/?"')"
-[ -z "${PAIRINGORIGINS:-}" ] || [[ "${PAIRINGORIGINS}" =~ ${origins} ]] \
+port_number='([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])'
+bare_origin='[Hh][Tt][Tt][Pp][Ss]?://(\[[0-9A-Fa-f:.]+\]|[^][:space:][:cntrl:][<>^|%"\/?#@:]+)'"(:(${port_number})?)?"
+origins="$(json_list "\"${bare_origin}/?\"")"
+# JSON may write "/" as "\/".
+[ -z "${PAIRINGORIGINS:-}" ] || [[ "${PAIRINGORIGINS//\\\//\/}" =~ ${origins} ]] \
     || err 'PAIRINGORIGINS must be a JSON array of http or https origins, such as ["https://t3.example.lan:3773"].'
-for option in NPMREGISTRY ORIGIN CONTROLLERORIGIN SERVERURL OIDCISSUER OIDCREDIRECTURI; do
-    [ -z "${!option:-}" ] || [[ "${!option}" =~ ^https?://[^/[:space:]] ]] || err "${option} must be an http or https URL."
+for option in ORIGIN CONTROLLERORIGIN SERVERURL OIDCISSUER OIDCREDIRECTURI; do
+    [ -z "${!option:-}" ] || [[ "${!option}" =~ ^${bare_origin}([/?#].*)?$ ]] || err "${option} must be an http or https URL."
 done
+# A registry URL may carry credentials.
+[[ "${npm_registry}" =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^/[:space:]] ]] || err "NPMREGISTRY must be an http or https URL."
+[ -z "${package_integrity}" ] || [[ "${package_integrity}" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] \
+    || err "packageIntegrity must be a SHA-512 digest: sha512- and 88 base64 characters."
 [ -z "${package_integrity}" ] || [ "${version}" != latest ] || err "packageIntegrity requires an exact version."
 [[ "${node_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "nodeVersion must be an exact version such as 26.14.0."
 if ! [[ "${port}" =~ ^[0-9]{1,5}$ ]] || ! ((10#${port} >= 1 && 10#${port} <= 65535)); then
     err "port must be an integer from 1 to 65535."
 fi
+[[ "${host}" =~ ^([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$ ]] || err "host must be an address or host name, with IPv6 in brackets."
 [ "${host}" != localhost ] || host=127.0.0.1
 if [ -n "${dns_name}" ]; then
     [ "${role}" != agent ] || err "dnsName requires the combined or controller role; an Agent serves no web interface."
