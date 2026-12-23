@@ -878,3 +878,103 @@ test("pluginSettings caches strictly scoped per-plugin settings, updates on conf
   assert.deepEqual(seen, ["bob", "ira", "alice", null]);
   unsub();
 });
+
+test("delayed GET /api/configuration cannot overwrite a newer syncConfiguration write snapshot", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3781";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+
+  const makePayload = (value, rev) => ({
+    effective: {
+      baseRevision: 1,
+      personalRevision: rev,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { defaultIdentity: value },
+          provenance: {
+            enabled: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            settings: {
+              defaultIdentity: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            },
+          },
+        },
+      },
+    },
+    conflicts: [],
+  });
+
+  let releaseStaleGet = null;
+  let configCalls = 0;
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) {
+        configCalls += 1;
+        if (configCalls === 1) {
+          return new Promise((resolve) => {
+            releaseStaleGet = () => resolve(jsonResponse(200, makePayload("old", 1)));
+          });
+        }
+        return jsonResponse(200, makePayload("saved", 2));
+      }
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.defaultIdentity ?? null);
+  });
+
+  const startPromise = activation.start();
+  // Wait until the first GET /api/configuration is in flight.
+  while (!releaseStaleGet) {
+    await new Promise((done) => setTimeout(done, 5));
+  }
+
+  // Publish the completed write snapshot while the older GET is still in flight.
+  activation.syncConfiguration(makePayload("saved", 2));
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "saved");
+
+  // Resolve the older GET last: it must NOT overwrite "saved" with "old".
+  releaseStaleGet();
+  await startPromise;
+  await new Promise((done) => setTimeout(done, 10));
+
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "saved");
+  assert.deepEqual(seen, ["saved"]);
+  unsub();
+});

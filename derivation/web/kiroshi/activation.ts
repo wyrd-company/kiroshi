@@ -479,6 +479,13 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     };
     const effective = candidate.effective;
     if (!effective || typeof effective !== "object" || typeof effective.baseRevision !== "number" || typeof effective.personalRevision !== "number") return;
+    if (
+      configurationLoaded &&
+      (effective.baseRevision < lastConfigurationRevisions.baseRevision ||
+        effective.personalRevision < lastConfigurationRevisions.personalRevision)
+    ) {
+      return;
+    }
     const plugins = effective.plugins && typeof effective.plugins === "object" ? effective.plugins : {};
     const conflicts = Array.isArray(candidate.conflicts) ? candidate.conflicts : [];
     configurationLoaded = true;
@@ -1291,6 +1298,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     },
 
     syncConfiguration(configuration) {
+      // Invalidate any earlier in-flight GET /api/configuration so a delayed response cannot
+      // overwrite a newer settings snapshot published from a completed write.
+      configurationSequence += 1;
       applyConfigurationPayload(configuration);
     },
 
