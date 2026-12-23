@@ -33,7 +33,7 @@ Use `role: "combined"` when a personal development container runs its own Contro
 }
 ```
 
-Replace `<owner-subject>` with your OpenID Connect subject identifier. Separate several with commas. Register `<origin>/oauth/callback` at your provider.
+Replace `<owner-subject>` with your OpenID Connect subject identifier. Separate several with commas, and put a subject that itself contains a comma or a quote in `~/.config/kiroshi/config.yml` instead. Register `<origin>/oauth/callback` at your provider.
 
 Kiroshi listens on `127.0.0.1` inside the container, which port forwarding reaches. Set `host` to `0.0.0.0` when you publish the port with Docker instead. With the Caddy Feature installed, set `dnsName` to a private name, such as `kiroshi.example.lan`, to serve Kiroshi at `https://<dnsName>`. Remove `origin` from the example then, and register `https://<dnsName>/oauth/callback` at your provider. Kiroshi always uses that origin and the Feature's `host` and `port` in that case. It ignores `KIROSHI_ORIGIN` and `KIROSHI_LISTEN`, and a valid `origin` or `listen` in a configuration file. If you set `oidcRedirectUri`, `KIROSHI_OIDC_REDIRECT_URI`, or `oidc.redirect-uri` for an earlier address, change it to the new callback or remove it.
 
@@ -102,18 +102,6 @@ Kiroshi writes its log to the container's log, which `docker logs` shows.
 
 The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var/lib/kiroshi`. It keeps the signing key, the Agent's key, pairings, settings, installed plugin pins, and cached packages when you rebuild the container. Kiroshi itself is installed in `~/.local/share/kiroshi`. If you mount a volume over that directory or your whole home, it hides the version that a rebuild installs; run `kiroshi-update` to install one there. A `configFile` or `KIROSHI_CONFIG` file must [keep its state there](#agent-only-mode-connected-to-a-shared-controller).
 
-## Upgrade from Feature 0.2
-
-The volume is the same, so an Agent keeps its identity and approval. Before you rebuild:
-
-- Use an image with s6-overlay 3 and set `"overrideCommand": false`.
-- Remove `readyTimeoutMs` and `maxRestarts`, and any use of the scripts in `/usr/local/share/kiroshi`. s6-overlay replaces them.
-- Set `version` if you pinned the Feature to pin Kiroshi. The Feature now installs the latest Kiroshi by default. Each 0.2 Feature also checked that release's digest; to keep that check, set `packageIntegrity` too.
-- Write `owners` and `pairingOrigins` as comma-separated lists. The Dev Container CLI removes the quotes from a JSON array. Put a subject that contains a comma or a quote in `~/.config/kiroshi/config.yml` instead.
-- Move `KIROSHI_*` variables from `remoteEnv` to `containerEnv`. This matters most for `KIROSHI_AGENT_STATE`: without it, the Agent looks for its key in the default directory, finds none, and asks for approval as a new Agent.
-- Set `host` to `0.0.0.0` if you publish the port with Docker.
-- Run `kiroshi` in place of `kiroshi-service`, which now starts the service.
-
 ## Verify the setup
 
-In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).
+In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. With `dnsName`, use `https://<dnsName>` in both places: the loopback address answers the health check, but Desktop cannot open it. In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).

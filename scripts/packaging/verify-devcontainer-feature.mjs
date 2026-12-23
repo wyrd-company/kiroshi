@@ -396,7 +396,9 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   await waitUntil(() => JSON.parse(execUser(remapped, "curl", "-fsSk", "--resolve", "kiroshi.example.lan:443:127.0.0.1", "https://kiroshi.example.lan/healthz")).version === nextVersion, "health through Caddy");
   // Only the origin's own host is answered beyond the health check, so 421 would mean the wrong origin.
   const status = (...args) => execUser(remapped, "curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", ...args);
-  assert.notEqual(status("--resolve", "kiroshi.example.lan:443:127.0.0.1", "https://kiroshi.example.lan/"), "421");
+  const direct = status("-H", "Host: kiroshi.example.lan", "http://127.0.0.1:3780/");
+  assert.ok(Number(direct) < 500 && direct !== "421" && direct !== "000", `Kiroshi answered its own host with ${direct}`);
+  assert.equal(status("--resolve", "kiroshi.example.lan:443:127.0.0.1", "https://kiroshi.example.lan/"), direct, "Caddy must pass Kiroshi's answer on");
   assert.equal(status("-H", "Host: other.example.lan", "http://127.0.0.1:3780/"), "421");
   console.log("PASS install: serves dnsName through Caddy");
   // Both times count from the host's boot. s6-rc's log cannot show the order: it announces a dependent
@@ -433,8 +435,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   await waitUntil(() => serviceProcess(mounted)?.version === version, "service from a mounted home");
   // An installation that lost its Node.js is installed again.
   execUser(mounted, "sh", "-c", "rm $(readlink -f ~/.local/share/kiroshi/current/node)");
+  const beforeRepair = serviceProcess(mounted).pid;
   assert.equal(asUser(mounted, "kiroshi-update", version).status, 0);
   assert.match(execUser(mounted, "kiroshi", "version"), /kiroshi/u);
+  assert.notEqual(serviceProcess(mounted).pid, beforeRepair, "the service must move to the new Node.js");
   console.log("PASS install: reports an installation that a mounted home hides, and installs one there");
 
   const refused = [

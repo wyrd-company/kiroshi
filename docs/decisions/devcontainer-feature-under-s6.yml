@@ -15,13 +15,13 @@ considered-options:
 decision-outcome:
   chosen-option: 1
   justification: >-
-    Option 3 leaves the Agent down after a plain container restart, and workspaces that wrapped the hook in s6 had two starters racing for one supervisor. The state volume stays declared because an existing Agent would otherwise lose its identity at the next rebuild and need approval again; the operator chose this over documenting the mount. Options stay in `/etc/kiroshi/config.yml` because Kiroshi documents that a user's YAML file and `KIROSHI_*` variables override it, and flags would silently win over both. The listening address and the origin are flags when `dnsName` is set, because the Caddy site depends on them. **Pending:** the operator has not yet confirmed this exception.
+    Option 3 leaves the Agent down after a plain container restart, and workspaces that wrapped the hook in s6 had two starters racing for one supervisor. The state volume stays declared because its data is not useful beyond the specific installation: an Agent's key and approval belong to one container, and the volume's name contains that container's ID. The operator makes this exception for such data; data that people may want to share, move, or back up is documented for them to mount instead. Options stay in `/etc/kiroshi/config.yml` because Kiroshi documents that a user's YAML file and `KIROSHI_*` variables override it, and flags would silently win over both. The listening address and the origin are flags when `dnsName` is set, because the Caddy site depends on them. The operator confirmed this exception.
 
 
     The other departures follow from the Feature living in Kiroshi's repository:
 
 
-    - **Release unit and changelog:** The Feature is released with Kiroshi and shares its version and changelog, because each release publishes and tests the package, image, and Feature together. **Pending:** the operator has not yet decided whether to split them.
+    - **Release unit and changelog:** For now the Feature is released with Kiroshi and shares its version and changelog. The operator decided to split them, which changes how every artifact is published, so it is [separate work](https://github.com/wyrd-company/kiroshi/issues/60).
 
     - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build. Host names end in `.lan`, not `example.test`, because Kiroshi refuses to serve a public name.
 

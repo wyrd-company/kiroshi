@@ -226,7 +226,8 @@ if [ ! -d "${service_dir}" ] || [ -z "$(running_pid)" ]; then
     log "The service is not running; it uses ${version} when it next starts."
     exit 0
 fi
-if [ "${working}" = "${version}" ]; then
+# A version that was just installed again may have moved its Node.js, which the running one still uses.
+if [ "${working}" = "${version}" ] && [ "${new}" = false ]; then
     log "The service already runs ${version}."
     exit 0
 fi
