@@ -35,7 +35,7 @@ Use `role: "combined"` when a personal development container runs its own Contro
 
 Replace `<owner-subject>` with your OpenID Connect subject identifier. Separate several with commas. Register `<origin>/oauth/callback` at your provider.
 
-Kiroshi listens on `127.0.0.1` inside the container, which port forwarding reaches. Set `host` to `0.0.0.0` when you publish the port with Docker instead. With the Caddy Feature installed, set `dnsName` to a private name, such as `kiroshi.example.lan`, to serve Kiroshi at `https://<dnsName>`. Remove `origin` from the example then, and register `https://<dnsName>/oauth/callback` at your provider. Kiroshi always listens on the Feature's `host` and `port` in that case, and ignores `KIROSHI_LISTEN` and a valid `listen` in a configuration file.
+Kiroshi listens on `127.0.0.1` inside the container, which port forwarding reaches. Set `host` to `0.0.0.0` when you publish the port with Docker instead. With the Caddy Feature installed, set `dnsName` to a private name, such as `kiroshi.example.lan`, to serve Kiroshi at `https://<dnsName>`. Remove `origin` from the example then, and register `https://<dnsName>/oauth/callback` at your provider. Kiroshi always uses that origin and the Feature's `host` and `port` in that case. It ignores `KIROSHI_ORIGIN` and `KIROSHI_LISTEN`, and a valid `origin` or `listen` in a configuration file. If you set `oidcRedirectUri`, `KIROSHI_OIDC_REDIRECT_URI`, or `oidc.redirect-uri` for an earlier address, change it to the new callback or remove it.
 
 ## Agent-only mode (connected to a shared Controller)
 

@@ -29,7 +29,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `host` | string | `127.0.0.1` | Interface Kiroshi listens on in combined or controller roles. `localhost` is normalized to `127.0.0.1`. Ignored in agent role. |
 | `port` | string | `3780` | Container listening port for combined or controller roles (ignored in agent role). |
 | `origin` | string | empty | External Controller origin Desktop uses, including any forwarded loopback port. Empty means `https://<dnsName>`, or `http://127.0.0.1:<port>` without one. Ignored in agent role. |
-| `dnsName` | string | empty | Optional fully qualified DNS name that serves Kiroshi through the [Caddy](https://caddyserver.com) Feature. Kiroshi then always listens on `host` and `port`. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`. |
+| `dnsName` | string | empty | Optional fully qualified DNS name that serves Kiroshi through the [Caddy](https://caddyserver.com) Feature. Kiroshi then always listens on `host` and `port`, and its origin is `https://<dnsName>`. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`. |
 | `controllerOrigin` | string | empty | Shared Kiroshi Controller origin when role is agent. |
 | `serverUrl` | string | `http://127.0.0.1:3773` | Local [T3 Code](https://github.com/pingdotgg/t3code) server URL inside the development container for combined and agent roles. |
 | `oidcIssuer` | string | empty | OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles. The other `oidc` options apply only when this is set. |

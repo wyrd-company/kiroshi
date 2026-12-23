@@ -941,6 +941,7 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
         'KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"',
         `KIROSHI_FEATURE_ENROLL_CODE_FILE=${JSON.stringify(featureEnroll)}`,
         `KIROSHI_FEATURE_LISTEN=${JSON.stringify(listen)}`,
+        `KIROSHI_FEATURE_ORIGIN=${JSON.stringify(listen && "https://kiroshi.lan")}`,
         "",
       ].join("\n"),
     );
@@ -985,13 +986,18 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
   // A Controller has no local Agent, wherever the role comes from.
   assert.deepEqual(launch({ env: { ...oidc, KIROSHI_ROLE: "controller" }, featureEnroll: enrollFile }), { args: run, server: null, enroll: null });
   assert.deepEqual(launch({ env: oidc, yaml: "role: controller\n", featureEnroll: enrollFile }), { args: run, server: null, enroll: null });
-  // With dnsName, the address that Caddy proxies to wins over every other source, except in an Agent, which has none.
+  // With dnsName, the address that Caddy proxies to and the origin it serves win over every other source, except in an Agent, which has none.
   const listen = "127.0.0.1:3780";
-  assert.deepEqual(launch({ listen, env: { KIROSHI_LISTEN: "127.0.0.1:4000" } }).args, ["run", "--listen", listen, "--retry-enroll"]);
+  const managed = ["--listen", listen, "--origin", "https://kiroshi.lan"];
+  assert.deepEqual(launch({ listen, env: { KIROSHI_LISTEN: "127.0.0.1:4000" } }).args, ["run", ...managed, "--retry-enroll"]);
+  // The managed origin also counts when the launcher decides whether sign-in is valid.
+  assert.deepEqual(launch({ listen, env: { ...oidc, KIROSHI_ORIGIN: "http://127.0.0.1:3780" }, yaml: "origin: http://old.lan:3780\n" }), {
+    args: ["run", ...managed, "--retry-enroll"], server: "http://127.0.0.1:3773", enroll: null,
+  });
   // Kiroshi checks a variable before a flag replaces it, so a malformed one must not reach it.
   assert.equal(launch({ listen, env: { KIROSHI_LISTEN: ":4000" } }).malformedListen, undefined);
   writeFileSync(configFile, `role: controller\nstate: ${root}\nlisten: 127.0.0.1:4000\n`);
-  assert.deepEqual(launch({ listen, configFile }).args, ["run", "--config", configFile, "--listen", listen, "--retry-enroll"]);
+  assert.deepEqual(launch({ listen, configFile }).args, ["run", "--config", configFile, ...managed, "--retry-enroll"]);
   assert.deepEqual(launch({ listen, env: { KIROSHI_ROLE: "agent", KIROSHI_AGENT_CONTROLLER: "https://kiroshi.lan", KIROSHI_AGENT_SERVER: "http://127.0.0.1:3773" } }).args, run);
   // An enrollment source in YAML is kept.
   assert.deepEqual(launch({ env: oidc, yaml: `${yaml}  enroll-code:\n    file: ${explicitEnrollFile}\n`, featureEnroll: enrollFile }), {

@@ -13,16 +13,21 @@ fi
 version_dir="$(readlink -f "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current")"
 kiroshi() { "${version_dir}/node" "${version_dir}/bin/kiroshi" "$@"; }
 
-# The Caddy site proxies to this address, so nothing else may change it.
-[ -z "${KIROSHI_FEATURE_LISTEN:-}" ] || unset KIROSHI_LISTEN
-
 args=()
 config_file="${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}"
 [ -z "${config_file}" ] || args+=(--config "${config_file}")
 
 # Kiroshi's own view of the user's settings and the options: {config} when valid, {errors} when not.
-settings="$(kiroshi config show "${args[@]}" --json 2>/dev/null || true)"
+read_settings() { settings="$(kiroshi config show "${args[@]}" --json 2>/dev/null || true)"; }
 settings_say() { jq -e "$1" >/dev/null 2>&1 <<<"${settings}"; }
+
+# The Caddy site proxies to this address and serves this origin, so nothing else may change them.
+if [ -n "${KIROSHI_FEATURE_LISTEN:-}" ]; then
+    unset KIROSHI_LISTEN KIROSHI_ORIGIN
+    read_settings
+    settings_say '.config.role == "agent"' || args+=(--listen "${KIROSHI_FEATURE_LISTEN}" --origin "${KIROSHI_FEATURE_ORIGIN}")
+fi
+read_settings
 
 if [ -z "${config_file}" ] && [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     # Combined mode accepts a local Agent only once sign-in is configured, and that can happen
@@ -32,16 +37,12 @@ if [ -z "${config_file}" ] && [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     if settings_say '(.config | .role == "combined" and .oidc.issuer and (.agent.server | not))
         or (.errors | length > 0 and all(.message | test("require agent\\.server")))'; then
         export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
-        settings="$(kiroshi config show --json 2>/dev/null || true)"
+        read_settings
     fi
     if [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] \
         && settings_say '.config | .role == "combined" and .agent.server and (.agent."enroll-code" | not)'; then
         export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
     fi
-fi
-
-if [ -n "${KIROSHI_FEATURE_LISTEN:-}" ] && ! settings_say '.config.role == "agent"'; then
-    args+=(--listen "${KIROSHI_FEATURE_LISTEN}")
 fi
 
 exec "${version_dir}/node" "${version_dir}/bin/kiroshi" run "${args[@]}" --retry-enroll

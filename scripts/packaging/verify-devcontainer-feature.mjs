@@ -306,6 +306,12 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, NPMREGISTRY: `http://${new URL(registryUrl).hostname}:${swapping.address().port}` },
     /does not match packageIntegrity/u,
   ]);
+  const wrongOrigin = await execFileAsync("docker", [
+    "run", "--rm", "-e", `_REMOTE_USER=${USER}`, "-e", "DNSNAME=kiroshi.example.lan", "-e", "ORIGIN=http://127.0.0.1:3780",
+    "-v", `${FEATURE_SRC}:/feature:ro`, "--entrypoint", "bash", FEATURE_BASE_IMAGE, "-c",
+    "mkdir -p /etc/caddy/conf.d /etc/caddy/required-hosts.d && bash /feature/install.sh",
+  ]).then(() => null, (error) => error);
+  assert.match(wrongOrigin?.stderr ?? "", /With dnsName, origin must be https:\/\/kiroshi\.example\.lan/u);
   await Promise.all([
     ...refusals.map(async ([options, message]) => {
       const env = Object.entries({ _REMOTE_USER: USER, NPMREGISTRY: registryUrl, ...options }).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
@@ -372,7 +378,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // A volume kept from another user ID is handed to the service user.
   const remapped = `kiroshi-devc-remap-${runId}`;
   createdContainers.push(remapped);
-  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=:4000", "--entrypoint", "bash", tag("integrated"), "-c",
+  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=:4000", "-e", "KIROSHI_ORIGIN=http://127.0.0.1:3780", "--entrypoint", "bash", tag("integrated"), "-c",
     "touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
   const blocked = `kiroshi-devc-blocked-${runId}`;
   createdContainers.push(blocked);
@@ -425,6 +431,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const repaired = asUser(mounted, "kiroshi-update", version);
   assert.equal(repaired.status, 0, repaired.stderr);
   await waitUntil(() => serviceProcess(mounted)?.version === version, "service from a mounted home");
+  // An installation that lost its Node.js is installed again.
+  execUser(mounted, "sh", "-c", "rm $(readlink -f ~/.local/share/kiroshi/current/node)");
+  assert.equal(asUser(mounted, "kiroshi-update", version).status, 0);
+  assert.match(execUser(mounted, "kiroshi", "version"), /kiroshi/u);
   console.log("PASS install: reports an installation that a mounted home hides, and installs one there");
 
   const refused = [

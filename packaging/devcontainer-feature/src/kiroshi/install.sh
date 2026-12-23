@@ -194,6 +194,7 @@ install -d -m 0755 "${lib_dir}"
     printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${server_url}"
     printf 'KIROSHI_FEATURE_ENROLL_CODE_FILE=%q\n' "${enroll_code_file}"
     printf 'KIROSHI_FEATURE_LISTEN=%q\n' "${dns_name:+${host}:${port}}"
+    printf 'KIROSHI_FEATURE_ORIGIN=%q\n' "${dns_name:+${origin}}"
 } >"${lib_dir}/config.env"
 chmod 0644 "${lib_dir}/config.env"
 install -m 0755 "${feature_dir}/kiroshi-update" "${feature_dir}/kiroshi-service" /usr/local/bin/
