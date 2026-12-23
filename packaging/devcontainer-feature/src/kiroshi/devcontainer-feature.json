@@ -29,7 +29,7 @@
     "configFile": {
       "type": "string",
       "default": "",
-      "description": "Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, so it must set `state: /var/lib/kiroshi` to keep state on the volume. `agent.state` or `KIROSHI_AGENT_STATE`, when set, must name a directory under it."
+      "description": "Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, so keep its state under `/var/lib/kiroshi`: set `state: /var/lib/kiroshi`, and any `agent.state` or `KIROSHI_AGENT_STATE` to a directory under it."
     },
     "role": {
       "type": "string",

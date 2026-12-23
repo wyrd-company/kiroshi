@@ -209,7 +209,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ CONFIGFILE: "/etc/$(id).yml" }, /must not contain/u],
     [{ OWNERS: "alice" }, /OWNERS must be a JSON array/u],
     [{ OWNERS: '["sample-owner",]' }, /OWNERS must be a JSON array/u],
+    [{ OWNERS: '[""]' }, /OWNERS must be a JSON array/u],
     [{ PAIRINGORIGINS: '["https://sample.lan"' }, /PAIRINGORIGINS must be a JSON array/u],
+    [{ PAIRINGORIGINS: '["sample.lan"]' }, /PAIRINGORIGINS must be a JSON array/u],
+    ...["NPMREGISTRY", "ORIGIN", "CONTROLLERORIGIN", "SERVERURL", "OIDCISSUER", "OIDCREDIRECTURI"].map((option) => [{ [option]: "sample.lan" }, new RegExp(`${option} must be an http or https URL`, "u")]),
     [{ ROLE: "agent", DNSNAME: "kiroshi.example.lan" }, /dnsName requires the combined or controller role/u],
     [{ DNSNAME: "kiroshi.example.lan" }, /requires the Caddy Feature/u],
   ];
@@ -257,7 +260,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample && install -d -o sample /srv/sample-local && ln -s /srv/sample-local /home/sample/.local",
     }),
     // Lists with an escape and spaces, which the installer checks itself and then hands to jq.
-    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", OWNERS: '[ "sample-owner", "sample\\\\two" ]' } }),
+    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", PAIRINGORIGINS: '["https://sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "sample-owner", "sample\\\\two" ]' } }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
     buildFeatureImage({
       tag: tag("integrated"),
@@ -272,6 +275,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(inImage(tag("plain"), `test ! -e ${edge} && test ! -e /etc/caddy && echo ok`), "ok");
   assert.equal(inImage(tag("integrated"), "find /etc/s6-overlay/s6-rc.d -path '*/dependencies.d/ansible-setup'"), edge, "only Kiroshi waits for ansible-setup");
   assert.deepEqual(JSON.parse(inImage(tag("lists"), "jq -c .owners /etc/kiroshi/config.yml")), ["sample-owner", "sample\\two"]);
+  assert.deepEqual(JSON.parse(inImage(tag("lists"), 'jq -c \'."pairing-origins"\' /etc/kiroshi/config.yml')), ["https://sample.lan:3773", "http://[::1]:3773/"]);
   const { installsAfter } = JSON.parse(readFileSync(join(FEATURE_SRC, "devcontainer-feature.json"), "utf8"));
   assert.ok(installsAfter.includes("ghcr.io/wyrd-company/devcontainers/ansible"));
   assert.match(inImage(tag("integrated"), "cat /etc/caddy/conf.d/kiroshi.caddy"), /^kiroshi\.example\.lan \{\n\s+reverse_proxy 127\.0\.0\.1:3780\n\}$/u);

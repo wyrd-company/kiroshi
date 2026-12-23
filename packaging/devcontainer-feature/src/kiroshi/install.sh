@@ -73,15 +73,21 @@ case "${role}" in
     combined|controller|agent) ;;
     *) err "Invalid role '${role}' (expected combined, controller, or agent)." ;;
 esac
-# An Agent has neither list. Checked without jq, which the image may not have yet.
+# These checks cover the form of each value; Kiroshi judges the rest when it starts, because a user's
+# own configuration can still complete or replace it. jq may not be installed yet.
+# An Agent has neither list.
 [ "${role}" != agent ] || OWNERS="" PAIRINGORIGINS=""
-json_string='"([^"\[:cntrl:]]|\\(["\/bfnrt]|u[0-9A-Fa-f]{4}))*"'
-json_strings="^[[:space:]]*\\[[[:space:]]*(${json_string}([[:space:]]*,[[:space:]]*${json_string})*)?[[:space:]]*\\][[:space:]]*\$"
-for list in OWNERS PAIRINGORIGINS; do
-    [ -z "${!list:-}" ] || [[ "${!list}" =~ ${json_strings} ]] || err "${list} must be a JSON array of strings."
+json_list() { printf '%s' "^[[:space:]]*\\[[[:space:]]*($1([[:space:]]*,[[:space:]]*$1)*)?[[:space:]]*\\][[:space:]]*\$"; }
+owners="$(json_list '"([^"\[:cntrl:]]|\\(["\/bfnrt]|u[0-9A-Fa-f]{4}))+"')"
+[ -z "${OWNERS:-}" ] || [[ "${OWNERS}" =~ ${owners} ]] \
+    || err 'OWNERS must be a JSON array of non-empty strings, such as ["subject"].'
+origins="$(json_list '"https?://[^[:space:][:cntrl:]"\/?#@]+/?"')"
+[ -z "${PAIRINGORIGINS:-}" ] || [[ "${PAIRINGORIGINS}" =~ ${origins} ]] \
+    || err 'PAIRINGORIGINS must be a JSON array of http or https origins, such as ["https://t3.example.lan:3773"].'
+for option in NPMREGISTRY ORIGIN CONTROLLERORIGIN SERVERURL OIDCISSUER OIDCREDIRECTURI; do
+    [ -z "${!option:-}" ] || [[ "${!option}" =~ ^https?://[^/[:space:]] ]] || err "${option} must be an http or https URL."
 done
 [ -z "${package_integrity}" ] || [ "${version}" != latest ] || err "packageIntegrity requires an exact version."
-[[ "${npm_registry}" =~ ^https?:// ]] || err "npmRegistry must be an http or https URL."
 [[ "${node_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "nodeVersion must be an exact version such as 26.14.0."
 if ! [[ "${port}" =~ ^[0-9]{1,5}$ ]] || ! ((10#${port} >= 1 && 10#${port} <= 65535)); then
     err "port must be an integer from 1 to 65535."

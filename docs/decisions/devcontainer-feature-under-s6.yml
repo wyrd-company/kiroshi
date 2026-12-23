@@ -27,6 +27,8 @@ decision-outcome:
 
     - **Command location:** `/usr/local/bin/kiroshi` is a wrapper, not a link into `~/.local/bin`, because it must pick the Node.js of the selected version.
 
+    - **Option validation:** The installer checks the form of every option before it changes the image. Kiroshi checks what the values mean when it starts, such as whether a host name is private or `owners` comes with sign-in, because the user's own configuration can complete or replace an option.
+
     - **Secrets:** `oidcClientSecretFile` and `enrollCodeFile` name files that the user provides at runtime. A `configFile` can read the same secrets from OpenBao without a file.
 expected-outcomes:
   positive:

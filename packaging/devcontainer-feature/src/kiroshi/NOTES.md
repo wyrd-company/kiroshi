@@ -4,7 +4,7 @@ Run `kiroshi-update [version]` as the service user to change the version without
 
 The options are written to `/etc/kiroshi/config.yml`, Kiroshi's lowest configuration layer, so the user's `~/.config/kiroshi/config.yml` and `KIROSHI_*` variables override them.
 
-The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent. A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, so it must set `state: /var/lib/kiroshi` to keep that state on the volume. `agent.state` or `KIROSHI_AGENT_STATE`, when set, must name a directory under it.
+The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent. A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, so keep its state under `/var/lib/kiroshi`: set `state: /var/lib/kiroshi`, and any `agent.state` or `KIROSHI_AGENT_STATE` to a directory under it.
 
 With the [Caddy](https://caddyserver.com) Feature, `dnsName` serves a Controller or combined installation over HTTPS. With the [Ansible](https://www.ansible.com) Feature, Kiroshi starts only after `ansible-setup` succeeds.
 
