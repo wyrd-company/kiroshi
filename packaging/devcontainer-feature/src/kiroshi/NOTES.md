@@ -7,3 +7,7 @@ The options are written to `/etc/kiroshi/config.yml`, Kiroshi's lowest configura
 The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent.
 
 With the [Caddy](https://caddyserver.com) Feature, `dnsName` serves a Controller or combined installation over HTTPS. With the [Ansible](https://www.ansible.com) Feature, Kiroshi starts only after `ansible-setup` succeeds.
+
+## Trademarks
+
+Kiroshi is an unofficial build of the T3 Code web app and is not affiliated with or endorsed by T3 Tools, Inc. All trademarks belong to their holders. This Feature has no logo.

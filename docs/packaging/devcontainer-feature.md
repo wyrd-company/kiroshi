@@ -2,7 +2,7 @@
 
 This page is for maintainers of the Feature. [Run Kiroshi in a Dev Container](../user/devcontainer.md) covers its use, and the [Feature README](../../packaging/devcontainer-feature/src/kiroshi/README.md) lists its options.
 
-The Feature follows the conventions in the [devcontainers repository's AGENTS.md](https://github.com/wyrd-company/devcontainers/blob/main/AGENTS.md). [Run the Dev Container Feature under s6-overlay](../decisions/devcontainer-feature-under-s6.yml) records why, and where it departs from them.
+The Feature follows the conventions in the [devcontainers repository's AGENTS.md](https://github.com/wyrd-company/devcontainers/blob/main/AGENTS.md). [Run the Dev Container Feature under s6-overlay](../decisions/devcontainer-feature-under-s6.yml) records why, and lists every departure from them.
 
 ## What the installer sets up
 
@@ -17,14 +17,14 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 | `/usr/local/lib/kiroshi/config.env` | Settings the two commands above read |
 | `/etc/kiroshi/config.yml` | The Feature's options, as Kiroshi's system configuration layer |
 | `/etc/s6-overlay/s6-rc.d/kiroshi` | The s6 service, which waits for `ansible-setup` when that exists |
-| `/etc/sudoers.d/kiroshi` | Lets the service user restart this one service |
+| `/etc/sudoers.d/kiroshi` | Lets the service user restart this one service and nothing else; the installer adds `sudo` when the image has none |
 | `/var/lib/kiroshi` | State, on the declared volume |
 
-`kiroshi-update` installs into a new directory and switches the link last, so a failed update leaves the running version alone. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.
+`kiroshi-update` installs into a new directory and switches the link last, so a release that fails to install leaves the selected and running version alone. A release that installs but does not stay running remains selected: the command exits with an error that names the previous version, and `kiroshi-update <previous version>` restores it. The previous version stays installed for this. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.
 
 ## Verify a change
 
-Run `node scripts/packaging/verify-devcontainer-feature.mjs` with Docker available. Its three parts run at the same time; name one (`install`, `combined`, or `agent`) to run it alone.
+Run `node scripts/packaging/verify-devcontainer-feature.mjs` with Docker available. Its three parts run at the same time; name one (`install`, `combined`, or `agent`) to run it alone. Each image it builds must pass `scripts/packaging/check-sudo-no-all.sh`, a copy of the same check in the devcontainers repository.
 
 ## Signed-frontend stall recovery note
 

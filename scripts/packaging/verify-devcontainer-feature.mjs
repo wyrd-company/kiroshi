@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -173,6 +174,7 @@ ${after}
   );
   createdImages.push(tag);
   await execFileAsync("docker", ["build", "-q", "-t", tag, ctx], { maxBuffer: 64 * 1024 * 1024 });
+  await execFileAsync("bash", [join(REPO_ROOT, "scripts", "packaging", "check-sudo-no-all.sh"), tag]);
 }
 
 /** Runs a command as the development user and returns its result without throwing. */
@@ -211,6 +213,22 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     "run", "--rm", "-v", `${FEATURE_SRC}:/feature:ro`, "node:26.14.0-bookworm-slim", "bash", "/feature/install.sh",
   ]).then(() => null, (error) => error);
   assert.match(unsupported?.stderr ?? "", /requires an s6-overlay 3 image/u);
+  // A registry whose metadata carries the pinned digest, but which hands npm another package.
+  const swapping = createServer(async (req, res) => {
+    const upstream = await fetch(registryUrl + req.url);
+    let body = Buffer.from(await upstream.arrayBuffer());
+    if (/kiroshi$/u.test(decodeURIComponent(req.url)) && req.headers.accept !== "*/*") {
+      const metadata = JSON.parse(body);
+      metadata.versions[version].dist = metadata.versions[nextVersion].dist;
+      body = JSON.stringify(metadata);
+    }
+    res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" }).end(body);
+  });
+  await new Promise((done) => swapping.listen(0, new URL(registryUrl).hostname, done));
+  refusals.push([
+    { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, NPMREGISTRY: `http://${new URL(registryUrl).hostname}:${swapping.address().port}` },
+    /does not match packageIntegrity/u,
+  ]);
   await Promise.all([
     ...refusals.map(async ([options, message]) => {
       const env = Object.entries({ _REMOTE_USER: USER, NPMREGISTRY: registryUrl, ...options }).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
@@ -219,7 +237,13 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       ]).then(() => null, (e) => e);
       assert.match(error?.stderr ?? "", message, `expected ${JSON.stringify(options)} to be refused`);
     }),
-    buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, ROLE: "controller" } }),
+    buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" } }),
+    // No sudo in the image, and a service user the base image grants nothing.
+    buildFeatureImage({
+      tag: tag("no-sudo"),
+      options: { VERSION: version, ROLE: "controller", SERVICEUSER: "sample" },
+      before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample",
+    }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
     buildFeatureImage({
       tag: tag("integrated"),
@@ -227,7 +251,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       before: `${caddyDirs}\n${ansible}`,
       after: `RUN usermod --uid 1500 ${USER} && chown -R 1500 /home/${USER} && rm -rf /etc/s6-overlay/s6-rc.d/ansible-setup`,
     }),
-  ]);
+  ]).finally(() => swapping.close());
   console.log(`PASS install: refused an image without s6-overlay and ${refusals.length} invalid option sets`);
 
   const edge = "/etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup";
@@ -264,6 +288,16 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   await waitUntil(() => asUser(remapped, "curl", "-fsS", "http://127.0.0.1:3780/healthz").status === 0, "health under a changed user ID");
   assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/old"), "1500");
   console.log("PASS install: state follows a changed user ID");
+
+  const minimal = `kiroshi-devc-no-sudo-${runId}`;
+  createdContainers.push(minimal);
+  docker("run", "-d", "--name", minimal, tag("no-sudo"));
+  await waitUntil(() => serviceProcess(minimal)?.version === version, "service on an image that had no sudo");
+  const updated = spawnSync("docker", ["exec", "-u", "sample", minimal, "kiroshi-update", nextVersion], { encoding: "utf8" });
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.equal(serviceProcess(minimal).version, nextVersion);
+  assert.notEqual(spawnSync("docker", ["exec", "-u", "sample", minimal, "sudo", "-n", "/command/s6-svc", "-d", SERVICE]).status, 0, "only the restart is granted");
+  console.log("PASS install: updates as another service user on an image that had no sudo");
 
   const refused = [
     [["9.9.9"], /not published/u],

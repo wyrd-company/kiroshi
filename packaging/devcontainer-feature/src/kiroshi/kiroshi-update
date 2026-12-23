@@ -143,25 +143,35 @@ fi
 release="$(jq -ec --arg version "${version}" '.versions[$version]' "${scratch}/package.json")" \
     || err "Kiroshi ${version} is not published at ${KIROSHI_NPM_REGISTRY}."
 
-# npm checks the download against the registry's digest, so matching that digest is enough.
-if [ -n "${KIROSHI_PACKAGE_INTEGRITY:-}" ] \
-    && [ "$(jq -r '.dist.integrity' <<<"${release}")" != "${KIROSHI_PACKAGE_INTEGRITY}" ]; then
-    err "Kiroshi ${version} does not match packageIntegrity."
-fi
-
-if [ ! -d "${root}/versions/${version}" ]; then
+# Only the installer sets KIROSHI_PACKAGE_INTEGRITY. A copy that is already installed was not checked
+# against it, so it is replaced.
+integrity="${KIROSHI_PACKAGE_INTEGRITY:-}"
+if [ -n "${integrity}" ] || [ ! -d "${root}/versions/${version}" ]; then
     minimum_node="$(jq -r '.engines.node // ""' <<<"${release}")"
     [[ "${minimum_node}" =~ ^\>=([0-9]+\.[0-9]+\.[0-9]+)$ ]] \
         || err "Kiroshi ${version} declares an unsupported Node.js range '${minimum_node}'."
     node="$(provide_node "${BASH_REMATCH[1]}")"
     log "Installing Kiroshi ${version}."
-    mkdir "${scratch}/version"
-    PATH="$(dirname "${node}"):${PATH}" npm install --global --prefix "${scratch}/version" \
-        --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --cache "${scratch}/npm-cache" \
-        --registry="${KIROSHI_NPM_REGISTRY}" "${package}@${version}"
+    mkdir "${scratch}/version" "${scratch}/pack"
+    npm_command() {
+        PATH="$(dirname "${node}"):${PATH}" npm "$@" --ignore-scripts --no-update-notifier \
+            --cache "${scratch}/npm-cache" --registry="${KIROSHI_NPM_REGISTRY}"
+    }
+    # The digest is taken from the file that npm then installs, not from what the registry says about it.
+    npm_command pack "${package}@${version}" --pack-destination "${scratch}/pack" --silent >/dev/null \
+        || err "Unable to download Kiroshi ${version}."
+    tarball="$(find "${scratch}/pack" -name '*.tgz')"
+    if [ -n "${integrity}" ]; then
+        # shellcheck disable=SC2016
+        actual="$("${node}" -e 'console.log("sha512-" + require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "${tarball}")"
+        [ "${actual}" = "${integrity}" ] \
+            || err "Kiroshi ${version} does not match packageIntegrity: expected ${integrity}, got ${actual}."
+    fi
+    npm_command install --global --prefix "${scratch}/version" --omit=dev --no-audit --no-fund "${tarball}"
     ln -s "${node}" "${scratch}/version/node"
     reported="$("${scratch}/version/node" "${scratch}/version/bin/kiroshi" version --json | jq -r .version)"
     [ "${reported}" = "${version}" ] || err "The installed package reports version '${reported}', expected ${version}."
+    rm -rf "${root}/versions/${version}"
     mv "${scratch}/version" "${root}/versions/${version}"
 fi
 

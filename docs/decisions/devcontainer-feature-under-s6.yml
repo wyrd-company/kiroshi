@@ -7,15 +7,29 @@ description: >-
   The Dev Container Feature baked one pinned Kiroshi version into the image and started it from a Dev Container lifecycle hook. A new Agent version needed a container rebuild, which interrupts every session in a long-lived workspace, and a plain container restart did not start the Agent. Our [Dev Container conventions](https://github.com/wyrd-company/devcontainers/blob/main/AGENTS.md) require services to run under s6-overlay and agent tools to be upgradeable without a rebuild. This decision settles how the Feature meets them, and where it departs from them.
 considered-options:
   "1": >-
-    **Follow the conventions, with two exceptions:** Run Kiroshi as an s6 service, install it in the service user's home, and add a command that replaces it in the running container. Keep declaring the state volume, and keep passing options as Kiroshi's system configuration.
+    **Follow the conventions, with recorded exceptions:** Run Kiroshi as an s6 service, install it in the service user's home, and add a command that replaces it in the running container. Keep declaring the state volume, and keep passing options as Kiroshi's system configuration.
   "2": >-
-    **Follow the conventions without exceptions:** As option 1, but document the state mount for users to add, and pass every option as a command-line flag.
+    **Follow the conventions without exceptions:** As option 1, but document the state mount for users to add, pass every option as a command-line flag, and give the Feature its own release unit, changelog, and logo.
   "3": >-
     **Keep the lifecycle hook and add an update command:** The Feature keeps working on any Debian image, and Kiroshi's own supervisor restarts it.
 decision-outcome:
   chosen-option: 1
   justification: >-
     Option 3 leaves the Agent down after a plain container restart, and workspaces that wrapped the hook in s6 had two starters racing for one supervisor. The state volume stays declared because an existing Agent would otherwise lose its identity at the next rebuild and need approval again; the operator chose this over documenting the mount. Options stay in `/etc/kiroshi/config.yml` because Kiroshi documents that a user's YAML file and `KIROSHI_*` variables override it, and flags would silently win over both.
+
+
+    The other departures follow from the Feature living in Kiroshi's repository:
+
+
+    - **Release unit and changelog:** The Feature is released with Kiroshi and shares its version and changelog, because each release publishes and tests the package, image, and Feature together.
+
+    - **Logo:** The Feature has none. The shared feature frame is generated in the devcontainers repository, and no page of ours shows a Feature logo.
+
+    - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build.
+
+    - **Command location:** `/usr/local/bin/kiroshi` is a wrapper, not a link into `~/.local/bin`, because it must pick the Node.js of the selected version.
+
+    - **Secrets:** `oidcClientSecretFile` and `enrollCodeFile` name files that the user provides at runtime. A `configFile` can read the same secrets from OpenBao without a file.
 expected-outcomes:
   positive:
     - >-

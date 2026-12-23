@@ -42,3 +42,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `enrollCodeFile` | empty | Optional runtime path to a mode-600 file holding a single-use Agent enrollment code. Without it, the Agent requests enrollment and waits for a service owner to approve it. |
 
 See [Run Kiroshi in a Dev Container](https://wyrd.foo/docs/kiroshi/devcontainer) for setup, updates, and stopping the service.
+
+## Trademarks
+
+Kiroshi is an unofficial build of the T3 Code web app and is not affiliated with or endorsed by T3 Tools, Inc. All trademarks belong to their holders. This Feature has no logo.

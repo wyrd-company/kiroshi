@@ -112,6 +112,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 # Node.js 26 needs libatomic, which slim images omit.
 apt-get install -y --no-install-recommends ca-certificates curl jq libatomic1 procps util-linux
+# kiroshi-update restarts the service through sudo.
+if [ "${service_user}" != root ] && ! command -v visudo >/dev/null 2>&1; then
+    apt-get install -y --no-install-recommends sudo
+fi
 
 install -d -m 0755 "${lib_dir}"
 {
@@ -191,7 +195,7 @@ chmod 0755 "${service_dir}/run"
 touch /etc/s6-overlay/user-bundles.d/user/contents.d/kiroshi
 
 # kiroshi-update restarts the service with this one command and does everything else unprivileged.
-if [ "${service_user}" != root ] && command -v visudo >/dev/null 2>&1; then
+if [ "${service_user}" != root ]; then
     printf '%s ALL=(root) NOPASSWD: /command/s6-svc -r /run/service/kiroshi\n' "${service_user}" >/etc/sudoers.d/kiroshi
     chmod 0440 /etc/sudoers.d/kiroshi
     visudo --check --file=/etc/sudoers.d/kiroshi >/dev/null
