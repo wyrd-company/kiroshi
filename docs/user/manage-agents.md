@@ -48,7 +48,7 @@ After approval, the Agent reconciles and reports `server_unconfirmed` until a us
 
 ## Use an enrollment code
 
-A code names the Agent in advance and gets it past the limit of 50 pending requests. An owner still approves the Agent. Create one under **Use an enrollment code instead** on the same page, or with `POST /api/agents/enrollment-codes`, and give it to the Agent on its first start with `--agent-enroll-code-file`, `--agent-enroll-code-command`, `--agent-enroll-code-stdin`, or an OpenBao/Vault source in `config.yml`. An Agent also needs a code to enroll with a Controller older than 0.3.0.
+A code names the Agent in advance and gets it past the limit of 50 pending requests. An owner still approves the Agent. Create one under **Use an enrollment code instead** on the same page, or with `POST /api/agents/enrollment-codes`, and give it to the Agent on its first start with `--agent-enroll-code-file`, `--agent-enroll-code-command`, `--agent-enroll-code-stdin`, or an OpenBao/Vault source in `config.yml`. An Agent also needs a code to enroll with a Controller older than 0.2.1.
 
 ## Verify the setup
 
