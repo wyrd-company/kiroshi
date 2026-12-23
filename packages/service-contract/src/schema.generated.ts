@@ -70,12 +70,22 @@ export interface AgentTarget {
   readonly kind: "agent";
   readonly agentId: Name;
   readonly environmentId: Identifier;
+}
+
+/** One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views. */
+export interface LabeledAgentTarget {
+  readonly kind: "agent";
+  readonly agentId: Name;
+  readonly environmentId: Identifier;
   /** Human-readable name for the Agent or paired server. */
   readonly label?: string;
 }
 
-/** Where a call ran or a plugin is placed: the Controller or one Agent. */
+/** Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels). */
 export type ResolvedTarget = ControllerTarget | AgentTarget;
+
+/** A resolved target annotated with an optional display label for user-facing assignment and availability views. */
+export type LabeledTarget = ControllerTarget | LabeledAgentTarget;
 
 /** A thread on one T3 Code server. */
 export interface ThreadRef {
@@ -258,7 +268,7 @@ export interface OperationList {
 /** The targets where a plugin is active for this caller: the Controller, and Agents whose servers the caller has paired. */
 export interface PluginAvailability {
   readonly pluginId: PluginId;
-  readonly targets: readonly ResolvedTarget[];
+  readonly targets: readonly LabeledTarget[];
 }
 
 /** `GET /v1/availability`: each plugin enabled for the caller and where it is active for them. */
@@ -520,7 +530,7 @@ export interface InactivePlacement {
 export type Placement = ActivePlacement | InactivePlacement;
 
 export interface TargetAssignment {
-  readonly target: ResolvedTarget;
+  readonly target: LabeledTarget;
   readonly plugins: readonly Placement[];
 }
 

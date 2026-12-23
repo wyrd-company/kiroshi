@@ -74,6 +74,7 @@ describe("registry and schema agreement", () => {
     ["a settings section with manages", plugin([{ ...widget, point: "settings-section", manages: ["defaultIdentity", "servers"] }], { contractVersion: "1.1" })],
     ["a settings section with empty manages", plugin([{ ...widget, point: "settings-section", manages: [] }], { contractVersion: "1.1" })],
     ["a settings section with invalid manages key", plugin([{ ...widget, point: "settings-section", manages: ["bad key"] }], { contractVersion: "1.1" })],
+    ["a settings section with a digit-leading manages key", plugin([{ ...widget, point: "settings-section", manages: ["1stOption"] }], { contractVersion: "1.1" })],
     ["a settings section with duplicate manages keys", plugin([{ ...widget, point: "settings-section", manages: ["a", "a"] }], { contractVersion: "1.1" })],
     ["manages on a sidebar widget", plugin([{ ...widget, manages: ["a"] }], { contractVersion: "1.1" })],
     ["a settings section under 1.0", plugin([{ ...widget, point: "settings-section" }])],

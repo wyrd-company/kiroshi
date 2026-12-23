@@ -20,6 +20,10 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
   };
 
   const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);
+  const canonicalTarget = (target) =>
+    target?.kind === "agent"
+      ? { kind: "agent", agentId: target.agentId, environmentId: target.environmentId }
+      : { kind: "controller" };
 
   const contractApi = (path, opts = {}) =>
     api(path, {
@@ -667,7 +671,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
             confirmReachBtn.textContent = `Confirm reach (${fullReach.join(", ")})`;
             confirmReachBtn.addEventListener("click", () => {
               void submitChange(
-                { kind: "reach.confirm", target: entry.target, stores: fullReach },
+                { kind: "reach.confirm", target: canonicalTarget(entry.target), stores: fullReach },
                 undefined,
                 "assignment",
               );

@@ -217,6 +217,27 @@ export const API_SCHEMA: unknown = {
         },
         "environmentId": {
           "$ref": "#/$defs/Identifier"
+        }
+      },
+      "required": [
+        "kind",
+        "agentId",
+        "environmentId"
+      ],
+      "additionalProperties": false
+    },
+    "LabeledAgentTarget": {
+      "description": "One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "agent"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Name"
+        },
+        "environmentId": {
+          "$ref": "#/$defs/Identifier"
         },
         "label": {
           "description": "Human-readable name for the Agent or paired server.",
@@ -233,13 +254,24 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "ResolvedTarget": {
-      "description": "Where a call ran or a plugin is placed: the Controller or one Agent.",
+      "description": "Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels).",
       "oneOf": [
         {
           "$ref": "#/$defs/ControllerTarget"
         },
         {
           "$ref": "#/$defs/AgentTarget"
+        }
+      ]
+    },
+    "LabeledTarget": {
+      "description": "A resolved target annotated with an optional display label for user-facing assignment and availability views.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ControllerTarget"
+        },
+        {
+          "$ref": "#/$defs/LabeledAgentTarget"
         }
       ]
     },
@@ -852,7 +884,7 @@ export const API_SCHEMA: unknown = {
         "targets": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ResolvedTarget"
+            "$ref": "#/$defs/LabeledTarget"
           }
         }
       },
@@ -1753,7 +1785,7 @@ export const API_SCHEMA: unknown = {
       "type": "object",
       "properties": {
         "target": {
-          "$ref": "#/$defs/ResolvedTarget"
+          "$ref": "#/$defs/LabeledTarget"
         },
         "plugins": {
           "type": "array",

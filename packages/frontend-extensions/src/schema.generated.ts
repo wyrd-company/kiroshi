@@ -291,7 +291,7 @@ export const ORDER_MAX = 1000;
 /** The most contributions one plugin definition can declare. */
 export const CONTRIBUTIONS_MAX = 64;
 /** A setting key form. */
-export const SETTING_KEY_PATTERN = new RegExp("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "u");
+export const SETTING_KEY_PATTERN = new RegExp("^[A-Za-z][A-Za-z0-9._-]*$", "u");
 /** The longest setting key. */
 export const SETTING_KEY_MAX_LENGTH = 64;
 /** The most setting keys one settings section can claim. */

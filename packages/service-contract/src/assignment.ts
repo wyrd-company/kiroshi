@@ -9,6 +9,8 @@ import type {
   Availability,
   BindingId,
   Identifier,
+  LabeledAgentTarget,
+  LabeledTarget,
   Name,
   Placement,
   PlacementReason,
@@ -34,7 +36,7 @@ export function bindingId(policy: Name, selector: Selector): BindingId {
 }
 
 /** `controller`, or the Agent's ID: the key the Controller files a target's records under. */
-export function targetKey(target: ResolvedTarget): string {
+export function targetKey(target: ResolvedTarget | LabeledTarget): string {
   return target.kind === "controller" ? "controller" : target.agentId;
 }
 
@@ -43,7 +45,7 @@ export function agentTarget(agent: AgentModel): ResolvedTarget {
 }
 
 /** An Agent target annotated with its human-readable Agent or server label, for display and UI views. */
-export function labeledAgentTarget(agent: AgentModel): ResolvedTarget {
+export function labeledAgentTarget(agent: AgentModel): LabeledAgentTarget {
   const label = agent.name?.trim() || agent.server.label?.trim();
   return {
     kind: "agent",

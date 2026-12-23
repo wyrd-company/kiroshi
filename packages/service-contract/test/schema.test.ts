@@ -84,6 +84,26 @@ describe("the schemas", () => {
     const { agentId: _agentId, ...unaddressed } = dispatch;
     assert.equal(controllerMessage(unaddressed), false, "a dispatch names the Agent it addresses");
   });
+
+  it("keeps display labels on user-facing target views and rejects them in canonical confirmations", () => {
+    const canonicalAgent = { kind: "agent", agentId: "agent-a", environmentId: "env-a" };
+    const labeledAgent = { kind: "agent", agentId: "agent-a", environmentId: "env-a", label: "Devbox" };
+    valid("Availability", { revision: 1, plugins: [{ pluginId: "example.probe", targets: [labeledAgent] }] });
+    valid("AssignmentView", { revision: 1, targets: [{ target: labeledAgent, plugins: [] }] });
+    valid("ReachConfirm", { kind: "reach.confirm", target: canonicalAgent, stores: ["agent"] });
+    rejects("ReachConfirm", { kind: "reach.confirm", target: labeledAgent, stores: ["agent"] });
+    assert.equal(isApiValue("ReachConfirm", { kind: "reach.confirm", target: labeledAgent, stores: ["agent"] }), false);
+    const baseExposure = {
+      pluginId: "example.probe",
+      version: "1.0.0",
+      target: canonicalAgent,
+      runtime: "javascript",
+      reach: { kind: "account", stores: ["agent"] },
+    };
+    valid("ExposureItem", baseExposure);
+    rejects("ExposureItem", { ...baseExposure, target: labeledAgent });
+    assert.equal(isApiValue("ExposureItem", { ...baseExposure, target: labeledAgent }), false);
+  });
 });
 
 describe("qualified operation names", () => {
