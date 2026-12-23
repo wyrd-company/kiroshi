@@ -819,7 +819,8 @@ export interface VersionMismatch {
 /** Agent: presents a single-use enrollment code with its public key, its server's public descriptor and its runtime. */
 export interface Enroll {
   readonly type: "enroll";
-  readonly code: string;
+  /** A single-use code a service owner created. Required before protocol 1.2; without it, the message requests enrollment. */
+  readonly code?: string;
   readonly publicKey: Base64Url;
   readonly signature: Base64Url;
   readonly challenge: Base64Url;
@@ -836,10 +837,10 @@ export interface Enrolled {
   readonly signature: Base64Url;
 }
 
-/** Controller: refuses an expired, used or unknown code, and closes. */
+/** Controller: refuses an expired, used or unknown code, or, since protocol 1.2, a request without a code when too many Agents already await approval or the key belongs to a revoked Agent, and closes. */
 export interface EnrollmentRefused {
   readonly type: "enrollment_refused";
-  readonly reason: "code_invalid" | "code_expired" | "code_used";
+  readonly reason: "code_invalid" | "code_expired" | "code_used" | "too_many_pending" | "key_revoked";
 }
 
 /** Agent: proves possession of its private key and challenges the Controller. */

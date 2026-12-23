@@ -27,6 +27,11 @@ export function protocolDefinesCallerKind(protocol: string, kind: CallerKind): b
   return since === undefined || acceptsVersion(protocol, since);
 }
 
+/** Whether the Agent protocol version a connection settled on lets an Agent request enrollment without a code. */
+export function protocolDefinesEnrollmentRequest(protocol: string): boolean {
+  return acceptsVersion(protocol, "1.2");
+}
+
 export interface Violation {
   readonly index: number;
   readonly rule: string;
@@ -185,7 +190,10 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       return;
     }
     if (phase === "welcomed") {
-      if (frame.from === "agent" && message.type === "enroll") phase = "enrolling";
+      if (frame.from === "agent" && message.type === "enroll") {
+        phase = "enrolling";
+        if (message.code === undefined && !protocolDefinesEnrollmentRequest(protocol)) violate(index, "version-defines", `enroll without a code, which protocol ${protocol} does not define`);
+      }
       else if (frame.from === "agent" && message.type === "authenticate") {
         phase = "authenticating";
         agentId = message.agentId;
