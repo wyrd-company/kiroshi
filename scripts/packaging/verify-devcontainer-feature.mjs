@@ -241,11 +241,11 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       assert.match(error?.stderr ?? "", message, `expected ${JSON.stringify(options)} to be refused`);
     }),
     buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" } }),
-    // No sudo in the image, and a service user the base image grants nothing.
+    // No sudo in the image, a service user the base image grants nothing, and ~/.local kept elsewhere.
     buildFeatureImage({
       tag: tag("no-sudo"),
       options: { VERSION: version, ROLE: "controller", SERVICEUSER: "sample" },
-      before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample",
+      before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample && install -d -o sample /srv/sample-local && ln -s /srv/sample-local /home/sample/.local",
     }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
     buildFeatureImage({
@@ -296,11 +296,13 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   createdContainers.push(minimal);
   docker("run", "-d", "--name", minimal, tag("no-sudo"));
   await waitUntil(() => serviceProcess(minimal)?.version === version, "service on an image that had no sudo");
+  const status = docker("exec", "-u", "sample", minimal, "kiroshi-update", "--status");
+  assert.match(status, new RegExp(`running version: ${version}\n`, "u"));
   const updated = spawnSync("docker", ["exec", "-u", "sample", minimal, "kiroshi-update", nextVersion], { encoding: "utf8" });
   assert.equal(updated.status, 0, updated.stderr);
   assert.equal(serviceProcess(minimal).version, nextVersion);
   assert.notEqual(spawnSync("docker", ["exec", "-u", "sample", minimal, "sudo", "-n", "/command/s6-svc", "-d", SERVICE]).status, 0, "only the restart is granted");
-  console.log("PASS install: updates as another service user on an image that had no sudo");
+  console.log("PASS install: updates as another service user on an image that had no sudo, with ~/.local behind a link");
 
   const refused = [
     [["9.9.9"], /not published/u],

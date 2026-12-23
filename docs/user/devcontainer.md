@@ -60,6 +60,8 @@ The Agent requests enrollment on first start and waits until a service owner app
 
 Never bake secrets or enrollment codes into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` or `enrollCodeFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
 
+That file replaces every setting the Feature's options made, so put the complete configuration in it, including `state: /var/lib/kiroshi`. Without that line, an Agent keeps its key outside the volume, and a rebuilt container must enroll again. To change single settings and keep the rest, use `~/.config/kiroshi/config.yml` or `KIROSHI_*` variables instead.
+
 ## Update Kiroshi
 
 Run the update command as the development user:
@@ -91,7 +93,7 @@ Kiroshi writes its log to the container's log, which `docker logs` shows.
 
 ## State across rebuilds
 
-The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var/lib/kiroshi`. It keeps the signing key, the Agent's key, pairings, settings, installed plugin pins, and cached packages when you rebuild the container.
+The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var/lib/kiroshi`. It keeps the signing key, the Agent's key, pairings, settings, installed plugin pins, and cached packages when you rebuild the container. A `configFile` or `KIROSHI_CONFIG` file must set `state: /var/lib/kiroshi` to use it.
 
 ## Upgrade from Feature 0.2
 

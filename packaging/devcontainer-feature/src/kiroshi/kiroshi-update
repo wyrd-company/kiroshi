@@ -10,7 +10,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
 package="@wyrd-company/kiroshi"
-root="${KIROSHI_SERVICE_HOME}/.local/share/kiroshi"
+# Resolved as kiroshi-service resolves it, because the running service is found by its path.
+root="$(readlink -m "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi")"
 service_dir=/run/service/kiroshi
 
 log() { echo "[kiroshi-update] $*"; }

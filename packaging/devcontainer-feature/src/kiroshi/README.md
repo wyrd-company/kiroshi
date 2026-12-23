@@ -23,7 +23,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `packageIntegrity` | empty | Optional SHA-512 SRI digest (sha512-...) the npm package must have. Requires an exact `version`. |
 | `npmRegistry` | `https://registry.npmjs.org` | npm registry URL that installs and updates read @wyrd-company/kiroshi from. |
 | `nodeVersion` | `26.14.0` | Node.js version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs. |
-| `configFile` | empty | Optional path to a YAML configuration file passed to Kiroshi via --config. |
+| `configFile` | empty | Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, so it must set `state: /var/lib/kiroshi` to keep state on the volume. |
 | `role` | `combined` | Kiroshi service role: combined (default standalone installation), controller, or agent (Agent-only, no frontend or scheduler). |
 | `serviceUser` | `automatic` | User account that runs Kiroshi and owns its installation. Automatic selection prefers the remote user, container user, `vscode`, then `root`. |
 | `host` | `127.0.0.1` | Interface Kiroshi listens on in combined or controller roles. `localhost` is normalized to `127.0.0.1`. Ignored in agent role. |
@@ -44,6 +44,8 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 ## State
 
 The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent.
+
+A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, including the state path. Set `state: /var/lib/kiroshi` in it, or the state is lost at the next rebuild.
 
 See [Run Kiroshi in a Dev Container](https://wyrd.foo/docs/kiroshi/devcontainer) for setup, updates, and stopping the service.
 
