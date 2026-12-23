@@ -36,7 +36,7 @@ configuration:
       path: examples/config-combined.yml
     - title: Shared Controller with OpenBao/Vault over Unix socket (config-controller-vault.yml)
       path: examples/config-controller-vault.yml
-    - title: Standalone Agent with credential helper (config-agent.yml)
+    - title: Standalone Agent example (config-agent.yml)
       path: examples/config-agent.yml
 validation-criteria: >-
   Validate YAML configuration layers and committed examples under `docs/user/examples/` against `configuration.schema.v1.json`. Run `task check`: `node scripts/sync-user-schemas.mjs --check` verifies the published copy in `docs/user/schemas/configuration.schema.v1.json` and the bundled runtime copy in `packages/service/src/config/configuration.schema.v1.json` match byte-for-byte; `node scripts/generate-user-reference.mjs --check` verifies unique derived environment variable and CLI flag names, reserved-name exclusions, CLI parser parity, and up-to-date `docs/user/cli-and-configuration.md`; `node scripts/check-user-docs.mjs` validates committed YAML examples against the schema; and `node --test packages/service/test/` exercises discovery, precedence, path resolution, per-layer and effective validation, credential helpers, native OpenBao/Vault Unix-socket reads, full `BAO_*`/`VAULT_*` environment isolation, server-bound auth inheritance, redaction, and `config validate` / `config show`.

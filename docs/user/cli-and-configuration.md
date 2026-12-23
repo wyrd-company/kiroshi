@@ -37,7 +37,7 @@ Downloadable valid examples validated against the schema:
 
 - [Combined mode example (config-combined.yml)](examples/config-combined.yml)
 - [Shared Controller with OpenBao/Vault over Unix socket (config-controller-vault.yml)](examples/config-controller-vault.yml)
-- [Standalone Agent with credential helper (config-agent.yml)](examples/config-agent.yml)
+- [Standalone Agent example (config-agent.yml)](examples/config-agent.yml)
 
 ## Usage (from `kiroshi --help`)
 

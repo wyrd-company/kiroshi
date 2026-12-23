@@ -6,33 +6,23 @@ A Kiroshi Agent is a long-running Kiroshi instance that runs alongside one T3 Co
 
 Each Agent runs alongside one T3 Code server it reaches locally and needs no inbound listening port, frontend build, signing identity, or OIDC settings.
 
-1. As a signed-in service owner, create a single-use, expiring enrollment code on the Controller:
-
-```sh
-curl -sS -X POST https://kiroshi.lan:8443/api/agents/enrollment-codes \
-  -H "Authorization: Bearer <owner-session>" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Server A","ttlSeconds":600}'
-```
-
-2. Start the Agent alongside its T3 Code server with a private state folder, the Controller's origin, the local T3 Code server URL, and a secret source for the enrollment code (such as `--agent-enroll-code-file` pointing to a mode-600 file, `--agent-enroll-code-command`, `--agent-enroll-code-stdin`, or an OpenBao/Vault source in YAML). Pass `--agent-ca-cert` when the Controller uses a private certificate authority:
+1. Start the Agent alongside its T3 Code server with a private state folder, the Controller's origin and the local T3 Code server URL. Pass `--agent-ca-cert` when the Controller uses a private certificate authority:
 
 ```sh
 node packages/service/bin/kiroshi-service.mjs agent \
   --state ~/.kiroshi/agent-a \
   --agent-controller https://kiroshi.lan:8443 \
   --agent-server http://127.0.0.1:3773 \
-  --agent-enroll-code-file /etc/kiroshi/enroll.code \
   --agent-ca-cert /etc/kiroshi/ca.pem
 ```
 
-The Agent generates an Ed25519 key pair in `<state>/agent-key.pem` (mode 600), reads its T3 Code server's public descriptor at `/.well-known/t3/environment`, enrolls at `/ws/agent`, pins the Controller's Ed25519 identity key (`<controller-state>/identity/controller-key.pem`), and prints `agent-enrolled` with its `agentId` and `SHA256:...` fingerprint. You can inspect the same fingerprint later with:
+The Agent generates an Ed25519 key pair in `<state>/agent-key.pem` (mode 600), reads its T3 Code server's public descriptor at `/.well-known/t3/environment`, requests enrollment at `/ws/agent`, pins the Controller's Ed25519 identity key (`<controller-state>/identity/controller-key.pem`), and prints `agent-enrolled` with its `agentId`, `SHA256:...` fingerprint and the page where an owner approves it. You can inspect the same fingerprint later with:
 
 ```sh
 node packages/service/bin/kiroshi-service.mjs fingerprint --state ~/.kiroshi/agent-a
 ```
 
-3. Compare the fingerprint printed by the Agent with the pending record shown by `GET /api/v1/agents` (`Kiroshi-Api-Version: 1.0`), then approve it as a service owner:
+2. As a service owner, open **Agents & Tags** on `<origin>/controller`, compare the fingerprint with the one the Agent printed, and select **Approve** or **Reject**. The API equivalent is `GET /api/v1/agents` and then:
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
@@ -42,7 +32,9 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
   -d '{"change":{"kind":"agent.approve","agentId":"agent-1"}}'
 ```
 
-4. After approval, the Agent authenticates with its private key, verifies the Controller's pinned identity key, reconciles, and reports `server_unconfirmed` until a user pairs that server through the Agent via `POST /api/pairings`. Because the public descriptor needs no credentials, the Agent confirms its server only through an authenticated RPC connection with a stock client session it holds.
+3. After approval, the Agent authenticates with its private key, verifies the Controller's pinned identity key, reconciles, and reports `server_unconfirmed` until a user pairs that server through the Agent via `POST /api/pairings`. Because the public descriptor needs no credentials, the Agent confirms its server only through an authenticated RPC connection with a stock client session it holds.
+
+The Controller keeps at most 50 pending Agents and refuses more requests with `too_many_pending`, which an Agent started with `--retry-enroll` or under the supervisor retries. A repeated request with the same key returns the existing record, and a revoked Agent's key is refused with `key_revoked`. A single-use code from `POST /api/agents/enrollment-codes`, given to the Agent as `agent.enroll-code`, names the Agent and is exempt from the limit; the owner still approves it.
 
 ### Standalone Agent options
 
@@ -51,7 +43,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
 | `--state` / `--agent-state` | `KIROSHI_STATE` / `KIROSHI_AGENT_STATE` | Private folder for the Agent's key pair, pinned Controller identity, pairing credentials, and pending reports. Required. |
 | `--agent-controller` | `KIROSHI_AGENT_CONTROLLER` | Controller origin (`https://`, or `http://` only on loopback). Required. |
 | `--agent-server` | `KIROSHI_AGENT_SERVER` | Local T3 Code server URL this Agent runs alongside. Required. |
-| `--agent-enroll-code-file` / `-command` / `-vault-*` / `-stdin` | `KIROSHI_AGENT_ENROLL_CODE_*` | Secret source for the single-use enrollment code on initial enrollment (never a literal CLI flag; never logged). |
+| `--agent-enroll-code-file` / `-command` / `-vault-*` / `-stdin` | `KIROSHI_AGENT_ENROLL_CODE_*` | Optional secret source for a single-use enrollment code on initial enrollment (never a literal CLI flag; never logged). |
 | `--agent-ca-cert` | `KIROSHI_AGENT_CA_CERT` | PEM CA certificate used to verify a private HTTPS Controller. |
 | `--enroll-only` | | Enroll, write the Agent's identity record, and exit 0 without opening a persistent connection. |
 
@@ -59,20 +51,9 @@ Both the Controller and Agents share a fixed 15-second Agent protocol heartbeat 
 
 ## Combined mode
 
-Combined mode runs the Controller and one local Agent in the same installation alongside a T3 Code server by passing `--agent-server <url>` to `kiroshi-service serve` (with `--oidc-issuer` configured). The local Agent keeps its own private store (`--agent-state`, defaulting to `<state>/agent`), enrolls with a single-use code over the Controller's loopback `/ws/agent` endpoint, waits for service owner approval, requires its T3 Code server to be confirmed through a pairing, and passes through the same authentication, reconciliation, and revocation checks as a separate Agent. If the local T3 Code server is unavailable when combined mode starts with `agent.enroll-code` configured, the Controller stays up serving its signed frontend and API while the local Agent retries enrollment with capped exponential backoff until the server is reachable. Because both roles run under the same operating system account, the local Agent reports `["controller", "agent"]` in its reach during reconciliation. A Controller in combined mode also accepts separate remote Agents.
+Combined mode runs the Controller and one local Agent in the same installation alongside a T3 Code server by passing `--agent-server <url>` to `kiroshi-service serve` (with `--oidc-issuer` configured). The local Agent keeps its own private store (`--agent-state`, defaulting to `<state>/agent`), requests enrollment over the Controller's loopback `/ws/agent` endpoint, waits for service owner approval, requires its T3 Code server to be confirmed through a pairing, and passes through the same authentication, reconciliation, and revocation checks as a separate Agent. If the local T3 Code server is unavailable when combined mode starts, the Controller stays up serving its signed frontend and API while the local Agent retries enrollment with capped exponential backoff until the server is reachable. Because both roles run under the same operating system account, the local Agent reports `["controller", "agent"]` in its reach during reconciliation. A Controller in combined mode also accepts separate remote Agents.
 
-To enroll the local Agent before starting combined mode (or on a running Controller without auto-approving it):
-
-```sh
-node packages/service/bin/kiroshi-service.mjs agent \
-  --state ~/.kiroshi/service/agent \
-  --agent-controller http://127.0.0.1:3780 \
-  --agent-server http://127.0.0.1:3773 \
-  --agent-enroll-code-file /etc/kiroshi/enroll.code \
-  --enroll-only
-```
-
-Then run `kiroshi-service serve` with `--agent-server http://127.0.0.1:3773` (or pass `--agent-enroll-code-file` / configure `agent.enroll-code` in YAML directly on startup) and approve the pending Agent through `POST /api/v1/changes`.
+Approve the local Agent on **Agents & Tags** as you would any other.
 
 ## Agent-held pairings
 

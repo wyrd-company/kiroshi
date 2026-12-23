@@ -62,9 +62,10 @@ kiroshi run --role agent \
   --state /var/lib/kiroshi-agent \
   --agent-controller https://kiroshi.lan:8443 \
   --agent-server http://127.0.0.1:3773 \
-  --agent-enroll-code-file /etc/kiroshi/enroll.code \
   --agent-ca-cert /etc/kiroshi/ca.pem
 ```
+
+The Agent requests enrollment and waits until a service owner approves it on the Controller; see [Enroll and manage Kiroshi Agents](../user/manage-agents.md).
 
 You can also store all settings in `/etc/kiroshi/config.yml` or `~/.config/kiroshi/config.yml` (or pass `--config <file>` / `KIROSHI_CONFIG`), use OpenBao/Vault or credential helpers for secrets, and check configuration before starting with `kiroshi config validate` and `kiroshi config show`.
 

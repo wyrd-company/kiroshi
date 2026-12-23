@@ -9,5 +9,3 @@ owners:
   - "248289761001"
 agent:
   server: http://127.0.0.1:3773
-  enroll-code:
-    file: ~/.kiroshi/enroll.code
