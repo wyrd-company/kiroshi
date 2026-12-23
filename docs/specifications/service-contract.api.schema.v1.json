@@ -139,9 +139,30 @@
       "required": ["kind", "agentId", "environmentId"],
       "additionalProperties": false
     },
+    "LabeledAgentTarget": {
+      "description": "One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views.",
+      "type": "object",
+      "properties": {
+        "kind": { "const": "agent" },
+        "agentId": { "$ref": "#/$defs/Name" },
+        "environmentId": { "$ref": "#/$defs/Identifier" },
+        "label": {
+          "description": "Human-readable name for the Agent or paired server.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": ["kind", "agentId", "environmentId"],
+      "additionalProperties": false
+    },
     "ResolvedTarget": {
-      "description": "Where a call ran or a plugin is placed: the Controller or one Agent.",
+      "description": "Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels).",
       "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/AgentTarget" }]
+    },
+    "LabeledTarget": {
+      "description": "A resolved target annotated with an optional display label for user-facing assignment and availability views.",
+      "oneOf": [{ "$ref": "#/$defs/ControllerTarget" }, { "$ref": "#/$defs/LabeledAgentTarget" }]
     },
     "ThreadRef": {
       "description": "A thread on one T3 Code server.",
@@ -376,7 +397,7 @@
     "PluginAvailability": {
       "description": "The targets where a plugin is active for this caller: the Controller, and Agents whose servers the caller has paired.",
       "type": "object",
-      "properties": { "pluginId": { "$ref": "#/$defs/PluginId" }, "targets": { "type": "array", "items": { "$ref": "#/$defs/ResolvedTarget" } } },
+      "properties": { "pluginId": { "$ref": "#/$defs/PluginId" }, "targets": { "type": "array", "items": { "$ref": "#/$defs/LabeledTarget" } } },
       "required": ["pluginId", "targets"],
       "additionalProperties": false
     },
@@ -699,7 +720,7 @@
     },
     "TargetAssignment": {
       "type": "object",
-      "properties": { "target": { "$ref": "#/$defs/ResolvedTarget" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/Placement" } } },
+      "properties": { "target": { "$ref": "#/$defs/LabeledTarget" }, "plugins": { "type": "array", "items": { "$ref": "#/$defs/Placement" } } },
       "required": ["target", "plugins"],
       "additionalProperties": false
     },

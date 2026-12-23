@@ -489,4 +489,65 @@ describe("plugin package schema and rules", () => {
       assert.ok(res.issues.some((issue) => issue.field === "kiroshi.backend.operations[0].input"));
     }
   });
+
+  it("validates optional backend trigger declarations against schema, backendContract 1.1, and operation references", () => {
+    const withTriggers = validPkg();
+    const manifestWithTriggers = {
+      ...withTriggers.kiroshi,
+      backend: {
+        ...withTriggers.kiroshi.backend,
+        backendContract: "1.1",
+        triggers: [
+          {
+            name: "on-new-thread",
+            event: "thread.created",
+            operation: "example.notes/v1/echo",
+            target: "thread-server",
+          },
+        ],
+      },
+    };
+    assertSchema("KiroshiManifest", manifestWithTriggers);
+    const parsed = validatePluginManifest({ ...withTriggers, kiroshi: manifestWithTriggers });
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.deepEqual(parsed.manifest.backend?.triggers, [
+        {
+          name: "on-new-thread",
+          event: "thread.created",
+          operation: "example.notes/v1/echo",
+          target: "thread-server",
+        },
+      ]);
+    }
+
+    const oldContract = validatePluginManifest({
+      ...withTriggers,
+      kiroshi: {
+        ...withTriggers.kiroshi,
+        backend: {
+          ...withTriggers.kiroshi.backend,
+          backendContract: "1.0",
+          triggers: [{ name: "on-new-thread", event: "thread.created", operation: "example.notes/v1/echo", target: "controller" }],
+        },
+      },
+    });
+    assert.equal(oldContract.ok, false);
+
+    const unknownOp = validatePluginManifest({
+      ...withTriggers,
+      kiroshi: {
+        ...withTriggers.kiroshi,
+        backend: {
+          ...withTriggers.kiroshi.backend,
+          backendContract: "1.1",
+          triggers: [{ name: "on-new-thread", event: "thread.created", operation: "example.notes/v1/missing", target: "controller" }],
+        },
+      },
+    });
+    assert.equal(unknownOp.ok, false);
+    if (!unknownOp.ok) {
+      assert.ok(unknownOp.issues.some((issue) => issue.field === "kiroshi.backend.triggers[0].operation"));
+    }
+  });
 });

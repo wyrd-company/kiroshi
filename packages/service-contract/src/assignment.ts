@@ -9,6 +9,8 @@ import type {
   Availability,
   BindingId,
   Identifier,
+  LabeledAgentTarget,
+  LabeledTarget,
   Name,
   Placement,
   PlacementReason,
@@ -34,12 +36,23 @@ export function bindingId(policy: Name, selector: Selector): BindingId {
 }
 
 /** `controller`, or the Agent's ID: the key the Controller files a target's records under. */
-export function targetKey(target: ResolvedTarget): string {
+export function targetKey(target: ResolvedTarget | LabeledTarget): string {
   return target.kind === "controller" ? "controller" : target.agentId;
 }
 
 export function agentTarget(agent: AgentModel): ResolvedTarget {
   return { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId };
+}
+
+/** An Agent target annotated with its human-readable Agent or server label, for display and UI views. */
+export function labeledAgentTarget(agent: AgentModel): LabeledAgentTarget {
+  const label = agent.name?.trim() || agent.server.label?.trim();
+  return {
+    kind: "agent",
+    agentId: agent.agentId,
+    environmentId: agent.server.environmentId,
+    ...(label ? { label } : {}),
+  };
 }
 
 /** Every target bindings can assign to: the Controller, then each Agent that is not revoked. */
@@ -184,9 +197,22 @@ function pairedAgents(state: ControllerModel, pairings: readonly PairingModel[])
   return state.agents.filter((agent) => pairings.some((pairing) => pairing.holder === agent.agentId && pairing.environmentId === agent.server.environmentId)).map((agent) => agent.agentId);
 }
 
+/** Attaches each Agent's display label to targets returned by user-facing assignment and availability views. */
+function withTargetLabels(state: ControllerModel, view: AssignmentView): AssignmentView {
+  const byId = new Map(state.agents.map((agent) => [agent.agentId, agent]));
+  return {
+    revision: view.revision,
+    targets: view.targets.map((entry) => {
+      if (entry.target.kind === "controller") return entry;
+      const agent = byId.get(entry.target.agentId);
+      return agent ? { target: labeledAgentTarget(agent), plugins: entry.plugins } : entry;
+    }),
+  };
+}
+
 /** What a user may see of the assignment: every target for a service owner; otherwise the Controller and the Agents whose servers they have paired. */
 export function visibleAssignment(state: ControllerModel, userId: Identifier, pairings: readonly PairingModel[]): AssignmentView {
-  const view = computeAssignment(state);
+  const view = withTargetLabels(state, computeAssignment(state));
   if (state.owners.includes(userId)) return view;
   const agents = pairedAgents(state, pairings);
   return { revision: view.revision, targets: view.targets.filter(({ target }) => target.kind === "controller" || agents.includes(target.agentId)) };
@@ -195,7 +221,7 @@ export function visibleAssignment(state: ControllerModel, userId: Identifier, pa
 /** Where each plugin enabled for a user is active and usable by them: the Controller, and Agents whose servers they have paired through those Agents. */
 export function availability(state: ControllerModel, enabled: readonly string[], pairings: readonly PairingModel[]): Availability {
   const agents = pairedAgents(state, pairings);
-  const view = computeAssignment(state);
+  const view = withTargetLabels(state, computeAssignment(state));
   return {
     revision: state.revision,
     plugins: enabled.map((pluginId) => ({

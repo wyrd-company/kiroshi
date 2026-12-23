@@ -11,6 +11,7 @@ import type {
   FieldValue,
   OperationCallOptions,
   OperationCallResult,
+  SettingsSnapshot,
   ThreadRef,
   UnavailableReason,
 } from "./contract.ts";
@@ -221,6 +222,10 @@ export interface HostFieldOptions {
   readonly activeTargets?: () => readonly ActiveTarget[];
   /** Subscribes to live changes in the targets where this plugin is active. */
   readonly onActiveTargetsChange?: (listener: (targets: readonly ActiveTarget[]) => void) => () => void;
+  /** Returns this plugin's current effective settings snapshot, or null while configuration has not loaded. */
+  readonly getSettings?: () => SettingsSnapshot | null;
+  /** Subscribes to live changes in this plugin's effective settings. */
+  readonly onSettingsChange?: (listener: (settings: SettingsSnapshot | null) => void) => () => void;
 }
 
 export interface HostedField {
@@ -399,6 +404,8 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
     const callOperation = typeof options.callOperation === "function" ? options.callOperation : undefined;
     const readTargets = typeof options.activeTargets === "function" ? options.activeTargets : undefined;
     const subscribeTargets = typeof options.onActiveTargetsChange === "function" ? options.onActiveTargetsChange : undefined;
+    const readSettings = typeof options.getSettings === "function" ? options.getSettings : undefined;
+    const subscribeSettings = typeof options.onSettingsChange === "function" ? options.onSettingsChange : undefined;
     return Object.freeze({
       threads,
       sink: sinkFor(current),
@@ -443,6 +450,53 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
                   if (!isCurrent(current)) return;
                   try {
                     listener(targets);
+                  } catch (error) {
+                    raise("update", error);
+                  }
+                });
+                unsubscribe = typeof stop === "function" ? stop : undefined;
+              } catch (error) {
+                raise("host", error);
+                return () => {};
+              }
+              const cleanup = () => {
+                const stop = unsubscribe;
+                unsubscribe = undefined;
+                if (!stop) return;
+                try {
+                  stop();
+                } catch (error) {
+                  raise("host", error);
+                }
+              };
+              current.controller.signal.addEventListener("abort", cleanup, { once: true });
+              return cleanup;
+            },
+          }),
+      ...(readSettings === undefined
+        ? {}
+        : {
+            getSettings() {
+              if (!isCurrent(current)) return null;
+              try {
+                return readSettings();
+              } catch (error) {
+                raise("host", error);
+                return null;
+              }
+            },
+          }),
+      ...(subscribeSettings === undefined
+        ? {}
+        : {
+            onSettingsChange(listener: (settings: SettingsSnapshot | null) => void) {
+              if (!isCurrent(current) || typeof listener !== "function") return () => {};
+              let unsubscribe: (() => void) | undefined;
+              try {
+                const stop = subscribeSettings((settings) => {
+                  if (!isCurrent(current)) return;
+                  try {
+                    listener(settings);
                   } catch (error) {
                     raise("update", error);
                   }

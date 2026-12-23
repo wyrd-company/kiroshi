@@ -761,3 +761,460 @@ test("host retains suspended contribution display metadata on revocation and act
   assert.equal(probeContainer.fake.textContent, "reply:thr-B", "superseded reply for A must not overwrite B");
   probeView.dispose();
 });
+
+test("pluginSettings caches strictly scoped per-plugin settings, updates on configuration events and syncConfiguration, and clears on sign-out", async (t) => {
+  const { createLiveActivation, pluginSettingsHref, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  assert.equal(pluginSettingsHref("example.git-identity"), "/settings/plugins#plugin=example.git-identity");
+  assert.equal(pluginSettingsHref(), "/settings/plugins");
+
+  const origin = "http://127.0.0.1:3780";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+  let personalRevision = 1;
+  let identityValue = "bob";
+
+  const configPayload = () => ({
+    effective: {
+      baseRevision: 1,
+      personalRevision,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { defaultIdentity: identityValue },
+          provenance: {
+            enabled: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: personalRevision },
+            settings: {
+              defaultIdentity: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: personalRevision },
+            },
+          },
+        },
+        "other.plugin": {
+          enabled: true,
+          settings: { secretLike: "not-for-git-identity" },
+          provenance: { enabled: null, settings: {} },
+        },
+      },
+    },
+    conflicts: [],
+  });
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "agent", agentId: "agent-1", environmentId: "env-a", label: "Devbox" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) return jsonResponse(200, configPayload());
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.defaultIdentity ?? null);
+  });
+
+  await activation.start();
+  const initial = activation.pluginSettings("example.git-identity");
+  assert.deepEqual(initial?.effective, { defaultIdentity: "bob" });
+  assert.equal(Object.hasOwn(initial?.effective ?? {}, "secretLike"), false);
+  assert.deepEqual(activation.activeTargets("example.git-identity"), [
+    { kind: "agent", agentId: "agent-1", environmentId: "env-a", label: "Devbox" },
+  ]);
+
+  // Live configuration WS event triggers reload and notifies listeners.
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const emit = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  emit({ type: "welcome", apiVersion: "1.1" });
+  const [, , cfgSub] = socket.sent;
+  identityValue = "ira";
+  personalRevision = 2;
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 1,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 1, personalRevision: 2 },
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "ira");
+
+  // Direct syncConfiguration updates listeners immediately without waiting on WS.
+  identityValue = "alice";
+  personalRevision = 3;
+  activation.syncConfiguration(configPayload());
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "alice");
+
+  // Sign-out clears cached settings and notifies listeners with null.
+  await activation.signOut();
+  assert.equal(activation.pluginSettings("example.git-identity"), null);
+  assert.deepEqual(seen, ["bob", "ira", "alice", null]);
+  unsub();
+});
+
+test("delayed GET /api/configuration cannot overwrite a newer syncConfiguration write snapshot", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3781";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+
+  const makePayload = (value, rev) => ({
+    effective: {
+      baseRevision: 1,
+      personalRevision: rev,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { defaultIdentity: value },
+          provenance: {
+            enabled: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            settings: {
+              defaultIdentity: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            },
+          },
+        },
+      },
+    },
+    conflicts: [],
+  });
+
+  let releaseStaleGet = null;
+  let configCalls = 0;
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) {
+        configCalls += 1;
+        if (configCalls === 1) {
+          return new Promise((resolve) => {
+            releaseStaleGet = () => resolve(jsonResponse(200, makePayload("old", 1)));
+          });
+        }
+        return jsonResponse(200, makePayload("saved", 2));
+      }
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.defaultIdentity ?? null);
+  });
+
+  const startPromise = activation.start();
+  // Wait until the first GET /api/configuration is in flight.
+  while (!releaseStaleGet) {
+    await new Promise((done) => setTimeout(done, 5));
+  }
+
+  // Publish the completed write snapshot while the older GET is still in flight.
+  activation.syncConfiguration(makePayload("saved", 2));
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "saved");
+
+  // Resolve the older GET last: it must NOT overwrite "saved" with "old".
+  releaseStaleGet();
+  await startPromise;
+  await new Promise((done) => setTimeout(done, 10));
+
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "saved");
+  assert.deepEqual(seen, ["saved"]);
+  unsub();
+});
+
+test("syncConfiguration with an older save response does not discard an in-flight GET carrying a newer revision", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3782";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+
+  const makePayload = (value, rev) => ({
+    effective: {
+      baseRevision: 1,
+      personalRevision: rev,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { defaultIdentity: value },
+          provenance: {
+            enabled: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            settings: {
+              defaultIdentity: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: rev },
+            },
+          },
+        },
+      },
+    },
+    conflicts: [],
+  });
+
+  let releaseNewerGet = null;
+  let configCalls = 0;
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) {
+        configCalls += 1;
+        if (configCalls === 1) return jsonResponse(200, makePayload("initial", 1));
+        return new Promise((resolve) => {
+          releaseNewerGet = () => resolve(jsonResponse(200, makePayload("from-window-b", 3)));
+        });
+      }
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.defaultIdentity ?? null);
+  });
+
+  await activation.start();
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "initial");
+
+  // Window B saves revision 3, triggering a configuration WS event that starts GET(rev 3).
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const emit = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  emit({ type: "welcome", apiVersion: "1.1" });
+  const [, , cfgSub] = socket.sent;
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 1,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 1, personalRevision: 3 },
+  });
+  while (!releaseNewerGet) {
+    await new Promise((done) => setTimeout(done, 5));
+  }
+
+  // While GET(rev 3) is still in flight, Window A processes its own delayed save response for rev 2.
+  activation.syncConfiguration(makePayload("from-window-a", 2));
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "from-window-a");
+
+  // Releasing GET(rev 3) MUST update widgets to revision 3 rather than being discarded.
+  releaseNewerGet();
+  await new Promise((done) => setTimeout(done, 20));
+
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "from-window-b");
+  assert.deepEqual(seen, ["initial", "from-window-a", "from-window-b"]);
+  unsub();
+});
+
+test("legitimate configuration rollback applies lower effective baseRevision without looping GET requests", async (t) => {
+  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3783";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+
+  const base2State = {
+    personal: { revision: 1, layers: [] },
+    session: { pinnedBaseRevision: 2, activeBaseRevision: 2, targetBaseRevision: 2, latestBaseRevision: 2, updatePending: false, rolledBack: false },
+    effective: {
+      baseRevision: 2,
+      personalRevision: 1,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { itemLimit: 12 },
+          provenance: { enabled: null, settings: {} },
+        },
+      },
+    },
+    conflicts: [],
+  };
+
+  // Another window pinned to base 1 saved personal revision 2 (40 items), so this base-2 window
+  // legitimately rolls back from effective (2, 1) to effective (1, 2).
+  const rolledBackState = {
+    personal: { revision: 2, layers: [] },
+    session: { pinnedBaseRevision: 2, activeBaseRevision: 1, targetBaseRevision: 2, latestBaseRevision: 2, updatePending: false, rolledBack: true },
+    effective: {
+      baseRevision: 1,
+      personalRevision: 2,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { itemLimit: 40 },
+          provenance: { enabled: null, settings: {} },
+        },
+      },
+    },
+    conflicts: [],
+  };
+
+  let currentResponse = base2State;
+  let configGetCount = 0;
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "controller" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) {
+        configGetCount += 1;
+        return jsonResponse(200, currentResponse);
+      }
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.itemLimit ?? null);
+  });
+
+  await activation.start();
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.itemLimit, 12);
+  assert.equal(configGetCount, 1);
+
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const emit = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  emit({ type: "welcome", apiVersion: "1.1" });
+  const [, , cfgSub] = socket.sent;
+
+  // Deliver WS event after rollback and verify exactly 1 GET updates widgets to 40 items.
+  currentResponse = rolledBackState;
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 1,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 2, personalRevision: 2 },
+  });
+  await new Promise((done) => setTimeout(done, 30));
+
+  assert.equal(configGetCount, 2, "rollback must fetch configuration once, never loop");
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.itemLimit, 40);
+  assert.deepEqual(activation.pluginSettings("example.git-identity")?.revisions, { baseRevision: 1, personalRevision: 2 });
+
+  // Repeated delivery of the same rollback response stays bounded and idempotent.
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 2,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 2, personalRevision: 2 },
+  });
+  await new Promise((done) => setTimeout(done, 30));
+
+  assert.equal(configGetCount, 3, "repeated rollback event must trigger at most one GET");
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.itemLimit, 40);
+  assert.deepEqual(seen, [12, 40]);
+  unsub();
+});

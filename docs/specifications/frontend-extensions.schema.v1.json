@@ -140,7 +140,17 @@
         },
         {
           "type": "object",
-          "properties": { "kind": { "const": "agent" }, "agentId": { "$ref": "#/$defs/Identifier" }, "environmentId": { "$ref": "#/$defs/Identifier" } },
+          "properties": {
+            "kind": { "const": "agent" },
+            "agentId": { "$ref": "#/$defs/Identifier" },
+            "environmentId": { "$ref": "#/$defs/Identifier" },
+            "label": {
+              "description": "Human-readable name for the Agent or paired server.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
           "required": ["kind", "agentId", "environmentId"],
           "additionalProperties": false
         }
@@ -284,14 +294,40 @@
         }
       ]
     },
+    "SettingKey": {
+      "description": "A setting key declared under `kiroshi.configuration.settings`.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
     "ViewContributionDeclaration": {
-      "description": "A view contribution without its `mount` function.",
+      "description": "A view contribution (other than `settings-section`) without its `mount` function.",
       "type": "object",
       "properties": {
-        "point": { "$ref": "#/$defs/ViewPointId" },
+        "point": { "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"] },
         "id": { "$ref": "#/$defs/ContributionId" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" }
+      },
+      "required": ["point", "id", "title"],
+      "additionalProperties": false
+    },
+    "SettingsSectionDeclaration": {
+      "description": "A settings section contribution without its `mount` function. `manages` lists setting keys from `kiroshi.configuration.settings` that this section renders itself, hiding Kiroshi's generic controls while the section is mounted.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "settings-section" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "manages": {
+          "description": "Distinct setting keys rendered by this settings section.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/SettingKey" },
+          "maxItems": 128,
+          "uniqueItems": true
+        }
       },
       "required": ["point", "id", "title"],
       "additionalProperties": false
@@ -362,6 +398,7 @@
     "ContributionDeclaration": {
       "oneOf": [
         { "$ref": "#/$defs/ViewContributionDeclaration" },
+        { "$ref": "#/$defs/SettingsSectionDeclaration" },
         { "$ref": "#/$defs/TextFieldDeclaration" },
         { "$ref": "#/$defs/NumberFieldDeclaration" },
         { "$ref": "#/$defs/BooleanFieldDeclaration" },

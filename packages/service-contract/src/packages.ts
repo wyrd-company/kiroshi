@@ -92,6 +92,16 @@ export interface ManifestJob {
   readonly input: JsonValue;
 }
 
+export type TriggerEvent = "thread.created";
+export type TriggerTarget = "controller" | "thread-server";
+
+export interface ManifestTrigger {
+  readonly name: OperationName;
+  readonly event: TriggerEvent;
+  readonly operation: QualifiedOperationName;
+  readonly target: TriggerTarget;
+}
+
 export interface BackendEntryPoint {
   readonly runtime: BackendRuntime;
   readonly module: string;
@@ -99,6 +109,7 @@ export interface BackendEntryPoint {
   readonly requires: readonly Capability[];
   readonly operations: readonly OperationDescriptor[];
   readonly jobs?: readonly ManifestJob[];
+  readonly triggers?: readonly ManifestTrigger[];
 }
 
 export interface ParsedPluginManifest {
@@ -444,7 +455,7 @@ export function validatePluginManifest(
     if (!isRecord(k.backend)) {
       issues.push({ field: "kiroshi.backend", message: "`kiroshi.backend` must be an object." });
     } else {
-      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs"]);
+      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs", "triggers"]);
       for (const key of Object.keys(k.backend)) {
         if (!allowedBackendKeys.has(key)) issues.push({ field: `kiroshi.backend.${key}`, message: `Unknown backend field \`${key}\`.` });
       }
@@ -620,6 +631,55 @@ export function validatePluginManifest(
         }
       }
 
+      const triggers: ManifestTrigger[] = [];
+      if (k.backend.triggers !== undefined) {
+        if (!Array.isArray(k.backend.triggers)) {
+          issues.push({ field: "kiroshi.backend.triggers", message: "`kiroshi.backend.triggers` must be an array." });
+        } else {
+          if (backendContract && !acceptsVersion(backendContract, "1.1")) {
+            issues.push({ field: "kiroshi.backend.triggers", message: "Backend triggers need `backendContract` 1.1 or a later minor version." });
+          }
+          const opNames = new Set(operations.map((op) => op.name));
+          const seenTriggers = new Set<string>();
+          const allowedTriggerKeys = new Set(["name", "event", "operation", "target"]);
+          for (let i = 0; i < k.backend.triggers.length; i += 1) {
+            const rawTrigger = k.backend.triggers[i];
+            const prefix = `kiroshi.backend.triggers[${i}]`;
+            if (!isRecord(rawTrigger)) {
+              issues.push({ field: prefix, message: "Trigger declaration must be an object." });
+              continue;
+            }
+            for (const key of Object.keys(rawTrigger)) {
+              if (!allowedTriggerKeys.has(key)) issues.push({ field: `${prefix}.${key}`, message: `Unknown trigger field \`${key}\`.` });
+            }
+            const triggerName = typeof rawTrigger.name === "string" && OPERATION_NAME_PATTERN.test(rawTrigger.name) ? (rawTrigger.name as OperationName) : "";
+            if (!triggerName) issues.push({ field: `${prefix}.name`, message: "Invalid trigger name." });
+            else if (seenTriggers.has(triggerName)) issues.push({ field: `${prefix}.name`, message: `Duplicate trigger name \`${triggerName}\`.` });
+            else seenTriggers.add(triggerName);
+
+            const event = rawTrigger.event === "thread.created" ? ("thread.created" as TriggerEvent) : null;
+            if (!event) issues.push({ field: `${prefix}.event`, message: "Trigger `event` must be `thread.created`." });
+
+            const triggerOp = typeof rawTrigger.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawTrigger.operation) ? (rawTrigger.operation as QualifiedOperationName) : "";
+            if (!triggerOp || !opNames.has(triggerOp)) {
+              issues.push({ field: `${prefix}.operation`, message: "Trigger `operation` must reference a declared operation of this plugin." });
+            }
+
+            const target = rawTrigger.target === "controller" || rawTrigger.target === "thread-server" ? (rawTrigger.target as TriggerTarget) : null;
+            if (!target) issues.push({ field: `${prefix}.target`, message: "Trigger `target` must be `controller` or `thread-server`." });
+
+            if (triggerName && event && triggerOp && opNames.has(triggerOp) && target) {
+              triggers.push({
+                name: triggerName,
+                event,
+                operation: triggerOp,
+                target,
+              });
+            }
+          }
+        }
+      }
+
       if (runtime && modulePath && backendContract) {
         backend = {
           runtime,
@@ -628,6 +688,7 @@ export function validatePluginManifest(
           requires,
           operations,
           ...(jobs.length > 0 ? { jobs } : {}),
+          ...(triggers.length > 0 ? { triggers } : {}),
         };
       }
     }

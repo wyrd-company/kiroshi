@@ -226,14 +226,52 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "LabeledAgentTarget": {
+      "description": "One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "agent"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Name"
+        },
+        "environmentId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "label": {
+          "description": "Human-readable name for the Agent or paired server.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "kind",
+        "agentId",
+        "environmentId"
+      ],
+      "additionalProperties": false
+    },
     "ResolvedTarget": {
-      "description": "Where a call ran or a plugin is placed: the Controller or one Agent.",
+      "description": "Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels).",
       "oneOf": [
         {
           "$ref": "#/$defs/ControllerTarget"
         },
         {
           "$ref": "#/$defs/AgentTarget"
+        }
+      ]
+    },
+    "LabeledTarget": {
+      "description": "A resolved target annotated with an optional display label for user-facing assignment and availability views.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ControllerTarget"
+        },
+        {
+          "$ref": "#/$defs/LabeledAgentTarget"
         }
       ]
     },
@@ -846,7 +884,7 @@ export const API_SCHEMA: unknown = {
         "targets": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ResolvedTarget"
+            "$ref": "#/$defs/LabeledTarget"
           }
         }
       },
@@ -1747,7 +1785,7 @@ export const API_SCHEMA: unknown = {
       "type": "object",
       "properties": {
         "target": {
-          "$ref": "#/$defs/ResolvedTarget"
+          "$ref": "#/$defs/LabeledTarget"
         },
         "plugins": {
           "type": "array",
@@ -2486,11 +2524,12 @@ export const AGENT_SCHEMA: unknown = {
       ]
     },
     "CallerKind": {
-      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session.",
+      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1).",
       "enum": [
         "user",
         "job",
-        "thread-session"
+        "thread-session",
+        "trigger"
       ]
     },
     "Caller": {

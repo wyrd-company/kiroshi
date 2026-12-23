@@ -72,8 +72,20 @@ export interface AgentTarget {
   readonly environmentId: Identifier;
 }
 
-/** Where a call ran or a plugin is placed: the Controller or one Agent. */
+/** One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views. */
+export interface LabeledAgentTarget {
+  readonly kind: "agent";
+  readonly agentId: Name;
+  readonly environmentId: Identifier;
+  /** Human-readable name for the Agent or paired server. */
+  readonly label?: string;
+}
+
+/** Where a call ran or a plugin is placed: the Controller or one Agent (canonical fields without display labels). */
 export type ResolvedTarget = ControllerTarget | AgentTarget;
+
+/** A resolved target annotated with an optional display label for user-facing assignment and availability views. */
+export type LabeledTarget = ControllerTarget | LabeledAgentTarget;
 
 /** A thread on one T3 Code server. */
 export interface ThreadRef {
@@ -256,7 +268,7 @@ export interface OperationList {
 /** The targets where a plugin is active for this caller: the Controller, and Agents whose servers the caller has paired. */
 export interface PluginAvailability {
   readonly pluginId: PluginId;
-  readonly targets: readonly ResolvedTarget[];
+  readonly targets: readonly LabeledTarget[];
 }
 
 /** `GET /v1/availability`: each plugin enabled for the caller and where it is active for them. */
@@ -518,7 +530,7 @@ export interface InactivePlacement {
 export type Placement = ActivePlacement | InactivePlacement;
 
 export interface TargetAssignment {
-  readonly target: ResolvedTarget;
+  readonly target: LabeledTarget;
   readonly plugins: readonly Placement[];
 }
 
@@ -725,8 +737,8 @@ export type Integrity = string;
 export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"] as const;
 export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 
-/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, or an approved thread session. */
-export const CALLER_KINDS = ["user", "job", "thread-session"] as const;
+/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1). */
+export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
 export interface Caller {

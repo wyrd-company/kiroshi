@@ -634,6 +634,7 @@ export function createOperationDispatcher({
             operation,
             input: request.input,
             targetResolved: target,
+            ...(verifiedThread ? { thread: verifiedThread } : {}),
             deadlineAt,
             signal: abortController.signal,
             validateInput: (op, value) => validateSchema(op.input, value),
@@ -743,6 +744,42 @@ export function createOperationDispatcher({
         recordId,
         onAccepted,
         onInvocationStarted,
+      });
+    },
+
+    /** Dispatches a user-scoped server-side event trigger through the exact same authorization path. */
+    async invokeTrigger({
+      userId,
+      operation,
+      target,
+      thread,
+      input,
+      deadlineMs,
+      signal = null,
+      callId = `trigger-${randomUUID()}`,
+    }) {
+      const user = accounts.user(userId);
+      if (!user) {
+        return {
+          outcome: "error",
+          error: { code: "unauthenticated", reason: "invalid", message: "Trigger user account does not exist." },
+          effects: [],
+          progress: "not_started",
+        };
+      }
+      return executeAuthorized({
+        caller: { kind: "trigger", userId, baseRevision: configuration.latestBaseRevision() },
+        rawRequest: {
+          callId,
+          operation,
+          target,
+          input,
+          ...(thread ? { thread } : {}),
+          ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+        },
+        apiVersion: API_VERSION,
+        admitInLedger: true,
+        signal,
       });
     },
 

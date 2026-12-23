@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { ActiveTarget, ExtensionPointId, OperationCallOptions, OperationCallResult, UnavailableReason } from "../frontend-extensions/index.ts";
+import type { ActiveTarget, ExtensionPointId, OperationCallOptions, OperationCallResult, SettingsSnapshot, UnavailableReason } from "../frontend-extensions/index.ts";
 import {
   getKiroshiActivation,
   type LiveActivationState,
@@ -46,6 +46,12 @@ export function useContributionHostBridge(pluginId: string) {
       },
       onActiveTargetsChange(listener: (targets: readonly ActiveTarget[]) => void): () => void {
         return controller.onActiveTargetsChange(pluginId, listener);
+      },
+      getSettings(): SettingsSnapshot | null {
+        return controller.pluginSettings(pluginId);
+      },
+      onSettingsChange(listener: (settings: SettingsSnapshot | null) => void): () => void {
+        return controller.onPluginSettingsChange(pluginId, listener);
       },
     };
   }, [pluginId]);

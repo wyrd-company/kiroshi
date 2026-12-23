@@ -268,10 +268,12 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         emit({ loading: false, error: messageOf(failed.body, `The Kiroshi service could not load plugin settings (HTTP ${failed.status}).`) });
         return;
       }
+      const loadedConfiguration = configuration.body as ConfigurationView;
+      activation.syncConfiguration?.(loadedConfiguration);
       emit({
         loading: false,
         error: null,
-        configuration: configuration.body as ConfigurationView,
+        configuration: loadedConfiguration,
         plugins: (plugins.body as { plugins: readonly InstalledPlugin[] }).plugins,
       });
     } catch (error) {
@@ -318,6 +320,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       const overlapped = state.loading || loadSequence !== loadsBefore;
       const answered = (body as { configuration: ConfigurationView }).configuration;
       const saved = state.configuration === null || isNewerView(answered, state.configuration) ? answered : state.configuration;
+      activation.syncConfiguration?.(saved);
       loadSequence += 1;
       emit({ configuration: saved, loading: false, error: null });
       if (overlapped) void reload();

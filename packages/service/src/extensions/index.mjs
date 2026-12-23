@@ -22,6 +22,7 @@ import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
 import { acquireStoreLock, privateDirectory } from "./store.mjs";
+import { createTriggerRunner } from "./triggers.mjs";
 
 /** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
 export const CONTROLLER_STORE = "controller";
@@ -122,6 +123,16 @@ export function createExtensions({
     storeLockHeld: true,
     log,
   });
+  const triggers = createTriggerRunner({
+    accounts,
+    pairings,
+    agents,
+    events,
+    plugins,
+    configuration,
+    dispatcher,
+    log,
+  });
   pairings.attachEvents(events);
   agents.attach({ pairings, events, plugins, dispatcher });
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
@@ -183,6 +194,7 @@ export function createExtensions({
     hostOperations,
     dispatcher,
     jobs,
+    triggers,
     frontendActivation,
     resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
     /** Recovers the Controller worker journal, resolves configured secrets, validates installed plugins, and recovers background jobs before accepting calls. */
@@ -195,6 +207,7 @@ export function createExtensions({
         const startup = await plugins.validateStartup();
         agents.syncAfterPluginMutation(null, "startup", "");
         jobs.recover(clock(), recovery?.reports ?? []);
+        triggers.reconcile();
         return startup;
       })();
       return initPromise;
@@ -230,6 +243,7 @@ export function createExtensions({
       unsubBasePublish();
       unsubGrantAvailability?.();
       unsubTrustAvailability?.();
+      triggers.close();
       jobs.close();
       dispatcher.close();
       await agents.close();

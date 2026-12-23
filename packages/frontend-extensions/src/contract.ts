@@ -14,6 +14,7 @@ import type {
   PageLocation,
   PluginDeclaration,
   RightPanelTabScope,
+  SettingsSectionDeclaration,
   SettingsSectionScope,
   SettingsSnapshot,
   SidebarPageScope,
@@ -69,12 +70,18 @@ export interface ContributionHost {
   openThread(thread: ThreadRef): void;
   /** Opens one of the same plugin's sidebar pages. */
   openPage(pageId: string, location?: Partial<PageLocation>): void;
+  /** Opens `Settings → Plugins`, focused on this plugin's card when available. */
+  openSettings?(): void;
   /** Calls a published Kiroshi plugin operation through the host runtime. */
   callOperation?<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
   /** Returns the targets where this contribution's plugin is currently active. */
   activeTargets?(): readonly ActiveTarget[];
   /** Subscribes to live changes in the targets where this plugin is active. */
   onActiveTargetsChange?(listener: (targets: readonly ActiveTarget[]) => void): () => void;
+  /** Returns this plugin's current effective settings snapshot, or null while configuration has not loaded. */
+  getSettings?(): SettingsSnapshot | null;
+  /** Subscribes to live changes in this plugin's effective settings. */
+  onSettingsChange?(listener: (settings: SettingsSnapshot | null) => void): () => void;
 }
 
 export interface NavigateOptions {
@@ -169,7 +176,7 @@ export type SidebarWidgetContribution = ViewContribution<"sidebar-widget">;
 export type SidebarPageContribution = ViewContribution<"sidebar-page">;
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
 export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
-export type SettingsSectionContribution = ViewContribution<"settings-section">;
+export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
 
 // Thread fields
 
@@ -191,6 +198,10 @@ export interface FieldContext {
   readonly activeTargets?: () => readonly ActiveTarget[];
   /** Subscribes to live changes in the targets where this plugin is active. */
   readonly onActiveTargetsChange?: (listener: (targets: readonly ActiveTarget[]) => void) => () => void;
+  /** Returns this plugin's current effective settings snapshot, or null while configuration has not loaded. */
+  readonly getSettings?: () => SettingsSnapshot | null;
+  /** Subscribes to live changes in this plugin's effective settings. */
+  readonly onSettingsChange?: (listener: (settings: SettingsSnapshot | null) => void) => () => void;
 }
 
 /** A callback can be `async`, with the same handling as for `ViewInstance`. */

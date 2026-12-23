@@ -28,6 +28,7 @@ import {
   failedRequirement,
   isAgentValue,
   negotiateVersion,
+  protocolDefinesCallerKind,
   protocolDefinesHostOperation,
   reachConfirmed,
   recordReports,
@@ -174,6 +175,7 @@ export function createAgents({
     const rt = getRuntime(agent.agentId);
     return {
       agentId: agent.agentId,
+      ...(agent.name ? { name: agent.name } : {}),
       state: agent.state,
       server: agent.server,
       tags: agent.tags ?? [],
@@ -1151,6 +1153,7 @@ export function createAgents({
       }
       agent.name = name;
       saveAgents();
+      eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
       return toAgentRecord(agent);
     },
 
@@ -1351,6 +1354,9 @@ export function createAgents({
       }
       if (!currentEntry.reachConfirmed) {
         return failNow("exposure_unconfirmed", "This plugin's reach on the target Agent awaits owner confirmation.");
+      }
+      if (conn.protocol !== null && !protocolDefinesCallerKind(conn.protocol, caller.kind)) {
+        return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which does not support ${caller.kind} invocations.`);
       }
 
       const routed = dispatchTo(router, agent.agentId, invocationId);

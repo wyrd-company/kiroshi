@@ -134,7 +134,14 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
         },
         // Use the single-connection RPC stream directly so server disconnect ends the stream
         // immediately rather than silently reconnecting without environment reconfirmation.
-        watchThreads: (signal) => threadEvents(client.rpc.stream("orchestration.subscribeShell", { requestCompletionMarker: true }, { signal })),
+        watchThreads: (signal) => {
+          const loadArchivedSnapshot = () =>
+            client.rpc.call("orchestration.getArchivedShellSnapshot", {}, signal).catch(() => null);
+          return threadEvents(
+            () => client.rpc.stream("orchestration.subscribeShell", { requestCompletionMarker: true }, { signal }),
+            { loadArchivedSnapshot },
+          );
+        },
         readThread: (threadId, signal) => client.rpc.call("orchestration.getThreadProjection", { threadId }, signal),
         threadCommand: (threadId, command, args, signal) => {
           if (typeof command !== "string" || command.trim().length === 0) {
@@ -159,23 +166,118 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
   };
 }
 
+const parseTimestampMs = (value) => {
+  if (typeof value !== "string" || value.length === 0) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+};
+
+const RESTORE_UPDATED_GAP_MS = 1_000;
+
 /**
  * The thread items of a stock shell stream, as `{ threadId, kind, data }` with plain JSON data,
  * after one `{ ready: true }` once the server's first snapshot shows the stream is live.
+ *
+ * `itemsOrOpen` may be an async iterable or a factory `() => AsyncIterable`. When
+ * `loadArchivedSnapshot` is provided, it is queried BEFORE opening the live shell stream so any
+ * thread archived before startup (including one restored during startup) is already in
+ * `knownThreadIds`; if the opening active snapshot advanced past the pre-open archived snapshot's
+ * sequence, a second archived snapshot records any thread archived in that narrow gap into
+ * `knownThreadIds` without moving `baselineCreatedMs`.
  */
-async function* threadEvents(items) {
+export async function* threadEvents(itemsOrOpen, { initialArchivedSnapshot = null, loadArchivedSnapshot = null } = {}) {
   let ready = false;
+  let baselineCreatedMs = null;
+  const knownThreadIds = new Set();
+
+  const recordThread = (thread, { updateBaseline = true } = {}) => {
+    const id = thread?.id ?? thread?.threadId;
+    if (typeof id === "string") knownThreadIds.add(id);
+    if (!updateBaseline) return;
+    // Track only `createdAt` (never `updatedAt`) so archiving or editing an unrelated thread
+    // can never advance the creation baseline past a genuinely newly created thread.
+    const createdMs = parseTimestampMs(thread?.createdAt);
+    if (createdMs !== null && (baselineCreatedMs === null || createdMs > baselineCreatedMs)) {
+      baselineCreatedMs = createdMs;
+    }
+  };
+
+  const recordSnapshot = (snapshot, options = {}) => {
+    for (const list of [snapshot?.threads, snapshot?.archivedThreads]) {
+      if (!Array.isArray(list)) continue;
+      for (const thread of list) recordThread(thread, options);
+    }
+  };
+
+  let archivedBefore = initialArchivedSnapshot;
+  if (archivedBefore === null && typeof loadArchivedSnapshot === "function") {
+    archivedBefore = await Promise.resolve(loadArchivedSnapshot()).catch(() => null);
+  }
+  recordSnapshot(archivedBefore, { updateBaseline: true });
+
+  const items = typeof itemsOrOpen === "function" ? itemsOrOpen() : itemsOrOpen;
+
   for await (const entry of items) {
     if (entry?.kind === "decode-error") continue;
     const item = entry?.kind === "item" ? entry.value : entry;
     if (!item || typeof item !== "object") continue;
-    if (!ready && item.kind === "snapshot") {
-      ready = true;
-      yield { ready: true };
+    if (item.kind === "snapshot") {
+      recordSnapshot(item.snapshot, { updateBaseline: !ready });
+      if (!ready) {
+        const beforeSeq = typeof archivedBefore?.snapshotSequence === "number" ? archivedBefore.snapshotSequence : null;
+        const activeSeq = typeof item.snapshot?.snapshotSequence === "number" ? item.snapshot.snapshotSequence : null;
+        if (
+          typeof loadArchivedSnapshot === "function" &&
+          (beforeSeq === null || activeSeq === null || activeSeq > beforeSeq)
+        ) {
+          const archivedAfter = await Promise.resolve(loadArchivedSnapshot()).catch(() => null);
+          recordSnapshot(archivedAfter, { updateBaseline: false });
+        }
+        ready = true;
+        yield { ready: true };
+      }
       continue;
     }
-    const threadId = item.kind === "thread.updated" ? (item.thread?.id ?? item.thread?.threadId) : item.kind === "thread.patched" || item.kind === "thread.removed" ? item.threadId : undefined;
-    if (typeof threadId === "string") yield { threadId, kind: item.kind, data: JSON.parse(JSON.stringify(item)) };
+    if (item.kind === "thread.created") {
+      const threadId = item.thread?.id ?? item.thread?.threadId ?? item.threadId;
+      if (typeof threadId === "string") {
+        knownThreadIds.add(threadId);
+        yield { threadId, kind: "thread.created", data: JSON.parse(JSON.stringify(item)) };
+      }
+      continue;
+    }
+    if (item.kind === "thread.updated") {
+      const threadId = item.thread?.id ?? item.thread?.threadId;
+      if (typeof threadId === "string") {
+        const cloned = JSON.parse(JSON.stringify(item));
+        const isFirstSight = ready && !knownThreadIds.has(threadId);
+        knownThreadIds.add(threadId);
+        const createdMs = parseTimestampMs(item.thread?.createdAt);
+        const updatedMs = parseTimestampMs(item.thread?.updatedAt);
+        const isArchivedOrDeleted =
+          item.location === "archive" ||
+          item.thread?.archivedAt != null ||
+          item.thread?.deletedAt != null;
+        const predatesBaseline = createdMs !== null && baselineCreatedMs !== null && createdMs < baselineCreatedMs;
+        // Stock `thread.create` sets `createdAt === updatedAt` (coalescing within ShellStream's
+        // 50 ms window stays far below 1 s), whereas restoring a pre-existing archived thread
+        // advances `updatedAt` to the restore time while keeping its earlier `createdAt`.
+        const looksRestoredPreExisting =
+          createdMs !== null && updatedMs !== null && updatedMs - createdMs >= RESTORE_UPDATED_GAP_MS;
+        if (isFirstSight && !isArchivedOrDeleted && !predatesBaseline && !looksRestoredPreExisting) {
+          yield { threadId, kind: "thread.created", data: cloned };
+        }
+        yield { threadId, kind: "thread.updated", data: cloned };
+      }
+      continue;
+    }
+    const threadId = item.kind === "thread.patched" || item.kind === "thread.removed" ? item.threadId : undefined;
+    if (typeof threadId === "string") {
+      // Retain removed/archived thread IDs in `knownThreadIds` so restoring an archived thread
+      // later emits `thread.updated` without re-triggering `thread.created`.
+      knownThreadIds.add(threadId);
+      yield { threadId, kind: item.kind, data: JSON.parse(JSON.stringify(item)) };
+    }
   }
 }
 

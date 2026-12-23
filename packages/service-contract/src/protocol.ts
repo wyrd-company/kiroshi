@@ -5,16 +5,25 @@
 // checks them the same way.
 import { acceptsVersion, negotiateVersion } from "./versions.ts";
 import { completeDeletion } from "./sessions.ts";
-import type { AgentMessage, ApiVersion, AssignedPlugin, ControllerMessage, HostOperationName, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
+import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, ControllerMessage, HostOperationName, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
 
 export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
 
 /** Host operations that arrived with a later Agent protocol version than 1.0, and that version. */
 const HOST_OPERATION_VERSIONS: Readonly<Partial<Record<HostOperationName, ApiVersion>>> = { "config.read": "1.1" };
 
+/** Caller kinds that arrived with a later Agent protocol version than 1.0, and that version. */
+const CALLER_KIND_VERSIONS: Readonly<Partial<Record<CallerKind, ApiVersion>>> = { trigger: "1.1" };
+
 /** Whether the Agent protocol version a connection settled on defines a host operation. */
 export function protocolDefinesHostOperation(protocol: string, operation: HostOperationName): boolean {
   const since = HOST_OPERATION_VERSIONS[operation];
+  return since === undefined || acceptsVersion(protocol, since);
+}
+
+/** Whether the Agent protocol version a connection settled on defines a caller kind. */
+export function protocolDefinesCallerKind(protocol: string, kind: CallerKind): boolean {
+  const since = CALLER_KIND_VERSIONS[kind];
   return since === undefined || acceptsVersion(protocol, since);
 }
 
@@ -286,6 +295,9 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (message.last) packages.delete(message.integrity);
         return;
       case "dispatch": {
+        if (protocol && !protocolDefinesCallerKind(protocol, message.caller.kind)) {
+          violate(index, "version-defines", `Agent protocol ${protocol} does not define caller kind ${message.caller.kind}`);
+        }
         // The plugin's pinned version must be assigned in the latest revision sent, assigned in the
         // revision the Agent acknowledged, and reported active; the frame carries that acknowledged
         // revision. A revision that changes other plugins, or no plugin of this Agent, leaves it dispatchable.

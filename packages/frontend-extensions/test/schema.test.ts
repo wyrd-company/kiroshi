@@ -71,6 +71,12 @@ describe("registry and schema agreement", () => {
   const cases: readonly (readonly [string, unknown])[] = [
     ["a widget", plugin([widget])],
     ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point })), { contractVersion: "1.1" })],
+    ["a settings section with manages", plugin([{ ...widget, point: "settings-section", manages: ["defaultIdentity", "servers"] }], { contractVersion: "1.1" })],
+    ["a settings section with empty manages", plugin([{ ...widget, point: "settings-section", manages: [] }], { contractVersion: "1.1" })],
+    ["a settings section with invalid manages key", plugin([{ ...widget, point: "settings-section", manages: ["bad key"] }], { contractVersion: "1.1" })],
+    ["a settings section with a digit-leading manages key", plugin([{ ...widget, point: "settings-section", manages: ["1stOption"] }], { contractVersion: "1.1" })],
+    ["a settings section with duplicate manages keys", plugin([{ ...widget, point: "settings-section", manages: ["a", "a"] }], { contractVersion: "1.1" })],
+    ["manages on a sidebar widget", plugin([{ ...widget, manages: ["a"] }], { contractVersion: "1.1" })],
     ["a settings section under 1.0", plugin([{ ...widget, point: "settings-section" }])],
     ["another point under 1.1", plugin([widget], { contractVersion: "1.1" })],
     ["every field value type", plugin(["text", "number", "boolean"].map((valueType, index) => ({ ...field, id: `f-${index}`, valueType })).concat([{ ...choice, id: "c" }]))],
@@ -160,7 +166,7 @@ describe("values the package produces", () => {
           conflicts: [{ code: "constraint_violation", message: "no" }],
           revisions: { baseRevision: 2, personalRevision: 0 },
         },
-        targets: [{ target: { kind: "controller" }, status: "active" }, { target: { kind: "agent", agentId: "a", environmentId: "env-a" }, status: "inactive", reason: "agent_disconnected" }],
+        targets: [{ target: { kind: "controller" }, status: "active" }, { target: { kind: "agent", agentId: "a", environmentId: "env-a", label: "Devbox" }, status: "inactive", reason: "agent_disconnected" }],
       },
     } as const;
     const definitions = {
