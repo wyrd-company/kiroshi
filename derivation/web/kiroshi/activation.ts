@@ -7,21 +7,29 @@
 // per-account widget visibility.
 import {
   createRegistry,
+  createSettingsSnapshot,
   EXTENSION_POINTS,
   type ActiveTarget,
   type DefinitionEntry,
   type ExtensionPointId,
   type OperationCallOptions,
   type OperationCallResult,
+  type SettingsSnapshot,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 
 export const KIROSHI_CONFIG_PATH = "/kiroshi-config.json";
+export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
 export const KIROSHI_SESSION_STORAGE_KEY = "kiroshi:extension-session:v1";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
 export const KIROSHI_API_VERSION = "1.1";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
+
+/** Builds the Settings → Plugins route href focused on one plugin's card. */
+export function pluginSettingsHref(pluginId?: string): string {
+  return pluginId ? `${KIROSHI_PLUGINS_PATH}#plugin=${encodeURIComponent(pluginId)}` : KIROSHI_PLUGINS_PATH;
+}
 
 export interface ServiceConfiguration {
   readonly kind: "kiroshi-service-configuration";
@@ -188,6 +196,12 @@ export interface LiveActivationController {
   onServiceChange(listener: () => void): () => void;
   activeTargets(pluginId: string): readonly ActiveTarget[];
   onActiveTargetsChange(pluginId: string, listener: (targets: readonly ActiveTarget[]) => void): () => void;
+  /** Returns this plugin's latest effective settings snapshot, or null while configuration has not loaded. */
+  pluginSettings(pluginId: string): SettingsSnapshot | null;
+  /** Subscribes to live updates of one plugin's effective settings snapshot. */
+  onPluginSettingsChange(pluginId: string, listener: (settings: SettingsSnapshot | null) => void): () => void;
+  /** Feeds a freshly loaded or saved `GET /api/configuration` payload into the cached per-plugin snapshots. */
+  syncConfiguration(configuration: unknown): void;
   suspensionReason(pluginId: string): UnavailableReason | null;
   suspensionDetail(pluginId: string): SuspendedPluginDescriptor | null;
   isContributionHidden(qualifiedId: string): boolean;
@@ -311,6 +325,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   const loadedModules = new Map<string, DefinitionEntry>();
   const activeTargetMap = new Map<string, readonly ActiveTarget[]>();
   const targetListeners = new Map<string, Set<(targets: readonly ActiveTarget[]) => void>>();
+  const pluginSettingsMap = new Map<string, SettingsSnapshot>();
+  const pluginSettingsKeys = new Map<string, string>();
+  const pluginSettingsListeners = new Map<string, Set<(settings: SettingsSnapshot | null) => void>>();
+  let configurationLoaded = false;
+  let lastConfigurationRevisions = { baseRevision: 0, personalRevision: 0 };
+  let configurationSequence = 0;
   const previouslySeenPlugins = new Set<string>();
   const knownContributionsByPlugin = new Map<string, readonly ContributionDisplayMetadata[]>();
   const stateListeners = new Set<() => void>();
@@ -414,6 +434,98 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       } catch {
         // Contribution target listeners are isolated from the runtime.
       }
+    }
+  }
+
+  function notifyPluginSettings(pluginId: string, next: SettingsSnapshot | null): void {
+    const prevKey = pluginSettingsKeys.get(pluginId) ?? null;
+    const nextKey = next === null ? null : JSON.stringify(next);
+    if (next === null) {
+      pluginSettingsMap.delete(pluginId);
+      pluginSettingsKeys.delete(pluginId);
+    } else {
+      pluginSettingsMap.set(pluginId, next);
+      pluginSettingsKeys.set(pluginId, nextKey!);
+    }
+    if (prevKey === nextKey) return;
+    const listeners = pluginSettingsListeners.get(pluginId);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(next);
+      } catch {
+        // Contribution settings listeners are isolated from the runtime.
+      }
+    }
+  }
+
+  function clearPluginSettings(): void {
+    configurationLoaded = false;
+    lastConfigurationRevisions = { baseRevision: 0, personalRevision: 0 };
+    configurationSequence += 1;
+    const ids = new Set([...pluginSettingsMap.keys(), ...pluginSettingsListeners.keys()]);
+    for (const pluginId of ids) notifyPluginSettings(pluginId, null);
+  }
+
+  function applyConfigurationPayload(raw: unknown): void {
+    if (typeof raw !== "object" || raw === null) return;
+    const candidate = raw as {
+      readonly effective?: {
+        readonly baseRevision?: unknown;
+        readonly personalRevision?: unknown;
+        readonly plugins?: Readonly<Record<string, { readonly settings?: unknown; readonly provenance?: unknown }>>;
+      };
+      readonly conflicts?: readonly Readonly<Record<string, unknown>>[];
+    };
+    const effective = candidate.effective;
+    if (!effective || typeof effective !== "object" || typeof effective.baseRevision !== "number" || typeof effective.personalRevision !== "number") return;
+    const plugins = effective.plugins && typeof effective.plugins === "object" ? effective.plugins : {};
+    const conflicts = Array.isArray(candidate.conflicts) ? candidate.conflicts : [];
+    configurationLoaded = true;
+    lastConfigurationRevisions = { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision };
+    const pluginIds = new Set([
+      ...Object.keys(plugins),
+      ...pluginSettingsMap.keys(),
+      ...pluginSettingsListeners.keys(),
+      ...previouslySeenPlugins,
+    ]);
+    for (const pluginId of pluginIds) {
+      const entry = Object.hasOwn(plugins, pluginId) ? plugins[pluginId] : undefined;
+      try {
+        const snapshot = createSettingsSnapshot({
+          effective: entry?.settings ?? {},
+          provenance: entry?.provenance ?? { enabled: null, settings: {} },
+          conflicts: conflicts.filter((item) => item && typeof item === "object" && item.pluginId === pluginId),
+          revisions: { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision },
+        });
+        notifyPluginSettings(pluginId, snapshot);
+      } catch {
+        // Ignore malformed per-plugin snapshot payloads.
+      }
+    }
+  }
+
+  async function refreshConfiguration(expectedGen = authGeneration): Promise<void> {
+    if (closed || !state.config || !sessionToken || !doFetch) return;
+    const seq = ++configurationSequence;
+    const token = sessionToken;
+    const config = state.config;
+    try {
+      const response = await doFetch(new URL("configuration", config.apiUrl), {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (closed || seq !== configurationSequence || expectedGen !== authGeneration || token !== sessionToken) return;
+      if (response.status === 401) {
+        transitionSignedOut("Your Kiroshi session expired. Sign in again.");
+        return;
+      }
+      if (!response.ok) return;
+      const payload = await response.json().catch(() => null);
+      if (closed || seq !== configurationSequence || expectedGen !== authGeneration || token !== sessionToken) return;
+      applyConfigurationPayload(payload);
+    } catch {
+      // Configuration refresh failures are non-fatal for activation; callers keep last snapshot.
     }
   }
 
@@ -537,6 +649,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     for (const pluginId of [...activeTargetMap.keys()]) {
       notifyTargets(pluginId, []);
     }
+    clearPluginSettings();
 
     const suspendedContributions = buildSuspendedContributions(suspended, new Set());
     onDefinitionsChange([]);
@@ -626,6 +739,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
       if (msg.type === "subscribed" && msg.subscriptionId === configurationSubId) {
         // Covers a change made between the page's last load and this subscription.
+        if (state.activePlugins.length > 0 || pluginSettingsListeners.size > 0 || configurationLoaded) {
+          void refreshConfiguration(expectedGen);
+        }
         notifyServiceChange();
         return;
       }
@@ -638,6 +754,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (msg.type === "event") {
         const event = msg.event as Record<string, unknown> | undefined;
         if (event?.topic === "availability") void refresh();
+        if (event?.topic === "configuration" && (state.activePlugins.length > 0 || pluginSettingsListeners.size > 0 || configurationLoaded)) {
+          void refreshConfiguration(expectedGen);
+        }
         if (event?.topic === "availability" || event?.topic === "configuration") notifyServiceChange();
         return;
       }
@@ -784,6 +903,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
     for (const pluginId of [...activeTargetMap.keys()]) {
       if (!activeIds.has(pluginId)) notifyTargets(pluginId, []);
+    }
+
+    if (activeEntries.length > 0 || pluginSettingsListeners.size > 0) {
+      await refreshConfiguration(gen);
+      if (isStale()) return;
     }
 
     const suspendedContributions = buildSuspendedContributions(suspendedMap, activeIds);
@@ -1136,6 +1260,38 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         bucket?.delete(listener);
         if (bucket && bucket.size === 0) targetListeners.delete(pluginId);
       };
+    },
+
+    pluginSettings(pluginId) {
+      const existing = pluginSettingsMap.get(pluginId);
+      if (existing) return existing;
+      if (!configurationLoaded) return null;
+      return createSettingsSnapshot({
+        effective: {},
+        provenance: { enabled: null, settings: {} },
+        conflicts: [],
+        revisions: lastConfigurationRevisions,
+      });
+    },
+
+    onPluginSettingsChange(pluginId, listener) {
+      let bucket = pluginSettingsListeners.get(pluginId);
+      if (!bucket) {
+        bucket = new Set();
+        pluginSettingsListeners.set(pluginId, bucket);
+      }
+      bucket.add(listener);
+      if (!configurationLoaded && sessionToken && state.config) {
+        void refreshConfiguration(authGeneration);
+      }
+      return () => {
+        bucket?.delete(listener);
+        if (bucket && bucket.size === 0) pluginSettingsListeners.delete(pluginId);
+      };
+    },
+
+    syncConfiguration(configuration) {
+      applyConfigurationPayload(configuration);
     },
 
     suspensionReason(pluginId) {

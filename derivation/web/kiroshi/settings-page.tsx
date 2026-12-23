@@ -4,7 +4,7 @@
 // nothing unless a Kiroshi service serves the page, which leaves stock Settings unchanged.
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { BlocksIcon, CircleAlertIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
@@ -14,8 +14,8 @@ import { Checkbox } from "../../components/ui/checkbox";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
 import { Switch } from "../../components/ui/switch";
 import { cn } from "../../lib/utils";
-import { createSettingsSectionScope, type UnavailableReason } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation, type LiveActivationState } from "./activation.ts";
+import { createSettingsSectionScope, type ContributionState, type UnavailableReason } from "../frontend-extensions/index.ts";
+import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState, useSuspendedContributions } from "./activation-react.ts";
 import { isPersonal } from "./personal-layers.ts";
 import {
@@ -38,7 +38,7 @@ import { useKiroshiRegistry } from "./registry.ts";
 import { ConflictList, same, SettingFieldRow, sourceLabel } from "./settings-fields.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
 
-export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
+export { KIROSHI_PLUGINS_PATH };
 
 let controller: PluginSettingsController | null = null;
 function pluginSettings(): PluginSettingsController {
@@ -284,7 +284,16 @@ function TargetsRow({ plugin }: { plugin: InstalledPlugin }) {
         <ul className="space-y-1.5 pt-2 pb-2 text-sm">
           {plugin.assignedTargets.map(({ target, status, reason, paired }) => (
             <li key={target.kind === "controller" ? "controller" : target.agentId} className="flex flex-wrap items-center gap-2" data-kiroshi-target={target.kind === "controller" ? "controller" : target.agentId}>
-              <span>{target.kind === "controller" ? "Kiroshi Controller" : `Agent ${target.agentId}`}</span>
+              <span>
+                {target.kind === "controller"
+                  ? "Kiroshi Controller"
+                  : target.label && target.label !== target.agentId
+                    ? target.label
+                    : `Agent ${target.agentId}`}
+              </span>
+              {target.kind === "agent" && target.label && target.label !== target.agentId ? (
+                <span className="text-xs text-muted-foreground">({target.agentId})</span>
+              ) : null}
               <Badge variant={status === "active" ? "success" : "warning"}>{status === "active" ? "Active" : "Inactive"}</Badge>
               <span className="text-xs text-muted-foreground">{!paired ? "You have not paired its server" : status === "active" ? null : (INACTIVE_TEXT[reason ?? ""] ?? reason)}</span>
             </li>
@@ -316,7 +325,17 @@ const SECTION_UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
 const CANNOT_RUN_TEXT = "None of this plugin's targets can run it now. “Runs on” above says why. The settings above still save.";
 const PAUSED_TEXT = "Paused until the Kiroshi service answers.";
 
-function CustomSections({ configuration, plugin, activation }: { configuration: ConfigurationView; plugin: InstalledPlugin; activation: LiveActivationState }) {
+function CustomSections({
+  configuration,
+  plugin,
+  activation,
+  onSectionStateChange,
+}: {
+  configuration: ConfigurationView;
+  plugin: InstalledPlugin;
+  activation: LiveActivationState;
+  onSectionStateChange: (qualifiedId: string, state: ContributionState) => void;
+}) {
   const { pluginId } = plugin;
   const sections = useKiroshiRegistry().contributions("settings-section").filter((section) => section.pluginId === pluginId);
   const suspended = useSuspendedContributions("settings-section").filter((section) => section.pluginId === pluginId);
@@ -333,7 +352,12 @@ function CustomSections({ configuration, plugin, activation }: { configuration: 
       {sections.map((section) => (
         <div key={section.qualifiedId} className="space-y-2 px-3 py-3 sm:px-4" data-kiroshi-settings-section={section.qualifiedId}>
           <h3 className="text-sm font-medium">{section.title}</h3>
-          <ContributionView<"settings-section"> contribution={section} scope={scope} settingsCalls={settingsCalls} />
+          <ContributionView<"settings-section">
+            contribution={section}
+            scope={scope}
+            settingsCalls={settingsCalls}
+            onStateChange={(next) => onSectionStateChange(section.qualifiedId, next)}
+          />
         </div>
       ))}
       {suspended.map((section) => (
@@ -378,6 +402,20 @@ function PluginCard({ pluginId, settings, activation, disabled }: { pluginId: st
   const badge = availability(plugin, effective?.enabled ?? false, activation);
   const controls = pluginSettings();
   const together = needsRepair(configuration) && Object.keys(settings.drafts).length > 1;
+  const sections = useKiroshiRegistry().contributions("settings-section").filter((section) => section.pluginId === pluginId);
+  const [sectionStatus, setSectionStatus] = useState<Readonly<Record<string, ContributionState["status"]>>>({});
+  const onSectionStateChange = useCallback((qualifiedId: string, next: ContributionState) => {
+    setSectionStatus((current) => (current[qualifiedId] === next.status ? current : { ...current, [qualifiedId]: next.status }));
+  }, []);
+  const managedKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const section of sections) {
+      if (sectionStatus[section.qualifiedId] !== "mounted") continue;
+      for (const key of section.manages ?? []) keys.add(key);
+    }
+    return keys;
+  }, [sections, sectionStatus]);
+  const visibleFields = useMemo(() => fields.filter(([key]) => !managedKeys.has(key)), [fields, managedKeys]);
   return (
     <SettingsSection
       title={title}
@@ -404,7 +442,7 @@ function PluginCard({ pluginId, settings, activation, disabled }: { pluginId: st
       />
       {plugin ? <PermissionsRow plugin={plugin} error={settings.grantErrors[pluginId]} disabled={disabled} /> : null}
       {plugin ? <TargetsRow plugin={plugin} /> : null}
-      {fields.map(([key, field]) => {
+      {visibleFields.map(([key, field]) => {
         const active = effective?.settings[key];
         const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
         return (
@@ -440,16 +478,38 @@ function PluginCard({ pluginId, settings, activation, disabled }: { pluginId: st
           </Button>
         </div>
       ) : null}
-      {plugin ? <CustomSections configuration={configuration} plugin={plugin} activation={activation} /> : null}
+      {plugin ? <CustomSections configuration={configuration} plugin={plugin} activation={activation} onSectionStateChange={onSectionStateChange} /> : null}
     </SettingsSection>
   );
+}
+
+function focusedPluginFromHash(hash: string): string | null {
+  const trimmed = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!trimmed.startsWith("plugin=")) return null;
+  try {
+    const id = decodeURIComponent(trimmed.slice("plugin=".length));
+    return id.length > 0 ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 function SignedIn({ activation }: { activation: LiveActivationState }) {
   const settingsController = pluginSettings();
   const settings = useSyncExternalStore(settingsController.subscribe, settingsController.getState, settingsController.getState);
   useEffect(() => settingsController.follow(), [settingsController]);
+  const hash = useLocation({ select: (location) => location.hash });
+  const focusedPluginId = focusedPluginFromHash(hash);
   const { configuration, plugins, error } = settings;
+  useEffect(() => {
+    if (!focusedPluginId || configuration === null || typeof document === "undefined") return;
+    const cards = document.querySelectorAll<HTMLElement>("[data-kiroshi-plugin-card]");
+    const card = [...cards].find((element) => element.getAttribute("data-kiroshi-plugin-card") === focusedPluginId);
+    if (!card) return;
+    card.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    if (!card.hasAttribute("tabindex")) card.setAttribute("tabindex", "-1");
+    card.focus();
+  }, [focusedPluginId, configuration !== null]);
   const unreachable = activation.status === "reconnecting";
   const retry = () => void Promise.all([getKiroshiActivation().refresh(), settingsController.reload()]);
   const titleOf = (pluginId: string) => pluginTitle(configuration!, pluginId);

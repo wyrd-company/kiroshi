@@ -761,3 +761,120 @@ test("host retains suspended contribution display metadata on revocation and act
   assert.equal(probeContainer.fake.textContent, "reply:thr-B", "superseded reply for A must not overwrite B");
   probeView.dispose();
 });
+
+test("pluginSettings caches strictly scoped per-plugin settings, updates on configuration events and syncConfiguration, and clears on sign-out", async (t) => {
+  const { createLiveActivation, pluginSettingsHref, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  assert.equal(pluginSettingsHref("example.git-identity"), "/settings/plugins#plugin=example.git-identity");
+  assert.equal(pluginSettingsHref(), "/settings/plugins");
+
+  const origin = "http://127.0.0.1:3780";
+  const storage = memoryStorage();
+  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+  let personalRevision = 1;
+  let identityValue = "bob";
+
+  const configPayload = () => ({
+    effective: {
+      baseRevision: 1,
+      personalRevision,
+      plugins: {
+        "example.git-identity": {
+          enabled: true,
+          settings: { defaultIdentity: identityValue },
+          provenance: {
+            enabled: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: personalRevision },
+            settings: {
+              defaultIdentity: { layerId: "personal", layerName: "Personal", layerKind: "personal", revision: personalRevision },
+            },
+          },
+        },
+        "other.plugin": {
+          enabled: true,
+          settings: { secretLike: "not-for-git-identity" },
+          provenance: { enabled: null, settings: {} },
+        },
+      },
+    },
+    conflicts: [],
+  });
+
+  const activation = createLiveActivation({
+    storage,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    loadModule: async () => ({
+      default: { pluginId: "example.git-identity", contractVersion: "1.1", contributions: [] },
+    }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, {
+          revision: 1,
+          user,
+          plugins: [
+            {
+              pluginId: "example.git-identity",
+              version: "1.0.0",
+              integrity: "sha512-abc",
+              bundlePath: "/plugins/managed/example.git-identity/1.0.0/index.js",
+              apiBundlePath: "frontend/bundles/example.git-identity/1.0.0/index.js",
+              runtime: "javascript",
+              activeTargets: [{ kind: "agent", agentId: "agent-1", environmentId: "env-a", label: "Devbox" }],
+              grants: { required: [], optional: [], granted: [], missingRequired: [] },
+            },
+          ],
+          suspended: [],
+        });
+      }
+      if (url.endsWith("/api/configuration")) return jsonResponse(200, configPayload());
+      return jsonResponse(404, {});
+    },
+  });
+  t.after(() => activation.close());
+
+  const seen = [];
+  const unsub = activation.onPluginSettingsChange("example.git-identity", (snapshot) => {
+    seen.push(snapshot?.effective?.defaultIdentity ?? null);
+  });
+
+  await activation.start();
+  const initial = activation.pluginSettings("example.git-identity");
+  assert.deepEqual(initial?.effective, { defaultIdentity: "bob" });
+  assert.equal(Object.hasOwn(initial?.effective ?? {}, "secretLike"), false);
+  assert.deepEqual(activation.activeTargets("example.git-identity"), [
+    { kind: "agent", agentId: "agent-1", environmentId: "env-a", label: "Devbox" },
+  ]);
+
+  // Live configuration WS event triggers reload and notifies listeners.
+  const [socket] = wsFactory.sockets;
+  await new Promise((done) => setTimeout(done, 0));
+  const emit = (value) => socket.emit("message", { data: JSON.stringify(value) });
+  emit({ type: "welcome", apiVersion: "1.1" });
+  const [, , cfgSub] = socket.sent;
+  identityValue = "ira";
+  personalRevision = 2;
+  emit({
+    type: "event",
+    subscriptionId: cfgSub.subscriptionId,
+    seq: 1,
+    event: { topic: "configuration", baseRevision: 1, latestBaseRevision: 1, personalRevision: 2 },
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "ira");
+
+  // Direct syncConfiguration updates listeners immediately without waiting on WS.
+  identityValue = "alice";
+  personalRevision = 3;
+  activation.syncConfiguration(configPayload());
+  assert.equal(activation.pluginSettings("example.git-identity")?.effective.defaultIdentity, "alice");
+
+  // Sign-out clears cached settings and notifies listeners with null.
+  await activation.signOut();
+  assert.equal(activation.pluginSettings("example.git-identity"), null);
+  assert.deepEqual(seen, ["bob", "ira", "alice", null]);
+  unsub();
+});

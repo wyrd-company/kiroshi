@@ -24,7 +24,7 @@ import {
   type ThreadScope,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation } from "./activation.ts";
+import { getKiroshiActivation, pluginSettingsHref } from "./activation.ts";
 import {
   useContributionHostBridge,
   useKiroshiActivationState,
@@ -51,7 +51,7 @@ const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
 
 function useViewNavigation(
   pluginId: string,
-): Pick<HostByPoint[Point], "openThread" | "openPage"> {
+): Pick<HostByPoint[Point], "openThread" | "openPage" | "openSettings"> {
   const router = useRouter();
   return {
     openThread: (thread) => {
@@ -62,6 +62,9 @@ function useViewNavigation(
     openPage: (pageId, location) => {
       router.history.push(pageHref(pluginId, pageId, location));
     },
+    openSettings: () => {
+      router.history.push(pluginSettingsHref(pluginId));
+    },
   };
 }
 
@@ -71,6 +74,7 @@ export function ContributionView<P extends Point>({
   focusRequest,
   onClose,
   onFocusLeave,
+  onStateChange,
   settingsCalls,
 }: {
   contribution: RegisteredContribution<P>;
@@ -78,6 +82,7 @@ export function ContributionView<P extends Point>({
   focusRequest?: PanelFocusRequest | undefined;
   onClose?: (() => void) | undefined;
   onFocusLeave?: ((element: HTMLElement) => void) | undefined;
+  onStateChange?: ((state: ContributionState) => void) | undefined;
   /** The settings writes only a settings section can make. */
   settingsCalls?: PluginSettingsHostCalls | undefined;
 }) {
@@ -105,7 +110,10 @@ export function ContributionView<P extends Point>({
       onStateChange: (next) => {
         latestState = next;
         pendingFailureFocus.current = null;
-        if (!disposed) setState(next);
+        if (!disposed) {
+          setState(next);
+          onStateChange?.(next);
+        }
       },
       onFocusLeave: () => {
         if (latestState?.status === "failed" || latestState?.status === "unavailable") {
