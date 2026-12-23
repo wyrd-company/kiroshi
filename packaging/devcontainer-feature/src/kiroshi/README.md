@@ -21,17 +21,17 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | --- | --- | --- | --- |
 | `version` | string | `latest` | Kiroshi release to install: `latest` or an exact version such as `0.3.0`. `kiroshi-update` changes it later without a rebuild. |
 | `packageIntegrity` | string | empty | Optional SHA-512 SRI digest (sha512-...) the npm package must have. Requires an exact `version`. |
-| `npmRegistry` | string | `https://registry.npmjs.org` | npm registry URL that installs and updates read @wyrd-company/kiroshi from. |
-| `nodeVersion` | string | `26.14.0` | Node.js version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs. |
-| `configFile` | string | empty | Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, so it must set `state: /var/lib/kiroshi`, and no `agent.state` elsewhere, to keep state on the volume. |
+| `npmRegistry` | string | `https://registry.npmjs.org` | [npm](https://www.npmjs.com) registry URL that installs and updates read @wyrd-company/kiroshi from. |
+| `nodeVersion` | string | `26.14.0` | [Node.js](https://nodejs.org) version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs. |
+| `configFile` | string | empty | Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, so it must set `state: /var/lib/kiroshi` to keep state on the volume. `agent.state` or `KIROSHI_AGENT_STATE`, when set, must name a directory under it. |
 | `role` | string | `combined` | Kiroshi service role: combined (default standalone installation), controller, or agent (Agent-only, no frontend or scheduler). |
 | `serviceUser` | string | `automatic` | User account that runs Kiroshi and owns its installation. Automatic selection prefers the remote user, container user, `vscode`, then `root`. |
 | `host` | string | `127.0.0.1` | Interface Kiroshi listens on in combined or controller roles. `localhost` is normalized to `127.0.0.1`. Ignored in agent role. |
 | `port` | string | `3780` | Container listening port for combined or controller roles (ignored in agent role). |
 | `origin` | string | empty | External Controller origin Desktop uses, including any forwarded loopback port. Empty means `https://<dnsName>`, or `http://127.0.0.1:<port>` without one. Ignored in agent role. |
-| `dnsName` | string | empty | Optional fully qualified DNS name that serves Kiroshi through the Caddy Feature. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`. |
+| `dnsName` | string | empty | Optional fully qualified DNS name that serves Kiroshi through the [Caddy](https://caddyserver.com) Feature. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`. |
 | `controllerOrigin` | string | empty | Shared Kiroshi Controller origin when role is agent. |
-| `serverUrl` | string | `http://127.0.0.1:3773` | Local T3 Code server URL inside the development container for combined and agent roles. |
+| `serverUrl` | string | `http://127.0.0.1:3773` | Local [T3 Code](https://github.com/pingdotgg/t3code) server URL inside the development container for combined and agent roles. |
 | `oidcIssuer` | string | empty | OpenID Connect issuer URL for Kiroshi sign-in in combined or controller roles. |
 | `oidcClientId` | string | empty | OpenID Connect client ID for Kiroshi sign-in. |
 | `oidcClientSecretFile` | string | empty | Runtime path to a mode-600 file holding the confidential OIDC client secret (never baked into the image). |
@@ -53,7 +53,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 
 ## Integrations
 
-- **[Caddy](https://caddyserver.com):** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`.
+- **Caddy:** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`.
 - **[Ansible](https://www.ansible.com):** with the Ansible Feature installed, Kiroshi starts only after `ansible-setup` succeeds.
 - **Secrets:** your own configuration file can read the client secret and the enrollment code from [OpenBao](https://openbao.org), or from a command, so that neither is written to disk.
 
@@ -61,7 +61,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 
 The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent.
 
-A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, including the state path. Set `state: /var/lib/kiroshi` in it, or the state is lost at the next rebuild. Leave `agent.state` and `KIROSHI_AGENT_STATE` unset: they override that path for the Agent's key.
+A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, including the state path. Set `state: /var/lib/kiroshi` in it, or the state is lost at the next rebuild. `agent.state` and `KIROSHI_AGENT_STATE` override that path for the Agent's key; when you use one, keep it at a directory under `/var/lib/kiroshi`, and do not change it for an Agent that is already enrolled.
 
 See [Run Kiroshi in a Dev Container](https://wyrd.foo/docs/kiroshi/devcontainer) for setup, updates, and stopping the service.
 

@@ -67,15 +67,19 @@ for option in VERSION PACKAGEINTEGRITY NPMREGISTRY NODEVERSION CONFIGFILE HOST O
     SERVERURL OIDCISSUER OIDCCLIENTID OIDCCLIENTSECRETFILE OIDCREDIRECTURI CACERT ENROLLCODEFILE; do
     [[ ! "${!option:-}" =~ ${unsafe} ]] || err "${option} must not contain control characters, braces, quotes, backslashes, backticks, or dollar signs."
 done
-for list in OWNERS PAIRINGORIGINS; do
-    [[ "${!list:-[]}" =~ ^[[:space:]]*\[.*\][[:space:]]*$ ]] || err "${list} must be a JSON array."
-done
 [[ "${version}" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] \
     || err "'${version}' is not 'latest' or an exact version such as 0.3.0."
 case "${role}" in
     combined|controller|agent) ;;
     *) err "Invalid role '${role}' (expected combined, controller, or agent)." ;;
 esac
+# An Agent has neither list. Checked without jq, which the image may not have yet.
+[ "${role}" != agent ] || OWNERS="" PAIRINGORIGINS=""
+json_string='"([^"\[:cntrl:]]|\\(["\/bfnrt]|u[0-9A-Fa-f]{4}))*"'
+json_strings="^[[:space:]]*\\[[[:space:]]*(${json_string}([[:space:]]*,[[:space:]]*${json_string})*)?[[:space:]]*\\][[:space:]]*\$"
+for list in OWNERS PAIRINGORIGINS; do
+    [ -z "${!list:-}" ] || [[ "${!list}" =~ ${json_strings} ]] || err "${list} must be a JSON array of strings."
+done
 [ -z "${package_integrity}" ] || [ "${version}" != latest ] || err "packageIntegrity requires an exact version."
 [[ "${npm_registry}" =~ ^https?:// ]] || err "npmRegistry must be an http or https URL."
 [[ "${node_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "nodeVersion must be an exact version such as 26.14.0."
@@ -122,9 +126,6 @@ apt-get install -y --no-install-recommends ca-certificates curl jq libatomic1 pr
 if [ "${service_user}" != root ] && ! command -v visudo >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends sudo
 fi
-[ "${role}" = agent ] || for list in OWNERS PAIRINGORIGINS; do
-    [ -z "${!list:-}" ] || jq -e 'type == "array"' <<<"${!list}" >/dev/null || err "${list} must be a JSON array."
-done
 
 install -d -m 0755 "${lib_dir}"
 {

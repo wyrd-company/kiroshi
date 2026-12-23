@@ -208,6 +208,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ CACERT: "/tls/{x}" }, /must not contain/u],
     [{ CONFIGFILE: "/etc/$(id).yml" }, /must not contain/u],
     [{ OWNERS: "alice" }, /OWNERS must be a JSON array/u],
+    [{ OWNERS: '["sample-owner",]' }, /OWNERS must be a JSON array/u],
+    [{ PAIRINGORIGINS: '["https://sample.lan"' }, /PAIRINGORIGINS must be a JSON array/u],
     [{ ROLE: "agent", DNSNAME: "kiroshi.example.lan" }, /dnsName requires the combined or controller role/u],
     [{ DNSNAME: "kiroshi.example.lan" }, /requires the Caddy Feature/u],
   ];
@@ -216,7 +218,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // Stands in for the Ansible Feature's oneshot: slow, then succeeds or fails as the container asks.
   const ansible = `RUN cd /etc/s6-overlay && mkdir -p s6-rc.d/ansible-setup && echo oneshot > s6-rc.d/ansible-setup/type \\
  && echo "/command/with-contenv sh /usr/local/lib/sample-setup" > s6-rc.d/ansible-setup/up && touch user-bundles.d/user/contents.d/ansible-setup \\
- && echo 'sleep 3; touch /run/sample-setup-done; exit "$SAMPLE_SETUP_STATUS"' > /usr/local/lib/sample-setup`;
+ && echo 'sleep 3; cut -d" " -f1 /proc/uptime > /run/sample-setup-done; exit "$SAMPLE_SETUP_STATUS"' > /usr/local/lib/sample-setup`;
   const unsupported = await execFileAsync("docker", [
     "run", "--rm", "-v", `${FEATURE_SRC}:/feature:ro`, "node:26.14.0-bookworm-slim", "bash", "/feature/install.sh",
   ]).then(() => null, (error) => error);
@@ -244,6 +246,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
         "run", "--rm", ...env, "-v", `${FEATURE_SRC}:/feature:ro`, "--entrypoint", "bash", FEATURE_BASE_IMAGE, "/feature/install.sh",
       ]).then(() => null, (e) => e);
       assert.match(error?.stderr ?? "", message, `expected ${JSON.stringify(options)} to be refused`);
+      // Only a digest needs the package first.
+      if (!String(message).includes("packageIntegrity/")) assert.equal(error.stdout, "", `${JSON.stringify(options)} must be refused before apt runs`);
     }),
     buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" } }),
     // No sudo in the image, a service user the base image grants nothing, and ~/.local kept elsewhere.
@@ -252,11 +256,13 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       options: { VERSION: version, ROLE: "controller", SERVICEUSER: "sample" },
       before: "RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && ! command -v sudo && useradd --create-home sample && install -d -o sample /srv/sample-local && ln -s /srv/sample-local /home/sample/.local",
     }),
+    // Lists with an escape and spaces, which the installer checks itself and then hands to jq.
+    buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", OWNERS: '[ "sample-owner", "sample\\\\two" ]' } }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
     buildFeatureImage({
       tag: tag("integrated"),
       options: { ROLE: "controller", DNSNAME: "kiroshi.example.lan" },
-      before: `${caddyDirs}\n${ansible}`,
+      before: `${caddyDirs} && apt-get update -qq && apt-get install -y --no-install-recommends caddy\n${ansible}`,
       after: `RUN usermod --uid 1500 ${USER} && chown -R 1500 /home/${USER}`,
     }),
   ]).finally(() => swapping.close());
@@ -264,7 +270,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
 
   const edge = "/etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup";
   assert.equal(inImage(tag("plain"), `test ! -e ${edge} && test ! -e /etc/caddy && echo ok`), "ok");
-  assert.equal(inImage(tag("integrated"), `test -e ${edge} && echo ok`), "ok");
+  assert.equal(inImage(tag("integrated"), "find /etc/s6-overlay/s6-rc.d -path '*/dependencies.d/ansible-setup'"), edge, "only Kiroshi waits for ansible-setup");
+  assert.deepEqual(JSON.parse(inImage(tag("lists"), "jq -c .owners /etc/kiroshi/config.yml")), ["sample-owner", "sample\\two"]);
+  const { installsAfter } = JSON.parse(readFileSync(join(FEATURE_SRC, "devcontainer-feature.json"), "utf8"));
+  assert.ok(installsAfter.includes("ghcr.io/wyrd-company/devcontainers/ansible"));
   assert.match(inImage(tag("integrated"), "cat /etc/caddy/conf.d/kiroshi.caddy"), /^kiroshi\.example\.lan \{\n\s+reverse_proxy 127\.0\.0\.1:3780\n\}$/u);
   assert.equal(inImage(tag("integrated"), "cat /etc/caddy/required-hosts.d/kiroshi.host"), "kiroshi.example.lan");
   assert.equal(inImage(tag("integrated"), "jq -r .origin /etc/kiroshi/config.yml"), "https://kiroshi.example.lan");
@@ -295,17 +304,27 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const blocked = `kiroshi-devc-blocked-${runId}`;
   createdContainers.push(blocked);
   docker("run", "-d", "--name", blocked, "-e", "SAMPLE_SETUP_STATUS=1", tag("integrated"));
-  const setupDone = (container) => docker("exec", container, "sh", "-c", "test ! -e /run/sample-setup-done || echo done") === "done";
-  await waitUntil(() => {
-    const running = serviceProcess(remapped);
-    assert.ok(!running || setupDone(remapped), "the service started before ansible-setup finished");
-    return running;
-  }, "service under a changed user ID");
+  const s6Log = (container) => {
+    const { stdout, stderr } = spawnSync("docker", ["logs", container], { encoding: "utf8" });
+    return `${stdout}${stderr}`;
+  };
   await waitUntil(() => asUser(remapped, "curl", "-fsS", "http://127.0.0.1:3780/healthz").status === 0, "health under a changed user ID");
   assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/old"), "1500");
   console.log("PASS install: state follows a changed user ID");
-  await waitUntil(() => setupDone(blocked), "the failing ansible-setup");
+  // A real Caddy serves the generated site; its own CA replaces the certificate the Caddy Feature provides.
+  docker("exec", "-d", remapped, "sh", "-c",
+    "printf '{\\n local_certs\\n skip_install_trust\\n}\\nimport /etc/caddy/conf.d/*.caddy\\n' > /tmp/Caddyfile && exec caddy run --adapter caddyfile --config /tmp/Caddyfile");
+  await waitUntil(() => JSON.parse(execUser(remapped, "curl", "-fsSk", "--resolve", "kiroshi.example.lan:443:127.0.0.1", "https://kiroshi.example.lan/healthz")).version === nextVersion, "health through Caddy");
+  console.log("PASS install: serves dnsName through Caddy");
+  // Both times count from the host's boot. s6-rc's log cannot show the order: it announces a dependent
+  // service before it reports that the one it waited for succeeded.
+  const setupFinished = Number(await waitUntil(() => docker("exec", remapped, "cat", "/run/sample-setup-done"), "ansible-setup"));
+  const stat = docker("exec", remapped, "cat", `/proc/${serviceProcess(remapped).pid}/stat`);
+  const started = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]) / Number(docker("exec", remapped, "getconf", "CLK_TCK"));
+  assert.ok(setupFinished > 0 && started >= setupFinished, `Kiroshi started at ${started}s, before ansible-setup finished at ${setupFinished}s`);
+  await waitUntil(() => s6Log(blocked).includes("unable to start service ansible-setup"), "the failing ansible-setup");
   await sleep(5_000);
+  assert.ok(!s6Log(blocked).includes("service kiroshi: starting"));
   assert.equal(serviceProcess(blocked), null, "the service must not start after ansible-setup fails");
   console.log("PASS install: waits for ansible-setup, and stays down when it fails");
 

@@ -4,10 +4,10 @@ Run `kiroshi-update [version]` as the service user to change the version without
 
 The options are written to `/etc/kiroshi/config.yml`, Kiroshi's lowest configuration layer, so the user's `~/.config/kiroshi/config.yml` and `KIROSHI_*` variables override them.
 
-The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent. A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, so it must set `state: /var/lib/kiroshi`, and no `agent.state` elsewhere, to keep that state on the volume.
+The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent. A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, so it must set `state: /var/lib/kiroshi` to keep that state on the volume. `agent.state` or `KIROSHI_AGENT_STATE`, when set, must name a directory under it.
 
 With the [Caddy](https://caddyserver.com) Feature, `dnsName` serves a Controller or combined installation over HTTPS. With the [Ansible](https://www.ansible.com) Feature, Kiroshi starts only after `ansible-setup` succeeds.
 
 ## Trademarks
 
-Kiroshi is an unofficial build of the T3 Code web app and is not affiliated with or endorsed by T3 Tools, Inc. All trademarks belong to their holders. The logo is Kiroshi's own mark, from [logo.svg](https://github.com/wyrd-company/kiroshi/blob/main/docs/user/assets/brand/logo.svg).
+Kiroshi is an unofficial build of the [T3 Code](https://github.com/pingdotgg/t3code) web app and is not affiliated with or endorsed by T3 Tools, Inc. All trademarks belong to their holders. The logo is Kiroshi's own mark, from [logo.svg](https://github.com/wyrd-company/kiroshi/blob/main/docs/user/assets/brand/logo.svg).

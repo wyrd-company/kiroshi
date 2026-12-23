@@ -60,7 +60,11 @@ The Agent requests enrollment on first start and waits until a service owner app
 
 Never bake secrets or enrollment codes into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` or `enrollCodeFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
 
-That file replaces every setting the Feature's options made, so put the complete configuration in it, including `state: /var/lib/kiroshi`. Without that line, an Agent keeps its key outside the volume, and a rebuilt container must enroll again. The same happens when `agent.state` or `KIROSHI_AGENT_STATE` names a path outside `/var/lib/kiroshi`, because they override `state` for the Agent; leave them unset. To check the file, run `kiroshi config show --config <file>` as the development user: the Agent's state is `agent.state` when that is set, and otherwise is under `state`. To change single settings and keep the rest, use `~/.config/kiroshi/config.yml` or `KIROSHI_*` variables instead.
+That file replaces every setting the Feature's options made, so put the complete configuration in it, including `state: /var/lib/kiroshi`. Without that line, an Agent keeps its key outside the volume, and a rebuilt container must enroll again.
+
+By default the Agent keeps its key in `state` itself, or in `<state>/agent` in combined mode. `agent.state` in the file overrides that, and `KIROSHI_AGENT_STATE` overrides both. If you use either, name a directory under `/var/lib/kiroshi`. For an Agent that is already enrolled, keep the directory it uses now. To check, run `kiroshi config show --config <file>` as the development user, with the service's `KIROSHI_*` variables set.
+
+To change single settings and keep the rest, use `~/.config/kiroshi/config.yml` or `KIROSHI_*` variables instead.
 
 ## Update Kiroshi
 
