@@ -46,7 +46,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | Path | Contents |
 | --- | --- |
 | `/etc/kiroshi/config.yml` | The options, as Kiroshi's lowest configuration layer |
-| `~/.config/kiroshi/config.yml` | Your own settings, which override the options |
+| `~/.config/kiroshi/config.yml` | Your own settings, which override the options, except the listening address and the origin when `dnsName` is set |
 | `/var/lib/kiroshi` | State, on the declared volume |
 | `~/.local/share/kiroshi` | Installed versions; a mount over it hides the version that the image installed |
 | `/run/service/kiroshi` | The running s6 service |
@@ -57,7 +57,7 @@ The service reads `KIROSHI_*` variables from the container's environment, so set
 
 ## Integrations
 
-- **Caddy:** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`. Leave `origin` out, or set it to that address.
+- **Caddy:** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`. Leave `origin` out, or set it to that address. The name must resolve, and Desktop's machine must trust Caddy's certificate.
 - **[Ansible](https://www.ansible.com):** with the Ansible Feature installed, Kiroshi starts only after `ansible-setup` succeeds.
 - **Secrets:** your own configuration file can read the client secret and the enrollment code from [OpenBao](https://openbao.org), or from a command, so that neither is written to disk.
 
@@ -65,7 +65,7 @@ The service reads `KIROSHI_*` variables from the container's environment, so set
 
 The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent.
 
-A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, including the state path. State outside `/var/lib/kiroshi` is lost at the next rebuild, so set `state: /var/lib/kiroshi` in the file. An Agent can use another directory through `agent.state` or `KIROSHI_AGENT_STATE`, which override `state` for its key; that directory must be under `/var/lib/kiroshi` too. Do not change the directory of an Agent that is already enrolled.
+A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, including the state path. With `dnsName` set, the listening address and the origin stay the Feature's. State outside `/var/lib/kiroshi` is lost at the next rebuild, so set `state: /var/lib/kiroshi` in the file. An Agent can use another directory through `agent.state` or `KIROSHI_AGENT_STATE`, which override `state` for its key; that directory must be under `/var/lib/kiroshi` too. Do not change the directory of an Agent that is already enrolled.
 
 See [Run Kiroshi in a Dev Container](https://wyrd.foo/docs/kiroshi/devcontainer) for setup, updates, and stopping the service.
 

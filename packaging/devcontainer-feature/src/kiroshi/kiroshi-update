@@ -232,6 +232,7 @@ if [ "${working}" = "${version}" ] && [ "${new}" = false ]; then
     exit 0
 fi
 
+old_pid="$(running_pid)"
 if [ "$(id -u)" -eq 0 ]; then
     /command/s6-svc -r "${service_dir}"
 else
@@ -240,10 +241,11 @@ else
 fi
 
 for _ in $(seq 1 30); do
-    if [ "$(running_version)" = "${version}" ]; then
-        pid="$(running_pid)"
+    pid="$(running_pid)"
+    # The old process can take a while to stop, and after a repair it has the same version.
+    if [ -n "${pid}" ] && [ "${pid}" != "${old_pid}" ] && [ "$(running_version)" = "${version}" ]; then
         sleep 5
-        if [ -n "${pid}" ] && [ "$(running_pid)" = "${pid}" ]; then
+        if [ "$(running_pid)" = "${pid}" ]; then
             link_version known-good "${version}"
             log "The service runs Kiroshi ${version}."
             exit 0

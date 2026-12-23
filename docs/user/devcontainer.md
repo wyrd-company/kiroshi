@@ -60,7 +60,7 @@ The Agent requests enrollment on first start and waits until a service owner app
 
 Never bake secrets or enrollment codes into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` or `enrollCodeFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
 
-That file replaces every setting the Feature's options made, so put the complete configuration in it. Keep its state under `/var/lib/kiroshi`, or a rebuild loses it and the Agent must enroll again:
+That file replaces every setting the Feature's options made, so put the complete configuration in it. The exception is `dnsName`: with it set, the listening address and the origin stay the Feature's. Keep its state under `/var/lib/kiroshi`, or a rebuild loses it and the Agent must enroll again:
 
 - Set `state: /var/lib/kiroshi`. A Controller keeps its state there. An Agent keeps its key there too, or in `/var/lib/kiroshi/agent` in combined mode.
 - `agent.state` in the file overrides that directory for the Agent, and `KIROSHI_AGENT_STATE` overrides both. An Agent that uses either is safe as long as that directory is under `/var/lib/kiroshi`.
@@ -104,4 +104,4 @@ The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var
 
 ## Verify the setup
 
-In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. With `dnsName`, use `https://<dnsName>` in both places: the loopback address answers the health check, but Desktop cannot open it. In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).
+In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. With `dnsName`, use `https://<dnsName>` in both places: the loopback address answers the health check, but Desktop cannot open it. For that address, `<dnsName>` must resolve in the container and on Desktop's machine, and both must trust the certificate that Caddy uses. If the check reports a name or certificate error, fix that in the setup of the [Caddy Feature](https://github.com/wyrd-company/devcontainers/tree/main/src/features/caddy). In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).

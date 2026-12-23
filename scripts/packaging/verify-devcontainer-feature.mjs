@@ -436,6 +436,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // An installation that lost its Node.js is installed again.
   execUser(mounted, "sh", "-c", "rm $(readlink -f ~/.local/share/kiroshi/current/node)");
   const beforeRepair = serviceProcess(mounted).pid;
+  // The old process stops slowly, which must not be taken for the new one.
+  docker("exec", "-d", "-u", USER, mounted, "sh", "-c", `kill -STOP ${beforeRepair}; sleep 30; kill -CONT ${beforeRepair}`);
   assert.equal(asUser(mounted, "kiroshi-update", version).status, 0);
   assert.match(execUser(mounted, "kiroshi", "version"), /kiroshi/u);
   assert.notEqual(serviceProcess(mounted).pid, beforeRepair, "the service must move to the new Node.js");
