@@ -918,7 +918,7 @@ test("the Dev Container Feature's launcher keeps user settings above the Feature
 const args = process.argv.slice(2);
 if (args[0] === "config") process.exit(spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" }).status ?? 1);
 const { KIROSHI_AGENT_SERVER: server = null, KIROSHI_AGENT_ENROLL_CODE_FILE: enroll = null } = process.env;
-require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args, server, enroll }));
+require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args, server, enroll, ...(process.env.KIROSHI_LISTEN === ":4000" && { malformedListen: true }) }));
 `,
   );
   const enrollFile = join(root, "enroll.code");
@@ -988,6 +988,8 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
   // With dnsName, the address that Caddy proxies to wins over every other source, except in an Agent, which has none.
   const listen = "127.0.0.1:3780";
   assert.deepEqual(launch({ listen, env: { KIROSHI_LISTEN: "127.0.0.1:4000" } }).args, ["run", "--listen", listen, "--retry-enroll"]);
+  // Kiroshi checks a variable before a flag replaces it, so a malformed one must not reach it.
+  assert.equal(launch({ listen, env: { KIROSHI_LISTEN: ":4000" } }).malformedListen, undefined);
   writeFileSync(configFile, `role: controller\nstate: ${root}\nlisten: 127.0.0.1:4000\n`);
   assert.deepEqual(launch({ listen, configFile }).args, ["run", "--config", configFile, "--listen", listen, "--retry-enroll"]);
   assert.deepEqual(launch({ listen, env: { KIROSHI_ROLE: "agent", KIROSHI_AGENT_CONTROLLER: "https://kiroshi.lan", KIROSHI_AGENT_SERVER: "http://127.0.0.1:3773" } }).args, run);

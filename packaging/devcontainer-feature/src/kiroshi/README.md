@@ -48,12 +48,16 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `/etc/kiroshi/config.yml` | The options, as Kiroshi's lowest configuration layer |
 | `~/.config/kiroshi/config.yml` | Your own settings, which override the options |
 | `/var/lib/kiroshi` | State, on the declared volume |
-| `~/.local/share/kiroshi` | Installed versions |
+| `~/.local/share/kiroshi` | Installed versions; a mount over it hides the version that the image installed |
 | `/run/service/kiroshi` | The running s6 service |
+
+## Environment variables
+
+The service reads `KIROSHI_*` variables from the container's environment, so set them in `containerEnv`. It does not see `remoteEnv`.
 
 ## Integrations
 
-- **Caddy:** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`.
+- **Caddy:** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`. Leave `origin` out, or set it to that address.
 - **[Ansible](https://www.ansible.com):** with the Ansible Feature installed, Kiroshi starts only after `ansible-setup` succeeds.
 - **Secrets:** your own configuration file can read the client secret and the enrollment code from [OpenBao](https://openbao.org), or from a command, so that neither is written to disk.
 

@@ -150,7 +150,10 @@ if [ -n "${dns_name}" ]; then
     esac
     [ -d /etc/caddy/conf.d ] || err "dnsName requires the Caddy Feature and its /etc/caddy/conf.d directory."
     [ -d /etc/caddy/required-hosts.d ] || err "dnsName requires a Caddy Feature version with DNS readiness support."
+    # Kiroshi answers only the host of its origin, so any other one would leave the Caddy site refused.
     origin="${origin:-https://${dns_name}}"
+    [[ "${origin,,}" =~ ^https://"${dns_name,,}"(:443)?/?$ ]] \
+        || err "With dnsName, origin must be https://${dns_name}. Leave origin out to get that."
 fi
 origin="${origin:-http://127.0.0.1:${port}}"
 if [ "${role}" = combined ]; then
@@ -251,7 +254,7 @@ check_options 'if .role == "agent" then {agent: {controller: "https://controller
 # on an HTTPS or loopback origin.
 # shellcheck disable=SC2016
 [ "${role}" != combined ] || check_options --arg server "${server_url}" \
-    'if .origin | test("^(https:|http://(localhost|127\\.|\\[::1\\]))"; "i") then
+    'if .origin | test("^(https:|http://(localhost|127(\\.[0-9]+){3}|\\[::1\\])(:|/|$))"; "i") then
         {oidc: {issuer: "https://idp.invalid", "client-id": "stand-in"}} * . * {agent: {server: $server}}
     else {role: "agent", state, agent: {controller: "https://controller.lan", server: $server}} end'
 

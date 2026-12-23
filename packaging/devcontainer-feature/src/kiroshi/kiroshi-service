@@ -4,8 +4,17 @@ set -euo pipefail
 
 # shellcheck source=/dev/null
 source "${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
+# A volume or bind mount over the home hides what the image installed there.
+if [ ! -x "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current/node" ]; then
+    echo "[kiroshi] ERROR: No Kiroshi in ${KIROSHI_SERVICE_HOME}/.local/share/kiroshi. If a mount covers that directory, run kiroshi-update." >&2
+    sleep 10
+    exit 1
+fi
 version_dir="$(readlink -f "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current")"
 kiroshi() { "${version_dir}/node" "${version_dir}/bin/kiroshi" "$@"; }
+
+# The Caddy site proxies to this address, so nothing else may change it.
+[ -z "${KIROSHI_FEATURE_LISTEN:-}" ] || unset KIROSHI_LISTEN
 
 args=()
 config_file="${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}"
@@ -31,7 +40,6 @@ if [ -z "${config_file}" ] && [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     fi
 fi
 
-# The Caddy site proxies to this address, so nothing else may change it.
 if [ -n "${KIROSHI_FEATURE_LISTEN:-}" ] && ! settings_say '.config.role == "agent"'; then
     args+=(--listen "${KIROSHI_FEATURE_LISTEN}")
 fi

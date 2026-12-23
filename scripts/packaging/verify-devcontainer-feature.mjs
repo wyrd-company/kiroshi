@@ -327,6 +327,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     // Lists as JSON; the cli part passes them comma-separated. Options of other roles are ignored.
     buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", _REMOTE_USER: "1000", SERVERURL: "unused", PAIRINGORIGINS: '["HTTPS:\\/\\/sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "-sample-owner", "sample two" ]' } }),
     // Sign-in may come from the user's own configuration, so these alone must build.
+    buildFeatureImage({ tag: tag("localhost-name"), options: { VERSION: version, ORIGIN: "http://localhost.lan:3780" } }),
     buildFeatureImage({ tag: tag("pairing-only"), options: { VERSION: version, PAIRINGORIGINS: "https://sample.lan:3773" } }),
     buildFeatureImage({ tag: tag("agent-options"), options: { VERSION: version, ROLE: "agent", CONTROLLERORIGIN: "https://sample.lan", HOST: "::1", PORT: "unused", ORIGIN: "unused", OWNERS: "[", OIDCISSUER: "unused" } }),
     // The Dev Container CLI changes the user's ID after the Features are installed.
@@ -371,7 +372,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // A volume kept from another user ID is handed to the service user.
   const remapped = `kiroshi-devc-remap-${runId}`;
   createdContainers.push(remapped);
-  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=127.0.0.1:4000", "--entrypoint", "bash", tag("integrated"), "-c",
+  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=:4000", "--entrypoint", "bash", tag("integrated"), "-c",
     "touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
   const blocked = `kiroshi-devc-blocked-${runId}`;
   createdContainers.push(blocked);
@@ -387,6 +388,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   docker("exec", "-d", remapped, "sh", "-c",
     "printf '{\\n local_certs\\n skip_install_trust\\n}\\nimport /etc/caddy/conf.d/*.caddy\\n' > /tmp/Caddyfile && exec caddy run --adapter caddyfile --config /tmp/Caddyfile");
   await waitUntil(() => JSON.parse(execUser(remapped, "curl", "-fsSk", "--resolve", "kiroshi.example.lan:443:127.0.0.1", "https://kiroshi.example.lan/healthz")).version === nextVersion, "health through Caddy");
+  // Only the origin's own host is answered beyond the health check, so 421 would mean the wrong origin.
+  const status = (...args) => execUser(remapped, "curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", ...args);
+  assert.notEqual(status("--resolve", "kiroshi.example.lan:443:127.0.0.1", "https://kiroshi.example.lan/"), "421");
+  assert.equal(status("-H", "Host: other.example.lan", "http://127.0.0.1:3780/"), "421");
   console.log("PASS install: serves dnsName through Caddy");
   // Both times count from the host's boot. s6-rc's log cannot show the order: it announces a dependent
   // service before it reports that the one it waited for succeeded.
@@ -404,13 +409,23 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   createdContainers.push(minimal);
   docker("run", "-d", "--name", minimal, tag("no-sudo"));
   await waitUntil(() => serviceProcess(minimal)?.version === version, "service on an image that had no sudo");
-  const status = docker("exec", "-u", "sample", minimal, "kiroshi-update", "--status");
-  assert.match(status, new RegExp(`running version: ${version}\n`, "u"));
+  const shownStatus = docker("exec", "-u", "sample", minimal, "kiroshi-update", "--status");
+  assert.match(shownStatus, new RegExp(`running version: ${version}\n`, "u"));
   const updated = spawnSync("docker", ["exec", "-u", "sample", minimal, "kiroshi-update", nextVersion], { encoding: "utf8" });
   assert.equal(updated.status, 0, updated.stderr);
   assert.equal(serviceProcess(minimal).version, nextVersion);
   assert.notEqual(spawnSync("docker", ["exec", "-u", "sample", minimal, "sudo", "-n", "/command/s6-svc", "-d", SERVICE]).status, 0, "only the restart is granted");
   console.log("PASS install: updates as another service user on an image that had no sudo, with ~/.local behind a link");
+
+  // An empty mount over the home leaves no Kiroshi: the service says so, and kiroshi-update installs one.
+  const mounted = `kiroshi-devc-mounted-home-${runId}`;
+  createdContainers.push(mounted);
+  docker("run", "-d", "--name", mounted, "--tmpfs", `/home/${USER}:exec,uid=1000,gid=1000,mode=0755`, tag("plain"));
+  await waitUntil(() => /No Kiroshi in .*run kiroshi-update/u.test(s6Log(mounted)), "the report of a hidden installation");
+  const repaired = asUser(mounted, "kiroshi-update", version);
+  assert.equal(repaired.status, 0, repaired.stderr);
+  await waitUntil(() => serviceProcess(mounted)?.version === version, "service from a mounted home");
+  console.log("PASS install: reports an installation that a mounted home hides, and installs one there");
 
   const refused = [
     [["9.9.9"], /not published/u],
