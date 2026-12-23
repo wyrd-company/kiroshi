@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stages Kiroshi's Dev Container Feature and collection metadata pinned to the exact npm package
+// Stages Kiroshi's Dev Container Feature and collection metadata, annotated with the npm package
 // version and SHA-512 integrity in intentional-release-npm.json, pushes ONLY candidate tags to
 // GHCR (with `{}` as each manifest's OCI config as required by docker buildx imagetools), and
 // writes both manifest digests to the files requested by intentional-release's build.yml.

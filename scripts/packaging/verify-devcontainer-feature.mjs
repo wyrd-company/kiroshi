@@ -1,40 +1,60 @@
 #!/usr/bin/env node
 // Live Docker verification suite for the Kiroshi Dev Container Feature
-// (`packaging/devcontainer-feature/src/kiroshi/`).
+// (`packaging/devcontainer-feature/src/kiroshi/`) on the s6-overlay base image it requires.
 //
-// Verifies:
-//   1. Base image without Node.js 26 (`node:24-bookworm-slim`, lacking `curl`, `xz`, and `libatomic1`):
-//      Feature `install.sh` provisions Node.js `26.14.0` cleanly and wraps `kiroshi` so plain
-//      `kiroshi version --json` runs on Node.js `26.14.0` while default `node` remains v24.
-//   2. Real combined-mode Dev Container: clean build installing exact pinned @wyrd-company/kiroshi
-//      with integrity check, non-root development user (`dev`), scoped named volume, forwarded
-//      endpoint, bounded startup via `post-start.sh`, idempotent repeat start reusing one supervisor,
-//      OIDC sign-in + local T3 Code server pairing + pinned stateful plugin (`example.memo@1.0.0`)
-//      write, child SIGKILL single replacement, intentional stop staying stopped, and container
-//      rebuild preserving signing identity, pairing, plugin, and retained state without reinstallation.
-//   3. Agent-only Dev Container (`ROLE=agent`): explicitly fails `post-start.sh` (exit 2) when
-//      unenrolled with a missing configured `enrollCodeFile`; once enrolled, connects to a shared
-//      Controller alongside a local T3 Code server, starts NO frontend HTTP listener and NO
-//      scheduler, keeps one supervised Agent, pairs and acknowledges `example.memo@1.0.0`, writes
-//      durable plugin state, and across a container rebuild reconnects with its retained Ed25519
-//      key, reconciles its assignments without reinstalling the plugin, and reads back retained
-//      state while the shared Controller keeps serving uninterrupted.
+// Usage: verify-devcontainer-feature.mjs [install|combined|agent]
+//
+// Without an argument the three parts run at the same time, each with its own stand-in npm registry,
+// network, containers and volumes:
+//   - install: options, refusals and the files the installer writes; the service user's environment;
+//     a changed user ID; the update command's refusals and its report of a release that cannot start.
+//   - combined: OIDC sign-in, local Agent, paired stateful plugin (`example.memo@1.0.0`), crash
+//     recovery, intentional stop, an update in the running container, and a rebuild.
+//   - agent: an Agent-only container on a shared Controller, a late enrollment code, an update in the
+//     running container, and a rebuild, with the same Agent identity and plugin state throughout.
 //
 // Cleans up EVERY container, image, volume, network, and temp directory it creates.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { fetchAsset, openWatch } from "../../packages/service/test/support/desktop.mjs";
 import { buildKiroshiImage } from "./build-image.mjs";
 import { packKiroshiNpm } from "./pack-npm.mjs";
+import { FEATURE_BASE_IMAGE } from "./stand-in-npm-registry.mjs";
 import { writeSyntheticMemoPlugin } from "./synthetic-t3-server.mjs";
 
+const PARTS = ["install", "combined", "agent"];
+const part = process.argv[2] ?? null;
+if (part === null) {
+  const codes = await Promise.all(
+    PARTS.map(
+      (name) =>
+        new Promise((done) => {
+          const child = spawn(process.execPath, [fileURLToPath(import.meta.url), name], { stdio: ["ignore", "pipe", "pipe"] });
+          for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+            from.on("data", (chunk) => to.write(String(chunk).replace(/^(?=.)/gmu, `[${name}] `)));
+          }
+          child.on("close", (code) => done(code));
+        }),
+    ),
+  );
+  const failed = PARTS.filter((_, index) => codes[index] !== 0);
+  console.log(failed.length === 0 ? "ALL DEV CONTAINER FEATURE VERIFICATION CHECKS PASSED" : `FAILED: ${failed.join(", ")}`);
+  process.exit(failed.length === 0 ? 0 : 1);
+}
+if (!PARTS.includes(part)) {
+  console.error(`Unknown part ${JSON.stringify(part)}. Expected ${PARTS.join(", ")}.`);
+  process.exit(2);
+}
+
+const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FEATURE_SRC = join(REPO_ROOT, "packaging", "devcontainer-feature", "src", "kiroshi");
 const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
@@ -42,6 +62,7 @@ const SYNTHETIC_T3_SCRIPT = join(REPO_ROOT, "scripts", "packaging", "synthetic-t
 const runId = randomBytes(4).toString("hex");
 const scratch = mkdtempSync(join(tmpdir(), `kiroshi-feature-verify-${runId}-`));
 
+let failed = true;
 const createdContainers = [];
 const createdVolumes = [];
 const createdNetworks = [];
@@ -127,40 +148,159 @@ async function oidcSignIn(origin) {
 }
 `;
 
-/** Builds a clean Dev Container image with non-root user `dev` and runs the Feature's `install.sh`. */
-function buildDevContainerWithFeature({ tag, artifact, envOptions, baseImage = "node:26.14.0-bookworm-slim" }) {
+const USER = "vscode";
+const SERVICE = "/run/service/kiroshi";
+// The base image has no Node.js, so the checks use the one the Feature provides.
+const NODE = `/home/${USER}/.local/share/kiroshi/current/node`;
+let registryProcess = null;
+let registryUrl = null;
+
+/** Builds a Dev Container image on the s6-overlay base with the Feature's own `install.sh`. */
+async function buildFeatureImage({ tag, options, before = "", after = "" }) {
   const ctx = mkdtempSync(join(scratch, "devc-ctx-"));
   cpSync(FEATURE_SRC, join(ctx, "feature"), { recursive: true });
-  const tarballName = basename(artifact.tarballPath);
-  cpSync(artifact.tarballPath, join(ctx, tarballName));
-
-  const envLines = Object.entries({
-    _REMOTE_USER: "dev",
-    VERSION: `/tmp/feature-pkg/${tarballName}`,
-    PACKAGEINTEGRITY: artifact.integrity,
-    ...envOptions,
-  })
-    .map(([k, v]) => `${k}=${JSON.stringify(String(v))}`)
+  const env = Object.entries({ _REMOTE_USER: USER, NPMREGISTRY: registryUrl, ...options })
+    .map(([k, v]) => `${k}='${v}'`)
     .join(" ");
-
   writeFileSync(
     join(ctx, "Dockerfile"),
-    `FROM ${baseImage}
-RUN useradd --uid 2000 --create-home --shell /bin/bash dev
+    `FROM ${FEATURE_BASE_IMAGE}
+${before}
 COPY feature/ /tmp/feature/
-COPY ${tarballName} /tmp/feature-pkg/${tarballName}
-RUN chmod +x /tmp/feature/*.sh && env ${envLines} /tmp/feature/install.sh && rm -rf /tmp/feature /tmp/feature-pkg
-USER dev
-WORKDIR /home/dev
-CMD ["sleep", "infinity"]
+RUN ${env} /tmp/feature/install.sh && rm -rf /tmp/feature
+${after}
 `,
   );
-
-  execFileSync("docker", ["build", "-q", "-t", tag, ctx], { stdio: ["ignore", "pipe", "pipe"] });
   createdImages.push(tag);
+  await execFileAsync("docker", ["build", "-q", "-t", tag, ctx], { maxBuffer: 64 * 1024 * 1024 });
+}
+
+/** Runs a command as the development user and returns its result without throwing. */
+const asUser = (name, ...args) => spawnSync("docker", ["exec", "-u", USER, name, ...args], { encoding: "utf8" });
+const execUser = (name, ...args) => docker("exec", "-u", USER, name, ...args);
+const sudoS6 = (name, ...args) => execUser(name, "sudo", "-n", `/command/${args[0]}`, ...args.slice(1), SERVICE);
+/** PID and version of the Kiroshi process that s6 runs, or null. */
+function serviceProcess(name) {
+  const res = asUser(name, "pgrep", "-af", "/share/kiroshi/versions/[^/ ]+/node [^ ]+ run( |$)");
+  const lines = res.stdout.trim().split("\n").filter((line) => line && !line.includes("pgrep"));
+  assert.ok(lines.length <= 1, `expected one Kiroshi service, got:\n${res.stdout}`);
+  const match = /^(\d+) .*\/versions\/([^/]+)\/node /u.exec(lines[0] ?? "");
+  return match ? { pid: Number(match[1]), version: match[2] } : null;
+}
+
+async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) {
+  const tag = (name) => `kiroshi-devc-${name}:${runId}`;
+  const inImage = (image, script) => docker("run", "--rm", "--user", USER, "--entrypoint", "bash", image, "-c", script);
+
+  // Refusals: each installer run must fail with its own message, before it changes anything.
+  const refusals = [
+    [{ ROLE: "server" }, /Invalid role/u],
+    [{ PORT: "70000" }, /port must be/u],
+    [{ VERSION: "newest" }, /not 'latest' or an exact version/u],
+    [{ PACKAGEINTEGRITY: artifact.integrity }, /requires an exact version/u],
+    [{ VERSION: version, PACKAGEINTEGRITY: "sha512-AAAA" }, /does not match packageIntegrity/u],
+    [{ SERVICEUSER: "nobody-here" }, /does not exist/u],
+    [{ CACERT: "/tls/{x}" }, /must not contain/u],
+    [{ OWNERS: "alice" }, /OWNERS must be a JSON array/u],
+    [{ ROLE: "agent", DNSNAME: "kiroshi.example.lan" }, /dnsName requires the combined or controller role/u],
+    [{ DNSNAME: "kiroshi.example.lan" }, /requires the Caddy Feature/u],
+  ];
+  const caddyDirs = "RUN mkdir -p /etc/caddy/conf.d /etc/caddy/required-hosts.d";
+  const ansible = "RUN mkdir -p /etc/s6-overlay/s6-rc.d/ansible-setup";
+  const unsupported = await execFileAsync("docker", [
+    "run", "--rm", "-v", `${FEATURE_SRC}:/feature:ro`, "node:26.14.0-bookworm-slim", "bash", "/feature/install.sh",
+  ]).then(() => null, (error) => error);
+  assert.match(unsupported?.stderr ?? "", /requires an s6-overlay 3 image/u);
+  await Promise.all([
+    ...refusals.map(async ([options, message]) => {
+      const env = Object.entries({ _REMOTE_USER: USER, NPMREGISTRY: registryUrl, ...options }).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
+      const error = await execFileAsync("docker", [
+        "run", "--rm", ...env, "-v", `${FEATURE_SRC}:/feature:ro`, "--entrypoint", "bash", FEATURE_BASE_IMAGE, "/feature/install.sh",
+      ]).then(() => null, (e) => e);
+      assert.match(error?.stderr ?? "", message, `expected ${JSON.stringify(options)} to be refused`);
+    }),
+    buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, ROLE: "controller" } }),
+    // The Dev Container CLI changes the user's ID after the Features are installed.
+    buildFeatureImage({
+      tag: tag("integrated"),
+      options: { ROLE: "controller", DNSNAME: "kiroshi.example.lan" },
+      before: `${caddyDirs}\n${ansible}`,
+      after: `RUN usermod --uid 1500 ${USER} && chown -R 1500 /home/${USER} && rm -rf /etc/s6-overlay/s6-rc.d/ansible-setup`,
+    }),
+  ]);
+  console.log(`PASS install: refused an image without s6-overlay and ${refusals.length} invalid option sets`);
+
+  const edge = "/etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup";
+  assert.equal(inImage(tag("plain"), `test ! -e ${edge} && test ! -e /etc/caddy && echo ok`), "ok");
+  assert.equal(inImage(tag("integrated"), `test -e ${edge} && echo ok`), "ok");
+  assert.match(inImage(tag("integrated"), "cat /etc/caddy/conf.d/kiroshi.caddy"), /^kiroshi\.example\.lan \{\n\s+reverse_proxy 127\.0\.0\.1:3780\n\}$/u);
+  assert.equal(inImage(tag("integrated"), "cat /etc/caddy/required-hosts.d/kiroshi.host"), "kiroshi.example.lan");
+  assert.equal(inImage(tag("integrated"), "jq -r .origin /etc/kiroshi/config.yml"), "https://kiroshi.example.lan");
+  assert.equal(inImage(tag("integrated"), "kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`, "the default version is latest");
+  console.log("PASS install: latest by default, Ansible dependency and Caddy site only when those Features are present");
+
+  const name = `kiroshi-devc-install-${runId}`;
+  createdContainers.push(name);
+  docker("run", "-d", "--name", name, "-e", "SAMPLE_RUNTIME_VALUE=sample", tag("plain"));
+  const health = () => {
+    const res = asUser(name, "curl", "-fsS", "http://127.0.0.1:3780/healthz");
+    return res.status === 0 ? JSON.parse(res.stdout) : null;
+  };
+  await waitUntil(health, "Controller under s6");
+  const { pid } = serviceProcess(name);
+  const env = execUser(name, "cat", `/proc/${pid}/environ`).split("\0");
+  for (const entry of [`HOME=/home/${USER}`, `USER=${USER}`, "SAMPLE_RUNTIME_VALUE=sample"]) assert.ok(env.includes(entry), `service environment lacks ${entry}`);
+  assert.equal(docker("exec", name, "stat", "-c", "%U", `/proc/${pid}`), USER);
+  assert.match(docker("exec", name, "ss", "-ltnH", "sport = :3780"), /127\.0\.0\.1:3780/u);
+  assert.equal(asUser(name, "sudo", "-n", "/bin/true").status !== 0, true, "the Feature must not widen sudo");
+  console.log("PASS install: runs as the development user with its environment, on loopback, without wider sudo");
+
+  // A volume kept from another user ID is handed to the service user.
+  const remapped = `kiroshi-devc-remap-${runId}`;
+  createdContainers.push(remapped);
+  docker("run", "-d", "--name", remapped, "--entrypoint", "bash", tag("integrated"), "-c",
+    "rm /etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup; touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
+  await waitUntil(() => serviceProcess(remapped), "service under a changed user ID");
+  await waitUntil(() => asUser(remapped, "curl", "-fsS", "http://127.0.0.1:3780/healthz").status === 0, "health under a changed user ID");
+  assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/old"), "1500");
+  console.log("PASS install: state follows a changed user ID");
+
+  const refused = [
+    [["9.9.9"], /not published/u],
+    [["../evil"], /not 'latest' or an exact version/u],
+    [["--unknown"], /usage/u],
+  ];
+  for (const [args, message] of refused) {
+    const res = asUser(name, "kiroshi-update", ...args);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, message);
+  }
+  const asRoot = spawnSync("docker", ["exec", "-u", "root", name, "kiroshi-update"], { encoding: "utf8" });
+  assert.match(asRoot.stderr, /without sudo/u);
+  assert.equal(serviceProcess(name).pid, pid, "a refused update must not touch the running service");
+
+  // Queue without restarting, then report a release that installs but cannot run.
+  assert.equal(asUser(name, "kiroshi-update", "--no-restart", nextVersion).status, 0);
+  assert.equal(serviceProcess(name).pid, pid);
+  assert.match(execUser(name, "kiroshi-update", "--status"), new RegExp(`selected version: ${nextVersion}\nrunning version: ${version}`, "u"));
+  assert.equal(asUser(name, "kiroshi-update", version).status, 0);
+  const broken = asUser(name, "kiroshi-update", brokenVersion);
+  assert.equal(broken.status, 1, broken.stdout);
+  assert.match(broken.stderr, new RegExp(`does not stay running.*kiroshi-update ${version}`, "u"));
+  assert.equal(asUser(name, "kiroshi-update", version).status, 0);
+  await waitUntil(() => health()?.version === version, "health after going back");
+  const installed = execUser(name, "ls", `/home/${USER}/.local/share/kiroshi/versions`).split("\n");
+  assert.deepEqual(installed.sort(), [version, brokenVersion].sort(), "only the selected and previous versions are kept");
+  console.log("PASS install: refused bad updates, queued one, reported a release that cannot run, and went back");
 }
 
 function cleanup() {
+  if (process.exitCode || failed) {
+    for (const name of createdContainers) {
+      const logs = spawnSync("docker", ["logs", "--tail", "25", name], { encoding: "utf8" });
+      if (logs.status === 0) console.error(`--- ${name}\n${logs.stdout}${logs.stderr}`);
+    }
+  }
   for (const name of createdContainers.reverse()) {
     try {
       execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });
@@ -181,20 +321,51 @@ function cleanup() {
       execFileSync("docker", ["rmi", "-f", img], { stdio: "ignore" });
     } catch {}
   }
+  registryProcess?.kill();
   rmSync(scratch, { recursive: true, force: true });
 }
 
 try {
-  const version = `0.1.0-feat.${runId}`;
+  // nextVersion is `latest`. brokenVersion installs, but its service exits as a broken release would.
+  const version = `0.3.0-feat.${runId}`;
+  const nextVersion = `0.4.0-feat.${runId}`;
+  const brokenVersion = `0.3.5-feat.${runId}`;
   const dist = makeSyntheticDist(join(scratch, "dist"), `feature-${runId}`);
   const packOut = join(scratch, "npm-out");
-  const artifact = packKiroshiNpm({
-    version,
-    frontendDist: dist,
-    releaseInputFile: RELEASE_INPUT,
-    outDir: packOut,
+  const pack = (v) => packKiroshiNpm({ version: v, frontendDist: dist, releaseInputFile: RELEASE_INPUT, outDir: join(packOut, v) });
+  const artifact = pack(version);
+  const artifacts = [artifact];
+  if (part === "install") {
+    const broken = pack(brokenVersion);
+    const dir = join(scratch, "broken");
+    mkdirSync(dir);
+    execFileSync("tar", ["-xzf", broken.tarballPath, "-C", dir]);
+    const bin = join(dir, "package", "bin", "kiroshi-service.mjs");
+    writeFileSync(bin, readFileSync(bin, "utf8").replace("\n", '\nif (process.argv[2] === "run") process.exit(3);\n'));
+    execFileSync("tar", ["-czf", broken.tarballPath, "-C", dir, "package"]);
+    broken.integrity = `sha512-${createHash("sha512").update(readFileSync(broken.tarballPath)).digest("base64")}`;
+    writeFileSync(join(packOut, brokenVersion, "npm-artifact.json"), JSON.stringify(broken));
+    artifacts.push(broken);
+  }
+  artifacts.push(pack(nextVersion));
+
+  // A separate process, because this one blocks on Docker. The bridge gateway is reachable from image
+  // builds and from containers on any network of this Docker engine.
+  const gateway = docker("network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}");
+  registryProcess = spawn(
+    process.execPath,
+    [join(REPO_ROOT, "scripts", "packaging", "stand-in-npm-registry.mjs"), gateway, "0", ...artifacts.map((a) => join(packOut, a.version, "npm-artifact.json"))],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  registryUrl = await new Promise((done, reject) => {
+    registryProcess.stdout.once("data", (chunk) => done(String(chunk).trim()));
+    registryProcess.once("exit", (code) => reject(new Error(`stand-in npm registry exited (${code})`)));
   });
 
+  if (part === "install") {
+    await verifyInstall({ version, nextVersion, brokenVersion, artifact });
+    failed = false;
+  } else {
   // Prepare synthetic stateful plugin `example.memo@1.0.0` and persistent synthetic T3 session dir.
   const memoDir = writeSyntheticMemoPlugin(join(scratch, "plugin-memo"));
   execFileSync("chmod", ["0755", memoDir]);
@@ -202,26 +373,6 @@ try {
   const t3StateDir = join(scratch, "t3-state");
   mkdirSync(t3StateDir, { recursive: true });
   execFileSync("chmod", ["0777", t3StateDir]);
-
-  // =========================================================================
-  // 0. CLEAN PROVISIONING ON BASE IMAGE LACKING NODE 26 (`node:24-bookworm-slim`)
-  // =========================================================================
-  const node24Tag = `kiroshi-devc-node24:${runId}`;
-  buildDevContainerWithFeature({
-    tag: node24Tag,
-    artifact,
-    baseImage: "node:24-bookworm-slim",
-    envOptions: {
-      NODEVERSION: "26.14.0",
-      ROLE: "combined",
-    },
-  });
-  const baseNodeVer = docker("run", "--rm", node24Tag, "node", "-v");
-  assert.match(baseNodeVer, /^v24\./u, `expected default node v24 on node:24-bookworm-slim, got ${baseNodeVer}`);
-  const kiroshiOn24 = JSON.parse(docker("run", "--rm", node24Tag, "kiroshi", "version", "--json"));
-  assert.equal(kiroshiOn24.version, version);
-  assert.equal(kiroshiOn24.node, "26.14.0", "Feature wrapper must run kiroshi on provisioned Node.js 26.14.0");
-  console.log(`PASS Dev Container Feature provisioned Node 26.14.0 cleanly on node:24-bookworm-slim (base node=${baseNodeVer})`);
 
   // =========================================================================
   // Shared Docker network, private TLS CA, and synthetic OIDC provider
@@ -295,8 +446,10 @@ try {
     JSON.parse(
       docker(
         "exec",
+        "-u",
+        USER,
         containerName,
-        "node",
+        NODE,
         "-e",
         `${CLIENT_HELPERS}\n(async()=>{\n${code}\n})().then(r=>console.log(JSON.stringify(r??{ok:true}))).catch(e=>{console.error(e);process.exit(1);});`,
       ),
@@ -306,8 +459,10 @@ try {
     const args = [
       "exec",
       "-d",
+      "-u",
+      USER,
       containerName,
-      "node",
+      NODE,
       "/opt/test/synthetic-t3-server.mjs",
       "--env-id",
       envId,
@@ -324,7 +479,7 @@ try {
     docker(...args);
     await waitUntil(() => {
       try {
-        const out = docker("exec", containerName, "node", "-e", `fetch("http://127.0.0.1:3773/.well-known/t3/environment").then(r=>r.status===200?console.log("ok"):process.exit(1))`);
+        const out = execUser(containerName, NODE, "-e", `fetch("http://127.0.0.1:3773/.well-known/t3/environment").then(r=>r.status===200?console.log("ok"):process.exit(1))`);
         return out === "ok";
       } catch {
         return false;
@@ -332,23 +487,17 @@ try {
     }, `local synthetic T3 server inside ${containerName}`);
   };
 
+  if (part === "combined") {
   // =========================================================================
   // 1. REAL COMBINED-MODE DEV CONTAINER LIFECYCLE, PAIRED PLUGIN & REBUILD
   // =========================================================================
   const combinedPort = await freePort();
   const combinedOrigin = `http://127.0.0.1:${combinedPort}`;
   const combinedTag = `kiroshi-devc-combined:${runId}`;
-  buildDevContainerWithFeature({
+  // OIDC arrives from the container environment, so serverUrl is applied at startup.
+  await buildFeatureImage({
     tag: combinedTag,
-    artifact,
-    envOptions: {
-      ROLE: "combined",
-      PORT: String(combinedPort),
-      ORIGIN: combinedOrigin,
-      SERVERURL: "http://127.0.0.1:3773",
-      READYTIMEOUTMS: "15000",
-      MAXRESTARTS: "3",
-    },
+    options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "combined", HOST: "0.0.0.0", PORT: combinedPort },
   });
 
   const combinedVol = `kiroshi-state-devc-combined-${runId}`;
@@ -397,26 +546,13 @@ try {
     token: "pair-devc-comb-1",
   });
 
-  // Check user and package version inside dev container.
-  assert.equal(docker("exec", devC1, "whoami"), "dev");
-  const verJson = JSON.parse(docker("exec", devC1, "kiroshi", "version", "--json"));
-  assert.equal(verJson.version, version);
-
-  // Run postStartCommand hook as dev user.
-  const start1 = JSON.parse(docker("exec", devC1, "/usr/local/share/kiroshi/post-start.sh"));
-  assert.equal(start1.running, true);
-  assert.equal(start1.reused, false);
-  assert.equal(start1.state, "ready");
-  assert.equal(start1.role, "combined");
-
-  // Repeat postStartCommand -> must reuse exact same supervisor & child!
-  const start2 = JSON.parse(docker("exec", devC1, "/usr/local/share/kiroshi/post-start.sh"));
-  assert.equal(start2.reused, true);
-  assert.equal(start2.supervisorPid, start1.supervisorPid);
-  assert.equal(start2.childPid, start1.childPid);
+  const healthz = async () => (await fetch(`${combinedOrigin}/healthz`)).json();
+  await waitUntil(healthz, "combined service under s6");
+  const first = serviceProcess(devC1);
+  assert.equal(first.version, version);
 
   // Verify forwarded endpoint serves signed frontend & healthz.
-  const h1 = await (await fetch(`${combinedOrigin}/healthz`)).json();
+  const h1 = await healthz();
   assert.equal(h1.version, version);
   const w1 = await openWatch(combinedOrigin);
   assert.ok(w1, "Desktop signed watch must verify Dev Container forwarded endpoint");
@@ -424,31 +560,10 @@ try {
   assert.equal(JSON.parse(asset1.body.toString("utf8")).origin, combinedOrigin);
   w1.close();
 
-  // Exercise REAL combined mode: OIDC sign-in, mint local Agent enrollment code, restart with
-  // the one-time code file, approve local Agent, pair local T3 server, install/trust/grant/enable/
+  // Exercise REAL combined mode: OIDC sign-in, approve the local
+  // Agent that requested enrollment, pair local T3 server, install/trust/grant/enable/
   // confirm-reach/bind `example.memo@1.0.0`, and write durable state!
-  const { session: combSession, code: combEnrollCode } = runInContainerJson(
-    devC1,
-    `
-      const origin = ${JSON.stringify(combinedOrigin)};
-      const session = await oidcSignIn(origin);
-      const en = await apiCall(origin, "agents/enrollment-codes", {
-        method: "POST",
-        session,
-        body: { name: "DevC Combined Local Agent", ttlSeconds: 600 },
-      });
-      if (en.status !== 200 && en.status !== 201) throw new Error("enroll failed: " + JSON.stringify(en));
-      return { session, code: en.body.code };
-    `,
-  );
-  docker("exec", devC1, "/usr/local/share/kiroshi/stop.sh");
-  docker("exec", devC1, "bash", "-c", `printf '%s' ${JSON.stringify(combEnrollCode)} > /tmp/comb-enroll.code && chmod 0600 /tmp/comb-enroll.code`);
-  const startEnrolled = JSON.parse(
-    docker("exec", "-e", "KIROSHI_AGENT_ENROLL_CODE_FILE=/tmp/comb-enroll.code", devC1, "/usr/local/share/kiroshi/post-start.sh"),
-  );
-  assert.equal(startEnrolled.running, true);
-  assert.equal(startEnrolled.state, "ready");
-  docker("exec", devC1, "rm", "-f", "/tmp/comb-enroll.code");
+  const { session: combSession } = runInContainerJson(devC1, `return { session: await oidcSignIn(${JSON.stringify(combinedOrigin)}) };`);
 
   const combSetup = runInContainerJson(
     devC1,
@@ -535,46 +650,9 @@ try {
     `,
   );
   assert.equal(combSetup.written, true);
-
-  // Kill service child (SIGKILL) -> supervisor creates single replacement and restores health.
-  docker("exec", devC1, "node", "-e", `process.kill(${startEnrolled.childPid}, "SIGKILL")`);
-  const afterCrash = await waitUntil(() => {
-    const st = JSON.parse(docker("exec", devC1, "/usr/local/share/kiroshi/status.sh"));
-    return st.running && st.state === "ready" && st.childPid && st.childPid !== startEnrolled.childPid ? st : null;
-  }, "Dev Container supervisor child replacement");
-  assert.equal(afterCrash.supervisorPid, startEnrolled.supervisorPid);
-  assert.equal(afterCrash.restarts, 1);
-  const hAfterCrash = await (await fetch(`${combinedOrigin}/healthz`)).json();
-  assert.equal(hAfterCrash.fingerprint, h1.fingerprint);
-
-  // Intentional stop via stop.sh -> stays stopped!
-  const stopRes = JSON.parse(docker("exec", devC1, "/usr/local/share/kiroshi/stop.sh"));
-  assert.equal(stopRes.stopped, true);
-  await sleep(400);
-  const stAfterStop = JSON.parse(docker("exec", devC1, "/usr/local/share/kiroshi/status.sh"));
-  assert.equal(stAfterStop.running, false);
-  assert.equal(stAfterStop.state, "stopped");
-  console.log("PASS combined Dev Container: idempotent start, paired example.memo@1.0.0 write, crash recovery, and intentional stop verified");
-
-  // Rebuild Dev Container (destroy devC1, start fresh devC2 with SAME scoped volume, NO plugin reinstall!).
-  docker("rm", "-f", devC1);
-  const devC2 = `kiroshi-devc-comb-2-${runId}`;
-  launchCombinedDevC(devC2);
-  await startLocalT3InContainer(devC2, {
-    envId: "env-devc-comb-1",
-    label: "DevC Combined T3",
-    stateFile: "/var/lib/t3-state/comb-sessions.json",
-  });
-  const rebuildStart = JSON.parse(docker("exec", devC2, "/usr/local/share/kiroshi/post-start.sh"));
-  assert.equal(rebuildStart.running, true);
-  assert.equal(rebuildStart.state, "ready");
-  const hRebuild = await (await fetch(`${combinedOrigin}/healthz`)).json();
-  assert.equal(hRebuild.fingerprint, h1.fingerprint, "signing identity must persist across Dev Container rebuild");
-  assert.equal(hRebuild.build, h1.build);
-
-  // Repeat paired plugin operation after rebuild WITHOUT reinstalling plugins or re-pairing!
-  const combRead = runInContainerJson(
-    devC2,
+  const readCombinedMemo = (container, callId) =>
+    runInContainerJson(
+    container,
     `
       const origin = ${JSON.stringify(combinedOrigin)};
       const session = ${JSON.stringify(combSetup.session)};
@@ -590,7 +668,7 @@ try {
         session,
         v1: true,
         body: {
-          callId: "devc-comb-read-2",
+          callId: ${JSON.stringify(callId)},
           operation: "example.memo/v1/kv",
           target: { kind: "server", environmentId: "env-devc-comb-1" },
           input: { key: "devc-comb" },
@@ -600,18 +678,63 @@ try {
       return r.body;
     `,
   );
+
+  // A killed service comes back once, with the same identity.
+  execUser(devC1, "kill", "-KILL", String(first.pid));
+  const afterCrash = await waitUntil(() => {
+    const now = serviceProcess(devC1);
+    return now && now.pid !== first.pid ? now : null;
+  }, "s6 to restart the killed service");
+  assert.equal(afterCrash.version, version);
+  assert.equal((await waitUntil(healthz, "health after the crash")).fingerprint, h1.fingerprint);
+
+  // An intentional stop stays stopped.
+  sudoS6(devC1, "s6-svc", "-wD", "-d");
+  await sleep(2_500);
+  assert.equal(serviceProcess(devC1), null, "a stopped service must stay stopped");
+  sudoS6(devC1, "s6-svc", "-u");
+  await waitUntil(healthz, "health after starting again");
+  console.log("PASS combined: starts under s6, paired example.memo@1.0.0 write, crash recovery, and intentional stop");
+
+  // Update in the running container: same container, new version, same identity and plugin state.
+  const update = asUser(devC1, "kiroshi-update");
+  assert.equal(update.status, 0, update.stdout + update.stderr);
+  const hUpdated = await waitUntil(async () => {
+    const h = await healthz();
+    return h.version === nextVersion ? h : null;
+  }, "updated version");
+  assert.equal(hUpdated.fingerprint, h1.fingerprint, "signing identity must survive an update");
+  assert.equal(serviceProcess(devC1).version, nextVersion);
+  assert.equal(readCombinedMemo(devC1, "devc-comb-read-updated").result.value, "retained-devc-comb-v1");
+  console.log("PASS combined: kiroshi-update replaced the running version without a rebuild and kept identity and plugin state");
+
+  // Rebuild Dev Container (destroy devC1, start fresh devC2 with SAME scoped volume, NO plugin reinstall!).
+  docker("rm", "-f", devC1);
+  const devC2 = `kiroshi-devc-comb-2-${runId}`;
+  launchCombinedDevC(devC2);
+  await startLocalT3InContainer(devC2, {
+    envId: "env-devc-comb-1",
+    label: "DevC Combined T3",
+    stateFile: "/var/lib/t3-state/comb-sessions.json",
+  });
+  const hRebuild = await waitUntil(healthz, "rebuilt combined service");
+  assert.equal(hRebuild.version, version, "a rebuild installs the configured version");
+  assert.equal(hRebuild.fingerprint, h1.fingerprint, "signing identity must persist across Dev Container rebuild");
+  assert.equal(hRebuild.build, h1.build);
+
+  // Repeat paired plugin operation after rebuild WITHOUT reinstalling plugins or re-pairing!
+  const combRead = readCombinedMemo(devC2, "devc-comb-read-2");
   assert.equal(combRead.result.exists, true);
   assert.equal(combRead.result.value, "retained-devc-comb-v1");
-  docker("exec", devC2, "/usr/local/share/kiroshi/stop.sh");
-  docker("rm", "-f", devC2);
-  console.log("PASS combined Dev Container rebuild preserved identity, plugin, and retained state without reinstall");
+  console.log("PASS combined: a rebuild preserved identity, plugin, and retained state without reinstall");
+  } else {
 
   // =========================================================================
   // 2. AGENT-ONLY DEV CONTAINER CONNECTED TO SHARED CONTROLLER + REBUILD
   // =========================================================================
   const ctrlImage = `kiroshi-feat-ctrl:${runId}`;
   createdImages.push(ctrlImage);
-  buildKiroshiImage({ tag: ctrlImage, npmArtifactFile: join(packOut, "npm-artifact.json") });
+  buildKiroshiImage({ tag: ctrlImage, npmArtifactFile: join(packOut, version, "npm-artifact.json") });
 
   const sharedOrigin = "https://kiroshi.lan:8443";
   const ctrlVol = `kiroshi-feat-ctrl-vol-${runId}`;
@@ -679,17 +802,15 @@ try {
 
   // Build Agent-only Dev Container image (ROLE=agent, NO frontend port, NO scheduler).
   const agentDevcTag = `kiroshi-devc-agent:${runId}`;
-  buildDevContainerWithFeature({
+  await buildFeatureImage({
     tag: agentDevcTag,
-    artifact,
-    envOptions: {
+    options: {
+      VERSION: version,
       ROLE: "agent",
       CONTROLLERORIGIN: sharedOrigin,
       SERVERURL: "http://127.0.0.1:3773",
       CACERT: "/tls/ca-cert.pem",
-      ENROLLCODEFILE: "/run/kiroshi-enroll.code",
-      READYTIMEOUTMS: "15000",
-      MAXRESTARTS: "3",
+      ENROLLCODEFILE: "/tmp/enroll.code",
     },
   });
 
@@ -728,40 +849,27 @@ try {
     token: "pair-devc-agent-1",
   });
 
-  // Finding 9: missing configured enrollCodeFile must fail post-start.sh explicitly (exit 2) without starting!
-  const missingEnrollRes = spawnSync(
-    "docker",
-    ["exec", "-e", "KIROSHI_AGENT_ENROLL_CODE_FILE=/tmp/missing-enroll.code", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"],
-    { encoding: "utf8" },
-  );
-  assert.equal(missingEnrollRes.status, 2, `expected exit 2 for missing enrollCodeFile, got ${missingEnrollRes.status}: ${missingEnrollRes.stderr}`);
-  assert.match(missingEnrollRes.stderr, /enrollCodeFile .* does not exist/u);
-  const stUnenrolled = JSON.parse(docker("exec", agentDevc1, "/usr/local/share/kiroshi/status.sh"));
-  assert.equal(stUnenrolled.running, false, "missing enrollCodeFile must leave no running supervisor");
-  console.log("PASS Agent-only Dev Container refused missing configured enrollCodeFile with exit 2");
-
-  // Provide runtime enrollment code file (mode 0600, owned by dev) outside image.
-  docker("exec", agentDevc1, "bash", "-c", `printf '%s' ${JSON.stringify(enrollCode)} > /tmp/enroll.code && chmod 0600 /tmp/enroll.code`);
-  const aStart1 = JSON.parse(
-    docker("exec", "-e", "KIROSHI_AGENT_ENROLL_CODE_FILE=/tmp/enroll.code", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"),
-  );
-  assert.equal(aStart1.running, true);
-  assert.equal(aStart1.role, "agent");
-  assert.equal(aStart1.state, "ready");
-
-  // Confirm NO frontend port (3780) is listening and NO Controller/scheduler store exists!
-  const noFrontend = docker("exec", agentDevc1, "node", "-e", `fetch("http://127.0.0.1:3780/healthz").then(()=>console.log("OPEN"),()=>console.log("CLOSED"))`);
-  assert.equal(noFrontend, "CLOSED", "Agent-only Dev Container must NOT start a frontend HTTP server");
-  assert.equal(docker("exec", agentDevc1, "bash", "-c", "test ! -e /var/lib/kiroshi/controller && test ! -e /var/lib/kiroshi/builds && echo OK"), "OK");
-
-  // Repeat post-start.sh -> reuses single Agent supervisor.
-  const aStart2 = JSON.parse(docker("exec", agentDevc1, "/usr/local/share/kiroshi/post-start.sh"));
-  assert.equal(aStart2.reused, true);
-  assert.equal(aStart2.supervisorPid, aStart1.supervisorPid);
-  assert.equal(aStart2.childPid, aStart1.childPid);
-
   const queryAgents = () =>
     runOnNetJson(`return (await apiCall(${JSON.stringify(sharedOrigin)}, "v1/agents", { session: ${JSON.stringify(ownerSession)}, v1: true })).body;`);
+  const thisAgent = () => queryAgents().agents?.find((a) => a.server?.environmentId === "env-devc-agent-1");
+
+  // The enrollment code file does not exist yet: nothing enrolls, and the log names the file.
+  await waitUntil(() => {
+    const logs = spawnSync("docker", ["logs", agentDevc1], { encoding: "utf8" });
+    return /enroll\.code/u.test(logs.stdout + logs.stderr);
+  }, "the missing enrollment code file to be reported");
+  assert.equal(thisAgent(), undefined, "an Agent without its configured code must not enroll");
+  console.log("PASS agent: a missing enrollCodeFile is reported and nothing enrolls");
+
+  // Once the file exists the service enrolls with it, without anyone starting it.
+  execUser(agentDevc1, "bash", "-c", `umask 077 && printf '%s' ${JSON.stringify(enrollCode)} > /tmp/enroll.code`);
+  await waitUntil(thisAgent, "Agent-only Dev Container enrollment", 60_000);
+  assert.equal(serviceProcess(agentDevc1).version, version);
+
+  // Confirm NO frontend port (3780) is listening and NO Controller/scheduler store exists!
+  const noFrontend = execUser(agentDevc1, NODE, "-e", `fetch("http://127.0.0.1:3780/healthz").then(()=>console.log("OPEN"),()=>console.log("CLOSED"))`);
+  assert.equal(noFrontend, "CLOSED", "Agent-only Dev Container must NOT start a frontend HTTP server");
+  assert.equal(docker("exec", agentDevc1, "bash", "-c", "test ! -e /var/lib/kiroshi/controller && test ! -e /var/lib/kiroshi/builds && echo OK"), "OK");
 
   // Wait for Agent enrollment, then approve, pair, and bind `example.memo@1.0.0`!
   const enrolledAgent = await waitUntil(() => {
@@ -843,8 +951,38 @@ try {
     return r.body;
   `);
   assert.equal(agentWrite.result.written, true);
-  const fpBefore = docker("exec", agentDevc1, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi");
+  const fpBefore = execUser(agentDevc1, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi");
   console.log(`PASS Agent-only Dev Container #1 (${agentId}) acknowledged example.memo@1.0.0 and wrote durable state with zero frontend/scheduler`);
+
+  const readAgentMemo = (callId) =>
+    runOnNetJson(`
+    const r = await apiCall(${JSON.stringify(sharedOrigin)}, "v1/calls", {
+      method: "POST",
+      session: ${JSON.stringify(ownerSession)},
+      v1: true,
+      body: {
+        callId: ${JSON.stringify(callId)},
+        operation: "example.memo/v1/kv",
+        target: { kind: "server", environmentId: "env-devc-agent-1" },
+        input: { key: "devc-agent" },
+      },
+    });
+    if (r.status !== 200) throw new Error("devc agent rebuild read failed: " + JSON.stringify(r));
+    return r.body;
+  `);
+
+  // Update the Agent in the running container: it reconnects as the same Agent on the new version.
+  const pidBefore = serviceProcess(agentDevc1).pid;
+  const update = asUser(agentDevc1, "kiroshi-update");
+  assert.equal(update.status, 0, update.stdout + update.stderr);
+  assert.notEqual(serviceProcess(agentDevc1).pid, pidBefore);
+  await waitUntil(() => {
+    const a = queryAgents().agents?.find((x) => x.agentId === agentId);
+    return a?.connected && a.runtime.kiroshi === nextVersion && a.acknowledged?.active?.some((p) => p.pluginId === "example.memo") ? a : null;
+  }, "the updated Agent to reconnect");
+  assert.equal(execUser(agentDevc1, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi"), fpBefore);
+  assert.equal(readAgentMemo("devc-agent-read-updated").result.value, "retained-devc-agent-v1");
+  console.log("PASS agent: kiroshi-update replaced the running Agent without a rebuild; same identity, approval, and plugin state");
 
   // Rebuild Agent-only Dev Container (destroy #1, launch fresh #2 with SAME scoped volume, NO enroll code, NO plugin reinstall!).
   docker("rm", "-f", agentDevc1);
@@ -857,12 +995,8 @@ try {
     label: "DevC Agent T3",
     stateFile: "/var/lib/t3-state/agent-sessions.json",
   });
-  const aRebuild = JSON.parse(docker("exec", agentDevc2, "/usr/local/share/kiroshi/post-start.sh"));
-  assert.equal(aRebuild.running, true);
-  assert.equal(aRebuild.role, "agent");
-  assert.equal(aRebuild.state, "ready");
 
-  const fpAfter = docker("exec", agentDevc2, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi");
+  const fpAfter = execUser(agentDevc2, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi");
   assert.equal(fpAfter, fpBefore, "Agent Ed25519 key fingerprint must survive Dev Container rebuild");
 
   const reconnected = await waitUntil(() => {
@@ -873,28 +1007,13 @@ try {
   }, "Agent-only Dev Container #2 reconnected and reconciled example.memo@1.0.0");
   assert.equal(reconnected.runtime.kiroshi, version);
 
-  // Repeat paired plugin operation after rebuild WITHOUT reinstalling plugins!
-  const agentRead = runOnNetJson(`
-    const r = await apiCall(${JSON.stringify(sharedOrigin)}, "v1/calls", {
-      method: "POST",
-      session: ${JSON.stringify(ownerSession)},
-      v1: true,
-      body: {
-        callId: "devc-agent-read-2",
-        operation: "example.memo/v1/kv",
-        target: { kind: "server", environmentId: "env-devc-agent-1" },
-        input: { key: "devc-agent" },
-      },
-    });
-    if (r.status !== 200) throw new Error("devc agent rebuild read failed: " + JSON.stringify(r));
-    return r.body;
-  `);
+  const agentRead = readAgentMemo("devc-agent-read-2");
   assert.equal(agentRead.result.exists, true);
   assert.equal(agentRead.result.value, "retained-devc-agent-v1");
-  docker("exec", agentDevc2, "/usr/local/share/kiroshi/stop.sh");
-  console.log("PASS Agent-only Dev Container rebuild reconnected, reconciled example.memo@1.0.0 without reinstall, and preserved state");
-
-  console.log("ALL DEV CONTAINER FEATURE VERIFICATION CHECKS PASSED");
+  console.log("PASS agent: a rebuild reconnected, reconciled example.memo@1.0.0 without reinstall, and preserved state");
+  }
+  failed = false;
+  }
 } finally {
   cleanup();
 }

@@ -1,5 +1,5 @@
 name: Build and push candidate Kiroshi Dev Container Feature
-description: Stages the Dev Container Feature and collection metadata pinned to the staged npm package and pushes only candidate tags to GHCR.
+description: Stages the Dev Container Feature and collection metadata for the staged npm package and pushes only candidate tags to GHCR.
 inputs:
   feature:
     description: Full GHCR Feature repository (ghcr.io/owner/namespace/id)

@@ -4,27 +4,27 @@
   "name": "Kiroshi",
   "documentationURL": "https://wyrd.foo/docs/kiroshi/devcontainer",
   "licenseURL": "https://github.com/wyrd-company/kiroshi/blob/main/LICENSE",
-  "description": "Installs a pinned Kiroshi service release and supervises a single standalone installation (combined mode) or Kiroshi Agent inside a development container.",
+  "description": "Installs Kiroshi and runs a standalone installation (combined mode), a Controller, or a Kiroshi Agent as an s6-overlay service that kiroshi-update can update without a rebuild.",
   "options": {
     "version": {
       "type": "string",
-      "default": "0.2.1",
-      "description": "Pinned @wyrd-company/kiroshi npm package version to install."
+      "default": "latest",
+      "description": "Kiroshi release to install: `latest` or an exact version such as `0.3.0`. `kiroshi-update` changes it later without a rebuild."
     },
     "packageIntegrity": {
       "type": "string",
       "default": "",
-      "description": "Optional SHA-512 SRI integrity digest (sha512-...) verified against the downloaded npm tarball before installation."
+      "description": "Optional SHA-512 SRI digest (sha512-...) the npm package must have. Requires an exact `version`."
     },
     "npmRegistry": {
       "type": "string",
       "default": "https://registry.npmjs.org",
-      "description": "npm registry URL used to fetch @wyrd-company/kiroshi (override for isolated test registries)."
+      "description": "npm registry URL that installs and updates read @wyrd-company/kiroshi from."
     },
     "nodeVersion": {
       "type": "string",
       "default": "26.14.0",
-      "description": "Pinned Node.js runtime version provisioned when the container does not already provide Node.js >=26.14.0."
+      "description": "Node.js version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs."
     },
     "configFile": {
       "type": "string",
@@ -33,9 +33,23 @@
     },
     "role": {
       "type": "string",
-      "enum": ["combined", "controller", "agent"],
+      "enum": [
+        "combined",
+        "controller",
+        "agent"
+      ],
       "default": "combined",
       "description": "Kiroshi service role: combined (default standalone installation), controller, or agent (Agent-only, no frontend or scheduler)."
+    },
+    "serviceUser": {
+      "type": "string",
+      "default": "automatic",
+      "description": "User account that runs Kiroshi and owns its installation. Automatic selection prefers the remote user, container user, `vscode`, then `root`."
+    },
+    "host": {
+      "type": "string",
+      "default": "127.0.0.1",
+      "description": "Interface Kiroshi listens on in combined or controller roles. `localhost` is normalized to `127.0.0.1`. Ignored in agent role."
     },
     "port": {
       "type": "string",
@@ -44,8 +58,13 @@
     },
     "origin": {
       "type": "string",
-      "default": "http://127.0.0.1:3780",
-      "description": "External Controller origin Desktop uses (including any forwarded loopback port; ignored in agent role)."
+      "default": "",
+      "description": "External Controller origin Desktop uses, including any forwarded loopback port. Empty means `https://<dnsName>`, or `http://127.0.0.1:<port>` without one. Ignored in agent role."
+    },
+    "dnsName": {
+      "type": "string",
+      "default": "",
+      "description": "Optional fully qualified DNS name that serves Kiroshi through the Caddy Feature. Desktop accepts private names only, such as names under `.lan`, `.local`, `.home.arpa`, or `.ts.net`."
     },
     "controllerOrigin": {
       "type": "string",
@@ -96,16 +115,6 @@
       "type": "string",
       "default": "",
       "description": "Optional runtime path to a mode-600 file holding a single-use Agent enrollment code. Without it, the Agent requests enrollment and waits for a service owner to approve it."
-    },
-    "readyTimeoutMs": {
-      "type": "string",
-      "default": "30000",
-      "description": "Bounded startup readiness deadline in milliseconds."
-    },
-    "maxRestarts": {
-      "type": "string",
-      "default": "5",
-      "description": "Maximum bounded crash-restart retries within a 60-second window before the supervisor halts."
     }
   },
   "mounts": [
@@ -115,5 +124,9 @@
       "type": "volume"
     }
   ],
-  "postStartCommand": "/usr/local/share/kiroshi/post-start.sh"
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils",
+    "ghcr.io/wyrd-company/devcontainers/ansible",
+    "ghcr.io/wyrd-company/devcontainers/caddy"
+  ]
 }

@@ -37,10 +37,6 @@ release-units:
       file: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
       pointer: /version
       mode: committed
-    - adapter: json
-      file: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
-      pointer: /options/version/default
-      mode: committed
     - adapter: yaml
       file: docs/user/docs.yml
       pointer: /products/kiroshi/version

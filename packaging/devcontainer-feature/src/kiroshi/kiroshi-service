@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Starts Kiroshi in the foreground for the kiroshi s6 service, as the service user.
+set -euo pipefail
+
+# shellcheck source=/dev/null
+source "${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
+version_dir="$(readlink -f "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current")"
+kiroshi() { "${version_dir}/node" "${version_dir}/bin/kiroshi" "$@"; }
+
+args=()
+if [ -n "${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}" ]; then
+    args+=(--config "${KIROSHI_CONFIG:-${KIROSHI_FEATURE_CONFIG_FILE}}")
+elif [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
+    # Combined mode accepts a local Agent only once sign-in is configured, and that can happen
+    # outside the Feature's options. Apply serverUrl and enrollCodeFile then, where the user set none.
+    effective() { kiroshi config show --json 2>/dev/null | jq -e ".config.agent | $1" >/dev/null; }
+    if [ -n "${KIROSHI_FEATURE_SERVER_URL}" ] && ! effective .server \
+        && KIROSHI_AGENT_SERVER="${KIROSHI_AGENT_SERVER:-${KIROSHI_FEATURE_SERVER_URL}}" effective .server; then
+        export KIROSHI_AGENT_SERVER="${KIROSHI_AGENT_SERVER:-${KIROSHI_FEATURE_SERVER_URL}}"
+    fi
+    if [ -f "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] && effective '.server and (."enroll-code" | not)'; then
+        export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
+    fi
+fi
+
+exec "${version_dir}/node" "${version_dir}/bin/kiroshi" run "${args[@]}" --retry-enroll

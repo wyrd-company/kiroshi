@@ -41,6 +41,7 @@ const execFileAsync = promisify(execFile);
 import { buildId, listing } from "../../packages/service/src/builds.mjs";
 import { assertSafeRegistryTarget, publishNpmTarball, publishReleaseStage } from "./publish-stage.mjs";
 import { REQUIRED_CHECKS, stageRelease } from "./release-stage.mjs";
+import { FEATURE_BASE_IMAGE } from "./stand-in-npm-registry.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const runId = randomBytes(4).toString("hex");
@@ -232,7 +233,7 @@ async function fetchOciBlobBytes(ociBaseUrl, repository, digest) {
 /**
  * Fetches the actual published Feature OCI layer blob from the isolated OCI registry, extracts it,
  * and runs its `install.sh` inside a clean Docker container using the Feature's own baked-in
- * `devcontainer-feature.json` defaults (`version`, `packageIntegrity`, `npmRegistry`), proving
+ * `devcontainer-feature.json` defaults (`version`, `npmRegistry`), proving
  * which exact npm package the published Feature installs!
  */
 async function installPublishedFeatureLayerAndVerify({ ociBaseUrl, version, expectedBuildId }) {
@@ -253,9 +254,8 @@ async function installPublishedFeatureLayerAndVerify({ ociBaseUrl, version, expe
   const meta = JSON.parse(readFileSync(join(featDir, "devcontainer-feature.json"), "utf8"));
   assert.equal(meta.version, version);
   const envArgs = [
-    `_REMOTE_USER=dev`,
+    `_REMOTE_USER=vscode`,
     `VERSION=${meta.options.version.default}`,
-    `PACKAGEINTEGRITY=${meta.options.packageIntegrity.default}`,
     `NPMREGISTRY=${meta.options.npmRegistry.default}`,
     `ROLE=controller`,
   ]
@@ -264,17 +264,15 @@ async function installPublishedFeatureLayerAndVerify({ ociBaseUrl, version, expe
 
   writeFileSync(
     join(extractDir, "Dockerfile"),
-    `FROM node:26.14.0-bookworm-slim
-RUN useradd --uid 2000 --create-home --shell /bin/bash dev
+    `FROM ${FEATURE_BASE_IMAGE}
 COPY feature/ /tmp/feature/
 RUN chmod +x /tmp/feature/*.sh && env ${envArgs} /tmp/feature/install.sh && rm -rf /tmp/feature
-USER dev
 `,
   );
   const tag = `kiroshi-feat-layer-verify:${version}`;
   createdImages.push(tag);
   await execFileAsync("docker", ["build", "--network", "host", "-q", "-t", tag, extractDir], { maxBuffer: 16 * 1024 * 1024 });
-  const { stdout: verOut } = await execFileAsync("docker", ["run", "--rm", tag, "kiroshi", "version", "--json"]);
+  const { stdout: verOut } = await execFileAsync("docker", ["run", "--rm", "--user", "vscode", "--entrypoint", "kiroshi", tag, "version", "--json"]);
   const verJson = JSON.parse(verOut.trim());
   assert.equal(verJson.version, version);
   assert.equal(verJson.frontend.provenance.frontendBuild.id, expectedBuildId);

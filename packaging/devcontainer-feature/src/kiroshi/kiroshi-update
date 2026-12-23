@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+#
+# Installs a Kiroshi release beside the running one, selects it, and restarts the s6 service.
+#
+# The Feature installer uses this command at build time, so a version installed later in a running
+# container is installed the same way. Everything it writes belongs to the service user. Only the
+# service restart needs root, through one fixed sudo command.
+set -euo pipefail
+
+# shellcheck source=/dev/null
+source "${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
+package="@wyrd-company/kiroshi"
+root="${KIROSHI_SERVICE_HOME}/.local/share/kiroshi"
+service_dir=/run/service/kiroshi
+
+log() { echo "[kiroshi-update] $*"; }
+err() {
+    echo "[kiroshi-update] ERROR: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'USAGE'
+usage: kiroshi-update [--no-restart] [VERSION|latest]
+       kiroshi-update --status
+
+Installs Kiroshi VERSION (default: latest) and restarts the service on it.
+
+  --no-restart  Select the version without restarting; the next service start uses it.
+  --status      Show the selected, running, and installed versions.
+USAGE
+}
+
+restart=true
+status=false
+requested=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-restart) restart=false ;;
+        --status) status=true ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage >&2; exit 2 ;;
+        *)
+            [ -z "${requested}" ] || { usage >&2; exit 2; }
+            requested="$1"
+            ;;
+    esac
+    shift
+done
+
+# Root would leave files the service user cannot update later.
+if [ "$(id -un)" != "${KIROSHI_SERVICE_USER}" ]; then
+    err "Run this command as ${KIROSHI_SERVICE_USER}, without sudo."
+fi
+
+selected_version() {
+    [ ! -L "${root}/current" ] || basename "$(readlink "${root}/current")"
+}
+
+# The launcher starts Kiroshi from its version directory, so the command line names the version.
+running_pid() {
+    pgrep --oldest --uid "$(id -u)" --full "^${root}/versions/[^/ ]+/node [^ ]+ run( |$)" || true
+}
+
+running_version() {
+    local pid
+    pid="$(running_pid)"
+    [ -n "${pid}" ] || return 0
+    { tr '\0' '\n' <"/proc/${pid}/cmdline"; } 2>/dev/null | sed -n "1s|^${root}/versions/\([^/]*\)/node\$|\1|p" || true
+}
+
+if [ "${status}" = true ]; then
+    running="$(running_version)"
+    printf 'selected version: %s\n' "$(selected_version)"
+    printf 'running version: %s\n' "${running:-none}"
+    printf 'installed versions:\n'
+    find "${root}/versions" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '  %f\n' | sort -V
+    exit 0
+fi
+
+requested="${requested:-latest}"
+requested="${requested#v}"
+[ "${requested}" = latest ] \
+    || [[ "${requested}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+    || err "'${requested}' is not 'latest' or an exact version such as 0.3.0."
+
+mkdir -p "${root}/versions" "${root}/node"
+exec 9>"${root}/update.lock"
+flock 9
+
+scratch="$(mktemp -d "${root}/.update.XXXXXXXX")"
+trap 'rm -rf "${scratch}"' EXIT
+
+download() {
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --output "$2" "$1"
+}
+
+node_satisfies() {
+    [ -x "$1" ] || return 1
+    local version
+    version="$("$1" --version 2>/dev/null)" || return 1
+    [ "$(printf '%s\n%s\n' "$2" "${version#v}" | sort -V | head -n 1)" = "$2" ]
+}
+
+# Prints a Node.js binary of at least the given version, downloading a private one when the
+# container's own is older. A later release can therefore need a newer Node.js without a rebuild.
+provide_node() {
+    local minimum="$1" candidate version arch archive
+    candidate="$(command -v node || true)"
+    if [ -n "${candidate}" ] && node_satisfies "${candidate}" "${minimum}"; then
+        readlink -f "${candidate}"
+        return
+    fi
+    version="$(printf '%s\n%s\n' "${minimum}" "${KIROSHI_NODE_VERSION}" | sort -V | tail -n 1)"
+    if ! node_satisfies "${root}/node/${version}/bin/node" "${minimum}"; then
+        case "$(uname -m)" in
+            x86_64|amd64) arch=x64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) err "Unsupported architecture: $(uname -m)." ;;
+        esac
+        archive="node-v${version}-linux-${arch}.tar.gz"
+        log "Downloading Node.js ${version}." >&2
+        download "https://nodejs.org/dist/v${version}/SHASUMS256.txt" "${scratch}/SHASUMS256.txt"
+        download "https://nodejs.org/dist/v${version}/${archive}" "${scratch}/${archive}"
+        (cd "${scratch}" && grep "  ${archive}\$" SHASUMS256.txt | sha256sum --check --status -) \
+            || err "Checksum verification failed for ${archive}."
+        mkdir "${scratch}/node"
+        tar -xzf "${scratch}/${archive}" --strip-components=1 -C "${scratch}/node"
+        "${scratch}/node/bin/node" --version >/dev/null || err "Node.js ${version} does not run in this container."
+        rm -rf "${root}/node/${version}"
+        mv "${scratch}/node" "${root}/node/${version}"
+    fi
+    echo "${root}/node/${version}/bin/node"
+}
+
+download "${KIROSHI_NPM_REGISTRY%/}/${package/\//%2f}" "${scratch}/package.json" \
+    || err "Unable to read ${package} from ${KIROSHI_NPM_REGISTRY}."
+if [ "${requested}" = latest ]; then
+    version="$(jq -er '."dist-tags".latest' "${scratch}/package.json")" || err "The registry names no latest release."
+else
+    version="${requested}"
+fi
+release="$(jq -ec --arg version "${version}" '.versions[$version]' "${scratch}/package.json")" \
+    || err "Kiroshi ${version} is not published at ${KIROSHI_NPM_REGISTRY}."
+
+# npm checks the download against the registry's digest, so matching that digest is enough.
+if [ -n "${KIROSHI_PACKAGE_INTEGRITY:-}" ] \
+    && [ "$(jq -r '.dist.integrity' <<<"${release}")" != "${KIROSHI_PACKAGE_INTEGRITY}" ]; then
+    err "Kiroshi ${version} does not match packageIntegrity."
+fi
+
+if [ ! -d "${root}/versions/${version}" ]; then
+    minimum_node="$(jq -r '.engines.node // ""' <<<"${release}")"
+    [[ "${minimum_node}" =~ ^\>=([0-9]+\.[0-9]+\.[0-9]+)$ ]] \
+        || err "Kiroshi ${version} declares an unsupported Node.js range '${minimum_node}'."
+    node="$(provide_node "${BASH_REMATCH[1]}")"
+    log "Installing Kiroshi ${version}."
+    mkdir "${scratch}/version"
+    PATH="$(dirname "${node}"):${PATH}" npm install --global --prefix "${scratch}/version" \
+        --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --cache "${scratch}/npm-cache" \
+        --registry="${KIROSHI_NPM_REGISTRY}" "${package}@${version}"
+    ln -s "${node}" "${scratch}/version/node"
+    reported="$("${scratch}/version/node" "${scratch}/version/bin/kiroshi" version --json | jq -r .version)"
+    [ "${reported}" = "${version}" ] || err "The installed package reports version '${reported}', expected ${version}."
+    mv "${scratch}/version" "${root}/versions/${version}"
+fi
+
+previous="$(selected_version)"
+ln -s "versions/${version}" "${scratch}/current"
+mv -T "${scratch}/current" "${root}/current"
+log "Selected Kiroshi ${version}."
+
+# Each version takes over 200 MB. Keep the one to go back to and the one still running.
+running="$(running_version)"
+for installed in "${root}/versions"/*; do
+    case "${installed##*/}" in
+        "${version}"|"${previous}"|"${running}") ;;
+        *) rm -rf "${installed}" ;;
+    esac
+done
+
+[ "${restart}" = true ] || exit 0
+if [ ! -d "${service_dir}" ] || [ -z "$(running_pid)" ]; then
+    log "The service is not running; it uses ${version} when it next starts."
+    exit 0
+fi
+if [ "$(running_version)" = "${version}" ]; then
+    log "The service already runs ${version}."
+    exit 0
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+    /command/s6-svc -r "${service_dir}"
+else
+    sudo -n /command/s6-svc -r "${service_dir}" \
+        || err "Unable to restart the service. Run 's6-svc -r ${service_dir}' as root to start ${version}."
+fi
+
+# s6 restarts a service that exits, so only a process that survives counts as started.
+for _ in $(seq 1 30); do
+    if [ "$(running_version)" = "${version}" ]; then
+        pid="$(running_pid)"
+        sleep 5
+        if [ -n "${pid}" ] && [ "$(running_pid)" = "${pid}" ]; then
+            log "The service runs Kiroshi ${version}."
+            exit 0
+        fi
+    fi
+    sleep 1
+done
+err "Kiroshi ${version} does not stay running; see the container log. To go back, run: kiroshi-update ${previous}"

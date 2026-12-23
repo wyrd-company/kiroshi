@@ -122,8 +122,9 @@ export function validateDerivationReport({
 
 /**
  * Stages the Dev Container Feature archive (`devcontainer-feature-kiroshi-<version>.tgz`) and
- * collection metadata (`devcontainer-collection.json`) pinned to the exact npm version, SHA-512
- * integrity, and normalized npm registry URL.
+ * collection metadata (`devcontainer-collection.json`) for the release, with the normalized npm
+ * registry URL. The Feature installs `latest` unless a user pins a version, so the npm version and
+ * integrity are recorded in the release manifest and not in the Feature's options.
  */
 export function stageDevContainerFeature({
   version,
@@ -142,8 +143,6 @@ export function stageDevContainerFeature({
   const metaPath = join(featureStage, "devcontainer-feature.json");
   const meta = JSON.parse(readFileSync(metaPath, "utf8"));
   meta.version = version;
-  meta.options.version.default = version;
-  meta.options.packageIntegrity.default = npmIntegrity;
   meta.options.npmRegistry.default = normalizedNpmRegistry;
   writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
 
@@ -501,11 +500,10 @@ export function verifyReleaseManifest(manifestPath, { repoRoot = REPO_ROOT, allo
   if (
     archivedFeature.id !== "kiroshi" ||
     archivedFeature.version !== manifest.version ||
-    archivedFeature.options?.version?.default !== manifest.version ||
-    archivedFeature.options?.packageIntegrity?.default !== manifest.npm.integrity ||
+    archivedFeature.options?.version?.default !== "latest" ||
     normalizeRegistryUrl(archivedFeature.options?.npmRegistry?.default ?? "") !== normalizedFeatureReg
   ) {
-    throw new Error("Archived devcontainer-feature.json does not match the release version, npm integrity, and npm registry.");
+    throw new Error("Archived devcontainer-feature.json does not match the release version and npm registry.");
   }
 
   if (sha256Hex(readFileSync(collectionPath)) !== manifest.feature.collectionSha256) {
@@ -516,8 +514,7 @@ export function verifyReleaseManifest(manifestPath, { repoRoot = REPO_ROOT, allo
   if (
     !featureEntry ||
     featureEntry.version !== manifest.version ||
-    featureEntry.options?.version?.default !== manifest.version ||
-    featureEntry.options?.packageIntegrity?.default !== manifest.npm.integrity ||
+    featureEntry.options?.version?.default !== "latest" ||
     normalizeRegistryUrl(featureEntry.options?.npmRegistry?.default ?? "") !== normalizedFeatureReg
   ) {
     throw new Error("Dev Container collection metadata does not match the archived Feature and staged npm release.");

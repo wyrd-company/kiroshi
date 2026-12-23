@@ -801,7 +801,7 @@ test("Round 1 regressions: YAML syntax errors omit inline secrets, proxy userinf
   assert.match(modeField.description, /`cert`/u);
 });
 
-test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args and Dev Container post-start.sh preserves YAML configFile without Feature overrides", async () => {
+test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args", async () => {
   const root = join(scratch, "r1-packaging");
   mkdirSync(root, { recursive: true });
 
@@ -903,228 +903,76 @@ test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args
     },
   });
   assert.equal(okExplicitAgent, true);
+});
 
-  // Finding 8: Dev Container post-start.sh with configFile passes --config and does NOT override YAML role/state/supervisor defaults!
-  const fakeShare = join(root, "share");
-  mkdirSync(fakeShare, { recursive: true });
+test("the Dev Container Feature's launcher keeps user settings above the Feature's options", () => {
+  const root = join(scratch, "feature-launcher");
+  const versionDir = join(root, "service-home", ".local", "share", "kiroshi", "current");
+  mkdirSync(join(versionDir, "bin"), { recursive: true });
+  symlinkSync(process.execPath, join(versionDir, "node"));
+  const captured = join(root, "captured.json");
+  // Answers `config` as Kiroshi does, and records how the launcher starts everything else.
+  writeFileSync(
+    join(versionDir, "bin", "kiroshi"),
+    `const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args[0] === "config") process.exit(spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" }).status ?? 1);
+const { KIROSHI_AGENT_SERVER: server = null, KIROSHI_AGENT_ENROLL_CODE_FILE: enroll = null } = process.env;
+require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args, server, enroll }));
+`,
+  );
   const enrollFile = join(root, "enroll.code");
-  writeFileSync(enrollFile, "code-123\n", { mode: 0o600 });
-  const devcAgentState = join(root, "devc-agent-state");
-  const devcAgentYaml = join(root, "devc-agent.yml");
-  writeFileSync(
-    devcAgentYaml,
-    [
-      "role: agent",
-      `state: ${devcAgentState}`,
-      "supervisor:",
-      "  ready-timeout: 12s",
-      "  max-restarts: 2",
-      "agent:",
-      "  controller: https://kiroshi.lan:8443",
-      "  server: http://127.0.0.1:3773",
-      "  enroll-code:",
-      `    file: ${enrollFile}`,
-    ].join("\n"),
-  );
-  const capturedArgsFile = join(root, "captured-supervise-args.json");
-  const capturedEnvFile = join(root, "captured-supervise-env.json");
-  const spyBin = join(root, "spy-kiroshi.mjs");
-  writeFileSync(
-    spyBin,
-    `import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-const args = process.argv.slice(2);
-if (args[0] === "config") {
-  const res = spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" });
-  process.exit(res.status ?? 1);
-}
-writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(args));
-writeFileSync(${JSON.stringify(capturedEnvFile)}, JSON.stringify({
-  KIROSHI_STATE: process.env.KIROSHI_STATE ?? null,
-  KIROSHI_AGENT_SERVER: process.env.KIROSHI_AGENT_SERVER ?? null,
-}));
-process.exit(0);
-`,
-  );
-  writeFileSync(
-    join(fakeShare, "config.env"),
-    [
-      `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
-      `KIROSHI_BIN=${JSON.stringify(spyBin)}`,
-      `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(devcAgentYaml)}`,
-      `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
-      `KIROSHI_FEATURE_ENROLL_CODE_FILE=""`,
-    ].join("\n") + "\n",
-  );
-  const postStartScript = fileURLToPath(new URL("../../../packaging/devcontainer-feature/src/kiroshi/post-start.sh", import.meta.url));
-  const hookRes = spawnSync("bash", [postStartScript], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH, HOME: join(root, "empty-home"), KIROSHI_SHARE: fakeShare },
-  });
-  assert.equal(hookRes.status, 0, hookRes.stderr);
-  const captured = JSON.parse(readFileSync(capturedArgsFile, "utf8"));
-  assert.deepEqual(captured, ["supervise", "start", "--config", devcAgentYaml, "--", "--retry-enroll"]);
-  assert.equal(existsSync(devcAgentState), true, "post-start.sh prepared the effective YAML state directory");
+  const explicitEnrollFile = join(root, "explicit.code");
+  for (const file of [enrollFile, explicitEnrollFile]) writeFileSync(file, "code\n", { mode: 0o600 });
 
-  // Round 2 regression: ordinary discovery preserves caller KIROSHI_STATE (not clobbered by config.env)
-  // AND supplies Feature serverUrl before config validation when runtime OIDC + KIROSHI_AGENT_ENROLL_CODE_FILE are set.
-  const envStateDir = join(root, "caller-env-state");
-  const fakeShareDiscovery = join(root, "share-discovery");
-  mkdirSync(fakeShareDiscovery, { recursive: true });
-  const spyLinkDir = join(root, "fake-pkg", "bin");
-  mkdirSync(spyLinkDir, { recursive: true });
-  // Use the real repo bin symlink-style layout so post-start.sh finds ../src/config/index.mjs cleanly.
-  const repoSrc = fileURLToPath(new URL("../src", import.meta.url));
-  const spyForDiscovery = join(spyLinkDir, "kiroshi-service.mjs");
-  writeFileSync(
-    spyForDiscovery,
-    `import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-const args = process.argv.slice(2);
-if (args[0] === "config") {
-  const res = spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" });
-  process.exit(res.status ?? 1);
-}
-writeFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(args));
-writeFileSync(${JSON.stringify(capturedEnvFile)}, JSON.stringify({
-  KIROSHI_STATE: process.env.KIROSHI_STATE ?? null,
-  KIROSHI_AGENT_SERVER: process.env.KIROSHI_AGENT_SERVER ?? null,
-  KIROSHI_AGENT_ENROLL_CODE_FILE: process.env.KIROSHI_AGENT_ENROLL_CODE_FILE ?? null,
-}));
-process.exit(0);
-`,
-  );
-  // Link ../src next to spyLinkDir so post-start.sh locates ../src/config/index.mjs as in installed npm prefix.
-  const { symlinkSync } = await import("node:fs");
-  symlinkSync(repoSrc, join(root, "fake-pkg", "src"));
-  writeFileSync(
-    join(fakeShareDiscovery, "config.env"),
-    [
-      `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
-      `KIROSHI_BIN=${JSON.stringify(spyForDiscovery)}`,
-      `KIROSHI_FEATURE_CONFIG_FILE=""`,
-      `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
-      `KIROSHI_FEATURE_ENROLL_CODE_FILE=""`,
-    ].join("\n") + "\n",
-  );
-  const hookDiscoveryRes = spawnSync("bash", [postStartScript], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: join(root, "empty-home-2"),
-      KIROSHI_SHARE: fakeShareDiscovery,
-      KIROSHI_STATE: envStateDir,
-      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
-      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
-      KIROSHI_AGENT_ENROLL_CODE_FILE: enrollFile,
-    },
-  });
-  assert.equal(hookDiscoveryRes.status, 0, hookDiscoveryRes.stderr);
-  assert.equal(existsSync(envStateDir), true, "post-start.sh prepared caller's KIROSHI_STATE directory");
-  const capturedEnv = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
-  assert.equal(capturedEnv.KIROSHI_STATE, envStateDir);
-  assert.equal(capturedEnv.KIROSHI_AGENT_SERVER, "http://127.0.0.1:3773");
+  const launcher = fileURLToPath(new URL("../../../packaging/devcontainer-feature/src/kiroshi/kiroshi-service", import.meta.url));
+  let homes = 0;
+  const launch = ({ configFile = "", featureEnroll = "", yaml = null, env = {} }) => {
+    const home = join(root, `home-${(homes += 1)}`);
+    mkdirSync(join(home, ".config", "kiroshi"), { recursive: true });
+    if (yaml) writeFileSync(join(home, ".config", "kiroshi", "config.yml"), yaml);
+    const featureEnv = join(home, "config.env");
+    writeFileSync(
+      featureEnv,
+      [
+        `KIROSHI_SERVICE_HOME=${JSON.stringify(join(root, "service-home"))}`,
+        "KIROSHI_FEATURE_ROLE=combined",
+        `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(configFile)}`,
+        'KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"',
+        `KIROSHI_FEATURE_ENROLL_CODE_FILE=${JSON.stringify(featureEnroll)}`,
+        "",
+      ].join("\n"),
+    );
+    const res = spawnSync("bash", [launcher], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: home, KIROSHI_FEATURE_ENV: featureEnv, KIROSHI_STATE: join(home, "state"), ...env },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(readFileSync(captured, "utf8"));
+  };
+  const oidc = { KIROSHI_OIDC_ISSUER: "https://idp.example.com", KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc" };
+  const run = ["run", "--retry-enroll"];
 
-  // Round 3 regression: Feature enrollCodeFile is still applied when agent.server comes from
-  // KIROSHI_AGENT_SERVER or user YAML, without overriding the supplied server or an explicit enroll source.
-  const featureEnrollShare = join(root, "share-feature-enroll");
-  mkdirSync(featureEnrollShare, { recursive: true });
-  writeFileSync(
-    join(featureEnrollShare, "config.env"),
-    [
-      `KIROSHI_NODE_BIN=${JSON.stringify(process.execPath)}`,
-      `KIROSHI_BIN=${JSON.stringify(spyForDiscovery)}`,
-      `KIROSHI_FEATURE_CONFIG_FILE=""`,
-      `KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"`,
-      `KIROSHI_FEATURE_ENROLL_CODE_FILE=${JSON.stringify(enrollFile)}`,
-    ].join("\n") + "\n",
-  );
-
-  // Case 1: agent.server supplied via KIROSHI_AGENT_SERVER.
-  const hookEnvServerRes = spawnSync("bash", [postStartScript], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: join(root, "empty-home-env-srv"),
-      KIROSHI_SHARE: featureEnrollShare,
-      KIROSHI_STATE: join(root, "env-srv-state"),
-      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
-      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
-      KIROSHI_AGENT_SERVER: "http://127.0.0.1:4999",
-    },
+  // configFile is passed through, and nothing from the Feature is added to it.
+  const configFile = join(root, "devc-agent.yml");
+  assert.deepEqual(launch({ configFile, featureEnroll: enrollFile }), { args: ["run", "--config", configFile, "--retry-enroll"], server: null, enroll: null });
+  // Without sign-in a local Agent is invalid, so serverUrl is not applied.
+  assert.deepEqual(launch({}), { args: run, server: null, enroll: null });
+  // Sign-in from the environment applies serverUrl, also when the code file comes from there too.
+  assert.deepEqual(launch({ env: oidc }), { args: run, server: "http://127.0.0.1:3773", enroll: null });
+  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_ENROLL_CODE_FILE: explicitEnrollFile }, featureEnroll: enrollFile }), {
+    args: run, server: "http://127.0.0.1:3773", enroll: explicitEnrollFile,
   });
-  assert.equal(hookEnvServerRes.status, 0, hookEnvServerRes.stderr);
-  const envSrvCaptured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
-  assert.equal(envSrvCaptured.KIROSHI_AGENT_SERVER, "http://127.0.0.1:4999");
-  assert.equal(envSrvCaptured.KIROSHI_AGENT_ENROLL_CODE_FILE, enrollFile);
-
-  // Case 2: agent.server supplied via user YAML (~/.config/kiroshi/config.yml).
-  const yamlServerHome = join(root, "yaml-srv-home");
-  mkdirSync(join(yamlServerHome, ".config", "kiroshi"), { recursive: true });
-  writeFileSync(
-    join(yamlServerHome, ".config", "kiroshi", "config.yml"),
-    [
-      `state: ${join(root, "yaml-srv-state")}`,
-      "agent:",
-      "  server: http://127.0.0.1:4888",
-    ].join("\n") + "\n",
-  );
-  const hookYamlServerRes = spawnSync("bash", [postStartScript], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: yamlServerHome,
-      KIROSHI_SHARE: featureEnrollShare,
-      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
-      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
-    },
+  // A server from the environment or YAML is kept, and enrollCodeFile still applies to it.
+  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_SERVER: "http://127.0.0.1:4999" }, featureEnroll: enrollFile }), {
+    args: run, server: "http://127.0.0.1:4999", enroll: enrollFile,
   });
-  assert.equal(hookYamlServerRes.status, 0, hookYamlServerRes.stderr);
-  const yamlSrvCaptured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
-  assert.equal(yamlSrvCaptured.KIROSHI_AGENT_SERVER, null, "must not clobber user YAML agent.server with Feature default");
-  assert.equal(yamlSrvCaptured.KIROSHI_AGENT_ENROLL_CODE_FILE, enrollFile);
-
-  // Case 3: explicit agent.enroll-code in user YAML is NOT overridden by Feature enrollCodeFile.
-  const explicitEnrollFile = join(root, "explicit-enroll.code");
-  writeFileSync(explicitEnrollFile, "explicit-code\n", { mode: 0o600 });
-  const yamlExplicitHome = join(root, "yaml-explicit-home");
-  mkdirSync(join(yamlExplicitHome, ".config", "kiroshi"), { recursive: true });
-  writeFileSync(
-    join(yamlExplicitHome, ".config", "kiroshi", "config.yml"),
-    [
-      `state: ${join(root, "yaml-explicit-state")}`,
-      "agent:",
-      "  server: http://127.0.0.1:4888",
-      "  enroll-code:",
-      `    file: ${explicitEnrollFile}`,
-    ].join("\n") + "\n",
-  );
-  const hookExplicitEnrollRes = spawnSync("bash", [postStartScript], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: yamlExplicitHome,
-      KIROSHI_SHARE: featureEnrollShare,
-      KIROSHI_OIDC_ISSUER: "https://idp.example.com",
-      KIROSHI_OIDC_CLIENT_ID: "kiroshi-devc",
-    },
+  const yaml = "agent:\n  server: http://127.0.0.1:4888\n";
+  assert.deepEqual(launch({ env: oidc, yaml, featureEnroll: enrollFile }), { args: run, server: null, enroll: enrollFile });
+  // An enrollment source in YAML is kept.
+  assert.deepEqual(launch({ env: oidc, yaml: `${yaml}  enroll-code:\n    file: ${explicitEnrollFile}\n`, featureEnroll: enrollFile }), {
+    args: run, server: null, enroll: null,
   });
-  assert.equal(hookExplicitEnrollRes.status, 0, hookExplicitEnrollRes.stderr);
-  const explicitCaptured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
-  assert.equal(explicitCaptured.KIROSHI_AGENT_ENROLL_CODE_FILE, null, "must not override explicit YAML agent.enroll-code");
-
-  // Round 2 regression: validation failure in post-start.sh surfaces diagnostic on stderr.
-  const hookBadRes = spawnSync("bash", [postStartScript], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: join(root, "empty-home-3"),
-      KIROSHI_SHARE: fakeShareDiscovery,
-      KIROSHI_ORIGIN: "not-a-valid-origin",
-    },
-  });
-  assert.notEqual(hookBadRes.status, 0);
-  assert.match(hookBadRes.stderr, /origin/u);
 });
 
 test("Round 2 regressions: YAML parse headlines and malformed proxy URLs never echo user input", () => {

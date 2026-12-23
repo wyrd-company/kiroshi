@@ -1,0 +1,9 @@
+[Kiroshi](https://wyrd.foo/docs/kiroshi) runs under [s6-overlay](https://github.com/just-containers/s6-overlay) as the `kiroshi` service, as the service user and with that user's environment. Set `overrideCommand` to `false` so that s6-overlay starts.
+
+Run `kiroshi-update [version]` as the service user to change the version without a rebuild. A rebuild installs the `version` option again, `latest` by default. Installed versions, and a private [Node.js](https://nodejs.org) when the container's own is too old, live in `~/.local/share/kiroshi`.
+
+The options are written to `/etc/kiroshi/config.yml`, Kiroshi's lowest configuration layer, so a user's YAML file and `KIROSHI_*` variables override them.
+
+The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent.
+
+With the [Caddy](https://caddyserver.com) Feature, `dnsName` serves a Controller or combined installation over HTTPS. With the [Ansible](https://www.ansible.com) Feature, Kiroshi starts only after `ansible-setup` succeeds.

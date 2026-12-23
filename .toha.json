@@ -81,14 +81,6 @@
                   "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
                 },
                 {
-                  "adapter": "json",
-                  "file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json",
-                  "generic": true,
-                  "mode": "committed",
-                  "pointer": "/options/version/default",
-                  "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
-                },
-                {
                   "adapter": "yaml",
                   "file": "docs/user/docs.yml",
                   "generic": true,
