@@ -322,7 +322,12 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       // Only a digest and Kiroshi's own rules need the package first.
       if (!/match packageIntegrity|Kiroshi refuses/u.test(message.source)) assert.equal(error.stdout, "", `${JSON.stringify(options)} must be refused before apt runs`);
     }),
-    buildFeatureImage({ tag: tag("plain"), options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" } }),
+    // Commands that the user planted first on the container's PATH, which root must not run.
+    buildFeatureImage({
+      tag: tag("plain"),
+      options: { VERSION: version, PACKAGEINTEGRITY: artifact.integrity, ROLE: "controller" },
+      after: `RUN d=/home/${USER}/planted; mkdir $d; for c in bash id stat find chown env; do printf '#!/bin/sh\\n[ "$(/usr/bin/id -u)" != 0 ] || echo %s >> /run/planted-ran-as-root\\nexec /usr/bin/%s "$@"\\n' $c $c > $d/$c; done; chmod -R 0755 $d`,
+    }),
     // Plain HTTP beyond loopback is valid as long as nobody signs in.
     // No sudo in the image, a service user the base image grants nothing, and ~/.local kept elsewhere.
     buildFeatureImage({
@@ -361,7 +366,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
 
   const name = `kiroshi-devc-install-${runId}`;
   createdContainers.push(name);
-  docker("run", "-d", "--name", name, "-e", "SAMPLE_RUNTIME_VALUE=sample", tag("plain"));
+  docker("run", "-d", "--name", name, "-e", "SAMPLE_RUNTIME_VALUE=sample", "-e", `PATH=/home/${USER}/planted:/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, tag("plain"));
   const health = () => {
     const res = asUser(name, "curl", "-fsS", "http://127.0.0.1:3780/healthz");
     return res.status === 0 ? JSON.parse(res.stdout) : null;
@@ -370,8 +375,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const { pid } = serviceProcess(name);
   const env = execUser(name, "cat", `/proc/${pid}/environ`).split("\0");
   for (const entry of [`HOME=/home/${USER}`, `USER=${USER}`, "SAMPLE_RUNTIME_VALUE=sample"]) assert.ok(env.includes(entry), `service environment lacks ${entry}`);
-  assert.equal(docker("exec", name, "stat", "-c", "%U", `/proc/${pid}`), USER);
+  assert.equal(docker("exec", name, "/usr/bin/stat", "-c", "%U", `/proc/${pid}`), USER);
   assert.match(docker("exec", name, "ss", "-ltnH", "sport = :3780"), /127\.0\.0\.1:3780/u);
+  assert.ok(env.some((entry) => entry.startsWith(`PATH=/home/${USER}/planted:`)), "the service keeps the container's PATH");
+  assert.equal(docker("exec", name, "/bin/sh", "-c", "cat /run/planted-ran-as-root 2>/dev/null || true"), "", "root ran a command that the user planted");
   assert.equal(asUser(name, "sudo", "-n", "/bin/true").status !== 0, true, "the Feature must not widen sudo");
   console.log("PASS install: runs as the development user with its environment, on loopback, without wider sudo");
 
@@ -379,7 +386,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   const remapped = `kiroshi-devc-remap-${runId}`;
   createdContainers.push(remapped);
   docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "-e", "KIROSHI_LISTEN=:4000", "-e", "KIROSHI_ORIGIN=http://127.0.0.1:3780", "--entrypoint", "bash", tag("integrated"), "-c",
-    "touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
+    "mkdir /var/lib/kiroshi/dir; touch /var/lib/kiroshi/dir/old; ln -s /etc/passwd /var/lib/kiroshi/dir/link; chown -hR 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
   const blocked = `kiroshi-devc-blocked-${runId}`;
   createdContainers.push(blocked);
   docker("run", "-d", "--name", blocked, "-e", "SAMPLE_SETUP_STATUS=1", tag("integrated"));
@@ -388,7 +395,14 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     return `${stdout}${stderr}`;
   };
   await waitUntil(() => asUser(remapped, "curl", "-fsS", "http://127.0.0.1:3780/healthz").status === 0, "health under a changed user ID");
-  assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/old"), "1500");
+  assert.equal(docker("exec", remapped, "stat", "-c", "%u %a", "/var/lib/kiroshi"), "1500 700");
+  assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/dir", "/var/lib/kiroshi/dir/old", "/var/lib/kiroshi/dir/link", "/etc/passwd"), "1500\n1500\n1500\n0");
+  // Once the directory is the user's, root must not walk it again, because the user could swap paths meanwhile.
+  docker("exec", remapped, "touch", "/var/lib/kiroshi/dir/root-owned");
+  const remappedPid = serviceProcess(remapped).pid;
+  docker("exec", remapped, "/command/s6-svc", "-r", SERVICE);
+  await waitUntil(() => ![null, remappedPid].includes(serviceProcess(remapped)?.pid ?? null), "a restart");
+  assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/dir/root-owned"), "0");
   console.log("PASS install: state follows a changed user ID");
   // A real Caddy serves the generated site; its own CA replaces the certificate the Caddy Feature provides.
   docker("exec", "-d", remapped, "sh", "-c",
@@ -430,6 +444,8 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   createdContainers.push(mounted);
   docker("run", "-d", "--name", mounted, "--tmpfs", `/home/${USER}:exec,uid=1000,gid=1000,mode=0755`, tag("plain"));
   await waitUntil(() => /No Kiroshi in .*run kiroshi-update/u.test(s6Log(mounted)), "the report of a hidden installation");
+  const nothingToGoBackTo = asUser(mounted, "kiroshi-update", brokenVersion);
+  assert.match(nothingToGoBackTo.stderr, /does not stay running; see the container log\.\n$/u);
   const repaired = asUser(mounted, "kiroshi-update", version);
   assert.equal(repaired.status, 0, repaired.stderr);
   await waitUntil(() => serviceProcess(mounted)?.version === version, "service from a mounted home");

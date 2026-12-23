@@ -265,5 +265,5 @@ for _ in $(seq 1 30); do
     sleep 1
 done
 go_back="${known_good:-${previous}}"
-[ "${go_back}" != "${version}" ] || err "Kiroshi ${version} does not stay running; see the container log."
+[ -n "${go_back}" ] && [ "${go_back}" != "${version}" ] || err "Kiroshi ${version} does not stay running; see the container log."
 err "Kiroshi ${version} does not stay running; see the container log. To go back, run: kiroshi-update ${go_back}"

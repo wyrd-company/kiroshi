@@ -272,13 +272,21 @@ printf -v quoted_user '%q' "${service_user}"
 printf -v quoted_home '%q' "${service_home}"
 # The Dev Container CLI can change the user's UID when it creates the container, and the state volume
 # keeps the UID of an earlier one. The state belongs to Kiroshi alone, so all of it is handed over.
+# Root must not work on paths that the service user can change meanwhile. The directory therefore stays
+# closed to that user until its own owner changes, last of all, and later starts skip the repair.
 cat >"${service_dir}/run" <<RUN
-#!/command/with-contenv bash
+#!/command/with-contenv /bin/bash
 set -euo pipefail
-find ${state_dir} -xdev \\( ! -user ${quoted_user} -o ! -group "\$(id -g ${quoted_user})" \\) \\
-    -exec chown -h "\$(id -u ${quoted_user}):\$(id -g ${quoted_user})" {} + \\
-    || echo "[kiroshi] WARNING: Unable to give ${state_dir} to ${service_user}." >&2
-exec s6-setuidgid ${quoted_user} env HOME=${quoted_home} USER=${quoted_user} /usr/local/bin/kiroshi-service
+# The container's PATH can name directories that the service user can write, so root does not use it.
+container_path="\${PATH}"
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+owner="\$(id -u ${quoted_user}):\$(id -g ${quoted_user})"
+if [ "\$(stat -c %u:%g ${state_dir})" != "\${owner}" ]; then
+    chmod 0700 ${state_dir}
+    find ${state_dir} -xdev -depth -execdir chown -h "\${owner}" {} + \\
+        || echo "[kiroshi] WARNING: Unable to give ${state_dir} to ${service_user}." >&2
+fi
+exec /command/s6-setuidgid ${quoted_user} env PATH="\${container_path}" HOME=${quoted_home} USER=${quoted_user} /usr/local/bin/kiroshi-service
 RUN
 chmod 0755 "${service_dir}/run"
 touch /etc/s6-overlay/user-bundles.d/user/contents.d/kiroshi
