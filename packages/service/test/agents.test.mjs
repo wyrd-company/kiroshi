@@ -987,6 +987,18 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
       exec(process.execPath, [BIN, "agent", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9", "--enroll-only"], { env }),
       (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr),
     );
+    try {
+      // The supervisor hands its child the default folder explicitly; the check still applies.
+      await assert.rejects(
+        exec(process.execPath, [BIN, "supervise", "start", "--role", "agent", "--supervisor-max-restarts", "0", "--supervisor-ready-timeout", "10s", "--", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9"], { env }),
+        (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr + readFileSync(join(defaultState, "supervisor.log"), "utf8")),
+      );
+      // For the same server, the supervised Agent keeps its enrollment.
+      await exec(process.execPath, [BIN, "supervise", "start", "--role", "agent", "--", ...addresses], { env });
+      assert.match(readFileSync(join(defaultState, "supervisor.log"), "utf8"), new RegExp(`"agent-ready".*"enrolled":true.*${bareFingerprint}`, "u"));
+    } finally {
+      await exec(process.execPath, [BIN, "supervise", "stop", "--role", "agent"], { env });
+    }
 
     // Standalone CLI process stays alive across `pending` authentication failures, reconnects once
     // approved, and shuts down cleanly on SIGTERM.

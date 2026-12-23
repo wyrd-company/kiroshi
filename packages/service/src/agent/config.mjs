@@ -79,7 +79,8 @@ export function resolveAgentFromLayered(loaded, { enrollOnly = false } = {}) {
   const caCertFile = agent["ca-cert"] ? resolve(agent["ca-cert"]) : null;
   return {
     state: resolve(statePath),
-    defaultState: provenance?.get("agent.state") === "default",
+    // Compared by path, because the supervisor passes the default folder to its child as an explicit --state.
+    defaultState: Boolean(loaded.defaultAgentState) && resolve(statePath) === resolve(loaded.defaultAgentState),
     controller,
     server,
     enrollCodeSource: agent["enroll-code"] ?? null,

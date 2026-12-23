@@ -39,7 +39,7 @@ The Controller keeps at most 50 pending Agents and refuses more requests with `t
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
-| `--state` / `--agent-state` | `KIROSHI_STATE` / `KIROSHI_AGENT_STATE` | Private folder for the Agent's key pair, pinned Controller identity, pairing credentials, and pending reports. Defaults to `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent`. Each Agent on a machine needs its own, so an Agent for a second server refuses to start on the default folder of the first. |
+| `--state` / `--agent-state` | `KIROSHI_STATE` / `KIROSHI_AGENT_STATE` | Private folder for the Agent's key pair, pinned Controller identity, pairing credentials, and pending reports. Defaults to `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent`. Each Agent on a machine needs its own, so an Agent for a second server refuses to start on the default folder of the first, directly or under the supervisor. If a server moved to a new URL, move the folder and pass its new path with `--state`. |
 | `--agent-controller` | `KIROSHI_AGENT_CONTROLLER` | Controller origin (`https://`, or `http://` only on loopback). Required. |
 | `--agent-server` | `KIROSHI_AGENT_SERVER` | Local T3 Code server URL this Agent runs alongside. Required. |
 | `--agent-enroll-code-file` / `-command` / `-vault-*` / `-stdin` | `KIROSHI_AGENT_ENROLL_CODE_*` | Optional secret source for a single-use enrollment code on initial enrollment (never a literal CLI flag; never logged). |
