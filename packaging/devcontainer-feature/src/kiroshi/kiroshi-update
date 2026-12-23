@@ -143,7 +143,7 @@ provide_node() {
         log "Downloading Node.js ${version}." >&2
         download "https://nodejs.org/dist/v${version}/SHASUMS256.txt" "${scratch}/SHASUMS256.txt"
         download "https://nodejs.org/dist/v${version}/${archive}" "${scratch}/${archive}"
-        (cd "${scratch}" && grep "  ${archive}\$" SHASUMS256.txt | sha256sum --check --status -) \
+        (cd "${scratch}" && grep -E "^[0-9a-f]{64}  ${archive}\$" SHASUMS256.txt | sha256sum --check --status -) \
             || err "Checksum verification failed for ${archive}."
         mkdir "${scratch}/node"
         tar -xzf "${scratch}/${archive}" --strip-components=1 -C "${scratch}/node"

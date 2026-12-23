@@ -206,12 +206,17 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     [{ VERSION: version, PACKAGEINTEGRITY: "sha512-AAAA" }, /does not match packageIntegrity/u],
     [{ SERVICEUSER: "nobody-here" }, /does not exist/u],
     [{ CACERT: "/tls/{x}" }, /must not contain/u],
+    [{ CONFIGFILE: "/etc/$(id).yml" }, /must not contain/u],
     [{ OWNERS: "alice" }, /OWNERS must be a JSON array/u],
     [{ ROLE: "agent", DNSNAME: "kiroshi.example.lan" }, /dnsName requires the combined or controller role/u],
     [{ DNSNAME: "kiroshi.example.lan" }, /requires the Caddy Feature/u],
   ];
+  // Kiroshi refuses to serve public names such as example.test, so these tests use a .lan name.
   const caddyDirs = "RUN mkdir -p /etc/caddy/conf.d /etc/caddy/required-hosts.d";
-  const ansible = "RUN mkdir -p /etc/s6-overlay/s6-rc.d/ansible-setup";
+  // Stands in for the Ansible Feature's oneshot: slow, then succeeds or fails as the container asks.
+  const ansible = `RUN cd /etc/s6-overlay && mkdir -p s6-rc.d/ansible-setup && echo oneshot > s6-rc.d/ansible-setup/type \\
+ && echo "/command/with-contenv sh /usr/local/lib/sample-setup" > s6-rc.d/ansible-setup/up && touch user-bundles.d/user/contents.d/ansible-setup \\
+ && echo 'sleep 3; touch /run/sample-setup-done; exit "$SAMPLE_SETUP_STATUS"' > /usr/local/lib/sample-setup`;
   const unsupported = await execFileAsync("docker", [
     "run", "--rm", "-v", `${FEATURE_SRC}:/feature:ro`, "node:26.14.0-bookworm-slim", "bash", "/feature/install.sh",
   ]).then(() => null, (error) => error);
@@ -252,7 +257,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
       tag: tag("integrated"),
       options: { ROLE: "controller", DNSNAME: "kiroshi.example.lan" },
       before: `${caddyDirs}\n${ansible}`,
-      after: `RUN usermod --uid 1500 ${USER} && chown -R 1500 /home/${USER} && rm -rf /etc/s6-overlay/s6-rc.d/ansible-setup`,
+      after: `RUN usermod --uid 1500 ${USER} && chown -R 1500 /home/${USER}`,
     }),
   ]).finally(() => swapping.close());
   console.log(`PASS install: refused an image without s6-overlay and ${refusals.length} invalid option sets`);
@@ -285,12 +290,24 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   // A volume kept from another user ID is handed to the service user.
   const remapped = `kiroshi-devc-remap-${runId}`;
   createdContainers.push(remapped);
-  docker("run", "-d", "--name", remapped, "--entrypoint", "bash", tag("integrated"), "-c",
-    "rm /etc/s6-overlay/s6-rc.d/kiroshi/dependencies.d/ansible-setup; touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
-  await waitUntil(() => serviceProcess(remapped), "service under a changed user ID");
+  docker("run", "-d", "--name", remapped, "-e", "SAMPLE_SETUP_STATUS=0", "--entrypoint", "bash", tag("integrated"), "-c",
+    "touch /var/lib/kiroshi/old; chown -R 1234:1234 /var/lib/kiroshi; exec /init /command/s6-pause");
+  const blocked = `kiroshi-devc-blocked-${runId}`;
+  createdContainers.push(blocked);
+  docker("run", "-d", "--name", blocked, "-e", "SAMPLE_SETUP_STATUS=1", tag("integrated"));
+  const setupDone = (container) => docker("exec", container, "sh", "-c", "test ! -e /run/sample-setup-done || echo done") === "done";
+  await waitUntil(() => {
+    const running = serviceProcess(remapped);
+    assert.ok(!running || setupDone(remapped), "the service started before ansible-setup finished");
+    return running;
+  }, "service under a changed user ID");
   await waitUntil(() => asUser(remapped, "curl", "-fsS", "http://127.0.0.1:3780/healthz").status === 0, "health under a changed user ID");
   assert.equal(docker("exec", remapped, "stat", "-c", "%u", "/var/lib/kiroshi/old"), "1500");
   console.log("PASS install: state follows a changed user ID");
+  await waitUntil(() => setupDone(blocked), "the failing ansible-setup");
+  await sleep(5_000);
+  assert.equal(serviceProcess(blocked), null, "the service must not start after ansible-setup fails");
+  console.log("PASS install: waits for ansible-setup, and stays down when it fails");
 
   const minimal = `kiroshi-devc-no-sudo-${runId}`;
   createdContainers.push(minimal);

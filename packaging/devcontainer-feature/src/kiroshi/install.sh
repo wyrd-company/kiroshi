@@ -18,7 +18,7 @@ err() {
 
 pick_service_user() {
     local requested="$1" candidate
-    if [ -n "${requested}" ] && [ "${requested}" != automatic ]; then
+    if [ -n "${requested}" ] && [ "${requested}" != automatic ] && [ "${requested}" != auto ]; then
         id -u "${requested}" >/dev/null 2>&1 || err "Requested service user '${requested}' does not exist."
         echo "${requested}"
         return
@@ -62,10 +62,16 @@ dns_name="${DNSNAME:-}"
 server_url="${SERVERURL:-http://127.0.0.1:3773}"
 enroll_code_file="${ENROLLCODEFILE:-}"
 
+unsafe="[[:cntrl:]{}\"'\`\\\$]"
 for option in VERSION PACKAGEINTEGRITY NPMREGISTRY NODEVERSION CONFIGFILE HOST ORIGIN DNSNAME CONTROLLERORIGIN \
     SERVERURL OIDCISSUER OIDCCLIENTID OIDCCLIENTSECRETFILE OIDCREDIRECTURI CACERT ENROLLCODEFILE; do
-    [[ ! "${!option:-}" =~ [[:cntrl:]{}] ]] || err "${option} must not contain control characters or braces."
+    [[ ! "${!option:-}" =~ ${unsafe} ]] || err "${option} must not contain control characters, braces, quotes, backslashes, backticks, or dollar signs."
 done
+for list in OWNERS PAIRINGORIGINS; do
+    [[ "${!list:-[]}" =~ ^[[:space:]]*\[.*\][[:space:]]*$ ]] || err "${list} must be a JSON array."
+done
+[[ "${version}" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] \
+    || err "'${version}' is not 'latest' or an exact version such as 0.3.0."
 case "${role}" in
     combined|controller|agent) ;;
     *) err "Invalid role '${role}' (expected combined, controller, or agent)." ;;
@@ -116,6 +122,9 @@ apt-get install -y --no-install-recommends ca-certificates curl jq libatomic1 pr
 if [ "${service_user}" != root ] && ! command -v visudo >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends sudo
 fi
+[ "${role}" = agent ] || for list in OWNERS PAIRINGORIGINS; do
+    [ -z "${!list:-}" ] || jq -e 'type == "array"' <<<"${!list}" >/dev/null || err "${list} must be a JSON array."
+done
 
 install -d -m 0755 "${lib_dir}"
 {
@@ -145,9 +154,6 @@ chmod 0755 /usr/local/bin/kiroshi
 
 # The options become Kiroshi's system configuration, the lowest layer, so a user's YAML, configFile,
 # and KIROSHI_* variables override them. JSON is valid YAML.
-[ "${role}" = agent ] || for list in OWNERS PAIRINGORIGINS; do
-    [ -z "${!list:-}" ] || jq -e 'type == "array"' <<<"${!list}" >/dev/null || err "${list} must be a JSON array."
-done
 install -d -m 0755 /etc/kiroshi
 jq -n \
     --arg role "${role}" --arg state "${state_dir}" --arg listen "${host}:${port}" --arg origin "${origin}" \

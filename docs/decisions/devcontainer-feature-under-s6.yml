@@ -9,7 +9,7 @@ considered-options:
   "1": >-
     **Follow the conventions, with recorded exceptions:** Run Kiroshi as an s6 service, install it in the service user's home, and add a command that replaces it in the running container. Keep declaring the state volume, and keep passing options as Kiroshi's system configuration.
   "2": >-
-    **Follow the conventions without exceptions:** As option 1, but document the state mount for users to add, pass every option as a command-line flag, and give the Feature its own release unit, changelog, and logo.
+    **Follow the conventions without exceptions:** As option 1, but document the state mount for users to add, pass every option as a command-line flag, and give the Feature its own release unit and changelog.
   "3": >-
     **Keep the lifecycle hook and add an update command:** The Feature keeps working on any Debian image, and Kiroshi's own supervisor restarts it.
 decision-outcome:
@@ -23,9 +23,7 @@ decision-outcome:
 
     - **Release unit and changelog:** The Feature is released with Kiroshi and shares its version and changelog, because each release publishes and tests the package, image, and Feature together.
 
-    - **Logo:** The Feature has none. The shared feature frame is generated in the devcontainers repository, and no page of ours shows a Feature logo.
-
-    - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build.
+    - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build. Host names end in `.lan`, not `example.test`, because Kiroshi refuses to serve a public name.
 
     - **Command location:** `/usr/local/bin/kiroshi` is a wrapper, not a link into `~/.local/bin`, because it must pick the Node.js of the selected version.
 
