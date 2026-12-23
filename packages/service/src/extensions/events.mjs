@@ -58,6 +58,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   const agentSubs = new Set();
   const availabilitySubs = new Set();
   const configurationSubs = new Set();
+  const threadEventListeners = new Set();
   let availabilityProvider = null;
   let configurationProvider = null;
 
@@ -349,6 +350,12 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       }
     },
 
+    /** Registers an internal listener for Agent-forwarded thread events (used by server-side triggers). */
+    onThreadEvent(listener) {
+      threadEventListeners.add(listener);
+      return () => threadEventListeners.delete(listener);
+    },
+
     /** Delivers a thread event forwarded by an Agent through a pairing it holds. */
     deliverAgentThreadEvent(pairingId, threadEvent) {
       const pairing = pairings.getById?.(pairingId);
@@ -356,6 +363,13 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       for (const sub of [...agentSubs]) {
         if (sub.userId === pairing.userId && sub.environmentId === pairing.environmentId && threadEvent.environmentId === pairing.environmentId) {
           sub.deliver(threadEvent);
+        }
+      }
+      if (threadEvent.environmentId === pairing.environmentId) {
+        for (const listener of [...threadEventListeners]) {
+          try {
+            listener({ userId: pairing.userId, environmentId: pairing.environmentId, pairingId, event: threadEvent });
+          } catch {}
         }
       }
     },

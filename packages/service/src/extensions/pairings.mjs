@@ -163,19 +163,50 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
  * The thread items of a stock shell stream, as `{ threadId, kind, data }` with plain JSON data,
  * after one `{ ready: true }` once the server's first snapshot shows the stream is live.
  */
-async function* threadEvents(items) {
+export async function* threadEvents(items) {
   let ready = false;
+  const knownThreadIds = new Set();
   for await (const entry of items) {
     if (entry?.kind === "decode-error") continue;
     const item = entry?.kind === "item" ? entry.value : entry;
     if (!item || typeof item !== "object") continue;
     if (!ready && item.kind === "snapshot") {
+      for (const list of [item.snapshot?.threads, item.snapshot?.archivedThreads]) {
+        if (!Array.isArray(list)) continue;
+        for (const thread of list) {
+          const id = thread?.id ?? thread?.threadId;
+          if (typeof id === "string") knownThreadIds.add(id);
+        }
+      }
       ready = true;
       yield { ready: true };
       continue;
     }
-    const threadId = item.kind === "thread.updated" ? (item.thread?.id ?? item.thread?.threadId) : item.kind === "thread.patched" || item.kind === "thread.removed" ? item.threadId : undefined;
-    if (typeof threadId === "string") yield { threadId, kind: item.kind, data: JSON.parse(JSON.stringify(item)) };
+    if (item.kind === "thread.created") {
+      const threadId = item.thread?.id ?? item.thread?.threadId ?? item.threadId;
+      if (typeof threadId === "string") {
+        knownThreadIds.add(threadId);
+        yield { threadId, kind: "thread.created", data: JSON.parse(JSON.stringify(item)) };
+      }
+      continue;
+    }
+    if (item.kind === "thread.updated") {
+      const threadId = item.thread?.id ?? item.thread?.threadId;
+      if (typeof threadId === "string") {
+        const cloned = JSON.parse(JSON.stringify(item));
+        if (ready && !knownThreadIds.has(threadId)) {
+          knownThreadIds.add(threadId);
+          yield { threadId, kind: "thread.created", data: cloned };
+        }
+        yield { threadId, kind: "thread.updated", data: cloned };
+      }
+      continue;
+    }
+    const threadId = item.kind === "thread.patched" || item.kind === "thread.removed" ? item.threadId : undefined;
+    if (typeof threadId === "string") {
+      if (item.kind === "thread.removed") knownThreadIds.delete(threadId);
+      yield { threadId, kind: item.kind, data: JSON.parse(JSON.stringify(item)) };
+    }
   }
 }
 

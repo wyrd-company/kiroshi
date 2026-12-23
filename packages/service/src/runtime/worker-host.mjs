@@ -139,6 +139,7 @@ export function createWorkerHost({
     operation,
     input,
     targetResolved,
+    thread,
     deadlineAt,
     signal,
     hostOperation,
@@ -453,6 +454,8 @@ export function createWorkerHost({
                   modulePath,
                   operation: operation.name,
                   input,
+                  ...(targetResolved !== undefined ? { target: targetResolved } : {}),
+                  ...(thread !== undefined ? { thread } : {}),
                   maxMessageBytes: limits.maxMessageBytes,
                   maxMemoryBytes: limits.maxMemoryBytes,
                   maxModuleBytes: limits.maxModuleBytes,
@@ -786,6 +789,7 @@ export function createWorkerHost({
       operation,
       input,
       targetResolved = target.kind === "controller" ? { kind: "controller" } : { kind: "agent", agentId: "agent", environmentId: target.environmentId },
+      thread,
       deadlineMs,
       deadlineAt,
       signal,
@@ -811,7 +815,15 @@ export function createWorkerHost({
 
       // Enforce message byte limit on the initial invocation input before spawning any worker.
       try {
-        encodeFrame({ operation: operation.name, input }, limits.maxMessageBytes);
+        encodeFrame(
+          {
+            operation: operation.name,
+            input,
+            ...(targetResolved !== undefined ? { target: targetResolved } : {}),
+            ...(thread !== undefined ? { thread } : {}),
+          },
+          limits.maxMessageBytes,
+        );
       } catch {
         return {
           outcome: "error",
@@ -836,6 +848,7 @@ export function createWorkerHost({
         operation,
         input,
         targetResolved,
+        ...(thread !== undefined ? { thread } : {}),
         deadlineAt: effectiveDeadlineAt,
         signal,
         hostOperation,

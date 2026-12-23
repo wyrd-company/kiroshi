@@ -211,7 +211,12 @@ async function main() {
     }
 
     let stepName = "invoke";
-    let stepInput = { operation: command.operation, input: command.input };
+    let stepInput = {
+      operation: command.operation,
+      input: command.input,
+      ...(command.target !== undefined ? { target: command.target } : {}),
+      ...(command.thread !== undefined ? { thread: command.thread } : {}),
+    };
 
     for (;;) {
       const outcome = runStep(stepName, stepInput);

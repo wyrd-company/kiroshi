@@ -81,8 +81,9 @@ export function frontendOnlyBindings(model, pluginId) {
     );
     if (!matched) continue;
     const ready = agent.state === "approved" && agent.connected && agent.reconciled && agent.serverState === "confirmed";
+    const label = agent.name?.trim() || agent.server.label?.trim();
     targets.push({
-      target: { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId },
+      target: { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId, ...(label ? { label } : {}) },
       status: ready ? "active" : "inactive",
       ...(ready ? {} : { reason: !agent.connected ? "agent_disconnected" : "server_unavailable" }),
     });

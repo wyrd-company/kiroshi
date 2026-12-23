@@ -277,6 +277,7 @@ export async function startAgent(
       controllerOrigin: configuration.controller.origin,
       controllerKey: enrolled.controllerKey,
       approvedEnvironmentId: descriptor.environmentId,
+      ...(descriptor.label ? { serverLabel: descriptor.label } : {}),
       serverUrl: configuration.server,
     };
     store.writeEnrollment(enrollment);
@@ -541,7 +542,13 @@ export async function startAgent(
             modulePath: resolved.modulePath,
             operation,
             input: message.input,
-            targetResolved: { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId },
+            targetResolved: {
+              kind: "agent",
+              agentId: enrollment.agentId,
+              environmentId: enrollment.approvedEnvironmentId,
+              ...(enrollment.serverLabel ? { label: enrollment.serverLabel } : {}),
+            },
+            ...(message.thread ? { thread: message.thread } : {}),
             deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : Date.now() + 30_000,
             hostOperation({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) {
               if (stopReason !== null || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) {
