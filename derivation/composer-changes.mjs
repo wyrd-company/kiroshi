@@ -1,8 +1,10 @@
-// The stock composer's part of the `insertComposerText` and `readComposerText` host calls.
-// derivation/web/kiroshi/composer.ts holds the rest, and derivation/web/kiroshi/activation-react.ts gives it to contributions.
+// The stock composer's part of the `composer-button` extension point and of the `insertComposerText` and
+// `readComposerText` host calls. derivation/web/kiroshi/ComposerButtons.tsx draws the buttons.
+// derivation/web/kiroshi/composer.ts holds the rest of the calls, and derivation/web/kiroshi/activation-react.ts
+// gives them to contributions.
 const edit = (id, anchor, text, reason, mode = "after") => ({
   id: `composer/${id}`,
-  purpose: "runtime",
+  ...(id === "buttons" ? { point: "composer-button", contractVersion: "1.2", purpose: "extension-point" } : { purpose: "runtime" }),
   kind: "edit",
   file: "apps/web/src/components/chat/ChatComposer.tsx",
   anchor,
@@ -14,8 +16,8 @@ const edit = (id, anchor, text, reason, mode = "after") => ({
 export const composerEdits = [
   edit("import",
     'import { ComposerStashBadge } from "./ComposerStashBadge";\n',
-    'import { withTrailingBoundary, type KiroshiComposerHandle } from "../../kiroshi/host/composer";\n',
-    "Loads the type and spacing rule of the insert call from Kiroshi."),
+    'import { withTrailingBoundary, type KiroshiComposerHandle } from "../../kiroshi/host/composer";\nimport { KiroshiComposerButtons } from "../../kiroshi/host/ComposerButtons";\n',
+    "Loads the button region, and the type and spacing rule of the insert call, from Kiroshi."),
   edit("handle-type",
     "export interface ChatComposerHandle {\n",
     "export interface ChatComposerHandle extends KiroshiComposerHandle {\n",
@@ -51,4 +53,14 @@ export const composerEdits = [
     "      insertComposerTextStable,\n      insertComposerTextAtEndStable,\n",
     "      insertComposerTextAtCursorStable,\n",
     "Lists the callback with the stock handle's other dependencies."),
+  edit("buttons",
+    '                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}\n',
+    `                <KiroshiComposerButtons
+                  composerRef={composerRef}
+                  environmentId={environmentId}
+                  threadId={activeThreadId}
+                  projectId={activeProjectId}
+                />
+`,
+    "Shows plugin buttons after the stock attach button, in the room the stock controls leave."),
 ];
