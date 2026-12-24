@@ -7,41 +7,38 @@
 //     capable of simulating commit-then-drop-socket failures for safe retry reconciliation.
 //   - Ephemeral Docker OCI registry (`registry:2`) bound strictly to `127.0.0.1:<ociPort>`.
 //
-// Verifies:
+// Verifies both kinds of release, which have separate versions:
 //   1. Public registry targets (`registry.npmjs.org`, `ghcr.io`) refused by default.
-//   2. Baseline v1 published completely (`image-first`) — npm `latest`, `wyrd-company/kiroshi:latest`,
-//      and `wyrd-company/kiroshi-features:latest` all point to v1.
-//   3. Actual pinned Feature OCI layer fetched from the test registry and installed inside a clean
-//      Docker container using its own baked-in defaults against the isolated npm test registry,
-//      proving which exact npm package version & provenance it consumes.
-//   4. v2 published with simulated `image` stage failure -> confirms prior v1 npm `latest`,
-//      v1 `wyrd-company/kiroshi:latest`, AND v1 `wyrd-company/kiroshi-features:latest` all remain
-//      untouched while v2 is only under npm `staging`.
-//   5. Retrying v2 against a different OCI registry is rejected (checkpoint destination binding).
-//   6. Safe retry of v2 completes in `feature-first` order -> promotes npm `latest`, image `:latest`,
-//      and collection `:latest` to v2 while preserving pinned v1 & v2 installs.
-//   7. Commit-then-drop-socket npm PUT failure on v3 -> retry reconciles exact matching integrity
+//   2. A Kiroshi release (v1) publishes npm and the image, and no Feature.
+//   3. A Feature release (f1) is pushed and smoke tested by the scripts the release chain runs,
+//      without an npm package, and then tagged. It installs the published v1 and leaves npm and the
+//      image alone.
+//   4. A Kiroshi release (v2) that fails at the `image` stage leaves every `latest` tag at v1, refuses
+//      a retry against another OCI registry (checkpoint destination binding), and then completes. The
+//      Feature collection stays at f1 throughout, and the same f1 Feature now installs v2.
+//   5. A release that carries both (v3 and f2) smoke tests the Feature with the staged v3 tarball,
+//      while npm still serves v2 as `latest`.
+//   6. Commit-then-drop-socket npm PUT failure on v3 -> retry reconciles exact matching integrity
 //      (instead of failing with HTTP 409) and completes cleanly; conflicting already-published
 //      version with different integrity is refused explicitly.
 //
 // Cleans up EVERY Docker container, pushed/local image tag, and temp directory in `finally`.
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
 
 import { buildId, listing } from "../../packages/service/src/builds.mjs";
+import { createOciClient, parseOciRepository } from "./oci-client.mjs";
 import { assertSafeRegistryTarget, publishNpmTarball, publishReleaseStage } from "./publish-stage.mjs";
+import { pushCandidateDevContainerFeature } from "./push-devcontainer-feature.mjs";
 import { REQUIRED_CHECKS, stageRelease } from "./release-stage.mjs";
-import { FEATURE_BASE_IMAGE } from "./stand-in-npm-registry.mjs";
+import { smokeFeature } from "./smoke-devcontainer-feature.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const runId = randomBytes(4).toString("hex");
@@ -211,73 +208,52 @@ function makeDerivationReport(file, { revision, inputFile, distDir }) {
   return file;
 }
 
-async function fetchOciManifest(ociBaseUrl, repository, reference) {
-  const res = await fetch(`${ociBaseUrl}/v2/${repository}/manifests/${reference}`, {
-    headers: {
-      accept: [
-        "application/vnd.oci.image.manifest.v1+json",
-        "application/vnd.docker.distribution.manifest.v2+json",
-        "application/vnd.oci.image.index.v1+json",
-      ].join(", "),
-    },
-  });
-  return { status: res.status, contentType: res.headers.get("content-type"), body: res.ok ? await res.json() : null };
-}
-
-async function fetchOciBlobBytes(ociBaseUrl, repository, digest) {
-  const res = await fetch(`${ociBaseUrl}/v2/${repository}/blobs/${digest}`);
-  assert.equal(res.status, 200);
-  return Buffer.from(await res.arrayBuffer());
+/** The version in the published collection metadata, or null when nothing is published. */
+async function collectionVersion(ociHostPort) {
+  const { baseUrl, host, repository } = parseOciRepository(`${ociHostPort}/wyrd-company/kiroshi-features`);
+  const res = await fetch(`${baseUrl}/v2/${repository}/manifests/latest`, { headers: { accept: "application/vnd.oci.image.manifest.v1+json" } });
+  if (res.status === 404) return null;
+  const client = createOciClient({ baseUrl, host });
+  const { manifest } = await client.pullManifest(repository, "latest");
+  return JSON.parse((await client.pullBlob(repository, manifest.layers[0].digest)).toString("utf8")).features[0].version;
 }
 
 /**
- * Fetches the actual published Feature OCI layer blob from the isolated OCI registry, extracts it,
- * and runs its `install.sh` inside a clean Docker container using the Feature's own baked-in
- * `devcontainer-feature.json` defaults (`version`, `npmRegistry`), proving
- * which exact npm package the published Feature installs!
+ * Pushes a candidate Feature and smoke tests it by digest, as build.yml and smoke.yml do. The release
+ * chain's publisher only writes to ghcr.io, so `promote` moves the tags it would move.
  */
-async function installPublishedFeatureLayerAndVerify({ ociBaseUrl, version, expectedBuildId }) {
-  const manifestRes = await fetchOciManifest(ociBaseUrl, "wyrd-company/kiroshi-features/kiroshi", version);
-  assert.equal(manifestRes.status, 200);
-  const layerBytes = await fetchOciBlobBytes(
-    ociBaseUrl,
-    "wyrd-company/kiroshi-features/kiroshi",
-    manifestRes.body.layers[0].digest,
-  );
-  const extractDir = mkdtempSync(join(scratch, "feat-oci-install-"));
-  const tgzPath = join(extractDir, "feature.tgz");
-  const featDir = join(extractDir, "feature");
-  mkdirSync(featDir, { recursive: true });
-  writeFileSync(tgzPath, layerBytes);
-  execFileSync("tar", ["-xzf", tgzPath, "-C", featDir]);
-
-  const meta = JSON.parse(readFileSync(join(featDir, "devcontainer-feature.json"), "utf8"));
-  assert.equal(meta.version, version);
-  const envArgs = [
-    `_REMOTE_USER=vscode`,
-    `VERSION=${meta.options.version.default}`,
-    `NPMREGISTRY=${meta.options.npmRegistry.default}`,
-    `ROLE=controller`,
-  ]
-    .map((kv) => JSON.stringify(kv))
-    .join(" ");
-
-  writeFileSync(
-    join(extractDir, "Dockerfile"),
-    `FROM ${FEATURE_BASE_IMAGE}
-COPY feature/ /tmp/feature/
-RUN chmod +x /tmp/feature/*.sh && env ${envArgs} /tmp/feature/install.sh && rm -rf /tmp/feature
-`,
-  );
-  const tag = `kiroshi-feat-layer-verify:${version}`;
-  createdImages.push(tag);
-  await execFileAsync("docker", ["build", "--network", "host", "-q", "-t", tag, extractDir], { maxBuffer: 16 * 1024 * 1024 });
-  await execFileAsync("bash", [join(REPO_ROOT, "scripts", "packaging", "check-sudo-no-all.sh"), tag]);
-  const { stdout: verOut } = await execFileAsync("docker", ["run", "--rm", "--user", "vscode", "--entrypoint", "kiroshi", tag, "version", "--json"]);
-  const verJson = JSON.parse(verOut.trim());
-  assert.equal(verJson.version, version);
-  assert.equal(verJson.frontend.provenance.frontendBuild.id, expectedBuildId);
-  return verJson;
+async function rehearseFeature({ ociHostPort, version, npmDirectory = "", publishedRegistry }) {
+  const featureRef = `${ociHostPort}/wyrd-company/kiroshi-features/kiroshi`;
+  const collectionRef = `${ociHostPort}/wyrd-company/kiroshi-features`;
+  const { featureDigest, collectionDigest } = await pushCandidateDevContainerFeature({
+    featureRef,
+    collectionRef,
+    tag: `candidate-${version}`,
+    version,
+    digestFile: join(scratch, `feature-${version}.digest`),
+    collectionDigestFile: join(scratch, `collection-${version}.digest`),
+  });
+  /** Smoke tests the Feature, which must install exactly the staged Kiroshi release given. */
+  const smoke = async ({ manifest }) => {
+    const { version: installed } = await smokeFeature({
+      featureRef: `${featureRef}@${featureDigest}`,
+      collectionRef: `${collectionRef}@${collectionDigest}`,
+      version,
+      npmDirectory,
+      publishedRegistry,
+    });
+    assert.equal(installed.version, manifest.version);
+    assert.equal(installed.frontend.provenance.frontendBuild.id, manifest.derivationReport.outputSha256);
+  };
+  const promote = async () => {
+    for (const [ref, digest, tags] of [[featureRef, featureDigest, [version, "latest"]], [collectionRef, collectionDigest, ["latest"]]]) {
+      const { baseUrl, host, repository } = parseOciRepository(ref);
+      const client = createOciClient({ baseUrl, host });
+      const { manifest } = await client.pullManifest(repository, digest);
+      for (const tag of tags) assert.equal(await client.pushManifest(repository, tag, manifest), digest);
+    }
+  };
+  return { smoke, promote };
 }
 
 function cleanup() {
@@ -325,7 +301,7 @@ try {
   const checksFile = makeChecks(join(scratch, "checks.json"), head);
 
   // =========================================================================
-  // 1) Baseline v1 (image-first) + real Feature OCI layer install against test registry
+  // 1) Kiroshi release v1, then Feature release f1
   // =========================================================================
   const v1 = `0.1.0-reg1.${runId}`;
   const dist1 = makeSyntheticDist(join(scratch, "dist-1"), `reg1-${runId}`);
@@ -338,7 +314,6 @@ try {
     checksFile,
     notesFile,
     outDir: join(scratch, "stage-1"),
-    npmRegistry: npmReg.url,
     allowDirty: true,
   });
   createdImages.push(`${ociHostPort}/wyrd-company/kiroshi:${v1}`, `${ociHostPort}/wyrd-company/kiroshi:latest`);
@@ -347,7 +322,6 @@ try {
     manifestPath: stage1.manifestPath,
     npmRegistry: npmReg.url,
     ociRegistry: ociBaseUrl,
-    order: "image-first",
     allowDirty: true,
   });
   assert.equal(pub1.completed, true);
@@ -356,17 +330,24 @@ try {
   const imgVer1 = JSON.parse(docker("run", "--rm", `${ociHostPort}/wyrd-company/kiroshi:latest`, "version", "--json"));
   assert.equal(imgVer1.version, v1);
 
-  // Actually download and install the published Feature OCI layer from the test registry!
-  await installPublishedFeatureLayerAndVerify({
-    ociBaseUrl,
-    version: v1,
-    expectedBuildId: stage1.manifest.derivationReport.outputSha256,
+  assert.equal(await collectionVersion(ociHostPort), null, "a Kiroshi release must not publish the Feature");
+  console.log("PASS Kiroshi release v1 published npm and the image, and no Feature");
+
+  const latest = () => ({
+    npm: npmReg.packages.get("@wyrd-company/kiroshi")["dist-tags"].latest,
+    image: JSON.parse(docker("run", "--rm", "--pull", "always", "-q", `${ociHostPort}/wyrd-company/kiroshi:latest`, "version", "--json")).version,
   });
-  console.log(`PASS v1 image-first verified + fetched & installed pinned Feature OCI layer against test registry`);
+  const f1 = `9.1.0-feat1.${runId}`;
+  const feature1 = await rehearseFeature({ ociHostPort, version: f1, publishedRegistry: npmReg.url });
+  await feature1.smoke(stage1);
+  await feature1.promote();
+  assert.equal(await collectionVersion(ociHostPort), f1);
+  assert.deepEqual(latest(), { npm: v1, image: v1 }, "a Feature release must leave npm and the image alone");
+  console.log("PASS Feature release f1 installed the published v1 and left npm and the image alone");
 
   // =========================================================================
-  // 2) v2 failure at `image` stage -> prior v1 npm latest + both OCI :latest stay untouched!
-  //    Then retry against wrong OCI registry is refused; safe retry (feature-first) succeeds!
+  // 2) v2 failure at `image` stage -> prior v1 npm latest + image :latest stay untouched!
+  //    Then retry against wrong OCI registry is refused; safe retry succeeds!
   // =========================================================================
   const v2 = `0.1.0-reg2.${runId}`;
   const dist2 = makeSyntheticDist(join(scratch, "dist-2"), `reg2-${runId}`);
@@ -379,7 +360,6 @@ try {
     checksFile,
     notesFile,
     outDir: join(scratch, "stage-2"),
-    npmRegistry: npmReg.url,
     allowDirty: true,
   });
   createdImages.push(`${ociHostPort}/wyrd-company/kiroshi:${v2}`);
@@ -390,24 +370,16 @@ try {
         manifestPath: stage2.manifestPath,
         npmRegistry: npmReg.url,
         ociRegistry: ociBaseUrl,
-        order: "feature-first",
         failStage: "image",
         allowDirty: true,
       }),
     /Stage image failed/u,
   );
 
-  // Confirm prior v1 npm `latest`, image `:latest`, AND collection `:latest` are ALL STILL v1!
-  assert.equal(npmReg.packages.get("@wyrd-company/kiroshi")["dist-tags"].latest, v1, "npm latest MUST remain v1 after failed v2 stage");
+  // Confirm prior v1 npm `latest` and image `:latest` are STILL v1!
   assert.equal(npmReg.packages.get("@wyrd-company/kiroshi")["dist-tags"].staging, v2, "v2 should only be on staging tag before promotion");
-  const imgStillV1 = JSON.parse(docker("run", "--rm", `${ociHostPort}/wyrd-company/kiroshi:latest`, "version", "--json"));
-  assert.equal(imgStillV1.version, v1, "image:latest MUST remain v1 after failed v2 stage");
-  const colStillV1Manifest = await fetchOciManifest(ociBaseUrl, "wyrd-company/kiroshi-features", "latest");
-  const colStillV1 = JSON.parse(
-    (await fetchOciBlobBytes(ociBaseUrl, "wyrd-company/kiroshi-features", colStillV1Manifest.body.layers[0].digest)).toString("utf8"),
-  );
-  assert.equal(colStillV1.features[0].version, v1, "collection:latest MUST remain v1 after failed v2 stage");
-  console.log("PASS failed v2 stage preserved prior v1 npm latest, image:latest, and collection:latest");
+  assert.deepEqual(latest(), { npm: v1, image: v1 }, "latest MUST remain v1 after failed v2 stage");
+  console.log("PASS failed v2 stage preserved prior v1 npm latest and image:latest");
 
   // Checkpoint rejects mismatched OCI registry destination on resume!
   await assert.rejects(
@@ -416,33 +388,27 @@ try {
         manifestPath: stage2.manifestPath,
         npmRegistry: npmReg.url,
         ociRegistry: `http://127.0.0.1:${ociPort + 1}`,
-        order: "feature-first",
         allowDirty: true,
       }),
     /Checkpoint mismatch on ociRegistry/u,
   );
   console.log("PASS checkpoint rejected mismatched OCI registry on retry");
 
-  // Safe retry of v2 completes in feature-first order and promotes all three `latest` tags to v2!
+  // Safe retry of v2 completes and promotes both `latest` tags to v2!
   const pub2 = await publishReleaseStage({
     manifestPath: stage2.manifestPath,
     npmRegistry: npmReg.url,
     ociRegistry: ociBaseUrl,
-    order: "feature-first",
     allowDirty: true,
   });
   assert.equal(pub2.completed, true);
-  assert.equal(npmReg.packages.get("@wyrd-company/kiroshi")["dist-tags"].latest, v2);
-  const imgNowV2 = JSON.parse(docker("run", "--rm", `${ociHostPort}/wyrd-company/kiroshi:latest`, "version", "--json"));
-  assert.equal(imgNowV2.version, v2);
+  assert.deepEqual(latest(), { npm: v2, image: v2 });
   const imgPinnedV1 = JSON.parse(docker("run", "--rm", `${ociHostPort}/wyrd-company/kiroshi:${v1}`, "version", "--json"));
   assert.equal(imgPinnedV1.version, v1);
-  const colNowV2Manifest = await fetchOciManifest(ociBaseUrl, "wyrd-company/kiroshi-features", "latest");
-  const colNowV2 = JSON.parse(
-    (await fetchOciBlobBytes(ociBaseUrl, "wyrd-company/kiroshi-features", colNowV2Manifest.body.layers[0].digest)).toString("utf8"),
-  );
-  assert.equal(colNowV2.features[0].version, v2);
-  console.log("PASS v2 safe retry (feature-first) promoted npm latest, image:latest, and collection:latest while preserving pinned v1");
+  assert.equal(await collectionVersion(ociHostPort), f1, "a Kiroshi release must leave the Feature alone");
+  // The Feature released before v2 installs v2.
+  await feature1.smoke(stage2);
+  console.log("PASS v2 safe retry promoted npm latest and image:latest, preserved pinned v1, and needed no Feature release");
 
   // =========================================================================
   // 3) Lost-response npm PUT reconciliation (no HTTP 409) + conflicting version refusal!
@@ -458,9 +424,19 @@ try {
     checksFile,
     notesFile,
     outDir: join(scratch, "stage-3"),
-    npmRegistry: npmReg.url,
     allowDirty: true,
   });
+
+  // A release of both: npm does not have v3 yet, so the Feature is tested with the staged tarball.
+  const npmDirectory = join(scratch, "npm-directory");
+  mkdirSync(npmDirectory);
+  const { tarball, name, version: npmVersion, integrity } = stage3.manifest.npm;
+  cpSync(join(dirname(stage3.manifestPath), tarball), join(npmDirectory, "kiroshi.tgz"));
+  writeFileSync(join(npmDirectory, "intentional-release-npm.json"), JSON.stringify({ packages: [{ name, version: npmVersion, integrity, file: "kiroshi.tgz" }] }));
+  const feature2 = await rehearseFeature({ ociHostPort, version: `9.2.0-feat2.${runId}`, npmDirectory });
+  await feature2.smoke(stage3);
+  assert.equal(latest().npm, v2);
+  console.log("PASS a release of both tested the Feature with the staged v3 package");
 
   // Drop socket right after committing v3 on the first PUT!
   npmReg.faults.dropNextPutAfterCommit = true;
@@ -492,7 +468,6 @@ try {
     checksFile,
     notesFile,
     outDir: join(scratch, "stage-3-conflict"),
-    npmRegistry: npmReg.url,
     allowDirty: true,
   });
   await assert.rejects(

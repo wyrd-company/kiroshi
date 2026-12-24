@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Staged publication pipeline for Kiroshi across npm, OCI container image, and OCI Dev Container
-// Feature + collection metadata.
+// Staged publication pipeline for a Kiroshi release: the npm package and the OCI container image.
+// The Dev Container Feature is released on its own; see push-devcontainer-feature.mjs.
 //
 // Safety guard:
 //   By default, REFUSES any non-loopback registry host (including registry.npmjs.org and ghcr.io)
@@ -8,13 +8,12 @@
 //
 // Invariants enforced:
 //   - Always runs `verifyReleaseManifest` before touching any registry.
-//   - Requires the target npm registry to match the Feature's baked-in `npmRegistry` default.
 //   - Publishes `@wyrd-company/kiroshi@<version>` under a staging dist-tag (`staging`) during Stage 1,
-//     never moving npm `latest` until ALL three pinned artifacts succeed in Stage 4 (`promoteLatest`).
+//     never moving npm `latest` until both pinned artifacts succeed in Stage 3 (`promoteLatest`).
 //   - Reconciles an already-published npm version before/after a lost-response PUT or HTTP 409:
 //     resumes on exact SHA-512 integrity match, refuses on conflicting integrity.
 //   - Binds durable checkpoints (`publish-state.json`) to normalized npm + OCI destinations,
-//     Feature npm source, revision, and all artifact digests — refusing mismatched resume before
+//     revision, and all artifact digests — refusing mismatched resume before
 //     skipping any stage.
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -30,10 +29,6 @@ const execFileAsync = promisify(execFile);
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const PUBLIC_REGISTRY_HOSTS = new Set(["registry.npmjs.org", "ghcr.io", "docker.io", "index.docker.io", "registry-1.docker.io"]);
-
-function sha256Digest(bytes) {
-  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-}
 
 function sha1Hex(bytes) {
   return createHash("sha1").update(bytes).digest("hex");
@@ -192,120 +187,6 @@ export async function promoteNpmLatestTag({ npmRegistry, pkgName, version, token
   return { package: pkgName, distTag: "latest", version, registry: base };
 }
 
-/** Uploads a single blob to an OCI Distribution v2 registry and returns `{ digest, size }`. */
-async function pushOciBlob(ociBaseUrl, repository, bytes) {
-  const digest = sha256Digest(bytes);
-  const head = await fetch(`${ociBaseUrl}/v2/${repository}/blobs/${digest}`, { method: "HEAD" });
-  if (head.status === 200) {
-    return { digest, size: bytes.length };
-  }
-  const init = await fetch(`${ociBaseUrl}/v2/${repository}/blobs/uploads/`, { method: "POST" });
-  if (init.status !== 202) {
-    throw new Error(`OCI blob upload init failed for ${repository}: HTTP ${init.status}`);
-  }
-  const location = init.headers.get("location");
-  const uploadUrl = new URL(location, ociBaseUrl);
-  uploadUrl.searchParams.set("digest", digest);
-  const put = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      "content-type": "application/octet-stream",
-      "content-length": String(bytes.length),
-    },
-    body: bytes,
-  });
-  if (put.status !== 201) {
-    throw new Error(`OCI blob upload PUT failed for ${repository}: HTTP ${put.status} ${await put.text()}`);
-  }
-  return { digest, size: bytes.length };
-}
-
-/** Pushes an OCI manifest (`application/vnd.oci.image.manifest.v1+json`) to `<repository>:<reference>`. */
-async function pushOciManifest(ociBaseUrl, repository, reference, manifestObj) {
-  const body = Buffer.from(JSON.stringify(manifestObj, null, 2), "utf8");
-  const res = await fetch(`${ociBaseUrl}/v2/${repository}/manifests/${reference}`, {
-    method: "PUT",
-    headers: { "content-type": "application/vnd.oci.image.manifest.v1+json" },
-    body,
-  });
-  if (res.status !== 201) {
-    throw new Error(`OCI manifest PUT failed for ${repository}:${reference}: HTTP ${res.status} ${await res.text()}`);
-  }
-  return res.headers.get("docker-content-digest") ?? sha256Digest(body);
-}
-
-async function pushDevContainerFeatureArtifact({ ociBaseUrl, manifest, stageRoot }) {
-  const repo = manifest.feature.featureRepository;
-  const tarballPath = join(stageRoot, manifest.feature.tarball);
-  const tarballBytes = readFileSync(tarballPath);
-  const emptyConfig = Buffer.from("{}", "utf8");
-
-  const configBlob = await pushOciBlob(ociBaseUrl, repo, emptyConfig);
-  const layerBlob = await pushOciBlob(ociBaseUrl, repo, tarballBytes);
-
-  const ociManifest = {
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    config: {
-      mediaType: "application/vnd.devcontainers",
-      digest: configBlob.digest,
-      size: configBlob.size,
-    },
-    layers: [
-      {
-        mediaType: "application/vnd.devcontainers.layer.v1.tar",
-        digest: layerBlob.digest,
-        size: layerBlob.size,
-        annotations: {
-          "org.opencontainers.image.title": `devcontainer-feature-${manifest.feature.featureId}.tgz`,
-        },
-      },
-    ],
-    annotations: {
-      "dev.containers.metadata": JSON.stringify(
-        JSON.parse(readFileSync(join(stageRoot, manifest.feature.collectionFile), "utf8")).features[0],
-      ),
-      "io.wyrd.kiroshi.npm.version": manifest.npm.version,
-      "io.wyrd.kiroshi.npm.integrity": manifest.npm.integrity,
-    },
-  };
-
-  const digest = await pushOciManifest(ociBaseUrl, repo, manifest.feature.tag, ociManifest);
-  return { reference: `${repo}:${manifest.feature.tag}`, digest };
-}
-
-async function pushDevContainerCollectionMetadata({ ociBaseUrl, manifest, stageRoot }) {
-  const repo = manifest.feature.collectionRepository;
-  const collectionBytes = readFileSync(join(stageRoot, manifest.feature.collectionFile));
-  const emptyConfig = Buffer.from("{}", "utf8");
-
-  const configBlob = await pushOciBlob(ociBaseUrl, repo, emptyConfig);
-  const layerBlob = await pushOciBlob(ociBaseUrl, repo, collectionBytes);
-
-  const ociManifest = {
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    config: {
-      mediaType: "application/vnd.devcontainers",
-      digest: configBlob.digest,
-      size: configBlob.size,
-    },
-    layers: [
-      {
-        mediaType: "application/vnd.devcontainers.collection.layer.v1+json",
-        digest: layerBlob.digest,
-        size: layerBlob.size,
-        annotations: {
-          "org.opencontainers.image.title": "devcontainer-collection.json",
-        },
-      },
-    ],
-  };
-
-  const digest = await pushOciManifest(ociBaseUrl, repo, manifest.feature.collectionLatestTag, ociManifest);
-  return { reference: `${repo}:${manifest.feature.collectionLatestTag}`, digest };
-}
-
 /**
  * Runs the staged publication pipeline with destination-bound checkpoints and safe retry.
  */
@@ -313,16 +194,12 @@ export async function publishReleaseStage({
   manifestPath,
   npmRegistry,
   ociRegistry,
-  order = "image-first",
   failStage = null,
   allowLiveRegistry = false,
   allowDirty = false,
   npmToken = null,
   repoRoot = undefined,
 }) {
-  if (!["image-first", "feature-first"].includes(order)) {
-    throw new Error(`Invalid --order ${JSON.stringify(order)}. Expected image-first or feature-first.`);
-  }
   assertSafeRegistryTarget(npmRegistry, { allowLiveRegistry, label: "npm registry" });
   const ociHost = assertSafeRegistryTarget(ociRegistry, { allowLiveRegistry, label: "OCI registry" });
   const normalizedNpmRegistry = normalizeRegistryUrl(npmRegistry);
@@ -335,23 +212,13 @@ export async function publishReleaseStage({
     allowDirty,
   });
 
-  const featureNpmRegistry = normalizeRegistryUrl(manifest.feature.npmRegistry);
-  if (featureNpmRegistry !== normalizedNpmRegistry) {
-    throw new Error(
-      `Destination mismatch: staged Feature is configured for npm registry ${featureNpmRegistry}, not ${normalizedNpmRegistry}. Restage for this target registry.`,
-    );
-  }
-
   const expectedBinding = {
     version: manifest.version,
     kiroshiRevision: manifest.kiroshiRevision,
     npmRegistry: normalizedNpmRegistry,
     ociRegistry: ociBaseUrl,
-    featureNpmRegistry,
     npmSha256: manifest.npm.sha256,
     npmIntegrity: manifest.npm.integrity,
-    featureSha256: manifest.feature.sha256,
-    collectionSha256: manifest.feature.collectionSha256,
   };
 
   const statePath = join(stageRoot, "publish-state.json");
@@ -359,7 +226,6 @@ export async function publishReleaseStage({
     ? JSON.parse(readFileSync(statePath, "utf8"))
     : {
         ...expectedBinding,
-        order,
         completed: false,
         stages: {},
       };
@@ -413,44 +279,18 @@ export async function publishReleaseStage({
     return state.stages.image;
   };
 
-  const runFeature = async () => {
-    if (state.stages.feature?.status === "passed") return state.stages.feature;
-    if (failStage === "feature") {
-      recordStage("feature", { status: "failed", reason: "simulated_stage_failure" });
-      throw new Error("Stage feature failed (simulated failure before promotion).");
-    }
-    const res = await pushDevContainerFeatureArtifact({ ociBaseUrl, manifest, stageRoot });
-    recordStage("feature", { status: "passed", ...res });
-    return state.stages.feature;
-  };
-
   // Stage 1: publish pinned npm package under `staging` tag (never moves npm `latest` yet).
   await runNpm();
 
-  // Stages 2 & 3: publish pinned container image and Dev Container Feature in the requested order.
-  if (order === "image-first") {
-    await runImage();
-    await runFeature();
-  } else {
-    await runFeature();
-    await runImage();
-  }
+  // Stage 2: publish the pinned container image.
+  await runImage();
 
-  // Stage 4: promote npm `latest`, image `:latest`, and Feature collection `:latest` ONLY after
-  // all three pinned artifacts succeeded.
+  // Stage 3: promote npm `latest` and image `:latest` ONLY after both pinned artifacts succeeded.
   if (state.stages.promoteLatest?.status !== "passed") {
     const pinnedImageRef = `${ociHostPort}/${manifest.image.repository}:${manifest.image.tag}`;
     const latestImageRef = `${ociHostPort}/${manifest.image.repository}:${manifest.image.latestTag}`;
-    let col;
-    if (order === "image-first") {
-      await execFileAsync("docker", ["tag", pinnedImageRef, latestImageRef]);
-      await execFileAsync("docker", ["push", latestImageRef]);
-      col = await pushDevContainerCollectionMetadata({ ociBaseUrl, manifest, stageRoot });
-    } else {
-      col = await pushDevContainerCollectionMetadata({ ociBaseUrl, manifest, stageRoot });
-      await execFileAsync("docker", ["tag", pinnedImageRef, latestImageRef]);
-      await execFileAsync("docker", ["push", latestImageRef]);
-    }
+    await execFileAsync("docker", ["tag", pinnedImageRef, latestImageRef]);
+    await execFileAsync("docker", ["push", latestImageRef]);
     const npmLatest = await promoteNpmLatestTag({
       npmRegistry: normalizedNpmRegistry,
       pkgName: manifest.npm.name,
@@ -459,10 +299,8 @@ export async function publishReleaseStage({
     });
     recordStage("promoteLatest", {
       status: "passed",
-      order,
       npmLatest: `${npmLatest.package}@${npmLatest.version}`,
       imageLatest: latestImageRef,
-      collectionLatest: col.reference,
     });
   }
 
@@ -478,7 +316,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       manifest: { type: "string" },
       "npm-registry": { type: "string" },
       "oci-registry": { type: "string" },
-      order: { type: "string" },
       "fail-stage": { type: "string" },
       "allow-live-registry": { type: "boolean" },
       "allow-dirty": { type: "boolean" },
@@ -486,7 +323,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   });
   if (!values.manifest || !values["npm-registry"] || !values["oci-registry"]) {
     process.stderr.write(
-      "Usage: publish-stage.mjs --manifest <release-manifest.json> --npm-registry <url> --oci-registry <url> [--order image-first|feature-first] [--fail-stage npm|image|feature]\n",
+      "Usage: publish-stage.mjs --manifest <release-manifest.json> --npm-registry <url> --oci-registry <url> [--fail-stage npm|image]\n",
     );
     process.exit(2);
   }
@@ -494,7 +331,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     manifestPath: values.manifest,
     npmRegistry: values["npm-registry"],
     ociRegistry: values["oci-registry"],
-    order: values.order ?? "image-first",
     failStage: values["fail-stage"] ?? null,
     allowLiveRegistry: Boolean(values["allow-live-registry"]),
     allowDirty: Boolean(values["allow-dirty"]),

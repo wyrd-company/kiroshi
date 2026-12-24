@@ -28,14 +28,6 @@
           "workspace_file": "packages/service/package.json"
         },
         {
-          "adapter": "json",
-          "file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json",
-          "generic": true,
-          "mode": "committed",
-          "pointer": "/version",
-          "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
-        },
-        {
           "adapter": "yaml",
           "file": "docs/user/docs.yml",
           "generic": true,
@@ -49,10 +41,6 @@
         {
           "detector": "npm-package",
           "path": "packages/service/package.json"
-        },
-        {
-          "detector": "devcontainer-feature",
-          "path": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
         }
       ],
       "tags": {
@@ -83,6 +71,37 @@
       ],
       "release_record": "none",
       "sources": [],
+      "tags": {
+        "primary": {
+          "role": "primary",
+          "tag_after": [],
+          "template": "{id}@{version}"
+        }
+      }
+    },
+    "kiroshi-feature": {
+      "changelog": "packaging/devcontainer-feature/src/kiroshi/CHANGELOG.md",
+      "depends_on": [],
+      "disposition": "managed",
+      "ecosystems": [],
+      "path": "packaging/devcontainer-feature/src/kiroshi",
+      "projections": [
+        {
+          "adapter": "json",
+          "file": "devcontainer-feature.json",
+          "generic": true,
+          "mode": "committed",
+          "pointer": "/version",
+          "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+        }
+      ],
+      "release_record": "none",
+      "sources": [
+        {
+          "detector": "devcontainer-feature",
+          "path": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+        }
+      ],
       "tags": {
         "primary": {
           "role": "primary",

@@ -15,13 +15,13 @@ considered-options:
 decision-outcome:
   chosen-option: 1
   justification: >-
-    Option 3 leaves the Agent down after a plain container restart, and workspaces that wrapped the hook in s6 had two starters racing for one supervisor. The state volume stays declared because its data is not useful beyond the specific installation: an Agent's key and approval belong to one Dev Container, and the volume's name contains the Dev Container identifier (`${devcontainerId}`), which stays the same across rebuilds. The operator makes this exception for such data; data that people may want to share, move, or back up is documented for them to mount instead. Options stay in `/etc/kiroshi/config.yml` because Kiroshi documents that a user's YAML file and `KIROSHI_*` variables override it, and flags would silently win over both. The listening address and the origin are flags when `dnsName` is set, because the Caddy site depends on them. The operator confirmed this exception.
+    Option 3 leaves the Agent down after a plain container restart, and workspaces that wrapped the hook in s6 had two starters racing for one supervisor. The state volume stays declared because its data is not useful beyond the specific installation: an Agent's key and approval belong to one Dev Container (the volume holds the key and the Agent's enrollment record, and the Controller holds the approval), and the volume's name contains the Dev Container identifier (`${devcontainerId}`), which stays the same across rebuilds. The operator makes this exception for such data; data that people may want to share, move, or back up is documented for them to mount instead. Options stay in `/etc/kiroshi/config.yml` because Kiroshi documents that a user's YAML file and `KIROSHI_*` variables override it, and flags would silently win over both. The listening address and the origin are flags when `dnsName` is set, because the Caddy site depends on them. The operator confirmed this exception.
 
 
     The other departures follow from the Feature living in Kiroshi's repository:
 
 
-    - **Release unit and changelog:** For now the Feature is released with Kiroshi and shares its version and changelog. The operator decided to split them, which changes how every artifact is published, so it is [separate work](https://github.com/wyrd-company/kiroshi/issues/60).
+    - **Release unit:** The Feature has its own release unit and changelog, as the conventions ask. The unit is named `kiroshi-feature` and not after the Feature, because Kiroshi itself has the name `kiroshi`. Its versions continue from 0.2.2, the last one it shared with Kiroshi, and do not start at 1.0.0.
 
     - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build. Host names end in `.lan`, not `example.test`, because Kiroshi refuses to serve a public name.
 
@@ -29,7 +29,7 @@ decision-outcome:
 
     - **Option validation:** The installer refuses malformed values before it changes the image. The installed Kiroshi release then validates the configuration that the options produce, so a value it refuses, such as a public host name, fails the build after packages are installed. A setting that is only missing passes, because the user's own configuration can supply it.
 
-    - **Container environment:** The run script loads it with `with-contenv` only after it has switched to the service user, so the environment cannot influence what the script does as root.
+    - **Container environment:** The run script loads it with `with-contenv` only after it has switched to the service user, so the environment cannot influence what the script does as root. This assumes that s6-overlay starts the script with a clean environment, which `S6_KEEP_ENV=1` turns off, and that the service user is not root.
 
     - **Secrets:** `oidcClientSecretFile` and `enrollCodeFile` name files that the user provides at runtime. A `configFile` can read the same secrets from OpenBao without a file.
 expected-outcomes:

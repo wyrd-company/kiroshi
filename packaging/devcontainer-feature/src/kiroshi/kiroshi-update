@@ -129,13 +129,21 @@ node_satisfies() {
     [ "$(printf '%s\n%s\n' "$2" "${version#v}" | sort -V | head -n 1)" = "$2" ]
 }
 
+# npm runs on the given Node.js binary, whichever npm the PATH then finds.
+npm_on() {
+    local node="$1"
+    shift
+    PATH="$(dirname "${node}"):${PATH}" npm "$@"
+}
+
 # Prints a Node.js binary of at least the given version, downloading a private one when the
-# container's own is older. A later release can therefore need a newer Node.js without a rebuild.
+# container's own is older or has no working npm. A later release can therefore need a newer Node.js without a rebuild.
 provide_node() {
     local minimum="$1" candidate version arch archive
     candidate="$(command -v node || true)"
-    if [ -n "${candidate}" ] && node_satisfies "${candidate}" "${minimum}"; then
-        readlink -f "${candidate}"
+    [ -z "${candidate}" ] || candidate="$(readlink -f "${candidate}")"
+    if [ -n "${candidate}" ] && node_satisfies "${candidate}" "${minimum}" && npm_on "${candidate}" --version >/dev/null 2>&1; then
+        echo "${candidate}"
         return
     fi
     version="$(printf '%s\n%s\n' "${minimum}" "${KIROSHI_NODE_VERSION}" | sort -V | tail -n 1)"
@@ -187,7 +195,7 @@ if [ -n "${integrity}" ] || [ ! -x "${root}/versions/${version}/node" ]; then
     log "Installing Kiroshi ${version}."
     mkdir "${scratch}/version" "${scratch}/pack"
     npm_command() {
-        PATH="$(dirname "${node}"):${PATH}" npm "$@" --ignore-scripts --no-update-notifier \
+        npm_on "${node}" "$@" --ignore-scripts --no-update-notifier \
             --cache "${scratch}/npm-cache" --registry="${KIROSHI_NPM_REGISTRY}"
     }
     # The digest is taken from the file that npm then installs, not from what the registry says about it.

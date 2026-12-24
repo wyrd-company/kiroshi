@@ -30,7 +30,7 @@
     },
     "devcontainer-feature": {
       "kind": "devcontainer-feature",
-      "release_unit": "kiroshi",
+      "release_unit": "kiroshi-feature",
       "follows": [
         "npm"
       ],

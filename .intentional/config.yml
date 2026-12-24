@@ -9,7 +9,7 @@ discovery:
     release-unit: kiroshi
   - detector: devcontainer-feature
     path: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
-    release-unit: kiroshi
+    release-unit: kiroshi-feature
   excluded-paths:
   - detector: npm-package
     path: packages/frontend-extensions/package.json
@@ -33,10 +33,6 @@ release-units:
     - adapter: npm
       file: packages/service/package.json
       mode: committed
-    - adapter: json
-      file: packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json
-      pointer: /version
-      mode: committed
     - adapter: yaml
       file: docs/user/docs.yml
       pointer: /products/kiroshi/version
@@ -54,6 +50,18 @@ release-units:
     - adapter: yaml
       file: docs.yml
       pointer: /products/kiroshi/docs-version
+      mode: committed
+    tags:
+      primary:
+        role: primary
+        template: '{id}@{version}'
+  kiroshi-feature:
+    path: packaging/devcontainer-feature/src/kiroshi
+    release-record: none
+    projections:
+    - adapter: json
+      file: devcontainer-feature.json
+      pointer: /version
       mode: committed
     tags:
       primary:

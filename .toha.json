@@ -9,6 +9,7 @@
         "approval_environment": "production",
         "approval_path": "github-environment",
         "ci_workflow": "Checks",
+        "cloudflare_worker": false,
         "devcontainer_feature_build_recipe": "./.github/actions/build-devcontainer-feature",
         "devcontainer_feature_floating_tags": true,
         "devcontainer_feature_from_npm": true,
@@ -16,7 +17,7 @@
         "devcontainer_feature_id": "kiroshi",
         "devcontainer_feature_namespace": "wyrd-company/kiroshi-features",
         "devcontainer_feature_smoke_recipe": "./.github/actions/smoke-devcontainer-feature",
-        "devcontainer_feature_unit": "kiroshi",
+        "devcontainer_feature_unit": "kiroshi-feature",
         "ghcr_build_recipe": "./.github/actions/build-image",
         "ghcr_floating_tags": true,
         "ghcr_from_npm": true,
@@ -73,14 +74,6 @@
                   "workspace_file": "packages/service/package.json"
                 },
                 {
-                  "adapter": "json",
-                  "file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json",
-                  "generic": true,
-                  "mode": "committed",
-                  "pointer": "/version",
-                  "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
-                },
-                {
                   "adapter": "yaml",
                   "file": "docs/user/docs.yml",
                   "generic": true,
@@ -94,10 +87,6 @@
                 {
                   "detector": "npm-package",
                   "path": "packages/service/package.json"
-                },
-                {
-                  "detector": "devcontainer-feature",
-                  "path": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
                 }
               ],
               "tags": {
@@ -135,6 +124,37 @@
                   "template": "{id}@{version}"
                 }
               }
+            },
+            "kiroshi-feature": {
+              "changelog": "packaging/devcontainer-feature/src/kiroshi/CHANGELOG.md",
+              "depends_on": [],
+              "disposition": "managed",
+              "ecosystems": [],
+              "path": "packaging/devcontainer-feature/src/kiroshi",
+              "projections": [
+                {
+                  "adapter": "json",
+                  "file": "devcontainer-feature.json",
+                  "generic": true,
+                  "mode": "committed",
+                  "pointer": "/version",
+                  "workspace_file": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+                }
+              ],
+              "release_record": "none",
+              "sources": [
+                {
+                  "detector": "devcontainer-feature",
+                  "path": "packaging/devcontainer-feature/src/kiroshi/devcontainer-feature.json"
+                }
+              ],
+              "tags": {
+                "primary": {
+                  "role": "primary",
+                  "tag_after": [],
+                  "template": "{id}@{version}"
+                }
+              }
             }
           },
           "workspace_tags": {}
@@ -147,7 +167,7 @@
           "devcontainer-feature"
         ]
       },
-      "commit": "6aaa67a61116a40ffc0c322d110405335c9f73a6",
+      "commit": "366379e2a4c42d490f442bc05253222404efabe3",
       "context": {},
       "generated": "2026-12-21T16:56:59.570527606-08:00[America/Los_Angeles]",
       "parts": [],
@@ -193,7 +213,7 @@
           "origin": "toha"
         },
         ".github/actions/intentional-release/cut/cut.sh": {
-          "blob": "da15cee3eceff2b4e8fa7bdc6d49ed826d3ac5cc",
+          "blob": "ad46e77a7e1f9b6406414b64293721066739399d",
           "mode": "100644",
           "origin": "toha"
         },
@@ -303,7 +323,7 @@
           "origin": "toha"
         },
         ".github/actions/intentional-release/staged/check-draft.sh": {
-          "blob": "83710105ebfb8a58f7168cb15670d8aabffd63fe",
+          "blob": "05778e23c4edb778a5ee1666e35de2b0a52c47d1",
           "mode": "100644",
           "origin": "toha"
         },
@@ -328,7 +348,7 @@
           "origin": "toha"
         },
         ".github/intentional/plan.json": {
-          "blob": "62f8135f191cee61898b3aec715f635a560a522e",
+          "blob": "214c771b0004bda266c5a03d6eff058fbc8e64a2",
           "mode": "100644",
           "origin": "toha"
         },
@@ -343,7 +363,7 @@
           "origin": "toha"
         },
         ".github/workflows/build.yml": {
-          "blob": "9ed12c498d68214c8bef359a1334778d36120c5d",
+          "blob": "4af87447dd5cc04eb44701457253f2c6765a6c3c",
           "mode": "100644",
           "origin": "toha"
         },
@@ -386,7 +406,7 @@
       "source": "gh:wyrd-company/intentional-release#templates/release-chain",
       "target": ".",
       "template": "gh:wyrd-company/intentional-release#templates/release-chain",
-      "template_version": "0.4.1"
+      "template_version": "0.5.0"
     }
   ]
 }

@@ -24,7 +24,7 @@
     "nodeVersion": {
       "type": "string",
       "default": "26.14.0",
-      "description": "Node.js version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs."
+      "description": "Node.js version downloaded for Kiroshi when the container's own is too old or has no working npm. A release that needs a newer one gets the version it needs."
     },
     "configFile": {
       "type": "string",

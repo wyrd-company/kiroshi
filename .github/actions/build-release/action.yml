@@ -52,7 +52,6 @@ runs:
           artifacts: {
             npm: `@wyrd-company/kiroshi@${pkg.version}`,
             containerImage: `ghcr.io/wyrd-company/kiroshi:${pkg.version}`,
-            devContainerFeature: `ghcr.io/wyrd-company/kiroshi-features/kiroshi:${pkg.version}`,
           },
         };
         writeFileSync(join(outDir, `kiroshi-${pkg.version}-provenance.json`), `${JSON.stringify(provenance, null, 2)}\n`, "utf8");
