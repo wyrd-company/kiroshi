@@ -233,8 +233,18 @@ async function rehearseFeature({ ociHostPort, version, npmDirectory = "", publis
     digestFile: join(scratch, `feature-${version}.digest`),
     collectionDigestFile: join(scratch, `collection-${version}.digest`),
   });
-  const smoke = () =>
-    smokeFeature({ featureRef: `${featureRef}@${featureDigest}`, collectionRef: `${collectionRef}@${collectionDigest}`, version, npmDirectory, publishedRegistry });
+  /** Smoke tests the Feature, which must install exactly the staged Kiroshi release given. */
+  const smoke = async ({ manifest }) => {
+    const { version: installed } = await smokeFeature({
+      featureRef: `${featureRef}@${featureDigest}`,
+      collectionRef: `${collectionRef}@${collectionDigest}`,
+      version,
+      npmDirectory,
+      publishedRegistry,
+    });
+    assert.equal(installed.version, manifest.version);
+    assert.equal(installed.frontend.provenance.frontendBuild.id, manifest.derivationReport.outputSha256);
+  };
   const promote = async () => {
     for (const [ref, digest, tags] of [[featureRef, featureDigest, [version, "latest"]], [collectionRef, collectionDigest, ["latest"]]]) {
       const { baseUrl, host, repository } = parseOciRepository(ref);
@@ -329,7 +339,7 @@ try {
   });
   const f1 = `9.1.0-feat1.${runId}`;
   const feature1 = await rehearseFeature({ ociHostPort, version: f1, publishedRegistry: npmReg.url });
-  assert.equal((await feature1.smoke()).version.version, v1);
+  await feature1.smoke(stage1);
   await feature1.promote();
   assert.equal(await collectionVersion(ociHostPort), f1);
   assert.deepEqual(latest(), { npm: v1, image: v1 }, "a Feature release must leave npm and the image alone");
@@ -396,7 +406,8 @@ try {
   const imgPinnedV1 = JSON.parse(docker("run", "--rm", `${ociHostPort}/wyrd-company/kiroshi:${v1}`, "version", "--json"));
   assert.equal(imgPinnedV1.version, v1);
   assert.equal(await collectionVersion(ociHostPort), f1, "a Kiroshi release must leave the Feature alone");
-  assert.equal((await feature1.smoke()).version.version, v2, "the Feature released before v2 installs v2");
+  // The Feature released before v2 installs v2.
+  await feature1.smoke(stage2);
   console.log("PASS v2 safe retry promoted npm latest and image:latest, preserved pinned v1, and needed no Feature release");
 
   // =========================================================================
@@ -423,7 +434,7 @@ try {
   cpSync(join(dirname(stage3.manifestPath), tarball), join(npmDirectory, "kiroshi.tgz"));
   writeFileSync(join(npmDirectory, "intentional-release-npm.json"), JSON.stringify({ packages: [{ name, version: npmVersion, integrity, file: "kiroshi.tgz" }] }));
   const feature2 = await rehearseFeature({ ociHostPort, version: `9.2.0-feat2.${runId}`, npmDirectory });
-  assert.equal((await feature2.smoke()).version.version, v3);
+  await feature2.smoke(stage3);
   assert.equal(latest().npm, v2);
   console.log("PASS a release of both tested the Feature with the staged v3 package");
 
