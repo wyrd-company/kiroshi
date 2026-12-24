@@ -136,11 +136,6 @@
           "minLength": 1,
           "x-path": true,
           "description": "Private CA PEM bundle used by a standalone Agent to verify a private HTTPS Controller."
-        },
-        "enroll-code": {
-          "$ref": "#/$defs/secretSource",
-          "x-secret-source": true,
-          "description": "Optional secret source for a single-use enrollment code on first Agent start; without it the Agent requests enrollment and waits for a service owner to approve it (`file`, `vault`, `command`, or `value`). Skipped once `identity.json` exists. Never accepted as a literal CLI flag; use `--agent-enroll-code-stdin` for one-shot stdin input."
         }
       }
     },

@@ -124,17 +124,7 @@ const unconfirmedOpen: readonly Frame[] = [
 
 export const transcripts: readonly TranscriptCase[] = [
   {
-    name: "enrollment ends with a pending Agent and the Controller's proof",
-    frames: [
-      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
-      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
-      a({ type: "enroll", code: "enroll-1234", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
-      c({ type: "enrolled", agentId: "agent-a", fingerprint: "SHA256:ZmluZ2VycHJpbnQ", controllerKey: "Y29udHJvbGxlci1rZXk", signature: "Y29udHJvbGxlci1zaWduYXR1cmU" }),
-    ],
-    violates: [],
-  },
-  {
-    name: "an Agent requests enrollment without a code",
+    name: "an Agent requests enrollment and ends with a pending Agent and the Controller's proof",
     frames: [
       a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
       c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
@@ -144,7 +134,7 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
-    name: "a request without a code is refused while too many Agents await approval",
+    name: "an enrollment request is refused while too many Agents await approval",
     frames: [
       a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
       c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
@@ -154,7 +144,17 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   {
-    name: "protocol 1.1 does not define a request without a code",
+    name: "an enrollment request from a revoked Agent key is refused and closes the connection",
+    frames: [
+      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
+      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "key_revoked" }),
+    ],
+    violates: [],
+  },
+  {
+    name: "protocol 1.1 does not define an enrollment request",
     frames: [
       a({ type: "hello", protocol: "1.1" }),
       c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" }),
@@ -168,38 +168,28 @@ export const transcripts: readonly TranscriptCase[] = [
     frames: [
       a({ type: "hello", protocol: "1.1" }),
       c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" }),
-      a({ type: "enroll", code: "enroll-spent", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
       c({ type: "enrollment_refused", reason: "too_many_pending" }),
     ],
-    violates: ["version-defines"],
+    violates: ["version-defines", "version-defines"],
   },
   {
     name: "protocol 1.1 does not define the refusal key_revoked",
     frames: [
       a({ type: "hello", protocol: "1.1" }),
       c({ type: "welcome", protocol: "1.1", challenge: "Y2hhbGxlbmdl" }),
-      a({ type: "enroll", code: "enroll-spent", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
       c({ type: "enrollment_refused", reason: "key_revoked" }),
     ],
-    violates: ["version-defines"],
-  },
-  {
-    name: "a spent or expired enrollment code is refused and closes the connection",
-    frames: [
-      a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
-      c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
-      a({ type: "enroll", code: "enroll-spent", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
-      c({ type: "enrollment_refused", reason: "code_used" }),
-    ],
-    violates: [],
+    violates: ["version-defines", "version-defines"],
   },
   {
     name: "nothing follows an enrollment refusal",
     frames: [
       a({ type: "hello", protocol: AGENT_PROTOCOL_VERSION }),
       c({ type: "welcome", protocol: AGENT_PROTOCOL_VERSION, challenge: "Y2hhbGxlbmdl" }),
-      a({ type: "enroll", code: "enroll-expired", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
-      c({ type: "enrollment_refused", reason: "code_expired" }),
+      a({ type: "enroll", publicKey: "cHVibGljLWtleQ", signature: "c2lnbmF0dXJl", challenge: "YWdlbnQtY2hhbGxlbmdl", server: { environmentId: "env-a", label: "Server env-a", platform: "linux" }, runtime: runtime("linux", "x64") }),
+      c({ type: "enrollment_refused", reason: "too_many_pending" }),
       a({ type: "authenticate", agentId: "agent-a", signature: "c2lnbmF0dXJlLWE", challenge: "Y2hhbGxlbmdlLWM" }),
     ],
     violates: ["closed"],

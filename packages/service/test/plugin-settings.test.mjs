@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 
 import { WebSocket, WebSocketServer } from "ws";
 
+import { startAgent } from "../src/agent/runtime.mjs";
 import { openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
@@ -212,7 +213,22 @@ test("config.read never crosses a connection that settled on Agent protocol 1.0"
     // The first run is an Agent that ignores what the connection settled on, so the Controller must
     // refuse the frame. The second knows, and answers its worker without sending one.
     for (const [name, options] of [["ignorant", { connectUrl: proxy.url, hostHeader: new URL(controller.origin).host }], ["aware", { protocolVersion: "1.0" }]]) {
-      old = await enrollAndApproveAgent({ scratch, controller, ownerSession: owner, serverUrl: OLD_SERVER, connector: servers.connector, name, agentRuntimeOptions: options });
+      // Enroll and approve normally first (protocol 1.2), then reconnect that already-enrolled Agent on protocol 1.0.
+      const enrolled = await enrollAndApproveAgent({ scratch, controller, ownerSession: owner, serverUrl: OLD_SERVER, connector: servers.connector, name });
+      await enrolled.agent.stop();
+      const reconnected = await startAgent(enrolled.config, {
+        connector: servers.connector,
+        heartbeatMs: 5_000,
+        probeMs: 1_500,
+        backoffBaseMs: 50,
+        backoffMaxMs: 250,
+        retryBaseMs: 50,
+        retryMaxMs: 250,
+        recordTranscripts: true,
+        ...options,
+      });
+      await waitFor(() => reconnected.status().reconciled, { label: `agent ${enrolled.agentId} reconnected on 1.0` });
+      old = { ...enrolled, agent: reconnected };
       await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "identity", selector: { kind: "agent", agentId: old.agentId } });
       const paired = await controller.api("pairings", { method: "POST", session: member, body: { link: servers.link(OLD_SERVER), environmentId: "env-old" } });
       assert.equal(paired.status, 201, JSON.stringify(paired.body));

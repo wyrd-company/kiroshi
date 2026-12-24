@@ -33,7 +33,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
 
 3. After approval, the Agent authenticates with its private key, verifies the Controller's pinned identity key, reconciles, and reports `server_unconfirmed` until a user pairs that server through the Agent via `POST /api/pairings`. Because the public descriptor needs no credentials, the Agent confirms its server only through an authenticated RPC connection with a stock client session it holds.
 
-The Controller keeps at most 50 pending Agents and refuses more requests with `too_many_pending`, which an Agent started with `--retry-enroll` or under the supervisor retries. A repeated request with the same key returns the existing record, and a revoked Agent's key is refused with `key_revoked`. A single-use code from `POST /api/agents/enrollment-codes`, given to the Agent as `agent.enroll-code`, names the Agent and is exempt from the limit; the owner still approves it.
+The Controller keeps at most 50 pending Agents and refuses more requests with `too_many_pending`, which an Agent started with `--retry-enroll` or under the supervisor retries. A repeated request with the same key returns the existing record, and a revoked Agent's key is refused with `key_revoked`.
 
 ### Standalone Agent options
 
@@ -42,7 +42,6 @@ The Controller keeps at most 50 pending Agents and refuses more requests with `t
 | `--state` / `--agent-state` | `KIROSHI_STATE` / `KIROSHI_AGENT_STATE` | Private folder for the Agent's key pair, pinned Controller identity, pairing credentials, and pending reports. Defaults to `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent`. Each Agent on a machine needs its own, so an Agent for a second server refuses to start on the default folder of the first, directly or under the supervisor. If a server moved to a new URL, move the folder and pass its new path with `--state`. |
 | `--agent-controller` | `KIROSHI_AGENT_CONTROLLER` | Controller origin (`https://`, or `http://` only on loopback). Required. |
 | `--agent-server` | `KIROSHI_AGENT_SERVER` | Local T3 Code server URL this Agent runs alongside. Required. |
-| `--agent-enroll-code-file` / `-command` / `-vault-*` / `-stdin` | `KIROSHI_AGENT_ENROLL_CODE_*` | Optional secret source for a single-use enrollment code on initial enrollment (never a literal CLI flag; never logged). |
 | `--agent-ca-cert` | `KIROSHI_AGENT_CA_CERT` | PEM CA certificate used to verify a private HTTPS Controller. |
 | `--enroll-only` | | Enroll, write the Agent's identity record, and exit 0 without opening a persistent connection. |
 
@@ -76,7 +75,6 @@ When a server has an approved Agent, `POST /api/pairings` routes the pairing tok
 | --- | --- | --- |
 | Controller | `<state>/identity/controller-key.pem` | Controller's Ed25519 identity key (mode 600), kept beside the frontend signing key. |
 | Controller | `<state>/controller/agents.json` | Agent records, tags, revision, acknowledged state, and pending offline `endPairings`. |
-| Controller | `<state>/controller/enrollment-codes.json` | SHA-256 digests, expiry, and single-use flags of enrollment codes (never raw codes). |
 | Agent | `<agent-state>/agent-key.pem` | Agent's Ed25519 private key (mode 600). |
 | Agent | `<agent-state>/identity.json` | Enrolled `agentId`, fingerprint, pinned `controllerKey`, `controllerOrigin`, and approved `environmentId`. |
 | Agent | `<agent-state>/pairings.json` | Metadata for pairings held by this Agent (no credentials). |

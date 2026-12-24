@@ -45,11 +45,12 @@ test("schema registry has unique env vars, aliases, and CLI flags, no reserved c
   assert.equal(reg.byCliFlag.has("--oidc-client-secret"), false);
   assert.equal(reg.byCliFlag.has("--oidc-client-secret-value"), false);
   assert.equal(reg.byCliFlag.has("--agent-enroll-code"), false);
+  assert.equal(reg.byCliFlag.has("--agent-enroll-code-file"), false);
   assert.equal(reg.byCliFlag.has("--agent-enroll-code-value"), false);
   assert.equal(reg.byCliFlag.has("--vault-auth-token"), false);
   assert.equal(reg.byCliFlag.has("--vault-auth-secret-id"), false);
   assert.equal(reg.byStdinFlag.has("--oidc-client-secret-stdin"), true);
-  assert.equal(reg.byStdinFlag.has("--agent-enroll-code-stdin"), true);
+  assert.equal(reg.byStdinFlag.has("--agent-enroll-code-stdin"), false);
 });
 
 test("default file discovery loads system then XDG/HOME user files, skips absent files, and explicit --config / KIROSHI_CONFIG replaces discovery", () => {
@@ -165,7 +166,18 @@ test("safe relative path resolution expands only leading ~/ and resolves file pa
       "      - get",
       "agent:",
       "  server: http://127.0.0.1:3773",
-      "  enroll-code:",
+    ].join("\n"),
+  );
+
+  const bareCmdCfg = join(cfgDir, "bare-cmd.yml");
+  writeFileSync(
+    bareCmdCfg,
+    [
+      "state: ./state-dir",
+      "oidc:",
+      "  issuer: https://idp.example.com",
+      "  client-id: kiroshi",
+      "  client-secret:",
       "    command:",
       "      - bare-helper-on-path",
       "      - token",
@@ -175,6 +187,12 @@ test("safe relative path resolution expands only leading ~/ and resolves file pa
   const loaded = loadLayeredConfig({
     cliOptions: { config: cfgFile },
     env: { KIROSHI_PLUGIN_BUNDLES: "./env-bundles" },
+    cwd: workDir,
+    homeDir,
+  });
+  const loadedBare = loadLayeredConfig({
+    cliOptions: { config: bareCmdCfg },
+    env: {},
     cwd: workDir,
     homeDir,
   });
@@ -193,8 +211,8 @@ test("safe relative path resolution expands only leading ~/ and resolves file pa
   assert.equal(loaded.config.oidc["client-secret"].command[0], join(cfgDir, "bin", "helper.sh"));
   assert.equal(loaded.config.oidc["client-secret"].cwd, cfgDir);
   // Bare command[0] stays bare (resolved strictly via PATH at execution time).
-  assert.equal(loaded.config.agent["enroll-code"].command[0], "bare-helper-on-path");
-  assert.equal(loaded.config.agent["enroll-code"].cwd, cfgDir);
+  assert.equal(loadedBare.config.oidc["client-secret"].command[0], "bare-helper-on-path");
+  assert.equal(loadedBare.config.oidc["client-secret"].cwd, cfgDir);
   // Relative path in env resolves against workDir (CWD).
   assert.equal(loaded.config["plugin-bundles"], join(workDir, "env-bundles"));
 });
@@ -366,16 +384,15 @@ test("strict per-layer validation rejects unknown keys, duplicate YAML keys, par
     (err) => err instanceof ConfigValidationError && /cannot pass both/u.test(err.message),
   );
 
-  // Two --*-stdin flags in one CLI invocation fail.
+  // Removed enrollment-code YAML setting and CLI flags fail validation immediately.
+  const removedYaml = join(scratch, "removed-enroll-code.yml");
+  writeFileSync(removedYaml, "role: agent\nagent:\n  controller: https://kiroshi.lan\n  server: http://127.0.0.1:3773\n  enroll-code:\n    file: /tmp/old.code\n");
   assert.throws(
-    () =>
-      loadLayeredConfig({
-        cliOptions: { "oidc-client-secret-stdin": true, "agent-enroll-code-stdin": true },
-        env: {},
-        skipDefaultDiscovery: true,
-      }),
-    (err) => err instanceof ConfigValidationError && /more than one secret from standard input/u.test(err.message),
+    () => loadLayeredConfig({ cliOptions: { config: removedYaml }, env: {} }),
+    (err) => err instanceof ConfigValidationError && /unknown configuration key "enroll-code"/u.test(err.message),
   );
+  assert.equal(runCli(["config", "validate", "--agent-enroll-code-file", "/tmp/old.code"]).status, 2);
+  assert.equal(runCli(["config", "validate", "--agent-enroll-code-stdin"]).status, 2);
 
   // Empty unix:// address fails validation.
   assert.throws(
@@ -583,7 +600,7 @@ test("kiroshi config validate and config show redact secrets and never execute h
   writeFileSync(badModeSecret, "file-secret-value\n");
   chmodSync(badModeSecret, 0o644);
 
-  // Config 1: inline value + inline Vault token + command helper on agent.enroll-code.
+  // Config 1: inline value + inline Vault token.
   const cfg1 = join(root, "inspect-1.yml");
   writeFileSync(
     cfg1,
@@ -603,11 +620,6 @@ test("kiroshi config validate and config show redact secrets and never execute h
       "    value: inline-oidc-secret-MUST-NOT-APPEAR",
       "agent:",
       "  server: http://127.0.0.1:3773",
-      "  enroll-code:",
-      "    command:",
-      `      - ${helperPath}`,
-      "      - get",
-      "    timeout: 5s",
     ].join("\n"),
   );
 
@@ -630,7 +642,7 @@ test("kiroshi config validate and config show redact secrets and never execute h
   assert.equal(showYaml.stdout.includes("inline-oidc-secret-MUST-NOT-APPEAR"), false);
   assert.match(showYaml.stdout, /<redacted>/u);
 
-  // Config 2: Vault secret source + file secret source (world-readable) -> still zero I/O on validate/show.
+  // Config 2: Vault secret source + command helper + file secret source (world-readable) -> still zero I/O on validate/show.
   const cfg2 = join(root, "inspect-2.yml");
   writeFileSync(
     cfg2,
@@ -653,8 +665,6 @@ test("kiroshi config validate and config show redact secrets and never execute h
       "      key: secret",
       "agent:",
       "  server: http://127.0.0.1:3773",
-      "  enroll-code:",
-      `    file: ${badModeSecret}`,
     ].join("\n"),
   );
   const val2 = runCli(["config", "validate", "--config", cfg2]);
@@ -665,6 +675,41 @@ test("kiroshi config validate and config show redact secrets and never execute h
   const parsed2 = JSON.parse(show2.stdout);
   assert.equal(parsed2.config.vault.auth["secret-id"], REDACTED);
   assert.equal(parsed2.config.oidc["client-secret"].vault.auth["secret-id"], REDACTED);
+
+  // Config 3: command helper and world-readable file secret source -> still zero I/O on validate/show.
+  const cfg3 = join(root, "inspect-3.yml");
+  writeFileSync(
+    cfg3,
+    [
+      "role: controller",
+      `state: ${join(root, "state")}`,
+      "origin: http://127.0.0.1:3780",
+      "oidc:",
+      "  issuer: https://idp.example.com/realms/team",
+      "  client-id: kiroshi",
+      "  client-secret:",
+      "    command:",
+      `      - ${helperPath}`,
+      "      - get",
+      "    timeout: 5s",
+    ].join("\n"),
+  );
+  assert.equal(runCli(["config", "validate", "--config", cfg3]).status, 0);
+  const cfg4 = join(root, "inspect-4.yml");
+  writeFileSync(
+    cfg4,
+    [
+      "role: controller",
+      `state: ${join(root, "state")}`,
+      "origin: http://127.0.0.1:3780",
+      "oidc:",
+      "  issuer: https://idp.example.com/realms/team",
+      "  client-id: kiroshi",
+      "  client-secret:",
+      `    file: ${badModeSecret}`,
+    ].join("\n"),
+  );
+  assert.equal(runCli(["config", "validate", "--config", cfg4]).status, 0);
 
   assert.equal(existsSync(markerFile), false, "config validate/show must never execute credential helpers");
   assert.equal(vaultHits, 0, "config validate/show must never contact OpenBao/Vault");
@@ -917,17 +962,14 @@ test("the Dev Container Feature's launcher keeps user settings above the Feature
     `const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
 if (args[0] === "config") process.exit(spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" }).status ?? 1);
-const { KIROSHI_AGENT_SERVER: server = null, KIROSHI_AGENT_ENROLL_CODE_FILE: enroll = null } = process.env;
-require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args, server, enroll, ...(process.env.KIROSHI_LISTEN === ":4000" && { malformedListen: true }) }));
+const { KIROSHI_AGENT_SERVER: server = null } = process.env;
+require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args, server, ...(process.env.KIROSHI_LISTEN === ":4000" && { malformedListen: true }) }));
 `,
   );
-  const enrollFile = join(root, "enroll.code");
-  const explicitEnrollFile = join(root, "explicit.code");
-  for (const file of [enrollFile, explicitEnrollFile]) writeFileSync(file, "code\n", { mode: 0o600 });
 
   const launcher = fileURLToPath(new URL("../../../packaging/devcontainer-feature/src/kiroshi/kiroshi-service", import.meta.url));
   let homes = 0;
-  const launch = ({ configFile = "", featureEnroll = "", listen = "", yaml = null, env = {} }) => {
+  const launch = ({ configFile = "", listen = "", yaml = null, env = {} }) => {
     const home = join(root, `home-${(homes += 1)}`);
     mkdirSync(join(home, ".config", "kiroshi"), { recursive: true });
     if (yaml) writeFileSync(join(home, ".config", "kiroshi", "config.yml"), yaml);
@@ -939,7 +981,6 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
         "KIROSHI_FEATURE_ROLE=combined",
         `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(configFile)}`,
         'KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"',
-        `KIROSHI_FEATURE_ENROLL_CODE_FILE=${JSON.stringify(featureEnroll)}`,
         `KIROSHI_FEATURE_LISTEN=${JSON.stringify(listen)}`,
         `KIROSHI_FEATURE_ORIGIN=${JSON.stringify(listen && "https://kiroshi.lan")}`,
         "",
@@ -957,52 +998,42 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
 
   // configFile is passed through, and nothing from the Feature is added to it.
   const configFile = join(root, "devc-agent.yml");
-  assert.deepEqual(launch({ configFile, featureEnroll: enrollFile }), { args: ["run", "--config", configFile, "--retry-enroll"], server: null, enroll: null });
+  assert.deepEqual(launch({ configFile }), { args: ["run", "--config", configFile, "--retry-enroll"], server: null });
   // Without sign-in a local Agent is invalid, so serverUrl is not applied.
-  assert.deepEqual(launch({}), { args: run, server: null, enroll: null });
-  // Sign-in from the environment applies serverUrl, also when the code file comes from there too.
-  assert.deepEqual(launch({ env: oidc }), { args: run, server: "http://127.0.0.1:3773", enroll: null });
-  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_ENROLL_CODE_FILE: explicitEnrollFile }, featureEnroll: enrollFile }), {
-    args: run, server: "http://127.0.0.1:3773", enroll: explicitEnrollFile,
-  });
+  assert.deepEqual(launch({}), { args: run, server: null });
+  // Sign-in from the environment applies serverUrl.
+  assert.deepEqual(launch({ env: oidc }), { args: run, server: "http://127.0.0.1:3773" });
   // A serverUrl that Kiroshi refuses, here its own origin, is passed on so that Kiroshi stops with the reason.
   const clash = { KIROSHI_ORIGIN: "http://127.0.0.1:3773", KIROSHI_LISTEN: "127.0.0.1:3773" };
-  assert.deepEqual(launch({ env: { ...oidc, ...clash } }), { args: run, server: "http://127.0.0.1:3773", enroll: null });
-  // A server from the environment or YAML is kept, and enrollCodeFile still applies to it.
-  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_SERVER: "http://127.0.0.1:4999" }, featureEnroll: enrollFile }), {
-    args: run, server: "http://127.0.0.1:4999", enroll: enrollFile,
+  assert.deepEqual(launch({ env: { ...oidc, ...clash } }), { args: run, server: "http://127.0.0.1:3773" });
+  // A server from the environment or YAML is kept.
+  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_AGENT_SERVER: "http://127.0.0.1:4999" } }), {
+    args: run, server: "http://127.0.0.1:4999",
   });
   const yaml = "agent:\n  server: http://127.0.0.1:4888\n";
-  assert.deepEqual(launch({ env: oidc, yaml, featureEnroll: enrollFile }), { args: run, server: null, enroll: enrollFile });
+  assert.deepEqual(launch({ env: oidc, yaml }), { args: run, server: null });
   // A server in YAML that Kiroshi refuses is not replaced, so that Kiroshi stops with the reason.
-  assert.deepEqual(launch({ env: oidc, yaml: "agent:\n  server: http://127.0.0.1:3780\n" }), { args: run, server: null, enroll: null });
-  // An enrollment source in YAML without a server gets the Feature's.
-  assert.deepEqual(launch({ env: oidc, yaml: `agent:\n  enroll-code:\n    file: ${explicitEnrollFile}\n`, featureEnroll: enrollFile }), {
-    args: run, server: "http://127.0.0.1:3773", enroll: null,
+  assert.deepEqual(launch({ env: oidc, yaml: "agent:\n  server: http://127.0.0.1:3780\n" }), { args: run, server: null });
+  // An agent.state in YAML without a server gets the Feature's serverUrl.
+  assert.deepEqual(launch({ env: oidc, yaml: `agent:\n  state: ${join(root, "custom-agent-state")}\n` }), {
+    args: run, server: "http://127.0.0.1:3773",
   });
-  // A code file that is missing is still passed on, so that Kiroshi reports it.
-  const missing = join(root, "missing.code");
-  assert.deepEqual(launch({ env: oidc, featureEnroll: missing }), { args: run, server: "http://127.0.0.1:3773", enroll: missing });
   // A Controller has no local Agent, wherever the role comes from.
-  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_ROLE: "controller" }, featureEnroll: enrollFile }), { args: run, server: null, enroll: null });
-  assert.deepEqual(launch({ env: oidc, yaml: "role: controller\n", featureEnroll: enrollFile }), { args: run, server: null, enroll: null });
+  assert.deepEqual(launch({ env: { ...oidc, KIROSHI_ROLE: "controller" } }), { args: run, server: null });
+  assert.deepEqual(launch({ env: oidc, yaml: "role: controller\n" }), { args: run, server: null });
   // With dnsName, the address that Caddy proxies to and the origin it serves win over every other source, except in an Agent, which has none.
   const listen = "127.0.0.1:3780";
   const managed = ["--listen", listen, "--origin", "https://kiroshi.lan"];
   assert.deepEqual(launch({ listen, env: { KIROSHI_LISTEN: "127.0.0.1:4000" } }).args, ["run", ...managed, "--retry-enroll"]);
   // The managed origin also counts when the launcher decides whether sign-in is valid.
   assert.deepEqual(launch({ listen, env: { ...oidc, KIROSHI_ORIGIN: "http://127.0.0.1:3780" }, yaml: "origin: http://old.lan:3780\n" }), {
-    args: ["run", ...managed, "--retry-enroll"], server: "http://127.0.0.1:3773", enroll: null,
+    args: ["run", ...managed, "--retry-enroll"], server: "http://127.0.0.1:3773",
   });
   // Kiroshi checks a variable before a flag replaces it, so a malformed one must not reach it.
   assert.equal(launch({ listen, env: { KIROSHI_LISTEN: ":4000" } }).malformedListen, undefined);
   writeFileSync(configFile, `role: controller\nstate: ${root}\nlisten: 127.0.0.1:4000\n`);
   assert.deepEqual(launch({ listen, configFile }).args, ["run", "--config", configFile, ...managed, "--retry-enroll"]);
   assert.deepEqual(launch({ listen, env: { KIROSHI_ROLE: "agent", KIROSHI_AGENT_CONTROLLER: "https://kiroshi.lan", KIROSHI_AGENT_SERVER: "http://127.0.0.1:3773" } }).args, run);
-  // An enrollment source in YAML is kept.
-  assert.deepEqual(launch({ env: oidc, yaml: `${yaml}  enroll-code:\n    file: ${explicitEnrollFile}\n`, featureEnroll: enrollFile }), {
-    args: run, server: null, enroll: null,
-  });
 });
 
 test("Round 2 regressions: YAML parse headlines and malformed proxy URLs never echo user input", () => {

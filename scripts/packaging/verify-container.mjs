@@ -12,7 +12,7 @@
 //      Controller role serving signed frontend continuously while an Agent container sharing a
 //      T3 Code server's network namespace enrolls, pairs, acknowledges a real pinned plugin
 //      (`example.memo@1.0.0`), writes durable plugin state, disconnects, is replaced with
-//      retained state (no enroll code, no reinstall), reconnects, and reads back retained state.
+//      retained state (without re-enrolling or reinstalling), reconnects, and reads back retained state.
 //   5. Real combined mode container (`KIROSHI_ROLE=combined` + OIDC + shared-netns T3 server)
 //      running a pinned, paired stateful plugin operation (`example.memo/v1/kv`) with retained
 //      state across container replacement.
@@ -645,23 +645,17 @@ try {
   assert.match(`${dupCtrl.stdout}\n${dupCtrl.stderr}`, /already running|lock|another/iu);
   console.log("PASS second live container sharing authenticated Controller volume refused controller.lock");
 
-  // Complete OIDC sign-in + create Agent enrollment code via helper on the Docker network.
-  const { session: ownerSession, code: enrollCode } = runNodeOnNetwork({
+  // Complete OIDC sign-in via helper on the Docker network.
+  const { session: ownerSession } = runNodeOnNetwork({
     network: netName,
     tlsDir,
     code: `
       const origin = ${JSON.stringify(httpsOrigin)};
       const session = await oidcSignIn(origin);
-      const enroll = await apiCall(origin, "agents/enrollment-codes", {
-        method: "POST",
-        session,
-        body: { name: "Docker Agent", ttlSeconds: 600 },
-      });
-      if (enroll.status !== 201 && enroll.status !== 200) throw new Error("enroll code failed: " + JSON.stringify(enroll));
-      return { session, code: enroll.body.code };
+      return { session };
     `,
   });
-  assert.ok(ownerSession && enrollCode);
+  assert.ok(ownerSession);
   console.log("PASS private HTTPS OIDC sign-in & callback routing verified");
 
   // Run Agent container sharing t3Container's network namespace (`--network container:<t3>`)!
@@ -687,8 +681,6 @@ try {
     `KIROSHI_AGENT_CONTROLLER=${httpsOrigin}`,
     "-e",
     "KIROSHI_AGENT_SERVER=http://127.0.0.1:3773",
-    "-e",
-    `KIROSHI_AGENT_ENROLL_CODE_VALUE=${enrollCode}`,
     "-e",
     "KIROSHI_AGENT_CA_CERT=/tls/ca-cert.pem",
     imageTag,
@@ -951,7 +943,7 @@ try {
     "pair-docker-combined-1",
   );
 
-  const startCombinedContainer = (name, { withAgent = true, enrollCode: code = null } = {}) => {
+  const startCombinedContainer = (name, { withAgent = true } = {}) => {
     createdContainers.push(name);
     const args = [
       "run",
@@ -982,48 +974,28 @@ try {
       "NODE_EXTRA_CA_CERTS=/tls/ca-cert.pem",
     ];
     if (withAgent) args.push("-e", "KIROSHI_AGENT_SERVER=http://127.0.0.1:3773");
-    if (code) args.push("-e", `KIROSHI_AGENT_ENROLL_CODE_VALUE=${code}`);
     args.push(imageTag);
     docker(...args);
   };
 
-  // Bootstrap owner session & mint single-use enrollment code for the co-located local Agent.
-  const combinedBoot = `kiroshi-combined-boot-${runId}`;
-  startCombinedContainer(combinedBoot, { withAgent: false });
-  const combH0 = await waitUntil(async () => {
-    const r = await fetch(`${combinedOrigin}/healthz`);
-    return r.status === 200 ? r.json() : null;
-  }, "combined bootstrap container /healthz");
-  assert.equal(combH0.version, version);
-
-  const { session: combSession, code: combEnrollCode } = runNodeOnNetwork({
-    network: `container:${combinedT3}`,
-    tlsDir,
-    code: `
-      const origin = ${JSON.stringify(combinedOrigin)};
-      const session = await oidcSignIn(origin);
-      const en = await apiCall(origin, "agents/enrollment-codes", {
-        method: "POST",
-        session,
-        body: { name: "Docker Combined Local Agent", ttlSeconds: 600 },
-      });
-      if (en.status !== 200 && en.status !== 201) throw new Error("enroll failed: " + JSON.stringify(en));
-      return { session, code: en.body.code };
-    `,
-  });
-  docker("stop", "-t", "5", combinedBoot);
-  assert.equal(docker("inspect", "--format", "{{.State.ExitCode}}", combinedBoot), "0");
-  docker("rm", combinedBoot);
-
   const combinedC1 = `kiroshi-combined-1-${runId}`;
-  startCombinedContainer(combinedC1, { withAgent: true, enrollCode: combEnrollCode });
+  startCombinedContainer(combinedC1, { withAgent: true });
 
   const combH1 = await waitUntil(async () => {
     const r = await fetch(`${combinedOrigin}/healthz`);
     return r.status === 200 ? r.json() : null;
   }, "combined container #1 /healthz");
   assert.equal(combH1.version, version);
-  assert.equal(combH1.fingerprint, combH0.fingerprint);
+
+  const { session: combSession } = runNodeOnNetwork({
+    network: `container:${combinedT3}`,
+    tlsDir,
+    code: `
+      const origin = ${JSON.stringify(combinedOrigin)};
+      const session = await oidcSignIn(origin);
+      return { session };
+    `,
+  });
 
   // Approve local Agent, pair, install/bind/confirm-reach `example.memo@1.0.0`, write durable state!
   const combSetup = runNodeOnNetwork({

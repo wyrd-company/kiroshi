@@ -318,12 +318,10 @@ test("supervisor reclaims stale lock left by a destroyed container even when PID
   // Status must recognize the lock as stale (different container hostname).
   assert.equal(readSupervisorStatus(state).running, false);
 
-  const rebuildEnrollFile = join(scratch, "sup-rebuild-enroll.code");
-  writeFileSync(rebuildEnrollFile, "synthetic-rebuild-code\n", { mode: 0o600 });
   const started = await startSupervised({
     stateDir: state,
     role: "agent",
-    childArgs: ["--agent-controller", `http://127.0.0.1:${await freePort()}`, "--agent-server", `http://127.0.0.1:${await freePort()}`, "--agent-enroll-code-file", rebuildEnrollFile, "--retry-enroll"],
+    childArgs: ["--agent-controller", `http://127.0.0.1:${await freePort()}`, "--agent-server", `http://127.0.0.1:${await freePort()}`, "--retry-enroll"],
     readyTimeoutMs: 10_000,
   });
   assert.equal(started.running, true);

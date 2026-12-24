@@ -1361,11 +1361,6 @@ export function redactEffectiveConfig(config) {
       for (const [k, v] of Object.entries(value)) {
         out.oidc[k] = k === "client-secret" ? redactSecretSource(v) : clone(v);
       }
-    } else if (key === "agent" && isPlainObject(value)) {
-      out.agent = {};
-      for (const [k, v] of Object.entries(value)) {
-        out.agent[k] = k === "enroll-code" ? redactSecretSource(v) : clone(v);
-      }
     } else {
       out[key] = clone(value);
     }

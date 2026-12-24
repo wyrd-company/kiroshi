@@ -83,7 +83,6 @@ export function resolveAgentFromLayered(loaded, { enrollOnly = false } = {}) {
     defaultState: Boolean(loaded.defaultAgentState) && resolve(statePath) === resolve(loaded.defaultAgentState),
     controller,
     server,
-    enrollCodeSource: agent["enroll-code"] ?? null,
     caCertFile,
     enrollOnly: Boolean(enrollOnly),
     layered: loaded,
@@ -114,14 +113,12 @@ export function resolveCombinedAgentFromLayered(loaded, stateDir, origin, signIn
   const agent = config.agent ?? {};
   const serverText = agent.server;
   const stateText = agent.state;
-  const enrollCodeSource = agent["enroll-code"] ?? null;
   if (!serverText) {
-    if (stateText || enrollCodeSource) {
-      const path = stateText ? "agent.state" : "agent.enroll-code";
+    if (stateText) {
       throw new ConfigValidationError({
-        path,
-        source: sourceOf(provenance, path),
-        message: "agent.state and agent.enroll-code require agent.server (--agent-server) to run combined mode.",
+        path: "agent.state",
+        source: sourceOf(provenance, "agent.state"),
+        message: "agent.state requires agent.server (--agent-server) to run combined mode.",
       });
     }
     return null;
@@ -154,6 +151,5 @@ export function resolveCombinedAgentFromLayered(loaded, stateDir, origin, signIn
     state: agentState,
     controller: origin,
     server,
-    enrollCodeSource,
   };
 }

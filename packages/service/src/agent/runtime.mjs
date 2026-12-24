@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesEnrollmentRequest, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
-import { resolveSecretSource } from "../config/index.mjs";
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
 import { createPairingPolicy, createSafeFetch } from "../extensions/transport.mjs";
 import { createAgentPackageStore } from "../plugins/manager.mjs";
@@ -65,8 +64,6 @@ export async function startAgent(
     recordTranscripts = false,
     workerLimits = {},
     connectionExecutor = null,
-    readStdin = undefined,
-    vaultClientFactory = undefined,
     log = () => {},
   } = {},
 ) {
@@ -158,10 +155,10 @@ export async function startAgent(
   };
 
   /**
-   * Requests enrollment from the Controller, with a single-use code when one is configured, pinning
-   * the Controller's identity key and recording the pending Agent's ID and fingerprint.
+   * Requests enrollment from the Controller, pinning the Controller's identity key and recording
+   * the pending Agent's ID and fingerprint.
    */
-  async function enroll(code = null) {
+  async function enroll() {
     let descriptor;
     try {
       descriptor = await serverSessions.readDescriptor();
@@ -226,9 +223,9 @@ export async function startAgent(
             finish(reject, new Error("Controller did not welcome a supported protocol version."));
             return;
           }
-          if (!code && !protocolDefinesEnrollmentRequest(message.protocol)) {
+          if (!protocolDefinesEnrollmentRequest(message.protocol)) {
             ws.close(1000, "enrollment_request_unsupported");
-            finish(reject, Object.assign(new Error(`The Controller speaks Agent protocol ${message.protocol}, which needs an enrollment code. Upgrade the Controller, or configure agent.enroll-code.`), { code: "version_mismatch" }));
+            finish(reject, Object.assign(new Error(`The Controller speaks Agent protocol ${message.protocol}, which does not support enrollment requests. Upgrade the Controller.`), { code: "version_mismatch" }));
             return;
           }
           phase = "enrolling";
@@ -236,7 +233,6 @@ export async function startAgent(
           const signature = signChallenge(store.identity.key, "agent", message.challenge);
           sendFrame({
             type: "enroll",
-            ...(code ? { code } : {}),
             publicKey: store.identity.publicKey,
             signature,
             challenge: agentChallenge,
@@ -1083,20 +1079,20 @@ export async function startAgent(
     });
   }
 
-  const scheduleEnrollRetry = (code) => {
+  const scheduleEnrollRetry = () => {
     if (stopped || revoked || enrollment || enrollTimer) return;
     const delay = enrollBackoffMs;
     enrollBackoffMs = Math.min(enrollBackoffMs * 2, backoffMaxMs);
     enrollTimer = setTimeout(() => {
       enrollTimer = null;
-      void tryInitialEnroll(code);
+      void tryInitialEnroll();
     }, delay);
   };
 
-  async function tryInitialEnroll(code) {
+  async function tryInitialEnroll() {
     if (stopped || revoked || enrollment) return;
     try {
-      await enroll(code);
+      await enroll();
       enrollBackoffMs = backoffBaseMs;
       if (!stopped && !configuration.enrollOnly && autoConnect) {
         connectOnce();
@@ -1109,27 +1105,18 @@ export async function startAgent(
         return;
       }
       log("agent-enroll-retry", { message: error.message, retryInMs: enrollBackoffMs });
-      scheduleEnrollRetry(code);
+      scheduleEnrollRetry();
     }
   }
 
   let enrollAttemptActive = false;
-  let enrollCode = configuration.enrollCode ?? null;
-  if (!enrollment && !enrollCode && configuration.enrollCodeSource) {
-    const resolved = await resolveSecretSource(configuration.enrollCodeSource, {
-      name: "agent.enroll-code",
-      ...(readStdin ? { readStdin } : {}),
-      ...(vaultClientFactory ? { vaultClientFactory } : {}),
-    });
-    enrollCode = resolved?.value ?? null;
-  }
   if (!enrollment && autoConnect) {
     if (retryInitialEnroll) {
       // Keep combined-mode Controller serving or supervised Agent retrying while waiting for the server/Controller.
       enrollAttemptActive = true;
-      void tryInitialEnroll(enrollCode);
+      void tryInitialEnroll();
     } else {
-      await enroll(enrollCode);
+      await enroll();
     }
   }
   if (enrollment && !configuration.enrollOnly && autoConnect) {
@@ -1168,8 +1155,8 @@ export async function startAgent(
     },
     packageStore,
     workerHost,
-    async enroll(code) {
-      const record = await enroll(code);
+    async enroll() {
+      const record = await enroll();
       if (!stopped && !configuration.enrollOnly && autoConnect) connectOnce();
       return record;
     },

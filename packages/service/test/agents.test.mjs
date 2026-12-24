@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -115,7 +115,7 @@ async function as(controller, user) {
 /** Whether a listed Agent can take a pairing: the Controller refuses one until the Agent has reconciled. */
 const canPair = (agent) => agent.connected && agent.reason !== "reconciling";
 
-async function enrollAndStartAgent({ controller, fake, serverUrl, stateDir, code, heartbeatMs = 120, protocolVersion } = {}) {
+async function enrollAndStartAgent({ controller, fake, serverUrl, stateDir, heartbeatMs = 120, protocolVersion } = {}) {
   seq += 1;
   const dir = stateDir ?? join(scratch, `agent-${seq}`);
   const config = resolveAgentConfiguration(
@@ -124,7 +124,7 @@ async function enrollAndStartAgent({ controller, fake, serverUrl, stateDir, code
       "agent-controller": controller.origin,
       "agent-server": serverUrl,
     },
-    code ? { KIROSHI_AGENT_ENROLL_CODE_VALUE: code } : {},
+    {},
   );
   return startAgent(config, {
     connector: fake.connector,
@@ -165,40 +165,28 @@ test("two Agents alongside distinct servers enroll, approve, confirm via first p
     assert.equal(initialAsset.status, 200);
     const initialInstance = watch.identity.instance;
 
-    // Non-owner cannot create enrollment codes or apply changes.
-    const deniedCode = await controller.api("agents/enrollment-codes", { method: "POST", session: alice.session, body: {} });
-    assert.deepEqual([deniedCode.status, deniedCode.body.error.code, deniedCode.body.error.reason], [403, "denied", "not_owner"]);
-
-    // Enrollment code is single-use, and unknown/expired codes are refused.
-    const codeA = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Agent A" } })).body;
-    const codeB = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Agent B" } })).body;
-    assert.ok(codeA.code && codeB.code);
-    // Codes must never appear in Controller logs.
-    const logsText = JSON.stringify(controller.events);
-    assert.equal(logsText.includes(codeA.code), false);
-    assert.equal(logsText.includes(codeB.code), false);
+    // Enrollment-code creation endpoint has been removed.
+    const removedCodesEndpoint = await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} });
+    assert.equal(removedCodesEndpoint.status, 404);
 
     // Agent cannot enroll when its T3 Code server is stopped.
     fake.stop(SERVER_A);
     await assert.rejects(
-      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA.code }),
+      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A }),
       /is unreachable/u,
     );
     fake.start(SERVER_A);
 
-    // Enroll both Agents alongside their distinct T3 Code servers.
-    agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA.code });
-    agentB = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B, code: codeB.code });
+    // Enroll both Agents alongside their distinct T3 Code servers by requesting enrollment.
+    agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
+    agentB = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B });
 
-    // Reusing a spent code is refused as code_used; unknown code is code_invalid.
-    await assert.rejects(
-      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA.code }),
-      (error) => error.code === "enrollment_refused" && error.reason === "code_used",
-    );
-    await assert.rejects(
-      enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: "enroll_unknown_code" }),
-      (error) => error.code === "enrollment_refused" && error.reason === "code_invalid",
-    );
+    // Owner can rename pending or approved Agents via PATCH /api/agents/:agentId.
+    const renameDenied = await controller.api(`agents/${agentA.enrollment().agentId}`, { method: "PATCH", session: alice.session, body: { name: "Hijack" } });
+    assert.deepEqual([renameDenied.status, renameDenied.body.error.code, renameDenied.body.error.reason], [403, "denied", "not_owner"]);
+    const renamedA = await controller.api(`agents/${agentA.enrollment().agentId}`, { method: "PATCH", session: owner.session, body: { name: "Agent A" } });
+    assert.equal(renamedA.status, 200);
+    assert.equal(renamedA.body.name, "Agent A");
 
     // Owner sees both pending Agents with matching fingerprints; non-owner sees neither (enrolling grants no user access).
     const ownerAgentsPending = await controller.api("v1/agents", { session: owner.session, headers: V1 });
@@ -319,8 +307,7 @@ test("rejects unenrolled, pending, substituted, version-mismatched, wrong-Contro
   let rogueServer;
   try {
     const owner = await as(controller, OWNER);
-    const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code });
+    agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
     const agentId = agent.enrollment().agentId;
 
     // Browser Origin header on /ws/agent is refused with 403; wrong Host is refused with 421.
@@ -360,6 +347,19 @@ test("rejects unenrolled, pending, substituted, version-mismatched, wrong-Contro
     const mismatch = await exchangeAuth("2.0");
     assert.equal(mismatch[0].type, "version_mismatch");
     assert.equal(mismatch[0].received, "2.0");
+
+    // Legacy `enroll` frame carrying a `code` field is rejected as a protocol error.
+    const legacyKey = loadEd25519Identity(join(scratch, "legacy-code-key.pem"));
+    const legacyEnroll = await exchangeAuth(AGENT_PROTOCOL_VERSION, (ch) => ({
+      type: "enroll",
+      code: "enroll_legacy_code",
+      publicKey: legacyKey.publicKey,
+      signature: signChallenge(legacyKey.key, "agent", ch),
+      challenge: generateChallenge(),
+      server: { environmentId: ENV_A, label: "Env A", platform: "linux" },
+      runtime: { platform: "linux", arch: "x64", node: process.versions.node, kiroshi: "0.2.0", hostApi: "1.0.0", backendContracts: ["1.0"] },
+    }));
+    assert.equal(legacyEnroll[1].type, "protocol_error");
 
     // Unenrolled agentId -> unknown_key.
     const otherKey = loadEd25519Identity(join(scratch, "other-key.pem"));
@@ -447,11 +447,9 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
     assert.ok(watch);
 
     // Enroll, approve, and pair Agent A (Alice + Bob) and Agent B (Bob).
-    const codeA = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    const codeB = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
     const stateA = join(scratch, "lifecycle-agent-a");
-    agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir: stateA, code: codeA });
-    agentB = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B, code: codeB });
+    agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, stateDir: stateA });
+    agentB = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B });
     const idA = agentA.enrollment().agentId;
     const idB = agentB.enrollment().agentId;
 
@@ -541,8 +539,7 @@ test("stop, restart, replace, revoke while disconnected/connected, server_change
 
     // 5. Replace Agent A (lost state -> new Agent enrolls for ENV_A_NEW -> approving revokes old Agent A and moves its tags).
     await agentA.stop();
-    const codeA2 = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    agentA2 = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA2 });
+    agentA2 = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
     const idA2 = agentA2.enrollment().agentId;
     const replaceResp = await controller.api("v1/changes", {
       method: "POST",
@@ -646,8 +643,7 @@ test("Agent-held pairing handoff cases: mismatch deletion, replacing a direct Co
     assert.equal(readdirSync(join(controller.state, "controller", "credentials")).length, 1);
 
     // 2. Enroll and approve Agent A for ENV_A. Direct pairing still exists until Alice pairs again.
-    const codeA = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code: codeA });
+    agentA = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
     const idA = agentA.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA } } });
     await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idA)));
@@ -678,8 +674,7 @@ test("Agent-held pairing handoff cases: mismatch deletion, replacing a direct Co
     assert.equal(readdirSync(join(agentA.store.dir, "credentials")).length, 0);
 
     // 4. Spoofed server whose public descriptor claimed env-claimed while authenticated connection reports env-real-other.
-    const codeSpoof = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    agentSpoof = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_SPOOF, code: codeSpoof });
+    agentSpoof = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_SPOOF });
     const idSpoof = agentSpoof.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idSpoof } } });
     await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === idSpoof)));
@@ -743,8 +738,7 @@ test("combined mode runs local Agent over loopback with the same enrollment, app
     await waitFor(async () => (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === localId).ready);
 
     // Combined Controller also accepts separate remote Agents!
-    const remoteCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    remoteAgent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B, code: remoteCode });
+    remoteAgent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_B });
     const remoteId = remoteAgent.enrollment().agentId;
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: remoteId } } });
     await waitFor(async () => canPair((await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === remoteId)));
@@ -825,7 +819,7 @@ test("an Agent requests enrollment without a code and connects once the owner ap
   }
 });
 
-test("the Controller limits pending enrollment requests, and an earlier protocol still needs a code", async () => {
+test("the Controller limits pending enrollment requests and rejects earlier protocols that cannot request enrollment", async () => {
   const fake = createFakeServers();
   fake.add(SERVER_A, ENV_A, { label: "Env A" });
   const controller = await startController({ fake });
@@ -841,23 +835,60 @@ test("the Controller limits pending enrollment requests, and an earlier protocol
     // The Agent stops with an actionable error when the connection settles on 1.1, as with a 0.2.0 Controller.
     await assert.rejects(
       enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, protocolVersion: "1.1" }),
-      (error) => error.code === "version_mismatch" && /needs an enrollment code/u.test(error.message),
+      (error) => error.code === "version_mismatch" && /does not support enrollment requests\. Upgrade the Controller/u.test(error.message),
     );
 
     for (let i = 0; i < MAX_PENDING_AGENTS; i += 1) await request();
     await assert.rejects(request(), (error) => error.reason === "too_many_pending");
 
-    // Rejecting one makes room, and an owner's code is not subject to the limit.
-    const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    agents.push(await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code }));
-    for (const agent of [agents[0], agents.at(-1)]) {
-      await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.revoke", agentId: agent.enrollment().agentId } } });
-    }
+    // Rejecting one pending request makes room for a new Agent.
+    await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.revoke", agentId: agents[0].enrollment().agentId } } });
     await request();
     assertAllTranscriptsClean(controller);
   } finally {
     for (const agent of agents) await agent.stop();
     await controller.stop();
+  }
+});
+
+test("already-enrolled Agents keep working after upgrade even when a legacy enrollment-codes.json remains on disk", async () => {
+  const fake = createFakeServers();
+  fake.add(SERVER_A, ENV_A, { label: "Env A" });
+  const stateDir = join(scratch, "upgrade-ctrl-state");
+  const buildDir = makeBuild(join(scratch, "upgrade-ctrl-build"), "upgrade-ctrl-build");
+  const port = await freePort();
+  const agentState = join(scratch, "upgrade-agent-state");
+
+  let ctrl = await startController({ fake, state: stateDir, build: buildDir, port });
+  let agent;
+  let agentId;
+  try {
+    const owner = await as(ctrl, OWNER);
+    agent = await enrollAndStartAgent({ controller: ctrl, fake, serverUrl: SERVER_A, stateDir: agentState });
+    agentId = agent.enrollment().agentId;
+    await ctrl.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId } } });
+    await waitFor(async () => canPair((await ctrl.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === agentId)));
+    await agent.stop();
+    agent = null;
+  } finally {
+    await ctrl.stop();
+  }
+
+  // Simulate an upgraded Controller directory that still contains an old enrollment-codes.json file.
+  writeFileSync(join(stateDir, "controller", "enrollment-codes.json"), JSON.stringify([{ digest: "legacy", expiresAt: Date.now() + 60_000, used: true }]));
+  ctrl = await startController({ fake, state: stateDir, build: buildDir, port });
+  try {
+    const owner = await as(ctrl, OWNER);
+    agent = await enrollAndStartAgent({ controller: ctrl, fake, serverUrl: SERVER_A, stateDir: agentState });
+    await waitFor(async () => {
+      const rec = (await ctrl.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === agentId);
+      return rec?.connected && rec?.state === "approved";
+    }, { label: "already-enrolled Agent reconnected after upgrade" });
+    assert.equal(agent.enrollment().agentId, agentId);
+    assertAllTranscriptsClean(ctrl);
+  } finally {
+    await agent?.stop();
+    await ctrl.stop();
   }
 });
 
@@ -869,8 +900,7 @@ test("Controller drops an Agent connection after three missed heartbeats", async
   let silentWs;
   try {
     const owner = await as(controller, OWNER);
-    const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
-    agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A, code });
+    agent = await enrollAndStartAgent({ controller, fake, serverUrl: SERVER_A });
     const idA = agent.enrollment().agentId;
     await agent.stop();
     await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA } } });
@@ -949,7 +979,6 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
   const controller = await startController({ agentOptions: { heartbeatMs: 15_000 } });
   try {
     const owner = await as(controller, OWNER);
-    const code = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
     const cliState = join(scratch, "cli-agent-state");
     const enrolled = await exec(
       process.execPath,
@@ -964,10 +993,8 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
         t3Url,
         "--enroll-only",
       ],
-      { env: { ...process.env, KIROSHI_AGENT_ENROLL_CODE_VALUE: code } },
     );
     assert.match(enrolled.stdout, /"event":"agent-enrolled"/u);
-    assert.equal(enrolled.stdout.includes(code), false, "enrollment code is never logged");
 
     const fp = await exec(process.execPath, [BIN, "fingerprint", "--state", cliState]);
     assert.match(fp.stdout, /^fingerprint: SHA256:[A-Za-z0-9_-]{43}\npublic key: [A-Za-z0-9_-]+\n$/u);
@@ -1002,13 +1029,11 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
 
     // Standalone CLI process stays alive across `pending` authentication failures, reconnects once
     // approved, and shuts down cleanly on SIGTERM.
-    const daemonCode = (await controller.api("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "CLI Daemon" } })).body.code;
     const daemonState = join(scratch, "cli-agent-daemon");
     const child = spawn(
       process.execPath,
       [BIN, "agent", "--state", daemonState, "--agent-controller", controller.origin, "--agent-server", t3Url],
       {
-        env: { ...process.env, KIROSHI_AGENT_ENROLL_CODE_VALUE: daemonCode },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -1017,7 +1042,8 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
     try {
       await waitFor(() => daemonOut.includes('"event":"agent-auth-failed"') && daemonOut.includes('"reason":"pending"'), { label: "CLI Agent hit pending" });
       assert.equal(child.exitCode, null, "standalone Agent process stays alive while waiting for approval");
-      const pendingAgent = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.name === "CLI Daemon");
+      const daemonEnrolled = JSON.parse(daemonOut.split("\n").find((line) => line.includes('"agent-enrolled"')));
+      const pendingAgent = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((a) => a.agentId === daemonEnrolled.agentId);
       await controller.api("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: pendingAgent.agentId } } });
       await waitFor(async () => {
         const a = (await controller.api("v1/agents", { session: owner.session, headers: V1 })).body.agents.find((x) => x.agentId === pendingAgent.agentId);

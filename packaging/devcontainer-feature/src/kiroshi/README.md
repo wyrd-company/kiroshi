@@ -39,7 +39,6 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `owners` | string | empty | Comma-separated OIDC subjects of the service owners. Applies with `oidcIssuer`, or when your own configuration sets the issuer. |
 | `pairingOrigins` | string | empty | Comma-separated additional allowed direct-pairing origins, such as `https://t3.example.lan:3773`. |
 | `caCert` | string | empty | Path to a private CA certificate PEM file used by an Agent to verify a private HTTPS Controller. |
-| `enrollCodeFile` | string | empty | Optional runtime path to a mode-600 file holding a single-use Agent enrollment code. Without it, the Agent requests enrollment and waits for a service owner to approve it. |
 
 ## Well-known locations
 
@@ -59,7 +58,7 @@ The service reads `KIROSHI_*` variables from the container's environment, so set
 
 - **Caddy:** with the Caddy Feature installed, `dnsName` serves a Controller or combined installation at `https://<dnsName>`. Leave `origin` out, or set it to that address. The name must resolve, and Desktop's machine must trust Caddy's certificate.
 - **[Ansible](https://www.ansible.com):** with the Ansible Feature installed, Kiroshi starts only after `ansible-setup` succeeds.
-- **Secrets:** your own configuration file can read the client secret and the enrollment code from [OpenBao](https://openbao.org), or from a command, so that neither is written to disk.
+- **Secrets:** your own configuration file can read the client secret from [OpenBao](https://openbao.org), or from a command, so that it is never written to disk.
 
 ## State
 

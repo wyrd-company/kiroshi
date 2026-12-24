@@ -11,7 +11,7 @@
 //   - cli: the user guide's combined-mode setup, built, started and rebuilt by the Dev Container CLI.
 //   - combined: OIDC sign-in, local Agent, paired stateful plugin (`example.memo@1.0.0`), crash
 //     recovery, intentional stop, an update in the running container, and a rebuild.
-//   - agent: an Agent-only container on a shared Controller, a late enrollment code, an update in the
+//   - agent: an Agent-only container on a shared Controller, automatic enrollment request, an update in the
 //     running container, and a rebuild, with the same Agent identity and plugin state throughout.
 //
 // Cleans up EVERY container, image, volume, network, and temp directory it creates.
@@ -1040,7 +1040,7 @@ try {
     ctrlImage,
   );
 
-  // Wait for shared Controller readiness, sign in, and mint enrollment code.
+  // Wait for shared Controller readiness and sign in as owner.
   await waitUntil(() => {
     try {
       const r = runOnNetJson(`const r = await fetch(${JSON.stringify(sharedOrigin)} + "/healthz"); return { ok: r.status === 200 };`);
@@ -1050,16 +1050,10 @@ try {
     }
   }, "shared Controller /healthz");
 
-  const { session: ownerSession, code: enrollCode } = runOnNetJson(`
+  const { session: ownerSession } = runOnNetJson(`
     const origin = ${JSON.stringify(sharedOrigin)};
     const session = await oidcSignIn(origin);
-    const en = await apiCall(origin, "agents/enrollment-codes", {
-      method: "POST",
-      session,
-      body: { name: "DevC Agent", ttlSeconds: 600 },
-    });
-    if (en.status !== 200 && en.status !== 201) throw new Error("enroll failed: " + JSON.stringify(en));
-    return { session, code: en.body.code };
+    return { session };
   `);
 
   // Build Agent-only Dev Container image (ROLE=agent, NO frontend port, NO scheduler).
@@ -1072,7 +1066,6 @@ try {
       CONTROLLERORIGIN: sharedOrigin,
       SERVERURL: "http://127.0.0.1:3773",
       CACERT: "/tls/ca-cert.pem",
-      ENROLLCODEFILE: "/tmp/enroll.code",
     },
   });
 
@@ -1115,17 +1108,8 @@ try {
     runOnNetJson(`return (await apiCall(${JSON.stringify(sharedOrigin)}, "v1/agents", { session: ${JSON.stringify(ownerSession)}, v1: true })).body;`);
   const thisAgent = () => queryAgents().agents?.find((a) => a.server?.environmentId === "env-devc-agent-1");
 
-  // The enrollment code file does not exist yet: nothing enrolls, and the log names the file.
-  await waitUntil(() => {
-    const logs = spawnSync("docker", ["logs", agentDevc1], { encoding: "utf8" });
-    return /enroll\.code/u.test(logs.stdout + logs.stderr);
-  }, "the missing enrollment code file to be reported");
-  assert.equal(thisAgent(), undefined, "an Agent without its configured code must not enroll");
-  console.log("PASS agent: a missing enrollCodeFile is reported and nothing enrolls");
-
-  // Once the file exists the service enrolls with it, without anyone starting it.
-  execUser(agentDevc1, "bash", "-c", `umask 077 && printf '%s' ${JSON.stringify(enrollCode)} > /tmp/enroll.code`);
-  await waitUntil(thisAgent, "Agent-only Dev Container enrollment", 60_000);
+  // Once the local T3 Code server is reachable, the Agent requests enrollment automatically.
+  const enrolledAgent = await waitUntil(thisAgent, "Agent-only Dev Container enrollment", 60_000);
   assert.equal(serviceProcess(agentDevc1).version, version);
 
   // Confirm NO frontend port (3780) is listening and NO Controller/scheduler store exists!
@@ -1133,11 +1117,6 @@ try {
   assert.equal(noFrontend, "CLOSED", "Agent-only Dev Container must NOT start a frontend HTTP server");
   assert.equal(docker("exec", agentDevc1, "bash", "-c", "test ! -e /var/lib/kiroshi/controller && test ! -e /var/lib/kiroshi/builds && echo OK"), "OK");
 
-  // Wait for Agent enrollment, then approve, pair, and bind `example.memo@1.0.0`!
-  const enrolledAgent = await waitUntil(() => {
-    const list = queryAgents();
-    return list.agents?.find((a) => a.server?.environmentId === "env-devc-agent-1");
-  }, "Agent-only Dev Container enrollment");
   const agentId = enrolledAgent.agentId;
 
   runOnNetJson(`

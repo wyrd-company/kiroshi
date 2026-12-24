@@ -36,12 +36,10 @@ const USAGE = `Usage:
                  --oidc-client-secret-vault-key <key> | --oidc-client-secret-stdin]
                  [--oidc-redirect-uri <url>] [--owners <json array>]
                  [--pairing-origins <json array>] [--session-ttl <duration>]
-                 [--agent-server <url> [--agent-state <dir>] [--agent-enroll-code-* ...]]]
+                 [--agent-server <url> [--agent-state <dir>]]]
   kiroshi agent [--config <file>] [--state <dir>] [--agent-controller <origin>]
                 [--agent-server <url>] [--agent-ca-cert <pem>]
-                [--agent-enroll-code-file <file> | --agent-enroll-code-command <json> |
-                 --agent-enroll-code-vault-path <path> --agent-enroll-code-vault-key <key> |
-                 --agent-enroll-code-stdin] [--enroll-only] [--retry-enroll]
+                [--enroll-only] [--retry-enroll]
   kiroshi config validate [--config <file>] [options...] [--json]
   kiroshi config show [--config <file>] [options...] [--json]
   kiroshi supervise start|run|stop|status [--config <file>] [--state <dir>]

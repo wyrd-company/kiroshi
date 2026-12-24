@@ -1,23 +1,11 @@
 // Modular HTTP route definitions for Kiroshi Agents: contract endpoints `GET v1/agents` and
-// `POST v1/changes`, plus owner-only enrollment code creation and Agent display-name updates.
+// `POST v1/changes`, plus owner-only Agent display-name updates.
 // Imported by `api.mjs` to keep shared routing files minimal.
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 export function createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }) {
   if (!agents) return [];
   return [
-    [
-      "POST",
-      /^agents\/enrollment-codes$/u,
-      async (request) => {
-        const { user } = authenticate(request);
-        const body = (await readJson(request)) ?? {};
-        if (typeof body !== "object" || body === null || Array.isArray(body)) {
-          throw malformed("Send a JSON object, optionally with ttlSeconds or name.");
-        }
-        return [201, agents.createEnrollmentCode(user, body)];
-      },
-    ],
     [
       "PATCH",
       /^agents\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/u,
