@@ -5,6 +5,7 @@
 // Keep anchors short and distinctive, so an upstream change that moves them fails the check
 // instead of matching somewhere else. Every edit must still leave the stock behavior in place.
 
+import { composerEdits } from "./composer-changes.mjs";
 import { threadContributionEdits } from "./thread-contributions.mjs";
 import { settingsChanges } from "./settings-changes.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
@@ -190,6 +191,7 @@ export default {
       text: "  createModuleHotContext: () => ({ accept() {}, prune() {} }),\n",
     },
     ...threadContributionEdits,
+    ...composerEdits,
     ...sidebarChanges,
     ...settingsChanges,
 

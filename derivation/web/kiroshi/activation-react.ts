@@ -1,11 +1,13 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { ActiveTarget, ExtensionPointId, OperationCallOptions, OperationCallResult, SettingsSnapshot, UnavailableReason } from "../frontend-extensions/index.ts";
+import type { ActiveTarget, ExtensionPointId, InsertComposerTextOptions, InsertComposerTextResult, OperationCallOptions, OperationCallResult, SettingsSnapshot, UnavailableReason } from "../frontend-extensions/index.ts";
+import { useComposerHandleContext } from "../../composerHandleContext";
 import {
   getKiroshiActivation,
   type LiveActivationState,
   type SuspendedContributionNotice,
   type SuspendedPluginDescriptor,
 } from "./activation.ts";
+import { insertComposerText } from "./composer.ts";
 
 export function useKiroshiActivationState(): LiveActivationState {
   const controller = getKiroshiActivation();
@@ -35,6 +37,8 @@ export function useIsContributionHidden(qualifiedId: string): boolean {
 }
 
 export function useContributionHostBridge(pluginId: string) {
+  // The composer of the window and thread view this contribution is drawn in.
+  const composerRef = useComposerHandleContext();
   return useMemo(() => {
     const controller = getKiroshiActivation();
     return {
@@ -53,6 +57,9 @@ export function useContributionHostBridge(pluginId: string) {
       onSettingsChange(listener: (settings: SettingsSnapshot | null) => void): () => void {
         return controller.onPluginSettingsChange(pluginId, listener);
       },
+      insertComposerText(text: string, options?: InsertComposerTextOptions): InsertComposerTextResult {
+        return insertComposerText(composerRef?.current, text, options);
+      },
     };
-  }, [pluginId]);
+  }, [pluginId, composerRef]);
 }

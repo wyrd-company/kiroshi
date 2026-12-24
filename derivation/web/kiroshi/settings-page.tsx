@@ -13,6 +13,7 @@ import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
 import { Switch } from "../../components/ui/switch";
+import { ComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import { createSettingsSectionScope, type ContributionState, type UnavailableReason } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type LiveActivationState } from "./activation.ts";
@@ -352,12 +353,15 @@ function CustomSections({
       {sections.map((section) => (
         <div key={section.qualifiedId} className="space-y-2 px-3 py-3 sm:px-4" data-kiroshi-settings-section={section.qualifiedId}>
           <h3 className="text-sm font-medium">{section.title}</h3>
-          <ContributionView<"settings-section">
-            contribution={section}
-            scope={scope}
-            settingsCalls={settingsCalls}
-            onStateChange={(next) => onSectionStateChange(section.qualifiedId, next)}
-          />
+          {/* The conversation stays mounted behind Settings; text must not land there unseen. */}
+          <ComposerHandleContext value={null}>
+            <ContributionView<"settings-section">
+              contribution={section}
+              scope={scope}
+              settingsCalls={settingsCalls}
+              onStateChange={(next) => onSectionStateChange(section.qualifiedId, next)}
+            />
+          </ComposerHandleContext>
         </div>
       ))}
       {suspended.map((section) => (
