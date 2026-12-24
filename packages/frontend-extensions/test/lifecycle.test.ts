@@ -612,6 +612,52 @@ describe("operation bridge and active targets", () => {
   });
 });
 
+describe("composer text insertion", () => {
+  it("answers with the host's result, contains its errors and inserts nothing once the contribution ends", () => {
+    let host: MountContext<"sidebar-widget">["host"] | undefined;
+    const calls: unknown[] = [];
+    const errors: ContributionErrorEvent[] = [];
+    let broken = false;
+    const view = hostView(
+      createRegistry([
+        {
+          source: "test",
+          definition: {
+            pluginId: "test.plugin",
+            contractVersion: "1.2",
+            contributions: [{ point: "sidebar-widget", id: "probe", title: "Probe", mount: (context: MountContext<"sidebar-widget">) => void (host = context.host) }],
+          },
+        },
+      ]).contributions("sidebar-widget")[0]!,
+      {
+        element: fakeContainer().element,
+        scope: { activeThread: null, activeProject: null },
+        host: {
+          reportError() {},
+          openThread() {},
+          openPage() {},
+          insertComposerText(...args) {
+            if (broken) throw new Error("synthetic");
+            calls.push(args);
+            return { ok: false, reason: "other-thread" };
+          },
+        },
+        onError: (event) => errors.push(event),
+      },
+    );
+    const thread = { environmentId: "env", threadId: "thread" };
+    assert.deepEqual(host!.insertComposerText!("Review this", { thread }), { ok: false, reason: "other-thread" });
+    assert.deepEqual(calls, [["Review this", { thread }]]);
+    broken = true;
+    assert.deepEqual(host!.insertComposerText!("Review this"), { ok: false, reason: "not-accepting" });
+    assert.equal(errors[0]?.phase, "host");
+    broken = false;
+    view.dispose();
+    assert.deepEqual(host!.insertComposerText!("Review this"), { ok: false, reason: "disposed" });
+    assert.equal(calls.length, 1);
+  });
+});
+
 describe("settings section writes", () => {
   const failure = { ok: false, code: "validation_failed", message: "Too high.", conflicts: [{ code: "invalid_setting_value" }] } as const;
 
