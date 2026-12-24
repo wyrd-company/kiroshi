@@ -42,7 +42,6 @@ export async function startController({
   connector,
   owners = ["owner-1"],
   combinedServer = null,
-  combinedEnrollCode = null,
   extraOptions = {},
   agentOptions = {},
   localAgentOptions = {},
@@ -72,7 +71,7 @@ export async function startController({
   };
   const events = [];
   const running = await startService(
-    resolveConfiguration(rawOpts, combinedEnrollCode ? { KIROSHI_AGENT_ENROLL_CODE_VALUE: combinedEnrollCode } : {}),
+    resolveConfiguration(rawOpts, {}),
     {
     connector,
     agentOptions: { heartbeatMs: 5_000, recordTranscripts: true, ...agentOptions },
@@ -106,7 +105,7 @@ export async function startController({
   return { ...running, state, port, origin, events, api, v1 };
 }
 
-/** Creates an enrollment code, starts a standalone Agent, approves it, and waits until reconciled. */
+/** Starts a standalone Agent to request enrollment, optionally renames it, approves it, and waits until reconciled. */
 export async function enrollAndApproveAgent({
   scratch,
   controller,
@@ -117,14 +116,6 @@ export async function enrollAndApproveAgent({
   agentStateDir,
   agentRuntimeOptions = {},
 }) {
-  const codeRes = await controller.api("agents/enrollment-codes", {
-    method: "POST",
-    session: ownerSession,
-    body: { name },
-  });
-  if (codeRes.status !== 201) {
-    throw new Error(`Failed to create enrollment code: ${JSON.stringify(codeRes.body)}`);
-  }
   const stateDir = agentStateDir ?? join(scratch, `agent-${name}-${Math.random().toString(36).slice(2, 8)}`);
   const config = resolveAgentConfiguration(
     {
@@ -132,7 +123,7 @@ export async function enrollAndApproveAgent({
       "agent-controller": controller.origin,
       "agent-server": serverUrl,
     },
-    { KIROSHI_AGENT_ENROLL_CODE_VALUE: codeRes.body.code },
+    {},
   );
   const agent = await startAgent(config, {
     connector,
@@ -146,6 +137,16 @@ export async function enrollAndApproveAgent({
     ...agentRuntimeOptions,
   });
   const agentId = agent.enrollment().agentId;
+  if (name) {
+    const renameRes = await controller.api(`agents/${agentId}`, {
+      method: "PATCH",
+      session: ownerSession,
+      body: { name },
+    });
+    if (renameRes.status !== 200) {
+      throw new Error(`Failed to rename agent ${agentId}: ${JSON.stringify(renameRes.body)}`);
+    }
+  }
   const approveRes = await applyOwnerChange(controller, ownerSession, { kind: "agent.approve", agentId });
   if (approveRes.status !== 200) {
     throw new Error(`Failed to approve agent ${agentId}: ${JSON.stringify(approveRes.body)}`);

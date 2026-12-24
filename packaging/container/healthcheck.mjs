@@ -16,7 +16,6 @@ const SKIP_BOOLEAN_FLAGS = new Set([
   "--enroll-only",
   "--retry-enroll",
   "--oidc-client-secret-stdin",
-  "--agent-enroll-code-stdin",
 ]);
 
 /**

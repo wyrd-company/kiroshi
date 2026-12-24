@@ -119,8 +119,8 @@ export function resolveServiceFromLayered(loaded, { rollback = false, forbidLoca
   }
 
   const agentCfg = config.agent ?? {};
-  if (forbidLocalAgent && (agentCfg.server || agentCfg.state || agentCfg["enroll-code"])) {
-    const offending = agentCfg.server ? "agent.server" : agentCfg.state ? "agent.state" : "agent.enroll-code";
+  if (forbidLocalAgent && (agentCfg.server || agentCfg.state)) {
+    const offending = agentCfg.server ? "agent.server" : "agent.state";
     const src = sourceOf(provenance, offending);
     throw new ConfigurationError(
       `${offending} [${src}]: role "controller" does not run a local Agent. Omit agent.* settings or use role "combined".`,

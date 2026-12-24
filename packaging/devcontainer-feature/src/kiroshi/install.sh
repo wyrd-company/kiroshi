@@ -54,7 +54,7 @@ role="${ROLE:-combined}"
 # shellcheck disable=SC2034
 case "${role}" in
     combined) CONTROLLERORIGIN="" CACERT="" ;;
-    controller) CONTROLLERORIGIN="" CACERT="" SERVERURL="" ENROLLCODEFILE="" ;;
+    controller) CONTROLLERORIGIN="" CACERT="" SERVERURL="" ;;
     agent) HOST="" PORT="" ORIGIN="" OWNERS="" PAIRINGORIGINS="" OIDCISSUER="" OIDCCLIENTID="" OIDCCLIENTSECRETFILE="" OIDCREDIRECTURI="" ;;
     *) err "Invalid role '${role}' (expected combined, controller, or agent)." ;;
 esac
@@ -68,11 +68,10 @@ port="${PORT:-3780}"
 origin="${ORIGIN:-}"
 dns_name="${DNSNAME:-}"
 server_url="${SERVERURL:-http://127.0.0.1:3773}"
-enroll_code_file="${ENROLLCODEFILE:-}"
 
 unsafe="[[:cntrl:]{}\"'\`\\\$]"
 for option in VERSION PACKAGEINTEGRITY NPMREGISTRY NODEVERSION CONFIGFILE HOST ORIGIN DNSNAME CONTROLLERORIGIN \
-    SERVERURL OIDCISSUER OIDCCLIENTID OIDCCLIENTSECRETFILE OIDCREDIRECTURI CACERT ENROLLCODEFILE; do
+    SERVERURL OIDCISSUER OIDCCLIENTID OIDCCLIENTSECRETFILE OIDCREDIRECTURI CACERT; do
     [[ ! "${!option:-}" =~ ${unsafe} ]] || err "${option} must not contain control characters, braces, quotes, backslashes, backticks, or dollar signs."
 done
 [[ "${version}" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] \
@@ -192,7 +191,6 @@ install -d -m 0755 "${lib_dir}"
     printf 'KIROSHI_FEATURE_ROLE=%q\n' "${role}"
     printf 'KIROSHI_FEATURE_CONFIG_FILE=%q\n' "${config_file}"
     printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${server_url}"
-    printf 'KIROSHI_FEATURE_ENROLL_CODE_FILE=%q\n' "${enroll_code_file}"
     printf 'KIROSHI_FEATURE_LISTEN=%q\n' "${dns_name:+${host}:${port}}"
     printf 'KIROSHI_FEATURE_ORIGIN=%q\n' "${dns_name:+${origin}}"
 } >"${lib_dir}/config.env"
@@ -218,19 +216,19 @@ json_array() { printf '%s\n' "$@" | jq -Rnc '[inputs | select(. != "")] | if . =
 jq -n \
     --arg role "${role}" --arg state "${state_dir}" --arg listen "${host}:${port}" --arg origin "${origin}" \
     --arg controller "${CONTROLLERORIGIN:-}" --arg server "${server_url}" --arg ca "${CACERT:-}" \
-    --arg enroll "${enroll_code_file}" --arg issuer "${OIDCISSUER:-}" --arg client "${OIDCCLIENTID:-}" \
+    --arg issuer "${OIDCISSUER:-}" --arg client "${OIDCCLIENTID:-}" \
     --arg secret "${OIDCCLIENTSECRETFILE:-}" --arg redirect "${OIDCREDIRECTURI:-}" \
     --argjson owners "$(json_array "${owners[@]}")" --argjson pairing "$(json_array "${pairing_origins[@]}")" '
     def file: if . == "" then null else {file: .} end;
     def compact: with_entries(select(.value != null and .value != "" and .value != {}));
     {role: $role, state: $state}
     + if $role == "agent" then
-        {agent: ({controller: $controller, server: $server, "ca-cert": $ca, "enroll-code": ($enroll | file)} | compact)}
+        {agent: ({controller: $controller, server: $server, "ca-cert": $ca} | compact)}
       else
         {origin: $origin, listen: $listen, owners: $owners, "pairing-origins": $pairing}
         + if $issuer == "" then {} else
             {oidc: ({issuer: $issuer, "client-id": $client, "client-secret": ($secret | file), "redirect-uri": $redirect} | compact)}
-            + if $role == "combined" then {agent: ({server: $server, "enroll-code": ($enroll | file)} | compact)} else {} end
+            + if $role == "combined" then {agent: ({server: $server} | compact)} else {} end
           end
       end
     | compact' >/etc/kiroshi/config.yml

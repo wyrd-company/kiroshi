@@ -31,17 +31,13 @@ read_settings
 
 if [ -z "${config_file}" ] && [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     # Combined mode accepts a local Agent only once sign-in is configured, and that can happen
-    # outside the Feature's options. Add serverUrl and enrollCodeFile then, where the user set none.
-    # An enrollment code without a server is the one error that serverUrl settles. Any other one, and
+    # outside the Feature's options. Add serverUrl then, where the user set none.
+    # An agent.state without a server is the one error that serverUrl settles. Any other one, and
     # a serverUrl that Kiroshi refuses, must stop the service with Kiroshi's reason.
     if settings_say '(.config | .role == "combined" and .oidc.issuer and (.agent.server | not))
-        or (.errors | length > 0 and all(.message | test("require agent\\.server")))'; then
+        or (.errors | length > 0 and all(.message | test("requires? agent\\.server")))'; then
         export KIROSHI_AGENT_SERVER="${KIROSHI_FEATURE_SERVER_URL}"
         read_settings
-    fi
-    if [ -n "${KIROSHI_FEATURE_ENROLL_CODE_FILE}" ] \
-        && settings_say '.config | .role == "combined" and .agent.server and (.agent."enroll-code" | not)'; then
-        export KIROSHI_AGENT_ENROLL_CODE_FILE="${KIROSHI_FEATURE_ENROLL_CODE_FILE}"
     fi
 fi
 

@@ -951,25 +951,6 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     });
 
     $("exposure-cancel-btn").addEventListener("click", clearExposureConfirmation);
-
-    $("enroll-code-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      clearSectionError("agents");
-      const name = $("enroll-name").value.trim();
-      const ttlSeconds = Number($("enroll-ttl").value) || 600;
-      const res = await api("agents/enrollment-codes", {
-        method: "POST",
-        body: { ttlSeconds, ...(name ? { name } : {}) },
-      });
-      if (!res.ok) {
-        showSectionError("agents", "Could not create enrollment code", res.body?.error?.message || "Failed.");
-        return;
-      }
-      $("enroll-code-value").textContent = res.body.code;
-      $("enroll-code-expiry").textContent = `Expires ${res.body.expiresAt}`;
-      $("enroll-code-output").hidden = false;
-      showToast("Generated single-use Agent enrollment code.");
-    });
   }
 
   return {

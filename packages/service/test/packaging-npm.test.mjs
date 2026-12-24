@@ -426,26 +426,9 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
 
   const signedIn = await signInBrowser(combinedOrigin);
   assert.equal(signedIn.user.owner, true);
-
-  const localEnrollCode = (
-    await apiCall(combinedOrigin, "agents/enrollment-codes", {
-      method: "POST",
-      session: signedIn.session,
-      body: { name: "Local Combined Agent", ttlSeconds: 600 },
-    })
-  ).body.code;
-  const remoteEnrollCode = (
-    await apiCall(combinedOrigin, "agents/enrollment-codes", {
-      method: "POST",
-      session: signedIn.session,
-      body: { name: "Remote Agent", ttlSeconds: 600 },
-    })
-  ).body.code;
   assert.equal(await combinedBoot.stop(), 0);
 
   // Start REAL combined mode (Controller + local Agent alongside localT3).
-  const localEnrollFile = join(scratch, "local-enroll.code");
-  writeFileSync(localEnrollFile, `${localEnrollCode}\n`, { mode: 0o600 });
   const combinedProc1 = spawnBin(binV1, [
     "run",
     "--role",
@@ -462,8 +445,6 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     JSON.stringify(["alice-subject"]),
     "--agent-server",
     localT3.url,
-    "--agent-enroll-code-file",
-    localEnrollFile,
   ]);
   t.after(() => combinedProc1.stop());
   const combinedReady1 = await combinedProc1.waitForEvent("ready");
@@ -499,8 +480,6 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
 
   // Enroll & approve separate standalone Agent alongside remoteT3, then pair remoteT3 through it.
   const remoteAgentState = join(scratch, "state-remote-agent");
-  const remoteEnrollFile = join(scratch, "remote-enroll.code");
-  writeFileSync(remoteEnrollFile, `${remoteEnrollCode}\n`, { mode: 0o600 });
   const agentProc1 = spawnBin(binV1, [
     "run",
     "--role",
@@ -511,8 +490,6 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
     combinedOrigin,
     "--agent-server",
     remoteT3.url,
-    "--agent-enroll-code-file",
-    remoteEnrollFile,
   ]);
   t.after(() => agentProc1.stop());
   const enrolledEv = await agentProc1.waitForEvent("agent-enrolled");
