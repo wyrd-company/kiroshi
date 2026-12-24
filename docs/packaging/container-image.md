@@ -4,7 +4,7 @@ The container image runs the exact pinned `@wyrd-company/kiroshi` npm package (v
 
 ## Persistent storage, configuration files, and non-root ownership
 
-Mount a persistent volume at `/var/lib/kiroshi` (`state: /var/lib/kiroshi` in the image's default `/etc/kiroshi/config.yml`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private non-root permissions automatically. When using a host bind mount, ensure the host directory is owned by `10001:10001` with mode `0700` and that any mounted secret files (`KIROSHI_OIDC_CLIENT_SECRET_FILE`, `KIROSHI_AGENT_ENROLL_CODE_FILE`) are readable only by UID `10001` (`mode 0600`). You may also mount a custom `/etc/kiroshi/config.yml` (or set `KIROSHI_CONFIG` / `--config`) and retrieve secrets from OpenBao/Vault over HTTPS or a mounted `unix://` socket.
+Mount a persistent volume at `/var/lib/kiroshi` (`state: /var/lib/kiroshi` in the image's default `/etc/kiroshi/config.yml`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private non-root permissions automatically. When using a host bind mount, ensure the host directory is owned by `10001:10001` with mode `0700` and that any mounted secret file (`KIROSHI_OIDC_CLIENT_SECRET_FILE`) is readable only by UID `10001` (`mode 0600`). You may also mount a custom `/etc/kiroshi/config.yml` (or set `KIROSHI_CONFIG` / `--config`) and retrieve secrets from OpenBao/Vault over HTTPS or a mounted `unix://` socket.
 
 ## Personal loopback deployment
 

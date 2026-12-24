@@ -142,7 +142,6 @@ Paths are relative to the `apiUrl` of the [configuration asset](#configuration),
 | `POST v1/sessions/mark-revoked` | session, version | The contract's `SessionMark`; records a session `marked_revoked` |
 | `GET v1/agents` | session, version | The contract's `AgentList`: every Agent for a service owner, or Agents whose servers the caller paired through them |
 | `POST v1/changes` | session, version | The contract's `ChangeRequest`: service-owner changes including `agent.approve`, `agent.revoke`, `agent.identity`, `agent.tags`, and `reach.confirm` |
-| `POST agents/enrollment-codes` | owner session | Creates an optional single-use, expiring enrollment code for a new Kiroshi Agent |
 | `PATCH agents/<agentId>` | owner session | Renames an Agent's display name |
 
 The Agent protocol WebSocket listens at `/ws/agent` on the Controller's origin and accepts only Ed25519 Agent keys; see [Kiroshi Agents](docs/agents.md).

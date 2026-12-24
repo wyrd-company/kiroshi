@@ -31,7 +31,7 @@ decision-outcome:
 
     - **Container environment:** The run script loads it with `with-contenv` only after it has switched to the service user, so the environment cannot influence what the script does as root. This assumes that s6-overlay starts the script with a clean environment, which `S6_KEEP_ENV=1` turns off, and that the service user is not root.
 
-    - **Secrets:** `oidcClientSecretFile` and `enrollCodeFile` name files that the user provides at runtime. A `configFile` can read the same secrets from OpenBao without a file.
+    - **Secrets:** `oidcClientSecretFile` names a file that the user provides at runtime. A `configFile` can read the same secret from OpenBao without a file.
 expected-outcomes:
   positive:
     - >-

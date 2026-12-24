@@ -4,7 +4,7 @@
 // Proves every requirement of task 35 against real stock binaries and real Dex OIDC:
 // - Two separate Agents, each alongside its own unmodified T3 Code server (env A and env B),
 //   connecting outbound to a shared Controller (with real Dex OIDC + POST confirmation).
-// - Enrollment distinct from pairing (zero user access on enrollment), single-use code, matching
+// - Enrollment distinct from pairing (zero user access on enrollment), enrollment requests, matching
 //   SHA256 fingerprints, rejection of unenrolled/pending/substituted/version-mismatched Agents.
 // - Server identity confirmation via authenticated RPC connection only (`server_unconfirmed` before
 //   first pairing, real stock session ID + tokenExpiry, identity mismatch deletes session in order).
@@ -354,13 +354,11 @@ async function main() {
   const directPair = await ctrlApi("pairings", { method: "POST", session: alice.session, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
   check("handoff", "Alice pairs Server A directly with Controller before any Agent exists", directPair.status === 201 && directPair.body.holder === "controller", { status: directPair.status, holder: directPair.body?.holder, sessionId: directPair.body?.sessionId });
 
-  // Create enrollment codes and start two standalone Agents alongside unmodified Server A and Server B.
-  const codeA = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Env A Agent" } })).body.code;
-  const codeB = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Env B Agent" } })).body.code;
+  // Start two standalone Agents alongside unmodified Server A and Server B to request enrollment.
   const agentAState = join(work, "agent-a-state");
   const agentBState = join(work, "agent-b-state");
-  let agentA = await startAgent(resolveAgentConfiguration({ state: agentAState, controller: controllerOrigin, server: serverA.url, "enroll-code": codeA }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
-  let agentB = await startAgent(resolveAgentConfiguration({ state: agentBState, controller: controllerOrigin, server: serverB.url, "enroll-code": codeB }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
+  let agentA = await startAgent(resolveAgentConfiguration({ state: agentAState, "agent-controller": controllerOrigin, "agent-server": serverA.url }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
+  let agentB = await startAgent(resolveAgentConfiguration({ state: agentBState, "agent-controller": controllerOrigin, "agent-server": serverB.url }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400, retryBaseMs: 100, retryMaxMs: 400 });
   stopCallbacks.push(() => agentA?.stop(), () => agentB?.stop());
 
   const idA = agentA.enrollment().agentId;
@@ -463,9 +461,8 @@ async function main() {
   });
   await new Promise((done) => spoofProxy.listen(ports.spoof, "127.0.0.1", done));
   stopCallbacks.push(() => new Promise((done) => spoofProxy.close(() => done())));
-  const codeSpoof = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: {} })).body.code;
   const spoofState = join(work, "agent-spoof-state");
-  const agentSpoof = await startAgent(resolveAgentConfiguration({ state: spoofState, controller: controllerOrigin, server: `http://127.0.0.1:${ports.spoof}`, "enroll-code": codeSpoof }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
+  const agentSpoof = await startAgent(resolveAgentConfiguration({ state: spoofState, "agent-controller": controllerOrigin, "agent-server": `http://127.0.0.1:${ports.spoof}` }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
   stopCallbacks.push(() => agentSpoof.stop());
   const idSpoof = agentSpoof.enrollment().agentId;
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idSpoof } } });
@@ -518,9 +515,8 @@ async function main() {
   // Replace Agent A (lost state -> new Agent A2) and revoke A2 while disconnected; Agent B stays unaffected!
   await ctrlApi("pairings", { method: "POST", session: alice.session, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
   await agentA.stop();
-  const codeA2 = (await ctrlApi("agents/enrollment-codes", { method: "POST", session: owner.session, body: { name: "Env A Replacement" } })).body.code;
   const agentA2State = join(work, "agent-a2-state");
-  let agentA2 = await startAgent(resolveAgentConfiguration({ state: agentA2State, controller: controllerOrigin, server: serverA.url, "enroll-code": codeA2 }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
+  let agentA2 = await startAgent(resolveAgentConfiguration({ state: agentA2State, "agent-controller": controllerOrigin, "agent-server": serverA.url }, {}), { heartbeatMs: 500, backoffBaseMs: 100, backoffMaxMs: 400 });
   stopCallbacks.push(() => agentA2?.stop());
   const idA2 = agentA2.enrollment().agentId;
   await ctrlApi("v1/changes", { method: "POST", session: owner.session, headers: V1, body: { change: { kind: "agent.approve", agentId: idA2 } } });

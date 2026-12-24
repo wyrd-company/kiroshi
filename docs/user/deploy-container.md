@@ -10,7 +10,7 @@ The `ghcr.io/wyrd-company/kiroshi` container image runs a pinned, SHA-256 and SH
 
 ## Persistent storage, configuration files, and secrets
 
-Mount a persistent volume at `/var/lib/kiroshi` (`state: /var/lib/kiroshi` in the image's default `/etc/kiroshi/config.yml`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private permissions automatically. For host bind mounts, ensure ownership is `10001:10001` with mode `0700`, and mount any secret file (`KIROSHI_OIDC_CLIENT_SECRET_FILE`, `KIROSHI_AGENT_ENROLL_CODE_FILE`) readable only by UID `10001` (`mode 0600`).
+Mount a persistent volume at `/var/lib/kiroshi` (`state: /var/lib/kiroshi` in the image's default `/etc/kiroshi/config.yml`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private permissions automatically. For host bind mounts, ensure ownership is `10001:10001` with mode `0700`, and mount any secret file (`KIROSHI_OIDC_CLIENT_SECRET_FILE`) readable only by UID `10001` (`mode 0600`).
 
 You can configure the container by mounting a YAML file at `/etc/kiroshi/config.yml` (or passing `--config` / `KIROSHI_CONFIG`), overriding settings with `KIROSHI_*` environment variables, or retrieving secrets natively from OpenBao/Vault over HTTPS or a mounted `unix://` socket. See [CLI and configuration reference](cli-and-configuration.md) for the full schema and downloadable examples.
 

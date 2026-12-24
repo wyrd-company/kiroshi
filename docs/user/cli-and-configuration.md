@@ -24,11 +24,11 @@ Layers apply from lowest to highest precedence:
 
 Passing `--config <path>` (`-c <path>`) or setting `KIROSHI_CONFIG` replaces default file discovery and fails immediately if the file is missing or unreadable. Relative paths in a configuration file resolve against that file's directory (with leading `~/` expanded to the home directory); relative paths from environment variables or CLI flags resolve against the current working directory; bare executable names in credential helper commands resolve strictly via `PATH`.
 
-Mappings merge key by key across layers, except per-secret source mappings (`oidc.client-secret`, `agent.enroll-code`) and OpenBao/Vault `auth` mappings (`vault.auth` and per-secret `vault.auth`), which replace as a whole unit. Lists replace whole (`[]` clears an inherited list). Per-layer validation runs before merging so typos, duplicate YAML keys, conflicting sources, and partial secret fragments fail immediately.
+Mappings merge key by key across layers, except per-secret source mappings (`oidc.client-secret`) and OpenBao/Vault `auth` mappings (`vault.auth` and per-secret `vault.auth`), which replace as a whole unit. Lists replace whole (`[]` clears an inherited list). Per-layer validation runs before merging so typos, duplicate YAML keys, conflicting sources, and partial secret fragments fail immediately.
 
 ## Secret sources and inspection commands
 
-Each secret (`oidc.client-secret`, `agent.enroll-code`) selects exactly one source: `file` (mode-`0600`/`0400` file, trailing newline trimmed), `vault` (native HTTP/HTTPS or `unix://` OpenBao/Vault client isolated from `BAO_*`/`VAULT_*` environment variables, with top-level `vault:` defaults and server-bound `auth` inheritance), `command` (direct argument array executed without a shell, optional `timeout` defaulting to `10s`, stdout trimmed), `value` (YAML or environment only), or the one-shot CLI `--<secret>-stdin` flag.
+Each secret (`oidc.client-secret`) selects exactly one source: `file` (mode-`0600`/`0400` file, trailing newline trimmed), `vault` (native HTTP/HTTPS or `unix://` OpenBao/Vault client isolated from `BAO_*`/`VAULT_*` environment variables, with top-level `vault:` defaults and server-bound `auth` inheritance), `command` (direct argument array executed without a shell, optional `timeout` defaulting to `10s`, stdout trimmed), `value` (YAML or environment only), or the one-shot CLI `--<secret>-stdin` flag.
 
 - Run `kiroshi config validate [--config <file>] [--json]` to check syntax, per-layer rules, and effective configuration without reading secret files, executing credential helpers, or contacting OpenBao/Vault.
 - Run `kiroshi config show [--config <file>] [--json]` to print the effective merged configuration with source provenance while redacting direct secret values and inline Vault credentials as `<redacted>`.
@@ -51,12 +51,10 @@ Usage:
                  --oidc-client-secret-vault-key <key> | --oidc-client-secret-stdin]
                  [--oidc-redirect-uri <url>] [--owners <json array>]
                  [--pairing-origins <json array>] [--session-ttl <duration>]
-                 [--agent-server <url> [--agent-state <dir>] [--agent-enroll-code-* ...]]]
+                 [--agent-server <url> [--agent-state <dir>]]]
   kiroshi agent [--config <file>] [--state <dir>] [--agent-controller <origin>]
                 [--agent-server <url>] [--agent-ca-cert <pem>]
-                [--agent-enroll-code-file <file> | --agent-enroll-code-command <json> |
-                 --agent-enroll-code-vault-path <path> --agent-enroll-code-vault-key <key> |
-                 --agent-enroll-code-stdin] [--enroll-only] [--retry-enroll]
+                [--enroll-only] [--retry-enroll]
   kiroshi config validate [--config <file>] [options...] [--json]
   kiroshi config show [--config <file>] [options...] [--json]
   kiroshi supervise start|run|stop|status [--config <file>] [--state <dir>]
@@ -133,32 +131,6 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `agent.server` | string | Unset | `KIROSHI_AGENT_SERVER` | `--agent-server` | Local T3 Code server URL managed by the Agent (`http://` or `https://` without credentials). |
 | `agent.state` | path | Unset | `KIROSHI_AGENT_STATE` | `--agent-state` | Private state directory for the Agent Ed25519 key pair, pinned Controller identity, and pairing credentials. Defaults to `<state>/agent` in combined mode or top-level `state` in standalone Agent mode. A standalone Agent with neither uses `$XDG_STATE_HOME/kiroshi/agent`, or `~/.local/state/kiroshi/agent` when `XDG_STATE_HOME` is unset, empty or relative. |
 | `agent.ca-cert` | path | Unset | `KIROSHI_AGENT_CA_CERT` | `--agent-ca-cert` | Private CA PEM bundle used by a standalone Agent to verify a private HTTPS Controller. |
-| `agent.enroll-code.file` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_FILE` | `--agent-enroll-code-file` | Path to a mode-`0600` (or `0400`) file containing the secret (trailing newline trimmed). |
-| `agent.enroll-code.vault.address` | URL or `unix://` path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_ADDRESS` | `--agent-enroll-code-vault-address` | OpenBao/Vault server URL or `unix://` socket path overriding top-level `vault.address`. |
-| `agent.enroll-code.vault.mount` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_MOUNT` | `--agent-enroll-code-vault-mount` | KV mount path overriding top-level `vault.mount`. |
-| `agent.enroll-code.vault.kv-version` | integer | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_KV_VERSION` | `--agent-enroll-code-vault-kv-version` | KV engine version (`1` or `2`) overriding top-level `vault.kv-version`. |
-| `agent.enroll-code.vault.path` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_PATH` | `--agent-enroll-code-vault-path` | Secret path inside the KV mount (for example `apps/kiroshi`). |
-| `agent.enroll-code.vault.key` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_KEY` | `--agent-enroll-code-vault-key` | Key name inside the secret payload. |
-| `agent.enroll-code.vault.namespace` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_NAMESPACE` | `--agent-enroll-code-vault-namespace` | Optional OpenBao/Vault namespace overriding top-level `vault.namespace`. |
-| `agent.enroll-code.vault.timeout` | duration (`ms`/`s`/`m`/`h`/`d`) | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_TIMEOUT` | `--agent-enroll-code-vault-timeout` | Request timeout overriding top-level `vault.timeout`. |
-| `agent.enroll-code.vault.ca-cert` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_CA_CERT` | `--agent-enroll-code-vault-ca-cert` | PEM CA bundle overriding top-level `vault.ca-cert` (ignored for `unix://` sockets). |
-| `agent.enroll-code.vault.client-cert` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_CLIENT_CERT` | `--agent-enroll-code-vault-client-cert` | PEM client certificate overriding top-level `vault.client-cert` (ignored for `unix://` sockets). |
-| `agent.enroll-code.vault.client-key` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_CLIENT_KEY` | `--agent-enroll-code-vault-client-key` | PEM client private key overriding top-level `vault.client-key` (ignored for `unix://` sockets). |
-| `agent.enroll-code.vault.tls-server-name` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_TLS_SERVER_NAME` | `--agent-enroll-code-vault-tls-server-name` | SNI server name overriding top-level `vault.tls-server-name` (ignored for `unix://` sockets). |
-| `agent.enroll-code.vault.tls-skip-verify` | boolean | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_TLS_SKIP_VERIFY` | `--agent-enroll-code-vault-tls-skip-verify` / `--no-agent-enroll-code-vault-tls-skip-verify` | TLS skip-verify override (ignored for `unix://` sockets). |
-| `agent.enroll-code.vault.proxy` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_PROXY` | `--agent-enroll-code-vault-proxy` | Explicit HTTP proxy URL override (ignored for `unix://` sockets). |
-| `agent.enroll-code.vault.auth.mode` | `none` \| `token` \| `approle` \| `kubernetes` \| `cert` | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_MODE` | `--agent-enroll-code-vault-auth-mode` | `none`: Unauthenticated or Unix-socket peer-authenticated access; `token`: Direct OpenBao/Vault token authentication; `token`: Token authentication read from a file on disk; `approle`: AppRole authentication with inline `secret-id`; `approle`: AppRole authentication with `secret-id-file`; `kubernetes`: Kubernetes service-account JWT authentication; `cert`: TLS client-certificate authentication (requires `client-cert` and `client-key`; invalid on `unix://` sockets). |
-| `agent.enroll-code.vault.auth.token` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_TOKEN` | Not exposed on CLI (secret) | Inline OpenBao/Vault token (redacted in `config show`; never exposed as a CLI flag; top-level `vault.auth.token` also accepts `BAO_TOKEN` and `VAULT_TOKEN`). |
-| `agent.enroll-code.vault.auth.token-file` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_TOKEN_FILE` | `--agent-enroll-code-vault-auth-token-file` | Path to a file containing the OpenBao/Vault token (trailing newline trimmed). |
-| `agent.enroll-code.vault.auth.mount` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_MOUNT` | `--agent-enroll-code-vault-auth-mount` | `approle`: AppRole auth mount path; `kubernetes`: Kubernetes auth mount path; `cert`: TLS cert auth mount path. Defaults: `approle` for `approle`, `kubernetes` for `kubernetes`, `cert` for `cert`. |
-| `agent.enroll-code.vault.auth.role-id` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_ROLE_ID` | `--agent-enroll-code-vault-auth-role-id` | AppRole `role_id`. |
-| `agent.enroll-code.vault.auth.secret-id` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_SECRET_ID` | Not exposed on CLI (secret) | Inline AppRole `secret_id` (redacted in `config show`; never exposed as a CLI flag). |
-| `agent.enroll-code.vault.auth.secret-id-file` | path | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_SECRET_ID_FILE` | `--agent-enroll-code-vault-auth-secret-id-file` | Path to a file containing the AppRole `secret_id`. |
-| `agent.enroll-code.vault.auth.role` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_ROLE` | `--agent-enroll-code-vault-auth-role` | `kubernetes`: OpenBao/Vault Kubernetes auth role name; `cert`: Optional certificate role name (`name` field on login). |
-| `agent.enroll-code.vault.auth.jwt-file` | path | `/var/run/secrets/kubernetes.io/serviceaccount/token` | `KIROSHI_AGENT_ENROLL_CODE_VAULT_AUTH_JWT_FILE` | `--agent-enroll-code-vault-auth-jwt-file` | Path to the Kubernetes service account JWT file. |
-| `agent.enroll-code.command` | string array (JSON array in env/CLI) | Unset | `KIROSHI_AGENT_ENROLL_CODE_COMMAND` | `--agent-enroll-code-command` | Credential helper executable and arguments (`["cmd", "arg1"]`), executed directly without a shell; stdout is trimmed to the secret string. |
-| `agent.enroll-code.timeout` | duration (`ms`/`s`/`m`/`h`/`d`) | `10s` | `KIROSHI_AGENT_ENROLL_CODE_TIMEOUT` | `--agent-enroll-code-timeout` | Execution timeout for the credential helper command (valid only with `command`). |
-| `agent.enroll-code.value` | string | Unset | `KIROSHI_AGENT_ENROLL_CODE_VALUE` | Not exposed on CLI (secret) | Direct secret value for local development or testing (redacted in `config show`; never exposed as a CLI flag). |
 | `vault.address` | URL or `unix://` path | Unset | `KIROSHI_VAULT_ADDRESS` (aliases: `BAO_ADDR`, `VAULT_ADDR`) | `--vault-address` | OpenBao/Vault server URL (`https://`, `http://`) or Unix socket (`unix:///path/to/socket` or relative `unix://./bao.sock`). |
 | `vault.mount` | string | `secret` | `KIROSHI_VAULT_MOUNT` | `--vault-mount` | KV secrets engine mount path. |
 | `vault.kv-version` | integer | `2` | `KIROSHI_VAULT_KV_VERSION` | `--vault-kv-version` | KV secrets engine version (`1` or `2`). |
@@ -198,7 +170,6 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | CLI flag | Secret field | Description |
 | --- | --- | --- |
 | `--oidc-client-secret-stdin` | `oidc.client-secret` | Read `oidc.client-secret` once from standard input (per-invocation CLI flag; never persisted in config files). |
-| `--agent-enroll-code-stdin` | `agent.enroll-code` | Read `agent.enroll-code` once from standard input (per-invocation CLI flag; never persisted in config files). |
 
 ## Exit codes
 

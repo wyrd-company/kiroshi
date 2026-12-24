@@ -8,7 +8,7 @@ order: 2
 
 The Kiroshi Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kiroshi`) installs Kiroshi and runs it as an [s6-overlay](https://github.com/just-containers/s6-overlay) service under the development user. You can [update Kiroshi](#update-kiroshi) in the running container, without a rebuild.
 
-The Feature needs a Debian or Ubuntu image that starts s6-overlay 3, such as `ghcr.io/wyrd-company/devcontainers/base`, and `"overrideCommand": false` so that the image's own entrypoint runs. It installs Kiroshi 0.2.0 or later.
+The Feature needs a Debian or Ubuntu image that starts s6-overlay 3, such as `ghcr.io/wyrd-company/devcontainers/base`, and `"overrideCommand": false` so that the image's own entrypoint runs. It installs Kiroshi 0.2.1 or later.
 
 ## Combined mode (personal standalone development container)
 
@@ -56,9 +56,9 @@ Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its dev
 }
 ```
 
-The Agent requests enrollment on first start and waits until a service owner approves it on the Controller. Set `enrollCodeFile` only to enroll with a single-use code instead. In combined mode, [restart the service](#stop-and-restart-the-service) if you write that file after Kiroshi has started; an Agent-only container picks it up by itself.
+The Agent requests enrollment on first start and waits until a service owner approves it on the Controller.
 
-Never bake secrets or enrollment codes into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` or `enrollCodeFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
+Never bake secrets into `devcontainer.json` or the container image. Provide `oidcClientSecretFile` at runtime as a mode-`0600` file owned by the development user, or point `configFile` (or `KIROSHI_CONFIG`) at a YAML configuration file that retrieves secrets from OpenBao/Vault or a credential helper.
 
 That file replaces every setting the Feature's options made, so put the complete configuration in it. The exception is `dnsName`: with it set, the listening address and the origin stay the Feature's. Keep its state under `/var/lib/kiroshi`, or a rebuild loses it and the Agent must enroll again:
 

@@ -16,13 +16,17 @@ considered-options:
 decision-outcome:
   chosen-option: 1
   justification: >-
-    The owner's approval, not the code, is what grants an Agent anything, so the code added steps without deciding access. Wyrwood enrolls its agents this way. Option 3 would let one leaked secret bring trusted plugin code to a host nobody reviewed. Codes remain available, because removing them would break installations that use them.
+    The owner's approval, not the code, is what grants an Agent anything, so the code added steps without deciding access. Wyrwood enrolls its agents this way. Option 3 would let one leaked secret bring trusted plugin code to a host nobody reviewed. Enrollment codes were removed in 0.3.0 so requesting enrollment and owner approval is the sole path: no existing deployments relied on codes, and keeping a second enrollment flow meant maintaining an extra secret, endpoint, form, state file, and schema options without security benefit. Leftover `agent.enroll-code` YAML/CLI settings fail startup via standard schema validation with no compatibility shims, and `enrollCodeFile` is removed from the Dev Container Feature.
 expected-outcomes:
   positive:
     - >-
         Adding an Agent takes one command on its host and one approval on the Controller, and no secret moves between them.
+    - >-
+        One enrollment flow removes the enrollment-code endpoint, form, state file, protocol field, and configuration options.
   negative:
     - >-
-        Anyone who can reach the Controller can add a pending request, so the Controller limits them to 50 and an owner has to reject unwanted ones.
+        Anyone who can reach the Controller can add a pending request, so the Controller limits them to 50 and an owner has to reject unwanted ones before a new Agent can ask.
     - >-
         Owners must compare fingerprints, because a stranger's request can claim any server's name and environment ID.
+    - >-
+        Unenrolled Controllers and Agents older than 0.2.1 can no longer enroll with 0.3.0, and owners rename Agents after they appear rather than in advance.
