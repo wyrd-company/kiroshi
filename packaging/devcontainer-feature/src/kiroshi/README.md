@@ -63,7 +63,7 @@ The service reads `KIROSHI_*` variables from the container's environment, so set
 
 ## State
 
-The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and approval, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent.
+The Feature declares one mount: the volume `kiroshi-state-${devcontainerId}` at `/var/lib/kiroshi`. It holds the Agent's key and its own enrollment record, the signing key, pairings, and plugin state, so a rebuilt container stays the same Agent. An owner's approval is kept by the Controller: on this volume in combined mode, and on the shared Controller for an Agent-only container.
 
 A file named by `configFile` or `KIROSHI_CONFIG` replaces the Feature's settings, including the state path. With `dnsName` set, the listening address and the origin stay the Feature's. State outside `/var/lib/kiroshi` is lost at the next rebuild, so set `state: /var/lib/kiroshi` in the file. An Agent can use another directory through `agent.state` or `KIROSHI_AGENT_STATE`, which override `state` for its key; that directory must be under `/var/lib/kiroshi` too. Do not change the directory of an Agent that is already enrolled.
 
