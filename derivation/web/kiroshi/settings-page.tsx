@@ -232,6 +232,8 @@ const ACCESS_TEXT: Readonly<Record<string, string>> = {
   "config.read": "Read your settings for this plugin",
   "state.read": "Read what it saved for you",
   "state.write": "Save data for you",
+  "shared.read": "Read data shared by everyone who uses this plugin here, including who last changed it",
+  "shared.write": "Add, change and delete data shared by everyone who uses this plugin here, shown with your name",
   "thread.read": "Read the thread you use it in",
   "thread.command": "Act in the thread you use it in",
   "connection.call": "Call an external service",
