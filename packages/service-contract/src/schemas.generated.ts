@@ -2773,17 +2773,11 @@ export const AGENT_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "Enroll": {
-      "description": "Agent: presents a single-use enrollment code with its public key, its server's public descriptor and its runtime.",
+      "description": "Agent: requests enrollment with its public key, its server's public descriptor and its runtime.",
       "type": "object",
       "properties": {
         "type": {
           "const": "enroll"
-        },
-        "code": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "description": "A single-use code a service owner created. Required before protocol 1.2; without it, the message requests enrollment."
         },
         "publicKey": {
           "$ref": "#/$defs/Base64Url"
@@ -2843,7 +2837,7 @@ export const AGENT_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "EnrollmentRefused": {
-      "description": "Controller: refuses an expired, used or unknown code, or, since protocol 1.2, a request without a code when too many Agents already await approval or the key belongs to a revoked Agent, and closes.",
+      "description": "Controller: refuses an enrollment request when too many Agents already await approval or the key belongs to a revoked Agent, and closes.",
       "type": "object",
       "properties": {
         "type": {
@@ -2851,9 +2845,6 @@ export const AGENT_SCHEMA: unknown = {
         },
         "reason": {
           "enum": [
-            "code_invalid",
-            "code_expired",
-            "code_used",
             "too_many_pending",
             "key_revoked"
           ]
