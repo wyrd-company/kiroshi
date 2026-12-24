@@ -913,17 +913,23 @@ try {
         if (a?.connected && a.acknowledged?.revision > 0 && a.acknowledged.active?.some((p) => p.pluginId === "example.memo")) break;
         await new Promise((d) => setTimeout(d, 150));
       }
-      const r = await apiCall(origin, "v1/calls", {
-        method: "POST",
-        session,
-        v1: true,
-        body: {
-          callId: ${JSON.stringify(callId)},
-          operation: "example.memo/v1/kv",
-          target: { kind: "server", environmentId: "env-devc-comb-1" },
-          input: { key: "devc-comb" },
-        },
-      });
+      let r;
+      // The Agent can be connected and still reconciling, which refuses calls for a moment.
+      for (let i = 0; i < 80; i += 1) {
+        r = await apiCall(origin, "v1/calls", {
+          method: "POST",
+          session,
+          v1: true,
+          body: {
+            callId: ${JSON.stringify(callId)} + "-" + i,
+            operation: "example.memo/v1/kv",
+            target: { kind: "server", environmentId: "env-devc-comb-1" },
+            input: { key: "devc-comb" },
+          },
+        });
+        if (r.body?.error?.reason !== "reconciling") break;
+        await new Promise((d) => setTimeout(d, 150));
+      }
       if (r.status !== 200) throw new Error("combined rebuild read failed: " + JSON.stringify(r));
       return r.body;
     `,
