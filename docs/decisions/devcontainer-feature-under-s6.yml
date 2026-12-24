@@ -21,7 +21,7 @@ decision-outcome:
     The other departures follow from the Feature living in Kiroshi's repository:
 
 
-    - **Release unit and changelog:** For now the Feature is released with Kiroshi and shares its version and changelog. The operator decided to split them, which changes how every artifact is published, so it is [separate work](https://github.com/wyrd-company/kiroshi/issues/60).
+    - **Release unit:** The Feature has its own release unit and changelog, as the conventions ask. The unit is named `kiroshi-feature` and not after the Feature, because Kiroshi itself has the name `kiroshi`. Its versions continue from 0.2.2, the last one it shared with Kiroshi, and do not start at 1.0.0.
 
     - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build. Host names end in `.lan`, not `example.test`, because Kiroshi refuses to serve a public name.
 

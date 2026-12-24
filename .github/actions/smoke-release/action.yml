@@ -39,6 +39,5 @@ runs:
         assert.match(doc.revision, /^[0-9a-f]{40}$/u);
         assert.equal(doc.artifacts?.npm, `@wyrd-company/kiroshi@${version}`);
         assert.equal(doc.artifacts?.containerImage, `ghcr.io/wyrd-company/kiroshi:${version}`);
-        assert.equal(doc.artifacts?.devContainerFeature, `ghcr.io/wyrd-company/kiroshi-features/kiroshi:${version}`);
         console.log(`PASS smoke-release kiroshi-${version}-provenance.json (${doc.revision})`);
         JS

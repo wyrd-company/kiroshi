@@ -1,5 +1,5 @@
 name: Smoke test candidate Kiroshi Dev Container Feature by digest
-description: Pulls the digest-pinned Feature and collection from GHCR and tests installation and startup against the staged npm package.
+description: Pulls the digest-pinned Feature and collection from GHCR and tests installation and startup with the staged npm package, or with the latest published one when the release carries none.
 inputs:
   feature:
     description: Full GHCR Feature repository
@@ -14,11 +14,11 @@ inputs:
     description: Digest-pinned collection metadata reference
     required: true
   version:
-    description: Expected release version
+    description: The Feature's expected release version
     required: true
   npm-directory:
-    description: Directory holding packed npm tarballs and intentional-release-npm.json
-    required: true
+    description: Directory holding packed npm tarballs and intentional-release-npm.json, or empty when the release carries no npm package
+    required: false
 runs:
   using: composite
   steps:

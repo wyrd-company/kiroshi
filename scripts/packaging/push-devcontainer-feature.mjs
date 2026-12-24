@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Stages Kiroshi's Dev Container Feature and collection metadata, annotated with the npm package
-// version and SHA-512 integrity in intentional-release-npm.json, pushes ONLY candidate tags to
+// Stages Kiroshi's Dev Container Feature and collection metadata, pushes ONLY candidate tags to
 // GHCR (with `{}` as each manifest's OCI config as required by docker buildx imagetools), and
 // writes both manifest digests to the files requested by intentional-release's build.yml.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,22 +16,14 @@ export async function pushCandidateDevContainerFeature({
   collectionRef,
   tag,
   version,
-  npmDirectory,
   digestFile,
   collectionDigestFile,
-  npmRegistry = "https://registry.npmjs.org",
 }) {
   if (!featureRef || !collectionRef || !tag || !version || !digestFile || !collectionDigestFile) {
     throw new Error("Missing required arguments for push-devcontainer-feature.");
   }
   if (!tag.startsWith("candidate-")) {
     throw new Error(`Refusing to push non-candidate tag "${tag}" from build action.`);
-  }
-  const npmIndexPath = join(resolve(npmDirectory), "intentional-release-npm.json");
-  const npmIndex = JSON.parse(readFileSync(npmIndexPath, "utf8"));
-  const pkg = npmIndex.packages?.find((entry) => entry.name === "@wyrd-company/kiroshi");
-  if (!pkg || pkg.version !== version || !pkg.integrity) {
-    throw new Error(`intentional-release-npm.json is missing @wyrd-company/kiroshi@${version} with SHA-512 integrity.`);
   }
 
   const featureParsed = parseOciRepository(featureRef);
@@ -46,12 +37,7 @@ export async function pushCandidateDevContainerFeature({
 
   const scratch = mkdtempSync(join(tmpdir(), "kiroshi-feature-push-"));
   try {
-    const staged = stageDevContainerFeature({
-      version,
-      npmIntegrity: pkg.integrity,
-      npmRegistry,
-      outDir: scratch,
-    });
+    const staged = stageDevContainerFeature({ version, outDir: scratch });
 
     const client = createOciClient({ baseUrl: featureParsed.baseUrl, host: featureParsed.host });
     const emptyConfig = Buffer.from("{}", "utf8");
@@ -79,8 +65,6 @@ export async function pushCandidateDevContainerFeature({
       ],
       annotations: {
         "dev.containers.metadata": JSON.stringify(staged.metadata),
-        "io.wyrd.kiroshi.npm.version": version,
-        "io.wyrd.kiroshi.npm.integrity": pkg.integrity,
       },
     };
     const featureDigest = await client.pushManifest(featureParsed.repository, tag, featureManifest);
@@ -124,10 +108,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       collection: { type: "string" },
       tag: { type: "string" },
       version: { type: "string" },
-      "npm-directory": { type: "string" },
       "digest-file": { type: "string" },
       "collection-digest-file": { type: "string" },
-      "npm-registry": { type: "string" },
     },
   });
   pushCandidateDevContainerFeature({
@@ -135,10 +117,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     collectionRef: values.collection,
     tag: values.tag,
     version: values.version,
-    npmDirectory: values["npm-directory"],
     digestFile: values["digest-file"],
     collectionDigestFile: values["collection-digest-file"],
-    npmRegistry: values["npm-registry"] ?? "https://registry.npmjs.org",
   })
     .then((result) => process.stdout.write(`${JSON.stringify(result, null, 2)}\n`))
     .catch((error) => {

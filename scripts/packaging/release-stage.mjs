@@ -3,15 +3,16 @@
 //
 // Binds ONE accepted Kiroshi revision, release input, checks record (bound to that revision),
 // passing derivation build report (`report.json` from `scripts/kiroshi-build.mjs build`), release
-// notes, and verified frontend dist across all three delivery formats under one semantic version:
+// notes, and verified frontend dist across the artifacts of one Kiroshi release:
 //   1. npm package (`@wyrd-company/kiroshi`)
 //   2. GHCR container image (`ghcr.io/wyrd-company/kiroshi`)
-//   3. Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kiroshi`)
 //
-// `verifyReleaseManifest` inspects the actual packed npm tarball, embedded `provenance.json`,
-// archived `devcontainer-feature.json`, `devcontainer-collection.json`, checks record, derivation
-// report, release notes, and release input — refusing moved inputs, incomplete releases, or any
-// cross-format version/digest/registry drift.
+// The Dev Container Feature is its own release unit with its own version. `stageDevContainerFeature`
+// packs it, and `push-devcontainer-feature.mjs` pushes it.
+//
+// `verifyReleaseManifest` inspects the actual packed npm tarball, embedded `provenance.json`, checks
+// record, derivation report, release notes, and release input — refusing moved inputs, incomplete
+// releases, or any cross-format version/digest drift.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -122,18 +123,10 @@ export function validateDerivationReport({
 
 /**
  * Stages the Dev Container Feature archive (`devcontainer-feature-kiroshi-<version>.tgz`) and
- * collection metadata (`devcontainer-collection.json`) for the release, with the normalized npm
- * registry URL. The Feature installs `latest` unless a user pins a version, so the npm version and
- * integrity are recorded in the release manifest and not in the Feature's options.
+ * collection metadata (`devcontainer-collection.json`) under the Feature's own version. The Feature
+ * installs `latest` unless a user pins a version, so it names no Kiroshi version.
  */
-export function stageDevContainerFeature({
-  version,
-  npmIntegrity,
-  npmRegistry = "https://registry.npmjs.org",
-  outDir,
-  repoRoot = REPO_ROOT,
-}) {
-  const normalizedNpmRegistry = normalizeRegistryUrl(npmRegistry);
+export function stageDevContainerFeature({ version, outDir, repoRoot = REPO_ROOT }) {
   const featureSrc = join(repoRoot, "packaging", "devcontainer-feature", "src", "kiroshi");
   const featureStage = join(outDir, "feature-stage", "kiroshi");
   rmSync(join(outDir, "feature-stage"), { recursive: true, force: true });
@@ -141,39 +134,17 @@ export function stageDevContainerFeature({
   cpSync(featureSrc, featureStage, { recursive: true });
 
   const metaPath = join(featureStage, "devcontainer-feature.json");
-  const meta = JSON.parse(readFileSync(metaPath, "utf8"));
-  meta.version = version;
-  meta.options.npmRegistry.default = normalizedNpmRegistry;
-  writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
+  const metadata = { ...JSON.parse(readFileSync(metaPath, "utf8")), version };
+  writeFileSync(metaPath, `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
 
-  const tarballName = `devcontainer-feature-kiroshi-${version}.tgz`;
-  const tarballPath = join(outDir, tarballName);
+  const tarballPath = join(outDir, `devcontainer-feature-kiroshi-${version}.tgz`);
   execFileSync("tar", ["-czf", tarballPath, "-C", featureStage, "."], { stdio: "ignore" });
-  const tarballBytes = readFileSync(tarballPath);
 
-  const collection = {
-    sourceInformation: {
-      source: "kiroshi-release-stage",
-    },
-    features: [meta],
-  };
   const collectionPath = join(outDir, "devcontainer-collection.json");
+  const collection = { sourceInformation: { source: "kiroshi-release-stage" }, features: [metadata] };
   writeFileSync(collectionPath, `${JSON.stringify(collection, null, 2)}\n`, "utf8");
 
-  return {
-    featureId: meta.id,
-    version,
-    npmVersion: version,
-    npmIntegrity,
-    npmRegistry: normalizedNpmRegistry,
-    tarball: tarballName,
-    tarballPath,
-    sha256: sha256Hex(tarballBytes),
-    integrity: sha512Sri(tarballBytes),
-    collectionPath,
-    collectionSha256: sha256Hex(readFileSync(collectionPath)),
-    metadata: meta,
-  };
+  return { featureId: metadata.id, version, tarballPath, collectionPath, metadata };
 }
 
 /**
@@ -189,7 +160,6 @@ export function stageRelease({
   notesFile,
   outDir,
   revision = null,
-  npmRegistry = "https://registry.npmjs.org",
   allowDirty = false,
   repoRoot = REPO_ROOT,
 }) {
@@ -252,7 +222,6 @@ export function stageRelease({
 
   const output = resolve(outDir);
   mkdirSync(output, { recursive: true });
-  const normalizedNpmRegistry = normalizeRegistryUrl(npmRegistry);
 
   const npmOutDir = join(output, "npm");
   const npmArtifact = packKiroshiNpm({
@@ -261,16 +230,6 @@ export function stageRelease({
     releaseInputFile: inputPath,
     outDir: npmOutDir,
     revision: kiroshiRevision,
-    repoRoot,
-  });
-
-  const featureOutDir = join(output, "feature");
-  mkdirSync(featureOutDir, { recursive: true });
-  const featureArtifact = stageDevContainerFeature({
-    version,
-    npmIntegrity: npmArtifact.integrity,
-    npmRegistry: normalizedNpmRegistry,
-    outDir: featureOutDir,
     repoRoot,
   });
 
@@ -327,21 +286,6 @@ export function stageRelease({
       npmSha256: npmArtifact.sha256,
       npmIntegrity: npmArtifact.integrity,
     },
-    feature: {
-      collectionRepository: "wyrd-company/kiroshi-features",
-      featureRepository: "wyrd-company/kiroshi-features/kiroshi",
-      featureId: featureArtifact.featureId,
-      tag: version,
-      collectionLatestTag: "latest",
-      npmVersion: npmArtifact.version,
-      npmIntegrity: npmArtifact.integrity,
-      npmRegistry: normalizedNpmRegistry,
-      tarball: relative(output, featureArtifact.tarballPath).split(sep).join("/"),
-      sha256: featureArtifact.sha256,
-      integrity: featureArtifact.integrity,
-      collectionFile: relative(output, featureArtifact.collectionPath).split(sep).join("/"),
-      collectionSha256: featureArtifact.collectionSha256,
-    },
   };
 
   const manifestPath = join(output, "release-manifest.json");
@@ -351,8 +295,7 @@ export function stageRelease({
 
 /**
  * Verifies a staged `release-manifest.json` deeply against the current repository, release input,
- * derivation report, checks, notes, packed npm archive contents, archived Feature metadata, and
- * collection metadata. Throws on any moved input, tampered digest, cross-format mismatch, or
+ * derivation report, checks, notes, and packed npm archive contents. Throws on any moved input, tampered digest, cross-format mismatch, or
  * incomplete release.
  */
 export function verifyReleaseManifest(manifestPath, { repoRoot = REPO_ROOT, allowDirty = false } = {}) {
@@ -463,7 +406,7 @@ export function verifyReleaseManifest(manifestPath, { repoRoot = REPO_ROOT, allo
     throw new Error("Packed npm frontend/provenance.json does not match the release manifest and derivation report.");
   }
 
-  // Verify exact version & digest alignment across npm, image, and Dev Container Feature.
+  // Verify exact version & digest alignment across npm and the image.
   if (
     manifest.npm.version !== manifest.version ||
     manifest.image.tag !== manifest.version ||
@@ -473,53 +416,6 @@ export function verifyReleaseManifest(manifestPath, { repoRoot = REPO_ROOT, allo
   ) {
     throw new Error("Cross-format mismatch: image binding diverges from staged npm package.");
   }
-  if (
-    manifest.feature.tag !== manifest.version ||
-    manifest.feature.npmVersion !== manifest.version ||
-    manifest.feature.npmIntegrity !== manifest.npm.integrity ||
-    !manifest.feature.npmRegistry
-  ) {
-    throw new Error("Cross-format mismatch: Dev Container Feature binding diverges from staged npm package.");
-  }
-  if (manifest.image.repository === manifest.feature.collectionRepository) {
-    throw new Error("Registry namespace collision: container image and Feature collection must not share the same repository.");
-  }
-
-  // Verify staged Feature archive digests AND inspect archived devcontainer-feature.json inside the tarball.
-  const featureTarballPath = join(stageRoot, manifest.feature.tarball);
-  const collectionPath = join(stageRoot, manifest.feature.collectionFile);
-  if (!existsSync(featureTarballPath) || !existsSync(collectionPath)) {
-    throw new Error("Incomplete release: staged Dev Container Feature archive or collection metadata is missing.");
-  }
-  const featureBytes = readFileSync(featureTarballPath);
-  if (sha256Hex(featureBytes) !== manifest.feature.sha256 || sha512Sri(featureBytes) !== manifest.feature.integrity) {
-    throw new Error("Tampered Dev Container Feature archive: digest mismatch.");
-  }
-  const archivedFeature = readTarJsonEntry(featureTarballPath, ["./devcontainer-feature.json", "devcontainer-feature.json"]);
-  const normalizedFeatureReg = normalizeRegistryUrl(manifest.feature.npmRegistry);
-  if (
-    archivedFeature.id !== "kiroshi" ||
-    archivedFeature.version !== manifest.version ||
-    archivedFeature.options?.version?.default !== "latest" ||
-    normalizeRegistryUrl(archivedFeature.options?.npmRegistry?.default ?? "") !== normalizedFeatureReg
-  ) {
-    throw new Error("Archived devcontainer-feature.json does not match the release version and npm registry.");
-  }
-
-  if (sha256Hex(readFileSync(collectionPath)) !== manifest.feature.collectionSha256) {
-    throw new Error("Tampered Dev Container collection metadata: digest mismatch.");
-  }
-  const collection = JSON.parse(readFileSync(collectionPath, "utf8"));
-  const featureEntry = collection.features?.find((f) => f.id === "kiroshi");
-  if (
-    !featureEntry ||
-    featureEntry.version !== manifest.version ||
-    featureEntry.options?.version?.default !== "latest" ||
-    normalizeRegistryUrl(featureEntry.options?.npmRegistry?.default ?? "") !== normalizedFeatureReg
-  ) {
-    throw new Error("Dev Container collection metadata does not match the archived Feature and staged npm release.");
-  }
-
   return { ok: true, manifest, stageRoot };
 }
 
@@ -535,7 +431,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       notes: { type: "string" },
       out: { type: "string" },
       manifest: { type: "string" },
-      "npm-registry": { type: "string" },
       "allow-dirty": { type: "boolean" },
     },
   });
@@ -550,7 +445,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         checksFile: values.checks,
         notesFile: values.notes,
         outDir: values.out,
-        npmRegistry: values["npm-registry"] ?? "https://registry.npmjs.org",
         allowDirty: Boolean(values["allow-dirty"]),
       });
       process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);

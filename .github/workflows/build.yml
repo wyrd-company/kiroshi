@@ -235,7 +235,7 @@ jobs:
           feature: "ghcr.io/wyrd-company/kiroshi-features/kiroshi"
           collection: "ghcr.io/wyrd-company/kiroshi-features"
           tag: candidate-${{ needs.describe.outputs.commit }}
-          version: ${{ fromJSON(needs.describe.outputs.versions)['kiroshi'] }}
+          version: ${{ fromJSON(needs.describe.outputs.versions)['kiroshi-feature'] }}
           digest-file: ${{ runner.temp }}/devcontainer-feature-digest.txt
           collection-digest-file: ${{ runner.temp }}/devcontainer-collection-digest.txt
           npm-directory: ${{ needs.build-npm.result == 'success' && format('{0}/npm-directory', runner.temp) || '' }}

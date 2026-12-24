@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { buildId, listing } from "../../packages/service/src/builds.mjs";
 import { packKiroshiNpm } from "./pack-npm.mjs";
 import { assertSafeRegistryTarget, publishReleaseStage } from "./publish-stage.mjs";
-import { REQUIRED_CHECKS, stageRelease, verifyReleaseManifest } from "./release-stage.mjs";
+import { REQUIRED_CHECKS, stageDevContainerFeature, stageRelease, verifyReleaseManifest } from "./release-stage.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-release-stage-test-"));
@@ -164,7 +164,7 @@ test("stageRelease requires revision-bound checks and matching derivation report
   );
 });
 
-test("verifyReleaseManifest inspects packed npm package.json, provenance, archived Feature archive, and rejects swapped archives or version drift", async () => {
+test("verifyReleaseManifest inspects packed npm package.json and provenance, and rejects swapped archives or version drift", async () => {
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
   const dist = makeFrontendDist(join(scratch, "dist-verify"), "stage-verify");
   const inputCopy = join(scratch, "v0.1.17.verify.json");
@@ -184,7 +184,6 @@ test("verifyReleaseManifest inspects packed npm package.json, provenance, archiv
     checksFile,
     notesFile,
     outDir: out1,
-    npmRegistry: "http://127.0.0.1:4873",
     allowDirty: true,
   });
   const r2 = stageRelease({
@@ -195,23 +194,22 @@ test("verifyReleaseManifest inspects packed npm package.json, provenance, archiv
     checksFile,
     notesFile,
     outDir: out2,
-    npmRegistry: "http://127.0.0.1:4873",
     allowDirty: true,
   });
 
   assert.equal(verifyReleaseManifest(r1.manifestPath, { allowDirty: true }).ok, true);
 
-  // Finding 3 reproduction A: substitute r2's Feature archive (with r2's matching digests) into r1's manifest!
+  // Finding 3 reproduction A: substitute r2's npm tarball (with r2's matching digests) into r1's manifest!
   const swapManifest = JSON.parse(readFileSync(r1.manifestPath, "utf8"));
-  cpSync(join(out2, r2.manifest.feature.tarball), join(out1, "feature", "swapped.tgz"));
-  swapManifest.feature.tarball = "feature/swapped.tgz";
-  swapManifest.feature.sha256 = r2.manifest.feature.sha256;
-  swapManifest.feature.integrity = r2.manifest.feature.integrity;
-  const swapPath = join(out1, "manifest-swapped-feature.json");
+  cpSync(join(out2, r2.manifest.npm.tarball), join(out1, "npm", "swapped.tgz"));
+  swapManifest.npm.tarball = "npm/swapped.tgz";
+  swapManifest.npm.sha256 = r2.manifest.npm.sha256;
+  swapManifest.npm.integrity = r2.manifest.npm.integrity;
+  const swapPath = join(out1, "manifest-swapped-npm.json");
   writeFileSync(swapPath, `${JSON.stringify(swapManifest, null, 2)}\n`);
   assert.throws(
     () => verifyReleaseManifest(swapPath, { allowDirty: true }),
-    /Archived devcontainer-feature\.json does not match/u,
+    /Packed npm package\.json .* does not match release version/u,
   );
 
   // Finding 3 reproduction B: rewrite all npm version fields in manifest to 0.1.0-review.9 while keeping r1 tarball!
@@ -220,8 +218,6 @@ test("verifyReleaseManifest inspects packed npm package.json, provenance, archiv
   driftManifest.npm.version = "0.1.0-review.9";
   driftManifest.image.tag = "0.1.0-review.9";
   driftManifest.image.npmVersion = "0.1.0-review.9";
-  driftManifest.feature.tag = "0.1.0-review.9";
-  driftManifest.feature.npmVersion = "0.1.0-review.9";
   const driftPath = join(out1, "manifest-version-drift.json");
   writeFileSync(driftPath, `${JSON.stringify(driftManifest, null, 2)}\n`);
   assert.throws(
@@ -237,11 +233,8 @@ test("verifyReleaseManifest inspects packed npm package.json, provenance, archiv
       kiroshiRevision: r1.manifest.kiroshiRevision,
       npmRegistry: "http://127.0.0.1:4873",
       ociRegistry: "http://127.0.0.1:5000",
-      featureNpmRegistry: "http://127.0.0.1:4873",
       npmSha256: r1.manifest.npm.sha256,
       npmIntegrity: r1.manifest.npm.integrity,
-      featureSha256: r1.manifest.feature.sha256,
-      collectionSha256: r1.manifest.feature.collectionSha256,
       completed: false,
       stages: { npm: { status: "passed" } },
     }, null, 2)}\n`,
@@ -264,8 +257,34 @@ test("verifyReleaseManifest inspects packed npm package.json, provenance, archiv
         ociRegistry: "http://127.0.0.1:5000",
         allowDirty: true,
       }),
-    /Destination mismatch: staged Feature is configured for npm registry/u,
+    /Checkpoint mismatch on npmRegistry/u,
   );
+});
+
+test("stageDevContainerFeature gives the archive and the collection the Feature's version, and pins no Kiroshi version", () => {
+  const outDir = join(scratch, "feature");
+  mkdirSync(outDir);
+  const staged = stageDevContainerFeature({ version: "9.8.7", outDir });
+  const archived = JSON.parse(execFileSync("tar", ["-xOzf", staged.tarballPath, "./devcontainer-feature.json"], { encoding: "utf8" }));
+  const [listed] = JSON.parse(readFileSync(staged.collectionPath, "utf8")).features;
+  for (const feature of [archived, listed]) {
+    assert.equal(feature.id, "kiroshi");
+    assert.equal(feature.version, "9.8.7");
+    assert.equal(feature.options.version.default, "latest");
+  }
+});
+
+test("the release chain publishes the Feature only with its own release unit", () => {
+  const targets = (...units) =>
+    JSON.parse(
+      execFileSync("jq", [
+        "-L", join(REPO_ROOT, ".github", "actions", "intentional-release"), "-c",
+        "--argjson", "units", JSON.stringify(units.map((id) => ({ id, version: "1.2.3", tag: `${id}@1.2.3` }))),
+        'include "release-targets"; release_targets($units) | keys', join(REPO_ROOT, ".github", "intentional", "plan.json"),
+      ], { encoding: "utf8" }),
+    );
+  assert.deepEqual(targets("kiroshi-feature"), ["devcontainer-feature"]);
+  assert.deepEqual(targets("kiroshi", "kiroshi-docs"), ["ghcr", "github-release", "npm"]);
 });
 
 test("packKiroshiNpm rejects frontend/dist containing source map files", () => {

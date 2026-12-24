@@ -23,6 +23,16 @@ The Feature follows the conventions in the [devcontainers repository's AGENTS.md
 
 `kiroshi-update` installs into a new directory and switches the link last, so a release that fails to install leaves the selected and running version alone. A release that installs but does not stay running remains selected: the command exits with an error that names the last version that stayed running, and `kiroshi-update <that version>` restores it. That version stays installed until another one has worked. It reads the Node.js version a release needs from the package, so a release that needs a newer one can still be installed without a rebuild.
 
+## Release a change
+
+The Feature is its own release unit, `kiroshi-feature`, with its own version and [changelog](../../packaging/devcontainer-feature/src/kiroshi/CHANGELOG.md). Add an intent for every change its users notice:
+
+```sh
+intentional add --release-unit kiroshi-feature:patch --message "Describe the user-visible change."
+```
+
+A Kiroshi release does not need a Feature release, because the Feature installs the latest Kiroshi. The [release runbook](release-runbook.md) describes both. Feature 0.2.2 and earlier were released with Kiroshi, so [Kiroshi's changelog](../../CHANGELOG.md) covers them.
+
 ## Verify a change
 
 Run `node scripts/packaging/verify-devcontainer-feature.mjs` with Docker available. Its four parts run at the same time; name one (`install`, `cli`, `combined`, or `agent`) to run it alone. The `cli` part builds the user guide's combined-mode example with the [Dev Container CLI](https://github.com/devcontainers/cli), which it downloads from npm. Each image it builds must pass `scripts/packaging/check-sudo-no-all.sh`, a copy of the same check in the devcontainers repository.
