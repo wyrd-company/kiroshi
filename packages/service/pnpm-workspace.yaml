@@ -3,4 +3,5 @@ minimumReleaseAge: 4320
 # We maintain these, so their releases do not wait.
 minimumReleaseAgeExclude:
   - "@wyrd-company/*"
+  - "@danielmarbach/mnemonic-mcp"
 ignoreScripts: true
