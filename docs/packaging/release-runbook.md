@@ -15,9 +15,9 @@ Keeping the Feature collection under `wyrd-company/kiroshi-features` prevents th
 ## 1. Intentional release units
 
 - **`kiroshi`** (path `.`, bare SemVer tag `{version}`): projects the code version into `packages/service/package.json` and `docs/user/docs.yml` (`/products/kiroshi/version`), and writes `CHANGELOG.md`.
-- **`kiroshi-docs`** (path `docs/user`, `depends-on: [kiroshi]`, `release-record: none`, tag `kiroshi-docs@{version}`): projects `/products/kiroshi/docs-version` into `docs/user/docs.yml` and writes `docs/user/CHANGELOG.md`. Docs-only intents release and publish to `wyrd.foo` without cutting a new code release or GitHub Release.
+- **`kiroshi-docs`** (path `docs/user`, `depends-on: [kiroshi]`, `release-record: none`, tag `kiroshi-docs@{version}`): projects `/products/kiroshi/docs-version` into `docs/user/docs.yml` and writes `docs/user/CHANGELOG.md`. Docs-only intents publish to `wyrd.foo` and produce a notes-only GitHub Release without cutting a new code release.
 
-- **`kiroshi-feature`** (path `packaging/devcontainer-feature/src/kiroshi`, `release-record: none`, tag `kiroshi-feature@{version}`): projects `/version` into `devcontainer-feature.json` and writes the Feature's `CHANGELOG.md`. It does not depend on `kiroshi`: the Feature installs the latest Kiroshi, so a Kiroshi release needs no Feature release, and a Feature-only release publishes no npm package, image, or GitHub Release.
+- **`kiroshi-feature`** (path `packaging/devcontainer-feature/src/kiroshi`, `release-record: none`, tag `kiroshi-feature@{version}`): projects `/version` into `devcontainer-feature.json` and writes the Feature's `CHANGELOG.md`. It does not depend on `kiroshi`: the Feature installs the latest Kiroshi, so a Kiroshi release needs no Feature release, and a Feature-only release publishes a notes-only GitHub Release without an npm package or Kiroshi image.
 
 Author a pending change intent alongside any user-visible change:
 
@@ -41,7 +41,7 @@ intentional add --release-unit kiroshi:minor --message "Describe the user-visibl
    - Only after npm serves the package, `publish-ghcr` and `publish-devcontainer-feature` re-tag the exact already-verified digests on GHCR without rebuilding.
    - Only after the GitHub Release is public, the `wyrd-foo` release hook (`publish-docs.yml`) publishes the user documentation and changelog to `wyrd.foo`.
 
-A release without `kiroshi` skips the frontend build and the upstream freshness gate, and the approver does not need the freshness check, because nothing in it comes from upstream. The build still stages a Feature's files on a draft GitHub Release, named after the first tag of the release, and nothing publishes that draft. Keep it until the release has ended, because the publish step reads it, and then delete it.
+A release without `kiroshi` skips the frontend build and the upstream freshness gate, and the approver does not need the freshness check, because nothing in it comes from upstream. The build stages files on a draft GitHub Release named after the first tag of the release. Once all publishers and release hooks succeed, the chain removes the staged files and publishes the release with its notes.
 
 ## 3. Recovery and retry
 
