@@ -178,6 +178,10 @@ The [thread contribution edits](thread-contributions.mjs) add a widget region af
 
 The default build has an empty registry and no synthetic fixture API. `node --test scripts/thread-panel-focus.test.mjs scripts/thread-panel-storage.test.mjs scripts/frontend-registry.test.mjs` verifies panel focus, persistence, and registry behavior. For a synthetic extension build (for example, during a thin Desktop version-bump or final epic acceptance smoke check), build with `--change-set derivation/fixtures/thread-panels-change-set.mjs` or `--change-set derivation/fixtures/combined-change-set.mjs`.
 
+### Composer text insertion
+
+The [composer edits](composer-changes.mjs) add `insertTextAtCursor` to the handle the stock composer shares with the views beside it. It uses the stock cursor insertion, so dictation and questions refuse text as they do for stock insertions. [`composer.ts`](web/kiroshi/composer.ts) answers the `insertComposerText` host call through that handle, and `useContributionHostBridge` gives the call to every view contribution. `node --test scripts/composer-insert.test.mjs` verifies the refusals and spacing.
+
 ### Sidebar extensions
 
 The sidebar mounts registered widgets and page entries after the stock navigation. Plugin pages use the stock router and history inside the authenticated layout. The thread field controls display, group and filter the rows selected by stock project, shelf and search rules. Field grouping uses a single list of the threads the stock sidebar currently shows and preserves their stock order within each field group. In that view, **Stock list controls** keeps the original thread group, project folder and shelf controls available below the rows. Collapsing a group or folder omits its hidden threads from the field view, and expanding it or choosing **Show more** adds the rows stock would show. Search observes the stock result list for its query before the field filter runs. Reordering by drag uses the stock list view. The empty registry renders no extension controls.

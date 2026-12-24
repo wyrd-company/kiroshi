@@ -65,7 +65,7 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 | `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks | One per field while the sidebar lists threads |
 | `settings-section` | Panel in the plugin's card in **Settings → Plugins**, after its schema-driven settings | `pluginId`, `settings`, `targets` | One while the page is open; updated when the plugin's settings, conflicts or targets change |
 
-`settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"`. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
+`settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"` or later. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
 
 ## Calling live operations and targeting
 
@@ -133,6 +133,21 @@ export default {
 ```
 
 For Controller-bound plugins, pass `target: { kind: "controller" }`. For Agent-bound plugins (such as standalone WebAssembly backends requiring `server-host`), read `activeTargets()` or use the active thread's `environmentId` with `target: { kind: "server", environmentId }`. Whether a backend runs in JavaScript or standalone WebAssembly, frontend contributions call its published operation name identically.
+
+## Inserting text into the message box
+
+`host.insertComposerText(text, { thread })` puts text at the cursor of the message box beside your contribution and focuses it. It never sends the message and never removes selected text. It arrived with contract version `1.2`: declare `contractVersion: "1.2"`, or declare an earlier version and check that the member exists.
+
+```ts
+button.onclick = async () => {
+  const thread = scope.thread;
+  const prompt = await loadPrompt();
+  const result = host.insertComposerText!(prompt, { thread });
+  if (!result.ok) status.textContent = result.reason === "other-thread" ? "You moved to another thread." : "The message box is not available.";
+};
+```
+
+Call it only when the user asks for it. Pass `thread` whenever you wait for something first, so the text cannot land in a thread the user opened in the meantime. Use `scope.activeThread` in a sidebar widget. A sidebar page replaces the conversation and Settings covers it, so the call answers `no-composer` there. The [runtime design](../../docs/technical-designs/frontend-extension-runtime.yml) lists every reason.
 
 ## Lifecycle, hiding, failures, and cleanup
 
