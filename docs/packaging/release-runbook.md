@@ -39,9 +39,9 @@ intentional add --release-unit kiroshi:minor --message "Describe the user-visibl
 5. **Publish (`publish-*.yml` and `publish-docs.yml`):**
    - `publish-github-release` publishes the GitHub Release; `publish-npm` publishes `@wyrd-company/kiroshi` via npm Trusted Publishing (OIDC) and waits until npm serves the exact staged SHA-256/SHA-512 bytes.
    - Only after npm serves the package, `publish-ghcr` and `publish-devcontainer-feature` re-tag the exact already-verified digests on GHCR without rebuilding.
-   - Only after the GitHub Release is public, the `wyrd-foo` release hook (`publish-docs.yml`) publishes the user documentation and changelog to `wyrd.foo`.
+   - The `wyrd-foo` release hook (`publish-docs.yml`) publishes the user documentation and changelog to `wyrd.foo`. When the release carries `kiroshi`, the hook runs after its GitHub Release is public.
 
-A release without `kiroshi` skips the frontend build and the upstream freshness gate, and the approver does not need the freshness check, because nothing in it comes from upstream. The build stages files on a draft GitHub Release named after the first tag of the release. Once all publishers and release hooks succeed, the chain removes the staged files and publishes the release with its notes.
+A release without `kiroshi` skips the frontend build and the upstream freshness gate, and the approver does not need the freshness check, because nothing in it comes from upstream. The build creates a draft GitHub Release named after the first tag of the release and stages any files on it. Once all publishers and release hooks succeed, the chain removes the staged files and publishes the release with its notes.
 
 ## 3. Recovery and retry
 
