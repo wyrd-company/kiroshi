@@ -22,7 +22,7 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `version` | string | `latest` | Kiroshi release to install: `latest` or an exact version such as `0.3.0`. `kiroshi-update` changes it later without a rebuild. |
 | `packageIntegrity` | string | empty | Optional SHA-512 SRI digest (sha512-...) the npm package must have. Requires an exact `version`. |
 | `npmRegistry` | string | `https://registry.npmjs.org` | [npm](https://www.npmjs.com) registry URL that installs and updates read @wyrd-company/kiroshi from. It stays in the image, so it must not contain credentials. |
-| `nodeVersion` | string | `26.14.0` | [Node.js](https://nodejs.org) version downloaded for Kiroshi when the container's own is too old. A release that needs a newer one gets the version it needs. |
+| `nodeVersion` | string | `26.14.0` | [Node.js](https://nodejs.org) version downloaded for Kiroshi when the container's own is too old or has no working npm. A release that needs a newer one gets the version it needs. |
 | `configFile` | string | empty | Optional path to a YAML configuration file passed to Kiroshi via --config. It replaces the settings these options make, except the listening address and the origin when `dnsName` is set, so keep its state under `/var/lib/kiroshi`: set `state: /var/lib/kiroshi`, and any `agent.state` or `KIROSHI_AGENT_STATE` to a directory under it. |
 | `role` | string | `combined` | Kiroshi service role: combined (default standalone installation), controller, or agent (Agent-only, no frontend or scheduler). |
 | `serviceUser` | string | `automatic` | User account that runs Kiroshi and owns its installation. Automatic selection prefers the remote user, container user, `vscode`, then `root`. |

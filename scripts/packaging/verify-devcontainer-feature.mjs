@@ -337,6 +337,12 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     }),
     // Lists as JSON; the cli part passes them comma-separated. Options of other roles are ignored.
     buildFeatureImage({ tag: tag("lists"), options: { VERSION: version, ROLE: "controller", _REMOTE_USER: "1000", SERVERURL: "unused", PAIRINGORIGINS: '["HTTPS:\\/\\/sample.lan:3773", "http://[::1]:3773/"]', OWNERS: '[ "-sample-owner", "sample two" ]' } }),
+    // A recent enough Node.js without npm, such as a copied binary, cannot install packages.
+    buildFeatureImage({
+      tag: tag("node-only"),
+      options: { VERSION: version, ROLE: "controller" },
+      before: "COPY --from=node:26.14.0-bookworm-slim /usr/local/bin/node /usr/local/bin/node\nRUN node --version && ! command -v npm",
+    }),
     // Sign-in may come from the user's own configuration, so these alone must build.
     buildFeatureImage({ tag: tag("localhost-name"), options: { VERSION: version, ORIGIN: "http://localhost.lan:3780" } }),
     buildFeatureImage({ tag: tag("pairing-only"), options: { VERSION: version, PAIRINGORIGINS: "https://sample.lan:3773" } }),
@@ -363,6 +369,10 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(inImage(tag("integrated"), "jq -r .origin /etc/kiroshi/config.yml"), "https://kiroshi.example.lan");
   assert.equal(inImage(tag("integrated"), "kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`, "the default version is latest");
   console.log("PASS install: latest by default, Ansible dependency and Caddy site only when those Features are present");
+
+  assert.match(inImage(tag("node-only"), 'readlink "$HOME/.local/share/kiroshi/current/node"'), /\/share\/kiroshi\/node\/26\.14\.0\/bin\/node$/u);
+  assert.equal(inImage(tag("node-only"), "kiroshi-update --no-restart >&2 && kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`);
+  console.log("PASS install: installs and updates beside a Node.js that has no npm");
 
   const name = `kiroshi-devc-install-${runId}`;
   createdContainers.push(name);

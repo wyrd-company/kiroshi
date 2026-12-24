@@ -1,6 +1,6 @@
 [Kiroshi](https://wyrd.foo/docs/kiroshi) runs under [s6-overlay](https://github.com/just-containers/s6-overlay) as the `kiroshi` service, as the service user and with that user's environment. Set `overrideCommand` to `false` so that s6-overlay starts.
 
-Run `kiroshi-update [version]` as the service user to change the version without a rebuild. A rebuild installs the `version` option again, `latest` by default. Installed versions, and a private [Node.js](https://nodejs.org) when the container's own is too old, live in `~/.local/share/kiroshi`. A mount over that directory or the whole home hides the version that the image installed, or keeps an older one selected; run `kiroshi-update` then.
+Run `kiroshi-update [version]` as the service user to change the version without a rebuild. A rebuild installs the `version` option again, `latest` by default. Installed versions, and a private [Node.js](https://nodejs.org) when the container's own is too old or has no working npm, live in `~/.local/share/kiroshi`. A mount over that directory or the whole home hides the version that the image installed, or keeps an older one selected; run `kiroshi-update` then.
 
 The options are written to `/etc/kiroshi/config.yml`, Kiroshi's lowest configuration layer, so the user's `~/.config/kiroshi/config.yml` and `KIROSHI_*` variables override them, except the listening address and the origin when `dnsName` is set. Set those variables in `containerEnv`; the service does not see `remoteEnv`.
 
