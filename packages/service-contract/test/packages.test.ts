@@ -380,6 +380,29 @@ describe("plugin package schema and rules", () => {
     for (const input of [{ key: "limit" }, [], null, "all"]) assert.equal(validateHostOperationRequest("config.read", input).ok, false, JSON.stringify(input));
 
     assert.equal(validateHostOperationRequest("state.read", { key: "" }).ok, false);
+
+    for (const [operation, input, requiredAccess] of [
+      ["shared.list", {}, "shared.read"],
+      ["shared.list", { prefix: "prompt/", after: "prompt/a" }, "shared.read"],
+      ["shared.read", { key: "a" }, "shared.read"],
+      ["shared.write", { key: "a", value: null, expectedRevision: null }, "shared.write"],
+      ["shared.write", { key: "a", value: 1, expectedRevision: 3 }, "shared.write"],
+      ["shared.delete", { key: "a", expectedRevision: 3 }, "shared.write"],
+    ] as const) {
+      assert.deepEqual(validateHostOperationRequest(operation, input), { ok: true, operation, requiredAccess });
+    }
+    for (const [operation, input] of [
+      ["shared.list", { prefix: 1 }],
+      ["shared.list", { after: "" }],
+      ["shared.read", { key: "k".repeat(129) }],
+      ["shared.write", { key: "a", value: 1 }],
+      ["shared.write", { key: "a", expectedRevision: null }],
+      ["shared.write", { key: "a", value: 1, expectedRevision: 0 }],
+      ["shared.delete", { key: "a" }],
+      ["shared.delete", { key: "a", expectedRevision: null }],
+    ] as const) {
+      assert.equal(validateHostOperationRequest(operation, input).ok, false, `${operation} ${JSON.stringify(input)}`);
+    }
     assert.equal(validateHostOperationRequest("unknown.op", {}).ok, false);
   });
 
@@ -403,6 +426,10 @@ describe("plugin package schema and rules", () => {
     assert.equal(old.issues[0]!.field, "kiroshi.backend.backendContract");
     const current = reading("1.1");
     assert.ok(current.ok);
+    const sharing = (backendContract: string) =>
+      validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, access: { required: ["state.read"], optional: ["shared.read"] }, backend: { ...pkg.kiroshi.backend, backendContract } } });
+    assert.equal(sharing("1.1").ok, false);
+    assert.equal(sharing("1.2").ok, true);
     // A Controller or Agent that speaks backend contract 1.0 cannot run it.
     const pin = checkPinCompatibility({ controllerRuntime, installed: [], candidate: current.manifest });
     assert.ok(!pin.ok);

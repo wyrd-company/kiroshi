@@ -733,8 +733,8 @@ export type Base64Url = string;
 /** A Subresource Integrity SHA-512 hash, as npm lockfiles record it. */
 export type Integrity = string;
 
-/** A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1. */
-export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "thread.read", "thread.command", "connection.call", "plugin.invoke"] as const;
+/** A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2. */
+export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "shared.list", "shared.read", "shared.write", "shared.delete", "thread.read", "thread.command", "connection.call", "plugin.invoke"] as const;
 export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 
 /** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1). */
