@@ -81,7 +81,7 @@ function openIfActive(host: ContributionHost, thread: ThreadRef | null): void {
 
 export default {
   pluginId: SYNTHETIC_PLUGIN_ID,
-  contractVersion: "1.1",
+  contractVersion: "1.2",
   contributions: [
     {
       point: "sidebar-widget",
@@ -169,6 +169,28 @@ export default {
         return {
           update(next) {
             rendered.show(describeSettings(next));
+          },
+        };
+      },
+    },
+    {
+      point: "composer-button",
+      id: "insert",
+      title: "Synthetic insert",
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
+      mount({ element, scope, signal, host }) {
+        const rendered = view(element, "composer-button", describeThreadScope(scope));
+        const insert = actionButton(element, "Insert text", () => host.insertComposerText?.("synthetic text"), signal);
+        actionButton(element, "Insert and close", () => {
+          host.insertComposerText?.("synthetic text");
+          host.close();
+        }, signal);
+        return {
+          update(next) {
+            rendered.show(describeThreadScope(next));
+          },
+          focus() {
+            insert.focus();
           },
         };
       },

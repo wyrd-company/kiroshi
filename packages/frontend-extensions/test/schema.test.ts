@@ -65,12 +65,22 @@ describe("registry and schema agreement", () => {
   const mount = () => {};
   const observe = () => {};
   const widget = { point: "sidebar-widget", id: "widget", title: "Widget", mount };
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1z"/></svg>';
+  const button = { ...widget, point: "composer-button", icon };
   const field = { point: "thread-field", id: "field", title: "Field", valueType: "text", capabilities: ["display"], observe };
   const choice = { ...field, valueType: "choice", choices: [{ value: "a", label: "A" }] };
   const plugin = (contributions: unknown[], extra: Record<string, unknown> = {}) => ({ pluginId: "agree.probe", contractVersion: "1.0", contributions, ...extra });
   const cases: readonly (readonly [string, unknown])[] = [
     ["a widget", plugin([widget])],
-    ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point })), { contractVersion: "1.1" })],
+    ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" ? { icon } : {}) })), { contractVersion: "1.2" })],
+    ["a composer button without an icon", plugin([{ ...widget, point: "composer-button" }], { contractVersion: "1.2" })],
+    ["a composer button with text for an icon", plugin([{ ...button, icon: "+" }], { contractVersion: "1.2" })],
+    ["a composer button whose icon has no xmlns", plugin([{ ...button, icon: "<svg viewBox=\"0 0 1 1\"></svg>" }], { contractVersion: "1.2" })],
+    ["an icon at the limit", plugin([{ ...button, icon: icon.padEnd(8192) }], { contractVersion: "1.2" })],
+    ["an icon over the limit", plugin([{ ...button, icon: icon.padEnd(8193) }], { contractVersion: "1.2" })],
+    ["an icon on a sidebar widget", plugin([{ ...widget, icon }], { contractVersion: "1.2" })],
+    ["a composer button under 1.1", plugin([button], { contractVersion: "1.1" })],
+    ["a composer button under 1.0", plugin([button])],
     ["a settings section with manages", plugin([{ ...widget, point: "settings-section", manages: ["defaultIdentity", "servers"] }], { contractVersion: "1.1" })],
     ["a settings section with empty manages", plugin([{ ...widget, point: "settings-section", manages: [] }], { contractVersion: "1.1" })],
     ["a settings section with invalid manages key", plugin([{ ...widget, point: "settings-section", manages: ["bad key"] }], { contractVersion: "1.1" })],
@@ -158,6 +168,7 @@ describe("values the package produces", () => {
       "sidebar-page": { location: { path: "/a/b/", search: JSON.parse('{"__proto__":"x","q":"1"}') } },
       "thread-details-widget": { thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: false },
       "right-panel-tab": { thread: threadA, project: null, isServerThread: true, visible: false },
+      "composer-button": { thread: { ...threadA, extra: "dropped" }, project: null, isServerThread: true },
       "settings-section": {
         pluginId: "acme.tasks",
         settings: {
@@ -175,6 +186,7 @@ describe("values the package produces", () => {
       "thread-details-widget": "ThreadDetailsWidgetScope",
       "right-panel-tab": "RightPanelTabScope",
       "settings-section": "SettingsSectionScope",
+      "composer-button": "ComposerButtonScope",
     } as const;
     for (const point of VIEW_POINTS) {
       assert.equal(validator(definitions[point])(createScope(point, inputs[point])), true, `${point}: ${ajv.errorsText()}`);
@@ -238,6 +250,7 @@ describe("values the package produces", () => {
       [{ point: "right-panel-tab", contractVersion: "1.0" }, true],
       [{ point: "thread-field", contractVersion: "1.0" }, true],
       [{ point: "settings-section", contractVersion: "1.1" }, true],
+      [{ point: "composer-button", contractVersion: "1.2" }, true],
       [{ point: "composer", contractVersion: "1.0" }, false],
       [{ point: "sidebar-page", contractVersion: "1" }, false],
       [{ point: "sidebar-page" }, false],
