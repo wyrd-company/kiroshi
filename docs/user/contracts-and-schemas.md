@@ -19,7 +19,7 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 28 | Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
 | Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 27 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
 | Kiroshi service API 1.1 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 126 | Versioned `v1/` API requests and responses (`Kiroshi-Api-Version: 1.1`), `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
-| Kiroshi Agent protocol 1.1 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 54 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
+| Kiroshi Agent protocol 1.2 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 54 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
 
 ## API versioning and authentication headers
 
