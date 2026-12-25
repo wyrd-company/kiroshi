@@ -22,11 +22,13 @@ export function notificationContent(notification: HostNotification) {
 /** A path inside the thread's workspace, with forward slashes, and the line to show. */
 export function fileLocation(path: string, options: OpenFileOptions): { path: string; line?: number } {
   const segments = typeof path === "string" ? path.replaceAll("\\", "/").split("/").filter((part) => part !== "." && part !== "") : [];
-  if (segments.length === 0 || /^(?:[\\/~]|[A-Za-z]:)/.test(path) || segments.includes(".."))
+  const relative = segments.join("/");
+  // The stock app reads a drive or home prefix as a path outside the workspace, so the test is on what it gets.
+  if (relative === "" || /^[\\/]/.test(path) || /^(?:~|[A-Za-z]:)/.test(relative) || segments.includes(".."))
     throw new TypeError("A file path is relative to the workspace and stays inside it.");
   const { line } = options;
   if (line !== undefined && !(Number.isInteger(line) && line >= 1)) throw new TypeError("A line is a whole number from 1.");
-  return { path: segments.join("/"), ...(line === undefined ? {} : { line }) };
+  return { path: relative, ...(line === undefined ? {} : { line }) };
 }
 
 export interface NewThreads<Draft> {

@@ -18,7 +18,7 @@ test("shows plain, bounded notification text only", () => {
 test("opens files inside the workspace only", () => {
   assert.deepEqual(fileLocation("./src//a.ts", { thread }), { path: "src/a.ts" });
   assert.deepEqual(fileLocation("src\\a.ts", { thread, line: 12 }), { path: "src/a.ts", line: 12 });
-  for (const path of ["", ".", "/etc/passwd", "\\\\host\\share", "C:\\a", "~/a", "../a", "src/../../a", undefined])
+  for (const path of ["", ".", "/etc/passwd", "\\\\host\\share", "C:\\a", "~/a", "../a", "src/../../a", "./C:/a", ".\\C:\\a", "./~/a", "././/~", undefined])
     assert.throws(() => fileLocation(path, { thread }), TypeError, String(path));
   for (const line of [0, -1, 1.5, Number.NaN, "3"]) assert.throws(() => fileLocation("a", { thread, line }), TypeError, String(line));
 });
