@@ -11,12 +11,12 @@
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
     },
     "ExtensionPointId": {
-      "description": "Where a contribution appears. `settings-section` arrived with contract version 1.1.",
-      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section"]
+      "description": "Where a contribution appears. `settings-section` arrived with contract version 1.1, and `composer-button` with 1.2.",
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button"]
     },
     "ViewPointId": {
       "description": "Extension points whose contributions mount a view into a host element.",
-      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section"]
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button"]
     },
     "PluginId": {
       "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
@@ -112,6 +112,7 @@
       "additionalProperties": false
     },
     "ThreadDetailsWidgetScope": { "$ref": "#/$defs/ThreadScope" },
+    "ComposerButtonScope": { "$ref": "#/$defs/ThreadScope" },
     "RightPanelTabScope": {
       "type": "object",
       "properties": {
@@ -302,7 +303,7 @@
       "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
     },
     "ViewContributionDeclaration": {
-      "description": "A view contribution (other than `settings-section`) without its `mount` function.",
+      "description": "A view contribution (other than `settings-section` and `composer-button`) without its `mount` function.",
       "type": "object",
       "properties": {
         "point": { "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab"] },
@@ -330,6 +331,25 @@
         }
       },
       "required": ["point", "id", "title"],
+      "additionalProperties": false
+    },
+    "SvgIcon": {
+      "description": "A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. A schema can check little of this, so the host also counts at most 8192 bytes in UTF-8, and has the browser parse the image: it must be well-formed XML with an `svg` element in the SVG namespace at its root.",
+      "type": "string",
+      "maxLength": 8192,
+      "pattern": "http://www\\.w3\\.org/2000/svg"
+    },
+    "ComposerButtonDeclaration": {
+      "description": "A composer button contribution without its `mount` function, which fills the popup the button opens.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "composer-button" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "icon": { "$ref": "#/$defs/SvgIcon" }
+      },
+      "required": ["point", "id", "title", "icon"],
       "additionalProperties": false
     },
     "TextFieldDeclaration": {
@@ -399,6 +419,7 @@
       "oneOf": [
         { "$ref": "#/$defs/ViewContributionDeclaration" },
         { "$ref": "#/$defs/SettingsSectionDeclaration" },
+        { "$ref": "#/$defs/ComposerButtonDeclaration" },
         { "$ref": "#/$defs/TextFieldDeclaration" },
         { "$ref": "#/$defs/NumberFieldDeclaration" },
         { "$ref": "#/$defs/BooleanFieldDeclaration" },
@@ -423,16 +444,32 @@
       },
       "required": ["pluginId", "contractVersion", "contributions"],
       "additionalProperties": false,
-      "if": { "type": "object", "properties": { "contractVersion": { "const": "1.0" } }, "required": ["contractVersion"] },
-      "then": {
-        "type": "object",
-        "properties": {
-          "contributions": {
-            "type": "array",
-            "items": { "not": { "type": "object", "properties": { "point": { "const": "settings-section" } }, "required": ["point"] } }
+      "allOf": [
+        {
+          "if": { "type": "object", "properties": { "contractVersion": { "const": "1.0" } }, "required": ["contractVersion"] },
+          "then": {
+            "type": "object",
+            "properties": {
+              "contributions": {
+                "type": "array",
+                "items": { "not": { "type": "object", "properties": { "point": { "const": "settings-section" } }, "required": ["point"] } }
+              }
+            }
+          }
+        },
+        {
+          "if": { "type": "object", "properties": { "contractVersion": { "enum": ["1.0", "1.1"] } }, "required": ["contractVersion"] },
+          "then": {
+            "type": "object",
+            "properties": {
+              "contributions": {
+                "type": "array",
+                "items": { "not": { "type": "object", "properties": { "point": { "const": "composer-button" } }, "required": ["point"] } }
+              }
+            }
           }
         }
-      }
+      ]
     },
     "DiagnosticCode": {
       "enum": [

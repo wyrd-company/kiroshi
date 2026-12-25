@@ -20,6 +20,9 @@ import {
   PLUGIN_ID_PATTERN,
   SETTING_KEY_MAX_LENGTH,
   SETTING_KEY_PATTERN,
+  COMPOSER_BUTTON_MEMBERS,
+  ICON_MAX_BYTES,
+  ICON_PATTERN,
   SETTINGS_MANAGES_MAX,
   SETTINGS_SECTION_MEMBERS,
   TITLE_MAX_LENGTH,
@@ -69,6 +72,8 @@ export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P>
   readonly mount: ViewContribution<P>["mount"];
   /** For `settings-section`, setting keys the section renders itself (frozen, empty when omitted). */
   readonly manages?: readonly string[];
+  /** For `composer-button`, the validated SVG image. */
+  readonly icon?: string;
 }
 
 export interface RegisteredField extends RegisteredBase<"thread-field"> {
@@ -112,7 +117,7 @@ export type VersionCheck =
     };
 
 /** Extension points a later minor version than 1.0 added, and that version. */
-const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1" };
+const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1", "composer-button": "1.2" };
 
 /** The version `point` needs when `declared`, a version the runtime accepts, predates it. */
 function laterVersionOf(point: ExtensionPointId, declared: unknown): ContractVersion | undefined {
@@ -207,6 +212,15 @@ function titleProblem(value: unknown): string | null {
   return null;
 }
 
+function isSvgIcon(value: unknown): value is string {
+  if (typeof value !== "string" || /\p{Surrogate}/u.test(value) || new TextEncoder().encode(value).length > ICON_MAX_BYTES || !ICON_PATTERN.test(value)) return false;
+  // A browser draws nothing for an image it cannot parse. Outside a browser there is no parser to ask, and nothing is drawn.
+  if (typeof DOMParser === "undefined") return true;
+  const parsed = new DOMParser().parseFromString(value, "image/svg+xml");
+  const { localName, namespaceURI } = parsed.documentElement;
+  return localName === "svg" && namespaceURI === "http://www.w3.org/2000/svg" && parsed.querySelector("parsererror") === null;
+}
+
 export function isValidPluginId(value: unknown): value is string {
   return typeof value === "string" && value.length <= PLUGIN_ID_MAX_LENGTH && PLUGIN_ID_PATTERN.test(value);
 }
@@ -270,6 +284,7 @@ interface ContributionSnapshot {
   readonly capabilities: unknown;
   readonly choices: unknown;
   readonly manages: unknown;
+  readonly icon: unknown;
   readonly mount: unknown;
   readonly observe: unknown;
   /** Own enumerable members whose values are not functions: the members of its declaration. */
@@ -303,7 +318,7 @@ function copyArray(value: unknown, max: number): unknown[] | "not-array" | "too-
 
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, mount: undefined, observe: undefined, dataMembers: [] };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -315,6 +330,7 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     capabilities: value.capabilities,
     choices: value.choices,
     manages: value.manages,
+    icon: value.icon,
     mount: value.mount,
     observe: value.observe,
   };
@@ -348,6 +364,7 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
               : { isObject: false },
           ),
     manages: managesCopy === undefined ? undefined : managesCopy === "not-array" ? managesRaw : managesCopy,
+    icon: read.icon,
     mount: read.mount,
     observe: read.observe,
     dataMembers,
@@ -462,6 +479,9 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
         invalid(`manages must list at most ${SETTINGS_MANAGES_MAX} distinct valid setting keys`);
       }
     }
+    if (value.point === "composer-button" && !isSvgIcon(value.icon)) {
+      invalid(`icon must be a standalone, well-formed <svg> image with its xmlns, at most ${ICON_MAX_BYTES} bytes in UTF-8`);
+    }
   } else {
     for (const problem of fieldProblems(value)) invalid(problem);
   }
@@ -470,9 +490,11 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   const members: readonly string[] =
     value.point === "settings-section"
       ? [...SETTINGS_SECTION_MEMBERS, "mount"]
-      : isViewPoint(value.point)
-        ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
-        : [...CHOICE_FIELD_MEMBERS, "observe"];
+      : value.point === "composer-button"
+        ? [...COMPOSER_BUTTON_MEMBERS, "mount"]
+        : isViewPoint(value.point)
+          ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
+          : [...CHOICE_FIELD_MEMBERS, "observe"];
   for (const member of value.dataMembers) {
     if (members.includes(member)) continue;
     invalid(`has unknown member ${describeValue(member)}`);
@@ -496,7 +518,7 @@ function register(source: string, pluginId: string, contributions: readonly Cont
     };
     if (point !== "thread-field") {
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
-      return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }) }) as unknown as RegisteredContribution<ExtensionPointId>;
+      return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }), ...(point === "composer-button" ? { icon: value.icon } : {}) }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
     const choices = Array.isArray(value.choices)
       ? Object.freeze((value.choices as readonly ChoiceSnapshot[]).map((choice) => Object.freeze({ value: choice.value as string, label: choice.label as string })))

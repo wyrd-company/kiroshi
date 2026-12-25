@@ -39,9 +39,9 @@ import {
   type RightPanelSurface,
 } from "../../rightPanelStore";
 
-type Point = "thread-details-widget" | "right-panel-tab" | "settings-section";
+type Point = "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button";
 
-const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
+export const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",
   "plugin-disabled": "is disabled.",
   "signed-out": "requires signing in to Kiroshi.",
@@ -79,7 +79,7 @@ export function ContributionView<P extends Point>({
 }: {
   contribution: RegisteredContribution<P>;
   scope: ScopeByPoint[P];
-  focusRequest?: PanelFocusRequest | undefined;
+  focusRequest?: Pick<PanelFocusRequest, "take" | "cancel"> | undefined;
   onClose?: (() => void) | undefined;
   onFocusLeave?: ((element: HTMLElement) => void) | undefined;
   onStateChange?: ((state: ContributionState) => void) | undefined;

@@ -2,6 +2,7 @@
 // contract names, as strings and booleans, and freezes the result, so stock objects,
 // credentials, the desktop bridge and clients never reach a contribution through a scope.
 import type {
+  ComposerButtonScope,
   ActiveTarget,
   PageLocation,
   ProjectRef,
@@ -107,6 +108,8 @@ export function createThreadDetailsWidgetScope(input: unknown): ThreadDetailsWid
   return Object.freeze(threadScope(record(input, "scope")));
 }
 
+export const createComposerButtonScope: (input: unknown) => ComposerButtonScope = createThreadDetailsWidgetScope;
+
 export function createRightPanelTabScope(input: unknown): RightPanelTabScope {
   const source = record(input, "scope");
   return Object.freeze({ ...threadScope(source), visible: flag(source.visible, "scope.visible") });
@@ -204,6 +207,7 @@ const builders: { readonly [P in ViewPointId]: (input: unknown) => ScopeByPoint[
   "thread-details-widget": createThreadDetailsWidgetScope,
   "right-panel-tab": createRightPanelTabScope,
   "settings-section": createSettingsSectionScope,
+  "composer-button": createComposerButtonScope,
 };
 
 export function createScope<P extends ViewPointId>(point: P, input: unknown): ScopeByPoint[P] {
