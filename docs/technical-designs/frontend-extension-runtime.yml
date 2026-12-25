@@ -157,7 +157,12 @@ proposed-design:
     - The composer then takes focus with the cursor after the inserted text. The call never sends the message.
     - While the composer shows a question from the agent that takes a typed answer, the text goes into that answer.
     - `thread` names the thread the text is meant for. The host refuses when the composer shows another one, so work that finishes after the user moved to another thread changes nothing there. Without `thread`, the text goes to whichever thread the composer shows.
-    - The call returns at once with `{ ok: true }`, or with `{ ok: false, reason }` and no change. The reasons are `no-composer`, when the user cannot reach a composer: on a sidebar page, which shows none, and while Settings or a maximized right panel covers the conversation, whose composer stays mounted; `other-thread`; `not-accepting`, when the composer takes no text, as during dictation; `empty-text`; and `disposed`, when the contribution has ended.
+    - The call returns at once with `{ ok: true }`, or with `{ ok: false, reason }` and no change. The reasons are:
+      - `no-composer`: the user cannot reach a composer. A sidebar page shows none. Elsewhere the composer stays mounted, so the host also refuses while Settings, a maximized right panel or a dialog covers it. In a narrow window that includes the right panel and the sidebar, which open as sheets over the conversation.
+      - `other-thread`: the composer shows a thread other than `thread`.
+      - `not-accepting`: the composer takes no text, as during dictation.
+      - `empty-text`: there is nothing to insert.
+      - `disposed`: the contribution has ended.
 
     A contribution calls it only for a user's action, never while mounting or updating.
 

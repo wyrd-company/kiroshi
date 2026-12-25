@@ -70,7 +70,7 @@ export interface InsertComposerTextOptions {
 }
 
 export type InsertComposerTextRefusal =
-  /** No composer is in reach, as on a sidebar page, in Settings or behind a maximized right panel. */
+  /** No composer is in reach, as on a sidebar page or while a panel, sheet or dialog covers it. */
   | "no-composer"
   /** The composer shows a thread other than `options.thread`. */
   | "other-thread"

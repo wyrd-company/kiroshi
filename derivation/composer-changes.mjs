@@ -37,13 +37,13 @@ export const composerEdits = [
   edit("handle",
     "      insertTextAtEnd: insertComposerTextAtEndStable,\n",
     `      insertTextAtCursor: (text, thread) => {
-        if (composerFormRef.current?.closest("[inert]")) return "no-composer";
+        if (composerFormRef.current?.closest('[inert], [aria-hidden="true"]')) return "no-composer";
         if (thread && (thread.environmentId !== environmentId || thread.threadId !== activeThreadId))
           return "other-thread";
         return insertComposerTextAtCursorStable(text) ? null : "not-accepting";
       },
 `,
-    "Refuses while the composer is out of reach behind Settings or a maximized panel, and refuses a thread it does not show."),
+    "Refuses while Settings, a maximized panel or a dialog covers the composer, by the test the stock composer uses for its own controls, and refuses a thread it does not show."),
   edit("handle-dependency",
     "      insertComposerTextStable,\n      insertComposerTextAtEndStable,\n",
     "      insertComposerTextAtCursorStable,\n",
