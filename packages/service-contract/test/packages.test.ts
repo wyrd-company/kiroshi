@@ -426,16 +426,26 @@ describe("plugin package schema and rules", () => {
     assert.equal(old.issues[0]!.field, "kiroshi.backend.backendContract");
     const current = reading("1.1");
     assert.ok(current.ok);
-    const sharing = (backendContract: string) =>
-      validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, access: { required: ["state.read"], optional: ["shared.read"] }, backend: { ...pkg.kiroshi.backend, backendContract } } });
-    assert.equal(sharing("1.1").ok, false);
-    assert.equal(sharing("1.2").ok, true);
+    // The published schema and the validator agree on what a package that shares data has to declare.
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    const { backend: _, ...frontendOnly } = { ...pkg.kiroshi, frontend: { module: "frontend.mjs" } };
     for (const access of ["shared.read", "shared.write"]) {
-      const { backend: _, ...frontendOnly } = { ...pkg.kiroshi, frontend: { module: "frontend.mjs" }, access: { required: [], optional: [access] } };
-      const refused = validatePluginManifest({ ...pkg, kiroshi: frontendOnly });
-      assert.ok(!refused.ok);
-      assert.deepEqual(refused.issues.map(({ field }) => field), ["kiroshi.backend"]);
+      for (const requested of [{ required: ["state.read", access] }, { required: ["state.read"], optional: [access] }]) {
+        const withBackend = (backendContract: string) => ({ ...pkg.kiroshi, access: requested, backend: { ...pkg.kiroshi.backend, backendContract } });
+        for (const [manifest, expected, field] of [
+          [withBackend("1.1"), false, "kiroshi.backend.backendContract"],
+          [{ ...frontendOnly, access: requested }, false, "kiroshi.backend"],
+          [withBackend("1.2"), true],
+          [withBackend("1.10"), true],
+        ] as const) {
+          const result = validatePluginManifest({ ...pkg, kiroshi: manifest });
+          assert.deepEqual([accepts(manifest), result.ok], [expected, expected], JSON.stringify(manifest.access));
+          if (!result.ok) assert.deepEqual(result.issues.map((issue) => issue.field), [field]);
+        }
+      }
     }
+    const readingConfiguration = { ...frontendOnly, access: { required: ["config.read"] } };
+    assert.deepEqual([accepts(readingConfiguration), validatePluginManifest({ ...pkg, kiroshi: readingConfiguration }).ok], [true, true]);
     // A Controller or Agent that speaks backend contract 1.0 cannot run it.
     const pin = checkPinCompatibility({ controllerRuntime, installed: [], candidate: current.manifest });
     assert.ok(!pin.ok);
