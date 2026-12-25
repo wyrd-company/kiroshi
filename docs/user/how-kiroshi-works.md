@@ -33,4 +33,4 @@ Kiroshi keeps three independent controls separate so installing or enabling a pl
 Every plugin invocation runs inside a disposable worker process with enforced memory, RSS, payload size, host-operation count, and deadline limits.
 
 - **JavaScript backends** run under the target's operating system account and therefore have ambient access to files and stores readable by that account. Whenever a role change widens ambient reach, Kiroshi holds JavaScript backends on that target until an owner confirms the wider exposure.
-- **Standalone WebAssembly backends** require zero imports and one bounded 32-bit linear memory (`memory`), acting strictly through Controller-authorized host operations (`config.read`, `state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, and nested `plugin.invoke`).
+- **Standalone WebAssembly backends** require zero imports and one bounded 32-bit linear memory (`memory`), acting strictly through Controller-authorized host operations (`config.read`, `state.read`, `state.write`, `shared.list`, `shared.read`, `shared.write`, `shared.delete`, `thread.read`, `thread.command`, `connection.call`, and nested `plugin.invoke`).

@@ -230,6 +230,25 @@
         "backend": { "$ref": "#/$defs/BackendEntryPoint" }
       },
       "required": ["pluginId", "hostApi"],
+      "if": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "type": "object",
+            "anyOf": [
+              { "type": "object", "properties": { "required": { "type": "array", "contains": { "enum": ["shared.read", "shared.write"] } } }, "required": ["required"] },
+              { "type": "object", "properties": { "optional": { "type": "array", "contains": { "enum": ["shared.read", "shared.write"] } } }, "required": ["optional"] }
+            ]
+          }
+        },
+        "required": ["access"]
+      },
+      "then": {
+        "$comment": "Only a backend can use shared data, which arrived with backend contract 1.2.",
+        "type": "object",
+        "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([2-9]|[1-9][0-9]+)$" } } } },
+        "required": ["backend"]
+      },
       "anyOf": [
         {
           "type": "object",

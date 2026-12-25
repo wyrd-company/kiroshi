@@ -65,7 +65,7 @@ Triggers run under the pairing user's authority through the same access, enablem
 
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, and a package that uses either must declare it.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, and version `1.2` adds [shared data](#share-data-between-users). A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
@@ -74,7 +74,7 @@ Both runtimes execute inside disposable worker processes under strict memory, me
 Export synchronous functions `invoke(message)` and `resume(outcome)` (never `async` or generator functions). `message` carries `{ operation, input, target, thread? }`, where `target` is `{ kind: "controller" }` or `{ kind: "agent", agentId, environmentId, label? }` and `thread` is the verified `{ environmentId, threadId }` context when present. Return one `[tag, payload]` tuple per step:
 
 - `[0, result]` — return the final JSON result matching the operation's `result` schema.
-- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
+- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `state.read`, `state.write`, `shared.list`, `shared.read`, `shared.write`, `shared.delete`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
 - `[2, { code, message }]` — return a caller-safe plugin error whose `code` starts with `<pluginId>/`.
 
 ### Standalone WebAssembly backend
@@ -84,6 +84,43 @@ Compile a core WebAssembly v1 binary with **zero imports** and **no JavaScript w
 - Export one non-shared 32-bit linear memory named `memory` with an explicit page maximum within `maxMemoryBytes` (default `64 MiB`).
 - Export `alloc(i32) -> i32`, `invoke(i32, i32) -> i32`, and `resume(i32, i32) -> i32`.
 - Return a pointer to a 12-byte little-endian record `[tag, payloadOffset, payloadLength]` pointing to UTF-8 JSON inside `memory`.
+
+### Share data between users
+
+`state.read` and `state.write` keep data for one user. The `shared.*` operations keep entries that every user of your plugin on the same Controller can list, read, change and delete. They work the same on the Controller and on an Agent.
+
+Request `shared.read` to list and read, and `shared.write` to write and delete, and declare a backend with `backendContract` `1.2`. A package without a backend cannot request them. Each user approves both separately from `state.read` and `state.write`, so they know that your plugin shares data.
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `shared.list` | `{ prefix?, after? }` | `{ entries, next }` |
+| `shared.read` | `{ key }` | `{ entry }`, with `null` when there is none |
+| `shared.write` | `{ key, value, expectedRevision }` | `{ written: true, entry }` or `{ written: false, current }` |
+| `shared.delete` | `{ key, expectedRevision }` | `{ deleted: true }` or `{ deleted: false, current }` |
+
+An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records who made the change, and gives your plugin that person's name as `updatedBy: { name }`, or a `name` of `null` when their sign-in provider gives none. Kiroshi never puts a username or email address there, so show something like “Someone” instead.
+
+- **Pass the revision you last read as `expectedRevision`,** or `null` to create a key that must not exist yet. When someone else changed the entry first, nothing is saved and `current` holds the entry as it is, or `null` when it was deleted. Show it to the user instead of trying again with the new revision.
+- **Give each thing its own key,** such as `prompt/<id>`. Changes to different keys never conflict.
+- **`shared.list` returns entries in key order, a page at a time.** While `next` is not `null`, pass it as `after` to get the next page.
+- **A delete is final.** Kiroshi keeps no earlier versions. To offer an undo, keep the value and write it again.
+- **Nobody is notified of a change.** Read again when you need the latest.
+
+A key holds up to 128 characters, a value up to 64 KB of JSON, and all of a plugin's shared entries up to 4 MB. A write past a limit fails with `invalid_input`.
+
+This backend saves an entry and returns what the host answered:
+
+```js
+export function invoke({ input }) {
+  const { id, text, revision } = input;
+  return [1, { operation: "shared.write", input: { key: `prompt/${id}`, value: { text }, expectedRevision: revision } }];
+}
+
+export function resume(outcome) {
+  if (outcome.error) return [2, { code: "example.prompts/not-saved", message: "The prompt could not be saved." }];
+  return [0, outcome.result];
+}
+```
 
 ## 3. Implement frontend contributions (optional)
 

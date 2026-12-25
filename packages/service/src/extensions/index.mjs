@@ -98,6 +98,8 @@ export function createExtensions({
     pairingPolicy,
     connectionExecutor,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(accounts.user(userId), baseRevision, pluginId),
+    sharedUserName: accounts.sharedName,
+    clock,
     log,
   });
   const dispatcher = createOperationDispatcher({
