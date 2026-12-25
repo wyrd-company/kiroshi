@@ -2,6 +2,8 @@
 // - `config.read`: the caller's resolved settings for the calling plugin alone, always read on the
 //   Controller from the invocation's own user, plugin and base revision.
 // - `state.read` / `state.write`: durable per-(userId, pluginId) state kept on the Controller.
+// - `shared.list` / `shared.read` / `shared.write` / `shared.delete`: data every user of the calling
+//   plugin shares, kept on the Controller. The caller's name is recorded here, never by the plugin.
 // - `thread.read` / `thread.command`: verified thread-context enforcement and execution via the
 //   pairing holder (never trusting caller- or plugin-supplied environmentId/threadId/userId).
 // - `connection.call`: owner-configured external service connections with destination policy
@@ -12,6 +14,7 @@ import { join } from "node:path";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { createSafeFetch, DestinationError } from "../extensions/transport.mjs";
+import { createSharedStore } from "./shared-store.mjs";
 
 export const PLUGIN_STATE_FILE = "plugin-state.json";
 export const CONNECTIONS_FILE = "connections.json";
@@ -39,12 +42,15 @@ export function createHostOperations({
   pairingPolicy = null,
   connectionExecutor = null,
   readSettings = null,
+  sharedUserName = () => null,
+  clock = Date.now,
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},
 }) {
   const stateFile = join(dir, PLUGIN_STATE_FILE);
   const connectionsFile = join(dir, CONNECTIONS_FILE);
 
+  const sharedStore = createSharedStore({ dir, clock });
   const stateStore = readRecord(stateFile, { users: {} });
   if (!stateStore.users || typeof stateStore.users !== "object" || Array.isArray(stateStore.users)) {
     stateStore.users = {};
@@ -65,6 +71,13 @@ export function createHostOperations({
       ...extra,
     },
   });
+
+  /** A shared entry as a plugin sees it: who changed it by name only, never by account or email. */
+  const sharedEntry = (entry) => {
+    if (entry === null) return null;
+    const { userId, ...rest } = entry;
+    return { ...rest, updatedBy: { name: sharedUserName(userId) } };
+  };
 
   /**
    * Validates destination URL against `pairingPolicy` when present.
@@ -308,7 +321,7 @@ export function createHostOperations({
 
     /**
      * Builds the host-operation handler map executed on the Controller for local invocations and
-     * Controller-side host ops (`config.read`, `state.read`, `state.write`, `plugin.invoke`, plus local
+     * Controller-side host ops (`config.read`, `state.*`, `shared.*`, `plugin.invoke`, plus local
      * `thread.read`, `thread.command`, `connection.call`).
      */
     createHandlers({ invokeNested, depth = 0, callerContext = null } = {}) {
@@ -343,6 +356,29 @@ export function createHostOperations({
           stateStore.users[userId] = userBucket;
           saveState();
           return { result: { key: input.key, written: true } };
+        },
+
+        async "shared.list"({ pluginId, input }) {
+          return { result: sharedStore.list(pluginId, input, sharedEntry) };
+        },
+
+        async "shared.read"({ pluginId, input }) {
+          return { result: { entry: sharedEntry(sharedStore.read(pluginId, input.key)) } };
+        },
+
+        async "shared.write"({ userId, pluginId, input }) {
+          const { key, value, expectedRevision } = input;
+          if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_STATE_VALUE_BYTES) {
+            return sanitizeError("invalid_input", "Shared value exceeds the maximum allowed size.", { reason: "malformed_request" });
+          }
+          const { outcome, entry, current } = sharedStore.write(pluginId, { key, value, expectedRevision, userId });
+          if (outcome === "full") return sanitizeError("invalid_input", "This plugin's shared data is full. Delete something first.", { reason: "malformed_request" });
+          return { result: outcome === "written" ? { written: true, entry: sharedEntry(entry) } : { written: false, current: sharedEntry(current) } };
+        },
+
+        async "shared.delete"({ pluginId, input }) {
+          const { outcome, current } = sharedStore.delete(pluginId, input);
+          return { result: outcome === "deleted" ? { deleted: true } : { deleted: false, current: sharedEntry(current) } };
         },
 
         async "thread.read"({ userId, thread, input, signal }) {

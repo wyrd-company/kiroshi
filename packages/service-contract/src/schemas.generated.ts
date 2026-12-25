@@ -2490,7 +2490,7 @@ export const API_SCHEMA: unknown = {
 export const AGENT_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.2",
+  "title": "Kiroshi Agent protocol 1.3",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [
     {
@@ -2512,11 +2512,15 @@ export const AGENT_SCHEMA: unknown = {
       "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
     },
     "HostOperationName": {
-      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1.",
+      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2.",
       "enum": [
         "config.read",
         "state.read",
         "state.write",
+        "shared.list",
+        "shared.read",
+        "shared.write",
+        "shared.delete",
         "thread.read",
         "thread.command",
         "connection.call",

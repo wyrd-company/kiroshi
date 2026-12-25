@@ -1453,7 +1453,7 @@ export function createAgents({
             return;
           }
 
-          // Controller-side host operation (`config.read`, `state.read`, `state.write`, `plugin.invoke`).
+          // Controller-side host operation (`config.read`, `state.*`, `shared.*`, `plugin.invoke`).
           const ac = new AbortController();
           hostAborts.add(ac);
           let hostOutcome;
