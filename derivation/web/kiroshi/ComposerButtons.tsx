@@ -261,23 +261,18 @@ function ComposerButtonRegion({
             const active = region?.ownerDocument.activeElement ?? null;
             return active === region?.ownerDocument.body || isInsideComposerFloatingLayer(active) ? anchor : false;
           }}
+          // Outside, a submit sends the message and a dropped file is attached to it.
+          onSubmit={(event) => {
+            event.preventDefault();
+            keep(event);
+          }}
+          onDragEnter={keep}
+          onDragOver={keep}
+          onDragLeave={keep}
+          onDrop={keep}
           {...composerFloatingLayerProps}
         >
-          {open ? (
-            // Outside, a submit sends the message and a dropped file is attached to it.
-            <div
-              onSubmit={(event) => {
-                event.preventDefault();
-                keep(event);
-              }}
-              onDragEnter={keep}
-              onDragOver={keep}
-              onDragLeave={keep}
-              onDrop={keep}
-            >
-              <PopupContent button={open} scope={scope} composerRef={composerRef} focusRequest={focusRequest} onClose={close} />
-            </div>
-          ) : null}
+          {open ? <PopupContent button={open} scope={scope} composerRef={composerRef} focusRequest={focusRequest} onClose={close} /> : null}
         </PopoverPopup>
       </Popover>
     </div>
