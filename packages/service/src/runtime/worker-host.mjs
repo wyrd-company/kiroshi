@@ -380,10 +380,17 @@ export function createWorkerHost({
             },
           });
 
+          // `exit` can arrive before the worker's last message has been read, so it must not fail the call
+          // at once. The second immediate runs after the event loop has polled the control channel again.
+          // This is still needed beside `onEnd`: another process can hold the channel open.
           exitPromise.then(({ code, signal: sig }) => {
-            if (!settled) {
-              failInbox(new Error(`worker_exited:${code ?? "null"}:${sig ?? "none"}`));
-            }
+            setImmediate(() =>
+              setImmediate(() => {
+                if (!settled) {
+                  failInbox(new Error(`worker_exited:${code ?? "null"}:${sig ?? "none"}`));
+                }
+              }),
+            );
           });
 
           // Monitor worker RSS on Linux so off-heap Buffer/ArrayBuffer bombs are bounded too.
