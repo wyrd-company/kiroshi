@@ -98,9 +98,9 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks |
 | `settings-section` | Panel in the plugin's card in **Settings → Plugins**, below its declared settings | `pluginId`, `settings`, `targets` |
 
-`settings-section` needs `contractVersion` `1.1`. The other points accept `1.0` and `1.1`.
+`settings-section` needs `contractVersion` `1.1` or `1.2`. The other points accept `1.0`, `1.1` and `1.2`.
 
-Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, jump to your plugin's card in **Settings → Plugins** with `host.openSettings()`, honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
+Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, jump to your plugin's card in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
 
 ## 4. Validate against the published schemas
 

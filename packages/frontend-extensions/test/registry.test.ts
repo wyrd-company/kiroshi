@@ -148,9 +148,9 @@ describe("duplicates", () => {
 });
 
 describe("contract versions", () => {
-  it("implements 1.1 and also supports 1.0", () => {
-    assert.equal(CONTRACT_VERSION, "1.1");
-    assert.deepEqual(SUPPORTED_CONTRACT_VERSIONS, ["1.0", "1.1"]);
+  it("implements 1.2 and also supports 1.0 and 1.1", () => {
+    assert.equal(CONTRACT_VERSION, "1.2");
+    assert.deepEqual(SUPPORTED_CONTRACT_VERSIONS, ["1.0", "1.1", "1.2"]);
     for (const version of SUPPORTED_CONTRACT_VERSIONS) assert.deepEqual(checkContractVersion(version), { ok: true });
   });
 
@@ -164,7 +164,7 @@ describe("contract versions", () => {
     assert.equal(checkIntegration({ point: "settings-section", contractVersion: "1.0" }).ok, false);
   });
 
-  for (const version of ["2.0", "1.2", "0.9", "0.0"]) {
+  for (const version of ["2.0", "1.3", "0.9", "0.0"]) {
     it(`rejects incompatible ${version} and registers nothing from that plugin`, () => {
       const registry = createRegistry([
         { source: "newer", definition: plugin("versioned", [widget("one")], version) },
@@ -175,7 +175,7 @@ describe("contract versions", () => {
           code: "incompatible-contract-version",
           source: "newer",
           pluginId: "versioned",
-          message: `contract version ${version} is not supported by runtime 1.1`,
+          message: `contract version ${version} is not supported by runtime 1.2`,
         },
       ]);
       assert.deepEqual(registry.plugins.map((entry) => entry.pluginId), [SYNTHETIC_PLUGIN_ID]);
@@ -259,7 +259,7 @@ describe("malformed bundles", () => {
         throw new Error("a future definition shape");
       },
     });
-    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.1"]]);
+    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.2"]]);
     assert.equal(reads, 0, "the contributions getter never runs");
   });
 
@@ -334,7 +334,7 @@ describe("integration declarations", () => {
     assert.deepEqual(checkIntegration({ point: "right-panel-tab", contractVersion: "2.0" }), {
       ok: false,
       code: "incompatible-contract-version",
-      message: "right-panel-tab: contract version 2.0 is not supported by runtime 1.1",
+      message: "right-panel-tab: contract version 2.0 is not supported by runtime 1.2",
     });
     assert.deepEqual(checkIntegration({ point: "sidebar-page", contractVersion: "1" }), {
       ok: false,

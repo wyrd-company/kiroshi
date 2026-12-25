@@ -6,6 +6,7 @@ import type {
   ContributionState,
   FailureCode,
   HostByPoint,
+  InsertComposerTextResult,
   OperationCallOptions,
   OperationCallResult,
   ScopeByPoint,
@@ -221,6 +222,18 @@ export function hostView<P extends ViewPointId>(
         } catch (error) {
           raise("host", error);
           return { ok: false, code: "request_failed", message: "The settings could not be saved." };
+        }
+      };
+    }
+    const insertComposerText = host.insertComposerText;
+    if (typeof insertComposerText === "function") {
+      guarded.insertComposerText = (...args: unknown[]): InsertComposerTextResult => {
+        if (!isCurrent(current)) return { ok: false, reason: "disposed" };
+        try {
+          return insertComposerText.apply(host, args) as InsertComposerTextResult;
+        } catch (error) {
+          raise("host", error);
+          return { ok: false, reason: "not-accepting" };
         }
       };
     }

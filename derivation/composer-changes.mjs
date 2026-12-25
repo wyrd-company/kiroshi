@@ -1,0 +1,53 @@
+// The stock composer's part of the `insertComposerText` host call. derivation/web/kiroshi/composer.ts
+// holds the rest, and derivation/web/kiroshi/activation-react.ts gives it to contributions.
+const edit = (id, anchor, text, reason, mode = "after") => ({
+  id: `composer/${id}`,
+  purpose: "runtime",
+  kind: "edit",
+  file: "apps/web/src/components/chat/ChatComposer.tsx",
+  anchor,
+  text,
+  reason,
+  mode,
+});
+
+export const composerEdits = [
+  edit("import",
+    'import { ComposerStashBadge } from "./ComposerStashBadge";\n',
+    'import { withTrailingBoundary, type KiroshiComposerHandle } from "../../kiroshi/host/composer";\n',
+    "Loads the type and spacing rule of the insert call from Kiroshi."),
+  edit("handle-type",
+    "export interface ChatComposerHandle {\n",
+    "export interface ChatComposerHandle extends KiroshiComposerHandle {\n",
+    "Adds the insert call to the handle the stock app already shares with views beside the composer.", "replace"),
+  edit("insert",
+    "  const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);\n",
+    `  const insertComposerTextAtCursorStable = useStableCallback((text: string) => {
+    if (!canInsertComposerText) return false;
+    const prompt = promptRef.current;
+    const cursor = readLiveComposerSelection().start;
+    const before = /^\\s/.test(text) ? "" : leadingBoundary(prompt, cursor);
+    const inserted = before + withTrailingBoundary(text, prompt.charAt(cursor));
+    // Expanding focuses the end of the prompt, so it goes first and the insertion places the cursor.
+    if (isComposerCollapsedMobile) expandMobileComposer();
+    return applyPromptReplacement(cursor, cursor, inserted);
+  });
+`,
+    "Inserts at the cursor without replacing anything, and refuses when the stock insertion would."),
+  edit("handle",
+    "      insertTextAtEnd: insertComposerTextAtEndStable,\n",
+    `      insertTextAtCursor: (text, thread) => {
+        // From the editor, not the form: a dialog leaves the parents of a live status message unhidden.
+        const editor = composerSurfaceRef.current?.querySelector('[data-testid="composer-editor"]');
+        if (editor?.closest('[inert], [aria-hidden="true"]')) return "no-composer";
+        if (thread && (thread.environmentId !== environmentId || thread.threadId !== activeThreadId))
+          return "other-thread";
+        return insertComposerTextAtCursorStable(text) ? null : "not-accepting";
+      },
+`,
+    "Refuses while Settings, a maximized panel or a dialog covers the composer, by the test the stock composer uses for its own controls, and refuses a thread it does not show."),
+  edit("handle-dependency",
+    "      insertComposerTextStable,\n      insertComposerTextAtEndStable,\n",
+    "      insertComposerTextAtCursorStable,\n",
+    "Lists the callback with the stock handle's other dependencies."),
+];
