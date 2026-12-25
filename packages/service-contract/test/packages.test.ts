@@ -430,6 +430,12 @@ describe("plugin package schema and rules", () => {
       validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, access: { required: ["state.read"], optional: ["shared.read"] }, backend: { ...pkg.kiroshi.backend, backendContract } } });
     assert.equal(sharing("1.1").ok, false);
     assert.equal(sharing("1.2").ok, true);
+    for (const access of ["shared.read", "shared.write"]) {
+      const { backend: _, ...frontendOnly } = { ...pkg.kiroshi, frontend: { module: "frontend.mjs" }, access: { required: [], optional: [access] } };
+      const refused = validatePluginManifest({ ...pkg, kiroshi: frontendOnly });
+      assert.ok(!refused.ok);
+      assert.deepEqual(refused.issues.map(({ field }) => field), ["kiroshi.backend"]);
+    }
     // A Controller or Agent that speaks backend contract 1.0 cannot run it.
     const pin = checkPinCompatibility({ controllerRuntime, installed: [], candidate: current.manifest });
     assert.ok(!pin.ok);

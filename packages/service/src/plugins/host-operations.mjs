@@ -42,7 +42,7 @@ export function createHostOperations({
   pairingPolicy = null,
   connectionExecutor = null,
   readSettings = null,
-  userName = () => null,
+  sharedUserName = () => null,
   clock = Date.now,
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},
@@ -76,7 +76,7 @@ export function createHostOperations({
   const sharedEntry = (entry) => {
     if (entry === null) return null;
     const { userId, ...rest } = entry;
-    return { ...rest, updatedBy: { name: userName(userId) } };
+    return { ...rest, updatedBy: { name: sharedUserName(userId) } };
   };
 
   /**
@@ -359,8 +359,7 @@ export function createHostOperations({
         },
 
         async "shared.list"({ pluginId, input }) {
-          const { entries, next } = sharedStore.list(pluginId, input);
-          return { result: { entries: entries.map(sharedEntry), next } };
+          return { result: sharedStore.list(pluginId, input, sharedEntry) };
         },
 
         async "shared.read"({ pluginId, input }) {

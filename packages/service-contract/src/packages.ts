@@ -434,6 +434,13 @@ export function validatePluginManifest(
     issues.push({ field: "kiroshi", message: "Manifest must declare at least one entry point (`frontend` or `backend`)." });
   }
 
+  if (k.backend === undefined) {
+    // Only a backend can use shared data, and its contract version is what says the plugin needs it.
+    for (const access of ["shared.read", "shared.write"]) {
+      if (declaredAccess.has(access)) issues.push({ field: "kiroshi.backend", message: `Access \`${access}\` needs a backend with \`backendContract\` ${ACCESS_CONTRACT_VERSIONS[access]} or a later minor version.` });
+    }
+  }
+
   let frontend: FrontendEntryPoint | undefined;
   if (k.frontend !== undefined) {
     if (!isRecord(k.frontend)) {

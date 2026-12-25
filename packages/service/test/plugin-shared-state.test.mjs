@@ -56,6 +56,14 @@ describe("the shared store", () => {
     assert.deepEqual(seen, keys);
   });
 
+  test("sizes a page by the entries the plugin gets, not the ones on disk", () => {
+    const store = open();
+    for (let index = 0; index < 100; index += 1) add(store, `p/${index}`, index);
+    const page = store.list(P, {}, ({ userId, ...entry }) => ({ ...entry, updatedBy: { name: "n".repeat(5_000) } }));
+    assert.ok(JSON.stringify(page).length < 256 * 1024 - 8_192);
+    assert.equal(page.next, page.entries.at(-1).key);
+  });
+
   test("a full plugin refuses growth, still accepts tidying, and never limits another plugin", () => {
     const store = open({ maxPluginBytes: 1_000 });
     const { entry } = add(store, "a", "x".repeat(800));
@@ -104,8 +112,9 @@ describe("shared data between people", () => {
     const servers = createFakeServers();
     servers.add(SERVER, "env-a", { label: "Server A" });
     controller = await startController({ scratch, provider, connector: servers.connector });
-    for (const [person, name] of [["ana", "Ana Owner"], ["ben", "Ben Member"], ["cara", "Cara Member"]]) {
+    for (const [person, name] of [["ana", "Ana Owner"], ["ben", "Ben Member"], ["cara", "Cara Member"], ["dan", undefined], ["eve", "eve@example.com"]]) {
       provider.setUser({ sub: person === "ana" ? "owner-1" : person, name, email: `${person}@example.com` });
+      provider.state.tamper = { preferred_username: `${person}@example.com` };
       sessions[person] = (await signIn(controller, provider)).done.body.session;
     }
     agent = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVER, connector: servers.connector, name: "agent-a" });
@@ -190,6 +199,17 @@ export const resume = (outcome) => [0, outcome];
     assert.equal((await allow("cara", ["shared.read"])).status, 200);
     for (const [operation, input] of reads) assert.ok((await shared("cara", operation, input)).result, operation);
     for (const [operation, input] of changes) assert.equal((await call("cara", operation, input)).error?.reason, "access_revoked", operation);
+  });
+
+  test("a person whose sign-in gives no name is unnamed, never shown by username or email", async () => {
+    for (const person of ["dan", "eve"]) {
+      assert.equal((await allow(person, ["shared.write"])).status, 200);
+      assert.equal((await shared(person, "shared.write", { key: person, value: 1, expectedRevision: null })).result.written, true);
+      for (const target of Object.values(TARGETS)) {
+        const { entry } = (await shared("ben", "shared.read", { key: person }, target)).result;
+        assert.deepEqual(entry.updatedBy, { name: null });
+      }
+    }
   });
 
   test("a plugin cannot name who made a change, and an oversized value is refused", async () => {

@@ -89,7 +89,7 @@ Compile a core WebAssembly v1 binary with **zero imports** and **no JavaScript w
 
 `state.read` and `state.write` keep data for one user. The `shared.*` operations keep entries that every user of your plugin on the same Controller can list, read, change and delete. They work the same on the Controller and on an Agent.
 
-Request `shared.read` to list and read, and `shared.write` to write and delete, and declare `backendContract` `1.2`. Each user approves both separately from `state.read` and `state.write`, so they know that your plugin shares data.
+Request `shared.read` to list and read, and `shared.write` to write and delete, and declare a backend with `backendContract` `1.2`. A package without a backend cannot request them. Each user approves both separately from `state.read` and `state.write`, so they know that your plugin shares data.
 
 | Operation | Input | Result |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ Request `shared.read` to list and read, and `shared.write` to write and delete, 
 | `shared.write` | `{ key, value, expectedRevision }` | `{ written: true, entry }` or `{ written: false, current }` |
 | `shared.delete` | `{ key, expectedRevision }` | `{ deleted: true }` or `{ deleted: false, current }` |
 
-An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records who made the change, and gives your plugin that person's name as `updatedBy: { name }`, or a `name` of `null` when their sign-in has none.
+An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records who made the change, and gives your plugin that person's name as `updatedBy: { name }`, or a `name` of `null` when their sign-in provider gives none. Kiroshi never puts a username or email address there, so show something like “Someone” instead.
 
 - **Pass the revision you last read as `expectedRevision`,** or `null` to create a key that must not exist yet. When someone else changed the entry first, nothing is saved and `current` holds the entry as it is, or `null` when it was deleted. Show it to the user instead of trying again with the new revision.
 - **Give each thing its own key,** such as `prompt/<id>`. Changes to different keys never conflict.

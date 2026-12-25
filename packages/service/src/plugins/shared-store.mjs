@@ -36,14 +36,14 @@ export function createSharedStore({ dir, clock = Date.now, maxPluginBytes = MAX_
   return {
     read: entryOf,
 
-    /** One page of entries in key order. `next` is the `after` of the following page. */
-    list(pluginId, { prefix = "", after = "" }) {
+    /** One page of entries in key order, sized as `present` shows them. `next` is the `after` of the following page. */
+    list(pluginId, { prefix = "", after = "" }, present = (entry) => entry) {
       const keys = [...(plugins.get(pluginId)?.entries.keys() ?? [])].filter((key) => key.startsWith(prefix) && key > after).sort();
       const entries = [];
       let bytes = 0;
       for (const key of keys) {
-        const entry = entryOf(pluginId, key);
-        bytes += bytesOf(entry);
+        const entry = present(entryOf(pluginId, key));
+        bytes += bytesOf(entry) + 1; // The comma between entries.
         if (entries.length > 0 && bytes > MAX_PAGE_BYTES) return { entries, next: entries.at(-1).key };
         entries.push(entry);
       }
