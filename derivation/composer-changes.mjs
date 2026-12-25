@@ -2,11 +2,11 @@
 // `readComposerText` host calls. derivation/web/kiroshi/ComposerButtons.tsx draws the buttons.
 // derivation/web/kiroshi/composer.ts holds the rest of the calls, and derivation/web/kiroshi/activation-react.ts
 // gives them to contributions.
-const edit = (id, anchor, text, reason, mode = "after") => ({
+const edit = (id, anchor, text, reason, mode = "after", file = "ChatComposer.tsx") => ({
   id: `composer/${id}`,
   ...(id === "buttons" ? { point: "composer-button", contractVersion: "1.2", purpose: "extension-point" } : { purpose: "runtime" }),
   kind: "edit",
-  file: "apps/web/src/components/chat/ChatComposer.tsx",
+  file: `apps/web/src/components/chat/${file}`,
   anchor,
   text,
   reason,
@@ -63,4 +63,16 @@ export const composerEdits = [
                 />
 `,
     "Shows plugin buttons after the stock attach button, in the room the stock controls leave."),
+  // The stock check for events from the composer's own popups uses `instanceof`, which is false for an
+  // element a plugin parses from HTML in a popped-out window. The composer would take a drop on it.
+  ...[
+    ["popup-import", 'import { useMediaQuery } from "../../hooks/useMediaQuery";\n', 'import { isElementOfAnyWindow } from "../../lib/ownerWindow";\n', "after"],
+    ["popup-scope",
+      "  return target instanceof Element && target.closest(COMPOSER_FLOATING_LAYER_SELECTOR) !== null;\n",
+      "  return isElementOfAnyWindow(target) && target.closest(COMPOSER_FLOATING_LAYER_SELECTOR) !== null;\n", "replace"],
+    ["popup-controls-scope",
+      "    target instanceof Element &&\n    (target.closest('[data-chat-composer-resting-controls=\"true\"]') !== null ||\n",
+      "    isElementOfAnyWindow(target) &&\n    (target.closest('[data-chat-composer-resting-controls=\"true\"]') !== null ||\n", "replace"],
+  ].map(([id, anchor, text, mode]) =>
+    edit(id, anchor, text, "Recognizes a plugin's popup content in a popped-out window as part of the composer's popups.", mode, "composerEventScope.ts")),
 ];

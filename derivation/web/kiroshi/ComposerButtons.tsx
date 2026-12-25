@@ -1,7 +1,7 @@
 // The `composer-button` extension point: plugin buttons beside the stock attach button, a Kiroshi
 // menu for those that do not fit, and the one popup they open.
 import type { ProjectId, ThreadId, EnvironmentId } from "@t3tools/contracts";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
 import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
 import { composerFloatingLayerProps, isInsideComposerFloatingLayer } from "../../components/chat/composerEventScope";
@@ -11,8 +11,9 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu
 import { Popover, PopoverPopup } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { observeResize } from "../../lib/observeResize";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { useThreadShell } from "../../state/entities";
-import { createComposerButtonScope, type ComposerButtonScope, type RegisteredContribution } from "../frontend-extensions/index.ts";
+import { compareContributions, createComposerButtonScope, type ComposerButtonScope, type RegisteredContribution } from "../frontend-extensions/index.ts";
 import type { SuspendedContributionNotice } from "./activation.ts";
 import { useSuspendedContributions } from "./activation-react.ts";
 import { iconMask, visibleComposerButtons, type ComposerButtonWidths } from "./composer-buttons.ts";
@@ -24,6 +25,9 @@ import { ContributionView, UNAVAILABLE_TEXT } from "./ThreadContributions.tsx";
 const CONTROLS = '[data-chat-composer-footer-controls="true"]';
 /** The parts of the stock controls whose size can change on its own, as the stock layout observes them. */
 const CONTROL_PARTS = "[data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label]";
+
+/** Keeps an event in the popup. React would carry it on to the composer's form and the chat around it. */
+const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 type FocusRequest = Pick<PanelFocusRequest, "take" | "cancel">;
 
@@ -115,7 +119,7 @@ export function KiroshiComposerButtons({
   if (threadId === null || contributions.length + suspended.length === 0) return null;
   return (
     <ComposerButtonRegion
-      buttons={[...contributions, ...suspended]}
+      buttons={[...contributions, ...suspended].sort(compareContributions)}
       composerRef={composerRef}
       environmentId={environmentId}
       threadId={threadId}
@@ -232,9 +236,9 @@ function ComposerButtonRegion({
           // Pressing or tabbing to the region's own controls is theirs to handle, and an insert moves
           // focus to the message without ending the popup.
           const event = details.event;
-          const to = event instanceof FocusEvent ? event.relatedTarget : event.target;
+          const to = /^(focus|blur)/.test(event.type) ? (event as FocusEvent).relatedTarget : event.target;
           if (
-            to instanceof Element &&
+            isElementOfAnyWindow(to) &&
             (region?.contains(to) || (details.reason === "focus-out" && to.closest('[data-testid="composer-editor"]')))
           ) {
             details.cancel();
@@ -260,12 +264,16 @@ function ComposerButtonRegion({
           {...composerFloatingLayerProps}
         >
           {open ? (
-            // React carries events out of the popup to the composer's form, where a submit sends the message.
+            // Outside, a submit sends the message and a dropped file is attached to it.
             <div
               onSubmit={(event) => {
                 event.preventDefault();
-                event.stopPropagation();
+                keep(event);
               }}
+              onDragEnter={keep}
+              onDragOver={keep}
+              onDragLeave={keep}
+              onDrop={keep}
             >
               <PopupContent button={open} scope={scope} composerRef={composerRef} focusRequest={focusRequest} onClose={close} />
             </div>
