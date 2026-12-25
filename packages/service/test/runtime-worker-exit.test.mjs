@@ -71,6 +71,8 @@ async function setupExitSeenFirst(t, afterExit) {
 // Node.js can emit a child's `exit` before delivering what the child wrote, when several children end
 // close together, and a poll of the event loop can return without reading the channel.
 test("a reply written before the worker exited is reported when it is delivered after `exit`", { skip: process.platform !== "linux" }, async (t) => {
+  // With the clock stopped, only event loop turns decide the order, however long the test process pauses.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { host, modulePath, invoke } = await setupExitSeenFirst(t, (child) => {
     holdEvents(child.stdio[4], 20);
   });
