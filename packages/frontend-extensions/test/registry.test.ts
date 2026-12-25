@@ -184,16 +184,18 @@ describe("contract versions", () => {
     assert.equal(accepts(image("é".repeat(room / 2 + 1))), false, "the limit counts bytes, not characters");
     assert.equal(accepts(image("\ud800")), false, "a lone surrogate has no UTF-8 form");
 
-    // Node has no XML parser, so this stands in for the browser's answer to a malformed image.
+    // Node has no XML parser, so this stands in for the browser's answers.
     class DOMParser {
       parseFromString(text: string) {
-        return { documentElement: { localName: "svg" }, querySelector: () => (text.includes("broken") ? {} : null) };
+        const namespaceURI = text.includes("data-xmlns") ? null : "http://www.w3.org/2000/svg";
+        return { documentElement: { localName: "svg", namespaceURI }, querySelector: () => (text.includes("broken") ? {} : null) };
       }
     }
     Object.assign(globalThis, { DOMParser });
     t.after(() => Reflect.deleteProperty(globalThis, "DOMParser"));
     assert.equal(accepts(image("whole")), true);
     assert.equal(accepts(image("broken")), false);
+    assert.equal(accepts(image("whole").replace("xmlns", "data-xmlns")), false, "the root is not in the SVG namespace");
   });
 
   for (const version of ["2.0", "1.3", "0.9", "0.0"]) {

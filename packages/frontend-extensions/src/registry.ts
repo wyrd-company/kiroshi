@@ -217,7 +217,8 @@ function isSvgIcon(value: unknown): value is string {
   // A browser draws nothing for an image it cannot parse. Outside a browser there is no parser to ask, and nothing is drawn.
   if (typeof DOMParser === "undefined") return true;
   const parsed = new DOMParser().parseFromString(value, "image/svg+xml");
-  return parsed.documentElement.localName === "svg" && parsed.querySelector("parsererror") === null;
+  const { localName, namespaceURI } = parsed.documentElement;
+  return localName === "svg" && namespaceURI === "http://www.w3.org/2000/svg" && parsed.querySelector("parsererror") === null;
 }
 
 export function isValidPluginId(value: unknown): value is string {

@@ -182,7 +182,7 @@ export interface SettingsSectionDeclaration {
   readonly manages?: readonly SettingKey[];
 }
 
-/** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. The host also checks what a schema cannot: the image has at most 8192 bytes in UTF-8, and it is well-formed XML. */
+/** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. A schema can check little of this, so the host also counts at most 8192 bytes in UTF-8, and has the browser parse the image: it must be well-formed XML with an `svg` element in the SVG namespace at its root. */
 export type SvgIcon = string;
 
 /** A composer button contribution without its `mount` function, which fills the popup the button opens. */
@@ -310,8 +310,8 @@ export const SETTING_KEY_PATTERN = new RegExp("^[A-Za-z][A-Za-z0-9._-]*$", "u");
 export const SETTING_KEY_MAX_LENGTH = 64;
 /** The most setting keys one settings section can claim. */
 export const SETTINGS_MANAGES_MAX = 128;
-/** A standalone SVG image. */
-export const ICON_PATTERN = new RegExp("^(?:<\\?xml\\s[^>]*\\?>)?(?:\\s|<!--(?:(?!-->)[\\s\\S])*-->|<!DOCTYPE\\s[^>]*>)*<svg\\s[^>]*xmlns=[\"']http://www\\.w3\\.org/2000/svg[\"'][\\s\\S]*</svg>\\s*$", "u");
+/** The namespace every standalone SVG image declares. */
+export const ICON_PATTERN = new RegExp("http://www\\.w3\\.org/2000/svg", "u");
 /** The largest icon, in UTF-8 bytes. */
 export const ICON_MAX_BYTES = 8192;
 /** The longest text field value. */
