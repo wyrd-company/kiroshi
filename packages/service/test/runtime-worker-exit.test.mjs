@@ -36,20 +36,28 @@ function blockUntilExited(pid) {
   }
 }
 
-// Node.js can emit a child's `exit` before delivering what the child wrote, when several children end
-// close together. This forces that order: once the worker has exited with its reply still unread, it
-// emits `exit` ahead of the read.
-test("a reply written before the worker exited is reported when `exit` is seen first", { skip: process.platform !== "linux" }, async (t) => {
+/** Sets up a worker whose `exit` is emitted once it has exited, ahead of the read of its reply. */
+async function setupExitSeenFirst(t, afterExit) {
   let child = null;
   const capture = (message) => {
     child = message.process;
   };
   subscribe("child_process", capture);
   t.after(() => unsubscribe("child_process", capture));
-  const { host, modulePath, invoke } = await setup(t, ECHO, (phase) => {
+  return setup(t, ECHO, (phase) => {
     if (phase !== "after_send_module") return;
     blockUntilExited(child.pid);
     child.emit("exit", 0, null);
+    afterExit(child);
+  });
+}
+
+// Node.js can emit a child's `exit` before delivering what the child wrote, when several children end
+// close together, and a poll of the event loop can return without reading the channel.
+test("a reply written before the worker exited is reported when it is delivered after `exit`", { skip: process.platform !== "linux" }, async (t) => {
+  const { host, modulePath, invoke } = await setupExitSeenFirst(t, (child) => {
+    child.stdio[4].pause();
+    setTimeout(() => child.stdio[4].resume(), 100);
   });
 
   const invoked = await invoke();
@@ -58,6 +66,16 @@ test("a reply written before the worker exited is reported when `exit` is seen f
 
   const validated = await host.validateBackend({ pluginId: "example.exit", backend: { runtime: "javascript", backendContract: "1.0", module: modulePath } });
   assert.equal(validated.ok, true, validated.error?.message);
+});
+
+test("a reply is read when the event loop was blocked past the wait that follows `exit`", { skip: process.platform !== "linux" }, async (t) => {
+  const { invoke } = await setupExitSeenFirst(t, () => {
+    // Queued behind the host's own `exit` handling, so its timer is already running.
+    queueMicrotask(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_500));
+  });
+
+  const invoked = await invoke();
+  assert.equal(invoked.outcome, "result", invoked.error?.message);
 });
 
 for (const killAt of ["after_spawn_bootstrap", "after_send_module"]) {

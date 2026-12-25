@@ -36,6 +36,8 @@ import { isProcessRunning, readProcessRssBytes, terminateMatchingProcess } from 
 
 const BOOTSTRAP_PATH = fileURLToPath(new URL("./worker-bootstrap.mjs", import.meta.url));
 const CONTROL_OVERHEAD_BYTES = 4096;
+// How long an exited worker's control channel may stay open before the call fails without its end.
+const EXIT_CHANNEL_GRACE_MS = 1000;
 const SUPPORTED_RUNTIMES = new Set(["javascript", "wasm"]);
 
 /** Resolves a package-relative backend module path and blocks path traversal or symlink escapes. */
@@ -158,6 +160,7 @@ export function createWorkerHost({
     let deadlineTimer = null;
     let startupTimer = null;
     let rssInterval = null;
+    let exitTimer = null;
     let settled = false;
     let settleOutcome = null;
     let resolveDone = null;
@@ -218,6 +221,7 @@ export function createWorkerHost({
         clearInterval(rssInterval);
         rssInterval = null;
       }
+      if (exitTimer !== null) clearTimeout(exitTimer);
       killWorkerNow();
       wakeInbox?.(new Error("settled"));
       resolveDone(finalized);
@@ -380,17 +384,17 @@ export function createWorkerHost({
             },
           });
 
-          // `exit` can arrive before the worker's last message has been read, so it must not fail the call
-          // at once. The second immediate runs after the event loop has polled the control channel again.
-          // This is still needed beside `onEnd`: another process can hold the channel open.
+          // `exit` can arrive before the worker's last message has been read, so it does not fail the call.
+          // The channel's end does, after every message: see `onEnd`. This fallback is for a channel that
+          // another process holds open. A blocked event loop can run an overdue timer before it reads, so
+          // the fallback lets it poll once more.
           exitPromise.then(({ code, signal: sig }) => {
-            setImmediate(() =>
+            if (settled) return;
+            exitTimer = setTimeout(() => {
               setImmediate(() => {
-                if (!settled) {
-                  failInbox(new Error(`worker_exited:${code ?? "null"}:${sig ?? "none"}`));
-                }
-              }),
-            );
+                if (!settled) failInbox(new Error(`worker_exited:${code ?? "null"}:${sig ?? "none"}`));
+              });
+            }, EXIT_CHANNEL_GRACE_MS);
           });
 
           // Monitor worker RSS on Linux so off-heap Buffer/ArrayBuffer bombs are bounded too.
