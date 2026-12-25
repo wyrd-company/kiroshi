@@ -137,7 +137,7 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 
 `settings-section` needs `contractVersion` `1.1` or `1.2`. The other points accept `1.0`, `1.1` and `1.2`.
 
-Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, jump to your plugin's card in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
+Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, jump to your plugin's card in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), read the message box, open your own right panel tab or a project file, show a notification or start a thread with a prompt (also from `1.2`, see [Acting in T3 Code](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#acting-in-t3-code)), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
 
 ## 4. Validate against the published schemas
 

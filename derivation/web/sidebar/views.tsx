@@ -173,7 +173,7 @@ function SidebarWidget({ contribution, scope, restoreFocus, closeMobile, onHide 
   readonly onHide: () => void;
 }) {
   const navigation = useContributionNavigation(contribution.pluginId, closeMobile);
-  const hostBridge = useContributionHostBridge(contribution.pluginId);
+  const hostBridge = useContributionHostBridge(contribution.pluginId, closeMobile);
   return (
     <section aria-label={contribution.title} data-kiroshi-sidebar-widget={contribution.qualifiedId}>
       <MountedView<"sidebar-widget">

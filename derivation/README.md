@@ -178,9 +178,9 @@ The [thread contribution edits](thread-contributions.mjs) add a widget region af
 
 The default build has an empty registry and no synthetic fixture API. `node --test scripts/thread-panel-focus.test.mjs scripts/thread-panel-storage.test.mjs scripts/frontend-registry.test.mjs` verifies panel focus, persistence, and registry behavior. For a synthetic extension build (for example, during a thin Desktop version-bump or final epic acceptance smoke check), build with `--change-set derivation/fixtures/thread-panels-change-set.mjs` or `--change-set derivation/fixtures/combined-change-set.mjs`.
 
-### Composer text insertion
+### Composer text and app actions
 
-The [composer edits](composer-changes.mjs) add `insertTextAtCursor` to the handle the stock composer shares with the views beside it. It refuses text during dictation and for questions without a typed answer, as stock insertions do, and while Settings, a maximized panel, or a dialog or sheet covers the composer. [`composer.ts`](web/kiroshi/composer.ts) answers the `insertComposerText` host call through that handle, and `useContributionHostBridge` gives the call to every view contribution. `node --test scripts/composer-insert.test.mjs` verifies the refusals and spacing.
+The [composer edits](composer-changes.mjs) add `refuses` and `insertTextAtCursor` to the handle the stock composer shares with the views beside it. `refuses` answers for another thread, and while Settings, a maximized panel, or a dialog or sheet covers the composer. `insertTextAtCursor` takes no text during dictation and for questions without a typed answer, as stock insertions do. [`composer.ts`](web/kiroshi/composer.ts) answers the `insertComposerText` and `readComposerText` host calls through that handle. [`app-actions.ts`](web/kiroshi/app-actions.ts) checks what plugins pass to `openFile`, `notify` and `startThread`. `useContributionHostBridge` connects these and `openPanelTab` to the stock right panel, notifications and new-thread handler, and gives them to every view contribution. `node --test scripts/composer-insert.test.mjs scripts/app-actions.test.mjs` verifies the refusals, spacing and argument rules.
 
 ### Sidebar extensions
 

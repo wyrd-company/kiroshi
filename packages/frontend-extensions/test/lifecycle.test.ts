@@ -658,6 +658,70 @@ describe("composer text insertion", () => {
   });
 });
 
+describe("app actions", () => {
+  it("pass through while mounted, contain the host's errors and do nothing once the contribution ends", async () => {
+    let host: MountContext<"sidebar-widget">["host"] | undefined;
+    const calls: unknown[][] = [];
+    const errors: ContributionErrorEvent[] = [];
+    let broken = false;
+    const record = (name: string, args: unknown[]) => {
+      if (broken) throw new Error("synthetic");
+      calls.push([name, ...args]);
+    };
+    const thread = { environmentId: "env", threadId: "thread" };
+    const project = { environmentId: "env", projectId: "project" };
+    const started = { ok: true, thread, promptUsed: true } as const;
+    const view = hostView(
+      createRegistry([
+        {
+          source: "test",
+          definition: {
+            pluginId: "test.plugin",
+            contractVersion: "1.2",
+            contributions: [{ point: "sidebar-widget", id: "probe", title: "Probe", mount: (context: MountContext<"sidebar-widget">) => void (host = context.host) }],
+          },
+        },
+      ]).contributions("sidebar-widget")[0]!,
+      {
+        element: fakeContainer().element,
+        scope: { activeThread: null, activeProject: null },
+        host: {
+          reportError() {},
+          openThread() {},
+          openPage() {},
+          openPanelTab: (...args) => record("openPanelTab", args),
+          openFile: (...args) => record("openFile", args),
+          notify: (...args) => record("notify", args),
+          readComposerText: (...args) => (record("readComposerText", args), { ok: true, text: "Draft" }),
+          startThread: async (...args) => (record("startThread", args), started),
+        },
+        onError: (event) => errors.push(event),
+      },
+    );
+    const act = async () => {
+      host!.openPanelTab!("notes", { thread });
+      host!.openFile!("src/a.ts", { thread, line: 3 });
+      host!.notify!({ title: "Saved" });
+      return [host!.readComposerText!({ thread }), await host!.startThread!(project, { prompt: "Review this" })];
+    };
+    assert.deepEqual(await act(), [{ ok: true, text: "Draft" }, started]);
+    assert.deepEqual(calls, [
+      ["openPanelTab", "notes", { thread }],
+      ["openFile", "src/a.ts", { thread, line: 3 }],
+      ["notify", { title: "Saved" }],
+      ["readComposerText", { thread }],
+      ["startThread", project, { prompt: "Review this" }],
+    ]);
+    broken = true;
+    assert.deepEqual(await act(), [{ ok: false, reason: "no-composer" }, { ok: false, reason: "failed" }]);
+    assert.deepEqual(errors.map((event) => event.phase), Array(5).fill("host"));
+    broken = false;
+    view.dispose();
+    assert.deepEqual(await act(), [{ ok: false, reason: "disposed" }, { ok: false, reason: "disposed" }]);
+    assert.equal(calls.length, 5);
+  });
+});
+
 describe("settings section writes", () => {
   const failure = { ok: false, code: "validation_failed", message: "Too high.", conflicts: [{ code: "invalid_setting_value" }] } as const;
 
