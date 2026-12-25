@@ -36,6 +36,22 @@ function blockUntilExited(pid) {
   }
 }
 
+/**
+ * Withholds what a stream delivers for a number of event loop turns, so a pause in the test process cannot
+ * bring it forward. Pausing the stream would not do: Node.js resumes a child's streams when it exits.
+ */
+function holdEvents(stream, turns) {
+  const { emit } = stream;
+  const held = [];
+  stream.emit = (...event) => (["data", "end"].includes(event[0]) ? held.push(event) > 0 : emit.apply(stream, event));
+  const wait = () => {
+    if ((turns -= 1) > 0) return void setImmediate(wait);
+    stream.emit = emit;
+    for (const event of held) stream.emit(...event);
+  };
+  setImmediate(wait);
+}
+
 /** Sets up a worker whose `exit` is emitted once it has exited, ahead of the read of its reply. */
 async function setupExitSeenFirst(t, afterExit) {
   let child = null;
@@ -56,8 +72,7 @@ async function setupExitSeenFirst(t, afterExit) {
 // close together, and a poll of the event loop can return without reading the channel.
 test("a reply written before the worker exited is reported when it is delivered after `exit`", { skip: process.platform !== "linux" }, async (t) => {
   const { host, modulePath, invoke } = await setupExitSeenFirst(t, (child) => {
-    child.stdio[4].pause();
-    setTimeout(() => child.stdio[4].resume(), 100);
+    holdEvents(child.stdio[4], 20);
   });
 
   const invoked = await invoke();
