@@ -182,7 +182,7 @@ export interface SettingsSectionDeclaration {
   readonly manages?: readonly SettingKey[];
 }
 
-/** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. */
+/** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. The host also checks what a schema cannot: the image has at most 8192 bytes in UTF-8, and it is well-formed XML. */
 export type SvgIcon = string;
 
 /** A composer button contribution without its `mount` function, which fills the popup the button opens. */
@@ -311,9 +311,9 @@ export const SETTING_KEY_MAX_LENGTH = 64;
 /** The most setting keys one settings section can claim. */
 export const SETTINGS_MANAGES_MAX = 128;
 /** A standalone SVG image. */
-export const ICON_PATTERN = new RegExp("^\\s*<svg\\s[^>]*xmlns=[\"']http://www\\.w3\\.org/2000/svg[\"'][\\s\\S]*</svg>\\s*$", "u");
-/** The longest icon. */
-export const ICON_MAX_LENGTH = 8192;
+export const ICON_PATTERN = new RegExp("^(?:<\\?xml\\s[^>]*\\?>)?(?:\\s|<!--(?:(?!-->)[\\s\\S])*-->|<!DOCTYPE\\s[^>]*>)*<svg\\s[^>]*xmlns=[\"']http://www\\.w3\\.org/2000/svg[\"'][\\s\\S]*</svg>\\s*$", "u");
+/** The largest icon, in UTF-8 bytes. */
+export const ICON_MAX_BYTES = 8192;
 /** The longest text field value. */
 export const FIELD_TEXT_MAX_LENGTH = 200;
 /** The most choices a choice field can declare. */

@@ -63,7 +63,7 @@ const LIMIT_CONSTANTS: readonly (readonly [name: string, pointer: string, descri
   ["SETTING_KEY_MAX_LENGTH", "/$defs/SettingKey/maxLength", "The longest setting key."],
   ["SETTINGS_MANAGES_MAX", "/$defs/SettingsSectionDeclaration/properties/manages/maxItems", "The most setting keys one settings section can claim."],
   ["ICON_PATTERN", "/$defs/SvgIcon/pattern", "A standalone SVG image."],
-  ["ICON_MAX_LENGTH", "/$defs/SvgIcon/maxLength", "The longest icon."],
+  ["ICON_MAX_BYTES", "/$defs/SvgIcon/maxLength", "The largest icon, in UTF-8 bytes."],
   ["FIELD_TEXT_MAX_LENGTH", "/$defs/FieldText/maxLength", "The longest text field value."],
   ["FIELD_CHOICES_MAX", "/$defs/ChoiceFieldDeclaration/properties/choices/maxItems", "The most choices a choice field can declare."],
   ["REPORTED_MESSAGE_MAX_LENGTH", "/$defs/ReportedMessage/maxLength", "The longest message a plugin can report."],

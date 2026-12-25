@@ -175,6 +175,27 @@ describe("contract versions", () => {
     assert.equal(registry.contributions("composer-button")[0]?.icon, icon);
   });
 
+  it("checks what the schema cannot say about an icon", (t) => {
+    const image = (text: string) => `<svg xmlns="http://www.w3.org/2000/svg"><title>${text}</title></svg>`;
+    const room = 8192 - image("").length;
+    const accepts = (icon: string) =>
+      createRegistry([{ source: "test", definition: plugin("p", [{ point: "composer-button", id: "button", title: "Button", icon, mount() {} }], "1.2") }]).diagnostics.length === 0;
+    assert.equal(accepts(image("x".repeat(room))), true);
+    assert.equal(accepts(image("é".repeat(room / 2 + 1))), false, "the limit counts bytes, not characters");
+    assert.equal(accepts(image("\ud800")), false, "a lone surrogate has no UTF-8 form");
+
+    // Node has no XML parser, so this stands in for the browser's answer to a malformed image.
+    class DOMParser {
+      parseFromString(text: string) {
+        return { documentElement: { localName: "svg" }, querySelector: () => (text.includes("broken") ? {} : null) };
+      }
+    }
+    Object.assign(globalThis, { DOMParser });
+    t.after(() => Reflect.deleteProperty(globalThis, "DOMParser"));
+    assert.equal(accepts(image("whole")), true);
+    assert.equal(accepts(image("broken")), false);
+  });
+
   for (const version of ["2.0", "1.3", "0.9", "0.0"]) {
     it(`rejects incompatible ${version} and registers nothing from that plugin`, () => {
       const registry = createRegistry([

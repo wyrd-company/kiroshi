@@ -21,7 +21,7 @@ import {
   SETTING_KEY_MAX_LENGTH,
   SETTING_KEY_PATTERN,
   COMPOSER_BUTTON_MEMBERS,
-  ICON_MAX_LENGTH,
+  ICON_MAX_BYTES,
   ICON_PATTERN,
   SETTINGS_MANAGES_MAX,
   SETTINGS_SECTION_MEMBERS,
@@ -210,6 +210,14 @@ function titleProblem(value: unknown): string | null {
   if (codePointLength(value) > TITLE_MAX_LENGTH) return `must be at most ${TITLE_MAX_LENGTH} characters`;
   if (CONTROL_CHARACTER.test(value)) return "must not contain control characters";
   return null;
+}
+
+function isSvgIcon(value: unknown): value is string {
+  if (typeof value !== "string" || /\p{Surrogate}/u.test(value) || new TextEncoder().encode(value).length > ICON_MAX_BYTES || !ICON_PATTERN.test(value)) return false;
+  // A browser draws nothing for an image it cannot parse. Outside a browser there is no parser to ask, and nothing is drawn.
+  if (typeof DOMParser === "undefined") return true;
+  const parsed = new DOMParser().parseFromString(value, "image/svg+xml");
+  return parsed.documentElement.localName === "svg" && parsed.querySelector("parsererror") === null;
 }
 
 export function isValidPluginId(value: unknown): value is string {
@@ -470,8 +478,8 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
         invalid(`manages must list at most ${SETTINGS_MANAGES_MAX} distinct valid setting keys`);
       }
     }
-    if (value.point === "composer-button" && (typeof value.icon !== "string" || codePointLength(value.icon) > ICON_MAX_LENGTH || !ICON_PATTERN.test(value.icon))) {
-      invalid(`icon must be a standalone <svg> image with its xmlns, at most ${ICON_MAX_LENGTH} characters`);
+    if (value.point === "composer-button" && !isSvgIcon(value.icon)) {
+      invalid(`icon must be a standalone, well-formed <svg> image with its xmlns, at most ${ICON_MAX_BYTES} bytes in UTF-8`);
     }
   } else {
     for (const problem of fieldProblems(value)) invalid(problem);

@@ -334,10 +334,10 @@
       "additionalProperties": false
     },
     "SvgIcon": {
-      "description": "A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters.",
+      "description": "A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. The host also checks what a schema cannot: the image has at most 8192 bytes in UTF-8, and it is well-formed XML.",
       "type": "string",
       "maxLength": 8192,
-      "pattern": "^\\s*<svg\\s[^>]*xmlns=[\"']http://www\\.w3\\.org/2000/svg[\"'][\\s\\S]*</svg>\\s*$"
+      "pattern": "^(?:<\\?xml\\s[^>]*\\?>)?(?:\\s|<!--(?:(?!-->)[\\s\\S])*-->|<!DOCTYPE\\s[^>]*>)*<svg\\s[^>]*xmlns=[\"']http://www\\.w3\\.org/2000/svg[\"'][\\s\\S]*</svg>\\s*$"
     },
     "ComposerButtonDeclaration": {
       "description": "A composer button contribution without its `mount` function, which fills the popup the button opens.",
