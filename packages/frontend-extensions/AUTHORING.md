@@ -149,6 +149,28 @@ button.onclick = async () => {
 
 Call it only when the user asks for it. Pass `thread` whenever you wait for something first, so the text cannot land in a thread the user opened in the meantime. Use `scope.activeThread` in a sidebar widget. The call answers `no-composer` when the user cannot reach a composer: on a sidebar page, which replaces the conversation, and while Settings, a maximized right panel or a dialog covers it. In a narrow window the right panel and the sidebar open over the conversation, so contributions in them cannot insert there. The [runtime design](../../docs/technical-designs/frontend-extension-runtime.yml) lists every reason.
 
+## Acting in T3 Code
+
+These calls also arrived with contract version `1.2`. Like inserting text, they are for something the user just did in your contribution, not for mounting or updating.
+
+| Call | What it does |
+| --- | --- |
+| `host.readComposerText({ thread })` | Returns the unsent text of the message box beside your contribution, as `{ ok: true, text }`. It refuses with `no-composer`, `other-thread` or `disposed`, under the same rules as inserting. It reads once: there is no feed of what the user types. |
+| `host.openPanelTab(tabId, { thread })` | Opens one of your plugin's `right-panel-tab` contributions in a thread's right panel, or shows it when it is already open. |
+| `host.openFile(path, { thread, line })` | Opens a file in a thread's right panel. `path` is relative to the thread's workspace and stays inside it. |
+| `host.notify({ type, title, description })` | Shows a notification. `type` is `info`, `success`, `warning` or `error`. Both texts are plain text. |
+| `host.startThread(project, { prompt })` | Opens a draft in a project with your prompt in it, for the user to send. It never sends it. |
+
+```ts
+button.onclick = async () => {
+  if (!scope.project) return;
+  const result = await host.startThread!(scope.project, { prompt: "Review the open pull requests." });
+  if (result.ok && !result.promptUsed) host.notify!({ type: "warning", title: "The new thread already had text in it." });
+};
+```
+
+T3 Code never overwrites what the user wrote. When a project's draft already holds text, `startThread` opens another draft. `promptUsed` is `false` when the draft it opened holds other text, so your prompt was left out. `openPanelTab` and `openFile` change the right panel of the thread you name and do not switch to that thread: call `host.openThread(thread)` for that. A tab ID your plugin does not have, a path outside the workspace or a notification without a title opens nothing and is reported in the browser console.
+
 ## Lifecycle, hiding, failures, and cleanup
 
 - Always honor `signal` (`AbortSignal`) in asynchronous work and event listeners, and return a `dispose()` handler for any timers or subscriptions you create. Never attach global listeners to `window` or `document`, so stock Desktop keyboard shortcuts continue working.

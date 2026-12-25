@@ -96,7 +96,7 @@ proposed-design:
     - Errors from a contribution go to the host's error handler, which writes them to the console by default, and never reach the stock code that called the host.
     - After disposal, failure or suspension, the contribution's host calls have no effect.
 
-    The host calls are `reportError(message)`, which fails the contribution with `reported` and shows its message without surrounding whitespace, shortened to 200 characters without splitting one; `openThread(thread)`; `openPage(pageId, location)`, which opens one of the same plugin's pages; `openSettings()`, which opens `Settings → Plugins` scrolled to and focused on the calling plugin's card; and `insertComposerText(text, { thread })`, described below. A page's host adds `navigate(location, { replace })`, which moves within the page's own route. A right panel tab's host adds `close()`. A `settings-section` host (`SettingsSectionHost`) adds `updateSettings(patch, options)` and `resetSetting(key)`, which write through `PUT /api/configuration/personal` and serialize overlapping calls per window in FIFO order (reading the latest `personal.revision` before each request so concurrent calls from one view never collide on their own stale revision). All view contributions and thread fields also receive `callOperation`, `activeTargets`, `onActiveTargetsChange` (with optional human-readable `label` on Agent targets), `getSettings`, and `onSettingsChange` (scoped strictly to the calling plugin's own effective settings snapshot) when served by an active Kiroshi service.
+    The host calls are `reportError(message)`, which fails the contribution with `reported` and shows its message without surrounding whitespace, shortened to 200 characters without splitting one; `openThread(thread)`; `openPage(pageId, location)`, which opens one of the same plugin's pages; `openSettings()`, which opens `Settings → Plugins` scrolled to and focused on the calling plugin's card; and the calls that act in T3 Code, `insertComposerText`, `readComposerText`, `openPanelTab`, `openFile`, `notify` and `startThread`, described below. A page's host adds `navigate(location, { replace })`, which moves within the page's own route. A right panel tab's host adds `close()`. A `settings-section` host (`SettingsSectionHost`) adds `updateSettings(patch, options)` and `resetSetting(key)`, which write through `PUT /api/configuration/personal` and serialize overlapping calls per window in FIFO order (reading the latest `personal.revision` before each request so concurrent calls from one view never collide on their own stale revision). All view contributions and thread fields also receive `callOperation`, `activeTargets`, `onActiveTargetsChange` (with optional human-readable `label` on Agent targets), `getSettings`, and `onSettingsChange` (scoped strictly to the calling plugin's own effective settings snapshot) when served by an active Kiroshi service.
 
     ```ts
     export interface SettingsTargetStatus {
@@ -164,7 +164,17 @@ proposed-design:
       - `empty-text`: there is nothing to insert.
       - `disposed`: the contribution has ended.
 
-    A contribution calls it only for a user's action, never while mounting or updating.
+    The other calls that act in T3 Code use what the stock app does for the same action:
+
+    - `readComposerText({ thread })` returns `{ ok: true, text }` with the unsent text of the same composer `insertComposerText` uses, or `{ ok: false, reason }` with `no-composer`, `other-thread` or `disposed` under the same rules. The text holds the user's references in the stock notation. It is one read for one action; the host offers no subscription to what the user types.
+    - `openPanelTab(tabId, { thread })` opens the calling plugin's own right panel tab, or shows it when it is open.
+    - `openFile(path, { thread, line })` opens a file in the right panel. The host refuses an absolute path and one that leaves the workspace.
+    - `notify({ type, title, description })` shows a stock notification. The host takes plain text only and shortens a title over 200 characters and a description over 1,000.
+    - `startThread(project, { prompt })` opens a draft in the project and never sends it. The stock app keeps text a user already wrote: it opens another draft when the project's draft holds some. The call resolves with `{ ok: true, thread, promptUsed }`, where `promptUsed` says whether the draft holds the prompt, or with `{ ok: false, reason }`: `unknown-project`, `failed` or `disposed`. It never rejects.
+
+    `openPanelTab` and `openFile` change the right panel of the thread they name and do not navigate to it. From a sidebar that covers the page, these and `startThread` close the sidebar first, so the user sees the result. An argument the host refuses goes to the error handler and changes nothing.
+
+    A contribution makes these calls only for a user's action, never while mounting or updating.
 
     A thread field's `observe` receives the listed threads, a `sink` and a `signal`, and returns an observer with optional `update` and `dispose` members, nothing, or a promise of either, which settles under the mount rules. `hostThreadField` applies the view rules for failure, suspension, disposal and late calls to fields. It calls `update` with each new list of threads and drops the values of threads that are no longer listed. A field without `update` is observed again with the new list.
   failure-and-availability: |
