@@ -93,10 +93,10 @@ A `composer-button` opens a popup beside the message the user is writing. It arr
 ```
 
 - **Placement:** users can always reach your button from the message box, but its icon is not always visible. When space is short, Kiroshi moves buttons into its own menu, starting with the last ones by `order`.
-- **Icon:** use a standalone SVG with its `xmlns` and `viewBox`, at most 8192 characters. Kiroshi draws its shape in one color that fits the theme, so colors in the image are ignored and only its opacity counts.
+- **Icon:** use a standalone SVG with its `xmlns` and `viewBox`, well-formed and at most 8192 bytes in UTF-8. An SVG file's text works as it is, including its XML declaration. Kiroshi draws its shape in one color that fits the theme, so colors in the image are ignored and only its opacity counts.
 - **Popup:** `mount` runs each time the popup opens, and `dispose` each time it closes. Keep anything you need next time outside the instance. Inserting text leaves the popup open, so call `host.close()` when you are done.
 - **Focus:** return `focus` to put the cursor in your search field or first control when the popup opens.
-- **Forms:** a form in the popup never sends the user's message. Handle its `submit` event yourself.
+- **Forms and drops:** nothing submitted or dropped in the popup reaches the user's message. Handle `submit` and `drop` events yourself.
 
 ## Calling live operations and targeting
 
