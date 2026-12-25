@@ -253,11 +253,16 @@ function PermissionsRow({ plugin, error, disabled }: { plugin: InstalledPlugin; 
       <ul className="space-y-2 pt-3 pb-2">
         {entries.map(({ access, required }) => (
           <li key={access}>
-            <label className="flex items-center gap-2 text-sm" data-kiroshi-grant={access}>
-              <Checkbox disabled={disabled} checked={plugin.userGrants.includes(access)} onCheckedChange={(checked) => void pluginSettings().setGrant(plugin.pluginId, access, checked)} />
-              <span>{accessText(access)}</span>
-              <code className="text-xs text-muted-foreground">{access}</code>
-              <Badge variant={required ? "secondary" : "outline"}>{required ? "Required" : "Optional"}</Badge>
+            <label className="flex items-start gap-2 text-sm" data-kiroshi-grant={access}>
+              <Checkbox className="mt-0.5" disabled={disabled} checked={plugin.userGrants.includes(access)} onCheckedChange={(checked) => void pluginSettings().setGrant(plugin.pluginId, access, checked)} />
+              {/* The access name and badge move below an explanation that needs the whole width. */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span>{accessText(access)}</span>
+                <span className="flex items-center gap-2">
+                  <code className="text-xs text-muted-foreground">{access}</code>
+                  <Badge variant={required ? "secondary" : "outline"}>{required ? "Required" : "Optional"}</Badge>
+                </span>
+              </span>
             </label>
           </li>
         ))}
