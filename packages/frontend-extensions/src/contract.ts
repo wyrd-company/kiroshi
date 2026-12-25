@@ -29,7 +29,7 @@ import type {
 export * from "./schema.generated.ts";
 
 /** The contract version this definition and the extension runtime built from it implement. */
-export const CONTRACT_VERSION = "1.1" satisfies ContractVersion;
+export const CONTRACT_VERSION = "1.2" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
@@ -64,6 +64,26 @@ export interface OperationCallResult<Result = unknown> {
   readonly result: Result;
 }
 
+export interface InsertComposerTextOptions {
+  /** The thread the text is meant for. The host refuses when the composer now shows another one. */
+  readonly thread?: ThreadRef;
+}
+
+export type InsertComposerTextRefusal =
+  /** No composer is in reach, as on a sidebar page or while a panel, sheet or dialog covers it. */
+  | "no-composer"
+  /** The composer shows a thread other than `options.thread`. */
+  | "other-thread"
+  /** The composer takes no text now, as during dictation. */
+  | "not-accepting"
+  | "empty-text"
+  /** The contribution was no longer mounted. */
+  | "disposed";
+
+export type InsertComposerTextResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: InsertComposerTextRefusal };
+
 export interface ContributionHost {
   /** Fails the contribution with `reported` and shows `message` in its place. */
   reportError(message: string): void;
@@ -82,6 +102,11 @@ export interface ContributionHost {
   getSettings?(): SettingsSnapshot | null;
   /** Subscribes to live changes in this plugin's effective settings. */
   onSettingsChange?(listener: (settings: SettingsSnapshot | null) => void): () => void;
+  /**
+   * Inserts text at the cursor of the composer beside this contribution and focuses the composer.
+   * Never sends it, and never removes text. Call it only for a user's action. Since 1.2.
+   */
+  insertComposerText?(text: string, options?: InsertComposerTextOptions): InsertComposerTextResult;
 }
 
 export interface NavigateOptions {
