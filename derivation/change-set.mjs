@@ -5,17 +5,11 @@
 // Keep anchors short and distinctive, so an upstream change that moves them fails the check
 // instead of matching somewhere else. Every edit must still leave the stock behavior in place.
 
-import { KIROSHI_UNOFFICIAL_NOTICE } from "./web/kiroshi/brand.ts";
 import { threadContributionEdits } from "./thread-contributions.mjs";
 import { settingsChanges } from "./settings-changes.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
 
 const KIROSHI_IMPORT_NOTE = "// Kiroshi: see derivation/README.md in the Kiroshi repository.\n";
-// The notice as a JavaScript string, for files an upstream test bundles on their own, which
-// cannot import Kiroshi's modules.
-const NOTICE_LITERAL = JSON.stringify(KIROSHI_UNOFFICIAL_NOTICE);
-// The notice as HTML text, for index.html.
-const NOTICE_HTML = KIROSHI_UNOFFICIAL_NOTICE.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
 export default {
   schema: 1,
@@ -262,16 +256,6 @@ export default {
       text: '        <div id="boot-shell-card" aria-label="Kiroshi splash screen">\n          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="Kiroshi" />\n',
     },
     {
-      id: "notice/splash",
-      purpose: "notice",
-      reason: "The splash screen says the build is unofficial while the app starts.",
-      kind: "edit",
-      file: "apps/web/index.html",
-      anchor: "      </div>\n    </div>\n    <script>\n      const migration",
-      mode: "before",
-      text: `        <p id="kiroshi-boot-notice" style="position:absolute;bottom:24px;left:0;right:0;margin:0 auto;max-width:min(560px,90vw);text-align:center;font:12px system-ui;opacity:.6">${NOTICE_HTML}</p>\n`,
-    },
-    {
       id: "identity/display-name",
       purpose: "identity",
       reason: "The app's own name in titles and pages. APP_BASE_NAME keeps naming the T3 Code server.",
@@ -299,17 +283,7 @@ export default {
       file: "apps/web/src/components/sidebar/SidebarChrome.tsx",
       anchor: "aria-label={gt`T3 Code home`}",
       mode: "replace",
-      text: 'aria-label="Kiroshi home" title={KIROSHI_UNOFFICIAL_NOTICE}',
-    },
-    {
-      id: "notice/sidebar-import",
-      purpose: "notice",
-      reason: "The sidebar's home link describes the build with the unofficial-build notice.",
-      kind: "edit",
-      file: "apps/web/src/components/sidebar/SidebarChrome.tsx",
-      anchor: 'import { SharedTooltipTrigger } from "../ui/shared-tooltip";\n',
-      mode: "after",
-      text: `${KIROSHI_IMPORT_NOTE}import { KIROSHI_UNOFFICIAL_NOTICE } from "../../kiroshi/host/brand";\n`,
+      text: 'aria-label="Kiroshi home"',
     },
     {
       id: "identity/sidebar-mark",
@@ -330,16 +304,6 @@ export default {
       anchor: '{"Code"}',
       mode: "replace",
       text: '{"Kiroshi"}',
-    },
-    {
-      id: "notice/sidebar-label",
-      purpose: "notice",
-      reason: "The first usable window shows that the build is unofficial beside its name, which every window shows.",
-      kind: "edit",
-      file: "apps/web/src/components/sidebar/SidebarChrome.tsx",
-      anchor: '{"Kiroshi"}',
-      mode: "after",
-      text: '\n        <span className="ml-1.5 text-2xs font-normal" data-kiroshi-unofficial="">\n          {"unofficial"}\n        </span>',
     },
     {
       id: "identity/standalone-label",
@@ -490,16 +454,6 @@ export default {
 
     // Notices: the upstream license and an unofficial-build attribution, in the build and in the
     // app.
-    {
-      id: "notice/boot-error",
-      purpose: "notice",
-      reason: "A failed start shows the unofficial-build notice, which no other page can show then. bootError.ts is bundled alone by an upstream test, so the text is inlined.",
-      kind: "edit",
-      file: "apps/web/src/lib/bootError.ts",
-      anchor: '      message,\n      element("div", { id: "boot-error-actions" }, [reload, update]),\n',
-      mode: "replace",
-      text: `      message,\n      // Kiroshi: the unofficial-build notice.\n      element("p", { id: "kiroshi-boot-error-notice", textContent: ${NOTICE_LITERAL} }),\n      element("div", { id: "boot-error-actions" }, [reload, update]),\n`,
-    },
     {
       id: "notice/file",
       purpose: "notice",

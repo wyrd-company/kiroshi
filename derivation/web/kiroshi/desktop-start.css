@@ -52,10 +52,6 @@
   margin: 0;
 }
 
-#boot-error[data-kiroshi-desktop-recovery] [data-notice] {
-  margin-block-start: 16px;
-}
-
 @media (max-height: 480px) {
   #boot-error[data-kiroshi-desktop-recovery] {
     padding-block-start: 24px;

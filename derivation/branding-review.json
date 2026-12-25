@@ -1,7 +1,6 @@
 {
   "reasons": {
     "hosted": "Names T3 Code on the hosted web pages, which render only in T3's hosted deployment (auth state hosted-static), not in Kiroshi in Desktop or against a server.",
-    "notice": "Kiroshi's unofficial-build notice, which names T3 Code to say what Kiroshi is built from.",
     "author": "Names T3 Code as the author of messages its server sends into a thread.",
     "project": "Names the T3 Code project factually: its repository, tracker, data handling or the notices of its dependencies.",
     "service": "Names a T3 Code service or tool Kiroshi uses unchanged, such as T3 Connect, its MCP server, its CLI, triage, mobile app or provider management.",
@@ -9,11 +8,6 @@
     "desktop": "Names the T3 Code Desktop app Kiroshi runs in: its restarts, updates, permissions, previews, links and features."
   },
   "occurrences": [
-    {
-      "file": "apps/web/index.html",
-      "text": "<p id=\"kiroshi-boot-notice\" style=\"position:absolute;bottom:24px;left:0;right:0;margin:0 auto;max-width:min(560px,90vw);text-align:center;font:12px system-ui;opacity:.6\">Kiroshi is an unofficial build of the T3 Code web app, made from the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.</p>",
-      "reason": "notice"
-    },
     {
       "file": "apps/web/index.html",
       "text": "This step can take a while with a lot of chat history. T3 Code opens when it's done.",
@@ -935,11 +929,6 @@
       "file": "apps/web/src/lib/bootError.ts",
       "text": "link(issue.href, \"File a bug report with T3 Code on GitHub\"),",
       "reason": "project"
-    },
-    {
-      "file": "apps/web/src/lib/bootError.ts",
-      "text": "element(\"p\", { id: \"kiroshi-boot-error-notice\", textContent: \"Kiroshi is an unofficial build of the T3 Code web app, made from the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.\" }),",
-      "reason": "notice"
     },
     {
       "file": "apps/web/src/shortcuts/chatRouteCommands.ts",

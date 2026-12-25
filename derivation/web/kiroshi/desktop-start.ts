@@ -1,7 +1,6 @@
 // Document entry point. Keep stock bootstrap and the extension runtime behind the version check.
 import "@fontsource-variable/inter";
 import { RELEASE_VERSION } from "../release-version.ts";
-import { KIROSHI_UNOFFICIAL_NOTICE } from "./brand.ts";
 import "./desktop-start.css";
 
 const VERSION_READ_TIMEOUT_MS = 5_000;
@@ -45,9 +44,7 @@ function showRecovery(failure: StartupFailure): void {
     </div>
     <p data-restore-status role="status"></p>
     <p data-native-recovery hidden><span data-menu-shortcut hidden>Press <kbd>Alt</kbd> to show the menu bar. </span>Choose <strong>View → Restore Bundled Frontend</strong> in the Desktop menu.</p>
-    <p data-notice></p>
   `;
-  page.querySelector<HTMLElement>("[data-notice]")!.textContent = KIROSHI_UNOFFICIAL_NOTICE;
   page.querySelector<HTMLElement>("[data-menu-shortcut]")!.hidden = !/^(linux|win|x11)/iu.test(navigator.platform);
 
   const reason = page.querySelector<HTMLElement>("[data-reason]")!;
