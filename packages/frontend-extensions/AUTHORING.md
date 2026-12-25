@@ -147,7 +147,7 @@ button.onclick = async () => {
 };
 ```
 
-Call it only when the user asks for it. Pass `thread` whenever you wait for something first, so the text cannot land in a thread the user opened in the meantime. Use `scope.activeThread` in a sidebar widget. A sidebar page replaces the conversation and Settings covers it, so the call answers `no-composer` there. The [runtime design](../../docs/technical-designs/frontend-extension-runtime.yml) lists every reason.
+Call it only when the user asks for it. Pass `thread` whenever you wait for something first, so the text cannot land in a thread the user opened in the meantime. Use `scope.activeThread` in a sidebar widget. A sidebar page replaces the conversation, and Settings or a maximized right panel covers it, so the call answers `no-composer` there. The [runtime design](../../docs/technical-designs/frontend-extension-runtime.yml) lists every reason.
 
 ## Lifecycle, hiding, failures, and cleanup
 

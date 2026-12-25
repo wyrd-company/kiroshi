@@ -180,7 +180,7 @@ The default build has an empty registry and no synthetic fixture API. `node --te
 
 ### Composer text insertion
 
-The [composer edits](composer-changes.mjs) add `insertTextAtCursor` to the handle the stock composer shares with the views beside it. It uses the stock cursor insertion, so dictation and questions refuse text as they do for stock insertions. [`composer.ts`](web/kiroshi/composer.ts) answers the `insertComposerText` host call through that handle, and `useContributionHostBridge` gives the call to every view contribution. `node --test scripts/composer-insert.test.mjs` verifies the refusals and spacing.
+The [composer edits](composer-changes.mjs) add `insertTextAtCursor` to the handle the stock composer shares with the views beside it. It refuses text during dictation and for questions without a typed answer, as stock insertions do, and while the composer is inert behind Settings or a maximized panel. [`composer.ts`](web/kiroshi/composer.ts) answers the `insertComposerText` host call through that handle, and `useContributionHostBridge` gives the call to every view contribution. `node --test scripts/composer-insert.test.mjs` verifies the refusals and spacing.
 
 ### Sidebar extensions
 

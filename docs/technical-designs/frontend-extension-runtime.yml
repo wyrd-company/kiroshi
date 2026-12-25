@@ -153,11 +153,11 @@ proposed-design:
 
     `insertComposerText(text, { thread })` puts text in the message a user is writing. It uses the composer of the window and thread view the contribution is drawn in, which the stock [`ComposerHandleContext`](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/web/src/composerHandleContext.ts) names, so a contribution in a popped-out thread reaches that window's composer. A contribution drawn where the context names another composer, or none, needs the integration to provide the right one around it.
 
-    - The text goes in at the cursor, which the composer keeps while focus is in the contribution. Selected text stays, after the inserted text. A space separates the inserted text from a character before it that is not whitespace and from a letter or number after it.
+    - The text goes in at the cursor, which the composer keeps while focus is in the contribution. The call removes nothing, so selected text stays, after the inserted text. A space separates the inserted text from a character before it that is not whitespace and from a letter or number after it.
     - The composer then takes focus with the cursor after the inserted text. The call never sends the message.
     - While the composer shows a question from the agent that takes a typed answer, the text goes into that answer.
     - `thread` names the thread the text is meant for. The host refuses when the composer shows another one, so work that finishes after the user moved to another thread changes nothing there. Without `thread`, the text goes to whichever thread the composer shows.
-    - The call returns at once with `{ ok: true }`, or with `{ ok: false, reason }` and no change. The reasons are `no-composer`, when no composer is shown, as on a sidebar page, and always for a settings section, because the conversation stays mounted out of sight behind Settings; `other-thread`; `not-accepting`, when the composer takes no text, as during dictation; `empty-text`; and `disposed`, when the contribution has ended.
+    - The call returns at once with `{ ok: true }`, or with `{ ok: false, reason }` and no change. The reasons are `no-composer`, when the user cannot reach a composer: on a sidebar page, which shows none, and while Settings or a maximized right panel covers the conversation, whose composer stays mounted; `other-thread`; `not-accepting`, when the composer takes no text, as during dictation; `empty-text`; and `disposed`, when the contribution has ended.
 
     A contribution calls it only for a user's action, never while mounting or updating.
 

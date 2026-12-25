@@ -7,7 +7,7 @@ import type {
 /** The member derivation/composer-changes.mjs adds to the stock composer's handle. */
 export interface KiroshiComposerHandle {
   /** Inserts at the cursor and focuses, or says why not. Any thread matches when none is given. */
-  insertTextAtCursor: (text: string, thread?: ThreadRef) => "other-thread" | "not-accepting" | null;
+  insertTextAtCursor: (text: string, thread?: ThreadRef) => "no-composer" | "other-thread" | "not-accepting" | null;
 }
 
 /** A space keeps inserted text apart from a word right after the cursor. */

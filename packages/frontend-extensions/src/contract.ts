@@ -70,7 +70,7 @@ export interface InsertComposerTextOptions {
 }
 
 export type InsertComposerTextRefusal =
-  /** No composer is shown beside the contribution, as on a sidebar page or in Settings. */
+  /** No composer is in reach, as on a sidebar page, in Settings or behind a maximized right panel. */
   | "no-composer"
   /** The composer shows a thread other than `options.thread`. */
   | "other-thread"
@@ -104,7 +104,7 @@ export interface ContributionHost {
   onSettingsChange?(listener: (settings: SettingsSnapshot | null) => void): () => void;
   /**
    * Inserts text at the cursor of the composer beside this contribution and focuses the composer.
-   * Never sends it, and never removes selected text. Call it only for a user's action. Since 1.2.
+   * Never sends it, and never removes text. Call it only for a user's action. Since 1.2.
    */
   insertComposerText?(text: string, options?: InsertComposerTextOptions): InsertComposerTextResult;
 }

@@ -23,24 +23,27 @@ export const composerEdits = [
   edit("insert",
     "  const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);\n",
     `  const insertComposerTextAtCursorStable = useStableCallback((text: string) => {
-    const next = promptRef.current.charAt(readLiveComposerSelection().start);
-    const inserted = insertComposerText(withTrailingBoundary(text, next), "cursor", {
-      ensureLeadingBoundary: !/^\\s/.test(text),
-    });
-    if (inserted && isComposerCollapsedMobile) expandMobileComposer();
-    return inserted;
+    if (!canInsertComposerText) return false;
+    const prompt = promptRef.current;
+    const cursor = readLiveComposerSelection().start;
+    const before = /^\\s/.test(text) ? "" : leadingBoundary(prompt, cursor);
+    const inserted = before + withTrailingBoundary(text, prompt.charAt(cursor));
+    // Expanding focuses the end of the prompt, so it goes first and the insertion places the cursor.
+    if (isComposerCollapsedMobile) expandMobileComposer();
+    return applyPromptReplacement(cursor, cursor, inserted);
   });
 `,
-    "Inserts through the stock cursor insertion, which refuses during dictation and keeps selected text."),
+    "Inserts at the cursor without replacing anything, and refuses when the stock insertion would."),
   edit("handle",
     "      insertTextAtEnd: insertComposerTextAtEndStable,\n",
     `      insertTextAtCursor: (text, thread) => {
+        if (composerFormRef.current?.closest("[inert]")) return "no-composer";
         if (thread && (thread.environmentId !== environmentId || thread.threadId !== activeThreadId))
           return "other-thread";
         return insertComposerTextAtCursorStable(text) ? null : "not-accepting";
       },
 `,
-    "Refuses a thread other than the one this composer shows."),
+    "Refuses while the composer is out of reach behind Settings or a maximized panel, and refuses a thread it does not show."),
   edit("handle-dependency",
     "      insertComposerTextStable,\n      insertComposerTextAtEndStable,\n",
     "      insertComposerTextAtCursorStable,\n",
