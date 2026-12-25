@@ -1,13 +1,42 @@
+import { useRouter } from "@tanstack/react-router";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
-import type { ActiveTarget, ExtensionPointId, InsertComposerTextOptions, InsertComposerTextResult, OperationCallOptions, OperationCallResult, SettingsSnapshot, UnavailableReason } from "../frontend-extensions/index.ts";
+import type {
+  ActiveTarget,
+  ExtensionPointId,
+  HostNotification,
+  InsertComposerTextOptions,
+  InsertComposerTextResult,
+  OpenFileOptions,
+  OpenPanelTabOptions,
+  OperationCallOptions,
+  OperationCallResult,
+  ProjectRef,
+  ReadComposerTextOptions,
+  ReadComposerTextResult,
+  SettingsSnapshot,
+  StartThreadOptions,
+  StartThreadResult,
+  ThreadRef,
+  UnavailableReason,
+} from "../frontend-extensions/index.ts";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { useComposerHandleContext } from "../../composerHandleContext";
+import { createNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { readProjects } from "../../state/entities";
 import {
   getKiroshiActivation,
   type LiveActivationState,
   type SuspendedContributionNotice,
   type SuspendedPluginDescriptor,
 } from "./activation.ts";
-import { insertComposerText } from "./composer.ts";
+import { fileLocation, notificationContent, startThread } from "./app-actions.ts";
+import { insertComposerText, readComposerText } from "./composer.ts";
+import { kiroshiPanelSurface } from "./panel-storage.ts";
+import { getKiroshiRegistry } from "./registry-store.ts";
 
 export function useKiroshiActivationState(): LiveActivationState {
   const controller = getKiroshiActivation();
@@ -36,7 +65,15 @@ export function useIsContributionHidden(qualifiedId: string): boolean {
   return state.hiddenContributions.includes(qualifiedId);
 }
 
-export function useContributionHostBridge(pluginId: string) {
+const stockThreadRef = (thread: ThreadRef) =>
+  scopeThreadRef(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId));
+
+const stockProjectRef = (project: ProjectRef) =>
+  scopeProjectRef(EnvironmentId.make(project.environmentId), ProjectId.make(project.projectId));
+
+/** `closeSidebar` closes the sidebar where it covers the view a call opens. */
+export function useContributionHostBridge(pluginId: string, closeSidebar?: () => void) {
+  const router = useRouter();
   // The composer of the window and thread view this contribution is drawn in.
   const composerRef = useComposerHandleContext();
   return useMemo(() => {
@@ -60,6 +97,34 @@ export function useContributionHostBridge(pluginId: string) {
       insertComposerText(text: string, options?: InsertComposerTextOptions): InsertComposerTextResult {
         return insertComposerText(composerRef?.current, text, options);
       },
+      readComposerText(options?: ReadComposerTextOptions): ReadComposerTextResult {
+        return readComposerText(composerRef?.current, options);
+      },
+      openPanelTab(tabId: string, { thread }: OpenPanelTabOptions): void {
+        const tab = getKiroshiRegistry().find("right-panel-tab", pluginId, tabId);
+        if (!tab) throw new Error(`${pluginId} has no right panel tab ${String(tabId)}.`);
+        closeSidebar?.();
+        useRightPanelStore.getState().openKiroshiTab(stockThreadRef(thread), kiroshiPanelSurface(pluginId, tab.id, tab.title));
+      },
+      openFile(path: string, options: OpenFileOptions): void {
+        const file = fileLocation(path, options);
+        closeSidebar?.();
+        useRightPanelStore.getState().openFile(stockThreadRef(options.thread), file.path, file.line);
+      },
+      notify(notification: HostNotification): void {
+        toastManager.add(stackedThreadToast(notificationContent(notification)));
+      },
+      startThread(project: ProjectRef, options?: StartThreadOptions): Promise<StartThreadResult> {
+        return startThread({
+          hasProject: ({ environmentId, projectId }) =>
+            readProjects().some((item) => item.id === projectId && item.environmentId === environmentId && item.archivedAt == null),
+          open: (target, prompt) => {
+            closeSidebar?.();
+            return createNewThreadHandler(router)(stockProjectRef(target), prompt === undefined ? {} : { prompt });
+          },
+          draftText: (draftId) => useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "",
+        }, project, options);
+      },
     };
-  }, [pluginId, composerRef]);
+  }, [pluginId, composerRef, router, closeSidebar]);
 }

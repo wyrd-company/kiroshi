@@ -7,6 +7,8 @@ import type {
   FailureCode,
   HostByPoint,
   InsertComposerTextResult,
+  ReadComposerTextResult,
+  StartThreadResult,
   OperationCallOptions,
   OperationCallResult,
   ScopeByPoint,
@@ -70,7 +72,7 @@ interface Attempt<P extends ViewPointId> {
 }
 
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
-const HOST_CALLS = ["openThread", "openPage", "openSettings", "navigate", "close"] as const;
+const HOST_CALLS = ["openThread", "openPage", "openSettings", "openPanelTab", "openFile", "notify", "navigate", "close"] as const;
 
 /** The settings writes a settings section can make. They answer with a result and never throw. */
 const SETTINGS_CALLS = ["updateSettings", "resetSetting"] as const;
@@ -234,6 +236,30 @@ export function hostView<P extends ViewPointId>(
         } catch (error) {
           raise("host", error);
           return { ok: false, reason: "not-accepting" };
+        }
+      };
+    }
+    const readComposerText = host.readComposerText;
+    if (typeof readComposerText === "function") {
+      guarded.readComposerText = (...args: unknown[]): ReadComposerTextResult => {
+        if (!isCurrent(current)) return { ok: false, reason: "disposed" };
+        try {
+          return readComposerText.apply(host, args) as ReadComposerTextResult;
+        } catch (error) {
+          raise("host", error);
+          return { ok: false, reason: "no-composer" };
+        }
+      };
+    }
+    const startThread = host.startThread;
+    if (typeof startThread === "function") {
+      guarded.startThread = async (...args: unknown[]): Promise<StartThreadResult> => {
+        if (!isCurrent(current)) return { ok: false, reason: "disposed" };
+        try {
+          return (await startThread.apply(host, args)) as StartThreadResult;
+        } catch (error) {
+          raise("host", error);
+          return { ok: false, reason: "failed" };
         }
       };
     }
