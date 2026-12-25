@@ -37,7 +37,9 @@ export const composerEdits = [
   edit("handle",
     "      insertTextAtEnd: insertComposerTextAtEndStable,\n",
     `      insertTextAtCursor: (text, thread) => {
-        if (composerFormRef.current?.closest('[inert], [aria-hidden="true"]')) return "no-composer";
+        // From the editor, not the form: a dialog leaves the parents of a live status message unhidden.
+        const editor = composerSurfaceRef.current?.querySelector('[data-testid="composer-editor"]');
+        if (editor?.closest('[inert], [aria-hidden="true"]')) return "no-composer";
         if (thread && (thread.environmentId !== environmentId || thread.threadId !== activeThreadId))
           return "other-thread";
         return insertComposerTextAtCursorStable(text) ? null : "not-accepting";
