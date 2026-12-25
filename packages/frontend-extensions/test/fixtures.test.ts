@@ -18,7 +18,7 @@ import {
   matchesFieldFilter,
   threadKey,
 } from "../src/index.ts";
-import type { ContributionHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
+import type { ComposerButtonHost, ContributionHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
 import companion, { COMPANION_PLUGIN_ID, syntheticTurns } from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic, { SYNTHETIC_PLUGIN_ID, syntheticStatus } from "../fixtures/synthetic-plugin.ts";
@@ -58,6 +58,10 @@ const scopes: { readonly [P in ViewPointId]: readonly [unknown, unknown] } = {
     { thread: threadA, project: null, isServerThread: true, visible: false },
   ],
   "settings-section": [settingsScope({}, "active"), settingsScope({ greeting: "hello" }, "inactive")],
+  "composer-button": [
+    { thread: threadA, project: null, isServerThread: true },
+    { thread: threadB, project: null, isServerThread: false },
+  ],
 };
 
 const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } = {
@@ -66,9 +70,10 @@ const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } =
   "thread-details-widget": ["thread env-a/thread-1; project env-a/project-1; server", "thread env-b/thread-1; project none; draft"],
   "right-panel-tab": ["thread env-a/thread-1; project none; server; visible", "thread env-a/thread-1; project none; server; hidden"],
   "settings-section": ["settings {}; 0 conflicts; 1/1 targets active", 'settings {"greeting":"hello"}; 0 conflicts; 0/1 targets active'],
+  "composer-button": ["thread env-a/thread-1; project none; server", "thread env-b/thread-1; project none; draft"],
 };
 
-function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & SettingsSectionHost & ContributionHost {
+function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & ComposerButtonHost & SettingsSectionHost & ContributionHost {
   return {
     reportError: (message) => log.push(`reportError ${message}`),
     openThread: (thread) => log.push(`openThread ${threadKey(thread)}`),

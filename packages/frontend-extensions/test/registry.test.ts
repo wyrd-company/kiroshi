@@ -164,6 +164,40 @@ describe("contract versions", () => {
     assert.equal(checkIntegration({ point: "settings-section", contractVersion: "1.0" }).ok, false);
   });
 
+  it("offers composer-button only from 1.2, with its validated icon", () => {
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
+    const button = { point: "composer-button", id: "button", title: "Button", icon, mount() {} };
+    const early = createRegistry([{ source: "test", definition: plugin("p", [button], "1.1") }]);
+    assert.match(early.diagnostics[0]?.message ?? "", /needs contractVersion 1\.2/);
+    assert.equal(checkIntegration({ point: "composer-button", contractVersion: "1.1" }).ok, false);
+    const registry = createRegistry([{ source: "test", definition: plugin("p", [button], "1.2") }]);
+    button.icon = "changed";
+    assert.equal(registry.contributions("composer-button")[0]?.icon, icon);
+  });
+
+  it("checks what the schema cannot say about an icon", (t) => {
+    const image = (text: string) => `<svg xmlns="http://www.w3.org/2000/svg"><title>${text}</title></svg>`;
+    const room = 8192 - image("").length;
+    const accepts = (icon: string) =>
+      createRegistry([{ source: "test", definition: plugin("p", [{ point: "composer-button", id: "button", title: "Button", icon, mount() {} }], "1.2") }]).diagnostics.length === 0;
+    assert.equal(accepts(image("x".repeat(room))), true);
+    assert.equal(accepts(image("é".repeat(room / 2 + 1))), false, "the limit counts bytes, not characters");
+    assert.equal(accepts(image("\ud800")), false, "a lone surrogate has no UTF-8 form");
+
+    // Node has no XML parser, so this stands in for the browser's answers.
+    class DOMParser {
+      parseFromString(text: string) {
+        const namespaceURI = text.includes("data-xmlns") ? null : "http://www.w3.org/2000/svg";
+        return { documentElement: { localName: "svg", namespaceURI }, querySelector: () => (text.includes("broken") ? {} : null) };
+      }
+    }
+    Object.assign(globalThis, { DOMParser });
+    t.after(() => Reflect.deleteProperty(globalThis, "DOMParser"));
+    assert.equal(accepts(image("whole")), true);
+    assert.equal(accepts(image("broken")), false);
+    assert.equal(accepts(image("whole").replace("xmlns", "data-xmlns")), false, "the root is not in the SVG namespace");
+  });
+
   for (const version of ["2.0", "1.3", "0.9", "0.0"]) {
     it(`rejects incompatible ${version} and registers nothing from that plugin`, () => {
       const registry = createRegistry([
@@ -327,7 +361,7 @@ describe("declaration members", () => {
 
 describe("integration declarations", () => {
   it("accepts each extension point at the supported version", () => {
-    for (const point of EXTENSION_POINTS) assert.deepEqual(checkIntegration({ point, contractVersion: "1.1" }), { ok: true });
+    for (const point of EXTENSION_POINTS) assert.deepEqual(checkIntegration({ point, contractVersion: "1.2" }), { ok: true });
   });
 
   it("names the point and reason for an unsupported declaration", () => {
@@ -341,11 +375,11 @@ describe("integration declarations", () => {
       code: "invalid-contract-version",
       message: 'sidebar-page: contract version "1" is not MAJOR.MINOR',
     });
-    assert.deepEqual(checkIntegration({ point: "composer-button", contractVersion: "1.0" }), {
+    assert.deepEqual(checkIntegration({ point: "toolbar", contractVersion: "1.0" }), {
       ok: false,
       code: "unknown-extension-point",
       message:
-        'extension point "composer-button" is not one of sidebar-widget, sidebar-page, thread-details-widget, right-panel-tab, thread-field, settings-section',
+        'extension point "toolbar" is not one of sidebar-widget, sidebar-page, thread-details-widget, right-panel-tab, thread-field, settings-section, composer-button',
     });
     assert.equal(checkIntegration(null).ok, false);
   });

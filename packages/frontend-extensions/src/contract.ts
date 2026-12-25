@@ -7,6 +7,8 @@ import type {
   ActiveTarget,
   BooleanFieldDeclaration,
   ChoiceFieldDeclaration,
+  ComposerButtonDeclaration,
+  ComposerButtonScope,
   ContractVersion,
   FieldEntry,
   Identifier,
@@ -42,6 +44,7 @@ export interface ScopeByPoint {
   readonly "thread-details-widget": ThreadDetailsWidgetScope;
   readonly "right-panel-tab": RightPanelTabScope;
   readonly "settings-section": SettingsSectionScope;
+  readonly "composer-button": ComposerButtonScope;
 }
 
 // Host calls available to a contribution
@@ -189,6 +192,11 @@ export interface RightPanelTabHost extends ContributionHost {
   close(): void;
 }
 
+export interface ComposerButtonHost extends ContributionHost {
+  /** Closes the popup, which ends this instance. Inserting text leaves it open. */
+  close(): void;
+}
+
 export interface SettingsUpdateOptions {
   /** Setting keys to remove from the user's personal layers in the same revision as the patch. */
   readonly reset?: readonly string[];
@@ -230,6 +238,7 @@ export interface HostByPoint {
   readonly "thread-details-widget": ContributionHost;
   readonly "right-panel-tab": RightPanelTabHost;
   readonly "settings-section": SettingsSectionHost;
+  readonly "composer-button": ComposerButtonHost;
 }
 
 // View contributions
@@ -269,6 +278,8 @@ export type SidebarPageContribution = ViewContribution<"sidebar-page">;
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
 export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
 export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
+/** Its `mount` fills the popup, and runs each time the user opens it. */
+export interface ComposerButtonContribution extends ViewContribution<"composer-button">, Pick<ComposerButtonDeclaration, "icon"> {}
 
 // Thread fields
 
@@ -326,6 +337,7 @@ export type Contribution =
   | ThreadDetailsWidgetContribution
   | RightPanelTabContribution
   | SettingsSectionContribution
+  | ComposerButtonContribution
   | ThreadFieldContribution;
 
 export type ContributionOf<P extends Contribution["point"]> = Extract<Contribution, { readonly point: P }>;
