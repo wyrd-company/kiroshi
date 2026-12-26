@@ -6,7 +6,7 @@ order: 7
 
 # Deploy Kiroshi as a container
 
-The `ghcr.io/wyrd-company/kiroshi` container image runs a pinned, SHA-256 and SHA-512 verified `@wyrd-company/kiroshi` release on Node.js `26.14.0` as foreground PID 1 under non-root user `kiroshi` (`10001:10001`). Stopping the container sends `SIGTERM` for a clean exit.
+The `ghcr.io/wyrd-company/kiroshi` container image runs a pinned, SHA-256 and SHA-512 verified `@wyrd-company/kiroshi` release on Node.js `26.15.1` as foreground PID 1 under non-root user `kiroshi` (`10001:10001`). Stopping the container sends `SIGTERM` for a clean exit.
 
 ## Persistent storage, configuration files, and secrets
 

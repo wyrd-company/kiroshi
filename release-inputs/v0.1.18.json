@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/pingdotgg/t3code.git",
+  "tag": "v0.1.18",
+  "commit": "54edf6af83e72fefa86c2977afdd762b9075101c",
+  "tree": "732fc286e637aad44fd2d3d35b6119b495330960",
+  "version": "0.1.18",
+  "toolchain": {
+    "node": "26.15.1",
+    "packageManager": "pnpm@12.26.0"
+  },
+  "lockfile": {
+    "path": "pnpm-lock.yaml",
+    "sha256": "dc75af18ece29f52e6525701804bebfeb90b233c0fafeaa4fa31bd8f23edefe4"
+  },
+  "desktop": {
+    "version": "0.1.18",
+    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18",
+    "assets": {
+      "linux-x64": {
+        "name": "T3-Code-x86_64.AppImage",
+        "size": 267989345,
+        "sha256": "763559cd32832d1b64bbe29feecfdacb300a4bc51b1a2794e177c458f1c1f68c",
+        "sha512": "OLr02+QfDqJSlPuqfU4MSW9+ORW86q02IsRk0eY0iIYzctLyk2Na5tT+HkB5pg2ZW6hT+WmPsXXdn3UDz0Pwdg==",
+        "updateManifest": "latest-linux.yml"
+      }
+    }
+  },
+  "server": {
+    "version": "0.1.18",
+    "release": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18",
+    "assets": {
+      "linux-x64": {
+        "name": "t3-0.1.18-linux-x64.tar.gz",
+        "size": 197752910,
+        "sha256": "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2",
+        "checksums": "SHA256SUMS"
+      }
+    }
+  },
+  "reference": {
+    "files": 2050,
+    "canonicalSha256": "62e0658426f360a26c40a19ff563f679f0f2a36d89b62c28b7f6df2562c53db5"
+  },
+  "build": {
+    "workspace": "apps/web",
+    "environment": {
+      "APP_VERSION": "0.1.18",
+      "T3CODE_DESKTOP_UPDATE_REPOSITORY": "pingdotgg/t3code",
+      "EXPO_PUBLIC_CLERK_JWT_TEMPLATE": null,
+      "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": null,
+      "EXPO_PUBLIC_OTLP_TRACES_DATASET": null,
+      "EXPO_PUBLIC_OTLP_TRACES_TOKEN": null,
+      "EXPO_PUBLIC_OTLP_TRACES_URL": null,
+      "GITHUB_REPOSITORY": null,
+      "HOST": null,
+      "NODE_ENV": null,
+      "PORT": null,
+      "T3CODE_BUILT_DEV": null,
+      "T3CODE_BUNDLED_DEV": null,
+      "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID": null,
+      "T3CODE_CLERK_JWT_TEMPLATE": null,
+      "T3CODE_CLERK_PUBLISHABLE_KEY": null,
+      "T3CODE_DEV_ALLOWED_HOSTS": null,
+      "T3CODE_DEV_WEB_HOST": null,
+      "T3CODE_HOST": null,
+      "T3CODE_MOBILE_OTLP_TRACES_DATASET": null,
+      "T3CODE_MOBILE_OTLP_TRACES_TOKEN": null,
+      "T3CODE_MOBILE_OTLP_TRACES_URL": null,
+      "T3CODE_PORT": null,
+      "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET": null,
+      "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN": null,
+      "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL": null,
+      "T3CODE_RELAY_URL": null,
+      "T3CODE_SINGLE_ORIGIN_DEV": null,
+      "T3CODE_WEB_SOURCEMAP": null,
+      "VERCEL_ENV": null,
+      "VERCEL_PROJECT_PRODUCTION_URL": null,
+      "VERCEL_URL": null,
+      "VITE_CLERK_CLI_OAUTH_CLIENT_ID": null,
+      "VITE_CLERK_JWT_TEMPLATE": null,
+      "VITE_CLERK_PUBLISHABLE_KEY": null,
+      "VITE_DEV_SERVER_URL": null,
+      "VITE_HOSTED_APP_CHANNEL": null,
+      "VITE_HOSTED_APP_URL": null,
+      "VITE_HTTP_URL": null,
+      "VITE_RELAY_OTLP_TRACES_DATASET": null,
+      "VITE_RELAY_OTLP_TRACES_TOKEN": null,
+      "VITE_RELAY_OTLP_TRACES_URL": null,
+      "VITE_RELEASE_CHANNEL": null,
+      "VITE_T3CODE_RELAY_URL": null,
+      "VITE_WS_URL": null
+    }
+  }
+}

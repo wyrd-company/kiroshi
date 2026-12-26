@@ -21,7 +21,7 @@ runs:
         OUT_DIR: ${{ inputs.output-directory }}
       run: |
         set -euo pipefail
-        input_file="release-inputs/v0.1.17.json"
+        input_file="release-inputs/v0.1.18.json"
         node scripts/packaging/check-upstream-freshness.mjs --input "$input_file"
         node scripts/stock-reference.mjs check --input "$input_file"
         build_out="$RUNNER_TEMP/kiroshi-frontend-build"

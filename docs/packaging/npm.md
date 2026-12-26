@@ -1,6 +1,6 @@
 # Kiroshi npm package (`@wyrd-company/kiroshi`)
 
-The `@wyrd-company/kiroshi` npm package ships the Kiroshi service, its bundled `@wyrd-company/kiroshi-service-contract` runtime, the process supervisor, the pinned base Kiroshi frontend build and provenance metadata (`frontend/provenance.json`), and both license notices (`LICENSE` and `NOTICE.txt`). It installs into a clean Node.js `>=26.14.0` environment with no workspace links, development state, or secrets.
+The `@wyrd-company/kiroshi` npm package ships the Kiroshi service, its bundled `@wyrd-company/kiroshi-service-contract` runtime, the process supervisor, the pinned base Kiroshi frontend build and provenance metadata (`frontend/provenance.json`), and both license notices (`LICENSE` and `NOTICE.txt`). It installs into a clean Node.js `>=26.15.1` environment with no workspace links, development state, or secrets.
 
 ## Install and verify
 

@@ -59,7 +59,7 @@ if (!PARTS.includes(part)) {
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FEATURE_SRC = join(REPO_ROOT, "packaging", "devcontainer-feature", "src", "kiroshi");
-const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
+const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.18.json");
 const SYNTHETIC_T3_SCRIPT = join(REPO_ROOT, "scripts", "packaging", "synthetic-t3-server.mjs");
 const runId = randomBytes(4).toString("hex");
 const scratch = mkdtempSync(join(tmpdir(), `kiroshi-feature-verify-${runId}-`));
@@ -287,7 +287,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
  && echo "/command/with-contenv sh /usr/local/lib/sample-setup" > s6-rc.d/ansible-setup/up && touch user-bundles.d/user/contents.d/ansible-setup \\
  && echo 'sleep 3; cut -d" " -f1 /proc/uptime > /run/sample-setup-done; exit "$SAMPLE_SETUP_STATUS"' > /usr/local/lib/sample-setup`;
   const unsupported = await execFileAsync("docker", [
-    "run", "--rm", "-v", `${FEATURE_SRC}:/feature:ro`, "node:26.14.0-bookworm-slim", "bash", "/feature/install.sh",
+    "run", "--rm", "-v", `${FEATURE_SRC}:/feature:ro`, "node:26.15.1-bookworm-slim", "bash", "/feature/install.sh",
   ]).then(() => null, (error) => error);
   assert.match(unsupported?.stderr ?? "", /requires an s6-overlay 3 image/u);
   // A registry whose metadata carries the pinned digest, but which hands npm another package.
@@ -341,7 +341,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
     buildFeatureImage({
       tag: tag("node-only"),
       options: { VERSION: version, ROLE: "controller" },
-      before: "COPY --from=node:26.14.0-bookworm-slim /usr/local/bin/node /usr/local/bin/node\nRUN node --version && ! command -v npm",
+      before: "COPY --from=node:26.15.1-bookworm-slim /usr/local/bin/node /usr/local/bin/node\nRUN node --version && ! command -v npm",
     }),
     // Sign-in may come from the user's own configuration, so these alone must build.
     buildFeatureImage({ tag: tag("localhost-name"), options: { VERSION: version, ORIGIN: "http://localhost.lan:3780" } }),
@@ -370,7 +370,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(inImage(tag("integrated"), "kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`, "the default version is latest");
   console.log("PASS install: latest by default, Ansible dependency and Caddy site only when those Features are present");
 
-  assert.match(inImage(tag("node-only"), 'readlink "$HOME/.local/share/kiroshi/current/node"'), /\/share\/kiroshi\/node\/26\.14\.0\/bin\/node$/u);
+  assert.match(inImage(tag("node-only"), 'readlink "$HOME/.local/share/kiroshi/current/node"'), /\/share\/kiroshi\/node\/26\.15\.1\/bin\/node$/u);
   assert.equal(inImage(tag("node-only"), "kiroshi-update --no-restart >&2 && kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`);
   console.log("PASS install: installs and updates beside a Node.js that has no npm");
 
@@ -653,7 +653,7 @@ try {
     "oidc.lan",
     "-v",
     `${tlsDir}:/tls:ro`,
-    "node:26.14.0-bookworm-slim",
+    "node:26.15.1-bookworm-slim",
     "node",
     "-e",
     `
@@ -685,7 +685,7 @@ try {
         `${tlsDir}:/tls:ro`,
         "-e",
         "NODE_EXTRA_CA_CERTS=/tls/ca-cert.pem",
-        "node:26.14.0-bookworm-slim",
+        "node:26.15.1-bookworm-slim",
         "node",
         "-e",
         `${CLIENT_HELPERS}\n(async()=>{\n${code}\n})().then(r=>console.log(JSON.stringify(r??{ok:true}))).catch(e=>{console.error(e);process.exit(1);});`,

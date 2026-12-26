@@ -43,7 +43,8 @@ import { SIGNING_PROTOCOL_SOURCE } from "../packages/service/src/protocol.mjs";
 // A devProxy module with every protocol line the Kiroshi service implements.
 const SIGNED_DEV_PROXY = `${SIGNING_PROTOCOL_SOURCE.join("\n")}\n`;
 const cli = new URL("./stock-reference.mjs", import.meta.url).pathname;
-const committedInput = JSON.parse(readFileSync(new URL("../release-inputs/v0.1.17.json", import.meta.url), "utf8"));
+const committedInput = JSON.parse(readFileSync(new URL("../release-inputs/v0.1.18.json", import.meta.url), "utf8"));
+const previousInput = JSON.parse(readFileSync(new URL("../release-inputs/v0.1.17.json", import.meta.url), "utf8"));
 const legacyInput = JSON.parse(readFileSync(new URL("../release-inputs/v0.1.16.json", import.meta.url), "utf8"));
 
 const git = (cwd, ...args) =>
@@ -154,8 +155,9 @@ const readAt = (commit) => (path) => {
 };
 
 describe("release input validation", () => {
-  test("accepts the committed v0.1.17 and v0.1.16 inputs", () => {
+  test("accepts the committed v0.1.18, v0.1.17 and v0.1.16 inputs", () => {
     assert.deepEqual(validateReleaseInput(committedInput), []);
+    assert.deepEqual(validateReleaseInput(previousInput), []);
     assert.deepEqual(validateReleaseInput(legacyInput), []);
   });
 
@@ -172,11 +174,11 @@ describe("release input validation", () => {
     const mixed = structuredClone(committedInput);
     mixed.server.release = "https://github.com/pingdotgg/t3code/releases/tag/v0.1.15";
     const problems = validateReleaseInput(mixed).join("\n");
-    assert.match(problems, /server\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.17/);
+    assert.match(problems, /server\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.18/);
     assert.match(problems, /desktop\.release and server\.release must be the same release page/);
     const fork = structuredClone(committedInput);
-    fork.desktop.release = fork.server.release = "https://github.com/example/t3code/releases/tag/v0.1.17";
-    assert.match(validateReleaseInput(fork).join("\n"), /desktop\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.17/);
+    fork.desktop.release = fork.server.release = "https://github.com/example/t3code/releases/tag/v0.1.18";
+    assert.match(validateReleaseInput(fork).join("\n"), /desktop\.release must be https:\/\/github\.com\/pingdotgg\/t3code\/releases\/tag\/v0\.1\.18/);
   });
 
   test("leaves PATH and HOME to the build runner", () => {
@@ -196,19 +198,19 @@ describe("release input validation", () => {
 
   test("names each invalid field", () => {
     const broken = structuredClone(committedInput);
-    broken.commit = "7d83e0c";
-    broken.version = "0.1.18";
+    broken.commit = "54edf6a";
+    broken.version = "0.1.19";
     broken.build.environment.APP_VERSION = "0.1.16";
     broken.build.environment.lowercase = null;
     delete broken.server.assets["linux-x64"].sha256;
-    broken.reference.canonicalSha256 = "not-a-digest";
+    broken.reference = { files: 1, canonicalSha256: "not-a-digest" };
     const problems = validateReleaseInput(broken).join("\n");
     assert.match(problems, /commit must be a full 40-character commit hash/);
-    assert.match(problems, /tag v0\.1\.17 must be v followed by version 0\.1\.18/);
-    assert.match(problems, /build\.environment\.APP_VERSION must be 0\.1\.18/);
+    assert.match(problems, /tag v0\.1\.18 must be v followed by version 0\.1\.19/);
+    assert.match(problems, /build\.environment\.APP_VERSION must be 0\.1\.19/);
     assert.match(problems, /build\.environment key lowercase/);
     assert.match(problems, /server\.assets\.linux-x64\.sha256 must be a sha256 hex digest/);
-    assert.match(problems, /desktop\.version must equal version 0\.1\.18/);
+    assert.match(problems, /desktop\.version must equal version 0\.1\.19/);
     assert.match(problems, /reference\.canonicalSha256 must be a sha256 hex digest/);
   });
 });
@@ -433,7 +435,7 @@ describe("outputs and downloads", () => {
     assert.throws(() => checkDownloadRecord(record, { ...context, revision: "b".repeat(40) }), /verified at a{40}, not at b{40}/);
     const swapped = structuredClone(record);
     swapped.assets[1].local.sha256 = "0".repeat(64);
-    assert.throws(() => checkDownloadRecord(swapped, context), /verified server download is not t3-0\.1\.17-linux-x64\.tar\.gz/);
+    assert.throws(() => checkDownloadRecord(swapped, context), /verified server download is not t3-0\.1\.18-linux-x64\.tar\.gz/);
   });
 
   describe("verify a download before it is installed", () => {

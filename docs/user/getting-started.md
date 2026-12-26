@@ -15,7 +15,7 @@ In this tutorial, we install the `@wyrd-company/kiroshi` npm package, start a pe
 
 ## Prerequisites
 
-- Node.js `26.14.0` or later.
+- Node.js `26.15.1` or later.
 - T3 Code Desktop matching the upstream release pinned by your installed Kiroshi build (check `kiroshi version --json`).
 
 ## 1. Install Kiroshi

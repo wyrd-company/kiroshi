@@ -1,3 +1,5 @@
+import type { PersistStorage, StorageValue } from "zustand/middleware";
+
 import type { StateStorage } from "../../lib/storage";
 import type { ThreadRightPanelState } from "../../rightPanelStore";
 import {
@@ -35,10 +37,45 @@ type SavedPluginTabs = Pick<
 > & {
   surfaces: KiroshiPanelSurface[];
 };
-type SavedStock = {
-  version: number;
-  state: { byThreadKey: Record<string, ThreadRightPanelState> };
+
+type PanelRecordFields = Record<string, Record<string, unknown>>;
+
+export type MergedPanelStorage = PersistStorage<PanelRecordFields> & {
+  forget: (key: string) => void;
 };
+
+function createFallbackStorage(): StateStorage {
+  const entries = new Map<string, string>();
+  return {
+    getItem: (name) => entries.get(name) ?? null,
+    setItem: (name, value) => {
+      entries.set(name, value);
+    },
+    removeItem: (name) => {
+      entries.delete(name);
+    },
+  };
+}
+
+function readRawItem(storage: StateStorage, name: string): string | null {
+  try {
+    const raw = storage.getItem(name);
+    return typeof raw === "string" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRawItem(
+  storage: StateStorage,
+  name: string,
+  value: string | null,
+): void {
+  try {
+    if (value === null) storage.removeItem(name);
+    else storage.setItem(name, value);
+  } catch {}
+}
 
 function readSavedTabs(raw: string | null): Record<string, SavedPluginTabs> {
   if (raw === null) return {};
@@ -78,46 +115,75 @@ function readSavedTabs(raw: string | null): Record<string, SavedPluginTabs> {
   }
 }
 
+function resolvePluginStorage(rawStorage?: StateStorage | null): StateStorage {
+  if (rawStorage) return rawStorage;
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {}
+  return createFallbackStorage();
+}
+
 /** Zustand keeps one live tab strip. Bundled Desktop can read and write its original storage entry. */
 export function withKiroshiPanelStorage(
-  storage: StateStorage,
+  storage: MergedPanelStorage,
   version: number,
-): StateStorage {
-  const initial = storage.getItem(KIROSHI_PANEL_STORAGE_KEY);
-  let lastSaved = typeof initial === "string" ? initial : null;
+  rawStorage?: StateStorage | null,
+): MergedPanelStorage {
+  const pluginStorage = resolvePluginStorage(rawStorage);
+  let lastSaved = readRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY);
+
+  const mergeIntoStock = (
+    stock: StorageValue<PanelRecordFields> | null,
+  ): StorageValue<PanelRecordFields> | null => {
+    const pluginTabs = Object.entries(readSavedTabs(lastSaved));
+    if (pluginTabs.length === 0) return stock;
+    const base = stock ?? { version, state: { byThreadKey: {} } };
+    const existingThreads = (base.state.byThreadKey ?? {}) as Record<
+      string,
+      ThreadRightPanelState
+    >;
+    const threads: Record<string, ThreadRightPanelState> = {
+      ...existingThreads,
+    };
+    for (const [key, saved] of pluginTabs) {
+      const kept = threads[key];
+      threads[key] = {
+        ...kept,
+        surfaces: [...(kept?.surfaces ?? []), ...saved.surfaces],
+        activeSurfaceId: saved.activeSurfaceId ?? kept?.activeSurfaceId ?? null,
+        isOpen:
+          saved.activeSurfaceId === null
+            ? (kept?.isOpen ?? false)
+            : saved.isOpen,
+      };
+    }
+    return {
+      ...base,
+      state: { ...base.state, byThreadKey: threads },
+    };
+  };
+
   return {
     getItem(name) {
-      const raw = storage.getItem(name);
-      const pluginTabs = Object.entries(readSavedTabs(lastSaved));
-      if (pluginTabs.length === 0 || (raw !== null && typeof raw !== "string"))
-        return raw;
-      const stock =
-        raw === null
-          ? { version, state: { byThreadKey: {} } }
-          : (JSON.parse(raw) as SavedStock);
-      const threads = { ...stock.state.byThreadKey };
-      for (const [key, saved] of pluginTabs) {
-        const kept = threads[key];
-        threads[key] = {
-          ...kept,
-          surfaces: [...(kept?.surfaces ?? []), ...saved.surfaces],
-          activeSurfaceId:
-            saved.activeSurfaceId ?? kept?.activeSurfaceId ?? null,
-          isOpen:
-            saved.activeSurfaceId === null
-              ? (kept?.isOpen ?? false)
-              : saved.isOpen,
-        };
+      const stock = storage.getItem(name);
+      if (stock && typeof (stock as PromiseLike<unknown>).then === "function") {
+        return (
+          stock as Promise<StorageValue<PanelRecordFields> | null>
+        ).then(mergeIntoStock);
       }
-      return JSON.stringify({
-        ...stock,
-        state: { ...stock.state, byThreadKey: threads },
-      });
+      return mergeIntoStock(stock as StorageValue<PanelRecordFields> | null);
     },
     setItem(name, value) {
-      const saved = JSON.parse(value) as SavedStock;
       const plugins: Record<string, SavedPluginTabs> = {};
-      const threads = { ...saved.state.byThreadKey };
+      const existingThreads = (value.state.byThreadKey ?? {}) as Record<
+        string,
+        ThreadRightPanelState
+      >;
+      const threads: Record<string, ThreadRightPanelState> = {
+        ...existingThreads,
+      };
       for (const [key, thread] of Object.entries(threads)) {
         const tabs = thread.surfaces.filter(
           (surface) => surface.kind === "kiroshi",
@@ -146,24 +212,35 @@ export function withKiroshiPanelStorage(
       const next =
         Object.keys(plugins).length > 0 ? JSON.stringify(plugins) : null;
       if (next !== lastSaved) {
-        if (next === null) storage.removeItem(KIROSHI_PANEL_STORAGE_KEY);
-        else storage.setItem(KIROSHI_PANEL_STORAGE_KEY, next);
+        writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, next);
         lastSaved = next;
       }
       return storage.setItem(
         name,
         next === null
           ? value
-          : JSON.stringify({
-              ...saved,
-              state: { ...saved.state, byThreadKey: threads },
-            }),
+          : { ...value, state: { ...value.state, byThreadKey: threads } },
       );
     },
     removeItem(name) {
-      if (lastSaved !== null) storage.removeItem(KIROSHI_PANEL_STORAGE_KEY);
-      lastSaved = null;
+      if (lastSaved !== null) {
+        writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, null);
+        lastSaved = null;
+      }
       return storage.removeItem(name);
+    },
+    forget(key) {
+      if (lastSaved !== null) {
+        const current = readSavedTabs(lastSaved);
+        if (Object.hasOwn(current, key)) {
+          delete current[key];
+          const next =
+            Object.keys(current).length > 0 ? JSON.stringify(current) : null;
+          writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, next);
+          lastSaved = next;
+        }
+      }
+      storage.forget(key);
     },
   };
 }

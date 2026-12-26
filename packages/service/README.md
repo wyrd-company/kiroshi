@@ -6,7 +6,7 @@ Ordinary T3 Code work never depends on the service beyond these assets: Desktop 
 
 When you configure an OpenID Connect provider, the service also signs users in to Kiroshi and pairs their T3 Code servers for extensions, as [Sign in and pair for extensions](#sign-in-and-pair-for-extensions) describes. Both are separate from every stock T3 Code credential, and stock work never needs them.
 
-You need Node.js 26.14.0 or later. Serving the frontend needs no other package. Sign-in and pairing need the packages in [package.json](package.json): run `pnpm install --frozen-lockfile` in this folder first.
+You need Node.js 26.15.1 or later. Serving the frontend needs no other package. Sign-in and pairing need the packages in [package.json](package.json): run `pnpm install --frozen-lockfile` in this folder first.
 
 ## Start it
 

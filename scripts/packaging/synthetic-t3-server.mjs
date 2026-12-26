@@ -2,7 +2,7 @@
 // Minimal pure-Node HTTP + RFC 6455 WebSocket synthetic T3 Code server compatible with
 // `@wyrd-company/t3code-lib` 0.11.0 (descriptor, single-use pairing token exchange, DPoP session
 // state, websocket ticket, and `server.getConfig` RPC). Uses zero third-party dependencies so it
-// can run directly inside clean `node:26.14.0-bookworm-slim` containers during packaging checks.
+// can run directly inside clean `node:26.15.1-bookworm-slim` containers during packaging checks.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -98,7 +98,7 @@ export async function startSyntheticT3Server({
     environmentId,
     label,
     platform: { os: process.platform, arch: process.arch },
-    serverVersion: "0.1.17",
+    serverVersion: "0.1.18",
     capabilities: {},
   };
 

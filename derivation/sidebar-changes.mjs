@@ -1,4 +1,5 @@
 const SIDEBAR = "apps/web/src/components/Sidebar.tsx";
+const SEARCH_RESULTS = "apps/web/src/components/sidebar/SidebarSearchResults.tsx";
 const ROW = "apps/web/src/components/sidebar/SidebarThreadRow.tsx";
 const ROUTER = "apps/web/src/router.ts";
 const SIDEBAR_CONTRACT_VERSION = "1.0";
@@ -48,12 +49,40 @@ const kiroshiSidebarPage = createRoute({
 `),
   hook("thread-field", "import", SIDEBAR, "Import the field projection and controls.",
     'import { KiroshiSidebarRegion } from "../kiroshi/sidebar/views";\n', "after",
-    'import { Fragment } from "react";\nimport { useSidebarFields } from "../kiroshi/sidebar/fields";\n'),
+    'import { useSidebarFields } from "../kiroshi/sidebar/fields";\n'),
   hook("thread-field", "stock-order", SIDEBAR, "Retain the exact stock thread ordering for the empty and unmodified field views.",
     "const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =", "replace",
     "const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys: stockOrderedThreadKeys } ="),
   hook("thread-field", "list", SIDEBAR, "Observe rows visible under stock project, group, shelf and search rules, then project their display order.",
-    "  const threadSearchResults = [...threadTitleResults, ...threadContentResults];\n", "replace", `  const stockSearchResults = [...threadTitleResults, ...threadContentResults];
+    [
+      "  const { results: threadSearchResults, contentMatches: threadContentResults } = searchThreadList(",
+      "    searchCandidates,",
+      "    threadSearchQuery,",
+      "    new Map(messageOrder.keys.map((key) => [key, { leads: key === leadKey }])),",
+      "    undefined,",
+      "    {",
+      "      projectTitleOf: searchProjectTitleOf,",
+      "      ...(searchEnvironmentLabelOf === undefined",
+      "        ? {}",
+      "        : { environmentLabelOf: searchEnvironmentLabelOf }),",
+      "      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.",
+      "      titleLimit: 50,",
+      "    },",
+      "  );\n",
+    ].join("\n"), "replace", `  const { results: stockSearchResults, contentMatches: threadContentResults } = searchThreadList(
+    searchCandidates,
+    threadSearchQuery,
+    new Map(messageOrder.keys.map((key) => [key, { leads: key === leadKey }])),
+    undefined,
+    {
+      projectTitleOf: searchProjectTitleOf,
+      ...(searchEnvironmentLabelOf === undefined
+        ? {}
+        : { environmentLabelOf: searchEnvironmentLabelOf }),
+      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+      titleLimit: 50,
+    },
+  );
   const kiroshiFields = useSidebarFields(() => isSearchingThreads
     ? stockSearchResults
     : stockOrderedThreadKeys.flatMap((key) => {
@@ -74,25 +103,36 @@ const kiroshiSidebarPage = createRoute({
   hook("thread-field", "controls", SIDEBAR, "Show display, grouping and filtering controls next to the stock thread search.",
     "              onClearSearch={clearThreadSearch}\n            />\n", "after",
     "            {kiroshiFields.controls}\n"),
-  hook("thread-field", "search-row", SIDEBAR, "Show field values and group headings in the ranked stock search result list.",
-    "                    return (\n                      <SidebarSearchResultRow\n                        isSettled={settledThreadKeys.has(threadKey)}\n", "replace", `                    const group = threadSearchGroupStarts.get(threadKey);
-                    const result = (
-                      <SidebarSearchResultRow
-                        kiroshiFields={kiroshiFields.values(thread)}
-                        isSettled={settledThreadKeys.has(threadKey)}
+  hook("thread-field", "search-props", SIDEBAR, "Pass field values and group headings to the sidebar search result list.",
+    "                  results={threadSearchResults}\n", "after",
+    "                  kiroshiFieldValues={kiroshiFields.values}\n                  kiroshiGroupStarts={threadSearchGroupStarts}\n"),
+  hook("thread-field", "search-results-import", SEARCH_RESULTS, "Import Fragment and field value types for grouped search results.",
+    'import type { ComponentProps, RefObject } from "react";\n', "replace",
+    'import { Fragment, type ComponentProps, type RefObject } from "react";\nimport type { SidebarFieldValue } from "../../kiroshi/sidebar/fields";\n'),
+  hook("thread-field", "search-results-props", SEARCH_RESULTS, "Accept optional field values and group headings on the search results list.",
+    '  onFileDropThreads: RowProps["onFileDropThreads"];\n', "after",
+    "  kiroshiFieldValues?: (thread: EnvironmentThreadShell) => readonly SidebarFieldValue[] | undefined;\n  kiroshiGroupStarts?: ReadonlyMap<string, { readonly key: string; readonly label: string }>;\n"),
+  hook("thread-field", "search-row", SEARCH_RESULTS, "Show field values and group headings in the ranked stock search result list.",
+    "        return (\n          <SidebarSearchResultRow\n            key={threadKey}\n            isSettled={props.settledThreadKeys.has(threadKey)}\n", "replace", `        const group = props.kiroshiGroupStarts?.get(threadKey);
+        const result = (
+          <SidebarSearchResultRow
+            key={threadKey}
+            kiroshiFields={props.kiroshiFieldValues?.(thread)}
+            isSettled={props.settledThreadKeys.has(threadKey)}
 `),
-  hook("thread-field", "search-row-close", SIDEBAR, "Append a heading only to the start of a field group and retain the stock row otherwise.",
-    "                      />\n                    );\n                  })}\n                </ul>\n", "replace",
-    `                      />
-                    );
-                    return group ? (
-                      <Fragment key={threadKey}>
-                        <li role="presentation" className="px-2 py-1 text-sm font-medium" data-kiroshi-field-group={group.key}>{group.label}</li>
-                        {result}
-                      </Fragment>
-                    ) : result;
-                  })}
-                </ul>
+  hook("thread-field", "search-row-close", SEARCH_RESULTS, "Append a heading only to the start of a field group and retain the stock row otherwise.",
+    "            onFileDropThreads={props.onFileDropThreads}\n          />\n        );\n      })}\n    </ul>\n", "replace",
+    `            onFileDropThreads={props.onFileDropThreads}
+          />
+        );
+        return group ? (
+          <Fragment key={threadKey}>
+            <li role="presentation" className="px-2 py-1 text-sm font-medium" data-kiroshi-field-group={group.key}>{group.label}</li>
+            {result}
+          </Fragment>
+        ) : result;
+      })}
+    </ul>
 `),
   hook("thread-field", "drag-view", SIDEBAR, "Treat a field-projected list as a stock context-only drag surface instead of reordering its filtered rows.",
     "  const isContextDrag =\n    projectFolders !== null ||", "replace",

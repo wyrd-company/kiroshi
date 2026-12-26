@@ -44,7 +44,7 @@ const { AGENT_WS_PATH } = await import(pathToFileURL(join(servicePackage, "src",
 
 const { values: options } = parseArgs({
   options: {
-    input: { type: "string", default: "release-inputs/v0.1.17.json" },
+    input: { type: "string", default: "release-inputs/v0.1.18.json" },
     "server-archive": { type: "string" },
     upstream: { type: "string" },
     "dex-image": { type: "string", default: "ghcr.io/dexidp/dex:v2.44.0@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86" },
@@ -56,7 +56,7 @@ const { values: options } = parseArgs({
 });
 
 if (!options["server-archive"] || !options.upstream || !options.out) {
-  process.stderr.write("Usage: live-check.mjs --server-archive <t3-0.1.17-linux-x64.tar.gz> --upstream <t3code.git> --out <new evidence dir> [--input release-inputs/v0.1.17.json] [--port-base 48200] [--prefix name] [--keep]\n");
+  process.stderr.write("Usage: live-check.mjs --server-archive <t3-0.1.18-linux-x64.tar.gz> --upstream <t3code.git> --out <new evidence dir> [--input release-inputs/v0.1.18.json] [--port-base 48200] [--prefix name] [--keep]\n");
   process.exit(2);
 }
 

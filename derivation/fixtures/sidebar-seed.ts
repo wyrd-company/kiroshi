@@ -3,13 +3,15 @@
 Object.defineProperty(window, "__KIROSHI_SIDEBAR_SEED__", {
   value: async (rows: readonly { readonly project: string; readonly threadId: string; readonly title: string }[]) => {
     const [
-      { CommandId, ProviderInstanceId, ThreadId },
+      { CommandId, ThreadId },
+      { ProviderInstanceId },
       { runAtomCommand, squashAtomCommandFailure },
       { appAtomRegistry },
       { readProjects },
       { orchestrationEnvironment },
     ] = await Promise.all([
-      import("@t3tools/contracts"),
+      import("@t3tools/contracts/baseSchemas"),
+      import("@t3tools/contracts/providerInstance"),
       import("@t3tools/client-runtime/state/runtime"),
       import("../../rpc/atomRegistry"),
       import("../../state/entities"),

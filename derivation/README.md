@@ -19,7 +19,7 @@ You need the same tools as for the [stock reference](../release-inputs/README.md
 1. Check that every change still applies to the release, without building:
 
    ```sh
-   node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json
+   node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.18.json
    ```
 
    It runs the stock reference's release checks, then checks each change's location against the release and prints one `PASS` or `FAIL` line per change. It ends with the source difference's tree and patch digest, and `passed`. `task check` runs this check.
@@ -27,12 +27,12 @@ You need the same tools as for the [stock reference](../release-inputs/README.md
 2. Build into a new or empty directory. Pass the stock reference of the same input to compare the outputs file by file:
 
    ```sh
-   node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.17.json --out <dir> --stock <stock dir>
+   node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <dir> --stock <stock dir>
    ```
 
    The default checks are `typecheck,boot,unit`: a type check of the changed web app with the release's own TypeScript, which covers Kiroshi's files and edits, and the stock reference's boot and unit checks. Add `browser` for the upstream browser tests. `--store <path>` reuses a pnpm package store and `--workers <n>` changes the default of four parallel workers.
 
-3. Read `<dir>/report.md`. A passing build ends with `passed: Kiroshi v0.1.17` and exit code 0.
+3. Read `<dir>/report.md`. A passing build ends with `passed: Kiroshi v0.1.18` and exit code 0.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -116,7 +116,7 @@ Retention keeps the loaded document working. A new document request, such as Rel
 When the page's look changes, capture its documentation media again, `docs/user/assets/settings-plugins.png` and `docs/user/assets/settings-plugins.gif`, from a finished build:
 
 ```sh
-node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.17.json --out <out>
+node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <out>
 node scripts/capture-docs/capture.mjs --build <out>
 ```
 
@@ -144,8 +144,8 @@ To change the mark, edit `KIROSHI_MARK_POLYGONS` in [`brand.ts`](web/kiroshi/bra
 `apply` writes the change set into a clean checkout of the release commit, for running the app or its tests while you work:
 
 ```sh
-git clone --branch v0.1.17 --depth 1 https://github.com/pingdotgg/t3code.git <checkout>
-node scripts/kiroshi-build.mjs apply --input release-inputs/v0.1.17.json --checkout <checkout>
+git clone --branch v0.1.18 --depth 1 https://github.com/pingdotgg/t3code.git <checkout>
+node scripts/kiroshi-build.mjs apply --input release-inputs/v0.1.18.json --checkout <checkout>
 ```
 
 It refuses a checkout at another commit or with any change, and writes nothing when a location fails. If a write fails after planning passed, for example on a read-only file, it undoes every earlier write, carrying on past any step it cannot undo, then reports the write error, says whether the checkout is as it was or lists what could not be undone, and exits with 1. Start again from a clean checkout after changing the change set. `apply` leaves the retention list empty; `build` fills it in after the build.
@@ -153,7 +153,7 @@ It refuses a checkout at another commit or with any change, and writes nothing w
 To add or change a change:
 
 1. Edit [`change-set.mjs`](change-set.mjs). Give the change an `id`, a `purpose` and a `reason`. Choose the smallest anchor that is distinctive in its file; the check fails when it is missing or occurs more than once, so a move upstream stops the build instead of editing the wrong place. Insert before or after an anchor rather than replacing stock code where you can.
-2. Run `node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.17.json`, then `node --test scripts/`.
+2. Run `node scripts/kiroshi-build.mjs check --input release-inputs/v0.1.18.json`, then `node --test scripts/`.
 3. Build with `--stock` and read the source difference and the output comparison in the report.
 4. Run the full derivation build with upstream checks (`--checks boot,unit,browser`, or `--checks typecheck,boot,unit,browser`) per [AGENTS.md](../AGENTS.md#three-tier-compatibility-check-triggers), plus focused unit tests in `scripts/` and `packages/`.
 
