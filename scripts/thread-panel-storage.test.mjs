@@ -149,3 +149,37 @@ test("a malformed plugin snapshot leaves stock storage readable", () => {
     assert.deepEqual(open().getItem(stockKey), snapshot);
   }
 });
+
+test("falls back to in-memory plugin storage when window.localStorage getter throws", () => {
+  const entries = new Map();
+  const stockStorage = {
+    getItem: (name) => {
+      const raw = entries.get(name);
+      return raw === undefined ? null : JSON.parse(raw);
+    },
+    setItem: (name, value) => entries.set(name, JSON.stringify(value)),
+    removeItem: (name) => entries.delete(name),
+    forget: () => {},
+  };
+  const previousWindow = globalThis.window;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: Object.defineProperty({}, "localStorage", {
+      get() {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    }),
+  });
+  try {
+    const storage = withKiroshiPanelStorage(stockStorage, 2);
+    const snapshot = state({ "local/thread": panel([diff, plugin], plugin.id) });
+    storage.setItem(stockKey, snapshot);
+    assert.deepEqual(storage.getItem(stockKey), snapshot);
+    assert.deepEqual(JSON.parse(entries.get(stockKey)).state.byThreadKey, {
+      "local/thread": panel([diff], diff.id),
+    });
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
+  }
+});

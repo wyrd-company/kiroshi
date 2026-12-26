@@ -115,17 +115,23 @@ function readSavedTabs(raw: string | null): Record<string, SavedPluginTabs> {
   }
 }
 
+function resolvePluginStorage(rawStorage?: StateStorage | null): StateStorage {
+  if (rawStorage) return rawStorage;
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {}
+  return createFallbackStorage();
+}
+
 /** Zustand keeps one live tab strip. Bundled Desktop can read and write its original storage entry. */
 export function withKiroshiPanelStorage(
   storage: MergedPanelStorage,
   version: number,
   rawStorage?: StateStorage | null,
 ): MergedPanelStorage {
-  const pluginStorage: StateStorage =
-    rawStorage ??
-    (typeof window !== "undefined" && window.localStorage
-      ? window.localStorage
-      : createFallbackStorage());
+  const pluginStorage = resolvePluginStorage(rawStorage);
   let lastSaved = readRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY);
 
   const mergeIntoStock = (
