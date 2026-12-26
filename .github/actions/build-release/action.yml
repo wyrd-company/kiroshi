@@ -12,7 +12,7 @@ runs:
   steps:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
       with:
-        node-version: "26.14.0"
+        node-version: "26.15.1"
         package-manager-cache: false
     - name: Write release provenance and license files
       shell: bash
@@ -31,7 +31,7 @@ runs:
 
         const outDir = process.env.OUT_DIR;
         const pkg = JSON.parse(readFileSync("packages/service/package.json", "utf8"));
-        const inputPath = "release-inputs/v0.1.17.json";
+        const inputPath = "release-inputs/v0.1.18.json";
         const inputBytes = readFileSync(inputPath);
         const releaseInput = JSON.parse(inputBytes.toString("utf8"));
         const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
