@@ -1,0 +1,46 @@
+$schema: https://refinery.systems/ontology/spike
+objective: >-
+  Can a sign-in that starts in an unmodified T3 Code Desktop and finishes in the system browser return to Desktop by itself, so that nobody types a code, and what does the return interrupt?
+background:
+  current-design: >-
+    [Plugin host](../technical-designs/plugin-host.yml) sign-in opens the identity provider in the system browser. Desktop shows an 8-character code, and the person types it into the browser's confirmation page. The code proves that both ends are the same person: without it, someone could start a sign-in, send the link to a person who is already signed in at the provider, and receive that person's session. A one-time value that travels from the browser back to Desktop would prove the same, if Desktop can receive one.
+environment:
+  tools:
+    - T3 Code Desktop v0.1.18 on Ubuntu 24.04 x64 (AppImage and Debian package) and on macOS 26.6.2 arm64
+    - T3 Code Desktop v0.1.17 on Ubuntu 24.04 x64
+    - Published Kiroshi 0.3.1 and 0.3.0, and a scratch build of the frontend and the Controller with the return flow added
+    - A synthetic OpenID Connect provider and synthetic accounts
+findings:
+  pairing-link:
+    verdict: Verified in Desktop
+    notes: >-
+      Desktop accepts a link of the form `t3code://pair?pairingUrl=<text>` and [passes it to the frontend](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/desktop/src/app/DesktopClerk.ts#L330-L335) as a message, without loading the window again. [The check on the text](https://github.com/pingdotgg/t3code/blob/v0.1.18/packages/shared/src/remote.ts#L197-L203) only requires that it is not empty. A frontend that recognised `kiroshi-signin:<value>` before the stock pairing code finished a whole sign-in on v0.1.18 on Linux: the window's load time and a marker set in the page before the link stayed the same, and the window ended signed in with its event connection open. On macOS v0.1.18 and Linux v0.1.17 the link reached the published frontend without a reload; the whole sign-in was not run there. The published frontend, which does not know the value, answered with the stock message that the pairing address is invalid. In the source, that check comes before any request.
+  settings-link:
+    verdict: Verified in Desktop
+    notes: >-
+      Desktop also [opens `t3code://app/settings/...` links](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/desktop/src/app/DesktopClerk.ts#L312-L329) by loading that address in its main window. The path arrived whole, the fragment and most query parameters were dropped, the Kiroshi frontend stayed loaded, and `sessionStorage` and `localStorage` kept their values. A sign-in finished this way on v0.1.18 on Linux.
+  interruption:
+    verdict: Verified in Desktop
+    notes: >-
+      Eight things were set up in v0.1.18 on Linux and compared before and after each link: text in the composer, attached files, a running turn, a terminal, the open thread and its scroll position, the right panel, a page in the built-in browser, and a thread in its own window. The pairing link changed none of them. The settings link left the thread, moved its scroll position to the end, loaded the built-in browser's page again, and [closed the thread's own window](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/desktop/src/window/DesktopWindow.ts#L1035). The composer's text, the files, the turn and the terminal were intact on returning to the thread.
+  binding:
+    verdict: Verified against the Controller
+    notes: >-
+      The scratch Controller gave the session only to a request with the attempt's ID, its secret and its value. A wrong secret answered 404, a wrong value 400, and a missing value `pending`. A link with no sign-in pending, a second link after sign-out and an expired attempt each left the window signed out with a message to start again.
+  timing:
+    verdict: Source inspection only
+    notes: >-
+      The frontend receives the message once it [reports itself ready](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx#L109-L113), which needs the local T3 Code server to be connected or turned off. Until then Desktop holds the link.
+  registration:
+    verdict: Verified on Linux and macOS
+    notes: >-
+      Desktop registers the `t3code` scheme with the operating system. The AppImage did so at its first start, the Debian package when it was installed, and macOS from the application bundle. Windows was read in source only: Desktop registers the scheme when it starts. A Linux window manager without a desktop environment may not open the link. A link that starts a closed Desktop is of no use, because the pending sign-in ends with the window.
+ideas:
+  - Give the callback page a one-time value, send it back through the pairing link, and give the session only to the client that holds the attempt's secret as well.
+  - Show the same page's short code for a browser on another computer, or for a system that does not open the link, and let the person type it into Desktop.
+  - Use the same exchange for the Controller's own page, where the tab that started the sign-in holds the secret.
+conclusion: >-
+  A sign-in on one machine returns to unmodified Desktop with nothing to type and nothing interrupted, through the pairing link. It needs one small change to the frontend where it receives links, and a new value from the Controller. The settings link is a working second choice that interrupts the window. The pairing link relies on Desktop not checking its text further, so each release refresh has to check it.
+next-steps:
+  - Click the link from the callback page in Chrome, Safari and Firefox. The links here were opened with the operating system's own command, so the browsers' question before opening an application was not seen.
+  - Run the whole sign-in on macOS and on Windows.
