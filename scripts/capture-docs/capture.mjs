@@ -22,7 +22,7 @@ import { createFakeServers } from "../../packages/service/test/support/fake-t3.m
 import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const { values } = parseArgs({ options: { build: { type: "string" }, input: { type: "string", default: join(root, "release-inputs/v0.1.17.json") } } });
+const { values } = parseArgs({ options: { build: { type: "string" }, input: { type: "string", default: join(root, "release-inputs/v0.1.18.json") } } });
 if (!values.build) throw new Error("usage: capture.mjs --build <out> [--input <release input>]");
 const web = join(resolve(values.build), "source/apps/web");
 const { chromium } = createRequire(join(web, "package.json"))("playwright");

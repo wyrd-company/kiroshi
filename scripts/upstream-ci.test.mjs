@@ -15,12 +15,12 @@ import { acceptedSummary, upstreamCi, upstreamCiFailure } from "./upstream-build
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
-const stable = read("release-inputs/v0.1.17.json");
+const stable = read("release-inputs/v0.1.18.json");
 const nightly = structuredClone(stable);
-nightly.tag = "v0.1.18-nightly.20261220.1";
-nightly.version = nightly.desktop.version = nightly.server.version = nightly.build.environment.APP_VERSION = "0.1.18-nightly.20261220.1";
+nightly.tag = "v0.1.19-nightly.20261226.1";
+nightly.version = nightly.desktop.version = nightly.server.version = nightly.build.environment.APP_VERSION = "0.1.19-nightly.20261226.1";
 nightly.desktop.assets["linux-x64"].updateManifest = "nightly-linux.yml";
-nightly.desktop.release = nightly.server.release = "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261220.1";
+nightly.desktop.release = nightly.server.release = "https://github.com/pingdotgg/t3code/releases/tag/v0.1.19-nightly.20261226.1";
 
 const scratch = mkdtempSync(join(tmpdir(), "upstream-ci-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -45,7 +45,7 @@ function ci(runs, accepted = [], { fail = false } = {}) {
   return upstreamCi(nightly.commit, accepted);
 }
 
-test("passing runs with no accepted entries pass, as for v0.1.17", () => {
+test("passing runs with no accepted entries pass, as for v0.1.18", () => {
   assert.equal(stable.upstreamCi, undefined);
   assert.deepEqual(validateReleaseInput(stable), []);
   const result = ci(passing);
@@ -123,7 +123,7 @@ test("a prerelease input may accept an authorized failed run", () => {
 
 test("validation rejects entries in a stable input and malformed entries", () => {
   assert.deepEqual(validateReleaseInput({ ...stable, upstreamCi: { accepted: [entry] } }), [
-    "upstreamCi.accepted is allowed only in a prerelease input; 0.1.17 is a stable release, which must pass upstream CI",
+    "upstreamCi.accepted is allowed only in a prerelease input; 0.1.18 is a stable release, which must pass upstream CI",
   ]);
   const problems = (accepted) => validateReleaseInput({ ...nightly, upstreamCi: { accepted } });
   assert.deepEqual(problems([entry]), []);

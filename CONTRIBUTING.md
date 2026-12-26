@@ -6,7 +6,7 @@ Use [GitHub Issues](https://github.com/wyrd-company/kiroshi/issues) to report a 
 
 ## Setting up
 
-Install [Task](https://taskfile.dev/) 3.55.0, [uv](https://docs.astral.sh/uv/) (which runs the pinned `rumdl` and `ryl` linters), [Intentional CLI](https://github.com/wyrd-company/intentional-cli) 0.6.4 (recorded in `.github/actions/intentional/action.yml`), [Lefthook](https://lefthook.dev/), Node.js 26.14.0 (the version pinned in the active release input), and the pnpm version pinned in `packages/frontend-extensions/package.json`. Put Node.js 26.14.0 first on `PATH`, then install the repository's git hooks:
+Install [Task](https://taskfile.dev/) 3.55.0, [uv](https://docs.astral.sh/uv/) (which runs the pinned `rumdl` and `ryl` linters), [Intentional CLI](https://github.com/wyrd-company/intentional-cli) 0.6.4 (recorded in `.github/actions/intentional/action.yml`), [Lefthook](https://lefthook.dev/), Node.js 26.15.1 (the version pinned in the active release input), and the pnpm version pinned in `packages/frontend-extensions/package.json`. Put Node.js 26.15.1 first on `PATH`, then install the repository's git hooks:
 
 ```sh
 lefthook install

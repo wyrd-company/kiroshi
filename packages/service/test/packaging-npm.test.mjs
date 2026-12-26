@@ -15,7 +15,7 @@ import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
+const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.18.json");
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-npm-pack-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -60,7 +60,7 @@ async function startSyntheticT3DescriptorServer({ environmentId, label }) {
           environmentId,
           label,
           platform: { os: process.platform, arch: process.arch },
-          serverVersion: "0.1.17",
+          serverVersion: "0.1.18",
           capabilities: {},
         }),
       );
@@ -280,7 +280,7 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   assert.equal(verJson.name, "@wyrd-company/kiroshi");
   assert.equal(verJson.version, "0.1.0-test.1");
   assert.equal(verJson.frontend.bundled, true);
-  assert.equal(verJson.frontend.provenance.releaseInput.tag, "v0.1.17");
+  assert.equal(verJson.frontend.provenance.releaseInput.tag, "v0.1.18");
   assert.equal(verJson.frontend.provenance.frontendBuild.id, artV1.provenance.frontendBuild.id);
   assert.deepEqual(verJson.notices, { license: true, notice: true });
 
