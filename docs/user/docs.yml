@@ -20,8 +20,8 @@ assets:
 products:
   kiroshi:
     name: Kiroshi
-    version: 0.3.0
-    docs-version: 0.3.0
+    version: 0.3.1
+    docs-version: 0.3.1
     tagline: Bring your team's tools into T3 Code Desktop through plugins.
     blurb: An unofficial T3 Code web frontend with additive extension points and a Node.js plugin-host service (Controller and Agents) that serves signed frontend assets and runs JavaScript and WebAssembly plugins.
     status: preview
