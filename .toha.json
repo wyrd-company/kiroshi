@@ -38,7 +38,7 @@
         ],
         "npm_build_recipe": "./.github/actions/build-npm",
         "npm_from_release": false,
-        "npm_node_version": "26.14.0",
+        "npm_node_version": "26.15.1",
         "npm_packages": [
           "@wyrd-company/kiroshi"
         ],
@@ -368,7 +368,7 @@
           "origin": "toha"
         },
         ".github/workflows/build.yml": {
-          "blob": "4af87447dd5cc04eb44701457253f2c6765a6c3c",
+          "blob": "e9a7fc10c53d8ea468a4359f6e15e786a6474b91",
           "mode": "100644",
           "origin": "toha"
         },
@@ -388,7 +388,7 @@
           "origin": "toha"
         },
         ".github/workflows/publish-npm.yml": {
-          "blob": "352deeb61d1ef32c703d19af6fb2864ba3af9bdf",
+          "blob": "10a706446b4533d5c7dcbeef3a69bc1995a675af",
           "mode": "100644",
           "origin": "toha"
         },
@@ -398,7 +398,7 @@
           "origin": "toha"
         },
         ".github/workflows/smoke.yml": {
-          "blob": "49e28fe3f518e759a0c009074c110c4dbfb25068",
+          "blob": "95b95626fd1077aef47c365dc24a178d79406550",
           "mode": "100644",
           "origin": "toha"
         },
@@ -410,7 +410,7 @@
       },
       "source": "gh:wyrd-company/intentional-release#templates/release-chain",
       "target": ".",
-      "template": "gh:wyrd-company/intentional-release#templates/release-chain",
+      "template": "gh:wyrd-company/intentional-release@f84eacd72057b782e3f53352927314f8c3261cf0#templates/release-chain",
       "template_version": "0.5.1"
     }
   ]
