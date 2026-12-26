@@ -34,7 +34,7 @@ import { writeSyntheticMemoPlugin } from "./synthetic-t3-server.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CONTAINER_DIR = join(REPO_ROOT, "packaging", "container");
-const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
+const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.18.json");
 const SYNTHETIC_T3_SCRIPT = join(REPO_ROOT, "scripts", "packaging", "synthetic-t3-server.mjs");
 const runId = randomBytes(4).toString("hex");
 const scratch = mkdtempSync(join(tmpdir(), `kiroshi-container-verify-${runId}-`));
@@ -156,7 +156,7 @@ function runNodeOnNetwork({ network, tlsDir, code }) {
       `${tlsDir}:/tls:ro`,
       "-e",
       "NODE_EXTRA_CA_CERTS=/tls/ca-cert.pem",
-      "node:26.14.0-bookworm-slim",
+      "node:26.15.1-bookworm-slim",
       "node",
       "-e",
       `${CLIENT_HELPERS}\n(async () => {\n${code}\n})().then((r) => console.log(JSON.stringify(r ?? { ok: true }))).catch((e) => { console.error(e); process.exit(1); });`,
@@ -461,7 +461,7 @@ try {
     netName,
     "-v",
     `${SYNTHETIC_T3_SCRIPT}:/opt/test/synthetic-t3-server.mjs:ro`,
-    "node:26.14.0-bookworm-slim",
+    "node:26.15.1-bookworm-slim",
     "node",
     "/opt/test/synthetic-t3-server.mjs",
     "--env-id",
@@ -492,7 +492,7 @@ try {
     "oidc.lan",
     "-v",
     `${tlsDir}:/tls:ro`,
-    "node:26.14.0-bookworm-slim",
+    "node:26.15.1-bookworm-slim",
     "node",
     "-e",
     `
@@ -928,7 +928,7 @@ try {
     `127.0.0.1:${combinedPort}:${combinedPort}`,
     "-v",
     `${SYNTHETIC_T3_SCRIPT}:/opt/test/synthetic-t3-server.mjs:ro`,
-    "node:26.14.0-bookworm-slim",
+    "node:26.15.1-bookworm-slim",
     "node",
     "/opt/test/synthetic-t3-server.mjs",
     "--env-id",

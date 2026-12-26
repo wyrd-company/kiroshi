@@ -92,7 +92,7 @@ export function bundleServiceContract(contractRoot, targetDir, version) {
       ".": "./src/index.mjs",
     },
     engines: {
-      node: ">=26.14.0",
+      node: ">=26.15.1",
     },
   };
   writeFileSync(join(targetDir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
@@ -275,7 +275,7 @@ export function packKiroshiNpm({
       files: frontendFileCount,
       noticeSha256: sha256Hex(readFileSync(distNoticePath)),
     },
-    nodeVersion: releaseInput.toolchain?.node ?? "26.14.0",
+    nodeVersion: releaseInput.toolchain?.node ?? "26.15.1",
   };
   writeFileSync(join(stageDir, "frontend", "provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`, "utf8");
 
@@ -312,7 +312,7 @@ export function packKiroshiNpm({
     dependencies: runtimeDeps,
     bundleDependencies: ["@wyrd-company/kiroshi-service-contract"],
     engines: {
-      node: `>=${releaseInput.toolchain?.node ?? "26.14.0"}`,
+      node: `>=${releaseInput.toolchain?.node ?? "26.15.1"}`,
     },
     repository: {
       type: "git",

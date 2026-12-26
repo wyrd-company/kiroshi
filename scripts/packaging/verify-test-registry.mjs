@@ -197,7 +197,7 @@ function makeDerivationReport(file, { revision, inputFile, distDir }) {
     `${JSON.stringify({
       kind: "kiroshi-build",
       result: "passed",
-      inputFile: "release-inputs/v0.1.17.json",
+      inputFile: "release-inputs/v0.1.18.json",
       inputSha256: createHash("sha256").update(inputBytes).digest("hex"),
       input: { tag: input.tag, commit: input.commit, tree: input.tree, version: input.version },
       kiroshi: { revision, dirty: false },
@@ -295,7 +295,7 @@ try {
   console.log(`PASS isolated loopback npm (${npmReg.url}) and OCI (${ociBaseUrl}) registries ready`);
 
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
-  const inputFile = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
+  const inputFile = join(REPO_ROOT, "release-inputs", "v0.1.18.json");
   const notesFile = join(scratch, "notes.md");
   writeFileSync(notesFile, `Kiroshi test-registry verification release (${runId}).\n`);
   const checksFile = makeChecks(join(scratch, "checks.json"), head);

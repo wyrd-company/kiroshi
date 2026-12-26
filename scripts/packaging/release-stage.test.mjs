@@ -43,7 +43,7 @@ function makeDerivationReport(file, { revision, inputFile, distDir, result = "pa
   const report = {
     kind: "kiroshi-build",
     result,
-    inputFile: "release-inputs/v0.1.17.json",
+    inputFile: "release-inputs/v0.1.18.json",
     inputSha256: createHash("sha256").update(inputBytes).digest("hex"),
     input: { tag: input.tag, commit: input.commit, tree: input.tree, version: input.version },
     kiroshi: { revision, dirty },
@@ -71,18 +71,18 @@ test("assertSafeRegistryTarget refuses public registries and non-loopback hosts 
 
 test("stageRelease requires revision-bound checks and matching derivation report, and rejects unrelated dists", () => {
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
-  const dist17 = makeFrontendDist(join(scratch, "dist-17"), "stage-v17");
+  const dist18 = makeFrontendDist(join(scratch, "dist-18"), "stage-v18");
   const dist16 = makeFrontendDist(join(scratch, "dist-16"), "stage-v16-wrong");
-  const input17 = join(scratch, "v0.1.17.copy.json");
+  const input18 = join(scratch, "v0.1.18.copy.json");
   const input16 = join(REPO_ROOT, "release-inputs", "v0.1.16.json");
-  writeFileSync(input17, readFileSync(join(REPO_ROOT, "release-inputs", "v0.1.17.json")));
+  writeFileSync(input18, readFileSync(join(REPO_ROOT, "release-inputs", "v0.1.18.json")));
   const notesFile = join(scratch, "notes.md");
   writeFileSync(notesFile, "Release 0.1.0-stage.1 notes.\n");
 
   const checksNoRev = makeChecksFile(join(scratch, "checks-norev.json"), undefined);
   const checksOk = makeChecksFile(join(scratch, "checks-ok.json"), head);
   const checksIncomplete = makeChecksFile(join(scratch, "checks-missing.json"), head, "serviceContract");
-  const report17 = makeDerivationReport(join(scratch, "report-17.json"), { revision: head, inputFile: input17, distDir: dist17 });
+  const report18 = makeDerivationReport(join(scratch, "report-18.json"), { revision: head, inputFile: input18, distDir: dist18 });
   const report16 = makeDerivationReport(join(scratch, "report-16.json"), { revision: head, inputFile: input16, distDir: dist16 });
 
   // Refuses checks without explicit revision.
@@ -90,9 +90,9 @@ test("stageRelease requires revision-bound checks and matching derivation report
     () =>
       stageRelease({
         version: "0.1.0-stage.1",
-        frontendDist: dist17,
-        derivationReportFile: report17,
-        releaseInputFile: input17,
+        frontendDist: dist18,
+        derivationReportFile: report18,
+        releaseInputFile: input18,
         checksFile: checksNoRev,
         notesFile,
         outDir: join(scratch, "out-norev"),
@@ -106,9 +106,9 @@ test("stageRelease requires revision-bound checks and matching derivation report
     () =>
       stageRelease({
         version: "0.1.0-stage.1",
-        frontendDist: dist17,
+        frontendDist: dist18,
         derivationReportFile: null,
-        releaseInputFile: input17,
+        releaseInputFile: input18,
         checksFile: checksOk,
         notesFile,
         outDir: join(scratch, "out-noreport"),
@@ -117,14 +117,14 @@ test("stageRelease requires revision-bound checks and matching derivation report
     /derivation report/u,
   );
 
-  // Refuses relabeling a v0.1.16 dist or mismatched dist as v0.1.17.
+  // Refuses relabeling a v0.1.16 dist or mismatched dist as v0.1.18.
   assert.throws(
     () =>
       stageRelease({
         version: "0.1.0-stage.1",
         frontendDist: dist16,
-        derivationReportFile: report17,
-        releaseInputFile: input17,
+        derivationReportFile: report18,
+        releaseInputFile: input18,
         checksFile: checksOk,
         notesFile,
         outDir: join(scratch, "out-wrong-dist"),
@@ -138,7 +138,7 @@ test("stageRelease requires revision-bound checks and matching derivation report
         version: "0.1.0-stage.1",
         frontendDist: dist16,
         derivationReportFile: report16,
-        releaseInputFile: input17,
+        releaseInputFile: input18,
         checksFile: checksOk,
         notesFile,
         outDir: join(scratch, "out-wrong-report-input"),
@@ -152,9 +152,9 @@ test("stageRelease requires revision-bound checks and matching derivation report
     () =>
       stageRelease({
         version: "0.1.0-stage.1",
-        frontendDist: dist17,
-        derivationReportFile: report17,
-        releaseInputFile: input17,
+        frontendDist: dist18,
+        derivationReportFile: report18,
+        releaseInputFile: input18,
         checksFile: checksIncomplete,
         notesFile,
         outDir: join(scratch, "out-incomplete"),
@@ -167,8 +167,8 @@ test("stageRelease requires revision-bound checks and matching derivation report
 test("verifyReleaseManifest inspects packed npm package.json and provenance, and rejects swapped archives or version drift", async () => {
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
   const dist = makeFrontendDist(join(scratch, "dist-verify"), "stage-verify");
-  const inputCopy = join(scratch, "v0.1.17.verify.json");
-  writeFileSync(inputCopy, readFileSync(join(REPO_ROOT, "release-inputs", "v0.1.17.json")));
+  const inputCopy = join(scratch, "v0.1.18.verify.json");
+  writeFileSync(inputCopy, readFileSync(join(REPO_ROOT, "release-inputs", "v0.1.18.json")));
   const notesFile = join(scratch, "notes-verify.md");
   writeFileSync(notesFile, "Release notes.\n");
   const checksFile = makeChecksFile(join(scratch, "checks-verify.json"), head);
@@ -292,14 +292,14 @@ test("packKiroshiNpm rejects frontend/dist containing source map files", () => {
   const distWithMap = makeFrontendDist(join(scratch, "dist-with-map"), "stage-map");
   writeFileSync(join(distWithMap, "assets", "index-12345678.js"), "console.log('ok');\n");
   writeFileSync(join(distWithMap, "assets", "index-12345678.js.map"), '{"version":3}\n');
-  const input17 = join(REPO_ROOT, "release-inputs", "v0.1.17.json");
+  const input18 = join(REPO_ROOT, "release-inputs", "v0.1.18.json");
 
   assert.throws(
     () =>
       packKiroshiNpm({
         version: "0.1.2-test.1",
         frontendDist: distWithMap,
-        releaseInputFile: input17,
+        releaseInputFile: input18,
         outDir: join(scratch, "out-with-map"),
         revision: head,
       }),
