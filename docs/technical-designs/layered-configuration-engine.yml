@@ -21,13 +21,13 @@ proposed-design:
 
     | Member | Meaning |
     | --- | --- |
-    | `required` | `{ settings, hold }`: the plugin is on for everyone, each person must fill in the named settings, and `hold` keeps their messages until they have. The [plugin settings](plugin-settings.yml) `required-setup` and `holding-messages` sections say what people see |
+    | `required` | `{ settings, first }`: the plugin is on for everyone, each person must fill in the named settings, and with `first` that comes before everything else in T3 Code. The [plugin settings](plugin-settings.yml) `required-setup` and `setup-before-everything-else` sections say what people see |
     | `locked` | The setting keys whose team value holds for everyone |
     | `owner` | The values of the plugin's owner settings |
 
     These members come from the latest revision for every person, also for one whose own settings conflict with it. For a required plugin the Controller ignores a personal `enabled`, and for a locked setting it ignores the personal value. It keeps both in the personal layer, so they apply again when the owner lifts the requirement or the lock, and neither is a conflict. A publish fails with `invalid_schema` when `required` names a setting that is not `own`, when `locked` or the base layer names one that is, or when an owner value does not fit its schema. A publish that leaves these members out keeps them, and one that gives them as `null` clears them.
 
-    Only an installed plugin is required, locked or held. Uninstalling a plugin clears its entries in a new revision. An update whose schema no longer has a setting that `required`, `locked` or `owner` names is refused with those settings, and the update page offers to drop them in the same change.
+    Only an installed plugin is required or locked. Uninstalling a plugin clears its entries in a new revision. Every change of a pinned version, forward or back, checks `required`, `locked` and `owner` against the new schema by the rules of a publish. The Controller refuses a version that leaves an entry invalid, and the update page offers to correct or drop those entries in the same change.
   provenance: >-
     Every effective plugin entry records the source layer (`layerId`, `layerName`, `layerKind`, and `revision`) that supplied its effective `enabled` boolean and, separately, the source layer that supplied each effective setting key.
   timing-of-updates: >-

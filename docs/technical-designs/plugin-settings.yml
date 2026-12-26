@@ -28,7 +28,7 @@ proposed-design:
   high-level-overview: >-
     The Kiroshi derivation adds `Settings → Plugins` to T3 Code Settings: a list of the plugins with the state of each, and a page for each plugin. A line in the sidebar says when something needs the person, such as signing in or setting up a [required plugin](../terms/required-plugin.yml). All of it stays inert when no Kiroshi service configuration asset (`/kiroshi-config.json`) is present. The Controller's page at `/controller` is where a service owner adds and updates plugins, as the [package lifecycle](plugin-package-lifecycle.yml) design describes, and sets for each plugin who uses it, what people must fill in and which values hold for everyone. Kiroshi owns the frame of every plugin page and renders its controls from the plugin's declared settings, and a plugin can contribute a `settings-section` view for what a form cannot express. Open windows follow changes through the `configuration` topic of the event WebSocket, and backend plugins read their caller's resolved settings through the Controller-authorized `config.read` host operation.
   settings-integration: |-
-    The derivation attaches through seven anchors in upstream files, without modifying `routeTree.gen.ts`, `SettingsPath`, `SETTINGS_SECTION_LABELS`, `SETTINGS_SECTION_ICONS` or `settingsSearch.ts`:
+    The derivation attaches through six anchors in upstream files, without modifying `routeTree.gen.ts`, `SettingsPath`, `SETTINGS_SECTION_LABELS`, `SETTINGS_SECTION_ICONS` or `settingsSearch.ts`:
 
     | Upstream file | What Kiroshi adds |
     | --- | --- |
@@ -37,10 +37,9 @@ proposed-design:
     | `apps/web/src/components/settings/SettingsScopeSentence.tsx` | Both routes as device-only, so the machine, project and checkout picker stays hidden and a disconnected T3 Code server never blocks them |
     | `apps/web/src/components/settings/SettingsBreadcrumb.tsx` | **Plugins**, and after it the plugin's title, with **Plugins** as the way back |
     | `apps/web/src/components/sidebar/SidebarChrome.tsx` | The line above the [sidebar's footer](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/web/src/components/sidebar/SidebarChrome.tsx#L377) |
-    | `apps/web/src/components/chat/useComposerSend.ts` | The check before a [message is sent](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/web/src/components/chat/useComposerSend.ts#L343) |
     | `apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx` | The [return of a sign-in](sign-in.yml) |
 
-    `Settings → About → Legal` keeps the mandatory `kiroshi-notice` row that names the unofficial build. When `/kiroshi-config.json` is absent, every anchor renders nothing and passes every message on, and each stock view renders as upstream does.
+    `Settings → About → Legal` keeps the mandatory `kiroshi-notice` row that names the unofficial build. When `/kiroshi-config.json` is absent, every anchor renders nothing, and each stock view renders as upstream does.
   plugin-list: |-
     `Settings → Plugins` lists each installed plugin, and each plugin the person's configuration names, as one row: icon, title, one sentence, state and one button that opens its page. Plugins that need something from the person come first, then the others by title. The sentence says what is wrong when something is, and otherwise what the plugin does.
 
@@ -61,27 +60,33 @@ proposed-design:
   plugin-page: >-
     A plugin's page holds, in this order, its title with the switch that turns it on or off, what it waits for, its settings, what it can do, and its version with the targets it runs on. A required plugin shows **Required by your team** in place of the switch. Kiroshi draws the page, so a plugin that is off, not approved, offline or broken stays configurable. What it can do lists the declared permissions in words, with the access names of an unknown permission shown as they are, and **Stop allowing** revokes them. Approving uses `POST /api/plugins/:pluginId/grants` and revoking `DELETE /api/plugins/:pluginId/grants`. When an update adds a required permission, the page asks for that one alone. The page names the version in use, and a newer version when there is one, with a link to its update for service owners. A plugin's own views open its page through `host.openSettings()`.
   sidebar-line: >-
-    Outside Settings and the composer, Kiroshi says things in one place, a line above the sidebar's footer. It shows the most important of these, one at a time: a sign-in to finish or start, a required plugin to set up, and, for service owners, updates to review. Each has one button that goes where the person can act. With nothing to say, the line is absent.
+    Outside Settings, Kiroshi says things in one place, a line above the sidebar's footer. It shows the most important of these, one at a time: a sign-in to finish or start, a required plugin to set up, and, for service owners, updates to review. Each has one button that goes where the person can act. With nothing to say, the line is absent.
   update-notice: >-
     **Pending the operator's decision:** who is told about a new plugin version. As designed here, only service owners get the notice above the list and the line in the sidebar, because only they can install it. Everyone else reads on the plugin's page that a newer version exists.
   required-setup: |-
-    A service owner requires a plugin and names the settings each person must fill in, as the [layered configuration engine](layered-configuration-engine.yml) stores it. A required plugin is on for everyone, whatever a personal layer says. A person has finished when each named setting has a value in their own layers that the schema of the installed version accepts and each permission the plugin requires is approved. The state of the plugin's targets plays no part.
+    A service owner requires a plugin and names the settings each person must fill in, as the [layered configuration engine](layered-configuration-engine.yml) stores it. A required plugin is on for everyone, whatever a personal layer says. A person has finished when each named setting has a value in their own layers that the latest merged schema accepts, also while their configuration is rolled back, and each permission the plugin requires is approved. The state of the plugin's targets plays no part.
 
-    When a person opens T3 Code with a required plugin unfinished, a dialog names the plugin, what it is for and what it needs, and offers **Set it up** and **Later**. It asks once per computer for each plugin, and again when the owner requires something more. After that, the sidebar line stays until the person has finished.
+    For each required plugin a service owner chooses what happens until a person has finished: remind them, which is the default, or put its setup before everything else, as `setup-before-everything-else` describes. The [decision](../decisions/two-levels-of-required-plugins.yml) records why there are two levels.
+
+    When a person opens T3 Code with a plugin of the default level unfinished, a dialog names the plugin, what it is for and what it needs, and offers **Set it up** and **Later**. It asks once per computer for each plugin, and again when the owner requires something more. After that, the sidebar line stays until the person has finished.
 
     **Set it up** opens the plugin's page with one form: the required settings first, then the optional ones that are the person's own, then what the plugin will be able to do, with **Allow and finish**. That button saves the settings in one revision and then approves the permissions. A setting that declares `suggest` starts with the matching value of the person's sign-in. The form says that Kiroshi keeps the details for the person, so they are there on every computer they sign in from.
 
     `GET /api/plugins/:pluginId/people` gives a service owner each person who has an account, when they were last seen, whether they have finished, and which settings or permissions are missing. It returns no setting values.
-  holding-messages: |-
-    For each required plugin a service owner chooses what happens until a person has finished: remind them, which is the default, or hold their messages, as the [decision](../decisions/two-levels-of-required-plugins.yml) records.
+  setup-before-everything-else: |-
+    A service owner can put the setup of a required plugin before everything else. T3 Code then shows only what the person has to do, over the whole window, until they have finished:
 
-    Holding applies to each message a person sends from the composer, in a new thread, in an existing one and to the queue. The message stays in the composer as it is, and an alert above it names what is needed with one button. After finishing, the person returns to the same message and sends it. Reading, answering an agent's question, approving an action, stopping a turn, terminals and every other stock feature go on. Messages that agents, jobs or other clients send are not held.
+    1. A person who is not signed in gets the sign-in screen, with everything [signing in](sign-in.yml) needs, including the box for a typed code.
+    2. Each unfinished plugin of this level follows, one after another by title, with its icon, what it is for and the same form that **Set it up** opens. With more than one, the screen says how many are left.
+    3. When nothing is left, the screen goes away and the person is where they were.
 
-    A person who is not signed in is held as well. The window then asks `GET /api/auth/requirement`, which needs no session, at the moment of sending, and reads `{ signInToSend }`. It is true while an installed required plugin holds messages and the identity provider answered when the Controller last asked it. The Controller asks at most once a minute, for all callers together, and starts no sign-in for it. The alert asks the person to sign in and names no plugin, because anyone who reaches the Controller can read the answer.
+    It appears as soon as the Controller says that something is missing, also in the middle of work: when T3 Code opens, when the session ends, when an owner chooses this level or asks for another setting, and when the person withdraws a required permission. Kiroshi's runtime draws it above the stock app in the same document and makes the app beneath it inert. No document loads, so running turns, drafts, terminals and the open thread are as they were when it goes away. Approvals and questions wait beneath it. Focus moves to the screen, and keyboard shortcuts of the app do nothing until it closes. A thread in its own window shows that the setup is open in the main window, and comes back by itself.
 
-    Nothing is held because something is down. Finishing needs only the Controller, so a person can finish while a server or the plugin is offline. A message goes through when the Controller does not answer within two seconds, when the window has lost its connection to the Controller, and, for a person who is not signed in, when the identity provider cannot be reached.
+    A window learns that a person who is not signed in has to sign in from `signInRequired` in the signed configuration asset, which is true while an installed plugin has this level and names no plugin. A window that was signed in keeps what it knew when the session ends.
 
-    This check runs before any check that a plugin adds to sending, because a plugin's check needs a person who has finished. The hold lives in the Kiroshi frontend. The bundled frontend, the mobile app and other clients send without it, and the owner's form says so next to the choice.
+    The screen shows whose account is in use with **Sign out**, and below it **Restore Bundled Frontend**, which works through the Desktop bridge as on the [version mismatch page](frontend-transitions.yml). It clears the saved source, so the person returns to Kiroshi with **Use Custom Frontend…**. It is the way on when the person cannot finish, such as when the identity provider is down. The screen needs no other rule for faults: Desktop opens its bundled frontend by itself when the Controller does not answer at start, and a window that is already open goes on working without the Controller. In a browser outside Desktop the button is absent.
+
+    The bundled frontend, the mobile app and other clients never show the screen, and the owner's form says so next to the choice.
   forms: |-
     A plugin declares its settings in `package.json` under `kiroshi.configuration` with the `PluginConfigurationSchema` of the [layered configuration contract](../specifications/layered-configuration.yml): an optional `title` and `description`, a `settings` map of typed `SettingSchema` entries, and optional cross-setting `constraints` (`in_list`, `lte`, `forbid_when`). Desktop and the Controller's page render the same controls from it: a switch for `boolean`, a picker for `enum`, inputs for `string`, `number` and `integer`, a list editor for an `array` of scalars, and rows of labelled inputs for the structured settings below. A complex setting that describes no structure is edited as validated JSON.
 
@@ -132,7 +137,7 @@ proposed-design:
     On the Controller's page, a service owner opens a plugin and finds four views.
 
     - **Overview** says whether the plugin works on each target, what is left to do there, who uses it, and whether an update is available.
-    - **People** sets who uses the plugin: on for everyone, required, or off until a person turns it on. For a required plugin it lists the settings that people can be asked for, with those the plugin's `suggestedRequired` names already chosen, and the choice between reminding people and holding their messages. Below, a table shows each person and what is missing.
+    - **People** sets who uses the plugin: on for everyone, required, or off until a person turns it on. For a required plugin it lists the settings that people can be asked for, with those the plugin's `suggestedRequired` names already chosen, and the choice between reminding people and putting the setup before everything else. Below, a table shows each person and what is missing.
     - **Settings** shows the same controls people get. Each setting that is not `own` has the value for everyone and whether people can change it. Owner settings come first, under **Only for owners**.
     - **Versions** lists the versions, goes back to the previous one, shows where the package comes from and removes the plugin.
 
