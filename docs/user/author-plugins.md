@@ -122,6 +122,12 @@ export function resume(outcome) {
 }
 ```
 
+### Keep secrets out of settings and stored data
+
+Settings, `state.*` and `shared.*` are for data that is not secret. The Controller stores the values as they are, and shows settings in a form and gives them to your code as plain JSON. Never ask for a password, a token or a private key in a setting, and never save one with `state.write` or `shared.write`. Names, email addresses and SSH public keys are not secret.
+
+When your backend calls a service that needs a credential, use `connection.call`. A service owner registers the connection with the service's address and credential, and your backend names it. Kiroshi adds the credential to the request and does not give it to your plugin.
+
 ## 3. Implement frontend contributions (optional)
 
 Export a self-contained ES module whose default export conforms to `FrontendPluginDefinition` with zero runtime imports of upstream T3 Code modules, Node built-ins, or credentials. Supported extension points:
