@@ -63,7 +63,7 @@ const DEFAULT_CHANGE_SET = "derivation/change-set.mjs";
 // The stock reference's upstream checks, and a type check of the changed web app with the
 // release's own compiler, which covers the files and edits Kiroshi adds.
 const CHECKS = {
-  typecheck: { summary: "Type-check the changed web app with the release's TypeScript", cwd: ".", command: ["effect-tsgo", "tsc", "-p", "apps/web/tsconfig.json", "--noEmit"] },
+  typecheck: { summary: "Type-check the changed web app with the release's TypeScript", cwd: ".", command: ["effect-tsgo", "vp", "check", "--no-fmt", "--no-lint", "apps/web"] },
   ...UPSTREAM_CHECKS,
 };
 

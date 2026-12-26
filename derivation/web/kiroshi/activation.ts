@@ -1250,7 +1250,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
     },
 
-    async request(path, { method = "GET", body } = {}) {
+    async request(path, { method = "GET", body }: { readonly method?: string; readonly body?: unknown } = {}) {
       const token = sessionToken;
       if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
       if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
