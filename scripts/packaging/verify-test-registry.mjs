@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Live isolated test-registry verification for Task 27 (publication & test-registry separation).
 //
-// Strictly uses ephemeral loopback registries ONLY — NEVER touches public npm or GHCR:
+// Publishes strictly to ephemeral loopback registries ONLY — NEVER publishes to public npm or GHCR
+// (read-only GETs for transitive runtime npm dependencies proxy to registry.npmjs.org and uncached
+// base images pull from Docker Hub / GHCR):
 //   - Ephemeral in-process loopback npm registry (127.0.0.1:<port>) enforcing HTTP 409 on duplicate
 //     version PUTs, supporting staging dist-tags + `PUT /-/package/<pkg>/dist-tags/latest`, and
 //     capable of simulating commit-then-drop-socket failures for safe retry reconciliation.

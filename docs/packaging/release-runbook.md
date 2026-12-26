@@ -55,7 +55,7 @@ To cancel any release that should not publish, run `abandon.yml`.
 
 ## 4. Local staging and isolated test-registry rehearsal
 
-Before any release-infrastructure change, rehearse a Kiroshi release, a Feature-only release, and a release of both locally against ephemeral loopback registries (which never touch `registry.npmjs.org` or `ghcr.io` and clean up all containers, images, and temp directories on exit):
+Before any release-infrastructure change, rehearse a Kiroshi release, a Feature-only release, and a release of both locally against ephemeral loopback registries (which never publish to `registry.npmjs.org` or `ghcr.io` and clean up all containers, images, and temp directories on exit; read-only GET requests for transitive runtime npm dependencies proxy to `registry.npmjs.org` and uncached base images pull from Docker Hub and `ghcr.io`):
 
 ```sh
 node scripts/packaging/verify-test-registry.mjs
