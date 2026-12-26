@@ -49,25 +49,35 @@ function panel(surfaces, activeSurfaceId, isOpen = true) {
 
 function setup() {
   const entries = new Map();
-  const storage = {
+  const forgotten = [];
+  const rawStorage = {
     getItem: (name) => entries.get(name) ?? null,
     setItem: (name, value) => entries.set(name, value),
     removeItem: (name) => entries.delete(name),
   };
-  return { entries, open: () => withKiroshiPanelStorage(storage, 2) };
+  const stockStorage = {
+    getItem: (name) => {
+      const raw = entries.get(name);
+      return raw === undefined ? null : JSON.parse(raw);
+    },
+    setItem: (name, value) => entries.set(name, JSON.stringify(value)),
+    removeItem: (name) => entries.delete(name),
+    forget: (key) => forgotten.push(key),
+  };
+  return {
+    entries,
+    forgotten,
+    open: () => withKiroshiPanelStorage(stockStorage, 2, rawStorage),
+  };
 }
 
-test("an empty plugin panel snapshot preserves stock storage bytes and writes no plugin key", () => {
+test("an empty plugin panel snapshot preserves stock storage and writes no plugin key", () => {
   const { entries, open } = setup();
-  const data = JSON.stringify(
-    state({ "environment/one": panel([diff], diff.id) }),
-    null,
-    2,
-  );
-  open().setItem(stockKey, data);
-  assert.equal(entries.get(stockKey), data);
+  const snapshot = state({ "environment/one": panel([diff], diff.id) });
+  open().setItem(stockKey, snapshot);
+  assert.deepEqual(JSON.parse(entries.get(stockKey)), snapshot);
   assert.deepEqual([...entries.keys()], [stockKey]);
-  assert.equal(open().getItem(stockKey), data);
+  assert.deepEqual(open().getItem(stockKey), snapshot);
 });
 
 test("plugin tabs restore their own selection by thread and environment and stay out of bundled storage", () => {
@@ -81,7 +91,7 @@ test("plugin tabs restore their own selection by thread and environment and stay
     [third]: panel([plugin], plugin.id, false),
   });
   const storage = open();
-  storage.setItem(stockKey, JSON.stringify(snapshot));
+  storage.setItem(stockKey, snapshot);
   const bundled = JSON.parse(entries.get(stockKey));
   assert.deepEqual(bundled.state.byThreadKey, {
     [first]: panel([diff], diff.id),
@@ -89,11 +99,28 @@ test("plugin tabs restore their own selection by thread and environment and stay
     [third]: panel([], null, false),
   });
   assert.equal(bundled.state.anotherStockProperty, true);
-  assert.deepEqual(JSON.parse(open().getItem(stockKey)), snapshot);
+  assert.deepEqual(open().getItem(stockKey), snapshot);
+  storage.setItem(stockKey, state({ [first]: panel([diff], diff.id) }));
+  assert.equal(entries.has(KIROSHI_PANEL_STORAGE_KEY), false);
+});
+
+test("forgetting a removed thread clears its saved plugin tabs and forwards to stock storage", () => {
+  const { entries, forgotten, open } = setup();
+  const first = "local/first";
+  const second = "local/second";
+  const storage = open();
   storage.setItem(
     stockKey,
-    JSON.stringify(state({ [first]: panel([diff], diff.id) })),
+    state({
+      [first]: panel([diff, plugin], plugin.id),
+      [second]: panel([terminal, nextPlugin], terminal.id),
+    }),
   );
+  storage.forget(first);
+  assert.deepEqual(forgotten, [first]);
+  const saved = JSON.parse(entries.get(KIROSHI_PANEL_STORAGE_KEY));
+  assert.deepEqual(Object.keys(saved), [second]);
+  storage.forget(second);
   assert.equal(entries.has(KIROSHI_PANEL_STORAGE_KEY), false);
 });
 
@@ -109,9 +136,8 @@ test("opening additional stock tabs preserves contribution opening order", () =>
 
 test("a malformed plugin snapshot leaves stock storage readable", () => {
   const { entries, open } = setup();
-  const data = JSON.stringify(
-    state({ "environment/one": panel([diff], diff.id) }),
-  );
+  const snapshot = state({ "environment/one": panel([diff], diff.id) });
+  const data = JSON.stringify(snapshot);
   for (const malformed of [
     "{",
     JSON.stringify({
@@ -120,6 +146,6 @@ test("a malformed plugin snapshot leaves stock storage readable", () => {
   ]) {
     entries.set(stockKey, data);
     entries.set(KIROSHI_PANEL_STORAGE_KEY, malformed);
-    assert.equal(open().getItem(stockKey), data);
+    assert.deepEqual(open().getItem(stockKey), snapshot);
   }
 });
