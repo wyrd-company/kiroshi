@@ -370,7 +370,7 @@ async function verifyInstall({ version, nextVersion, brokenVersion, artifact }) 
   assert.equal(inImage(tag("integrated"), "kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`, "the default version is latest");
   console.log("PASS install: latest by default, Ansible dependency and Caddy site only when those Features are present");
 
-  assert.match(inImage(tag("node-only"), 'readlink "$HOME/.local/share/kiroshi/current/node"'), /\/share\/kiroshi\/node\/26\.14\.0\/bin\/node$/u);
+  assert.match(inImage(tag("node-only"), 'readlink "$HOME/.local/share/kiroshi/current/node"'), /\/share\/kiroshi\/node\/26\.15\.1\/bin\/node$/u);
   assert.equal(inImage(tag("node-only"), "kiroshi-update --no-restart >&2 && kiroshi version"), `@wyrd-company/kiroshi ${nextVersion}`);
   console.log("PASS install: installs and updates beside a Node.js that has no npm");
 
