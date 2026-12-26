@@ -1,0 +1,55 @@
+$schema: https://refinery.systems/ontology/technical-design
+relationships:
+  related-to:
+    - plugin-host
+    - plugin-settings
+    - release-routine
+    - return-sign-in-through-a-link
+  assumes:
+    - desktop-can-reach-the-service
+    - desktop-passes-sign-in-links
+  mitigates:
+    - sign-in-link-is-taken-over
+    - desktop-update-breaks-the-frontend
+objective: >-
+  Let a person sign in to Kiroshi from T3 Code Desktop or from the [Kiroshi Controller](../terms/kiroshi-controller.yml)'s own page with nothing to type, stay signed in to Desktop for weeks, and never give their session to someone who sent them a sign-in link.
+background:
+  current-design: >-
+    The [plugin host](plugin-host.yml) signs people in with OpenID Connect in the system browser. Desktop starts the sign-in and the browser finishes it. The [Desktop return study](../spikes/desktop-signin-return.yml) shows that an unmodified Desktop passes a pairing link to the frontend as a message, without loading the window again.
+proposed-design:
+  high-level-overview: >-
+    One exchange serves every client. A client starts an attempt and keeps a secret. The browser signs in at the identity provider and returns to the Controller, which gives the browser a one-time value for that attempt. The Controller gives the session to the client that presents the attempt, its secret and the value together. The value reaches Desktop through a link the operating system opens, reaches the Controller's own page in the same tab, and can be typed as a short code when the browser is on another computer. The [decision](../decisions/return-sign-in-through-a-link.yml) records why the value travels from the browser to the client.
+  starting: >-
+    A client starts with `POST /api/auth/sign-in` and `{ client: "desktop" }` or `{ client: "page" }`. The Controller records the client on the attempt and answers with `attemptId`, a random 32-byte `secret`, `authorizationUrl` and `expiresAt`. The secret never appears in an address. Desktop keeps the attempt in `localStorage` under the Controller's origin, where every window of the app finds it, and opens the provider in the system browser. A new attempt replaces the pending one, so each Controller has at most one pending attempt in a Desktop. The Controller's page keeps the attempt and the address the person asked for in its tab's `sessionStorage`, and sends its own tab to the provider.
+  callback: >-
+    The provider returns the browser to `/oauth/callback`. The Controller exchanges the code with PKCE and verifies the ID token. It makes two one-time values for the attempt, a random 32-byte return value and a typed code of 8 characters from 32 unambiguous symbols, and keeps only their digests. The callback creates no session. Its answers carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, and a content security policy that runs only the Controller's own scripts.
+  finishing: >-
+    A client finishes with `POST /api/auth/sign-in/<attemptId>` and `{ secret, returnValue }` or `{ secret, typedCode }`. The Controller checks the secret first and answers an unknown attempt and a wrong secret alike. When the value belongs to the attempt, it creates the session, forgets the attempt and answers with the session, its end and the account. The same request without a value answers `pending`, or the reason the sign-in failed at the provider. A wrong value counts only after the right secret, and the fifth ends the attempt.
+  returning-to-desktop: >-
+    For an attempt that Desktop started, the callback page names the account and opens `t3code://pair?pairingUrl=kiroshi-signin:<attemptId>.<returnValue>` once, with a button that opens it again. Desktop gives the link to the frontend in its main window. The Kiroshi derivation recognises `kiroshi-signin:` in `DesktopWebLinkCoordinator.tsx` before the stock pairing code reads the link. The frontend finishes the sign-in when the attempt ID is the pending one. For any other attempt it sends nothing, changes nothing and says that no sign-in is waiting there. The window stays on its thread throughout.
+  typed-code: >-
+    The callback page for Desktop also shows the typed code, for a browser on another computer and for a system that does not open the link. The person types it into the T3 Code window that waits for it. The page asks people to type it only where they started signing in themselves, and to close the page when someone else asks for it.
+  returning-to-the-page: >-
+    For an attempt that the Controller's page started, the callback redirects to `/controller/signed-in` on the Controller's origin with the attempt ID and the return value in the fragment. The callback address can have another origin than the Controller, such as a forwarded loopback port, and the fragment reaches no server. The page removes the fragment from its address before anything else, finishes the sign-in when the attempt ID is the one its tab holds, and goes to the address the person asked for. In a tab that holds another attempt, or none, it changes nothing and offers to start again. A page without a session starts an attempt by itself, so a link from Desktop to an update passes through the provider and arrives without a prompt when the person is signed in there. After signing out, and when the provider cannot be reached, the page shows a **Sign in** button instead.
+  account-confirmation: >-
+    Desktop remembers, per Controller, the account it last used. When a sign-in finishes with another account, or with the first one, Desktop shows the account's name and email and asks whether to continue as that person. Until the person agrees it keeps the session in memory only, sends no other request with it and stores nothing. "That's not me" ends the session. `Settings → Plugins` always shows the account in use.
+  sessions: >-
+    A session belongs to one client and ends at a fixed time after sign-in. A Desktop session lasts for `session-ttl`, 30 days by default, and Desktop keeps it in `localStorage`, so it outlives a restart of the app. A session of the Controller's page lasts for 12 hours, or for `session-ttl` when that is shorter, and the page keeps it in the tab's `sessionStorage`, where another program that later answers on the same loopback address cannot read it after the tab closes. A service owner can end every session of a person on the Controller's **People** page, with `POST /api/people/<userId>/sign-out`. It ends the person's Kiroshi sessions and thread sessions at once, and their running work as `interrupted`. An account that is removed at the identity provider keeps its Kiroshi sessions until they end or an owner ends them.
+  limits: >-
+    An attempt lives for 5 minutes, and its values for 2 minutes after the callback. Starts and pending attempts are limited per client address and in total. Attempts and their values live in memory only, so a restart of the Controller ends the sign-ins in progress and nothing about them reaches disk.
+  failures: |-
+    | What happens | What the person sees |
+    | --- | --- |
+    | The provider cannot be reached | Desktop and the page say so and offer to try again. Everything else in T3 Code works |
+    | The person cancels at the provider | The client says that nothing changed |
+    | The link opens nothing | The page shows the code, and Desktop has a box for it |
+    | The attempt expired or was replaced | The client says so and offers to start again |
+    | A link arrives with no attempt pending | Desktop says that no sign-in is waiting there |
+    | The session ends | Plugins stop, and the line in the sidebar offers to sign in again |
+design-challenges:
+  a-link-from-someone-else: >-
+    A person can start a sign-in and send the provider's address to someone who is already signed in there. The sender holds the attempt's secret, and the value appears only in the other person's browser, so the sender receives nothing unless that person hands over the typed code. In the other direction, a link or a code from someone else's attempt matches no pending attempt. A person who hands out the address of their own attempt, and then opens the link that comes back, is asked whether to continue as the other person before anything uses that account.
+  another-program-takes-the-link: >-
+    Any program on the computer can register for `t3code://` links. The return value alone gives it nothing, because the secret stays in Desktop. Together with the person who started the attempt it can finish the sign-in, which is the [accepted risk](../risks/sign-in-link-is-taken-over.yml).
+  depending-on-the-link: >-
+    Desktop documents the pairing link for adding a server, and a release could start to check its content. The [release routine](release-routine.yml) checks the integration point with every release, and the typed code keeps sign-in working without the link.

@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: sign-in-link-is-taken-over
+title: A program on the person's computer takes the sign-in link
+description: >-
+  A program that registers for `t3code://` links receives the one-time value that returns a sign-in to Desktop. If it works with someone who started a sign-in and sent the person its address, that person's session goes to the sender. The typed code that Desktop used before kept out a program that can only pass the link on.
+categories: [security]
+likelihood: 1
+impact: 4
+response-strategy: accept
+response: >-
+  The attack needs a program under the person's own account and a person who opens a sign-in address they were sent. Such a program can generally read the session that Desktop stores, so it rarely needs the link. That does not hold for a person who has no session yet. A service owner can end all sessions of a person. Reopen the risk when Desktop offers a way to receive a value that no other program can register for.
+status: open

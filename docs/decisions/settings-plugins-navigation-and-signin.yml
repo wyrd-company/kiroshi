@@ -5,6 +5,7 @@ relationships:
     - plugin-settings
     - plugin-host
     - release-routine
+    - sign-in
 description: >-
   Kiroshi adds a **Plugins** section to T3 Code Settings and already renders Kiroshi sign-in and hidden-widget recovery inside `Settings → About → Legal`. This decision settles when the `Settings → Plugins` navigation entry appears and where Kiroshi sign-in controls live.
 considered-options:
@@ -15,7 +16,7 @@ considered-options:
 decision-outcome:
   chosen-option: 1
   justification: >-
-    Showing `Settings → Plugins` whenever a Kiroshi service is active gives users one obvious entry point in Desktop for signing in to Kiroshi, managing plugins, and restoring hidden widgets, while leaving stock T3 Code Settings completely unchanged when `/kiroshi-config.json` is absent.
+    Showing `Settings → Plugins` whenever a Kiroshi service is active gives users one obvious entry point in Desktop for signing in to Kiroshi, managing plugins, and restoring hidden widgets, to which the [line in the sidebar](../technical-designs/plugin-settings.yml) also leads, while leaving stock T3 Code Settings completely unchanged when `/kiroshi-config.json` is absent.
 expected-outcomes:
   positive:
     - >-

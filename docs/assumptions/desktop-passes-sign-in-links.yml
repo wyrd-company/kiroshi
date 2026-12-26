@@ -1,0 +1,11 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  An unmodified T3 Code Desktop on macOS, Windows and Linux opens a `t3code://pair` link from the person's browser and passes its content to the Kiroshi frontend without loading the window again, in each release Kiroshi builds from.
+end-descendant-type: behavior
+evidence:
+  - >-
+      The [Desktop return study](../spikes/desktop-signin-return.yml) finished a sign-in this way in Desktop v0.1.18 on Linux. The link also reached the frontend without a reload in v0.1.18 on macOS and in v0.1.17 on Linux. The links were opened with the operating system's own command.
+  - >-
+      Windows was read in source only, and no link was opened from a browser's page. Confirm by finishing a sign-in from Chrome, Edge, Firefox and Safari on the systems they run on. A browser that does not offer to open T3 Code, or a Desktop that reloads or ignores the link, disproves the assumption for that setup, where the typed code serves instead.
+  - >-
+      The link's content is checked only for being present. A release that checks it further disproves the assumption for that release, and the [release routine](../technical-designs/release-routine.yml) finds it.

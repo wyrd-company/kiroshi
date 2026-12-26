@@ -1,0 +1,32 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Return a sign-in to Desktop through a link in place of a typed code
+relationships:
+  related-to:
+    - sign-in
+    - plugin-host
+description: >-
+  Desktop starts a sign-in and the system browser finishes it, so something has to prove that both ends are the same person. Without proof, someone could start a sign-in, send the link to a person who is signed in at the provider, and receive that person's session. An operator called typing an 8-character code from Desktop into the browser, about twice a day, hostile to users.
+considered-options:
+  "1": >-
+    **Return a one-time value through a link:** After sign-in the browser opens a `t3code://pair` link that carries a one-time value. The Controller gives the session to the client that holds the attempt's secret and the value.
+  "2": >-
+    **Return through a settings link:** The same exchange over `t3code://app/settings/...`, which Desktop opens by loading its window again.
+  "3": >-
+    **Keep the typed code:** Desktop shows a code, and the person types it into the browser.
+  "4": >-
+    **Ask for a confirmation only:** The browser asks whether the person started this sign-in, and one press finishes it.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    The [Desktop return study](../spikes/desktop-signin-return.yml) finished a sign-in this way in an unmodified Desktop with nothing typed, and the window kept its thread, scroll position, browser pages and separate thread windows. Option 2 needs no change to an upstream file and works too, but it leaves the thread and closes thread windows. Option 4 lets a person who is sent a link hand over their session with one press. The typed code stays for a browser on another computer, and travels from the browser to Desktop, so that someone who sends a link cannot send the code with it.
+expected-outcomes:
+  positive:
+    - >-
+        Signing in on one computer takes one press in Desktop and whatever the provider asks.
+    - >-
+        Desktop, the Controller's page and a browser on another computer share one exchange.
+  negative:
+    - >-
+        A program on the person's own computer that takes the link, and works with the person who sent the sign-in address, can finish the sign-in. The typed code keeps such a program out when it can only pass the link on. The [risk](../risks/sign-in-link-is-taken-over.yml) says why that is accepted.
+    - >-
+        Kiroshi depends on Desktop passing the content of a pairing link on without checking it, which each release has to confirm.
