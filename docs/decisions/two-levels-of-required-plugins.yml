@@ -17,7 +17,7 @@ considered-options:
 decision-outcome:
   chosen-option: 3
   justification: >-
-    The operator chose the reminder as the default and named Git Identity as a plugin that their team must not work without. Holding messages stops new work and nothing else, so a person can still read, answer an agent's question and stop a turn. The hold depends only on what the person has filled in and allowed, so an outage of the Controller, an [Agent](../terms/kiroshi-agent.yml), the identity provider or the plugin releases it. It applies to people who have not signed in as well, because signing out would otherwise lift it.
+    The operator chose the reminder as the default and named Git Identity as a plugin that their team must not work without. Holding messages stops new work and nothing else, so a person can still read, answer an agent's question and stop a turn. The hold depends only on what the person has filled in and allowed, which needs nothing but the Controller. An [Agent](../terms/kiroshi-agent.yml) or a plugin that is down therefore neither causes a hold nor keeps anyone from ending one, and an outage of the Controller or the identity provider releases it. It applies to people who have not signed in as well, because signing out would otherwise lift it.
 expected-outcomes:
   positive:
     - >-
