@@ -1,6 +1,6 @@
 # Kiroshi GHCR container image (`ghcr.io/wyrd-company/kiroshi`)
 
-The container image runs the exact pinned `@wyrd-company/kiroshi` npm package (verified by SHA-256 and SHA-512 SRI integrity at build time) on Node.js `26.14.0` as the foreground PID 1 process under non-root user `kiroshi` (`10001:10001`). Stopping the container sends `SIGTERM` for a clean exit (`0`), and any unexpected exit ends the container and every worker in its PID namespace.
+The container image runs the exact pinned `@wyrd-company/kiroshi` npm package (verified by SHA-256 and SHA-512 SRI integrity at build time) on Node.js `26.15.1` as the foreground PID 1 process under non-root user `kiroshi` (`10001:10001`). Stopping the container sends `SIGTERM` for a clean exit (`0`), and any unexpected exit ends the container and every worker in its PID namespace.
 
 ## Persistent storage, configuration files, and non-root ownership
 
