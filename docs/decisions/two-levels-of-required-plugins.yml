@@ -1,0 +1,31 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Remind people to set up a required plugin, or hold their messages until they have
+relationships:
+  related-to:
+    - plugin-settings
+    - layered-configuration-engine
+    - plugin-host
+description: >-
+  A service owner can require a plugin for everyone and choose what each person must fill in. This decision settles what happens until a person has done so. Kiroshi otherwise leaves every stock T3 Code feature working without a Kiroshi sign-in, whatever state the service or a plugin is in.
+considered-options:
+  "1": >-
+    **Remind only:** Kiroshi asks once and keeps a reminder in view. Nothing stops.
+  "2": >-
+    **Hold messages for every required plugin:** A person cannot send a message until each required plugin is set up.
+  "3": >-
+    **Let the owner choose per plugin:** Reminding is the default, and an owner can choose to hold messages for a plugin that nobody may work without.
+decision-outcome:
+  chosen-option: 3
+  justification: >-
+    The operator chose the reminder as the default and named Git Identity as a plugin that their team must not work without. Holding messages stops new work and nothing else, so a person can still read, answer an agent's question and stop a turn. The hold depends only on what the person has filled in and allowed, so an outage of the Controller, an [Agent](../terms/kiroshi-agent.yml), the identity provider or the plugin releases it. It applies to people who have not signed in as well, because signing out would otherwise lift it.
+expected-outcomes:
+  positive:
+    - >-
+        A team can rely on each person having set up a plugin before their first message.
+    - >-
+        A broken plugin or service never stops anyone from working.
+  negative:
+    - >-
+        With a held plugin, sending a message needs a Kiroshi sign-in, which no other part of T3 Code does.
+    - >-
+        The hold exists in the Kiroshi frontend. A person who uses the bundled frontend, the mobile app or another client is not held.
