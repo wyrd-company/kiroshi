@@ -6,7 +6,8 @@
 //   - Every nav slug maps to an existing page and every page appears in nav
 //   - Relative links resolve inside docs/user/ and never escape into private design folders
 //   - No public page links to design documents via repository URLs
-//   - Every asset listed in docs/user/docs.yml exists and is referenced by a product field or page
+//   - Every asset listed in docs/user/docs.yml exists and is referenced by a product field or page,
+//     and every asset that a page uses is listed
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -172,6 +173,11 @@ for (const asset of listedAssets) {
     continue;
   }
   pass(`asset ${asset} exists and is referenced`);
+}
+
+// wyrd.foo publishes only what the manifest lists, so a page's image or file that it omits is missing for readers.
+for (const asset of pageReferencedAssets) {
+  if (!listedAssets.includes(asset)) fail(`docs/user/docs.yml does not list an asset that a page uses: ${asset}`);
 }
 
 // Validate committed YAML configuration examples under docs/user/examples/ against BOTH the
