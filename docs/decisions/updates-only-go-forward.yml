@@ -9,7 +9,7 @@ description: >-
   An owner who updates a plugin may want the version before back. The Controller keeps the packages it trusted before, so it can run the old code again. A plugin can also change its stored data when it updates, and the old code may not be able to read the result.
 considered-options:
   "1": >-
-    **Only go forward:** Kiroshi's pages offer newer versions and no earlier one.
+    **Only go forward:** Kiroshi's pages offer newer versions only, and the Controller refuses an older one.
   "2": >-
     **Go back to the old code:** The pages offer the previous version, and the plugin's data stays as the newer version left it.
   "3": >-
@@ -26,4 +26,6 @@ expected-outcomes:
     - >-
         When a new version is faulty, the owner turns the plugin off or removes it until its author publishes a fixed version. The update page says beforehand that there is no way back.
     - >-
-        The **Pin** buttons for earlier versions on the Controller's page of earlier releases have no replacement. The `plugin.pin` request behind them stays, because removing it would break API `1.x`.
+        Removing a plugin keeps its data, as it does today. An owner who removes a plugin and installs an older version under **Advanced** runs it on that data at their own risk, and Kiroshi does not stop them.
+    - >-
+        The **Pin** buttons for earlier versions on the Controller's page of earlier releases have no replacement. The `plugin.pin` request behind them stays in API `1.x` and refuses an older version.

@@ -27,7 +27,7 @@ proposed-design:
 
     These members come from the latest revision for every person, also for one whose own settings conflict with it. For a required plugin the Controller ignores a personal `enabled`, and for a locked setting it ignores the personal value. It keeps both in the personal layer, so they apply again when the owner lifts the requirement or the lock, and neither is a conflict. A publish fails with `invalid_schema` when `required` names a setting that is not `own`, when `locked` or the base layer names one that is, or when an owner value does not fit its schema. A publish that leaves these members out keeps them, and one that gives them as `null` clears them.
 
-    Only an installed plugin is required or locked. Uninstalling a plugin clears its entries in a new revision. Every change of a pinned version, forward or back, checks `required`, `locked` and `owner` against the new schema by the rules of a publish. The Controller refuses a version that leaves an entry invalid, and the update page offers to correct or drop those entries in the same change.
+    Only an installed plugin is required or locked. Uninstalling a plugin clears its entries in a new revision. Every change of a pinned version checks `required`, `locked` and `owner` against the new schema by the rules of a publish. The Controller refuses a version that leaves an entry invalid, and the update page offers to correct or drop those entries in the same change.
   provenance: >-
     Every effective plugin entry records the source layer (`layerId`, `layerName`, `layerKind`, and `revision`) that supplied its effective `enabled` boolean and, separately, the source layer that supplied each effective setting key.
   timing-of-updates: >-
