@@ -3,9 +3,11 @@
 //
 // The change touches four records, so it is written whole to `adding.json` before the first of them
 // and applied without a pause. A Controller that stops before that file is complete has changed
-// nothing, and one that stops after it completes the change when it starts. The placement is
-// written last, so an assignment at the change's revision says that everything was applied. Its
-// entry in the history keeps the result under the owner's request ID.
+// nothing, and one that stops after it completes the change when it starts. When a save fails
+// without a stop, the next request to add completes the change, and so does any other change of
+// these records before its own, which fails when that is not possible. The placement is written
+// last, so an assignment at the change's revision says that everything was applied. Its entry in
+// the history keeps the result under the owner's request ID.
 import { join } from "node:path";
 
 import { addPlugin, placeOptions, refusal } from "@wyrd-company/kiroshi-service-contract";

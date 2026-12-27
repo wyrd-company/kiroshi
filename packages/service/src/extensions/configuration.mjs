@@ -53,8 +53,9 @@ const historySummary = (entry) => ({
  * - `clock` returns milliseconds since epoch (injectable for deterministic tests).
  * - `log` records structured service events (never secrets or tokens).
  * - `manifestSchemas` returns the installed plugins' own `kiroshi.configuration` schemas by plugin ID.
+ * - `completeAdding` completes an unfinished Add before a base revision is published, or throws.
  */
-export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}) }) {
+export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}), completeAdding = () => {} }) {
   const file = join(dir, CONFIGURATION_FILE);
   const initial = readRecord(file, null);
   const store = {
@@ -262,6 +263,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       if (!user.owner) {
         throw new ConfigurationRequestError(403, "denied", "Only a service owner can publish the team base configuration.", { reason: "not_owner" });
       }
+      completeAdding();
       const current = latestBase();
       const now = new Date(clock()).toISOString();
       const result = publishBaseRevision({

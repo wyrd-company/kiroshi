@@ -156,6 +156,7 @@ export function createPluginManager({
   onAccessRevoked = null,
   onTrustRevoked = null,
   configurationConflicts = () => [],
+  completeAdding = () => {},
 }) {
   if (!controllerRuntime || typeof controllerRuntime.hostApi !== "string") {
     throw new Error("createPluginManager requires controllerRuntime.");
@@ -626,6 +627,7 @@ export function createPluginManager({
       // Now that the owner explicitly trusted this package (and confirmed any runtime transition),
       // validate backend exports inside the disposable worker BEFORE replacing the working pin.
       const backendValidation = await loadStagedBackend(entry, deadlineMs);
+      completeAdding();
 
       // Re-check live pin, target exposure, and compatibility synchronously after the async worker
       // await so an overlapping re-pin, removal, stage discard, or newly added target can
@@ -719,8 +721,10 @@ export function createPluginManager({
      * cycles, and assigned targets, then ALWAYS reconstructs the executable tree from the verified
      * tarballs so unchecked on-disk edits are never reused.
      */
-    pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, confirm = undefined, controllerModel } = {}) {
+    pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = () => controllerModel } = {}) {
       assertOwner(actor, "change a plugin version pin");
+      completeAdding();
+      const model = getControllerModel();
       const record = pluginStore.plugins[pluginId];
       if (!record) {
         throw new PluginLifecycleError(404, "refused", `Plugin \`${pluginId}\` is not installed.`, { reason: "unknown_plugin", names: [pluginId] });
@@ -768,9 +772,9 @@ export function createPluginManager({
         );
       }
 
-      assertPinnable(targetRelease.manifest, controllerModel);
+      assertPinnable(targetRelease.manifest, model);
 
-      const pinExposure = computeCandidatePinExposure(controllerModel, targetRelease.manifest);
+      const pinExposure = computeCandidatePinExposure(model, targetRelease.manifest);
       if ((pinExposure.length > 0 && !sameExposure(confirm, pinExposure)) || (confirm !== undefined && !sameExposure(confirm, pinExposure))) {
         throw new PluginLifecycleError(
           409,
@@ -825,6 +829,7 @@ export function createPluginManager({
      */
     revokeTrust(actor, { pluginId, version } = {}) {
       assertOwner(actor, "revoke trust in a plugin package");
+      completeAdding();
       const record = pluginStore.plugins[pluginId];
       if (!record) {
         throw new PluginLifecycleError(404, "refused", `Plugin \`${pluginId}\` is not installed.`, { reason: "unknown_plugin", names: [pluginId] });
@@ -912,6 +917,7 @@ export function createPluginManager({
       if (!actor || (!actor.owner && actor.userId !== userId)) {
         throw new PluginLifecycleError(403, "denied", "Users can revoke only their own permission grants.", { reason: "not_owner" });
       }
+      completeAdding();
       const userBucket = grantStore.users[userId] ?? {};
       const existing = userBucket[pluginId]?.granted ?? [];
       const toRevoke = access === undefined ? [...existing] : existing.filter((item) => access.includes(item));
