@@ -217,13 +217,17 @@ test("owners can list and statically stage npm releases through API 1.2", async 
   });
 
   await t.test("maps source and package failures without following disallowed addresses", async () => {
+    // The listed release's tarball, with a matching hash, holds a plugin with another ID.
+    const another = release(manifest("another-plugin", "example.another"));
     const cases = [
       ["incompatible", { ...manifest("incompatible", "example.later"), kiroshi: { ...manifest().kiroshi, pluginId: "example.later", hostApi: "^9.0.0" } }, {}, "incompatible_upgrade"],
       ["bad-integrity", manifest("bad-integrity"), { dist: { integrity: unscoped.integrity }, tarball: "https://registry.npmjs.org/bad-integrity-file" }, "invalid_package"],
       ["external-redirect", manifest("external-redirect"), { tarball: "https://registry.npmjs.org/external" }, "invalid_package"],
       ["external-tarball", manifest("external-tarball"), { tarball: "http://127.0.0.1/forbidden" }, "invalid_package"],
       ["too-many", manifest("too-many"), { tarball: "https://registry.npmjs.org/loop" }, "invalid_package"],
+      ["another-plugin", manifest("another-plugin", "example.listed"), { dist: { integrity: another.integrity }, tarball: "https://registry.npmjs.org/another-file" }, "invalid_package"],
     ];
+    registry.tar("/another-file", another.archive);
     registry.redirect("/external", "https://example.invalid/forbidden");
     registry.redirect("/loop", "/loop");
     for (const [name, pkg, options, reason] of cases) {
