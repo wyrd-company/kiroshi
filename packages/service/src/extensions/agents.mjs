@@ -1208,14 +1208,29 @@ export function createAgents({
     /** Uses the same change calculation as approval, with no writes or enrollment side effects. */
     reviewApproval(user, agentId) {
       const model = controllerModel(user.owner ? [user.userId] : []);
-      const { result } = checkedChange(model, { userId: user.userId }, { change: { kind: "agent.approve", agentId } });
+      const actor = { userId: user.userId };
+      const change = { kind: "agent.approve", agentId };
+      const proposed = checkedChange(model, actor, { change });
+      const exposure = proposed.result.outcome === "confirmation_required" ? proposed.result.exposure : [];
+      const { state: approved } = exposure.length ? checkedChange(model, actor, { change, confirm: exposure }) : proposed;
       const agent = findStored(agentId);
       const previous = approvedForServer(agent.server.environmentId);
+      const target = approved.agents.find((candidate) => candidate.agentId === agentId);
+      const placed = new Map(exposure.map((entry) => [entry.pluginId, entry.reach]));
+      const plugins = [...assignedPlugins(approved, target).keys()].flatMap((pluginId) => {
+        const installed = pluginsBridge?.getInstalledPlugin(pluginId);
+        if (!installed || installed.pinned.trust.revokedAt !== null) return [];
+        const { manifest } = installed.pinned;
+        const reach = placed.get(pluginId);
+        if (!reach && (manifest.backend || !manifest.frontend || (target.runtime && failedRequirement(manifest.release, target.runtime, true)))) return [];
+        return [{ pluginId, version: installed.version, title: manifest.configuration?.title, hasFrontend: Boolean(manifest.frontend), reach }];
+      });
       return {
         revision: model.revision,
         fingerprint: agent.fingerprint,
         ...(previous && { replaces: previous.name }),
-        exposure: result.outcome === "confirmation_required" ? result.exposure : [],
+        exposure,
+        plugins,
       };
     },
 
