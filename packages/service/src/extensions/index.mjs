@@ -3,7 +3,7 @@
 // frontend assets, so the signed frontend and its watch stream are served exactly as without it.
 import { join } from "node:path";
 
-import { assignedPlugins, availability } from "@wyrd-company/kiroshi-service-contract";
+import { availability } from "@wyrd-company/kiroshi-service-contract";
 
 import { localRuntime } from "../agent/crypto.mjs";
 import { createSecretProvider } from "../config/index.mjs";
@@ -16,7 +16,7 @@ import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
 import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
-import { createFrontendActivation } from "./frontend-activation.mjs";
+import { createFrontendActivation, placedBeside } from "./frontend-activation.mjs";
 import { createJobScheduler } from "./jobs.mjs";
 import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
@@ -148,8 +148,8 @@ export function createExtensions({
   const unsubConfigAvailability = configuration.onPersonalChange((userId, { plugins: now }, { plugins: before }) => {
     const turnedOn = Object.keys(now).filter((pluginId) => now[pluginId].enabled && before[pluginId]?.enabled !== true);
     const model = agents.getControllerModel();
-    for (const agent of model.agents) {
-      const placed = assignedPlugins(model, agent);
+    for (const agent of model.agents.filter(({ state }) => state !== "revoked")) {
+      const placed = placedBeside(model, agent);
       if (turnedOn.some((pluginId) => placed.has(pluginId))) pairings.allowAgain(userId, agent.server.environmentId);
     }
     events.notifyAvailabilityChanged(userId);
