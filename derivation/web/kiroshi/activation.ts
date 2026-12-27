@@ -35,9 +35,9 @@ const SIGN_IN_FAILED: Readonly<Record<string, string>> = {
   expired: "The sign-in took too long. Start again.",
 };
 
-/** Builds the Settings → Plugins route href focused on one plugin's card. */
+/** The address of Settings → Plugins, or of one plugin's page there. */
 export function pluginSettingsHref(pluginId?: string): string {
-  return pluginId ? `${KIROSHI_PLUGINS_PATH}#plugin=${encodeURIComponent(pluginId)}` : KIROSHI_PLUGINS_PATH;
+  return pluginId ? `${KIROSHI_PLUGINS_PATH}/${pluginId}` : KIROSHI_PLUGINS_PATH;
 }
 
 export interface ServiceConfiguration {

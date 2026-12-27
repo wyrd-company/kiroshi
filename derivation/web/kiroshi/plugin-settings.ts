@@ -43,10 +43,7 @@ export interface Conflict {
 export interface ConfigurationView {
   readonly base: { readonly target: { readonly revision: number; readonly layer: ConfigurationLayer } };
   readonly session: {
-    readonly activeBaseRevision: number;
-    readonly targetBaseRevision: number;
     readonly latestBaseRevision: number;
-    readonly updatePending: boolean;
     readonly rolledBack: boolean;
   };
   readonly personal: { readonly revision: number; readonly layers: readonly ConfigurationLayer[] };
@@ -66,8 +63,10 @@ export interface ConfigurationView {
     >;
   };
   readonly conflicts: readonly Conflict[];
-  readonly pendingConflicts: readonly Conflict[];
 }
+
+/** Why a plugin does not run in one of its places, as the service contract names it. */
+export type PlacementReason = "incompatible" | "exposure_unconfirmed" | "agent_pending" | "agent_disconnected" | "server_unavailable" | "server_unconfirmed" | "server_changed" | "reconciling";
 
 /** The parts of a `GET /api/plugins` entry this page reads. */
 export interface InstalledPlugin {
@@ -77,10 +76,13 @@ export interface InstalledPlugin {
   readonly hasFrontend: boolean;
   readonly access: { readonly required: readonly string[]; readonly optional: readonly string[] };
   readonly userGrants: readonly string[];
+  readonly trust: { readonly revokedAt: string | null };
+  /** Where the package came from. Only service owners get it. */
+  readonly source?: { readonly owner?: { readonly kind: "scope"; readonly name: string } | { readonly kind: "maintainers"; readonly names: readonly string[] } };
   readonly assignedTargets: readonly {
     readonly target: ActiveTarget;
     readonly status: "active" | "inactive";
-    readonly reason?: string;
+    readonly reason?: PlacementReason;
     /** False for an Agent a service owner sees without having paired its server. */
     readonly paired: boolean;
   }[];
@@ -121,7 +123,8 @@ export interface PluginSettingsController {
   edit(pluginId: string, change: Partial<PluginEdit>): Promise<void>;
   save(pluginId: string): Promise<void>;
   discard(pluginId: string): void;
-  setGrant(pluginId: string, access: string, granted: boolean): Promise<void>;
+  /** Approves permissions for the user, or takes the approval back, all in one request. */
+  setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<void>;
   hostCalls(pluginId: string): PluginSettingsHostCalls;
 }
 
@@ -173,13 +176,18 @@ export function missingAccess({ access, userGrants }: Pick<InstalledPlugin, "acc
   return access.required.filter((name) => !userGrants.includes(name) && !userGrants.includes(name.split(":")[0]!));
 }
 
+/** What to take back so that nothing the plugin requires stays approved. */
+export function grantedRequired({ access, userGrants }: Pick<InstalledPlugin, "access" | "userGrants">): readonly string[] {
+  return userGrants.filter((grant) => access.required.some((name) => name === grant || name.split(":")[0] === grant));
+}
+
 /** A plugin's edits sent and not yet answered, as one. They are always older than its draft. */
 function unansweredEdit(state: PluginSettingsState, pluginId: string): PluginEdit {
   return state.saving.filter((entry) => entry.pluginId === pluginId).reduce((merged, entry) => mergeEdits(merged, entry.edit), NO_EDIT);
 }
 
 /** Why a target cannot be reached for now. Every other reason to be inactive needs something changed. */
-const UNREACHABLE_REASONS: readonly (string | undefined)[] = ["agent_disconnected", "server_unavailable"];
+const UNREACHABLE_REASONS: readonly (PlacementReason | undefined)[] = ["agent_disconnected", "server_unavailable"];
 
 /** Whether a plugin can run on any target the user can call, and if not, whether reaching one is all it lacks. */
 export function targetAvailability({ assignedTargets }: Pick<InstalledPlugin, "assignedTargets">): "active" | "offline" | "unavailable" | "unassigned" {
@@ -215,7 +223,7 @@ export function shownValues(state: PluginSettingsState, pluginId: string): { rea
   return { enabled: edit.enabled ?? (edit.resetPlugin ? inherited : effective), settings: { ...settings, ...edit.settings }, unsaved };
 }
 
-/** The conflicts to show on a plugin's card: its draft's, or those of the saved layers. */
+/** The conflicts to show on a plugin's page: its draft's, or those of the saved layers. */
 export function shownConflicts(state: PluginSettingsState, pluginId: string): readonly Conflict[] {
   return state.drafts[pluginId]?.conflicts ?? state.configuration?.conflicts.filter((conflict) => conflict.pluginId === pluginId) ?? [];
 }
@@ -411,7 +419,8 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     follow() {
       followers += 1;
       const stop = activation.onServiceChange(() => void reload());
-      if (lastStatus === "signed-in") void reload();
+      // The first one loads, and the changes it follows keep the others current.
+      if (followers === 1 && lastStatus === "signed-in") void reload();
       return () => {
         followers -= 1;
         stop();
@@ -479,7 +488,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       setDraft(pluginId, null);
     },
 
-    async setGrant(pluginId, access, granted) {
+    async setGrants(pluginId, access, granted) {
       const { [pluginId]: _previous, ...grantErrors } = state.grantErrors;
       emit({ grantErrors });
       const session = sessionSequence;
@@ -487,7 +496,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         if (session === sessionSequence) emit({ grantErrors: { ...state.grantErrors, [pluginId]: message } });
       };
       try {
-        const response = await activation.request(`plugins/${pluginId}/grants`, { method: granted ? "POST" : "DELETE", body: { access: [access] } });
+        const response = await activation.request(`plugins/${pluginId}/grants`, { method: granted ? "POST" : "DELETE", body: { access } });
         if (response.status !== 200) return fail(messageOf(response.body, "The permission could not be changed."));
         const { granted: userGrants } = response.body as { readonly granted: readonly string[] };
         if (session === sessionSequence) emit({ plugins: state.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, userGrants } : plugin)) });
