@@ -186,9 +186,9 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
             return [201, configuration.publishBase(user, baseRevision, body)];
           }],
           ["PUT", /^configuration\/personal$/u, async (request) => {
-            const { user, baseRevision } = authenticate(request);
+            const { user } = authenticate(request);
             const body = await readJson(request);
-            return [200, configuration.updatePersonal(user, baseRevision, body)];
+            return [200, configuration.updatePersonal(user, body)];
           }],
           ["POST", /^configuration\/preview$/u, async (request) => {
             const { user, baseRevision } = authenticate(request);
