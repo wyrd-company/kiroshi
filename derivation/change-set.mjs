@@ -9,6 +9,7 @@ import { composerEdits } from "./composer-changes.mjs";
 import { threadContributionEdits } from "./thread-contributions.mjs";
 import { settingsChanges } from "./settings-changes.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
+import { signInChanges } from "./sign-in-changes.mjs";
 
 const KIROSHI_IMPORT_NOTE = "// Kiroshi: see derivation/README.md in the Kiroshi repository.\n";
 
@@ -194,6 +195,7 @@ export default {
     ...composerEdits,
     ...sidebarChanges,
     ...settingsChanges,
+    ...signInChanges,
 
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.

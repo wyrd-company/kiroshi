@@ -1,4 +1,4 @@
-// Settings → Plugins: Kiroshi sign-in, hidden widgets, and a card for every plugin with its switch,
+// Settings → Plugins: signing in, hidden widgets, and a card for every plugin with its switch,
 // permissions, targets, settings and own settings sections. The cards belong to Kiroshi, so a
 // disabled, unapproved or offline plugin stays configurable. `KiroshiPluginsNavItem` renders
 // nothing unless a Kiroshi service serves the page, which leaves stock Settings unchanged.
@@ -35,6 +35,7 @@ import {
   type PluginSettingsState,
 } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry.ts";
+import { SignInCard } from "./sign-in.tsx";
 import { ConflictList, same, SettingFieldRow, sourceLabel } from "./settings-fields.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
 
@@ -79,49 +80,6 @@ export function KiroshiPluginsNavItem({ labelHidden, onOpen }: { labelHidden: bo
   );
 }
 
-function SignInCard({ state }: { state: LiveActivationState }) {
-  const activation = getKiroshiActivation();
-  const pending = state.status === "signing-in" ? state.pendingSignIn : null;
-  const start = () => void activation.beginSignIn().catch(() => {});
-  const error = state.lastError ? <span role="status" className="text-destructive-foreground">{state.lastError}</span> : null;
-  return (
-    <SettingsSection title="Kiroshi account" data-kiroshi-account-panel={pending ? "signing-in" : "signed-out"}>
-      {pending ? (
-        <SettingsRow
-          title="Confirm sign-in in your browser"
-          description="Enter this code on the confirmation page. This window finishes signing in on its own once you confirm."
-          status={
-            <a href={pending.authorizationUrl} target="_blank" rel="noopener noreferrer" className="underline">
-              Open the sign-in page again
-            </a>
-          }
-          control={
-            <>
-              <code className="text-base font-semibold tracking-wider" data-kiroshi-signin-code="">
-                {pending.confirmationCode}
-              </code>
-              <Button size="sm" variant="outline" onClick={() => activation.cancelSignIn()}>
-                Cancel
-              </Button>
-            </>
-          }
-        />
-      ) : (
-        <SettingsRow
-          title="Sign in to use plugins"
-          description="Your plugins and their settings load after you sign in. Chats, tools and every other setting work without it."
-          status={error}
-          control={
-            <Button size="sm" data-kiroshi-signin-button="" onClick={start}>
-              Sign in to Kiroshi
-            </Button>
-          }
-        />
-      )}
-    </SettingsSection>
-  );
-}
-
 function AccountCard({ state, settings }: { state: LiveActivationState; settings: PluginSettingsState }) {
   const activation = getKiroshiActivation();
   const user = state.user;
@@ -132,7 +90,7 @@ function AccountCard({ state, settings }: { state: LiveActivationState; settings
     <SettingsSection title="Kiroshi account" data-kiroshi-account-panel={state.status}>
       <SettingsRow
         title={user?.name || user?.email || user?.userId || "Signed in"}
-        description={`${active} active ${active === 1 ? "plugin" : "plugins"}`}
+        description={[user?.name ? user.email : null, `${active} active ${active === 1 ? "plugin" : "plugins"}`].filter(Boolean).join(" · ")}
         control={
           <>
             <Button size="sm" variant="outline" onClick={() => void Promise.all([activation.refresh(), pluginSettings().reload()])}>
@@ -203,7 +161,7 @@ function TimingBanners({ configuration }: { configuration: ConfigurationView }) 
           variant="info"
           title={`Team base revision ${session.latestBaseRevision} applies at your next sign-in`}
           action={
-            <Button size="sm" variant="outline" onClick={() => void activation.signOut().then(() => activation.beginSignIn()).catch(() => {})}>
+            <Button size="sm" variant="outline" onClick={() => void activation.signOut().then(() => activation.beginSignIn())}>
               Sign in again
             </Button>
           }
@@ -563,6 +521,8 @@ export function KiroshiPluginsSettingsPage() {
         <p className="px-3 text-sm text-muted-foreground sm:px-4">Plugins need a Kiroshi service, and this app is not served by one.</p>
       ) : activation.status === "signed-in" || activation.status === "reconnecting" ? (
         <SignedIn activation={activation} />
+      ) : activation.status === "idle" ? (
+        <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">Loading plugins…</p>
       ) : (
         <SignInCard state={activation} />
       )}

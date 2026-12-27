@@ -1,9 +1,9 @@
-// Live Kiroshi frontend activation controller: discovers `/kiroshi-config.json`, manages the
-// Kiroshi user session separately from stock Desktop credentials (bound strictly to the issuing
-// Controller origin), loads trusted pinned frontend plugin bundles only when active for the user,
-// subscribes to live availability and configuration changes over the Controller WebSocket, sends
-// authenticated requests for the plugin settings page, routes live operation
-// calls through `POST /api/v1/calls`, and tracks host-owned suspended contribution metadata and
+// Live Kiroshi frontend activation controller: discovers `/kiroshi-config.json`, signs the user in
+// through the system browser, keeps their session for each Controller origin on its own and
+// separately from stock Desktop credentials, loads trusted pinned frontend plugin bundles only when
+// active for the user, subscribes to live availability and configuration changes over the Controller
+// WebSocket, sends authenticated requests for the plugin settings page, routes live operation calls
+// through `POST /api/v1/calls`, and tracks host-owned suspended contribution metadata and
 // per-account widget visibility.
 import {
   createRegistry,
@@ -21,10 +21,19 @@ import { setKiroshiDefinitions } from "./registry-store.ts";
 
 export const KIROSHI_CONFIG_PATH = "/kiroshi-config.json";
 export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
-export const KIROSHI_SESSION_STORAGE_KEY = "kiroshi:extension-session:v1";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
-export const KIROSHI_API_VERSION = "1.1";
+export const KIROSHI_API_VERSION = "1.2";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
+
+/** Where the window keeps its session, its last account and its pending sign-in with one Controller. */
+export const kiroshiMemoryKey = (origin: string): string => `kiroshi:controller:v1:${origin}`;
+
+const UNREACHABLE = "The Kiroshi Controller cannot be reached. Everything else in T3 Code works. Try again in a few minutes.";
+const SIGN_IN_FAILED: Readonly<Record<string, string>> = {
+  cancelled: "You did not finish signing in. Nothing changed.",
+  provider_refused: "Your identity provider did not sign you in. Nothing changed.",
+  expired: "The sign-in took too long. Start again.",
+};
 
 /** Builds the Settings → Plugins route href focused on one plugin's card. */
 export function pluginSettingsHref(pluginId?: string): string {
@@ -94,11 +103,19 @@ export interface ActivationManifest {
   readonly suspended: readonly SuspendedPluginDescriptor[];
 }
 
+/** A sign-in that waits for the browser. */
 export interface PendingSignIn {
   readonly attemptId: string;
   readonly authorizationUrl: string;
-  readonly confirmationCode: string;
-  readonly expiresAt: string;
+}
+
+/** What the window keeps about one Controller. It outlives the window and the app. */
+interface ControllerMemory {
+  readonly session?: string | undefined;
+  /** The account last used here. A sign-in with another one is asked about before anything uses it. */
+  readonly account?: string | undefined;
+  /** Only the holder of the secret can finish the sign-in, so it stays out of the state and every address. */
+  readonly signIn?: (PendingSignIn & { readonly secret: string }) | undefined;
 }
 
 export interface PluginLoadDiagnostic {
@@ -121,6 +138,8 @@ export interface LiveActivationState {
   readonly user: KiroshiUser | null;
   readonly revision: number;
   readonly pendingSignIn: PendingSignIn | null;
+  /** The account a sign-in ended with, while the person has not yet said that it is theirs. */
+  readonly accountToConfirm: KiroshiUser | null;
   readonly activePlugins: readonly ActivePluginDescriptor[];
   readonly suspendedByPlugin: Readonly<Record<string, SuspendedPluginDescriptor>>;
   readonly suspendedContributions: readonly SuspendedContributionNotice[];
@@ -182,10 +201,16 @@ export interface LiveActivationController {
   getState(): LiveActivationState;
   subscribe(listener: () => void): () => void;
   start(): Promise<void>;
-  beginSignIn(): Promise<PendingSignIn>;
+  /** Opens the identity provider in the system browser. `lastError` says why when it cannot. */
+  beginSignIn(): Promise<void>;
   cancelSignIn(): void;
+  /** Finishes the pending sign-in with a link's value. Resolves to false, having done nothing, when another attempt or none is pending. */
+  finishSignIn(attemptId: string, returnValue: string): Promise<boolean>;
+  /** Finishes the pending sign-in with the code the browser shows. */
+  enterSignInCode(typedCode: string): Promise<void>;
+  /** Answers whether `accountToConfirm` is the person's own. */
+  confirmAccount(mine: boolean): Promise<void>;
   setSession(token: string): Promise<boolean>;
-  restoreSession(): Promise<boolean>;
   signOut(): Promise<void>;
   refresh(): Promise<void>;
   callOperation<Result = unknown>(pluginId: string, operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
@@ -226,7 +251,7 @@ function isServiceConfiguration(value: unknown): value is ServiceConfiguration {
 
 function defaultStorage(): StorageLike | null {
   try {
-    return typeof window !== "undefined" && window.sessionStorage ? window.sessionStorage : null;
+    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
   } catch {
     return null;
   }
@@ -314,7 +339,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
 
   let closed = false;
   let sessionToken: string | null = null;
-  let pendingSecret: string | null = null;
+  let memory: ControllerMemory = {};
+  /** The session of `accountToConfirm`, which is nowhere else until the person agrees. */
+  let unconfirmedToken: string | null = null;
+  let finishing = false;
+  let signInQuestions = 0;
+  let starting: Promise<void> | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
@@ -348,6 +378,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     user: null,
     revision: 0,
     pendingSignIn: null,
+    accountToConfirm: null,
     activePlugins: Object.freeze([]),
     suspendedByPlugin: Object.freeze({}),
     suspendedContributions: Object.freeze([]),
@@ -571,7 +602,6 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       clearTimeout(pollTimer);
       pollTimer = null;
     }
-    pendingSecret = null;
   }
 
   function clearReconnect(): void {
@@ -602,43 +632,25 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     inFlightCalls.clear();
   }
 
-  function persistSession(token: string | null, origin: string | null): void {
-    if (!storage) return;
+  /** Takes over the configuration, and with it what this window keeps for its Controller and no other. */
+  function adoptConfig(config: ServiceConfiguration): void {
+    memory = {};
     try {
-      if (token === null) {
-        storage.removeItem(KIROSHI_SESSION_STORAGE_KEY);
-      } else if (origin) {
-        storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token }));
-      }
+      const kept: unknown = JSON.parse(storage?.getItem(kiroshiMemoryKey(config.origin)) ?? "null");
+      if (typeof kept === "object" && kept !== null) memory = kept;
     } catch {
-      // Storage may be unavailable in restricted contexts.
+      // Unreadable storage counts as empty.
     }
+    emitState({ config });
   }
 
-  /**
-   * Reads a stored session ONLY when it is explicitly bound to `expectedOrigin`.
-   * Unscoped tokens or tokens bound to a different Controller origin are refused and never sent.
-   */
-  function readStoredSession(expectedOrigin: string): string | null {
-    if (!storage) return null;
+  function remember(change: ControllerMemory): void {
+    memory = { ...memory, ...change };
+    if (!storage || !state.config) return;
     try {
-      const raw = storage.getItem(KIROSHI_SESSION_STORAGE_KEY);
-      if (typeof raw !== "string" || raw.length === 0) return null;
-      const parsed = JSON.parse(raw) as { readonly v?: unknown; readonly origin?: unknown; readonly token?: unknown } | null;
-      if (
-        !parsed ||
-        typeof parsed !== "object" ||
-        parsed.v !== 1 ||
-        typeof parsed.origin !== "string" ||
-        parsed.origin !== expectedOrigin ||
-        typeof parsed.token !== "string" ||
-        parsed.token.length === 0
-      ) {
-        return null;
-      }
-      return parsed.token;
+      storage.setItem(kiroshiMemoryKey(state.config.origin), JSON.stringify(memory));
     } catch {
-      return null;
+      // The window goes on with what it holds.
     }
   }
 
@@ -663,14 +675,15 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     writeHiddenStore(storage, store);
   }
 
-  function transitionSignedOut(reasonMessage: string | null = null, { clearStorage = true } = {}): void {
+  function transitionSignedOut(reasonMessage: string | null = null): void {
+    if (sessionToken !== null) void readConfigAgain();
     authGeneration += 1;
     refreshSequence += 1;
     clearPolling();
     closeSocket();
     abortInFlightCalls();
     sessionToken = null;
-    if (clearStorage) persistSession(null, null);
+    remember({ session: undefined });
     loadedModules.clear();
     hiddenSet = new Set();
 
@@ -834,6 +847,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
+  /** An owner can have changed what the signed configuration says since this window read it. */
+  async function readConfigAgain(): Promise<void> {
+    const config = await discoverConfig();
+    if (!closed && config && state.status === "signed-out") adoptConfig(config);
+  }
+
   async function refresh(): Promise<void> {
     if (closed || !state.config || !sessionToken || !doFetch) return;
     const seq = ++refreshSequence;
@@ -965,14 +984,18 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   async function validateAndActivate(token: string, expectedGen: number, { allowNetworkRetry = false } = {}): Promise<boolean> {
     if (closed || expectedGen !== authGeneration || !state.config || !doFetch) return false;
     const config = state.config;
-    let response: Response;
+    let response: Response | null;
     try {
       response = await doFetch(new URL("auth/session", config.apiUrl), {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
     } catch {
-      if (closed || expectedGen !== authGeneration) return false;
+      response = null;
+    }
+    if (closed || expectedGen !== authGeneration) return false;
+    // Only the Controller's own refusal ends a session. A proxy's error while it restarts does not.
+    if (response === null || (!response.ok && response.status !== 401)) {
       if (!allowNetworkRetry) {
         emitState({
           status: "signed-out",
@@ -987,33 +1010,32 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       scheduleReconnect(expectedGen);
       return false;
     }
-    if (closed || expectedGen !== authGeneration) return false;
-
-    if (!response.ok) {
-      transitionSignedOut(null);
-      return false;
-    }
     const payload = (await response.json().catch(() => null)) as { readonly user?: KiroshiUser } | null;
     if (closed || expectedGen !== authGeneration) return false;
-    if (!payload?.user) {
-      transitionSignedOut(null);
+    if (!response.ok || !payload?.user) {
+      transitionSignedOut("Your Kiroshi session ended. Sign in again.");
       return false;
     }
+    return activate(token, payload.user, expectedGen);
+  }
 
-    const nextAccountKey = `${config.origin}\u0000${payload.user.userId}`;
+  async function activate(token: string, user: KiroshiUser, expectedGen: number): Promise<boolean> {
+    if (!state.config) return false;
+    const { origin } = state.config;
+    const nextAccountKey = `${origin}\u0000${user.userId}`;
     if (activeAccountKey !== null && activeAccountKey !== nextAccountKey) {
       // Clear previous account's cached display metadata and seen plugins so nothing leaks across accounts.
       previouslySeenPlugins.clear();
       knownContributionsByPlugin.clear();
     }
     activeAccountKey = nextAccountKey;
-    loadAccountHidden(config.origin, payload.user.userId);
+    loadAccountHidden(origin, user.userId);
 
     sessionToken = token;
-    persistSession(token, config.origin);
+    remember({ session: token, account: user.userId, signIn: undefined });
     emitState({
       status: "signed-in",
-      user: payload.user,
+      user,
       pendingSignIn: null,
       hiddenContributions: Object.freeze([...hiddenSet].sort()),
       lastError: null,
@@ -1024,44 +1046,102 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     return true;
   }
 
-  async function pollSignIn(expectedGen: number): Promise<void> {
-    if (closed || expectedGen !== authGeneration || !state.config || !state.pendingSignIn || !pendingSecret || !doFetch) return;
-    const { attemptId } = state.pendingSignIn;
-    const secret = pendingSecret;
-    const config = state.config;
-    let response: Response;
+  /** Sends one request of a sign-in. Resolves to null when the Controller cannot be reached. */
+  async function postSignIn(path: string, body: unknown): Promise<{ readonly ok: boolean; readonly status: number; readonly body: Record<string, unknown> | null } | null> {
+    if (!state.config || !doFetch) return null;
     try {
-      response = await doFetch(new URL(`auth/sign-in/${encodeURIComponent(attemptId)}`, config.apiUrl), {
+      const response = await doFetch(new URL(path, state.config.apiUrl), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ secret }),
+        headers: { "Content-Type": "application/json", [KIROSHI_API_VERSION_HEADER]: KIROSHI_API_VERSION },
+        body: JSON.stringify(body),
       });
+      return { ok: response.ok, status: response.status, body: (await response.json().catch(() => null)) as Record<string, unknown> | null };
     } catch {
-      if (!closed && expectedGen === authGeneration && state.pendingSignIn?.attemptId === attemptId) {
-        pollTimer = setTimeout(() => void pollSignIn(expectedGen), pollIntervalMs);
-      }
-      return;
+      return null;
     }
-    if (closed || expectedGen !== authGeneration || state.pendingSignIn?.attemptId !== attemptId) return;
+  }
 
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (closed || expectedGen !== authGeneration || state.pendingSignIn?.attemptId !== attemptId) return;
+  const errorMessage = (body: Record<string, unknown> | null): string | undefined => (body?.error as { readonly message?: string } | undefined)?.message;
 
-    if (response.ok && payload?.status === "pending") {
-      pollTimer = setTimeout(() => void pollSignIn(expectedGen), pollIntervalMs);
-      return;
-    }
+  function waitForBrowser({ attemptId, authorizationUrl }: PendingSignIn): void {
+    emitState({ status: "signing-in", pendingSignIn: Object.freeze({ attemptId, authorizationUrl }), lastError: null });
+    schedulePoll();
+  }
+
+  function schedulePoll(): void {
     clearPolling();
-    if (response.ok && payload?.status === "signed_in" && typeof payload.session === "string") {
-      await validateAndActivate(payload.session, expectedGen, { allowNetworkRetry: false });
-      return;
+    pollTimer = setTimeout(() => void askSignIn(null), pollIntervalMs);
+  }
+
+  function endSignIn(message: string | null, accountToConfirm: KiroshiUser | null = null): void {
+    clearPolling();
+    remember({ signIn: undefined });
+    emitState({ status: "signed-out", pendingSignIn: null, accountToConfirm, lastError: message });
+  }
+
+  /** Asks how the pending sign-in stands, or finishes it with the value the browser brought back. */
+  async function askSignIn(value: { readonly returnValue: string } | { readonly typedCode: string } | null): Promise<void> {
+    const attempt = memory.signIn;
+    // One value at a time: the answer to the first can carry the session.
+    if (!attempt || finishing) return;
+    clearPolling();
+    finishing = value !== null;
+    const question = (signInQuestions += 1);
+    const answer = await postSignIn(`auth/sign-in/${encodeURIComponent(attempt.attemptId)}`, { secret: attempt.secret, ...value });
+    if (value !== null) finishing = false;
+    // A question about how it stands may be answered after a value was sent, or after the sign-in ended.
+    if (closed || question !== signInQuestions || memory.signIn !== attempt) return;
+    const result = answer?.ok ? answer.body : null;
+    if (result?.status === "signed_in" && typeof result.session === "string") {
+      const user = result.user as KiroshiUser;
+      if (user.userId === memory.account) {
+        await activate(result.session, user, authGeneration);
+        return;
+      }
+      unconfirmedToken = result.session;
+      return endSignIn(null, user);
     }
-    const errObj = payload?.error as { readonly message?: string } | undefined;
-    emitState({
-      status: "signed-out",
-      pendingSignIn: null,
-      lastError: errObj?.message ?? "Sign-in did not complete. Start signing in again.",
-    });
+    if (result?.status === "failed") return endSignIn(SIGN_IN_FAILED[String(result.reason)] ?? "The sign-in failed. Start again.");
+    if (result?.status === "wrong_value" && result.triesLeft === 0) return endSignIn("The code was wrong too many times. Start again.");
+    if (answer?.status === 401) return endSignIn("This sign-in has ended. Start again.");
+    if (value !== null) {
+      emitState({
+        lastError:
+          result?.status === "wrong_value"
+            ? `That is not the code on the page. Check it and try again. Tries left: ${String(result.triesLeft)}.`
+            : answer === null
+              ? UNREACHABLE
+              : (errorMessage(answer.body) ?? "The sign-in could not be finished. Try again."),
+      });
+    }
+    schedulePoll();
+  }
+
+  /** Ends a session at the Controller. The window has already let go of it. */
+  async function revoke(token: string): Promise<void> {
+    if (!state.config || !doFetch) return;
+    try {
+      await doFetch(new URL("auth/sign-out", state.config.apiUrl), { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    } catch {
+      // The session ends at its fixed time.
+    }
+  }
+
+  function start(): Promise<void> {
+    starting ??= (async () => {
+      const config = await discoverConfig();
+      if (closed) return;
+      if (!config) {
+        emitState({ status: "unavailable", config: null, user: null });
+        return;
+      }
+      adoptConfig(config);
+      const { session, signIn } = memory;
+      if (session) await validateAndActivate(session, ++authGeneration, { allowNetworkRetry: true });
+      else if (signIn) waitForBrowser(signIn);
+      else emitState({ status: "signed-out" });
+    })();
+    return starting;
   }
 
   return {
@@ -1072,21 +1152,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       return () => stateListeners.delete(listener);
     },
 
-    async start() {
-      if (closed) return;
-      const config = await discoverConfig();
-      if (closed) return;
-      if (!config) {
-        emitState({ status: "unavailable", config: null, user: null });
-        return;
-      }
-      emitState({ status: "signed-out", config });
-      const stored = readStoredSession(config.origin);
-      if (stored) {
-        const gen = ++authGeneration;
-        await validateAndActivate(stored, gen, { allowNetworkRetry: true });
-      }
-    },
+    start,
 
     async beginSignIn() {
       if (!state.config || !doFetch) {
@@ -1094,45 +1160,55 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
       const attemptGen = ++authGeneration;
       clearPolling();
-      const response = await doFetch(new URL("auth/sign-in", state.config.apiUrl), { method: "POST" });
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      if (closed || attemptGen !== authGeneration) {
-        throw new KiroshiOperationError("cancelled", "Sign-in attempt was cancelled.", 0);
+      const answer = await postSignIn("auth/sign-in", { client: "desktop" });
+      if (closed || attemptGen !== authGeneration) return;
+      const started = answer?.ok ? answer.body : null;
+      if (typeof started?.attemptId !== "string" || typeof started.authorizationUrl !== "string" || typeof started.secret !== "string") {
+        endSignIn(answer === null ? UNREACHABLE : (errorMessage(answer.body) ?? "Could not start Kiroshi sign-in."));
+        return;
       }
-      if (!response.ok || !payload || typeof payload.attemptId !== "string" || typeof payload.authorizationUrl !== "string" || typeof payload.secret !== "string") {
-        const err = payload?.error as { readonly code?: string; readonly message?: string; readonly reason?: string } | undefined;
-        const message = err?.message ?? "Could not start Kiroshi sign-in.";
-        emitState({ status: "signed-out", pendingSignIn: null, lastError: message });
-        throw new KiroshiOperationError(err?.code ?? "sign_in_failed", message, response.status, err?.reason);
-      }
-      const confirmation = payload.confirmation as { readonly code?: string } | undefined;
-      const pending: PendingSignIn = Object.freeze({
-        attemptId: payload.attemptId,
-        authorizationUrl: payload.authorizationUrl,
-        confirmationCode: confirmation?.code ?? "",
-        expiresAt: typeof payload.expiresAt === "string" ? payload.expiresAt : "",
-      });
-      pendingSecret = payload.secret;
-      emitState({ status: "signing-in", pendingSignIn: pending, lastError: null });
-      openExternal(pending.authorizationUrl);
-      pollTimer = setTimeout(() => void pollSignIn(attemptGen), pollIntervalMs);
-      return pending;
+      const { attemptId, authorizationUrl, secret } = started;
+      remember({ signIn: { attemptId, authorizationUrl, secret } });
+      waitForBrowser({ attemptId, authorizationUrl });
+      openExternal(authorizationUrl);
     },
 
     cancelSignIn() {
       authGeneration += 1;
       clearPolling();
+      remember({ signIn: undefined });
       emitState({
         status: sessionToken ? "signed-in" : state.config ? "signed-out" : "unavailable",
         pendingSignIn: null,
+        lastError: null,
       });
+    },
+
+    async finishSignIn(attemptId, returnValue) {
+      // The link can arrive while a window that just opened still reads what it kept.
+      await start();
+      if (memory.signIn?.attemptId !== attemptId) return false;
+      await askSignIn({ returnValue });
+      return true;
+    },
+
+    enterSignInCode: (typedCode) => askSignIn({ typedCode }),
+
+    async confirmAccount(mine) {
+      const token = unconfirmedToken;
+      const user = state.accountToConfirm;
+      if (!token || !user) return;
+      unconfirmedToken = null;
+      emitState({ accountToConfirm: null });
+      if (mine) await activate(token, user, ++authGeneration);
+      else await revoke(token);
     },
 
     async setSession(token) {
       if (!state.config) {
         const config = await discoverConfig();
         if (!config) return false;
-        emitState({ config });
+        adoptConfig(config);
       }
       const gen = ++authGeneration;
       clearPolling();
@@ -1140,33 +1216,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       return validateAndActivate(token, gen, { allowNetworkRetry: false });
     },
 
-    async restoreSession() {
-      let config = state.config;
-      if (!config) {
-        config = await discoverConfig();
-        if (!config) return false;
-        emitState({ config });
-      }
-      const stored = readStoredSession(config.origin);
-      if (!stored) return false;
-      const gen = ++authGeneration;
-      return validateAndActivate(stored, gen, { allowNetworkRetry: true });
-    },
-
     async signOut() {
       const token = sessionToken;
-      const config = state.config;
       transitionSignedOut(null);
-      if (token && config && doFetch) {
-        try {
-          await doFetch(new URL("auth/sign-out", config.apiUrl), {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}` },
-          });
-        } catch {
-          // Local sign-out already completed cleanly.
-        }
-      }
+      if (token) await revoke(token);
     },
 
     refresh,

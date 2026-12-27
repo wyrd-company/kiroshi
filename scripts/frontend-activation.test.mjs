@@ -76,10 +76,10 @@ const serviceConfig = (origin) => ({
 });
 
 test("authenticated requests carry the session, end it on 401, and configuration events reach listeners", async (t) => {
-  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const origin = "http://127.0.0.1:3780";
   const storage = memoryStorage();
-  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  storage.setItem(kiroshiMemoryKey(origin), JSON.stringify({ session: "tok" }));
   const wsFactory = fakeSocketFactory();
   const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
   const sent = [];
@@ -106,9 +106,9 @@ test("authenticated requests carry the session, end it on 401, and configuration
   const [socket] = wsFactory.sockets;
   await new Promise((done) => setTimeout(done, 0));
   const message = (value) => socket.emit("message", { data: JSON.stringify(value) });
-  message({ type: "welcome", apiVersion: "1.1" });
+  message({ type: "welcome", apiVersion: "1.2" });
   const [hello, , configuration] = socket.sent;
-  assert.equal(hello.apiVersion, "1.1");
+  assert.equal(hello.apiVersion, "1.2");
   assert.equal(configuration.topic, "configuration");
   message({ type: "subscribed", subscriptionId: configuration.subscriptionId });
   message({ type: "event", subscriptionId: configuration.subscriptionId, seq: 1, event: { topic: "configuration", baseRevision: 0, latestBaseRevision: 1, personalRevision: 0 } });
@@ -143,8 +143,8 @@ test("absent or non-JSON /kiroshi-config.json leaves registry empty and writes n
   assert.deepEqual(registryUpdates, []);
 });
 
-test("origin-bound session restores on same Controller reload and refuses mismatched or unscoped tokens when switching Controllers", async (t) => {
-  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+test("a session restores on its own Controller and is never sent to another one", async (t) => {
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const storage = memoryStorage();
   const wsFactory = fakeSocketFactory();
   const originA = "http://127.0.0.1:3780";
@@ -174,16 +174,12 @@ test("origin-bound session restores on same Controller reload and refuses mismat
     return jsonResponse(401, { error: { code: "unauthenticated", message: "Nope" } });
   };
 
-  // Sign in on Controller A and verify stored session is origin-bound JSON.
+  // Sign in on Controller A, which keeps the session under A's origin.
   const onA = createLiveActivation({ storage, fetch: fetchFor(originA), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
   t.after(() => onA.close());
   await onA.start();
   assert.equal(await onA.setSession("token-from-A"), true);
-  assert.deepEqual(JSON.parse(storage.getItem(KIROSHI_SESSION_STORAGE_KEY)), {
-    v: 1,
-    origin: originA,
-    token: "token-from-A",
-  });
+  assert.deepEqual(JSON.parse(storage.getItem(kiroshiMemoryKey(originA))), { session: "token-from-A", account: "alice" });
 
   // Same-service reload on Controller A restores cleanly.
   const reloadedA = createLiveActivation({ storage, fetch: fetchFor(originA), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
@@ -199,24 +195,20 @@ test("origin-bound session restores on same Controller reload and refuses mismat
   assert.equal(onB.getState().status, "signed-out");
   assert.deepEqual(authHeadersSeenByB, [], "Controller B must never receive Controller A's bearer token");
 
-  // Legacy/unscoped bare string token is also refused without sending any Authorization header.
-  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, "raw-unscoped-token");
-  const unscopedB = createLiveActivation({ storage, fetch: fetchFor(originB), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
-  t.after(() => unscopedB.close());
-  await unscopedB.start();
-  assert.equal(unscopedB.getState().status, "signed-out");
-  assert.deepEqual(authHeadersSeenByB, [], "unscoped token must never be sent");
+  // Unreadable storage counts as signed out.
+  storage.setItem(kiroshiMemoryKey(originB), "not JSON");
+  const unreadableB = createLiveActivation({ storage, fetch: fetchFor(originB), webSocket: wsFactory.open, onDefinitionsChange: () => {} });
+  t.after(() => unreadableB.close());
+  await unreadableB.start();
+  assert.equal(unreadableB.getState().status, "signed-out");
 });
 
-test("code-in-browser sign-in finishes automatically, scopes hidden widgets per Controller and user, and preserves same-user reload", async (t) => {
+test("hidden widgets belong to one user on one Controller, and a plugin with the wrong ID does not load", async (t) => {
   const { createLiveActivation, KIROSHI_HIDDEN_STORAGE_KEY } = await loadActivationHarness(t);
   const storage = memoryStorage();
-  const openedUrls = [];
   const wsFactory = fakeSocketFactory();
   const originA = "http://127.0.0.1:3780";
   const originB = "http://127.0.0.1:4780";
-  let pollCount = 0;
-  let browserConfirmed = false;
   const loadedDefinitions = [];
 
   const usersByToken = {
@@ -227,25 +219,6 @@ test("code-in-browser sign-in finishes automatically, scopes hidden widgets per 
   const makeFetch = (origin) => async (input, init) => {
     const url = typeof input === "string" ? input : input.href;
     if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
-    if (url.endsWith("/api/auth/sign-in") && init?.method === "POST") {
-      return jsonResponse(201, {
-        attemptId: "att-1",
-        authorizationUrl: "https://idp.example.test/authorize?state=1",
-        secret: "poll-secret-1",
-        confirmation: { mode: "enter_code_in_browser", code: "ABCD-EFGH" },
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      });
-    }
-    if (url.endsWith("/api/auth/sign-in/att-1") && init?.method === "POST") {
-      pollCount += 1;
-      if (!browserConfirmed) return jsonResponse(200, { status: "pending" });
-      return jsonResponse(200, {
-        status: "signed_in",
-        session: "session-token-alice",
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        user: usersByToken["session-token-alice"],
-      });
-    }
     if (url.endsWith("/api/auth/sign-out") && init?.method === "POST") {
       return jsonResponse(200, { signedOut: true });
     }
@@ -304,22 +277,13 @@ test("code-in-browser sign-in finishes automatically, scopes hidden widgets per 
     storage,
     fetch: makeFetch(originA),
     webSocket: wsFactory.open,
-    openExternal: (url) => openedUrls.push(url),
     loadModule,
     onDefinitionsChange: (entries) => loadedDefinitions.push(entries),
-    pollIntervalMs: 15,
   });
   t.after(() => activation.close());
 
   await activation.start();
-  const pending = await activation.beginSignIn();
-  assert.equal(pending.confirmationCode, "ABCD-EFGH");
-  assert.deepEqual(openedUrls, ["https://idp.example.test/authorize?state=1"]);
-  await new Promise((done) => setTimeout(done, 25));
-  assert.ok(pollCount >= 1);
-  browserConfirmed = true;
-  await new Promise((done) => setTimeout(done, 60));
-
+  assert.equal(await activation.setSession("session-token-alice"), true);
   assert.equal(activation.getState().status, "signed-in");
   assert.equal(activation.getState().user?.userId, "alice");
   assert.equal(loadedDefinitions.at(-1)?.length, 1);
@@ -360,7 +324,7 @@ test("code-in-browser sign-in finishes automatically, scopes hidden widgets per 
 });
 
 test("in-flight refresh decoded after sign-out neither imports modules nor restores signed-in state", async (t) => {
-  const { createLiveActivation } = await loadActivationHarness(t);
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const storage = memoryStorage();
   const wsFactory = fakeSocketFactory();
   const origin = "http://127.0.0.1:3780";
@@ -442,15 +406,15 @@ test("in-flight refresh decoded after sign-out neither imports modules nor resto
 
   assert.equal(importCount, 0, "stale refresh after sign-out must never import modules");
   assert.equal(activation.getState().status, "signed-out", "stale refresh must never flip UI back to signed-in");
-  assert.equal(storage.data.size, 0, "no session stored after sign-out");
+  assert.deepEqual(JSON.parse(storage.getItem(kiroshiMemoryKey(origin))), { account: "alice" }, "no session stored after sign-out");
 });
 
-test("cancelSignIn discards in-flight /auth/session completion and network retry", async (t) => {
-  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+test("cancelling a sign-in discards an answer that is on its way", async (t) => {
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const storage = memoryStorage();
   const wsFactory = fakeSocketFactory();
   const origin = "http://127.0.0.1:3780";
-  let releaseSessionCheck = null;
+  let release = null;
 
   const mockFetch = async (input, init) => {
     const url = typeof input === "string" ? input : input.href;
@@ -460,21 +424,13 @@ test("cancelSignIn discards in-flight /auth/session completion and network retry
         attemptId: "att-cancel",
         authorizationUrl: "https://idp.example.test/authorize?state=cancel",
         secret: "sec-cancel",
-        confirmation: { mode: "enter_code_in_browser", code: "CANC-EL01" },
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
     }
     if (url.endsWith("/api/auth/sign-in/att-cancel")) {
-      return jsonResponse(200, {
-        status: "signed_in",
-        session: "cancelled-session-token",
-        user: { userId: "alice", name: "Alice", email: null, owner: true },
-      });
-    }
-    if (url.endsWith("/api/auth/session")) {
       return new Promise((resolve) => {
-        releaseSessionCheck = () =>
-          resolve(jsonResponse(200, { user: { userId: "alice", name: "Alice", email: null, owner: true } }));
+        release = () =>
+          resolve(jsonResponse(200, { status: "signed_in", session: "cancelled-session-token", user: { userId: "alice", name: "Alice", email: null, owner: true } }));
       });
     }
     return jsonResponse(404, {});
@@ -492,19 +448,17 @@ test("cancelSignIn discards in-flight /auth/session completion and network retry
 
   await activation.start();
   await activation.beginSignIn();
-  // Wait for poll to finish and pause inside /api/auth/session.
-  for (let i = 0; i < 30 && !releaseSessionCheck; i += 1) {
-    await new Promise((done) => setTimeout(done, 10));
-  }
-  assert.ok(releaseSessionCheck, "/api/auth/session must be in flight");
+  const finished = activation.finishSignIn("att-cancel", "the-value");
+  await new Promise((done) => setTimeout(done, 0));
+  assert.ok(release, "the value is on its way");
 
   activation.cancelSignIn();
   assert.equal(activation.getState().status, "signed-out");
-  releaseSessionCheck();
-  await new Promise((done) => setTimeout(done, 30));
+  release();
+  await finished;
 
   assert.equal(activation.getState().status, "signed-out", "cancelled sign-in must never flip to signed-in");
-  assert.equal(storage.getItem(KIROSHI_SESSION_STORAGE_KEY), null, "cancelled sign-in must never persist token");
+  assert.deepEqual([JSON.parse(storage.getItem(kiroshiMemoryKey(origin))), activation.getState().accountToConfirm], [{}, null], "cancelled sign-in must never persist token");
   assert.equal(wsFactory.sockets.length, 0, "cancelled sign-in must never open WebSocket");
 });
 
@@ -763,13 +717,13 @@ test("host retains suspended contribution display metadata on revocation and act
 });
 
 test("pluginSettings caches strictly scoped per-plugin settings, updates on configuration events and syncConfiguration, and clears on sign-out", async (t) => {
-  const { createLiveActivation, pluginSettingsHref, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const { createLiveActivation, pluginSettingsHref, kiroshiMemoryKey } = await loadActivationHarness(t);
   assert.equal(pluginSettingsHref("example.git-identity"), "/settings/plugins#plugin=example.git-identity");
   assert.equal(pluginSettingsHref(), "/settings/plugins");
 
   const origin = "http://127.0.0.1:3780";
   const storage = memoryStorage();
-  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  storage.setItem(kiroshiMemoryKey(origin), JSON.stringify({ session: "tok" }));
   const wsFactory = fakeSocketFactory();
   const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
   let personalRevision = 1;
@@ -880,10 +834,10 @@ test("pluginSettings caches strictly scoped per-plugin settings, updates on conf
 });
 
 test("delayed GET /api/configuration cannot overwrite a newer syncConfiguration write snapshot", async (t) => {
-  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const origin = "http://127.0.0.1:3781";
   const storage = memoryStorage();
-  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  storage.setItem(kiroshiMemoryKey(origin), JSON.stringify({ session: "tok" }));
   const wsFactory = fakeSocketFactory();
   const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
 
@@ -980,10 +934,10 @@ test("delayed GET /api/configuration cannot overwrite a newer syncConfiguration 
 });
 
 test("syncConfiguration with an older save response does not discard an in-flight GET carrying a newer revision", async (t) => {
-  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const origin = "http://127.0.0.1:3782";
   const storage = memoryStorage();
-  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  storage.setItem(kiroshiMemoryKey(origin), JSON.stringify({ session: "tok" }));
   const wsFactory = fakeSocketFactory();
   const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
 
@@ -1090,10 +1044,10 @@ test("syncConfiguration with an older save response does not discard an in-fligh
 });
 
 test("legitimate configuration rollback applies lower effective baseRevision without looping GET requests", async (t) => {
-  const { createLiveActivation, KIROSHI_SESSION_STORAGE_KEY } = await loadActivationHarness(t);
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const origin = "http://127.0.0.1:3783";
   const storage = memoryStorage();
-  storage.setItem(KIROSHI_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, origin, token: "tok" }));
+  storage.setItem(kiroshiMemoryKey(origin), JSON.stringify({ session: "tok" }));
   const wsFactory = fakeSocketFactory();
   const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
 
