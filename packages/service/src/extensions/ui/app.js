@@ -1,8 +1,7 @@
 // Kiroshi Controller configuration web UI client.
 // Uses bearer sessions stored in sessionStorage (never cookies) and same-origin /api/* routes.
 import { createPolicyUi } from "./policy-ui.js";
-
-const SESSION_KEY = "kiroshi.controller.session";
+import { SESSION_KEY, startSignIn } from "./sign-in.js";
 
 const state = {
   session: sessionStorage.getItem(SESSION_KEY) || "",
@@ -14,8 +13,6 @@ const state = {
   personalDraftVersion: 0,
   personalDraftResetVersion: 0,
   editingLayer: null,
-  pollTimer: null,
-  activeAttempt: null,
   busy: false,
   events: null,
   eventsTimer: null,
@@ -138,16 +135,26 @@ function wireTabs() {
   });
 }
 
-function renderSignedOut() {
-  clearPolling();
+/** Shows the **Sign in** button, with why the person has to press it when there is something to say. */
+function renderSignedOut(problem = "") {
   closeEvents();
   $("account-bar").hidden = true;
   $("workspace-view").hidden = true;
   $("signin-view").hidden = false;
-  $("signin-start-area").hidden = false;
-  $("signin-pending-area").hidden = true;
-  $("signin-error").hidden = true;
+  $("signin-progress").hidden = true;
+  $("start-signin-btn").hidden = false;
+  $("signin-error").textContent = problem;
+  $("signin-error").hidden = problem === "";
   document.title = "Sign in — Kiroshi Controller";
+}
+
+/** Sends the tab to the identity provider, or shows why it cannot go there. */
+async function signIn() {
+  renderSignedOut();
+  $("signin-progress").hidden = false;
+  $("start-signin-btn").hidden = true;
+  const problem = await startSignIn();
+  if (problem !== null) renderSignedOut(problem);
 }
 
 function renderEffective() {
@@ -599,7 +606,9 @@ async function readConfiguration(count) {
     dropLoads();
     state.session = "";
     sessionStorage.removeItem(SESSION_KEY);
-    renderSignedOut();
+    // A page that was just opened signs in by itself. One in use stays where it is until the person asks.
+    if (state.data === null) await signIn();
+    else renderSignedOut("Your session ended. Sign in again.");
     return false;
   }
   if (!res.ok) {
@@ -650,68 +659,6 @@ function dropPersonalDraft() {
   renderWorkspace();
 }
 
-function clearPolling() {
-  if (state.pollTimer !== null) {
-    clearTimeout(state.pollTimer);
-    state.pollTimer = null;
-  }
-  state.activeAttempt = null;
-}
-
-async function pollSignIn() {
-  const attempt = state.activeAttempt;
-  if (!attempt) return;
-  const res = await api(`auth/sign-in/${attempt.attemptId}`, {
-    method: "POST",
-    body: { secret: attempt.secret },
-    auth: false,
-  });
-  if (!state.activeAttempt || state.activeAttempt.attemptId !== attempt.attemptId) return;
-  if (res.ok && res.body?.status === "pending") {
-    state.pollTimer = setTimeout(pollSignIn, 1200);
-    return;
-  }
-  if (res.ok && res.body?.status === "signed_in") {
-    clearPolling();
-    state.session = res.body.session;
-    sessionStorage.setItem(SESSION_KEY, state.session);
-    const loaded = await loadConfiguration(true);
-    if (loaded) {
-      showToast(`Signed in as ${res.body.user.name || res.body.user.email || res.body.user.subject}.`);
-      $("workspace-heading").focus();
-    }
-    return;
-  }
-  clearPolling();
-  $("signin-start-area").hidden = false;
-  $("signin-pending-area").hidden = true;
-  $("signin-error").textContent = res.body?.error?.message || "Sign-in did not complete. Start a new sign-in to try again.";
-  $("signin-error").hidden = false;
-}
-
-async function beginSignIn() {
-  const btn = $("start-signin-btn");
-  btn.disabled = true;
-  $("signin-error").hidden = true;
-  try {
-    const res = await api("auth/sign-in", { method: "POST", auth: false });
-    if (!res.ok) {
-      $("signin-error").textContent = res.body?.error?.message || "Could not start sign-in.";
-      $("signin-error").hidden = false;
-      return;
-    }
-    state.activeAttempt = res.body;
-    $("signin-code").textContent = res.body.confirmation.code;
-    $("signin-provider-link").href = res.body.authorizationUrl;
-    $("signin-start-area").hidden = true;
-    $("signin-pending-area").hidden = false;
-    $("signin-poll-status").textContent = "Waiting for confirmation on the identity provider callback…";
-    state.pollTimer = setTimeout(pollSignIn, 1000);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 async function signOut() {
   const btn = $("sign-out-btn");
   btn.disabled = true;
@@ -739,26 +686,11 @@ function wireEvents() {
   wireTabs();
   policyUi.wire();
   $("toast-dismiss").addEventListener("click", clearToast);
-  $("start-signin-btn").addEventListener("click", beginSignIn);
-  $("cancel-signin-btn").addEventListener("click", () => {
-    clearPolling();
-    $("signin-start-area").hidden = false;
-    $("signin-pending-area").hidden = true;
-  });
-  $("copy-code-btn").addEventListener("click", async () => {
-    const code = $("signin-code").textContent;
-    if (!code) return;
-    try {
-      await navigator.clipboard.writeText(code);
-      showToast("Confirmation code copied.");
-    } catch {
-      showToast("Copy the code directly from the box above.");
-    }
-  });
+  $("start-signin-btn").addEventListener("click", signIn);
   $("sign-out-btn").addEventListener("click", signOut);
   $("reauth-apply-btn").addEventListener("click", async () => {
     await signOut();
-    await beginSignIn();
+    await signIn();
   });
   $("goto-personal-btn").addEventListener("click", () => selectTab("tab-personal", true));
   $("refresh-btn").addEventListener("click", async () => {
@@ -1026,12 +958,8 @@ function wireEvents() {
 
 async function init() {
   wireEvents();
-  if (state.session) {
-    const ok = await loadConfiguration(true);
-    if (!ok) renderSignedOut();
-  } else {
-    renderSignedOut();
-  }
+  if (!state.session) await signIn();
+  else if (!(await loadConfiguration(true).catch(() => false)) && state.session) renderSignedOut();
 }
 
 void init();

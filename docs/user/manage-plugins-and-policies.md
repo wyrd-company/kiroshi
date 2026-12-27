@@ -8,6 +8,12 @@ order: 9
 
 Service owners install, trust, and bind plugin packages and publish versioned team base configuration layers through the Controller's `/controller` web UI or its HTTP API.
 
+## Open the Controller's page
+
+Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
+
+Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most.
+
 ## 1. Stage, trust, and pin a plugin package
 
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
@@ -31,7 +37,7 @@ When a binding targets a host whose ambient operating system reach widened, Java
 
 ## 3. Publish team base configuration layers
 
-1. Open `/controller`, sign in with your owner OpenID Connect account, and navigate to **Team Base**.
+1. Open `/controller` as a service owner and select **Team Base**.
 2. Publish a new versioned base layer (`POST /api/configuration/base`). Every declared plugin entry requires an explicit boolean `enabled` field.
 3. Users receive new base revisions on their next sign-in. They change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or manage several **Personal Layers** in `/controller`. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
 

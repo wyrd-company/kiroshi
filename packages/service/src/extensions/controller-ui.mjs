@@ -7,12 +7,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const CONTROLLER_UI_PREFIX = "/controller";
+/** Where the browser comes back to from the identity provider, with the attempt and its value in the fragment. */
+export const SIGNED_IN_PATH = "/controller/signed-in";
 
 const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "ui");
 
 const ASSETS = new Map([
   ["/controller", { file: "index.html", type: "text/html; charset=utf-8" }],
   ["/controller/", { file: "index.html", type: "text/html; charset=utf-8" }],
+  [SIGNED_IN_PATH, { file: "signed-in.html", type: "text/html; charset=utf-8" }],
+  ["/controller/signed-in.js", { file: "signed-in.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/sign-in.js", { file: "sign-in.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
   ["/controller/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/policy-ui.js", { file: "policy-ui.js", type: "text/javascript; charset=utf-8" }],

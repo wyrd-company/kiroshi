@@ -14,6 +14,8 @@ export const ADAPTER_PREFIX = "kadapter_";
 /** How long a revoked or expired session is remembered, so a caller learns why it no longer works. */
 const REMEMBER_MS = 24 * 60 * 60 * 1000;
 const APPROVAL_REQUEST_TTL_MS = 5 * 60 * 1000;
+/** The longest a session of the Controller's page lasts. */
+export const PAGE_SESSION_MS = 12 * 60 * 60 * 1000;
 /** How exactly a person's last request is recorded: the store is written at most this often for it. */
 const SEEN_MS = 60 * 1000;
 
@@ -23,7 +25,7 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
  * - `dir` is the Controller store folder.
  * - `issuer` is the configured OpenID Connect issuer; owner grants apply only to accounts at this issuer.
  * - `owners` lists the OpenID Connect subjects, at the configured issuer, who are service owners.
- * - `ttlMs` is how long a session lasts from sign-in.
+ * - `ttlMs` is how long a session lasts from sign-in. One of the Controller's page lasts `PAGE_SESSION_MS` at most.
  */
 export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, onSessionCreate = () => ({}) }) {
   const usersFile = join(dir, "users.json");
@@ -77,8 +79,8 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
   };
 
   return {
-    /** Finds or creates the account for an issuer and subject and opens a new session for it. */
-    signIn({ issuer, subject, name, sharedName = null, email }) {
+    /** Finds or creates the account for an issuer and subject and opens a new session for it, for the Controller's page when `client` is "page". */
+    signIn({ issuer, subject, name, sharedName = null, email }, { client } = {}) {
       let user = Object.values(users).find((candidate) => candidate.issuer === issuer && candidate.subject === subject);
       if (!user) {
         user = { userId: `user-${randomUUID()}`, issuer, subject, createdAt: new Date(clock()).toISOString() };
@@ -88,15 +90,16 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       writeRecord(usersFile, users);
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
+      const expiresAt = now + (client === "page" ? Math.min(PAGE_SESSION_MS, ttlMs) : ttlMs);
       const extra = onSessionCreate({ user: publicUser(user), createdAt: now }) ?? {};
       sessions[digest(token)] = {
         userId: user.userId,
         createdAt: now,
-        expiresAt: now + ttlMs,
+        expiresAt,
         ...(typeof extra.baseRevision === "number" ? { baseRevision: extra.baseRevision } : {}),
       };
       saveSessions();
-      return { token, expiresAt: new Date(now + ttlMs).toISOString(), user: publicUser(user) };
+      return { token, expiresAt: new Date(expiresAt).toISOString(), user: publicUser(user) };
     },
 
     /**

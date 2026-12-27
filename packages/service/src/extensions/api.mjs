@@ -124,11 +124,21 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
   };
 
   const routes = [
-    // Identify callers strictly by direct peer socket address; never trust forwarded headers.
-    ["POST", /^auth\/sign-in$/u, async (request) => [201, await signIn.begin(request.socket?.remoteAddress)]],
+    // Identify callers strictly by direct peer socket address; never trust forwarded headers. Desktop
+    // 0.3.2 and earlier declare no API version here, and sign in with a code typed into the browser.
+    ["POST", /^auth\/sign-in$/u, async (request) => {
+      if (request.headers[VERSION_HEADER] === undefined) return [201, await signIn.begin(request.socket?.remoteAddress)];
+      requireVersion(request, "1.2");
+      const body = await readJson(request);
+      if (!isApiValue("SignInStart", body)) throw malformed("Send a SignInStart: { client }.");
+      return [201, await signIn.start(request.socket?.remoteAddress, body.client)];
+    }],
     ["POST", /^auth\/sign-in\/([A-Za-z0-9-]{1,64})$/u, async (request, [attemptId]) => {
       const body = await readJson(request);
-      return [200, signIn.complete(attemptId, body?.secret)];
+      if (request.headers[VERSION_HEADER] === undefined) return [200, signIn.complete(attemptId, body?.secret)];
+      requireVersion(request, "1.2");
+      if (!isApiValue("SignInFinish", body)) throw malformed("Send a SignInFinish: { secret } with a returnValue, a typedCode or neither.");
+      return [200, signIn.finish(attemptId, body)];
     }],
     ["GET", /^auth\/session$/u, (request) => {
       const { user, expiresAt } = authenticate(request);
@@ -230,18 +240,28 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
     "X-Content-Type-Options": "nosniff",
   };
 
+  const htmlPage = (title, body) => `<!doctype html><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(title)}</h1>${body}</body>\n`;
+
   function renderCallbackPage(page) {
+    if (page.kind === "desktop") {
+      const account = [page.account.name, page.account.email].filter(Boolean).join(", ") || page.account.subject;
+      return htmlPage("Go back to T3 Code", `<p>You signed in as <strong>${escapeHtml(account)}</strong>.</p><p><a href="${escapeHtml(page.link)}">Open T3 Code</a></p><p>If T3 Code does not open, or runs on another computer, type this code in the T3 Code window that waits for it:</p><p><code style="font-size:1.4rem;letter-spacing:0.08em">${escapeHtml(page.code)}</code></p><p>Type it only where you started signing in yourself. If someone else asks you for it, close this page.</p>`);
+    }
     if (page.kind === "confirm") {
       const accountSummary = [page.account.name, page.account.email].filter(Boolean).join(" — ") || page.account.subject;
       const errorHtml = page.error ? `<p role="alert" style="color:#b00020;font-weight:600">${escapeHtml(page.error)}</p>` : "";
       return `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(page.title)}</h1><p><strong>Account:</strong> ${escapeHtml(accountSummary)}<br><strong>Subject:</strong> <code>${escapeHtml(page.account.subject)}</code><br><strong>Issuer:</strong> <code>${escapeHtml(page.account.issuer)}</code><br><strong>Service:</strong> <code>${escapeHtml(page.serviceOrigin)}</code></p><p style="background:#fff4e5;border:1px solid #d9822b;padding:0.75rem 1rem"><strong>Warning:</strong> Only confirm if you started signing in from T3 Code Desktop yourself. Enter only the code shown in your own Desktop window — never a code someone else sent you. Close this tab or choose Cancel if this sign-in link or code was unsolicited.</p>${errorHtml}<form method="POST" action="${CALLBACK_PATH}"><input type="hidden" name="token" value="${escapeHtml(page.confirmToken)}"><label for="code" style="display:block;font-weight:600;margin-top:1rem">Confirmation code shown in your T3 Code Desktop window</label><input id="code" name="code" type="text" autocomplete="off" spellcheck="false" required style="font-size:1.1rem;padding:0.4rem 0.6rem;margin-top:0.25rem;width:14rem;letter-spacing:0.08em"><div style="margin-top:1rem;display:flex;gap:0.75rem"><button type="submit" name="action" value="confirm" style="padding:0.5rem 1rem">Confirm sign-in</button><button type="submit" name="action" value="cancel" formnovalidate style="padding:0.5rem 1rem">Cancel</button></div></form></body>\n`;
     }
-    return `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.message)}</p></body>\n`;
+    return htmlPage(page.title, `<p>${escapeHtml(page.message)}</p>`);
   }
 
   async function callback(request, response, search, expectedOrigin) {
     if (request.method === "GET") {
       const page = await signIn.callback(search);
+      if (page.kind === "redirect") {
+        response.writeHead(page.status, { ...callbackHeaders, Location: page.location }).end();
+        return;
+      }
       response.writeHead(page.status, callbackHeaders);
       response.end(renderCallbackPage(page));
       return;
@@ -345,7 +365,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
           if (error instanceof RequestError || error instanceof AgentApiError) send(response, error.status, { error: error.error }, cors, request);
           else if (error instanceof SignInError) {
             const extra = error.retryAfter !== undefined ? { "Retry-After": String(error.retryAfter), "Access-Control-Expose-Headers": "Retry-After" } : {};
-            send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, cors, request, extra);
+            send(response, error.status, { error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}), ...(error.target ? { target: error.target } : {}) } }, cors, request, extra);
           } else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof ConfigurationRequestError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof JobError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
