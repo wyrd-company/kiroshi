@@ -1190,14 +1190,13 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     assert.equal(memberDenied.body.error.reason, "not_owner");
 
     // Owner UI sees additional stores AND the Confirm reach button; clicking it activates the held JS backend!
-    const ownerToasts = [];
     const ownerUi = createPolicyUi({
       $: dom.$,
       api: (path, opts = {}) =>
         combinedController
           .api(path, { ...opts, session: combOwnerSession })
           .then((r) => ({ ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body })),
-      showToast: (text) => ownerToasts.push(text),
+      showToast: () => {},
       getUser: () => ({ userId: "owner-1", owner: true }),
     });
     await ownerUi.loadAll();
@@ -1224,17 +1223,27 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     assert.equal(callRes.status, 200);
     assert.equal(callRes.body.result.pluginId, "rem.comb");
 
-    // The combined installation's own Agent asked to enroll: the owner sees its fingerprint and approves it, a member sees nothing to approve.
+    // Reviewing an approval does not enroll it, even when the server brings no plugin code.
     const local = await waitFor(() => combinedController.localAgent().enrollment(), { label: "combined Agent requested enrollment" });
-    await memberUi.loadAll();
-    assert.equal(dom.$("pending-agents").hidden, true);
-    await ownerUi.loadAll();
-    assert.equal(dom.$("pending-agents").hidden, false);
-    const [pendingItem] = dom.$("pending-agents-list").children;
-    assert.ok(pendingItem.allText().includes(local.fingerprint), pendingItem.allText());
-    await pendingItem.findAll((el) => el.textContent === "Approve")[0].click();
-    await waitFor(() => combinedController.localAgent().status().reconciled, { label: "approved from the page" });
-    await waitFor(() => ownerToasts.some((text) => text.startsWith("Approved ") && text.includes(`(${local.agentId})`)), { label: "the page names the approved Agent" });
+    const endpoint = `controller/agent-approval/${local.agentId}`;
+    assert.equal((await combinedController.api(endpoint, { session: combAliceSession })).status, 403);
+    const review = await combinedController.api(endpoint, { session: combOwnerSession });
+    assert.equal(review.status, 200);
+    assert.equal(review.body.fingerprint, local.fingerprint);
+    assert.deepEqual(review.body.exposure, []);
+    const approval = { method: "POST", body: review.body };
+    assert.equal((await combinedController.api(endpoint, { ...approval, session: combAliceSession })).status, 403);
+    const pending = await combinedController.v1("agents", { session: combOwnerSession });
+    assert.equal(pending.body.agents.find(({ agentId }) => agentId === local.agentId).state, "pending");
+
+    await applyOwnerChange(combinedController, combOwnerSession, { kind: "policy.put", policy: "another-change", plugins: [] });
+    const stale = await combinedController.api(endpoint, { ...approval, session: combOwnerSession });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error.reason, "stale_confirmation");
+    const refreshed = await combinedController.api(endpoint, { session: combOwnerSession });
+    const approved = await combinedController.api(endpoint, { method: "POST", body: refreshed.body, session: combOwnerSession });
+    assert.equal(approved.body.outcome, "applied");
+    await waitFor(() => combinedController.localAgent().status().reconciled, { label: "approved from the Servers page" });
   } finally {
     dom.restore();
     await agentA?.stop();

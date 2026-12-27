@@ -11,7 +11,7 @@ export const CONTROLLER_UI_PREFIX = "/controller";
 export const SIGNED_IN_PATH = "/controller/signed-in";
 
 /** The addresses of the Controller's page. Its script shows what belongs to each. */
-const PAGES = /^\/controller(?:\/|\/plugins(?:\/.+)?|\/advanced(?:\/[a-z]+)?)?$/u;
+const PAGES = /^\/controller(?:\/|\/plugins(?:\/.+)?|\/(?:servers|people|activity)|\/advanced(?:\/[a-z]+)?)?$/u;
 
 const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "ui");
 
@@ -24,6 +24,7 @@ const ASSETS = new Map([
   ["/controller/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/policy-ui.js", { file: "policy-ui.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/plugin-pages.js", { file: "plugin-pages.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/management-pages.js", { file: "management-pages.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/words.js", { file: "words.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/dom.js", { file: "dom.js", type: "text/javascript; charset=utf-8" }],
 ]);

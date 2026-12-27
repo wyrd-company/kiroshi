@@ -33,7 +33,7 @@ function openBrowser(name) {
   const session = `kiroshi-page-${process.pid}-${name}`;
   const ab = async (...args) => (await promisify(execFile)("agent-browser", ["--session", session, ...args], { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
   const evaluate = async (script) => JSON.parse(await ab("eval", script));
-  const settled = (text) => waitFor(() => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`), { timeoutMs: 15_000, intervalMs: 60, label: `“${text}” on the page of ${name}` });
+  const settled = (text) => waitFor(() => evaluate(`document.body?.innerText.includes(${JSON.stringify(text)}) === true`), { timeoutMs: 15_000, intervalMs: 60, label: `“${text}” on the page of ${name}` });
   const violations = async () => JSON.parse(await ab("a11y", "--tags", RULES, "--json")).data.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ html, failureSummary }) => ({ html, failureSummary })) }));
   const look = async (scheme, size) => {
     await ab("set", "media", scheme);
@@ -115,8 +115,11 @@ async function recordAdding({ ab, evaluate, settled }, origin) {
   await pause(2500);
   await ab("record", "stop");
   await evaluate(`(document.getElementById("pointer").remove(), true)`);
-  const gif = join(out, "adding.gif");
-  execFileSync("ffmpeg", ["-v", "error", "-y", "-i", video, "-filter_complex", "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle", gif]);
+  gifFrom(video, "adding");
+}
+
+function gifFrom(video, name) {
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-threads", "2", "-i", video, "-filter_complex_threads", "2", "-filter_complex", "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle", join(out, `${name}.gif`)]);
 }
 
 async function main(world, ana, ben) {
@@ -182,12 +185,64 @@ async function main(world, ana, ben) {
   await ana.settled("What its code can read in the added places");
   await ana.shoot("plugin-add-places");
   await ana.press("button", "Save", "Change where it runs");
-  await go("/controller/advanced", "Effective Configuration");
+  await go("/controller/advanced", "Why a setting has its value");
   await ana.shoot("advanced", { advanced: true });
+  await ana.press("link", "Open Why a setting has its value", "Effective Configuration");
+  await ana.shoot("advanced-effective", { advanced: true });
+
+  const waiting = await world.requestServer("lab-pc");
+  await ana.press("link", "Servers", "A server asks to join");
+  record("the navigation counts waiting servers", await ana.evaluate('document.getElementById("servers-waiting").textContent') === "1");
+  await ana.shoot("servers");
+  await ana.press("button", "Approve lab-pc", "What will run here");
+  await ana.shoot("server-approval", { full: false });
+  await ana.press("button", "Cancel", "A server asks to join");
+  const approvalVideo = join(out, "server-approval.webm");
+  await ana.ab("record", "start", approvalVideo, "--fps", "12");
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  await pause(800);
+  await ana.press("button", "Approve lab-pc", "What will run here");
+  const preview = await ana.evaluate('document.querySelector("dialog").innerText');
+  record("approval shows the fingerprint and both descriptions of what Issue Links can read",
+    preview.includes(waiting.fingerprint) && preview.includes("Issue Links") &&
+    preview.includes("everything that the account Kiroshi runs under can read there") &&
+    preview.includes("everything that T3 Code's own window can do"), preview);
+  await pause(2800);
+  await ana.press("button", "Approve server", "Not paired yet");
+  await pause(1800);
+  await ana.ab("record", "stop");
+  gifFrom(approvalVideo, "server-approval");
+  record("approval clears the waiting count", await ana.evaluate('document.getElementById("servers-waiting").hidden'));
+  await ana.shoot("servers-approved");
+  await ana.press("link", "Activity", "Approved lab-pc");
+  await ana.shoot("activity");
 
   world.provider.setUser(PEOPLE.ben);
   await go("/controller", "Service owners manage", ben);
   await ben.shoot("start-member");
+  await world.pair("studio", "ben");
+  await go("/controller/servers", "studio", ben);
+  record("a member sees only their paired servers and no owner pages", await ben.evaluate(`(() => {
+    const page = document.querySelector("main").innerText;
+    const nav = document.querySelector("nav").innerText;
+    return !/build box|lab-pc|Approve/.test(page) && !/People|Activity/.test(nav);
+  })()`));
+  await ben.shoot("servers-member");
+  await go("/controller/people", "Service owners manage", ben);
+  await go("/controller/advanced", "My layers", ben);
+  await ben.press("link", "Open My layers", "Personal Configuration Layers");
+  await ana.press("link", "People", "Ben Ortiz");
+  record("an account without a last visit since the upgrade has an explanation", await ana.evaluate('document.querySelector("#management-view").innerText.includes("Has not been here since Kiroshi was upgraded.")'));
+  await ana.shoot("people");
+  await ana.press("button", "Sign Ben Ortiz out everywhere", "They can sign in again");
+  await ana.shoot("people-confirm", { full: false });
+  await ana.press("button", "Cancel", "Ben Ortiz");
+  record("cancelling sign-out restores the trigger's focus", await ana.evaluate('document.activeElement.getAttribute("aria-label")') === "Sign Ben Ortiz out everywhere");
+  await ana.press("button", "Sign Ben Ortiz out everywhere", "They can sign in again");
+  await ana.press("button", "Sign out everywhere", "Signed Ben Ortiz out everywhere.");
+  await ben.settled("Your session ended. Sign in again.");
+  record("the member's open page signs out without a reload", true);
+  await ana.press("link", "Activity", "Signed out everywhere Ben Ortiz");
   world.provider.setUser(PEOPLE.ana);
 
   await world.becomeCombined();
@@ -209,7 +264,15 @@ try {
   await main(world, ...browsers);
   report.status = report.checks.every(({ ok }) => ok) ? "passed" : "failed";
   if (values.docs && report.status === "passed") {
-    for (const [from, to] of [["start-installed-computer-light.png", "controller-plugins.png"], ["add-one-computer-light.png", "controller-add-plugin.png"], ["plugin-overview-computer-light.png", "controller-plugin.png"], ["adding.gif", "controller-add-plugin.gif"]]) copyFileSync(join(out, from), join(assets, to));
+    const captures = [
+      ["start-installed-computer-light.png", "controller-plugins.png"],
+      ["add-one-computer-light.png", "controller-add-plugin.png"],
+      ["plugin-overview-computer-light.png", "controller-plugin.png"],
+      ["adding.gif", "controller-add-plugin.gif"],
+      ["servers-computer-light.png", "controller-servers.png"],
+      ["people-computer-light.png", "controller-people.png"],
+    ];
+    for (const [from, to] of captures) copyFileSync(join(out, from), join(assets, to));
   }
 } catch (error) {
   report.error = error.message;

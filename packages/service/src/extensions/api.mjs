@@ -170,6 +170,7 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, ag
       const { kind, user } = contractCaller(request, "1.2");
       const outcome = accounts.signOutPerson({ kind, userId: user.userId }, userId);
       if (outcome.outcome === "error") throw new RequestError(apiErrorHttpStatus(outcome.error), outcome.error);
+      agents?.recordPersonSignOut(user, accounts.user(userId));
       log("person-signed-out", { user: userId, by: user.userId, ended: outcome.result.ended });
       return [200, outcome.result];
     }],
