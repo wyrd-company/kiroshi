@@ -61,8 +61,8 @@
     },
     "session-ttl": {
       "$ref": "#/$defs/positiveDuration",
-      "default": "12h",
-      "description": "Kiroshi session lifetime with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`)."
+      "default": "30d",
+      "description": "How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). On the Controller's page it lasts `12h` at most."
     },
     "tls": {
       "type": "object",

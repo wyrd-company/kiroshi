@@ -95,7 +95,7 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `plugin-bundles` | path | Unset | `KIROSHI_PLUGIN_BUNDLES` | `--plugin-bundles` | Directory of approved static plugin browser bundles served signed below `/plugins/`. |
 | `owners` | string array (JSON array in env/CLI) | `[]` | `KIROSHI_OWNERS` | `--owners` | Service-owner OIDC subjects (`sub` claims) at the configured `oidc.issuer`. Encoded as a JSON array in environment variables and CLI flags. |
 | `pairing-origins` | string array (JSON array in env/CLI) | `[]` | `KIROSHI_PAIRING_ORIGINS` | `--pairing-origins` | Bare `http://` or `https://` T3 Code server origins this Controller may pair with directly. Shared Controllers fail closed by default (`[]`); personal loopback Controllers also allow loopback servers excluding self. Encoded as a JSON array in environment variables and CLI flags. |
-| `session-ttl` | duration (`ms`/`s`/`m`/`h`/`d`) | `12h` | `KIROSHI_SESSION_TTL` | `--session-ttl` | Kiroshi session lifetime with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). |
+| `session-ttl` | duration (`ms`/`s`/`m`/`h`/`d`) | `30d` | `KIROSHI_SESSION_TTL` | `--session-ttl` | How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). On the Controller's page it lasts `12h` at most. |
 | `tls.cert` | path | Unset | `KIROSHI_TLS_CERT` | `--tls-cert` | PEM certificate file path for direct Controller HTTPS. |
 | `tls.key` | path | Unset | `KIROSHI_TLS_KEY` | `--tls-key` | PEM private key file path for direct Controller HTTPS. |
 | `oidc.issuer` | string | Unset | `KIROSHI_OIDC_ISSUER` | `--oidc-issuer` | OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing). |
