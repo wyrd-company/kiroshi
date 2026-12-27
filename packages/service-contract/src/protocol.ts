@@ -10,7 +10,13 @@ import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, ControllerMe
 export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
 
 /** Host operations that arrived with a later Agent protocol version than 1.0, and that version. */
-const HOST_OPERATION_VERSIONS: Readonly<Partial<Record<HostOperationName, ApiVersion>>> = { "config.read": "1.1" };
+const HOST_OPERATION_VERSIONS: Readonly<Partial<Record<HostOperationName, ApiVersion>>> = {
+  "config.read": "1.1",
+  "shared.list": "1.3",
+  "shared.read": "1.3",
+  "shared.write": "1.3",
+  "shared.delete": "1.3",
+};
 
 /** Caller kinds that arrived with a later Agent protocol version than 1.0, and that version. */
 const CALLER_KIND_VERSIONS: Readonly<Partial<Record<CallerKind, ApiVersion>>> = { trigger: "1.1" };

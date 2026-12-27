@@ -671,6 +671,8 @@ export const transcripts: readonly TranscriptCase[] = [
     { protocol: "1.0", operation: "state.read", violates: [] },
     { protocol: "1.0", operation: "config.read", violates: ["version-defines"] },
     { protocol: "1.1", operation: "config.read", violates: [] },
+    { protocol: "1.2", operation: "shared.write", violates: ["version-defines"] },
+    { protocol: "1.3", operation: "shared.write", violates: [] },
   ] as const).map(
     ({ protocol, operation, violates }): TranscriptCase => ({
       name: `protocol ${protocol} ${violates.length === 0 ? "defines" : "does not define"} ${operation}`,

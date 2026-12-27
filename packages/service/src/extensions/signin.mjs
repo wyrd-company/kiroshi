@@ -317,7 +317,15 @@ export function createSignIn({
           return { status: 400, kind: "message", title: "Sign-in expired", message: "This sign-in expired before confirmation. Start signing in again from T3 Code." };
         }
         attempt.verifier = null;
-        attempt.verifiedIdentity = { issuer: claims.iss, subject: claims.sub, name: claims.name ?? claims.preferred_username ?? null, email: claims.email ?? null };
+        attempt.verifiedIdentity = {
+          issuer: claims.iss,
+          subject: claims.sub,
+          name: claims.name ?? claims.preferred_username ?? null,
+          // What other users may see. A username is often an email address, and some providers send the
+          // email address as the name, so neither stands in for a name here.
+          sharedName: claims.name && claims.name !== claims.email ? claims.name : null,
+          email: claims.email ?? null,
+        };
         attempt.confirmExpiresAt = Math.min(attempt.expiresAt, now + confirmMs);
         attempt.status = "awaiting_confirmation";
         const confirmToken = issueConfirmToken(attempt);

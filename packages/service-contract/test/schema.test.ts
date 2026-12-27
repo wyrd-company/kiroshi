@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { formatOperationName, isApiValue, parseOperationName } from "../src/index.ts";
+import { AGENT_PROTOCOL_VERSION, API_VERSION, formatOperationName, isApiValue, parseOperationName } from "../src/index.ts";
 import { GENERATED_FILE, generate, readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent } = readSchemas();
@@ -28,6 +28,10 @@ describe("the schemas", () => {
   it("compile as strict JSON Schema 2020-12 and the generated types match them", () => {
     assert.ok(ajv.getSchema(api.$id!) && ajv.getSchema(agent.$id!));
     assert.equal(readFileSync(GENERATED_FILE, "utf8"), generate(api, agent));
+  });
+
+  it("name the versions this package speaks, which the user documentation copies", () => {
+    assert.deepEqual([api.title, agent.title], [`Kiroshi service API ${API_VERSION}`, `Kiroshi Agent protocol ${AGENT_PROTOCOL_VERSION}`]);
   });
 
   it("accept exactly one root definition for each API value", () => {

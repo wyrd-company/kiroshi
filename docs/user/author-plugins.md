@@ -65,7 +65,7 @@ Triggers run under the pairing user's authority through the same access, enablem
 
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, and a package that uses either must declare it.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, and version `1.2` adds [shared data](#share-data-between-users). A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
@@ -74,7 +74,7 @@ Both runtimes execute inside disposable worker processes under strict memory, me
 Export synchronous functions `invoke(message)` and `resume(outcome)` (never `async` or generator functions). `message` carries `{ operation, input, target, thread? }`, where `target` is `{ kind: "controller" }` or `{ kind: "agent", agentId, environmentId, label? }` and `thread` is the verified `{ environmentId, threadId }` context when present. Return one `[tag, payload]` tuple per step:
 
 - `[0, result]` — return the final JSON result matching the operation's `result` schema.
-- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
+- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `state.read`, `state.write`, `shared.list`, `shared.read`, `shared.write`, `shared.delete`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
 - `[2, { code, message }]` — return a caller-safe plugin error whose `code` starts with `<pluginId>/`.
 
 ### Standalone WebAssembly backend
@@ -84,6 +84,49 @@ Compile a core WebAssembly v1 binary with **zero imports** and **no JavaScript w
 - Export one non-shared 32-bit linear memory named `memory` with an explicit page maximum within `maxMemoryBytes` (default `64 MiB`).
 - Export `alloc(i32) -> i32`, `invoke(i32, i32) -> i32`, and `resume(i32, i32) -> i32`.
 - Return a pointer to a 12-byte little-endian record `[tag, payloadOffset, payloadLength]` pointing to UTF-8 JSON inside `memory`.
+
+### Share data between users
+
+`state.read` and `state.write` keep data for one user. The `shared.*` operations keep entries that every user of your plugin on the same Controller can list, read, change and delete. They work the same on the Controller and on an Agent.
+
+Request `shared.read` to list and read, and `shared.write` to write and delete, and declare a backend with `backendContract` `1.2`. A package without a backend cannot request them. Each user approves both separately from `state.read` and `state.write`, so they know that your plugin shares data.
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `shared.list` | `{ prefix?, after? }` | `{ entries, next }` |
+| `shared.read` | `{ key }` | `{ entry }`, with `null` when there is none |
+| `shared.write` | `{ key, value, expectedRevision }` | `{ written: true, entry }` or `{ written: false, current }` |
+| `shared.delete` | `{ key, expectedRevision }` | `{ deleted: true }` or `{ deleted: false, current }` |
+
+An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records who made the change, and gives your plugin that person's name as `updatedBy: { name }`, or a `name` of `null` when their sign-in provider gives none. Kiroshi never puts a username or email address there, so show something like “Someone” instead.
+
+- **Pass the revision you last read as `expectedRevision`,** or `null` to create a key that must not exist yet. When someone else changed the entry first, nothing is saved and `current` holds the entry as it is, or `null` when it was deleted. Show it to the user instead of trying again with the new revision.
+- **Give each thing its own key,** such as `prompt/<id>`. Changes to different keys never conflict.
+- **`shared.list` returns entries in key order, a page at a time.** While `next` is not `null`, pass it as `after` to get the next page.
+- **A delete is final.** Kiroshi keeps no earlier versions. To offer an undo, keep the value and write it again.
+- **Nobody is notified of a change.** Read again when you need the latest.
+
+A key holds up to 128 characters, a value up to 64 KB of JSON, and all of a plugin's shared entries up to 4 MB. A write past a limit fails with `invalid_input`.
+
+This backend saves an entry and returns what the host answered:
+
+```js
+export function invoke({ input }) {
+  const { id, text, revision } = input;
+  return [1, { operation: "shared.write", input: { key: `prompt/${id}`, value: { text }, expectedRevision: revision } }];
+}
+
+export function resume(outcome) {
+  if (outcome.error) return [2, { code: "example.prompts/not-saved", message: "The prompt could not be saved." }];
+  return [0, outcome.result];
+}
+```
+
+### Keep secrets out of settings and stored data
+
+Settings, `state.*` and `shared.*` are for data that is not secret. The Controller stores the values as they are, and shows settings in a form and gives them to your code as plain JSON. Never ask for a password, a token or a private key in a setting, and never save one with `state.write` or `shared.write`. Names, email addresses and SSH public keys are not secret.
+
+When your backend calls a service that needs a credential, use `connection.call`. A service owner registers the connection with the service's address and credential, and your backend names it. Kiroshi adds the credential to the request and does not give it to your plugin.
 
 ## 3. Implement frontend contributions (optional)
 
@@ -97,10 +140,11 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | `right-panel-tab` | Tab in the right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` |
 | `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks |
 | `settings-section` | Panel in the plugin's card in **Settings → Plugins**, below its declared settings | `pluginId`, `settings`, `targets` |
+| `composer-button` | Button beside the message box, or an entry in the Kiroshi menu there, that opens a popup | `thread`, `project`, `isServerThread` |
 
-`settings-section` needs `contractVersion` `1.1`. The other points accept `1.0` and `1.1`.
+`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or `1.2`. The other points accept `1.0`, `1.1` and `1.2`.
 
-Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, jump to your plugin's card in **Settings → Plugins** with `host.openSettings()`, honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
+Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, jump to your plugin's card in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), read the message box, open your own right panel tab or a project file, show a notification or start a thread with a prompt (also from `1.2`, see [Acting in T3 Code](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#acting-in-t3-code)), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
 
 ## 4. Validate against the published schemas
 

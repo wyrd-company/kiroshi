@@ -77,7 +77,7 @@ export interface AccessDeclaration {
 }
 
 /** Access that arrived with a later backend contract version than 1.0, and that version. */
-const ACCESS_CONTRACT_VERSIONS: Readonly<Record<AccessName, ApiVersion>> = { "config.read": "1.1" };
+const ACCESS_CONTRACT_VERSIONS: Readonly<Record<AccessName, ApiVersion>> = { "config.read": "1.1", "shared.read": "1.2", "shared.write": "1.2" };
 
 export interface FrontendEntryPoint {
   readonly module: string;
@@ -432,6 +432,13 @@ export function validatePluginManifest(
 
   if (k.frontend === undefined && k.backend === undefined) {
     issues.push({ field: "kiroshi", message: "Manifest must declare at least one entry point (`frontend` or `backend`)." });
+  }
+
+  if (k.backend === undefined) {
+    // Only a backend can use shared data, and its contract version is what says the plugin needs it.
+    for (const access of ["shared.read", "shared.write"]) {
+      if (declaredAccess.has(access)) issues.push({ field: "kiroshi.backend", message: `Access \`${access}\` needs a backend with \`backendContract\` ${ACCESS_CONTRACT_VERSIONS[access]} or a later minor version.` });
+    }
   }
 
   let frontend: FrontendEntryPoint | undefined;
@@ -1129,6 +1136,9 @@ export function validateInstalledSet(options: {
   };
 }
 
+const isStateKey = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
+const isRevision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+
 /**
  * Validates the input object of one Kiroshi host operation and returns the required access name.
  */
@@ -1159,6 +1169,34 @@ export function validateHostOperationRequest(
         return { ok: false, message: "`state.write` requires a non-empty string `key` and a `value`." };
       }
       return { ok: true, operation: op, requiredAccess: "state.write" };
+    }
+    case "shared.list": {
+      if (input.prefix !== undefined && (typeof input.prefix !== "string" || input.prefix.length > 128)) {
+        return { ok: false, message: "`shared.list` takes a string `prefix` of at most 128 chars." };
+      }
+      if (input.after !== undefined && !isStateKey(input.after)) {
+        return { ok: false, message: "`shared.list` takes the `next` of an earlier page as `after`." };
+      }
+      return { ok: true, operation: op, requiredAccess: "shared.read" };
+    }
+    case "shared.read": {
+      if (!isStateKey(input.key)) return { ok: false, message: "`shared.read` requires a non-empty string `key` (1..128 chars)." };
+      return { ok: true, operation: op, requiredAccess: "shared.read" };
+    }
+    case "shared.write": {
+      if (!isStateKey(input.key) || !Object.hasOwn(input, "value")) {
+        return { ok: false, message: "`shared.write` requires a non-empty string `key` (1..128 chars) and a `value`." };
+      }
+      if (input.expectedRevision !== null && !isRevision(input.expectedRevision)) {
+        return { ok: false, message: "`shared.write` requires `expectedRevision`: the revision last read, or null for a new key." };
+      }
+      return { ok: true, operation: op, requiredAccess: "shared.write" };
+    }
+    case "shared.delete": {
+      if (!isStateKey(input.key) || !isRevision(input.expectedRevision)) {
+        return { ok: false, message: "`shared.delete` requires a non-empty string `key` (1..128 chars) and the `expectedRevision` last read." };
+      }
+      return { ok: true, operation: op, requiredAccess: "shared.write" };
     }
     case "thread.read": {
       return { ok: true, operation: op, requiredAccess: "thread.read" };

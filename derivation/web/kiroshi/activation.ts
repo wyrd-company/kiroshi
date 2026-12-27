@@ -77,6 +77,8 @@ export interface ContributionDisplayMetadata {
   readonly point: ExtensionPointId;
   readonly title: string;
   readonly order: number;
+  /** A composer button's icon. */
+  readonly icon?: string;
 }
 
 export interface SuspendedContributionNotice extends ContributionDisplayMetadata {
@@ -409,6 +411,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
             point: record.point,
             title: record.title,
             order: record.order,
+            ...("icon" in record && record.icon !== undefined ? { icon: record.icon } : {}),
           }),
         );
         byPlugin.set(record.pluginId, list);

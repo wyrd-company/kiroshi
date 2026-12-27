@@ -4,12 +4,12 @@
 /** `MAJOR.MINOR`. */
 export type ContractVersion = string;
 
-/** Where a contribution appears. `settings-section` arrived with contract version 1.1. */
-export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section"] as const;
+/** Where a contribution appears. `settings-section` arrived with contract version 1.1, and `composer-button` with 1.2. */
+export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button"] as const;
 export type ExtensionPointId = (typeof EXTENSION_POINTS)[number];
 
 /** Extension points whose contributions mount a view into a host element. */
-export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section"] as const;
+export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button"] as const;
 export type ViewPointId = (typeof VIEW_POINTS)[number];
 
 /** Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. */
@@ -60,6 +60,8 @@ export interface ThreadScope {
 }
 
 export type ThreadDetailsWidgetScope = ThreadScope;
+
+export type ComposerButtonScope = ThreadScope;
 
 export interface RightPanelTabScope {
   readonly thread: ThreadRef;
@@ -162,7 +164,7 @@ export type FieldFilter = {
 /** A setting key declared under `kiroshi.configuration.settings`. */
 export type SettingKey = string;
 
-/** A view contribution (other than `settings-section`) without its `mount` function. */
+/** A view contribution (other than `settings-section` and `composer-button`) without its `mount` function. */
 export interface ViewContributionDeclaration {
   readonly point: "sidebar-widget" | "sidebar-page" | "thread-details-widget" | "right-panel-tab";
   readonly id: ContributionId;
@@ -178,6 +180,18 @@ export interface SettingsSectionDeclaration {
   readonly order?: Order;
   /** Distinct setting keys rendered by this settings section. */
   readonly manages?: readonly SettingKey[];
+}
+
+/** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. A schema can check little of this, so the host also counts at most 8192 bytes in UTF-8, and has the browser parse the image: it must be well-formed XML with an `svg` element in the SVG namespace at its root. */
+export type SvgIcon = string;
+
+/** A composer button contribution without its `mount` function, which fills the popup the button opens. */
+export interface ComposerButtonDeclaration {
+  readonly point: "composer-button";
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  readonly icon: SvgIcon;
 }
 
 /** A text thread field without its `observe` function. */
@@ -222,7 +236,7 @@ export interface ChoiceFieldDeclaration {
   readonly choices: readonly FieldChoice[];
 }
 
-export type ContributionDeclaration = ViewContributionDeclaration | SettingsSectionDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
+export type ContributionDeclaration = ViewContributionDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
 
 /** A plugin definition without its functions. */
 export interface PluginDeclaration {
@@ -296,6 +310,10 @@ export const SETTING_KEY_PATTERN = new RegExp("^[A-Za-z][A-Za-z0-9._-]*$", "u");
 export const SETTING_KEY_MAX_LENGTH = 64;
 /** The most setting keys one settings section can claim. */
 export const SETTINGS_MANAGES_MAX = 128;
+/** The namespace every standalone SVG image declares. */
+export const ICON_PATTERN = new RegExp("http://www\\.w3\\.org/2000/svg", "u");
+/** The largest icon, in UTF-8 bytes. */
+export const ICON_MAX_BYTES = 8192;
 /** The longest text field value. */
 export const FIELD_TEXT_MAX_LENGTH = 200;
 /** The most choices a choice field can declare. */
@@ -308,6 +326,8 @@ export const PLUGIN_DECLARATION_MEMBERS = ["pluginId", "contractVersion", "contr
 export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "title", "order"] as const;
 /** The members a SettingsSectionDeclaration has. The schema allows no others. */
 export const SETTINGS_SECTION_MEMBERS = ["point", "id", "title", "order", "manages"] as const;
+/** The members a ComposerButtonDeclaration has. The schema allows no others. */
+export const COMPOSER_BUTTON_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
 /** The members a ChoiceFieldDeclaration has. The schema allows no others. */
 export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "valueType", "capabilities", "choices"] as const;
 /** The members a FieldChoice has. The schema allows no others. */

@@ -7,12 +7,15 @@ import type {
   ActiveTarget,
   BooleanFieldDeclaration,
   ChoiceFieldDeclaration,
+  ComposerButtonDeclaration,
+  ComposerButtonScope,
   ContractVersion,
   FieldEntry,
   Identifier,
   NumberFieldDeclaration,
   PageLocation,
   PluginDeclaration,
+  ProjectRef,
   RightPanelTabScope,
   SettingsSectionDeclaration,
   SettingsSectionScope,
@@ -29,7 +32,7 @@ import type {
 export * from "./schema.generated.ts";
 
 /** The contract version this definition and the extension runtime built from it implement. */
-export const CONTRACT_VERSION = "1.1" satisfies ContractVersion;
+export const CONTRACT_VERSION = "1.2" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
@@ -41,6 +44,7 @@ export interface ScopeByPoint {
   readonly "thread-details-widget": ThreadDetailsWidgetScope;
   readonly "right-panel-tab": RightPanelTabScope;
   readonly "settings-section": SettingsSectionScope;
+  readonly "composer-button": ComposerButtonScope;
 }
 
 // Host calls available to a contribution
@@ -64,6 +68,78 @@ export interface OperationCallResult<Result = unknown> {
   readonly result: Result;
 }
 
+export interface InsertComposerTextOptions {
+  /** The thread the text is meant for. The host refuses when the composer now shows another one. */
+  readonly thread?: ThreadRef;
+}
+
+export type InsertComposerTextRefusal =
+  /** No composer is in reach, as on a sidebar page or while a panel, sheet or dialog covers it. */
+  | "no-composer"
+  /** The composer shows a thread other than `options.thread`. */
+  | "other-thread"
+  /** The composer takes no text now, as during dictation. */
+  | "not-accepting"
+  | "empty-text"
+  /** The contribution was no longer mounted. */
+  | "disposed";
+
+export type InsertComposerTextResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: InsertComposerTextRefusal };
+
+export interface ReadComposerTextOptions {
+  /** The thread the text is expected from. The host refuses when the composer now shows another one. */
+  readonly thread?: ThreadRef;
+}
+
+export type ReadComposerTextResult =
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly reason: Extract<InsertComposerTextRefusal, "no-composer" | "other-thread" | "disposed"> };
+
+export interface OpenPanelTabOptions {
+  /** The thread whose right panel gets the tab. */
+  readonly thread: ThreadRef;
+}
+
+export interface OpenFileOptions {
+  /** The thread whose workspace holds the file and whose right panel shows it. */
+  readonly thread: ThreadRef;
+  /** The line to show, from 1. */
+  readonly line?: number;
+}
+
+/** Plain text. The host shortens a title over 200 characters and a description over 1,000. */
+export interface HostNotification {
+  /** `info` by default. */
+  readonly type?: "info" | "success" | "warning" | "error";
+  readonly title: string;
+  readonly description?: string;
+}
+
+export interface StartThreadOptions {
+  /** Text for the new message. The user sends it, edits it or leaves it. */
+  readonly prompt?: string;
+}
+
+export type StartThreadResult =
+  | {
+      readonly ok: true;
+      /** The draft's thread. It exists on the server once the user sends the message. */
+      readonly thread: ThreadRef;
+      /** False when there was no prompt, or when the draft holds the user's own text instead. */
+      readonly promptUsed: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly reason:
+        /** T3 Code has no open project with that reference. */
+        | "unknown-project"
+        | "failed"
+        /** The contribution was no longer mounted. */
+        | "disposed";
+    };
+
 export interface ContributionHost {
   /** Fails the contribution with `reported` and shows `message` in its place. */
   reportError(message: string): void;
@@ -82,6 +158,25 @@ export interface ContributionHost {
   getSettings?(): SettingsSnapshot | null;
   /** Subscribes to live changes in this plugin's effective settings. */
   onSettingsChange?(listener: (settings: SettingsSnapshot | null) => void): () => void;
+  /**
+   * Inserts text at the cursor of the composer beside this contribution and focuses the composer.
+   * Never sends it, and never removes text. Call it only for a user's action. Since 1.2.
+   */
+  insertComposerText?(text: string, options?: InsertComposerTextOptions): InsertComposerTextResult;
+  /**
+   * Reads the unsent text of the composer beside this contribution, once. References the user added,
+   * such as files, are part of the text in T3 Code's own notation. Call it only for a user's action.
+   * Since 1.2.
+   */
+  readComposerText?(options?: ReadComposerTextOptions): ReadComposerTextResult;
+  /** Opens one of the same plugin's right panel tabs, or shows it when it is open. Since 1.2. */
+  openPanelTab?(tabId: string, options: OpenPanelTabOptions): void;
+  /** Opens a file in the right panel. `path` is relative to the thread's workspace. Since 1.2. */
+  openFile?(path: string, options: OpenFileOptions): void;
+  /** Shows a notification as T3 Code shows its own. Since 1.2. */
+  notify?(notification: HostNotification): void;
+  /** Opens a new thread's draft in a project and never sends it. Never rejects. Since 1.2. */
+  startThread?(project: ProjectRef, options?: StartThreadOptions): Promise<StartThreadResult>;
 }
 
 export interface NavigateOptions {
@@ -94,6 +189,11 @@ export interface SidebarPageHost extends ContributionHost {
 }
 
 export interface RightPanelTabHost extends ContributionHost {
+  close(): void;
+}
+
+export interface ComposerButtonHost extends ContributionHost {
+  /** Closes the popup, which ends this instance. Inserting text leaves it open. */
   close(): void;
 }
 
@@ -138,6 +238,7 @@ export interface HostByPoint {
   readonly "thread-details-widget": ContributionHost;
   readonly "right-panel-tab": RightPanelTabHost;
   readonly "settings-section": SettingsSectionHost;
+  readonly "composer-button": ComposerButtonHost;
 }
 
 // View contributions
@@ -177,6 +278,8 @@ export type SidebarPageContribution = ViewContribution<"sidebar-page">;
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
 export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
 export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
+/** Its `mount` fills the popup, and runs each time the user opens it. */
+export interface ComposerButtonContribution extends ViewContribution<"composer-button">, Pick<ComposerButtonDeclaration, "icon"> {}
 
 // Thread fields
 
@@ -234,6 +337,7 @@ export type Contribution =
   | ThreadDetailsWidgetContribution
   | RightPanelTabContribution
   | SettingsSectionContribution
+  | ComposerButtonContribution
   | ThreadFieldContribution;
 
 export type ContributionOf<P extends Contribution["point"]> = Extract<Contribution, { readonly point: P }>;

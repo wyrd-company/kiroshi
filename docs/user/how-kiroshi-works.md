@@ -10,7 +10,7 @@ Kiroshi extends unmodified T3 Code Desktop without replacing stock T3 Code serve
 
 ## Signed custom frontend
 
-Each Kiroshi release derives a base Kiroshi web bundle from one pinned upstream T3 Code release, applying Kiroshi's unofficial-build notices and five additive UI extension points (`sidebar-widget`, `sidebar-page`, `thread-details-widget`, `right-panel-tab`, and `thread-field`). The Kiroshi Controller signs every frontend asset response with a persistent ML-DSA-44 key stored in `<state>/identity/signing-key.pem` and publishes a credential-free `/kiroshi-config.json` asset telling the frontend where `/api/` and `/ws` live.
+Each Kiroshi release derives a base Kiroshi web bundle from one pinned upstream T3 Code release, applying Kiroshi's unofficial-build notices and seven additive UI extension points (`sidebar-widget`, `sidebar-page`, `thread-details-widget`, `right-panel-tab`, `thread-field`, `settings-section`, and `composer-button`). The Kiroshi Controller signs every frontend asset response with a persistent ML-DSA-44 key stored in `<state>/identity/signing-key.pem` and publishes a credential-free `/kiroshi-config.json` asset telling the frontend where `/api/` and `/ws` live.
 
 Desktop verifies the signature, instance ID, status, content type, and exact bytes on every response. When Kiroshi is unavailable or signed out, Desktop remains usable for all stock T3 Code work, and **View → Restore Bundled Frontend** always returns to Desktop's bundled UI.
 
@@ -33,4 +33,4 @@ Kiroshi keeps three independent controls separate so installing or enabling a pl
 Every plugin invocation runs inside a disposable worker process with enforced memory, RSS, payload size, host-operation count, and deadline limits.
 
 - **JavaScript backends** run under the target's operating system account and therefore have ambient access to files and stores readable by that account. Whenever a role change widens ambient reach, Kiroshi holds JavaScript backends on that target until an owner confirms the wider exposure.
-- **Standalone WebAssembly backends** require zero imports and one bounded 32-bit linear memory (`memory`), acting strictly through Controller-authorized host operations (`config.read`, `state.read`, `state.write`, `thread.read`, `thread.command`, `connection.call`, and nested `plugin.invoke`).
+- **Standalone WebAssembly backends** require zero imports and one bounded 32-bit linear memory (`memory`), acting strictly through Controller-authorized host operations (`config.read`, `state.read`, `state.write`, `shared.list`, `shared.read`, `shared.write`, `shared.delete`, `thread.read`, `thread.command`, `connection.call`, and nested `plugin.invoke`).

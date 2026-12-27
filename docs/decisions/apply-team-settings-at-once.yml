@@ -1,0 +1,29 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Apply team settings to signed-in people at once
+relationships:
+  related-to:
+    - layered-configuration-engine
+    - sign-in
+    - plugin-settings
+description: >-
+  A published team base revision reached a person at their next sign-in. Sessions lasted 12 hours, so that was within a day. Desktop sessions last 30 days, and a newly required plugin could take weeks to reach people.
+considered-options:
+  "1": >-
+    **Apply each revision at once:** Every session uses the latest revision that is valid with the person's own settings.
+  "2": >-
+    **Apply at the next sign-in:** A session keeps the revision it started with.
+  "3": >-
+    **Let the owner end sessions after a change:** A session keeps its revision, and the owner signs everyone out when a change must arrive.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    An owner who changes a setting for everyone expects everyone to have it. The Controller already tells open windows when the configuration changes, and already keeps a person's last valid settings when a revision conflicts with theirs. Option 3 costs each person a sign-in for every change.
+expected-outcomes:
+  positive:
+    - >-
+        A required plugin, a locked setting or a new default reaches everyone within seconds, whatever the age of their session.
+    - >-
+        The waiting state, its banner and **Sign in again** disappear from Settings.
+  negative:
+    - >-
+        A setting can change while a person is working. An operation that has started keeps the settings it started with.

@@ -1,0 +1,31 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Plugin updates only go forward
+relationships:
+  related-to:
+    - plugin-package-lifecycle
+    - plugin-policies
+    - plugin-settings
+description: >-
+  An owner who updates a plugin may want the version before back. The Controller keeps the packages it trusted before, so it can run the old code again. A plugin can also change its stored data when it updates, and the old code may not be able to read the result.
+considered-options:
+  "1": >-
+    **Only go forward:** Kiroshi's pages offer newer versions only, and the Controller refuses an older one.
+  "2": >-
+    **Go back to the old code:** The pages offer the previous version, and the plugin's data stays as the newer version left it.
+  "3": >-
+    **Go back to the old code and data:** Each plugin that changes its data also says how to change it back, or Kiroshi restores a copy from before the update.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Option 2 looks safe and breaks a plugin that changed its data. Option 3 asks every plugin author to write and test a way back, or loses what people did since the update. Neither is worth its cost before someone needs it. [Going back to an earlier version](https://github.com/wyrd-company/kiroshi/issues/89) stays on the backlog.
+expected-outcomes:
+  positive:
+    - >-
+        Updating has one direction to build, test and explain, and a plugin author writes changes to stored data in one direction.
+  negative:
+    - >-
+        When a new version is faulty, the owner turns the plugin off or removes it until its author publishes a fixed version. The update page says beforehand that there is no way back.
+    - >-
+        Removing a plugin keeps its data, as it does today. An owner who removes a plugin and installs an older version under **Advanced** runs it on that data at their own risk, and Kiroshi does not stop them.
+    - >-
+        The **Pin** buttons for earlier versions on the Controller's page of earlier releases have no replacement. The `plugin.pin` request behind them stays in API `1.x` and refuses an older version.
