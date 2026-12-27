@@ -14,8 +14,8 @@ export const ADAPTER_PREFIX = "kadapter_";
 /** How long a revoked or expired session is remembered, so a caller learns why it no longer works. */
 const REMEMBER_MS = 24 * 60 * 60 * 1000;
 const APPROVAL_REQUEST_TTL_MS = 5 * 60 * 1000;
-/** The longest a session of the Controller's page lasts. */
-export const PAGE_SESSION_MS = 12 * 60 * 60 * 1000;
+/** The longest a session of the Controller's page or a thread session lasts. */
+export const SHORT_SESSION_MS = 12 * 60 * 60 * 1000;
 /** How exactly a person's last request is recorded: the store is written at most this often for it. */
 const SEEN_MS = 60 * 1000;
 
@@ -25,9 +25,10 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
  * - `dir` is the Controller store folder.
  * - `issuer` is the configured OpenID Connect issuer; owner grants apply only to accounts at this issuer.
  * - `owners` lists the OpenID Connect subjects, at the configured issuer, who are service owners.
- * - `ttlMs` is how long a session lasts from sign-in. One of the Controller's page lasts `PAGE_SESSION_MS` at most.
+ * - `ttlMs` is how long a session lasts from sign-in. One of the Controller's page and a thread session last `SHORT_SESSION_MS` at most.
  */
 export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, onSessionCreate = () => ({}) }) {
+  const shortTtlMs = Math.min(SHORT_SESSION_MS, ttlMs);
   const usersFile = join(dir, "users.json");
   const sessionsFile = join(dir, "sessions.json");
   const threadSessionsFile = join(dir, "thread-sessions.json");
@@ -90,7 +91,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       writeRecord(usersFile, users);
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
-      const expiresAt = now + (client === "page" ? Math.min(PAGE_SESSION_MS, ttlMs) : ttlMs);
+      const expiresAt = now + (client === "page" ? shortTtlMs : ttlMs);
       const extra = onSessionCreate({ user: publicUser(user), createdAt: now }) ?? {};
       sessions[digest(token)] = {
         userId: user.userId,
@@ -127,9 +128,9 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
             names: [threadId],
           });
         }
-        approvedExpiresAt = Math.min(expiresAtMs, now + ttlMs);
+        approvedExpiresAt = Math.min(expiresAtMs, now + shortTtlMs);
       } else {
-        const boundedTtl = Math.min(Math.max(1_000, Number(sessionTtlMs) || 15 * 60 * 1000), ttlMs);
+        const boundedTtl = Math.min(Math.max(1_000, Number(sessionTtlMs) || 15 * 60 * 1000), shortTtlMs);
         approvedExpiresAt = now + boundedTtl;
       }
       const sessionId = `tsess-${randomUUID()}`;
@@ -337,7 +338,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         });
       }
       const now = clock();
-      const boundedTtl = Math.min(Math.max(1_000, Number(requestedTtlMs) || 15 * 60 * 1000), ttlMs);
+      const boundedTtl = Math.min(Math.max(1_000, Number(requestedTtlMs) || 15 * 60 * 1000), shortTtlMs);
       const proposedExpiresAtMs = now + boundedTtl;
       const requestId = `treq-${randomUUID()}`;
       const record = {

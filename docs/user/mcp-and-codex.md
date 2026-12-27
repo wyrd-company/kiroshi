@@ -56,6 +56,8 @@ T3CODE_THREAD_ID="<thread-id>" \
   --mcp-adapter-ttl 15m
 ```
 
+`--mcp-adapter-ttl` is how long the thread session lasts. It can be 12 hours at most, or [`session-ttl`](cli-and-configuration.md) when you set that to less.
+
 4. Approve the pending request as the owning user through `GET /api/thread-sessions/requests` and `POST /api/thread-sessions/requests/<requestId>/approve`.
 5. Rotate a still-valid thread session without extending its approved expiry time:
 
