@@ -6,7 +6,6 @@ import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, policyLi
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
 import { createCatalogApi } from "./catalog-api.mjs";
-import { frontendOnlyBindings } from "./frontend-activation.mjs";
 import { filterUsableToolOperations } from "./mcp.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
@@ -171,19 +170,12 @@ export function createPluginRoutes({
           target.kind === "controller" || userPairings.some((pairing) => pairing.holder === target.agentId && pairing.environmentId === target.environmentId);
         const installed = plugins.listInstalledPlugins().map((entry) => {
           const manifest = entry.pinned.manifest;
-          const placements = manifest.release
-            ? assignment.targets.flatMap(({ target, plugins: placed }) => {
-                const placement = placed.find((p) => p.pluginId === entry.pluginId);
-                return placement ? [{ target, ...placement }] : [];
-              })
-            : frontendOnlyBindings(model, entry.pluginId).filter(({ target }) => user.owner || paired(target));
-          const assignedTargets = placements.map(({ target, status, reason, bindings = [] }) => ({
-            target,
-            status,
-            ...(reason ? { reason } : {}),
-            bindings,
-            paired: paired(target),
-          }));
+          const assignedTargets = assignment.targets.flatMap(({ target, plugins: placed }) => {
+            const placement = placed.find((p) => p.pluginId === entry.pluginId);
+            if (!placement) return [];
+            const { status, reason, bindings } = placement;
+            return [{ target, status, ...(reason ? { reason } : {}), bindings, paired: paired(target) }];
+          });
           return {
             pluginId: entry.pluginId,
             version: entry.version,

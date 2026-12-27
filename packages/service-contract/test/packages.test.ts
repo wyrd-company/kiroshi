@@ -474,7 +474,7 @@ describe("plugin package schema and rules", () => {
     assert.deepEqual(places({ ...current, places: ["server"] }), ["server"], "what the manifest says wins");
     const bundle = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } });
     assert.ok(bundle.ok);
-    assert.deepEqual([bundle.manifest.release, pluginRelease(bundle.manifest).runtime, pluginRelease(bundle.manifest).places], [null, null, ["controller"]]);
+    assert.deepEqual([bundle.manifest.release.runtime, bundle.manifest.release.places], [null, ["controller"]]);
 
     for (const refused of [[], ["laptop"], ["server", "server"], "server"]) {
       const manifest = { ...pkg.kiroshi, ...current, places: refused };

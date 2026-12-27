@@ -84,6 +84,13 @@ export const placeOptionCases: readonly PlaceOptionCase[] = [
     release: theme.releases[0]!,
     expect: [{ target: { kind: "controller" }, state: "available" }, { target: labeled("agent-a", "env-a"), state: "not_meant" }, { target: labeled("agent-b", "env-b"), state: "not_meant" }],
   },
+  {
+    name: "a plugin without a backend can be placed on an Agent that could not run its code",
+    state: installed,
+    pluginId: "example.theme",
+    release: { ...theme.releases[0]!, places: ["server"], requirements: { hostApi: "^1.0.0", backendContract: "1.9", node: ">=99", os: ["darwin"], cpu: ["arm64"] } },
+    expect: [{ target: { kind: "controller" }, state: "not_meant" }, { target: labeled("agent-a", "env-a"), state: "available" }, { target: labeled("agent-b", "env-b"), state: "available" }],
+  },
 ];
 
 export const stageRequest = { source: "npm", packageName: links.packageName, version: links.version } as const;

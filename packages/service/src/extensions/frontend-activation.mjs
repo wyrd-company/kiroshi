@@ -58,39 +58,6 @@ function isAllowedFrontendAsset(manifest, relPath) {
   return normalized === entry;
 }
 
-/** Where a plugin without a backend, which the assignment does not carry, is bound and whether each target is ready. */
-export function frontendOnlyBindings(model, pluginId) {
-  const targets = [];
-  const boundPolicies = new Set(
-    (model.policies ?? []).filter((policy) => policy.plugins.includes(pluginId)).map((policy) => policy.name),
-  );
-  if (boundPolicies.size === 0) return targets;
-
-  const hasController = (model.bindings ?? []).some(
-    (binding) => binding.selector.kind === "controller" && boundPolicies.has(binding.policy),
-  );
-  if (hasController) targets.push({ target: { kind: "controller" }, status: "active" });
-
-  for (const agent of model.agents ?? []) {
-    if (agent.state === "revoked") continue;
-    const matched = (model.bindings ?? []).some(
-      (binding) =>
-        boundPolicies.has(binding.policy) &&
-        ((binding.selector.kind === "agent" && binding.selector.agentId === agent.agentId) ||
-          (binding.selector.kind === "tag" && agent.tags.includes(binding.selector.tag))),
-    );
-    if (!matched) continue;
-    const ready = agent.state === "approved" && agent.connected && agent.reconciled && agent.serverState === "confirmed";
-    const label = agent.name?.trim() || agent.server.label?.trim();
-    targets.push({
-      target: { kind: "agent", agentId: agent.agentId, environmentId: agent.server.environmentId, ...(label ? { label } : {}) },
-      status: ready ? "active" : "inactive",
-      ...(ready ? {} : { reason: !agent.connected ? "agent_disconnected" : "server_unavailable" }),
-    });
-  }
-  return targets;
-}
-
 export function createFrontendActivation({ plugins, agents, pairings, configuration, dispatcher }) {
   const tarballCache = new Map();
 
@@ -130,11 +97,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
     };
   }
 
-  function hasActiveGlobalBinding(model, installed) {
-    const pluginId = installed.pluginId;
-    if (!installed.pinned.manifest.release) {
-      return frontendOnlyBindings(model, pluginId).some((entry) => entry.status === "active");
-    }
+  function hasActiveGlobalBinding(model, { pluginId }) {
     const assigned = computeAssignment(model);
     return assigned.targets.some((entry) =>
       entry.plugins.some((placement) => placement.pluginId === pluginId && placement.status === "active"),
@@ -194,14 +157,6 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       grants: {},
       pairings: userPairings,
     });
-    const pairedAgentIds = new Set(
-      model.agents
-        .filter((agent) =>
-          userPairings.some((pairing) => pairing.holder === agent.agentId && pairing.environmentId === agent.server.environmentId),
-        )
-        .map((agent) => agent.agentId),
-    );
-
     const startupValidated = plugins.isStartupValidated();
     const installedList = plugins.listInstalledPlugins();
 
@@ -214,24 +169,8 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       const configuredEntry = configView.effective.plugins?.[pluginId];
       const trustRevoked = installed.pinned.trust.revokedAt !== null;
 
-      let visiblePlacements = [];
-      let activeTargets = [];
-      if (manifest.release) {
-        for (const targetEntry of assign.targets) {
-          const placement = targetEntry.plugins.find((candidate) => candidate.pluginId === pluginId);
-          if (placement) visiblePlacements.push({ target: targetEntry.target, placement });
-        }
-        activeTargets = avail.plugins.find((candidate) => candidate.pluginId === pluginId)?.targets ?? [];
-      } else {
-        const direct = frontendOnlyBindings(model, pluginId).filter(
-          (entry) => entry.target.kind === "controller" || pairedAgentIds.has(entry.target.agentId),
-        );
-        visiblePlacements = direct.map((entry) => ({
-          target: entry.target,
-          placement: { status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}) },
-        }));
-        activeTargets = direct.filter((entry) => entry.status === "active").map((entry) => entry.target);
-      }
+      const visiblePlacements = assign.targets.flatMap(({ plugins: placed }) => placed.filter((candidate) => candidate.pluginId === pluginId));
+      const activeTargets = avail.plugins.find((candidate) => candidate.pluginId === pluginId)?.targets ?? [];
 
       const required = [...manifest.access.required];
       const optional = [...manifest.access.optional];
@@ -265,12 +204,12 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         };
       } else if (activeTargets.length === 0) {
         if (visiblePlacements.length > 0) {
-          const firstInactive = visiblePlacements.find((entry) => entry.placement.status !== "active");
+          const firstInactive = visiblePlacements.find((placement) => placement.status !== "active");
           status = {
             active: false,
             relevant: true,
             reason: "server-unreachable",
-            detail: firstInactive?.placement?.reason ?? "target_unavailable",
+            detail: firstInactive?.reason ?? "target_unavailable",
           };
         } else {
           status = {

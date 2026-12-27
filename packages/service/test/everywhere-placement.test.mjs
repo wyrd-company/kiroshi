@@ -200,3 +200,65 @@ test("records of an earlier release keep what ran, hold what no owner confirmed,
   const pinned = await change({ kind: "plugin.pin", pluginId: "example.kept", version: "2.0.0" });
   assert.deepEqual([pinned.status, pinned.body.outcome], [200, "applied"], "a newer version kept by that release can be pinned");
 });
+
+test("a plugin with only a browser part is placed like any other, also on a server that could not run its code", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-browser-only-"));
+  const provider = await startOidcProvider();
+  const servers = createFakeServers();
+  servers.add(SERVER, "env-a", { label: "Server A" });
+  const open = [];
+  t.after(async () => {
+    for (const running of open.reverse()) await running.stop().catch(() => {});
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const start = async (from = {}) => {
+    const controller = await startController({ scratch, provider, connector: servers.connector, ...from });
+    open.push(controller);
+    return controller;
+  };
+  let controller = await start();
+  provider.setUser({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
+  const session = (await signIn(controller, provider)).done.body.session;
+  const release = (version) =>
+    writePluginPackage(
+      join(scratch, version),
+      { name: "@example/theme", version, engines: { node: ">=99" }, kiroshi: { pluginId: "example.theme", hostApi: "^1.0.0", places: ["controller", "server"], frontend: { module: "ui.mjs" } } },
+      { "ui.mjs": "export default {};\n" },
+    );
+  await installLocalPlugin(controller, session, release("1.0.0"));
+  const enrolled = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: SERVER, connector: servers.connector, name: "server-a" });
+  await enrolled.agent.stop();
+  await open.pop().stop();
+
+  // As an earlier release leaves them: no release for a plugin without a backend, and an Agent of an older backend contract.
+  const edit = (file, change) => {
+    const path = join(controller.state, "controller", file);
+    const records = JSON.parse(readFileSync(path, "utf8"));
+    change(records);
+    writeFileSync(path, JSON.stringify(records));
+  };
+  edit("agents.json", ({ agents }) => (agents[0].runtime.backendContracts = ["1.2"]));
+  edit("plugins/plugins.json", ({ plugins }) => (plugins["example.theme"].releases["1.0.0"].manifest.release = null));
+  controller = await start({ stateDir: controller.state, listenPort: controller.port });
+
+  const placed = await controller.v1("changes", { method: "POST", session, body: { change: { kind: "plugin.place", pluginId: "example.theme", places: "everywhere" } } });
+  assert.deepEqual([placed.status, placed.body.outcome], [200, "applied"], "it runs no code on a target, so there is nothing to confirm");
+  const placements = async () => (await controller.api("plugins", { session })).body.plugins[0].assignedTargets.map(({ target, status, reason }) => [target.kind, reason ?? status]);
+  assert.deepEqual(await placements(), [["controller", "active"], ["agent", "agent_disconnected"]]);
+
+  const agent = await startAgent(enrolled.config, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  open.push(agent);
+  await waitFor(() => agent.status().reconciled, { label: "the Agent is back" });
+  assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: servers.link(SERVER), environmentId: "env-a" } })).status, 201);
+  assert.deepEqual(await placements(), [["controller", "active"], ["agent", "active"]]);
+  assert.deepEqual(agent.status().activePlugins, [], "the Agent receives no package for it");
+
+  assert.equal((await controller.api("configuration/personal", { method: "PUT", session, body: { expectedRevision: 0, layers: [{ id: "mine", name: "Mine", plugins: { "example.theme": { enabled: true } } }] } })).status, 200);
+  const active = async () => (await controller.api("frontend/activation", { session })).body.plugins.map(({ version, activeTargets }) => [version, activeTargets.map(({ kind }) => kind)]);
+  assert.deepEqual(await active(), [["1.0.0", ["controller", "agent"]]]);
+  await installLocalPlugin(controller, session, release("1.1.0"));
+  assert.deepEqual(await active(), [["1.1.0", ["controller", "agent"]]], "a newer version replaces it where it is placed");
+  await applyOwnerChange(controller, session, { kind: "plugin.place", pluginId: "example.theme", places: [{ kind: "agent", agentId: enrolled.agentId }] });
+  assert.deepEqual(await active(), [["1.1.0", ["agent"]]]);
+});
