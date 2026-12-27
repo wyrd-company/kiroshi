@@ -1,6 +1,6 @@
 // The pages about plugins: the installed ones, the list of published ones, adding one, and a page for each.
 // Every page reads what it shows from the Controller and draws it again when that changed.
-import { h, icon } from "./dom.js";
+import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
 import {
   accessText,
   ago,
@@ -38,15 +38,6 @@ const USES = {
 
 const mark = (plugin, large = false) => h("span", { class: `mark${large ? " mark-large" : ""}`, "aria-hidden": true }, [...nameOf(plugin)][0].toUpperCase());
 const back = (href, label) => h("a", { class: "back", href }, icon("back"), label);
-const tone = (kind, label, symbol = kind) => h("span", { class: `tone tone-${kind}` }, icon(symbol), label);
-
-function box(kind, title, text, action = null) {
-  return h("div", { class: `box box-${kind}`, role: kind === "error" ? "alert" : "status" }, icon(kind), h("div", { class: "box-words" }, h("strong", {}, title), h("p", {}, text)), action);
-}
-
-/** The top of a page. Its heading takes the focus when the page opens. */
-const heading = (title, ...rest) => h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, title), ...rest));
-
 function pluginHeading(plugin, ...rest) {
   const description = descriptionOf(plugin);
   return h("div", { class: "page-head plugin-head" }, mark(plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, nameOf(plugin)), description && h("p", {}, description), ...rest));
@@ -69,38 +60,6 @@ function by({ version, publishedAt, repository, weeklyDownloads, ...published },
     h("span", {}, version, publishedAt && [", ", h("time", { datetime: publishedAt }, ago(publishedAt))]),
     weeklyDownloads !== undefined && h("span", {}, `${counted(weeklyDownloads, "download", "downloads")} a week`),
   );
-}
-
-function choice(type, attributes, label, text) {
-  return h("label", { class: "choice" }, h("input", { type, ...attributes }), h("span", {}, h("b", {}, label), text));
-}
-
-/** Asks before something happens. `act` answers why it could not, or undefined when it is done and the page moved on. */
-function ask({ title, content, label, danger = false, act }) {
-  const problem = h("p", { class: "tone-error", role: "alert" });
-  const cancel = h("button", { type: "button", class: "btn", autofocus: true, onclick: () => dialog.close() }, "Cancel");
-  const confirm = h("button", { type: "submit", class: danger ? "btn btn-danger" : "btn btn-primary" }, label);
-  const form = h("form", {
-    async onsubmit(event) {
-      event.preventDefault();
-      if (confirm.disabled) return;
-      confirm.disabled = cancel.disabled = true;
-      problem.replaceChildren();
-      const why = await act();
-      if (why === undefined) return dialog.close();
-      confirm.disabled = cancel.disabled = false;
-      problem.replaceChildren(...[why].flat());
-    },
-  }, h("h2", { id: "dialog-title" }, title), ...content, problem, h("div", { class: "dialog-actions" }, cancel, confirm));
-  const opener = document.activeElement?.id;
-  const dialog = h("dialog", { class: "dialog", "aria-labelledby": "dialog-title", onclose, oncancel: (event) => cancel.disabled && event.preventDefault() }, form);
-  function onclose() {
-    dialog.remove();
-    // The page may have drawn itself again meanwhile, without what opened this.
-    (document.getElementById(opener) ?? document.getElementById("page-title"))?.focus();
-  }
-  document.body.append(dialog);
-  dialog.showModal();
 }
 
 /**
@@ -160,12 +119,6 @@ function placesChoice({ places, placeKinds, start, changed }) {
 function codeWords(plugin, exposure, places) {
   const label = new Map(places.map(({ target }) => [targetKey(target), target]));
   return codeCanRead(plugin, exposure.map(({ target, reach }) => ({ target: label.get(targetKey(target)) ?? target, reach })));
-}
-
-/** Shows what `codeCanRead` answers, or `nothing` when the code can read nothing by itself. */
-function readable({ sentences, details }, nothing = "Nothing beyond what is listed above.") {
-  if (sentences.length === 0) return [h("p", {}, nothing)];
-  return [sentences.map((sentence) => h("p", {}, sentence)), h("p", {}, "That includes:"), h("ul", { class: "plain" }, details.map((line) => h("li", {}, line)))].flat();
 }
 
 // ---- Pages ---------------------------------------------------------------------------------------
@@ -738,7 +691,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     refresh,
     /** Forgets everything, for the next person who signs in. */
     reset() {
+      reads += 1;
       installed = null;
+      lost = false;
       shown = { draw() {}, async read() {} };
       page.replaceChildren();
     },
