@@ -1,16 +1,15 @@
 // What a caller of an API version before 1.2 reads. It is never shown an `everywhere` binding or
 // which policy the Controller manages, and still sees where every plugin really runs.
+import { isEverywhereBinding } from "./assignment.ts";
 import { acceptsVersion } from "./versions.ts";
 import type { ControllerModel } from "./model.ts";
 import type { AssignmentView, BindingId, LabeledTarget, PolicyList } from "./schema.generated.ts";
-
-const isEverywhere = (id: BindingId): boolean => id.endsWith(":everywhere");
 
 /** Every policy and binding, as the declared API version defines them. */
 export function policyList(state: ControllerModel, apiVersion: string): PolicyList {
   const { revision, policies, bindings } = state;
   if (acceptsVersion(apiVersion, "1.2")) return { revision, policies, bindings };
-  return { revision, policies: policies.map(({ name, plugins }) => ({ name, plugins })), bindings: bindings.filter(({ id }) => !isEverywhere(id)) };
+  return { revision, policies: policies.map(({ name, plugins }) => ({ name, plugins })), bindings: bindings.filter(({ id }) => !isEverywhereBinding(id)) };
 }
 
 /** An `everywhere` binding on one target, as the binding of its policy to that target that an earlier version knows. */
@@ -30,7 +29,7 @@ export function assignmentIn(view: AssignmentView, apiVersion: string): Assignme
     targets: view.targets.map(({ target, plugins }) => ({
       target,
       plugins: plugins.map((placement) => {
-        const known = placement.bindings.filter((id) => !isEverywhere(id));
+        const known = placement.bindings.filter((id) => !isEverywhereBinding(id));
         return { ...placement, bindings: known.length > 0 ? known : placement.bindings.map((id) => direct(id, target)) };
       }),
     })),

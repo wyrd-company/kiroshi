@@ -37,6 +37,11 @@ export function bindingId(policy: Name, selector: Selector): BindingId {
   }
 }
 
+/** Whether a binding ID is `<policy>:everywhere`. A tag or an Agent can be named `everywhere` too. */
+export function isEverywhereBinding(id: BindingId): boolean {
+  return /^[^:]+:everywhere$/u.test(id);
+}
+
 /** `controller`, or the Agent's ID: the key the Controller files a target's records under. */
 export function targetKey(target: ResolvedTarget | LabeledTarget): string {
   return target.kind === "controller" ? "controller" : target.agentId;
