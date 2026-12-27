@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { loadIdentity } from "../../packages/service/src/identity.mjs";
-import { extractConfirmToken, freePort, signIn } from "../../packages/service/test/support/extensions.mjs";
+import { freePort, readCallbackPage, signIn } from "../../packages/service/test/support/extensions.mjs";
 import { createFakeServers } from "../../packages/service/test/support/fake-t3.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
 
@@ -71,13 +71,10 @@ async function startFixture() {
   return {
     origin: controller.origin,
     publicKey: loadIdentity(join(scratch, "state")).publicKey,
-    /** The browser's half of a sign-in that Desktop started. */
-    async confirmSignIn(authorizationUrl, code) {
+    /** The browser's half of a sign-in that Desktop started. Returns the code its page shows. */
+    async signInInBrowser(authorizationUrl) {
       provider.setUser(ana);
-      const callback = new URL(await provider.authorize(authorizationUrl));
-      const token = extractConfirmToken(await (await fetch(callback)).text());
-      const response = await fetch(`${callback.origin}${callback.pathname}`, { method: "POST", headers: { Origin: callback.origin, "Sec-Fetch-Site": "same-origin" }, body: new URLSearchParams({ token, code, action: "confirm" }) });
-      if (!response.ok) throw new Error(`The sign-in was not confirmed (HTTP ${response.status}).`);
+      return readCallbackPage(await (await fetch(await provider.authorize(authorizationUrl))).text()).typedCode;
     },
   };
 }
@@ -143,8 +140,11 @@ async function main() {
   page.setDefaultTimeout(10_000);
   await page.evaluate(() => (location.hash = "#/settings/plugins"));
   await page.locator("[data-kiroshi-signin-button]").click();
-  const code = (await page.locator("[data-kiroshi-signin-code]").textContent()).trim();
-  await fixture.confirmSignIn(await page.locator('a:has-text("Open the sign-in page again")').getAttribute("href"), code);
+  const code = await fixture.signInInBrowser(await page.locator('a:has-text("Open the page again")').getAttribute("href"));
+  await page.locator("[data-kiroshi-signin-enter-code]").click();
+  await page.getByLabel("Code from the browser").fill(code);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("[data-kiroshi-account-dialog]").getByRole("button", { name: "Continue" }).click();
 
   const card = page.locator(`[data-kiroshi-plugin-card="${PLUGIN}"]`);
   const setting = (key) => card.locator(`[data-kiroshi-setting="${key}"]`);

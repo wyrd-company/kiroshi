@@ -178,7 +178,6 @@ export function createExtensions({
   });
   const api = createApi({
     origin,
-    callbackOrigin: new URL(settings.oidc.redirectUri).origin,
     callbackHost: new URL(settings.oidc.redirectUri).host,
     accounts,
     signIn,

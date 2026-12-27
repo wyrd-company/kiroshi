@@ -7,6 +7,8 @@
 // own origin or no browser page at all. The app origin gets CORS headers, because the extension
 // runtime calls the API from `t3code://app`. Each route that acts for a user checks the Kiroshi
 // session in `Authorization: Bearer`; stock T3 Code credentials are never read here.
+import { readFileSync } from "node:fs";
+
 import { acceptsVersion, API_VERSION, API_VERSION_HEADER, authorizeRead, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
@@ -24,6 +26,9 @@ import { SignInError } from "./signin.mjs";
 export const API_PREFIX = "/api/";
 const MAX_BODY = 64 * 1024;
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
+/** Beside the callback, because the callback can have another origin than the page at /controller. */
+const CALLBACK_SCRIPT_PATH = `${CALLBACK_PATH}.js`;
+const CALLBACK_SCRIPT = readFileSync(new URL("ui/callback.js", import.meta.url));
 
 const escapeHtml = (text) => text.replace(/[&<>"']/gu, (character) => `&#${character.charCodeAt(0)};`);
 
@@ -88,7 +93,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackOrigin = origin.origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, adding = null, dispatcher = null, hostOperations = null, jobs = null, frontendActivation = null, log = () => {} }) {
+export function createApi({ origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, adding = null, dispatcher = null, hostOperations = null, jobs = null, frontendActivation = null, log = () => {} }) {
   const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -123,20 +128,23 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
     return verifyBearer(request);
   };
 
+  /** A window that was open while the Controller was updated signs in as it did before, without a version. It shows this message. */
+  const requireSignInVersion = (request) => {
+    if (request.headers[VERSION_HEADER] === undefined) throw new RequestError(400, { code: "unsupported_version", message: "Kiroshi was updated. Reload this window, then sign in again.", reason: "api", supported: [API_VERSION] });
+    requireVersion(request, "1.2");
+  };
+
   const routes = [
-    // Identify callers strictly by direct peer socket address; never trust forwarded headers. Desktop
-    // 0.3.2 and earlier declare no API version here, and sign in with a code typed into the browser.
+    // Identify callers strictly by direct peer socket address; never trust forwarded headers.
     ["POST", /^auth\/sign-in$/u, async (request) => {
-      if (request.headers[VERSION_HEADER] === undefined) return [201, await signIn.begin(request.socket?.remoteAddress)];
-      requireVersion(request, "1.2");
+      requireSignInVersion(request);
       const body = await readJson(request);
       if (!isApiValue("SignInStart", body)) throw malformed("Send a SignInStart: { client }.");
       return [201, await signIn.start(request.socket?.remoteAddress, body.client)];
     }],
     ["POST", /^auth\/sign-in\/([A-Za-z0-9-]{1,64})$/u, async (request, [attemptId]) => {
+      requireSignInVersion(request);
       const body = await readJson(request);
-      if (request.headers[VERSION_HEADER] === undefined) return [200, signIn.complete(attemptId, body?.secret)];
-      requireVersion(request, "1.2");
       if (!isApiValue("SignInFinish", body)) throw malformed("Send a SignInFinish: { secret } with a returnValue, a typedCode or neither.");
       return [200, signIn.finish(attemptId, body)];
     }],
@@ -233,93 +241,57 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
   const callbackHeaders = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    // The callback URL carries the authorization code; no other page may read or embed it, and the
-    // confirmation form submits only to this origin.
+    // The callback URL carries the authorization code and the page the attempt's one-time values, so no
+    // other page may read or embed them and only the Controller's own script runs.
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
   };
 
-  const htmlPage = (title, body) => `<!doctype html><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(title)}</h1>${body}</body>\n`;
+  const htmlPage = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.5}h2{font-size:1.1rem;margin-top:2rem}code{font-size:1.5rem;letter-spacing:.08em}.open{display:inline-block;padding:.6rem 1.1rem;border-radius:.5rem;background:#1d4ed8;color:#fff;font-weight:600;text-decoration:none}</style><h1>${escapeHtml(title)}</h1>${body}</html>\n`;
 
   function renderCallbackPage(page) {
     if (page.kind === "desktop") {
       const account = [page.account.name, page.account.email].filter(Boolean).join(", ") || page.account.subject;
-      return htmlPage("Go back to T3 Code", `<p>You signed in as <strong>${escapeHtml(account)}</strong>.</p><p><a href="${escapeHtml(page.link)}">Open T3 Code</a></p><p>If T3 Code does not open, or runs on another computer, type this code in the T3 Code window that waits for it:</p><p><code style="font-size:1.4rem;letter-spacing:0.08em">${escapeHtml(page.code)}</code></p><p>Type it only where you started signing in yourself. If someone else asks you for it, close this page.</p>`);
-    }
-    if (page.kind === "confirm") {
-      const accountSummary = [page.account.name, page.account.email].filter(Boolean).join(" — ") || page.account.subject;
-      const errorHtml = page.error ? `<p role="alert" style="color:#b00020;font-weight:600">${escapeHtml(page.error)}</p>` : "";
-      return `<!doctype html><meta charset="utf-8"><title>${escapeHtml(page.title)}</title><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;line-height:1.5"><h1>${escapeHtml(page.title)}</h1><p><strong>Account:</strong> ${escapeHtml(accountSummary)}<br><strong>Subject:</strong> <code>${escapeHtml(page.account.subject)}</code><br><strong>Issuer:</strong> <code>${escapeHtml(page.account.issuer)}</code><br><strong>Service:</strong> <code>${escapeHtml(page.serviceOrigin)}</code></p><p style="background:#fff4e5;border:1px solid #d9822b;padding:0.75rem 1rem"><strong>Warning:</strong> Only confirm if you started signing in from T3 Code Desktop yourself. Enter only the code shown in your own Desktop window — never a code someone else sent you. Close this tab or choose Cancel if this sign-in link or code was unsolicited.</p>${errorHtml}<form method="POST" action="${CALLBACK_PATH}"><input type="hidden" name="token" value="${escapeHtml(page.confirmToken)}"><label for="code" style="display:block;font-weight:600;margin-top:1rem">Confirmation code shown in your T3 Code Desktop window</label><input id="code" name="code" type="text" autocomplete="off" spellcheck="false" required style="font-size:1.1rem;padding:0.4rem 0.6rem;margin-top:0.25rem;width:14rem;letter-spacing:0.08em"><div style="margin-top:1rem;display:flex;gap:0.75rem"><button type="submit" name="action" value="confirm" style="padding:0.5rem 1rem">Confirm sign-in</button><button type="submit" name="action" value="cancel" formnovalidate style="padding:0.5rem 1rem">Cancel</button></div></form></body>\n`;
+      return htmlPage(
+        "Go back to T3 Code",
+        `<p>You signed in as <strong>${escapeHtml(account)}</strong>.</p>` +
+          `<p><a class="open" id="open-t3-code" href="${escapeHtml(page.link)}">Open T3 Code</a></p>` +
+          "<h2>T3 Code does not open?</h2>" +
+          "<p>In the T3 Code window that waits for you, choose <strong>Enter a code</strong> under Settings → Plugins, and type this. It also works when T3 Code runs on another computer.</p>" +
+          `<p><code>${escapeHtml(page.code)}</code></p>` +
+          "<p>Type it only where you started signing in yourself. If someone else asks you for it, close this page.</p>" +
+          `<script src="${CALLBACK_SCRIPT_PATH}"></script>`,
+      );
     }
     return htmlPage(page.title, `<p>${escapeHtml(page.message)}</p>`);
   }
 
-  async function callback(request, response, search, expectedOrigin) {
-    if (request.method === "GET") {
-      const page = await signIn.callback(search);
-      if (page.kind === "redirect") {
-        response.writeHead(page.status, { ...callbackHeaders, Location: page.location }).end();
-        return;
-      }
-      response.writeHead(page.status, callbackHeaders);
-      response.end(renderCallbackPage(page));
-      return;
-    }
-    // Safe same-origin POST only: require either matching Origin (with Sec-Fetch-Site absent or
-    // "same-origin") or Origin "null" ONLY with Sec-Fetch-Site: same-origin (which Chromium sends
-    // on a same-origin form POST from a Referrer-Policy: no-referrer document), plus
-    // application/x-www-form-urlencoded body.
-    const requestOrigin = request.headers.origin;
-    const fetchSite = request.headers["sec-fetch-site"];
-    const sameOriginPost =
-      (requestOrigin === expectedOrigin && (fetchSite === undefined || fetchSite === "same-origin")) ||
-      (requestOrigin === "null" && fetchSite === "same-origin");
-    if (!sameOriginPost) {
-      log("sign-in-confirmation-refused", { reason: "cross_origin_post" });
-      response.writeHead(403, callbackHeaders);
-      response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "Sign-in confirmation requires a same-origin form submission." }));
-      return;
-    }
-    const contentType = (request.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
-    if (contentType !== "application/x-www-form-urlencoded") {
-      response.writeHead(415, callbackHeaders);
-      response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "Submit the sign-in confirmation form directly." }));
-      return;
-    }
-    let text;
-    try {
-      text = await readBody(request);
-    } catch {
-      response.writeHead(400, callbackHeaders);
-      response.end(renderCallbackPage({ kind: "message", title: "Confirmation refused", message: "The confirmation request was invalid." }));
-      return;
-    }
-    const form = new URLSearchParams(text);
-    const page = signIn.confirm({ token: form.get("token"), code: form.get("code"), action: form.get("action") ?? "confirm" });
-    response.writeHead(page.status, callbackHeaders);
-    response.end(renderCallbackPage(page));
+  async function callback(response, search) {
+    const page = await signIn.callback(search);
+    if (page.kind === "redirect") response.writeHead(page.status, { ...callbackHeaders, Location: page.location }).end();
+    else response.writeHead(page.status, callbackHeaders).end(renderCallbackPage(page));
   }
 
   return {
     /** Whether this component answers the path. */
-    handles: (pathname) => pathname === CALLBACK_PATH || pathname.startsWith(API_PREFIX),
+    handles: (pathname) => pathname === CALLBACK_PATH || pathname === CALLBACK_SCRIPT_PATH || pathname.startsWith(API_PREFIX),
 
     async handle(request, response) {
       const url = new URL(request.url ?? "/", "http://service");
       const host = (request.headers.host ?? "").toLowerCase();
-      if (url.pathname === CALLBACK_PATH) {
-        const expectedOrigin = host === callbackHost.toLowerCase() ? callbackOrigin : host === origin.host.toLowerCase() ? origin.origin : null;
-        if (!expectedOrigin) {
+      if (url.pathname === CALLBACK_PATH || url.pathname === CALLBACK_SCRIPT_PATH) {
+        if (host !== callbackHost.toLowerCase() && host !== origin.host.toLowerCase()) {
           response.writeHead(421, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not here\n");
           return;
         }
-        if (request.method !== "GET" && request.method !== "POST") {
-          response.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Allow: "GET, POST" }).end("Method not allowed\n");
+        if (request.method !== "GET") {
+          response.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Allow: "GET" }).end("Method not allowed\n");
           return;
         }
-        await callback(request, response, url.search, expectedOrigin);
+        if (url.pathname === CALLBACK_PATH) await callback(response, url.search);
+        else response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).end(CALLBACK_SCRIPT);
         return;
       }
       if (host !== origin.host.toLowerCase()) {

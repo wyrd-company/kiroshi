@@ -6,10 +6,6 @@
 // attempt. The callback creates no session: only the client that presents the attempt's secret with
 // one of its values gets one, once. The secret and the values are kept as digests, in memory only, so
 // a restart ends the sign-ins in progress and nothing about them reaches disk or a log.
-//
-// Desktop 0.3.2 and earlier start without an API version and use `begin`, `confirm` and `complete`: the
-// client shows a code, the person types it into the callback page, and the client polls for the session.
-// An attempt belongs to one of the two exchanges and is unknown to the other.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import * as oidc from "openid-client";
@@ -22,8 +18,6 @@ import { SIGNED_IN_PATH } from "./controller-ui.mjs";
 export { CALLBACK_PATH };
 export const SCOPES = "openid profile email";
 export const ATTEMPT_MS = SIGN_IN_ATTEMPT_MS;
-export const CONFIRM_MS = 2 * 60 * 1000;
-export const MAX_CONFIRM_TRIES = 5;
 export const MAX_ATTEMPTS = 256;
 // The Controller's page starts by itself, and everyone behind one proxy shares its address, so several
 // tabs or people start at the same moment.
@@ -35,11 +29,10 @@ const MAX_TRACKED_PEERS = 4096;
 const CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 const digest = (value) => createHash("sha256").update(value).digest();
-const digestHex = (value) => createHash("sha256").update(value).digest("hex");
 /** Whether a presented value has the kept digest. */
 const matches = (value, kept) => kept !== undefined && timingSafeEqual(digest(value), kept);
 
-function generateConfirmationCode() {
+function generateTypedCode() {
   const bytes = randomBytes(8);
   let raw = "";
   for (let i = 0; i < 8; i += 1) raw += CODE_CHARS[bytes[i] & 31];
@@ -69,6 +62,9 @@ export class SignInError extends Error {
   }
 }
 
+/** Why a sign-in cannot start now. */
+const unavailable = (message, reason, retryAfter) => new SignInError(503, "unavailable", message, reason, { retryAfter, target: { kind: "controller" } });
+
 /**
  * - `oidc` is `{ issuer, clientId, clientSecret, redirectUri }` from the resolved configuration.
  * - `origin` is the Controller's external URL.
@@ -82,8 +78,6 @@ export function createSignIn({
   log = () => {},
   clock = Date.now,
   attemptMs = ATTEMPT_MS,
-  confirmMs = CONFIRM_MS,
-  maxConfirmTries = MAX_CONFIRM_TRIES,
   maxAttempts = MAX_ATTEMPTS,
   maxAttemptsPerPeer = MAX_ATTEMPTS_PER_PEER,
   maxStartsPerPeer = MAX_STARTS_PER_PEER,
@@ -94,7 +88,6 @@ export function createSignIn({
   const attempts = new Map();
   const reservations = new Map();
   const byState = new Map();
-  const byConfirmToken = new Map();
   let provider = null;
   let providerSecret = undefined;
   const peerStarts = new Map();
@@ -125,25 +118,11 @@ export function createSignIn({
   const forget = (attempt) => {
     attempts.delete(attempt.id);
     byState.delete(attempt.state);
-    if (attempt.confirmTokenDigest) byConfirmToken.delete(attempt.confirmTokenDigest);
   };
   const prune = () => {
     const now = clock();
-    for (const attempt of attempts.values()) {
-      // An expired attempt is remembered as long again, so its client learns that it expired.
-      if (attempt.expiresAt + (attempt.client ? attemptMs : 0) <= now) {
-        forget(attempt);
-      } else if (attempt.status === "awaiting_confirmation" && attempt.confirmExpiresAt <= now) {
-        if (attempt.confirmTokenDigest) byConfirmToken.delete(attempt.confirmTokenDigest);
-        Object.assign(attempt, {
-          status: "failed",
-          confirmTokenDigest: null,
-          verifiedIdentity: null,
-          codeDigest: null,
-          error: { code: "sign_in_failed", reason: "confirmation_expired", message: "Sign-in confirmation expired. Start signing in again." },
-        });
-      }
-    }
+    // An expired attempt is remembered as long again, so its client learns that it expired.
+    for (const attempt of attempts.values()) if (attempt.expiresAt + attemptMs <= now) forget(attempt);
     const cutoff = now - rateWindowMs;
     for (const [peer, timestamps] of peerStarts) {
       const kept = timestamps.filter((at) => at > cutoff);
@@ -161,107 +140,6 @@ export function createSignIn({
     }
   });
 
-  const issueConfirmToken = (attempt) => {
-    if (attempt.confirmTokenDigest) byConfirmToken.delete(attempt.confirmTokenDigest);
-    const token = randomBytes(32).toString("base64url");
-    const tokenDigest = digestHex(token);
-    attempt.confirmTokenDigest = tokenDigest;
-    byConfirmToken.set(tokenDigest, attempt);
-    return token;
-  };
-
-  const confirmationPage = (attempt, confirmToken, { status = 200, error = null } = {}) => ({
-    status,
-    kind: "confirm",
-    title: "Confirm Kiroshi sign-in",
-    confirmToken,
-    account: {
-      name: attempt.verifiedIdentity.name,
-      email: attempt.verifiedIdentity.email,
-      subject: attempt.verifiedIdentity.subject,
-      issuer: attempt.verifiedIdentity.issuer,
-    },
-    serviceOrigin: serviceOrigin.origin,
-    remainingTries: Math.max(0, maxConfirmTries - attempt.confirmTries),
-    expiresAt: new Date(attempt.confirmExpiresAt).toISOString(),
-    ...(error ? { error } : {}),
-  });
-
-  /** Opens an attempt within the limits. Returns it with its secret and the provider's address. */
-  async function open(remoteAddress, client) {
-    prune();
-    const now = clock();
-    const peer = normalizePeer(remoteAddress);
-    const history = peerStarts.get(peer) ?? [];
-    if (history.length >= maxStartsPerPeer) {
-      const retryAfter = Math.max(1, Math.ceil((history[0] + rateWindowMs - now) / 1000));
-      log("sign-in-rate-limited", { reason: "rate_limited", retryAfter });
-      throw new SignInError(429, "sign_in_rate_limited", "Too many sign-in attempts from this address. Wait before trying again.", "rate_limited", { retryAfter });
-    }
-    const pending = [...attempts.values(), ...reservations.values()].filter((existing) => existing.expiresAt > now);
-    const ofPeer = pending.filter((existing) => existing.peer === peer);
-    const firstEnds = (list) => Math.max(1, Math.ceil((Math.min(...list.map((existing) => existing.expiresAt)) - now) / 1000));
-    if (ofPeer.length >= maxAttemptsPerPeer) {
-      const retryAfter = firstEnds(ofPeer);
-      log("sign-in-rate-limited", { reason: "peer_limit", retryAfter });
-      throw new SignInError(429, "sign_in_rate_limited", "Too many sign-ins are already in progress from this address. Finish or wait for one to expire.", "peer_limit", { retryAfter });
-    }
-    if (pending.length >= maxAttempts) {
-      const retryAfter = firstEnds(pending);
-      log("sign-in-rate-limited", { reason: "global_limit", retryAfter });
-      throw new SignInError(503, "sign_in_busy", "Too many sign-ins are in progress. Try again in a few minutes.", "global_limit", { retryAfter });
-    }
-    if (!peerStarts.has(peer) && peerStarts.size >= MAX_TRACKED_PEERS) {
-      const oldestKey = peerStarts.keys().next().value;
-      if (oldestKey !== undefined) peerStarts.delete(oldestKey);
-    }
-    peerStarts.set(peer, [...history, now]);
-    // Reserve both per-peer and global capacity synchronously before any async work; release on error.
-    const reservationId = randomUUID();
-    reservations.set(reservationId, { id: reservationId, peer, expiresAt: now + attemptMs });
-
-    try {
-      let config;
-      try {
-        config = await configuration();
-      } catch (error) {
-        log("sign-in-provider-unavailable", { issuer: settings.issuer, message: error.message });
-        throw new SignInError(503, "sign_in_unavailable", "The identity provider cannot be reached. Stock T3 Code work is unaffected; try signing in to Kiroshi again later.");
-      }
-      const verifier = oidc.randomPKCECodeVerifier();
-      const secret = randomBytes(32).toString("base64url");
-      const startedAt = clock();
-      const attempt = {
-        id: randomUUID(),
-        client,
-        peer,
-        secret: digest(secret),
-        state: oidc.randomState(),
-        nonce: oidc.randomNonce(),
-        verifier,
-        expiresAt: startedAt + attemptMs,
-        standing: { startedAt, wrongValues: 0 },
-        verifiedIdentity: null,
-        status: "pending",
-      };
-      const url = oidc.buildAuthorizationUrl(config, {
-        redirect_uri: settings.redirectUri,
-        scope: SCOPES,
-        response_type: "code",
-        code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
-        code_challenge_method: "S256",
-        state: attempt.state,
-        nonce: attempt.nonce,
-      });
-      attempts.set(attempt.id, attempt);
-      byState.set(attempt.state, attempt);
-      log("sign-in-started", { attempt: attempt.id, ...(client ? { client } : {}) });
-      return { attempt, started: { attemptId: attempt.id, authorizationUrl: url.href, secret, expiresAt: new Date(attempt.expiresAt).toISOString() } };
-    } finally {
-      reservations.delete(reservationId);
-    }
-  }
-
   /** Why the provider's return signed nobody in, for the client to collect, and what the browser gets. */
   function returnedWithout(attempt, failure) {
     attempt.verifier = null;
@@ -273,7 +151,7 @@ export function createSignIn({
   /** Makes the attempt's one-time values, keeps their digests, and hands them to the browser. */
   function returnedWith(attempt, now) {
     const returnValue = randomBytes(32).toString("base64url");
-    const typedCode = generateConfirmationCode();
+    const typedCode = generateTypedCode();
     Object.assign(attempt, {
       returnValue: digest(returnValue),
       typedCode: digest(typedCode.raw),
@@ -287,22 +165,84 @@ export function createSignIn({
   }
 
   return {
-    /** Starts a sign-in for `client`, "desktop" or "page", as the contract's SignInStarted. */
+    /** Starts a sign-in for `client`, "desktop" or "page", within the limits, as the contract's SignInStarted. */
     async start(remoteAddress, client) {
+      prune();
+      const now = clock();
+      const peer = normalizePeer(remoteAddress);
+      const history = peerStarts.get(peer) ?? [];
+      if (history.length >= maxStartsPerPeer) {
+        const retryAfter = Math.max(1, Math.ceil((history[0] + rateWindowMs - now) / 1000));
+        log("sign-in-rate-limited", { reason: "rate_limited", retryAfter });
+        throw unavailable("Too many sign-in attempts from this address. Wait before trying again.", "too_many_sign_ins", retryAfter);
+      }
+      const pending = [...attempts.values(), ...reservations.values()].filter((existing) => existing.expiresAt > now);
+      const ofPeer = pending.filter((existing) => existing.peer === peer);
+      const firstEnds = (list) => Math.max(1, Math.ceil((Math.min(...list.map((existing) => existing.expiresAt)) - now) / 1000));
+      if (ofPeer.length >= maxAttemptsPerPeer) {
+        const retryAfter = firstEnds(ofPeer);
+        log("sign-in-rate-limited", { reason: "peer_limit", retryAfter });
+        throw unavailable("Too many sign-ins are already in progress from this address. Finish or wait for one to expire.", "too_many_sign_ins", retryAfter);
+      }
+      if (pending.length >= maxAttempts) {
+        const retryAfter = firstEnds(pending);
+        log("sign-in-rate-limited", { reason: "global_limit", retryAfter });
+        throw unavailable("Too many sign-ins are in progress. Try again in a few minutes.", "too_many_sign_ins", retryAfter);
+      }
+      if (!peerStarts.has(peer) && peerStarts.size >= MAX_TRACKED_PEERS) {
+        const oldestKey = peerStarts.keys().next().value;
+        if (oldestKey !== undefined) peerStarts.delete(oldestKey);
+      }
+      peerStarts.set(peer, [...history, now]);
+      // Reserve both per-peer and global capacity synchronously before any async work; release on error.
+      const reservationId = randomUUID();
+      reservations.set(reservationId, { id: reservationId, peer, expiresAt: now + attemptMs });
+
       try {
-        return (await open(remoteAddress, client)).started;
-      } catch (error) {
-        if (!(error instanceof SignInError)) throw error;
-        const reason = error.code === "sign_in_unavailable" ? "identity_provider_unreachable" : "too_many_sign_ins";
-        throw new SignInError(503, "unavailable", error.message, reason, { retryAfter: error.retryAfter, target: { kind: "controller" } });
+        let config;
+        try {
+          config = await configuration();
+        } catch (error) {
+          log("sign-in-provider-unavailable", { issuer: settings.issuer, message: error.message });
+          throw unavailable("The identity provider cannot be reached. Try again in a few minutes. T3 Code works without signing in to Kiroshi.", "identity_provider_unreachable");
+        }
+        const verifier = oidc.randomPKCECodeVerifier();
+        const secret = randomBytes(32).toString("base64url");
+        const startedAt = clock();
+        const attempt = {
+          id: randomUUID(),
+          client,
+          peer,
+          secret: digest(secret),
+          state: oidc.randomState(),
+          nonce: oidc.randomNonce(),
+          verifier,
+          expiresAt: startedAt + attemptMs,
+          standing: { startedAt, wrongValues: 0 },
+          verifiedIdentity: null,
+        };
+        const url = oidc.buildAuthorizationUrl(config, {
+          redirect_uri: settings.redirectUri,
+          scope: SCOPES,
+          response_type: "code",
+          code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
+          code_challenge_method: "S256",
+          state: attempt.state,
+          nonce: attempt.nonce,
+        });
+        attempts.set(attempt.id, attempt);
+        byState.set(attempt.state, attempt);
+        log("sign-in-started", { attempt: attempt.id, client });
+        return { attemptId: attempt.id, authorizationUrl: url.href, secret, expiresAt: new Date(attempt.expiresAt).toISOString() };
+      } finally {
+        reservations.delete(reservationId);
       }
     },
 
     /** Answers a client that presents its attempt's secret, alone or with a value, as the contract's SignInResult. */
     finish(attemptId, { secret, returnValue, typedCode }) {
       prune();
-      const found = attempts.get(attemptId);
-      const attempt = found?.client ? found : undefined;
+      const attempt = attempts.get(attemptId);
       const proof = { secret: matches(secret, attempt?.secret) };
       if (returnValue !== undefined) proof.value = matches(returnValue, attempt?.returnValue);
       else if (typedCode !== undefined) proof.value = matches(normalizeCode(typedCode), attempt?.typedCode);
@@ -319,40 +259,25 @@ export function createSignIn({
       return { status: "signed_in", session: token, expiresAt, user };
     },
 
-    /** Starts an attempt that a typed code confirms. Returns its ID, authorization URL, poll secret and confirmation code. */
-    async begin(remoteAddress) {
-      const { attempt, started } = await open(remoteAddress);
-      const code = generateConfirmationCode();
-      Object.assign(attempt, { codeDigest: digest(code.raw), confirmExpiresAt: 0, confirmTokenDigest: null, confirmTries: 0 });
-      const { expiresAt, ...rest } = started;
-      return { ...rest, confirmation: { mode: "enter_code_in_browser", code: code.formatted }, expiresAt };
-    },
-
     /**
      * Handles the browser's GET return from the provider. Exchanges the OIDC code with PKCE and
      * verifies the ID token, but NEVER mints or delivers a session. Returns what the browser gets: a
      * redirect to the Controller's page (`redirect`), the page that hands the values to Desktop
-     * (`desktop`), the typed code's confirmation page (`confirm`) or a `message`.
+     * (`desktop`) or a `message`.
      */
     async callback(search) {
       prune();
       const params = new URLSearchParams(search);
       const attempt = byState.get(params.get("state") ?? "");
-      if (!attempt || attempt.status !== "pending" || attempt.expiresAt <= clock()) {
+      if (!attempt || attempt.expiresAt <= clock()) {
         log("sign-in-callback-refused", { reason: "unknown, used or expired state" });
         return { status: 400, kind: "message", title: "Sign-in link already used", message: "This sign-in link was already used or has expired. Start signing in to Kiroshi again where you started." };
       }
       byState.delete(attempt.state);
-      attempt.status = "exchanging";
       if (params.has("error")) {
-        const reason = params.get("error") === "access_denied" ? "access_denied" : "provider_error";
-        if (attempt.client) {
-          log("sign-in-failed", { attempt: attempt.id, reason, error: params.get("error"), message: params.get("error_description") });
-          return returnedWithout(attempt, reason === "access_denied" ? "cancelled" : "provider_refused");
-        }
-        Object.assign(attempt, { status: "failed", verifier: null, codeDigest: null, error: { code: "sign_in_failed", reason, message: "The identity provider did not sign you in." } });
-        log("sign-in-failed", { attempt: attempt.id, reason, error: params.get("error") });
-        return { status: 400, kind: "message", title: "Not signed in", message: "The identity provider did not sign you in. Return to T3 Code and try again." };
+        const error = params.get("error");
+        log("sign-in-failed", { attempt: attempt.id, reason: error === "access_denied" ? "access_denied" : "provider_error", error, message: params.get("error_description") });
+        return returnedWithout(attempt, error === "access_denied" ? "cancelled" : "provider_refused");
       }
       try {
         let config = await configuration();
@@ -385,11 +310,7 @@ export function createSignIn({
         }
         const claims = tokens.claims();
         const now = clock();
-        if (attempt.expiresAt <= now) {
-          if (attempt.client) return returnedWithout(attempt);
-          forget(attempt);
-          return { status: 400, kind: "message", title: "Sign-in expired", message: "This sign-in expired before confirmation. Start signing in again from T3 Code." };
-        }
+        if (attempt.expiresAt <= now) return returnedWithout(attempt);
         attempt.verifier = null;
         attempt.verifiedIdentity = {
           issuer: claims.iss,
@@ -400,98 +321,11 @@ export function createSignIn({
           sharedName: claims.name && claims.name !== claims.email ? claims.name : null,
           email: claims.email ?? null,
         };
-        if (attempt.client) return returnedWith(attempt, now);
-        attempt.confirmExpiresAt = Math.min(attempt.expiresAt, now + confirmMs);
-        attempt.status = "awaiting_confirmation";
-        const confirmToken = issueConfirmToken(attempt);
-        log("sign-in-awaiting-confirmation", { attempt: attempt.id });
-        return confirmationPage(attempt, confirmToken, { status: 200 });
+        return returnedWith(attempt, now);
       } catch (error) {
-        if (attempt.client) {
-          log("sign-in-failed", { attempt: attempt.id, reason: "provider_rejected", error: error.code ?? error.name, message: error.message });
-          return returnedWithout(attempt, "provider_refused");
-        }
-        Object.assign(attempt, { status: "failed", verifier: null, codeDigest: null, error: { code: "sign_in_failed", reason: "provider_rejected", message: "The identity provider's answer could not be verified." } });
         log("sign-in-failed", { attempt: attempt.id, reason: "provider_rejected", error: error.code ?? error.name, message: error.message });
-        return { status: 400, kind: "message", title: "Not signed in", message: "Kiroshi could not verify the identity provider's answer. Return to T3 Code and try again." };
+        return returnedWithout(attempt, "provider_refused");
       }
-    },
-
-    /**
-     * Handles the user's explicit same-origin POST confirmation on the browser page. Single-use
-     * token per render, short expiry, bounded retries. Confirms the attempt so the initiating
-     * client's poll can mint and receive the session once.
-     */
-    confirm({ token, code, action = "confirm" }) {
-      prune();
-      const tokenDigest = typeof token === "string" && token.length > 0 ? digestHex(token) : null;
-      const attempt = tokenDigest ? byConfirmToken.get(tokenDigest) : null;
-      if (!attempt || attempt.status !== "awaiting_confirmation") {
-        log("sign-in-confirmation-refused", { reason: "unknown_or_expired_token" });
-        return { status: 400, kind: "message", title: "Sign-in confirmation expired or already used", message: "This sign-in confirmation was already used or has expired. Start signing in again from T3 Code." };
-      }
-      // Consume this render's confirmation token immediately (single-use).
-      byConfirmToken.delete(tokenDigest);
-      attempt.confirmTokenDigest = null;
-
-      if (action === "cancel") {
-        Object.assign(attempt, {
-          status: "failed",
-          verifiedIdentity: null,
-          codeDigest: null,
-          error: { code: "sign_in_failed", reason: "cancelled", message: "Sign-in was cancelled." },
-        });
-        log("sign-in-cancelled", { attempt: attempt.id });
-        return { status: 200, kind: "message", title: "Sign-in cancelled", message: "No session was issued. You can close this tab and return to T3 Code." };
-      }
-
-      const normalized = normalizeCode(code);
-      const matches = normalized.length === 8 && attempt.codeDigest && timingSafeEqual(digest(normalized), attempt.codeDigest);
-      if (!matches) {
-        attempt.confirmTries += 1;
-        if (attempt.confirmTries >= maxConfirmTries) {
-          Object.assign(attempt, {
-            status: "failed",
-            verifiedIdentity: null,
-            codeDigest: null,
-            error: { code: "sign_in_failed", reason: "confirmation_failed", message: "Too many incorrect confirmation codes. Start signing in again." },
-          });
-          log("sign-in-confirmation-failed", { attempt: attempt.id, reason: "too_many_tries" });
-          return { status: 400, kind: "message", title: "Sign-in not confirmed", message: "Too many incorrect confirmation codes. Start signing in again from T3 Code." };
-        }
-        const nextToken = issueConfirmToken(attempt);
-        const remaining = maxConfirmTries - attempt.confirmTries;
-        log("sign-in-confirmation-retry", { attempt: attempt.id, remaining });
-        return confirmationPage(attempt, nextToken, {
-          status: 400,
-          error: `That confirmation code did not match. ${remaining} ${remaining === 1 ? "try" : "tries"} remaining.`,
-        });
-      }
-
-      attempt.status = "confirmed";
-      attempt.codeDigest = null;
-      log("sign-in-confirmed", { attempt: attempt.id });
-      return { status: 200, kind: "message", title: "Signed in to Kiroshi", message: "Sign-in confirmed. You can close this tab and return to T3 Code." };
-    },
-
-    /**
-     * Answers the initiating client's poll. An unknown attempt and a wrong secret get the same
-     * answer. Only a confirmed attempt mints and delivers its session once, and is then removed.
-     */
-    complete(attemptId, secret) {
-      prune();
-      const attempt = attempts.get(attemptId);
-      const given = typeof secret === "string" ? digest(secret) : null;
-      if (!attempt || attempt.client || !given || !timingSafeEqual(given, attempt.secret)) throw new SignInError(404, "unknown_sign_in", "No sign-in in progress matches. Start signing in again.");
-      if (attempt.status === "pending" || attempt.status === "exchanging" || attempt.status === "awaiting_confirmation") {
-        return { status: "pending", expiresAt: new Date(attempt.expiresAt).toISOString() };
-      }
-      forget(attempt);
-      if (attempt.status === "failed") throw new SignInError(400, attempt.error.code, attempt.error.message, attempt.error.reason);
-      const signedIn = accounts.signIn(attempt.verifiedIdentity);
-      log("sign-in-completed", { attempt: attempt.id, user: signedIn.user.userId });
-      log("sign-in-delivered", { attempt: attempt.id, user: signedIn.user.userId });
-      return { status: "signed_in", session: signedIn.token, expiresAt: signedIn.expiresAt, user: signedIn.user };
     },
   };
 }

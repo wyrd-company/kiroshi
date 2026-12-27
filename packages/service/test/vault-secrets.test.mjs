@@ -483,11 +483,12 @@ test("end-to-end confidential OIDC Controller uses Vault Unix socket secret and 
   const running = await startService(cfg);
   t.after(() => running.stop());
 
-  const api = (path, { method = "GET", body, session, originHeader = "t3code://app" } = {}) =>
+  const api = (path, { method = "GET", body, session, headers } = {}) =>
     fetch(new URL(`/api/${path}`, origin), {
       method,
       headers: {
-        Origin: originHeader,
+        Origin: "t3code://app",
+        ...headers,
         ...(session ? { Authorization: `Bearer ${session}` } : {}),
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },

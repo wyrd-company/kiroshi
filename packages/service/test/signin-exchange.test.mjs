@@ -11,7 +11,8 @@ import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-co
 
 import { createAccounts, SHORT_SESSION_MS } from "../src/extensions/accounts.mjs";
 import { createSignIn, MAX_ATTEMPTS_PER_PEER, SignInError } from "../src/extensions/signin.mjs";
-import { freePort, signIn as signInByTypedCode, startSignedIn } from "./support/extensions.mjs";
+import { get } from "./support/desktop.mjs";
+import { freePort, readCallbackPage, startSignedIn } from "./support/extensions.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
 import { CONTRACT_HEADERS } from "./support/policy-helpers.mjs";
 
@@ -46,8 +47,8 @@ async function start(choose = {}) {
       const response = await fetch(callback, { redirect: "manual" });
       const location = response.headers.get("location");
       const page = await response.text();
-      const [, attemptId, returnValue] = /(?:#|kiroshi-signin:)([\w-]+)(?:\.([\w-]+))?/u.exec(location ?? page) ?? [];
-      return { callback, response, location, page, attemptId, returnValue, typedCode: /<code[^>]*>([^<]+)<\/code>/u.exec(page)?.[1] };
+      const [, attemptId, returnValue] = /(?:signed-in#|kiroshi-signin:)([\w-]+)(?:\.([\w-]+))?/u.exec(location ?? page) ?? [];
+      return { callback, response, location, page, attemptId, returnValue, typedCode: readCallbackPage(page).typedCode };
     },
   };
 }
@@ -306,22 +307,61 @@ test("starts beyond a limit and an unreachable provider are answered as unavaila
   }
 });
 
-test("a sign-in with a typed code, as released Desktops start it, and the new one do not mix", async () => {
+test("the callback page opens the link by itself with the Controller's own script, also at another address", async () => {
+  const service = await start((port) => ({ listen: `0.0.0.0:${port}`, "oidc-redirect-uri": `http://127.0.0.2:${port}/oauth/callback` }));
+  try {
+    const started = await service.begin("desktop");
+    const { callback, response, page } = await service.browse(started);
+    const policy = response.headers.get("content-security-policy");
+    assert.match(policy, /default-src 'none'; script-src 'self';/u);
+    assert.match(policy, /form-action 'none'; base-uri 'none'; frame-ancestors 'none'/u);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("x-frame-options"), "DENY");
+    assert.ok(!/<script(?! src="\/oauth\/callback\.js"><\/script>)|\son\w+=/u.test(page), "no script is written into the page");
+    assert.equal(page.match(/<script/gu).length, 1);
+
+    for (const origin of [new URL(callback).origin, service.origin]) {
+      const script = await fetch(`${origin}/oauth/callback.js`);
+      assert.deepEqual([script.status, script.headers.get("content-type"), script.headers.get("x-content-type-options")], [200, "text/javascript; charset=utf-8", "nosniff"]);
+      const clicked = [];
+      new Function("document", await script.text())({ getElementById: (id) => ({ click: () => clicked.push(id) }) });
+      assert.deepEqual(clicked, ["open-t3-code"], "the script presses the link once");
+    }
+    for (const path of ["/oauth/callback", "/oauth/callback.js"]) assert.equal((await get(service.origin, path, { Host: "rebound.example" })).status, 421, `${path} answers its own hosts only`);
+    assert.match(page, /id="open-t3-code" href="t3code:\/\/pair\?/u);
+
+    const reloaded = await fetch(callback);
+    assert.equal(reloaded.status, 400);
+    assert.ok(!(await reloaded.text()).includes("t3code:"), "loading the page again opens nothing");
+    assert.equal((await fetch(callback, { method: "POST" })).status, 405, "nothing can be typed into the browser");
+  } finally {
+    await service.stop();
+  }
+});
+
+test("a person's name and address cannot change the callback page", async () => {
+  const service = await start();
+  const { user } = provider.state;
+  try {
+    provider.state.user = { ...user, name: '"><script src="/oauth/callback.js"></script><a href="//evil.example">', email: "<b>@example.invalid" };
+    const { page } = await service.browse(await service.begin("desktop"));
+    assert.equal(page.match(/<script/gu).length, 1);
+    assert.equal(page.match(/<a /gu).length, 1);
+    assert.ok(!page.includes("<b>"));
+  } finally {
+    provider.state.user = user;
+    await service.stop();
+  }
+});
+
+test("a window that was open during the update is asked to reload, and a request the contract does not have is refused", async () => {
   const service = await start();
   try {
-    const typed = (await service.api("auth/sign-in", { method: "POST" })).body;
-    assert.match(typed.confirmation.code, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/u);
-    assert.deepEqual((await service.finish(typed.attemptId, { secret: typed.secret })).body, unknownAttempt);
     const page = await service.begin("page");
-    await service.browse(page);
-    const polled = await service.api(`auth/sign-in/${page.attemptId}`, { method: "POST", body: { secret: page.secret } });
-    assert.deepEqual([polled.status, polled.body.error.code], [404, "unknown_sign_in"]);
-
-    const { done } = await signInByTypedCode(service, provider);
-    assert.equal(done.body.status, "signed_in", "the released Desktop still signs in");
-
-    for (const [path, body] of [["auth/sign-in", { client: "page" }], [`auth/sign-in/${page.attemptId}`, { secret: page.secret }]]) {
-      const early = await service.call(path, { method: "POST", body, headers: { [API_VERSION_HEADER]: "1.1" } });
+    for (const path of ["auth/sign-in", `auth/sign-in/${page.attemptId}`]) {
+      const before = await service.api(path, { method: "POST", ...(path === "auth/sign-in" ? {} : { body: { secret: page.secret } }) });
+      assert.deepEqual([before.status, before.body.error.code, before.body.error.message], [400, "unsupported_version", "Kiroshi was updated. Reload this window, then sign in again."]);
+      const early = await service.call(path, { method: "POST", body: { client: "page" }, headers: { [API_VERSION_HEADER]: "1.1" } });
       assert.deepEqual([early.status, early.body.error.code], [400, "unsupported_version"], `${path} came with API 1.2`);
     }
     for (const [path, body] of [["auth/sign-in", { client: "phone" }], ["auth/sign-in", undefined], [`auth/sign-in/${page.attemptId}`, { secret: page.secret, returnValue: "short" }]]) {

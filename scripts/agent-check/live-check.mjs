@@ -3,7 +3,7 @@
 //
 // Proves every requirement of task 35 against real stock binaries and real Dex OIDC:
 // - Two separate Agents, each alongside its own unmodified T3 Code server (env A and env B),
-//   connecting outbound to a shared Controller (with real Dex OIDC + POST confirmation).
+//   connecting outbound to a shared Controller (with real Dex OIDC).
 // - Enrollment distinct from pairing (zero user access on enrollment), enrollment requests, matching
 //   SHA256 fingerprints, rejection of unenrolled/pending/substituted/version-mismatched Agents.
 // - Server identity confirmation via authenticated RPC connection only (`server_unconfirmed` before
@@ -187,13 +187,11 @@ function openEvents(origin) {
 
 async function signInViaDex(origin, user) {
   const call = api(origin);
-  const started = await call("auth/sign-in", { method: "POST" });
-  const landed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "agent-check", "form-sign-in.mjs"), started.body.authorizationUrl, user.email, user.password])).stdout);
-  const confirmed = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "agent-check", "form-sign-in.mjs"), "--confirm", landed.landed, landed.token, started.body.confirmation.code])).stdout);
-  const done = await call(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
-  if (confirmed.status !== 200 || done.status !== 200 || done.body?.status !== "signed_in") {
-    throw new Error(`Sign-in failed for ${user.email}: ${JSON.stringify({ landed, confirmed, done: done.body })}`);
-  }
+  const headers = { "Kiroshi-Api-Version": "1.2" };
+  const { attemptId, secret, authorizationUrl } = (await call("auth/sign-in", { method: "POST", headers, body: { client: "desktop" } })).body;
+  const { returnValue, ...landed } = JSON.parse((await execAsync(process.execPath, [join(root, "scripts", "agent-check", "form-sign-in.mjs"), authorizationUrl, user.email, user.password])).stdout);
+  const done = await call(`auth/sign-in/${attemptId}`, { method: "POST", headers, body: { secret, returnValue } });
+  if (done.body?.status !== "signed_in") throw new Error(`Sign-in failed for ${user.email}: ${JSON.stringify({ landed, done: done.body })}`);
   return done.body;
 }
 
@@ -344,11 +342,11 @@ async function main() {
   stopCallbacks.push(() => controller.stop());
   const ctrlApi = api(controllerOrigin);
 
-  // Real OIDC + POST confirmation sign-in for owner, Alice, and Bob.
+  // Real OIDC sign-in for owner, Alice, and Bob.
   const owner = await signInViaDex(controllerOrigin, USERS.owner);
   const alice = await signInViaDex(controllerOrigin, USERS.alice);
   const bob = await signInViaDex(controllerOrigin, USERS.bob);
-  check("auth", "owner, Alice, and Bob sign in via live Dex OIDC + POST confirmation", owner.user.owner === true && alice.user.owner === false && bob.user.owner === false, { owner: owner.user.userId, alice: alice.user.userId, bob: bob.user.userId });
+  check("auth", "owner, Alice, and Bob sign in via live Dex OIDC", owner.user.owner === true && alice.user.owner === false && bob.user.owner === false, { owner: owner.user.userId, alice: alice.user.userId, bob: bob.user.userId });
 
   // Direct pairing first for Alice on Server A so we prove replacing a direct Controller pairing via newly approved Agent!
   const directPair = await ctrlApi("pairings", { method: "POST", session: alice.session, body: { link: pairingLink(serverA), environmentId: serverA.environmentId } });
