@@ -70,7 +70,7 @@ async function waitFor(fn, description, timeoutMs = 15_000, intervalMs = 150) {
  */
 async function uiSignIn(session, serviceOrigin, provider, user, { afterSignOut = false } = {}) {
   provider.state.user = user;
-  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller#asked`]);
+  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller/advanced#asked`]);
   await waitFor(
     () =>
       abJson(
@@ -156,7 +156,7 @@ async function main() {
     const signedControllerRoute = await fetchAsset(service.origin, "/controller", watch.identity, { accept: "text/html" });
     record(
       "stock_independence_before_signin",
-      Boolean(watch && rootAsset.status === 200 && configAsset.status === 200 && signedControllerRoute.status === 200 && !signedControllerRoute.body.toString().includes("Kiroshi Controller")),
+      Boolean(watch && rootAsset.status === 200 && configAsset.status === 200 && signedControllerRoute.status === 200 && !signedControllerRoute.body.toString().includes("plugins-view")),
       "Signed Desktop watch and assets work with no Kiroshi session; signed /controller serves build index.html.",
     );
 
@@ -164,7 +164,7 @@ async function main() {
     await uiSignIn(anaSession, service.origin, provider, ANA);
     await ab(anaSession, ["set", "viewport", "1280", "900"]);
     const arrived = await abJson(anaSession, `JSON.stringify({ address: location.href, entries: history.length, kept: Object.keys(sessionStorage) })`);
-    record("page_signs_in_by_itself", arrived.address === `${service.origin}/controller#asked` && arrived.kept.join() === "kiroshi.controller.session", arrived);
+    record("page_signs_in_by_itself", arrived.address === `${service.origin}/controller/advanced#asked` && arrived.kept.join() === "kiroshi.controller.session", arrived);
     const anaRole = await ab(anaSession, ["get", "text", "#account-role"]);
     record("owner_signin_ui", anaRole === "Service owner", `Ana signed in via browser OIDC with role "${anaRole}".`);
 
@@ -180,14 +180,13 @@ async function main() {
       anaSession,
       `JSON.stringify({
         active: document.getElementById("stat-active-base")?.textContent?.trim(),
-        latest: document.getElementById("stat-latest-base")?.textContent?.trim(),
-        pendingVisible: !document.getElementById("pending-update-banner")?.hidden
+        latest: document.getElementById("stat-latest-base")?.textContent?.trim()
       })`,
     );
     await shot(anaSession, "02-owner-base-v1-published.png");
     record(
       "owner_publish_base_v1_and_timing",
-      anaTimingAfterPub1.active === "rev 0" && anaTimingAfterPub1.latest === "rev 1" && anaTimingAfterPub1.pendingVisible,
+      anaTimingAfterPub1.active === "rev 1" && anaTimingAfterPub1.latest === "rev 1",
       anaTimingAfterPub1,
     );
 
@@ -225,7 +224,7 @@ async function main() {
       invalidBaseUi,
     );
 
-    // 4. Second isolated session: Ben (Member) signs in AFTER base rev 1 -> pinned to rev 1.
+    // 4. Second isolated session: Ben (Member) signs in after base rev 1.
     const { sessionToken: benToken } = await uiSignIn(benSession, service.origin, provider, BEN);
     await ab(benSession, ["set", "viewport", "1280", "900"]);
     const benRole = await ab(benSession, ["get", "text", "#account-role"]);
@@ -336,7 +335,7 @@ async function main() {
       },
     );
 
-    // 5. Two-session isolation: Ana signs out & signs in fresh (pinning base rev 1), disables example.notes
+    // 5. Two-session isolation: Ana signs out & signs in fresh, disables example.notes
     // in Ana's personal layer -> Ben's session stays completely unaffected.
     await ab(anaSession, ["click", "#sign-out-btn"]);
     await waitFor(() => abJson(anaSession, `JSON.stringify(!document.getElementById("signin-view")?.hidden)`), "Ana signed out");
@@ -377,9 +376,8 @@ async function main() {
       "Ana disabling example.notes affects only Ana; Ben's effective configuration and personal layers are untouched.",
     );
 
-    // 6. Owner publishes Tightened Base v2 -> Ben's existing session stays on rev 1 with pending banner;
-    // Ben signs in again -> conflict detected, rolled back to rev 1 with visible conflict details;
-    // Ben resolves conflict in personal layer -> advances cleanly to rev 2!
+    // 6. Owner publishes Tightened Base v2 -> conflict detected in Ben's open session, rolled back to rev 1
+    // with visible conflict details; Ben resolves conflict in personal layer -> advances cleanly to rev 2!
     await ab(anaSession, ["click", "#tab-base"]);
     await ab(anaSession, ["click", "#base-load-v2-btn"]);
     await ab(anaSession, ["click", "#base-publish-btn"]);
@@ -388,35 +386,7 @@ async function main() {
       "base rev 2 published",
     );
 
-    await ab(benSession, ["click", "#refresh-btn"]);
-    const benPendingState = await waitFor(
-      () =>
-        abJson(
-          benSession,
-          `JSON.stringify((() => {
-            const banner = document.getElementById("pending-update-banner");
-            if (!banner || banner.hidden) return null;
-            return {
-              active: document.getElementById("stat-active-base")?.textContent?.trim(),
-              latest: document.getElementById("stat-latest-base")?.textContent?.trim(),
-              pendingText: document.getElementById("pending-update-text")?.textContent?.trim(),
-              pendingConflicts: [...document.querySelectorAll("#pending-conflicts-list li")].map((li) => li.textContent)
-            };
-          })())`,
-        ),
-      "Ben pending update banner",
-    );
-    await shot(benSession, "05-member-pending-update-banner.png");
-    record(
-      "published_revision_timing_and_pending_preview",
-      benPendingState.active === "rev 1" && benPendingState.latest === "rev 2" && benPendingState.pendingConflicts.length === 2,
-      benPendingState,
-    );
-
-    // Ben signs out and signs in again -> triggers combined validation against rev 2 -> rollback to rev 1 with visible conflicts!
-    await ab(benSession, ["click", "#sign-out-btn"]);
-    await waitFor(() => abJson(benSession, `JSON.stringify(!document.getElementById("signin-view")?.hidden)`), "Ben signed out");
-    await uiSignIn(benSession, service.origin, provider, BEN, { afterSignOut: true });
+    // It reaches Ben's open session at once. His layers conflict with it, so he keeps rev 1 and sees why.
     const benRollbackState = await waitFor(
       () =>
         abJson(
@@ -432,11 +402,11 @@ async function main() {
             };
           })())`,
         ),
-      "Ben rollback banner on next sign-in",
+      "Ben rollback banner",
     );
-    await shot(benSession, "06-member-conflict-rollback.png");
+    await shot(benSession, "05-member-conflict-rollback.png");
     record(
-      "next_signin_conflict_rollback_visible_details",
+      "published_revision_conflict_rollback_visible_details",
       benRollbackState.active === "rev 1" &&
         benRollbackState.latest === "rev 2" &&
         benRollbackState.conflictCount === "2" &&
@@ -469,7 +439,7 @@ async function main() {
       "Ben resolved conflict and adopted base rev 2",
     );
     await ab(benSession, ["click", "#tab-effective"]);
-    await shot(benSession, "07-member-resolved-v2.png");
+    await shot(benSession, "06-member-resolved-v2.png");
     const benResolvedText = await ab(benSession, ["get", "text", "#effective-tbody"]);
     record(
       "conflict_resolution_adopts_base_v2",
@@ -527,11 +497,10 @@ async function main() {
       `JSON.stringify({
         scrollWidth: document.documentElement.scrollWidth,
         clientWidth: document.documentElement.clientWidth,
-        pendingBannerDisplay: getComputedStyle(document.getElementById("pending-update-banner")).display,
         rollbackBannerDisplay: getComputedStyle(document.getElementById("rollback-banner")).display
       })`,
     );
-    await shot(benSession, "08-member-effective-mobile.png");
+    await shot(benSession, "07-member-effective-mobile.png");
 
     const anaErrors = await ab(anaSession, ["errors"]);
     const benErrors = await ab(benSession, ["errors"]);
@@ -542,7 +511,6 @@ async function main() {
         kbTabState.personalSelected === "true" &&
         kbTabState.personalVisible &&
         mobileOverflow.scrollWidth <= mobileOverflow.clientWidth &&
-        mobileOverflow.pendingBannerDisplay === "none" &&
         mobileOverflow.rollbackBannerDisplay === "none" &&
         (anaErrors === "" || anaErrors.includes("No errors")) &&
         (benErrors === "" || benErrors.includes("No errors")) &&
