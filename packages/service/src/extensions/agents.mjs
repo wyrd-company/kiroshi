@@ -43,7 +43,7 @@ import {
   targetKey,
   targetsOf,
   visibleAgents,
-  withConfirmedPlaces,
+  withConfirmed,
 } from "@wyrd-company/kiroshi-service-contract";
 import { WebSocketServer } from "ws";
 
@@ -1084,8 +1084,8 @@ export function createAgents({
     },
 
     /** Writes where an added plugin runs, with the change's entry in the history, and tells every target. */
-    commitAdded({ policies, bindings, confirmedPlaces, entry }) {
-      Object.assign(stored, { revision: entry.revision, policies, bindings, confirmedPlaces });
+    commitAdded({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
+      Object.assign(stored, { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach });
       stored.changeHistory.push(entry);
       saveAgents();
       this.syncAfterPluginMutation(entry.owner, entry.kind, entry.pluginId);
@@ -1100,7 +1100,8 @@ export function createAgents({
         if (isAssignedAnywhere) {
           // The owner confirmed every place the new version runs, one it could not run before included.
           const model = controllerModel([]);
-          stored.confirmedPlaces = withConfirmedPlaces(model, model, confirmedExposure ?? []).confirmedPlaces;
+          const { confirmedPlaces, confirmedReach } = withConfirmed(model, model, confirmedExposure ?? []);
+          Object.assign(stored, { confirmedPlaces, confirmedReach });
           stored.revision += 1;
           stored.changeHistory.push({
             revision: stored.revision,

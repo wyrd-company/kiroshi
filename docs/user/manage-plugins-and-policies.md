@@ -82,7 +82,7 @@ Use **Policies & Bindings** in `/controller` (or `POST /api/v1/changes`) to coll
 - An Agent tag (`tag`), activating once per matching Agent without duplicate runs when direct and tag bindings overlap.
 - Everywhere (`everywhere`): the Controller and every approved Agent, now and later, where each plugin is meant to run and can.
 
-When a binding targets a host whose ambient operating system reach widened, JavaScript backends wait in `exposure_unconfirmed` until an owner explicitly confirms reach (`reach.confirm`), while zero-import WebAssembly backends keep running.
+The list you confirm names what a plugin's code can read in each place, and confirming it is enough for the plugin to run. When an installation changes later so that code already running there can read more, for example when a Controller also starts to run an Agent, its JavaScript backends wait as `exposure_unconfirmed` until you confirm the wider reach (`reach.confirm`), while zero-import WebAssembly backends keep running. A plugin you add in such a place waits with them.
 
 ## 3. Publish team base configuration layers
 

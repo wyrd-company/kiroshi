@@ -54,7 +54,7 @@ Grants govern only what a plugin may do through Kiroshi's authorized host operat
 | **Agent alone** | Runs in a disposable worker under the Agent's operating system account and can read the Agent store (Agent key and every client session paired through that Agent), plus host files, processes and loopback services reachable by that account (and T3 Code server state if both share one OS account). | Zero imports, bounded 32-bit linear `memory`; acts exclusively through Controller-authorized host operations. |
 | **Combined mode (Controller + Agent on one account)** | Both role stores are readable by a JavaScript backend running on either target because both roles share one operating system account. | Zero imports, bounded 32-bit linear `memory`; acts exclusively through Controller-authorized host operations. |
 
-When a role change widens the stores a target's operating system account can read, JavaScript backends on that target are held as `unavailable` (`exposure_unconfirmed`) until an owner confirms the wider reach. Authorized WebAssembly backends on the same target continue running unaffected.
+When a role change widens the stores a target's operating system account can read, JavaScript backends on that target are held as `unavailable` (`exposure_unconfirmed`) until an owner confirms the wider reach with `reach.confirm`. A list an owner confirms while placing plugins confirms the reach it names as well, unless a JavaScript backend that it leaves out is held on that target. Authorized WebAssembly backends on the same target continue running unaffected.
 
 ## Backend contract versions
 

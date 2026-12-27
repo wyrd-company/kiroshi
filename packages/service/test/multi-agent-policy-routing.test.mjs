@@ -585,7 +585,7 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
   }
 });
 
-test("combined mode matches separate mode: same access decisions, reach confirmation hold for JS vs Wasm, and unavailability without authority gain", async () => {
+test("combined mode matches separate mode: same access decisions, one confirmation that names both stores, and unavailability without authority gain", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -621,21 +621,12 @@ test("combined mode matches separate mode: same access decisions, reach confirma
 
     await applyOwnerChange(controller, anaSession, { kind: "policy.put", policy: "team", plugins: ["example.notes"] });
     await applyOwnerChange(controller, anaSession, { kind: "policy.put", policy: "server-tools", plugins: ["example.probe"] });
-    await applyOwnerChange(controller, anaSession, { kind: "binding.create", policy: "team", selector: { kind: "controller" } });
+    // In combined mode JS on the Controller reads both stores. The list says so, and confirming it is enough.
+    const bindNotes = { kind: "binding.create", policy: "team", selector: { kind: "controller" } };
+    const listed = (await applyOwnerChange(controller, anaSession, bindNotes, { autoConfirm: false })).body.exposure;
+    assert.deepEqual(listed.map(({ pluginId, reach }) => [pluginId, reach.stores]), [["example.notes", ["controller", "agent"]]]);
+    await applyOwnerChange(controller, anaSession, bindNotes);
     await applyOwnerChange(controller, anaSession, { kind: "binding.create", policy: "server-tools", selector: { kind: "agent", agentId: agentCId } });
-
-    // In combined mode, reach is ["controller", "agent"]: JS on Controller requires `reach.confirm`
-    // (`exposure_unconfirmed`), while Wasm on Agent C is unaffected by reach confirmation!
-    const jsHeld = await controller.v1("calls", {
-      method: "POST",
-      session: anaSession,
-      body: { callId: "c-comb-js-held", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { text: "held" } },
-    });
-    assert.equal(jsHeld.status, 503);
-    assert.equal(jsHeld.body.error.reason, "exposure_unconfirmed");
-
-    // Confirm combined reach on Controller -> JS plugin activates!
-    await applyOwnerChange(controller, anaSession, { kind: "reach.confirm", target: { kind: "controller" }, stores: ["agent"] });
     const jsActive = await controller.v1("calls", {
       method: "POST",
       session: anaSession,

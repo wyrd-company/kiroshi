@@ -75,7 +75,7 @@ export interface ControllerModel {
   /** Users who are service owners. */
   readonly owners: readonly Identifier[];
   readonly controller: TargetFacts & { readonly runtime: Runtime };
-  /** The role stores an owner last confirmed for each target, keyed `controller` or by Agent ID. A target with no entry has its own role's store confirmed. */
+  /** The role stores an owner last confirmed for each target, with a change of roles or with a list that named them, keyed `controller` or by Agent ID. A target with no entry has its own role's store confirmed. */
   readonly confirmedReach: Readonly<Record<string, readonly Store[]>>;
   /**
    * The plugins an owner confirmed on each target, keyed the same way. `applyChange` and `addPlugin`

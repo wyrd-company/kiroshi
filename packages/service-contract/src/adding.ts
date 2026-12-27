@@ -3,7 +3,7 @@
 // package, checks it as any upgrade (`checkPinCompatibility`), publishes a team base revision with
 // the plugin's `enabled`, and approves its required permissions for the owner who added it.
 import { assignedPlugins, failedRequirement, labeledAgentTarget, targetKey, targetsOf } from "./assignment.ts";
-import { denyUnlessOwner, exposure, pin, place, refusal, sameExposure, withConfirmedPlaces } from "./changes.ts";
+import { denyUnlessOwner, exposure, pin, place, refusal, sameExposure, withConfirmed } from "./changes.ts";
 import type { ChangeActor } from "./changes.ts";
 import type { AgentModel, ControllerModel, PluginRelease } from "./model.ts";
 import type { ApiError, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, Revision } from "./schema.generated.ts";
@@ -87,5 +87,5 @@ export function addPlugin(state: ControllerModel, actor: ChangeActor, request: P
   if (!sameExposure(request.confirm, current)) return fail(refusal("exposure_unconfirmed", [pluginId], "What this plugin's code can reach changed since you opened it. Review it again.", { exposure: current, revision: state.revision }));
   if (request.expectedRevision !== state.revision) return fail(refusal("revision_conflict", ["assignment"], "Where plugins run changed since you opened this plugin. Review it again."));
   const revision = state.revision + 1;
-  return { outcome: "result", result: { requestId: request.requestId, pluginId, version, revision, baseRevision: context.baseRevision + 1 }, state: withConfirmedPlaces(state, { ...after, revision }, current) };
+  return { outcome: "result", result: { requestId: request.requestId, pluginId, version, revision, baseRevision: context.baseRevision + 1 }, state: withConfirmed(state, { ...after, revision }, current) };
 }

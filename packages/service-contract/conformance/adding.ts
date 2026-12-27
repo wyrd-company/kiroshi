@@ -145,6 +145,10 @@ const request: PluginAddRequest = { requestId: "add-1", stagedId: "stage-1", pla
 const result: PluginAddResult = { requestId: "add-1", pluginId: "example.links", version: "1.2.0", revision: bound.revision + 1, baseRevision: 4 };
 const refused = (reason: string, names: readonly string[], current: object = {}) => ({ error: { code: "refused", reason, names, ...current } });
 const probeAt = (version: string): Partial<AddContext> => ({ staged: { pluginId: "example.probe", release: { ...probe.releases[0]!, version } } });
+/** The Controller and an Agent under one account, with nothing placed yet, and after a change of roles under `example.notes`. */
+const combined: ControllerModel = { ...installed, revision: bound.revision, controller: { ...installed.controller, reach: ["controller", "agent"] } };
+const held: ControllerModel = { ...bound, controller: { ...bound.controller, reach: ["controller", "agent"], active: [] } };
+const readsBoth: ExposureItem = { ...onController, reach: { kind: "account", stores: ["controller", "agent"] } };
 const joined: ControllerModel = { ...bound, revision: bound.revision + 1, agents: [...bound.agents, agent("agent-c", "env-c", "linux")] };
 const others = { controller: { "example.notes": "active (team:controller)" }, a: "active (server-tools:tag:build; server-tools:agent:agent-a)", b: "active (server-tools:tag:build)" } as const;
 
@@ -163,6 +167,24 @@ export const addCases: readonly AddCase[] = [
     request: { ...request, places: [{ kind: "agent", agentId: "agent-b" }], use: "off", confirm: [onB] },
     expect: { result },
     after: { controller: others.controller, "agent-a": { "example.probe": others.a }, "agent-b": { "example.probe": others.b, "example.links": "active (managed-1:agent:agent-b)" } },
+  },
+  {
+    name: "in combined mode the one list, which names both stores, turns the plugin on",
+    state: combined,
+    request: { ...request, confirm: [readsBoth, onA, onB] },
+    expect: { result },
+    after: { controller: { "example.links": "active (managed-1:everywhere)" }, "agent-a": { "example.links": "active (managed-1:everywhere)" }, "agent-b": { "example.links": "active (managed-1:everywhere)" } },
+  },
+  {
+    name: "a plugin that a change of roles holds there keeps the added one waiting beside it",
+    state: held,
+    request: { ...request, confirm: [readsBoth, onA, onB] },
+    expect: { result },
+    after: {
+      controller: { "example.notes": "inactive exposure_unconfirmed (team:controller)", "example.links": "inactive exposure_unconfirmed (managed-1:everywhere)" },
+      "agent-a": { "example.probe": others.a, "example.links": "active (managed-1:everywhere)" },
+      "agent-b": { "example.probe": others.b, "example.links": "active (managed-1:everywhere)" },
+    },
   },
   { name: "a plugin with only a browser bundle has nothing to confirm", state: bound, request: { ...request, confirm: [] }, context: { staged: { pluginId: "example.theme", release: theme.releases[0]! } }, expect: { result: { ...result, pluginId: "example.theme", version: "1.0.0" } } },
   { name: "repeating a request returns the first result, whatever changed since", state: joined, request, context: { staged: undefined, baseRevision: 4, earlier: result }, expect: { result } },
