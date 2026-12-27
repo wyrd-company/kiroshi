@@ -43,7 +43,7 @@ import type {
   PlaceOption,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
-import { addCases, addContext, placeOptionCases } from "./adding.ts";
+import { addCases, addContext, confirmationStates, placeOptionCases } from "./adding.ts";
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
@@ -127,6 +127,19 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   }
   for (const entry of placeOptionCases) {
     register(`place options: ${entry.name}`, () => assert.deepEqual(implementation.placeOptions(entry.state, entry.pluginId, entry.release), entry.expect));
+  }
+  for (const { name, state, pluginId, release } of confirmationStates) {
+    register(`add: every choice of places is confirmed as it was listed: ${name}`, () => {
+      const options = implementation.placeOptions(state, pluginId, release).filter((option) => option.state === "available");
+      const selectors = options.map(({ target }) => (target.kind === "controller" ? ({ kind: "controller" } as const) : ({ kind: "agent", agentId: target.agentId } as const)));
+      const choices = [options.map(() => true), ...Array.from({ length: 2 ** options.length }, (_, bits) => options.map((_option, index) => (bits & (1 << index)) !== 0))];
+      for (const [index, chosen] of choices.entries()) {
+        const confirm = options.flatMap((option, place) => ((chosen[place] || option.byPolicy) && option.exposure ? [option.exposure] : []));
+        const places = index === 0 ? ("everywhere" as const) : selectors.filter((_selector, place) => chosen[place]);
+        const outcome = implementation.addPlugin(state, { userId: "ana" }, { requestId: "add-1", stagedId: "stage-1", places, use: "on", confirm, expectedRevision: state.revision, expectedBaseRevision: 3 }, { ...addContext, staged: { pluginId, release } });
+        assert.equal(outcome.outcome, "result", `${JSON.stringify(places)}: ${JSON.stringify(outcome)}`);
+      }
+    });
   }
   for (const entry of addCases) {
     register(`add: ${entry.name}`, () => {

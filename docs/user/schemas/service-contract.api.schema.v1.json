@@ -1251,7 +1251,8 @@
           "properties": {
             "target": { "$ref": "#/$defs/LabeledTarget" },
             "state": { "const": "available" },
-            "exposure": { "$ref": "#/$defs/ExposureItem", "description": "Absent for a plugin without a backend, which runs no code there." }
+            "byPolicy": { "const": true, "description": "Present when an owner's own policy runs the plugin here, whatever places are chosen." },
+            "exposure": { "$ref": "#/$defs/ExposureItem", "description": "Absent when running it here exposes nothing new: the plugin has no backend, or this version runs here already." }
           },
           "required": ["target", "state"],
           "additionalProperties": false
@@ -1309,7 +1310,7 @@
         "stagedId": { "$ref": "#/$defs/Identifier" },
         "places": { "$ref": "#/$defs/Places" },
         "use": { "enum": ["on", "off"], "description": "`on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`." },
-        "confirm": { "type": "array", "items": { "$ref": "#/$defs/ExposureItem" }, "description": "The `exposure` of each chosen place, in the order of the staged plugin's `places`; for `everywhere`, of each available one." },
+        "confirm": { "type": "array", "items": { "$ref": "#/$defs/ExposureItem" }, "description": "The `exposure` of each place that is chosen or marked `byPolicy`, in the order of the staged plugin's `places`; for `everywhere`, of each available one." },
         "expectedRevision": { "$ref": "#/$defs/Revision", "description": "The assignment revision `confirm` was listed at." },
         "expectedBaseRevision": { "$ref": "#/$defs/Revision", "description": "The team base revision the caller read." }
       },

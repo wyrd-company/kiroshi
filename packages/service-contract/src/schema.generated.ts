@@ -899,7 +899,9 @@ export type Places = "everywhere" | readonly (ControllerSelector | AgentSelector
 export type PlaceOption = {
   readonly target: LabeledTarget;
   readonly state: "available";
-  /** Absent for a plugin without a backend, which runs no code there. */
+  /** Present when an owner's own policy runs the plugin here, whatever places are chosen. */
+  readonly byPolicy?: true;
+  /** Absent when running it here exposes nothing new: the plugin has no backend, or this version runs here already. */
   readonly exposure?: ExposureItem;
 } | {
   readonly target: LabeledTarget;
@@ -942,7 +944,7 @@ export interface PluginAddRequest {
   readonly places: Places;
   /** `on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`. */
   readonly use: "on" | "off";
-  /** The `exposure` of each chosen place, in the order of the staged plugin's `places`; for `everywhere`, of each available one. */
+  /** The `exposure` of each place that is chosen or marked `byPolicy`, in the order of the staged plugin's `places`; for `everywhere`, of each available one. */
   readonly confirm: readonly ExposureItem[];
   /** The assignment revision `confirm` was listed at. */
   readonly expectedRevision: Revision;
