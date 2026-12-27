@@ -93,7 +93,7 @@ export function writePlugin(scratch, version, { load = "", manifest = {}, backen
 }
 
 export const stage = async (controller, session, body) => {
-  const staged = await controller.api("plugins/stage", { method: "POST", session, body });
+  const staged = await controller.api("plugins/stage", { method: "POST", session, body, headers: CONTRACT_HEADERS });
   assert.equal(staged.status, 201, JSON.stringify(staged.body));
   return staged.body;
 };

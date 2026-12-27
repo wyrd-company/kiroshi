@@ -1,4 +1,4 @@
-import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue, placeOptions, pluginRelease } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
@@ -8,7 +8,7 @@ import { isNpmPackageName, NPM_REGISTRY, PackageSourceError } from "../plugins/s
 const CATALOG_VERSION = "1.2";
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 
-export function createCatalogApi({ agents, configuration, plugins, authenticate, malformed, RequestError }) {
+export function createCatalogApi({ adding, plugins, authenticate, malformed, RequestError }) {
   const npm = createNpmCatalog();
   const failure = (error) => new RequestError(apiErrorHttpStatus(error), error);
 
@@ -63,8 +63,6 @@ export function createCatalogApi({ agents, configuration, plugins, authenticate,
       }
 
       const { stagedId, manifest, exposure } = staged;
-      const model = agents.getControllerModel(user.userId);
-      const release = pluginRelease(manifest);
       const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
       return [201, {
         stagedId,
@@ -72,10 +70,7 @@ export function createCatalogApi({ agents, configuration, plugins, authenticate,
         access: manifest.access,
         hasFrontend: manifest.frontend !== undefined,
         ...(manifest.backend && { controllerReach }),
-        placeKinds: release.places,
-        places: placeOptions(model, manifest.pluginId, release),
-        revision: model.revision,
-        baseRevision: configuration.latestBaseRevision(),
+        ...adding.review(user, stagedId),
       }];
     },
   };
