@@ -131,7 +131,7 @@ node scripts/capture-docs/capture.mjs --build <out>
 | [`web/kiroshi/sign-in.tsx`](web/kiroshi/sign-in.tsx) | The card in Settings, the sidebar line, the question about the account and the link's receiver |
 | [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) | The exchange with the Controller, and what the window keeps in `localStorage` for each Controller origin: the session, the last account and the pending sign-in |
 
-`packages/service/test/desktop-signin.test.mjs` runs the runtime against a real Controller and a synthetic provider. When a new release changes how Desktop passes a pairing link on, finish one sign-in in that Desktop.
+`packages/service/test/desktop-signin.test.mjs` runs the runtime against a real Controller and a synthetic provider. [`web/kiroshi/sign-in-link.browser.test.tsx`](web/kiroshi/sign-in-link.browser.test.tsx) opens links in the derived coordinator, and runs with upstream's `browser` suite. When a new release changes how Desktop passes a pairing link on, finish one sign-in in that Desktop.
 
 ### Identity and notices
 
