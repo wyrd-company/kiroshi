@@ -203,6 +203,39 @@ test("a session restores on its own Controller and is never sent to another one"
   assert.equal(unreadableB.getState().status, "signed-out");
 });
 
+test("a bundle that fails to load, belongs to another plugin or declares what the contract refuses is recorded", async (t) => {
+  const { createLiveActivation } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3780";
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+  const plugin = (pluginId) => ({ pluginId, version: "1.0.0", integrity: "sha512", bundlePath: `/${pluginId}`, apiBundlePath: pluginId, runtime: null, activeTargets: [{ kind: "controller" }], grants: { required: [], optional: [], granted: [], missingRequired: [] } });
+  const definition = (pluginId, contractVersion = "1.0") => ({ default: { pluginId, contractVersion, contributions: [] } });
+  const bundles = {
+    "example.good": () => definition("example.good"),
+    "example.broken": () => { throw new SyntaxError("Unexpected token"); },
+    "example.other": () => definition("example.good"),
+    "example.newer": () => definition("example.newer", "9.0"),
+  };
+  const activation = createLiveActivation({
+    storage: memoryStorage(),
+    fetch: async (input) => {
+      const { pathname } = new URL(input, origin);
+      if (pathname === "/kiroshi-config.json") return jsonResponse(200, serviceConfig(origin));
+      if (pathname === "/api/auth/session") return jsonResponse(200, { user });
+      return jsonResponse(200, { revision: 1, user, plugins: Object.keys(bundles).map(plugin), suspended: [] });
+    },
+    webSocket: fakeSocketFactory().open,
+    loadModule: async ({ pluginId }) => bundles[pluginId](),
+    onDefinitionsChange: () => {},
+  });
+  t.after(() => activation.close());
+  await activation.start();
+  assert.equal(await activation.setSession("session-token"), true);
+  const recorded = Object.fromEntries(activation.getState().loadDiagnostics.map(({ pluginId, message }) => [pluginId, message]));
+  assert.deepEqual(Object.keys(recorded).sort(), ["example.broken", "example.newer", "example.other"]);
+  assert.equal(recorded["example.broken"], "Unexpected token");
+  assert.match(recorded["example.newer"], /9\.0/u);
+});
+
 test("hidden widgets belong to one user on one Controller, and a plugin with the wrong ID does not load", async (t) => {
   const { createLiveActivation, KIROSHI_HIDDEN_STORAGE_KEY } = await loadActivationHarness(t);
   const storage = memoryStorage();

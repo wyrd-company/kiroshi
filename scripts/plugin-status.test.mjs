@@ -23,7 +23,7 @@ const installed = (pluginId, { places = [CONTROLLER], required = [], granted = r
 });
 
 /** The rows for these plugins, all on unless `off` names them. */
-function rows(plugins, { off = [], named = [], conflicts = [], owner = false, status = "signed-in", suspended = {} } = {}) {
+function rows(plugins, { off = [], named = [], conflicts = [], owner = false, status = "signed-in", suspended = {}, notLoaded = [], failures = [] } = {}) {
   const ids = [...plugins.map(({ pluginId }) => pluginId), ...named];
   const configuration = {
     base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } } },
@@ -32,7 +32,7 @@ function rows(plugins, { off = [], named = [], conflicts = [], owner = false, st
     effective: { plugins: Object.fromEntries(ids.map((id) => [id, { enabled: !off.includes(id), settings: {} }])) },
     conflicts,
   };
-  return pluginRows({ configuration, plugins }, { status, user: { userId: "ana", owner }, suspendedByPlugin: suspended });
+  return pluginRows({ configuration, plugins }, { status, user: { userId: "ana", owner }, suspendedByPlugin: suspended, loadDiagnostics: notLoaded }, failures);
 }
 const statusOf = (plugin, options) => rows([plugin], options)[0].status;
 const said = ({ label, problem }) => [label, problem];
@@ -100,6 +100,22 @@ describe("the state of a plugin", () => {
     const suspended = { child: { pluginId: "child", reason: "plugin-disabled", detail: "dependency_plugin_disabled", dependency: "notes" } };
     const child = rows([installed("child"), installed("notes")], { off: ["notes"], suspended }).find(({ pluginId }) => pluginId === "child");
     assert.deepEqual(said(child.status), ["Unavailable", "It needs NOTES, which does not work for you right now."]);
+  });
+
+  test("a plugin whose part in T3 Code did not load says so, apart from one that cannot be reached", () => {
+    const notLoaded = [{ pluginId: "notes", version: "1.0.0", message: "Unexpected token" }];
+    const status = statusOf(installed("notes"), { notLoaded });
+    assert.deepEqual([...said(status), status.tone], ["Not loaded", "Its part in T3 Code did not load. What it adds to this window is missing.", "warning"]);
+    assert.match(status.notice.text, /Reload T3 Code to try again.*What went wrong: Unexpected token$/u);
+    // What stops the plugin itself comes first.
+    assert.equal(statusOf(installed("notes", { places: [server("lab", "agent_disconnected")] }), { notLoaded }).label, "Offline");
+    assert.equal(statusOf(installed("other"), { notLoaded }).label, "On");
+  });
+
+  test("a widget or field that stopped is named on a plugin that works", () => {
+    const failures = [{ pluginId: "notes", title: "Summary" }, { pluginId: "notes", title: "Summary" }, { pluginId: "notes", title: "Mood" }, { pluginId: "other", title: "Else" }];
+    assert.deepEqual(said(statusOf(installed("notes"), { failures })), ["On", "Summary and Mood do not work in this window."]);
+    assert.deepEqual(said(statusOf(installed("other", { places: [CONTROLLER, server("lab", "agent_disconnected")] }), { failures })), ["On", "Else does not work in this window. Not on lab, which is offline."]);
   });
 
   test("everything that is on is paused while the Controller does not answer", () => {

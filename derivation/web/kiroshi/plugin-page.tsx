@@ -12,6 +12,7 @@ import { Switch } from "../../components/ui/switch";
 import { createSettingsSectionScope, type ContributionState, type RegisteredContribution, type UnavailableReason } from "../frontend-extensions/index.ts";
 import type { LiveActivationState } from "./activation.ts";
 import { useSuspendedContributions } from "./activation-react.ts";
+import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, placeName, placeStatus, pluginRows, publisherOf } from "./plugin-status.ts";
 import { grantedRequired, missingAccess, needsRepair, savedSettings, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
@@ -78,6 +79,31 @@ function AccessRequest({ plugin, title, missing, disabled, error }: { plugin: In
         <Problem>{error}</Problem>
       </div>
     </SettingsSection>
+  );
+}
+
+/** The widgets and thread fields that stopped. They leave nothing where they would be. */
+function StoppedParts({ failures }: { failures: readonly ContributionFailure[] }) {
+  if (failures.length === 0) return null;
+  // A widget can stop in two windows at once.
+  const parts = [...new Map(failures.map((failure) => [failure.qualifiedId, failure])).values()];
+  return (
+    <Banner
+      variant="warning"
+      title="Some of what it adds to T3 Code does not work"
+      action={
+        <Button size="sm" variant="outline" onClick={() => failures.forEach(({ retry }) => retry())}>
+          Try again
+        </Button>
+      }
+      data-kiroshi-stopped-parts=""
+    >
+      <ul className="space-y-1">
+        {parts.map(({ qualifiedId, title, message }) => (
+          <li key={qualifiedId}>{`${title}: ${message}`}</li>
+        ))}
+      </ul>
+    </Banner>
   );
 }
 
@@ -305,7 +331,8 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
 export function PluginPage({ pluginId, activation, settings }: { pluginId: string; activation: LiveActivationState; settings: PluginSettingsState }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef(false);
-  const row = pluginRows(settings, activation).find((entry) => entry.pluginId === pluginId);
+  const failures = useContributionFailures().filter((failure) => failure.pluginId === pluginId);
+  const row = pluginRows(settings, activation, failures).find((entry) => entry.pluginId === pluginId);
   const { enabled, unsaved } = shownValues(settings, pluginId);
   const plugin = row?.plugin;
   // The request stands while the Controller does not answer, and its buttons wait for it.
@@ -359,6 +386,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
           <p>{status.notice.text}</p>
         </Banner>
       ) : null}
+      <StoppedParts failures={failures} />
       {plugin && waiting ? <AccessRequest plugin={plugin} title={title} missing={asked} disabled={disabled} error={problem} /> : null}
       <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
       {plugin ? <AccessSection plugin={plugin} asked={asked} disabled={disabled} error={waiting ? undefined : problem} /> : null}

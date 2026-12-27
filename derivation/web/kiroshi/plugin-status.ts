@@ -1,6 +1,7 @@
 // What Settings → Plugins says of each plugin and of each place it runs, in the words the Controller's own
 // page uses (packages/service/src/extensions/ui/words.js). The plugin settings design gives the states. Pure.
 import type { LiveActivationState } from "./activation.ts";
+import type { ContributionFailure } from "./contribution-failures.ts";
 import { configuredPlugins, missingAccess, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
 
 export type Tone = "success" | "warning" | "secondary";
@@ -136,8 +137,22 @@ export function pluginTitle({ schemas }: ConfigurationView, pluginId: string): s
   return (Object.hasOwn(schemas, pluginId) ? schemas[pluginId]!.title : undefined) ?? pluginId;
 }
 
+/** What is wrong with a plugin that runs, in the window that shows this. */
+function windowStatus(running: PluginStatus, pluginId: string, { loadDiagnostics }: LiveActivationState, failures: readonly Pick<ContributionFailure, "pluginId" | "title">[]): PluginStatus {
+  const failure = loadDiagnostics.find((diagnostic) => diagnostic.pluginId === pluginId);
+  if (failure !== undefined) {
+    const missing = "What it adds to this window is missing.";
+    const text = `${missing} Reload T3 Code to try again, and tell a service owner when that does not help. What went wrong: ${failure.message}`;
+    return { label: "Not loaded", tone: "warning", problem: `Its part in T3 Code did not load. ${missing}`, needsPerson: false, notice: { title: "Its part in T3 Code did not load", text } };
+  }
+  const stopped = [...new Set(failures.filter((entry) => entry.pluginId === pluginId).map(({ title }) => title))];
+  if (stopped.length === 0) return running;
+  const problem = `${listed(stopped)} ${stopped.length === 1 ? "does" : "do"} not work in this window.`;
+  return { ...running, problem: running.problem === null ? problem : `${problem} ${running.problem}` };
+}
+
 /** The first state that applies, in the order of the plugin settings design. */
-function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | undefined, pluginId: string, activation: LiveActivationState): PluginStatus {
+function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | undefined, pluginId: string, activation: LiveActivationState, failures: readonly Pick<ContributionFailure, "pluginId" | "title">[]): PluginStatus {
   const enabled = Object.hasOwn(configuration.effective.plugins, pluginId) && configuration.effective.plugins[pluginId]!.enabled;
   const missing = plugin ? null : "Your settings name this plugin, but it is not installed.";
   if (!enabled) return { label: "Off", tone: "secondary", problem: missing, needsPerson: false };
@@ -148,15 +163,20 @@ function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | un
   const status = runningStatus(plugin, activation.user?.owner === true);
   // Only the activation knows about the plugins that a plugin needs.
   const dependency = activation.suspendedByPlugin[pluginId]?.dependency;
-  return status.label === "On" && dependency !== undefined ? unavailable(`It needs ${pluginTitle(configuration, dependency)}, which does not work for you right now.`) : status;
+  if (status.label !== "On") return status;
+  if (dependency !== undefined) return unavailable(`It needs ${pluginTitle(configuration, dependency)}, which does not work for you right now.`);
+  return windowStatus(status, pluginId, activation, failures);
 }
 
-/** Every installed plugin and every one the configuration names: those that wait for the person first, then by title. */
-export function pluginRows({ configuration, plugins }: PluginSettingsState, activation: LiveActivationState): readonly PluginRow[] {
+/**
+ * Every installed plugin and every one the configuration names: those that wait for the person first,
+ * then by title. `failures` are the widgets and thread fields that stopped in this window.
+ */
+export function pluginRows({ configuration, plugins }: PluginSettingsState, activation: LiveActivationState, failures: readonly Pick<ContributionFailure, "pluginId" | "title">[] = []): readonly PluginRow[] {
   if (configuration === null) return [];
   const rows = [...new Set([...plugins.map(({ pluginId }) => pluginId), ...configuredPlugins(configuration)])].map((pluginId): PluginRow => {
     const plugin = plugins.find((entry) => entry.pluginId === pluginId);
-    const status = statusOf(configuration, plugin, pluginId, activation);
+    const status = statusOf(configuration, plugin, pluginId, activation, failures);
     const refused = activation.status !== "reconnecting" && configuration.conflicts.some((conflict) => conflict.pluginId === pluginId);
     return {
       pluginId,

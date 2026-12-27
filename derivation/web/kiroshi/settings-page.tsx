@@ -13,6 +13,7 @@ import { WorkspaceBreadcrumbItem, WorkspaceBreadcrumbSeparator } from "../../com
 import { cn } from "../../lib/utils";
 import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
+import { useContributionFailures } from "./contribution-failures.ts";
 import { PluginPage } from "./plugin-page.tsx";
 import { pluginRows, pluginTitle, type PluginRow } from "./plugin-status.ts";
 import type { PluginSettingsState } from "./plugin-settings.ts";
@@ -150,7 +151,7 @@ function ListedPlugin({ row: { pluginId, title, description, status } }: { row: 
 
 function PluginList({ activation, settings }: { activation: LiveActivationState; settings: PluginSettingsState }) {
   const owner = activation.user?.owner === true;
-  const rows = pluginRows(settings, activation);
+  const rows = pluginRows(settings, activation, useContributionFailures());
   // Coming back from a plugin's page, the focus is on that plugin again.
   useEffect(() => {
     const pluginId = takeReturningPlugin();

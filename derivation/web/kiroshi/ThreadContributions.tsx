@@ -31,9 +31,11 @@ import {
   useKiroshiActivationState,
   usePluginSuspensionReason,
 } from "./activation-react.ts";
+import { HIDDEN_WHEN_EMPTY, useFailureReport } from "./contribution-failures.ts";
 import type { PluginSettingsHostCalls } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
+import { cn } from "../../lib/utils";
 import {
   useRightPanelStore,
   type RightPanelSurface,
@@ -76,6 +78,7 @@ export function ContributionView<P extends Point>({
   onFocusLeave,
   onStateChange,
   settingsCalls,
+  quiet = false,
 }: {
   contribution: RegisteredContribution<P>;
   scope: ScopeByPoint[P];
@@ -85,6 +88,8 @@ export function ContributionView<P extends Point>({
   onStateChange?: ((state: ContributionState) => void) | undefined;
   /** The settings writes only a settings section can make. */
   settingsCalls?: PluginSettingsHostCalls | undefined;
+  /** Leaves a failure to the plugin's page in Settings, for what shows without the person opening it. */
+  quiet?: boolean;
 }) {
   const view = useRef<HostedView<P> | null>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -116,7 +121,7 @@ export function ContributionView<P extends Point>({
         }
       },
       onFocusLeave: () => {
-        if (latestState?.status === "failed" || latestState?.status === "unavailable") {
+        if (!quiet && (latestState?.status === "failed" || latestState?.status === "unavailable")) {
           // The notice belongs to React and may not exist until the next commit.
           pendingFailureFocus.current = latestState;
           const doc = element.ownerDocument;
@@ -195,27 +200,25 @@ export function ContributionView<P extends Point>({
 
   const failure = state.status === "failed" ? state : null;
   const unavailable = state.status === "unavailable" ? state : null;
+  const failureText = failure && (failure.message || (failure.code === "mount-timeout" ? "It took too long to load." : "The extension stopped working."));
+  useFailureReport(contribution, quiet ? failureText : null, () => view.current?.retry());
   return (
     <>
       <div ref={container} tabIndex={-1} />
       {state.status === "mounting" ? (
         <p role="status">Loading {contribution.title}…</p>
       ) : null}
-      {unavailable ? (
+      {unavailable && !quiet ? (
         <div ref={notice} tabIndex={-1} role="status" data-kiroshi-unavailable={unavailable.reason}>
           <p>
             {contribution.title} {UNAVAILABLE_TEXT[unavailable.reason]}
           </p>
         </div>
       ) : null}
-      {failure ? (
+      {failure && !quiet ? (
         <div ref={notice} tabIndex={-1} role="status">
           <p>
-            {contribution.title}.{" "}
-            {failure.message ||
-              (failure.code === "mount-timeout"
-                ? "It took too long to load."
-                : "The extension stopped working.")}
+            {contribution.title}. {failureText}
           </p>
           <button
             type="button"
@@ -260,30 +263,39 @@ export function KiroshiDetailsWidgets({
 
   if (widgets.length === 0) return null;
   return (
-    <div className="space-y-2 border-t p-2" data-kiroshi-details-widgets>
+    <div className={cn("space-y-2 border-t p-2", HIDDEN_WHEN_EMPTY)} data-kiroshi-details-widgets>
       {widgets.map((widget) => (
-        <div key={widget.qualifiedId} data-kiroshi-details-widget={widget.qualifiedId}>
-          <ContributionView<"thread-details-widget">
-            contribution={widget}
-            scope={scope}
-            onFocusLeave={(element) =>
-              element.ownerDocument
-                .querySelector<HTMLElement>(
-                  "[data-thread-details-panel] button:not([disabled])",
-                )
-                ?.focus()
-            }
-          />
-          <button
-            type="button"
-            className="mt-1 text-xs text-muted-foreground underline"
-            aria-label={`Hide ${widget.title}`}
-            onClick={() => hideWidget(widget)}
-          >
-            Hide widget
-          </button>
-        </div>
+        <DetailsWidget key={widget.qualifiedId} widget={widget} scope={scope} />
       ))}
+    </div>
+  );
+}
+
+function DetailsWidget({ widget, scope }: { widget: RegisteredContribution<"thread-details-widget">; scope: ScopeByPoint["thread-details-widget"] }) {
+  const [status, setStatus] = useState<ContributionState["status"]>("mounting");
+  return (
+    <div hidden={status === "failed"} data-kiroshi-details-widget={widget.qualifiedId}>
+      <ContributionView<"thread-details-widget">
+        quiet
+        contribution={widget}
+        scope={scope}
+        onStateChange={(next) => setStatus(next.status)}
+        onFocusLeave={(element) =>
+          element.ownerDocument
+            .querySelector<HTMLElement>(
+              "[data-thread-details-panel] button:not([disabled])",
+            )
+            ?.focus()
+        }
+      />
+      <button
+        type="button"
+        className="mt-1 text-xs text-muted-foreground underline"
+        aria-label={`Hide ${widget.title}`}
+        onClick={() => hideWidget(widget)}
+      >
+        Hide widget
+      </button>
     </div>
   );
 }
