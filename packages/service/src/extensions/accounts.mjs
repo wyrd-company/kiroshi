@@ -4,6 +4,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 
+import { signOutPerson } from "@wyrd-company/kiroshi-service-contract";
+
 import { readRecord, writeRecord } from "./store.mjs";
 
 export const SESSION_PREFIX = "kiroshi_";
@@ -12,6 +14,8 @@ export const ADAPTER_PREFIX = "kadapter_";
 /** How long a revoked or expired session is remembered, so a caller learns why it no longer works. */
 const REMEMBER_MS = 24 * 60 * 60 * 1000;
 const APPROVAL_REQUEST_TTL_MS = 5 * 60 * 1000;
+/** How exactly a person's last request is recorded: the store is written at most this often for it. */
+const SEEN_MS = 60 * 1000;
 
 const digest = (token) => createHash("sha256").update(token).digest("hex");
 
@@ -50,6 +54,13 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
     writeRecord(threadSessionsFile, threadSessions);
   };
   const saveAdapters = () => writeRecord(adaptersFile, adapters);
+  const isLive = (session) => session.revokedAt === undefined && session.expiresAt > clock();
+  const saw = (user) => {
+    const now = clock();
+    if (user.lastSeenAt !== undefined && now - Date.parse(user.lastSeenAt) < SEEN_MS) return;
+    user.lastSeenAt = new Date(now).toISOString();
+    writeRecord(usersFile, users);
+  };
   const publicUser = (user) => ({ userId: user.userId, name: user.name ?? null, email: user.email ?? null, issuer: user.issuer, subject: user.subject, owner: isConfiguredOwner(user) });
   const findActiveThreadEntries = (sessionId) =>
     Object.entries(threadSessions).filter(([, session]) => session.sessionId === sessionId);
@@ -550,6 +561,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         if (!session || !users[session.userId]) return { ok: false, reason: "invalid" };
         if (session.revokedAt !== undefined) return { ok: false, reason: "revoked" };
         if (session.expiresAt <= clock()) return { ok: false, reason: "expired" };
+        saw(users[session.userId]);
         return {
           ok: true,
           kind: "thread-session",
@@ -567,6 +579,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       if (!session || !users[session.userId]) return { ok: false, reason: "invalid" };
       if (session.revokedAt !== undefined) return { ok: false, reason: "revoked" };
       if (session.expiresAt <= clock()) return { ok: false, reason: "expired" };
+      saw(users[session.userId]);
       return {
         ok: true,
         kind: "user",
@@ -597,7 +610,33 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       return false;
     },
 
-    /** Calls `listener(key, reason, meta)` when a session is revoked. */
+    /**
+     * Signs a person out everywhere, for a service owner: ends every session and thread session of
+     * theirs, then tells the listeners, once more for the person, whose work can run without a session.
+     */
+    signOutPerson(actor, userId) {
+      const live = [sessions, threadSessions].flatMap((record) => Object.entries(record).filter(([, session]) => isLive(session)));
+      const owners = Object.values(users).filter(isConfiguredOwner).map((user) => user.userId);
+      const outcome = signOutPerson(owners, Object.keys(users), live.map(([key, session]) => ({ userId: session.userId, sessionId: key })), actor, userId);
+      if (outcome.outcome === "error") return outcome;
+      const ended = live.filter(([, session]) => session.userId === userId);
+      for (const [, session] of ended) session.revokedAt = clock();
+      saveSessions();
+      saveThreadSessions();
+      for (const [key, { sessionId }] of ended) {
+        for (const listener of listeners) listener(key, "revoked", sessionId ? { kind: "thread-session", sessionId, userId } : { kind: "user", userId });
+      }
+      for (const listener of listeners) listener(null, "revoked", { kind: "person", userId });
+      return outcome;
+    },
+
+    /** Everyone who has an account, as the contract's PersonList names them. */
+    people() {
+      const signedIn = new Set(Object.values(sessions).filter(isLive).map((session) => session.userId));
+      return Object.values(users).map((user) => ({ user: publicUser(user), signedIn: signedIn.has(user.userId), ...(user.lastSeenAt ? { lastSeenAt: user.lastSeenAt } : {}) }));
+    },
+
+    /** Calls `listener(key, reason, meta)` when a session is revoked, and with no key when a person was signed out everywhere. */
     onSessionEnd(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

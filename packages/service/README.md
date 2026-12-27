@@ -122,7 +122,7 @@ An attempt lasts five minutes and lives only in memory, so a restart ends the si
 
 ### Routes
 
-Paths are relative to the `apiUrl` of the [configuration asset](#configuration), `/api/`. Each request must name the origin's host and come from Desktop's `t3code://app`, the service's own origin or no `Origin` header at all. `Origin: null`, empty `Origin`, duplicate `Origin` headers and any other page origin are refused on HTTP (including `OPTIONS` preflights) and before WebSocket upgrades. Allowed callers get `Access-Control-Allow-Origin` set to their origin, or explicitly `t3code://app` when `Origin` is absent (which Desktop's window sends), with `Vary: Origin`, never a wildcard `*`. Authorization uses `Authorization: Bearer <Kiroshi session>` only; API responses never set cookies or `Access-Control-Allow-Credentials`. The service also answers a private network preflight from allowed callers. Each route marked *session* otherwise answers 401 `unauthenticated` with the reason `missing`, `invalid`, `expired`, `revoked` or, for a refused page origin, `origin`. The `v1/` routes are the [service contract](../../docs/specifications/service-contract.yml)'s and also need `Kiroshi-Api-Version: 1.0`; the others are this service's own and outside the contract.
+Paths are relative to the `apiUrl` of the [configuration asset](#configuration), `/api/`. Each request must name the origin's host and come from Desktop's `t3code://app`, the service's own origin or no `Origin` header at all. `Origin: null`, empty `Origin`, duplicate `Origin` headers and any other page origin are refused on HTTP (including `OPTIONS` preflights) and before WebSocket upgrades. Allowed callers get `Access-Control-Allow-Origin` set to their origin, or explicitly `t3code://app` when `Origin` is absent (which Desktop's window sends), with `Vary: Origin`, never a wildcard `*`. Authorization uses `Authorization: Bearer <Kiroshi session>` only; API responses never set cookies or `Access-Control-Allow-Credentials`. The service also answers a private network preflight from allowed callers. Each route marked *session* otherwise answers 401 `unauthenticated` with the reason `missing`, `invalid`, `expired`, `revoked` or, for a refused page origin, `origin`. The `v1/` routes are the [service contract](../../docs/specifications/service-contract.yml)'s and also need `Kiroshi-Api-Version`; so is `people`, which needs `1.2`. The others are this service's own and outside the contract.
 
 | Request | Needs | Answer |
 | --- | --- | --- |
@@ -130,6 +130,8 @@ Paths are relative to the `apiUrl` of the [configuration asset](#configuration),
 | `POST auth/sign-in/<attemptId>` | the attempt's secret | `pending`, or the session once |
 | `GET auth/session` | session | `{ user: { userId, name, email, issuer, subject, owner }, expiresAt }` |
 | `POST auth/sign-out` | session | `{ signedOut: true }`; the session is revoked and every WebSocket it opened closes |
+| `GET people` | owner session, API `1.2` | `{ people }`: everyone who has an account, whether each is signed in, and when a session of theirs last made a request, to the minute |
+| `POST people/<userId>/sign-out` | owner session, API `1.2` | `{ userId, ended }`: ends every session and thread session of that person and closes their WebSockets, and their running calls and background jobs stop as `interrupted` (`access_revoked`). Scheduled jobs keep their schedule |
 | `GET pairings` | session | `{ pairings }`: the caller's own, without credentials |
 | `POST pairings` | session | `{ link, environmentId }` pairs that server; see below |
 | `GET pairings/<environmentId>` | session | The pairing, checked now through its own session: `confirmed`, `unavailable`, `changed` or `ended` |
@@ -199,7 +201,7 @@ Sign-in and pairing keep their state in `<state>/controller/`, a folder only the
 
 | File | Holds |
 | --- | --- |
-| `users.json` | Each account's issuer, subject, name and email |
+| `users.json` | Each account's issuer, subject, name, email and when it was last seen |
 | `sessions.json` | The SHA-256 digest of each Kiroshi session, its user and its expiry and revocation time; never the session itself. Ended sessions are kept a day so a caller learns why one stopped working. |
 | `pairings.json` | Each pairing's user, environment, server address, stock session ID and last known token expiry; no credential |
 | `credentials/<pairing>.json` | One pairing's access token and proof key, in a folder with mode 700 |

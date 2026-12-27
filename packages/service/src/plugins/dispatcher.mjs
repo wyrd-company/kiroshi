@@ -155,6 +155,11 @@ export function createOperationDispatcher({
   });
 
   const unsubSession = accounts.onSessionEnd?.((key, _reason, meta) => {
+    // A person signed out everywhere: background jobs run for them without a session.
+    if (meta?.kind === "person") {
+      interruptMatching((entry) => entry.userId === meta.userId, "access_revoked");
+      return;
+    }
     if (meta?.kind === "thread-session" && meta.sessionId) {
       interruptMatching(
         (entry) =>

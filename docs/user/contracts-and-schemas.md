@@ -35,6 +35,7 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `GET /kiroshi-config.json` | Signed frontend | Credential-free `origin`, `apiUrl`, and `eventsUrl` for the Desktop window |
 | `POST /api/auth/sign-in` | Public | Start a PKCE browser sign-in attempt with confirmation code |
 | `GET /api/auth/session` | User session | Current signed-in user identity and expiry |
+| `GET /api/people`, `POST /api/people/<userId>/sign-out` | Owner + API version `1.2` | List who has an account and when each was last seen; end every session, thread session and running call of one person |
 | `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |
 | `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective configuration and provenance; publish base or personal layers |
 | `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |
