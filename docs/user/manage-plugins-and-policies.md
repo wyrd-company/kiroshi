@@ -14,6 +14,8 @@ Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/
 
 Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most, which is 30 days by default.
 
+To sign a person out everywhere, send `POST /api/people/<userId>/sign-out` as a service owner, with a `userId` from `GET /api/people`. The person can sign in again until you remove them at your identity provider.
+
 ## 1. Stage, trust, and pin a plugin package
 
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
