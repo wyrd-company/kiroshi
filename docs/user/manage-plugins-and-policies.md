@@ -10,13 +10,54 @@ Service owners add plugins, choose where they run, and publish versioned team ba
 
 ## Open the Controller's page
 
-Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
+Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. Policies, bindings, Agents and configuration layers are under **Advanced**. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
 
 Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most, which is 30 days by default.
 
 To sign a person out everywhere, send `POST /api/people/<userId>/sign-out` as a service owner, with a `userId` from `GET /api/people`. The person can sign in again until you remove them at your identity provider.
 
 ## 1. Add a plugin
+
+![Adding the plugin Issue Links from the list: choosing Add plugin, then View, then Add Issue Links, until it runs on the Controller and one server](assets/controller-add-plugin.gif)
+
+The recording chooses **Add plugin** on an empty start page, **View** beside Issue Links in the list, and **Add Issue Links**. The plugin's page then shows it running on the Kiroshi Controller and on the server studio.
+
+1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm, with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
+2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
+3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything Kiroshi stores, because the Controller loads it once to check it, and what Kiroshi's account can read on each server where it runs. Add it only if you trust its publisher.
+4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
+5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. **People turn it on** leaves it off until a user turns it on.
+6. Choose **Add**. This also approves the plugin's required permissions for you. Every other user approves them in T3 Code, under **Settings → Plugins**.
+
+![The screen that adds a plugin, with where it runs, who uses it, what it can do and what its code can read](assets/controller-add-plugin.png)
+
+When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
+
+### See whether a plugin works and change where it runs
+
+![The start page with three installed plugins, who uses each and whether it works](assets/controller-plugins.png)
+
+**Plugins** shows for each plugin how many people use it and whether it works. Choose a plugin to see each place it runs:
+
+![A plugin's page, with the places it runs and who uses it](assets/controller-plugin.png)
+
+| State | What it means |
+| --- | --- |
+| Running | The plugin answers there |
+| Installing | The server is fetching the plugin |
+| Offline | The server's Agent is not connected. It catches up by itself when it is back |
+| Not paired yet | Nobody has paired this T3 Code server with Kiroshi, so its Agent cannot act for anyone there |
+| T3 Code does not answer | The Agent is connected, and cannot reach the T3 Code server beside it |
+| Cannot run here | The place does not meet a requirement of the plugin, which the page names |
+| Waiting for you | The plugin's code could read something there that no owner has allowed. Choose **Review**, read what it is, and choose **Run it** |
+
+A plugin waits for you in a place that begins to fit it later, such as after you update that server's Node.js, and on an installation that starts to run a Controller and an Agent together, because the plugin's code can then read what both keep.
+
+**Change where it runs** offers the same choice as adding the plugin. **Versions** shows the installed version and where its package comes from, and removes the plugin.
+
+To install a newer version, or a package from a local folder or another registry, open **Advanced** and choose **Plugins**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
+
+### Add a plugin through the API
 
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
 
@@ -59,7 +100,7 @@ When an Agent joined or anything else changed what the plugin exposes, Kiroshi r
 
 To add a newer version of an installed plugin, stage it and add it the same way. To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
 
-A plugin that begins to fit an Agent later, such as after you update its Node.js, waits there as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
+A plugin that begins to fit an Agent later waits there as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
 
 ### Trust a version without running it
 
@@ -75,7 +116,7 @@ A plugin that begins to fit an Agent later, such as after you update its Node.js
 
 To split plugins between groups of servers, make your own policies. The policy named `managed-<number>` belongs to a plugin you added: Kiroshi changes it when you choose other places for the plugin, and refuses any other change to it (`managed_policy`).
 
-Use **Policies & Bindings** in `/controller` (or `POST /api/v1/changes`) to collect installed plugins into policies and bind those policies to:
+Open **Advanced** and choose **Policies & Bindings** (or `POST /api/v1/changes`) to collect installed plugins into policies and bind those policies to:
 
 - The Kiroshi Controller (`controller`).
 - An individual Kiroshi Agent (`agent`).
@@ -86,9 +127,9 @@ The list you confirm names what a plugin's code can read in each place, and conf
 
 ## 3. Publish team base configuration layers
 
-1. Open `/controller` as a service owner and select **Team Base**.
+1. As a service owner, open **Advanced** and choose **Team Base**.
 2. Publish a new versioned base layer (`POST /api/configuration/base`). Every declared plugin entry requires an explicit boolean `enabled` field.
-3. A new base revision applies to everyone at once, also to users who are signed in. Users change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or manage several **Personal Layers** in `/controller`. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
+3. A new base revision applies to everyone at once, also to users who are signed in. Users change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or manage several **Personal Layers** under **Advanced**. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
 
 ### Set team limits on a plugin's settings
 
@@ -111,8 +152,8 @@ If a base update conflicts with a user's personal layers, Kiroshi keeps that use
 ## 4. Replace a faulty version or remove a plugin
 
 - **Versions only go forward:** there is no way back to an earlier version. When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
-- **Removal:** `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first.
+- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first.
 
 ## Verify the setup
 
-Inspect **Effective Assignment** in `/controller` (or query `GET /api/v1/assignment` and `GET /api/v1/availability`) to confirm each target lists the expected pinned plugin versions and active status.
+Open **Advanced** and choose **Effective Assignment** (or query `GET /api/v1/assignment` and `GET /api/v1/availability`) to confirm each target lists the expected pinned plugin versions and active status.

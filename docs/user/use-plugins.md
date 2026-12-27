@@ -61,4 +61,4 @@ When you have hidden a plugin's widget, the account card counts the hidden ones.
 
 ## Keep several personal layers
 
-The page changes the last of your personal layers that already names the plugin. When none does, it uses the layer whose ID is `personal`, whatever its name, and adds that layer with the name Personal if you have none. To add, order or edit layers yourself, use **Personal Layers** in the Controller's web interface at `/controller`. The account card links to it when you have more than one layer.
+The page changes the last of your personal layers that already names the plugin. When none does, it uses the layer whose ID is `personal`, whatever its name, and adds that layer with the name Personal if you have none. To add, order or edit layers yourself, use **Personal Layers** under **Advanced** on the Controller's page, `/controller`. The account card links to it when you have more than one layer.
