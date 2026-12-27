@@ -37,6 +37,8 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
   -d '{"change":{"kind":"agent.approve","agentId":"<agent-id>"}}'
 ```
 
+When plugins run everywhere, the answer is `confirmation_required` and lists what their code can read on this server. Review it, and send the request again with that list as `confirm`.
+
 After approval, the Agent reconciles and reports `server_unconfirmed` until a user pairs that T3 Code server through the Agent via `POST /api/pairings`.
 
 ## 3. Tag, replace, or revoke an Agent

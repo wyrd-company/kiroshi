@@ -24,7 +24,7 @@ Desktop verifies the signature, instance ID, status, content type, and exact byt
 
 Kiroshi keeps three independent controls separate so installing or enabling a plugin never silently grants authority:
 
-1. **Owner package trust:** a service owner stages a package statically, inspects its manifest and detected lifecycle scripts (which Kiroshi never runs), and pins a specific `(pluginId, version, integrity, runtime)` release. Installing a package activates it on zero targets until a policy binding assigns it.
+1. **Owner package trust:** a service owner stages a package statically, inspects its manifest and detected lifecycle scripts (which Kiroshi never runs), and pins a specific `(pluginId, version, integrity, runtime)` release. Adding a plugin does this and runs it in the places the owner chose, after showing what its code can read in each. A package that is only trusted runs nowhere until it is placed or a policy binding assigns it.
 2. **Layered configuration:** service owners publish versioned team base layers, which apply to everyone at once, while each user changes their own settings in **Settings → Plugins** in Desktop or manages ordered personal layers in `/controller` (applied immediately). A plugin package declares its settings and their limits, and the team base can only make those limits stricter. Enabling a plugin in configuration grants no permission and assigns no target.
 3. **Per-user permission grants:** each user explicitly approves a plugin's declared `required` and `optional` access names. Revoking a grant interrupts the user's in-flight invocations immediately without affecting other users or owner trust.
 

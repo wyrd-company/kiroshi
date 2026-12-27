@@ -1,6 +1,6 @@
 # Kiroshi plugin installation, trust controls and backend runtimes
 
-This guide covers how Kiroshi installs, validates, trusts and pins [plugin packages](../../../docs/specifications/plugin-packages.yml), how owner trust differs from per-user permission grants, what operating system privileges each backend runtime can reach on every target, and how both JavaScript and standalone WebAssembly backends execute under backend contract `1.0`.
+This guide covers how Kiroshi installs, validates, trusts and pins [plugin packages](../../../docs/specifications/plugin-packages.yml), how owner trust differs from per-user permission grants, what operating system privileges each backend runtime can reach on every target, and how both JavaScript and standalone WebAssembly backends execute.
 
 ## Package sources and disabled lifecycle scripts
 
@@ -18,15 +18,23 @@ With the owner session and `Kiroshi-Api-Version: 1.2` header, call `GET /api/plu
 
 Send the result's `source`, `packageName` and `version` to `POST /api/plugins/stage` with the same header. The Controller checks that release without running its code and returns the permissions, target choices and exposure for review. For these npm packages, metadata requests take no redirects and tarball requests can take up to three HTTPS redirects within `registry.npmjs.org`.
 
-## Two-phase installation, single pins and upgrades
+## Installation, single pins and upgrades
 
-1. **Stage (`stagePackage`, owner-only):** Strictly static inspection. Fetches or packs the primary package and any locked dependencies, verifies SHA-512 Subresource Integrity (`sha512-...`) digests, extracts safely without symbolic links or path traversal, validates the `package.json` `kiroshi` manifest, `hostApi`/`backendContract` compatibility and package-relative module containment without executing any JavaScript or WebAssembly code, and returns an inspection report. Staging executes and activates nothing.
+1. **Stage (`stagePackage`, owner-only):** Strictly static inspection. Fetches or packs the primary package and any locked dependencies, verifies SHA-512 Subresource Integrity (`sha512-...`) digests, extracts safely without symbolic links or path traversal, validates the `package.json` `kiroshi` manifest, `hostApi`/`backendContract` compatibility and package-relative module containment without executing any JavaScript or WebAssembly code, and returns an inspection report. `POST /api/plugins/stage` adds where the package can run and what it exposes there. Staging executes and activates nothing.
 2. **Trust and pin (`trustAndPin`, owner-only):** Refuses a version older than the pinned one (`incompatible_upgrade`, naming the pinned version) before anything else is checked or any of its code is loaded. Recomputes runtime transitions against the live pin at commit, requires explicit fresh trust confirmation whenever the backend runtime changes across versions (`javascript` <-> `wasm`), validates plugin dependencies, reverse dependents, dependency graph acyclicity, and compatibility across every assigned target (the Controller, connected Agents, disconnected Agents using their last reported runtime, and never-reported Agents which refuse with `runtime_unknown`; upgrades that take the backend out of an assigned plugin are refused naming the affected targets), checks the package's `kiroshi.configuration` schema against the latest team base's schema and values (listing every conflict), and only then validates backend exports inside a disposable worker process before replacing the working pin. On refusal or validation failure, the working pin and working set stay untouched.
-3. **Zero automatic activation:** Installing and trusting a package activates it on no target (`activatedTargets: []`). Policy bindings assign installed plugins to targets separately.
+3. **Placement:** Trusting a package activates it on no target by itself (`activatedTargets: []`). Adding it in one request places it as well, and so does a policy binding.
 4. **Pin a kept version (`pinVersion`, owner-only):** The Controller retains SHA-512 hashed tarballs for trusted versions under `<store>/tarballs/`. An owner can pin a kept version that is not older than the pinned one, without registry access, after verifying stored hashes, dependencies and target compatibility and reconstructing the executable tree cleanly from the verified tarballs.
-5. **Removal protection (`removePlugin`, owner-only):** Refuses removal while any policy still references the plugin (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`), naming the affected policies or plugins and preserving the working set.
+5. **Removal (`plugin.remove`, owner-only):** Removes the plugin with the policy the Controller manages for it and that policy's bindings. Refuses while an owner's own policy references the plugin (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`), naming the affected policies or plugins and preserving the working set.
 6. **Registry-free Agent installation (`createAgentPackageStore`):** Agents receive only `AssignedPlugin` records naming SHA-512 hashed `PackageRef` tarballs for plugins assigned to them. Each Agent enforces JavaScript `reachConfirmed` holds (`exposure_unconfirmed`) before cache reuse or validation (leaving WebAssembly usable), compares full package identities (tarball and dependency hashes plus runtime) before reusing cache, fetches tarball bytes from the Controller, verifies every SHA-512 hash before extraction, disables lifecycle scripts, validates backend exports in its own disposable worker host, and deletes cached packages withdrawn or held by a newer revision.
 7. **Startup validation (`validateStartup`):** Before activating any plugin at startup, the Controller verifies every installed plugin's retained tarballs, SHA-512 digests, bit-for-bit executable directory tree (including locked dependencies) against the verified tarballs before loading any module, trust records, manifests, host API compatibility, dependency graph acyclicity, and backend exports inside disposable workers, failing closed on tampering or incompatibility. Existing stores keep the startup gate closed until the entire installed set passes `validateStartup()`.
+
+### Adding in one request
+
+`POST /api/plugins/add` ([`src/extensions/adding.mjs`](../src/extensions/adding.mjs)) makes one change of what trusting, placing, publishing a team base and approving permissions do separately. It decides with the contract's `addPlugin`, loads the backend in a disposable worker, and decides again on the records as they are then.
+
+The change touches `plugins.json`, `grants.json`, `configuration.json` and `agents.json`. The Controller first keeps the package's tarballs and writes the whole change to `<state>/controller/adding.json`, then writes the four records without a pause, the placement last, and deletes the file. When it finds the file at startup, it completes the change before it validates its plugins or listens. A Controller that stops before the file is written has changed nothing. The change's entry in the history keeps the result under the owner's request ID, which answers a repeated request.
+
+A plugin with only a browser bundle has a placement like any other, which decides who loads the bundle. No code of it runs on a target, so placing it exposes nothing, an Agent receives no package for it, and only its host API range counts as a runtime requirement.
 
 ## Owner trust, user grants and actual OS account access
 
@@ -48,7 +56,18 @@ Grants govern only what a plugin may do through Kiroshi's authorized host operat
 
 When a role change widens the stores a target's operating system account can read, JavaScript backends on that target are held as `unavailable` (`exposure_unconfirmed`) until an owner confirms the wider reach. Authorized WebAssembly backends on the same target continue running unaffected.
 
-## Backend runtimes (contracts `1.0` and `1.1`)
+## Backend contract versions
+
+A backend declares the contract version it needs as `backendContract`, and runs on a Controller or Agent that supports that version or a later minor one.
+
+| Version | Adds |
+| --- | --- |
+| `1.0` | Operations, jobs and tools, with the `state.*`, `thread.*`, `connection.call` and `plugin.invoke` host operations |
+| `1.1` | The `config.read` host operation and `kiroshi.backend.triggers` |
+| `1.2` | The `shared.list`, `shared.read`, `shared.write` and `shared.delete` host operations |
+| `1.3` | `kiroshi.places` in the manifest of a package with a backend, where the plugin is meant to run |
+
+## Backend runtimes
 
 Both JavaScript and standalone WebAssembly backends run inside the shared disposable worker host (`@wyrd-company/kiroshi-service/runtime`), applying the same startup/shutdown sequence (lifeline pipe, inert bootstrap, armed watchdog thread, durable worker journal commit before delivering module code), memory/RSS limits, message byte limits, host-operation count limits, deadlines and concurrency isolation.
 
