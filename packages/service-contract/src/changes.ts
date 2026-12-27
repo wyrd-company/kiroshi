@@ -1,19 +1,20 @@
-// Changes to placement: policies, bindings, Agent tags, pins, plugin removal, Agent approval
-// and revocation, and confirmation of a target's reach. Only a service owner makes them. Each
-// applied change is one new revision. A change that would place a backend where it does not
-// run at the current revision commits only once the owner confirms the exposure the Controller
-// lists for it, and a change that would leave a working target broken or an explanation
-// dangling is refused with the names involved.
-import { assignedPlugins, bindingId, computeAssignment, failedRequirement, targetKey, targetsOf } from "./assignment.ts";
+// Changes to placement: policies, bindings, Agent tags, pins, where a plugin runs, plugin removal,
+// Agent approval and revocation, and confirmation of a place or a target's reach. Only a service
+// owner makes them. Each applied change is one new revision. A change that would place a backend
+// where it does not run at the current revision commits only once the owner confirms the exposure
+// the Controller lists for it, and a change that would leave a working target broken or an
+// explanation dangling is refused with the names involved.
+import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, meetsRequirements, pinnedRelease, targetKey, targetsOf } from "./assignment.ts";
 import { comparePackageVersions } from "./ranges.ts";
-import type { AgentModel, ControllerModel, InstalledPlugin } from "./model.ts";
-import type { ApiError, AssignmentChange, CallerKind, ChangeRequest, ChangeResult, ExposureItem, Identifier, Placement, Reach, RefusalReason, RefusedError, ResolvedTarget, Store } from "./schema.generated.ts";
+import { acceptsVersion, API_VERSION } from "./versions.ts";
+import type { AgentModel, ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
+import type { ApiError, AssignmentChange, CallerKind, ChangeRequest, ChangeResult, DeniedError, ExposureItem, Identifier, Places, Placement, PlacementConfirm, Reach, RefusalReason, RefusedError, ResolvedTarget, Selector, Store } from "./schema.generated.ts";
 
 export type ChangeOutcome =
   | { readonly outcome: "result"; readonly result: ChangeResult; readonly state: ControllerModel }
   | { readonly outcome: "error"; readonly error: ApiError };
 
-const refusal = (reason: RefusalReason, names: readonly string[], message: string): RefusedError => ({ code: "refused", message, reason, names });
+export const refusal = (reason: RefusalReason, names: readonly string[], message: string, current: Pick<RefusedError, "exposure" | "revision"> = {}): RefusedError => ({ code: "refused", message, reason, names, ...current });
 const refuse = (...parts: Parameters<typeof refusal>): ChangeOutcome => ({ outcome: "error", error: refusal(...parts) });
 
 /** What a plugin's backend can reach on a target, as the confirmation states it. */
@@ -29,6 +30,12 @@ function factsReach(state: ControllerModel, target: ResolvedTarget): readonly St
 /** A placement whose backend can run on its target once the target is ready: every one except an incompatible one. */
 const runnable = (placement: Placement): boolean => placement.status === "active" || placement.reason !== "incompatible";
 
+/** What running a release on a target exposes, or undefined for a plugin without a backend. */
+export function exposureItem(state: ControllerModel, pluginId: string, release: PluginRelease, target: ResolvedTarget): ExposureItem | undefined {
+  if (release.runtime === null) return undefined;
+  return { pluginId, version: release.version, target, runtime: release.runtime, reach: reachOf(release.runtime, factsReach(state, target)) };
+}
+
 /**
  * Every plugin and target a change newly places: runnable there after it and not before, or
  * runnable there with a new pinned version. A withdrawal places nothing and needs no confirmation.
@@ -43,14 +50,30 @@ export function exposure(before: ControllerModel, after: ControllerModel): reado
     for (const placement of entry.plugins.filter(runnable)) {
       if (previous.some((was) => was.pluginId === placement.pluginId && was.version === placement.version)) continue;
       const plugin = after.plugins.find((candidate) => candidate.pluginId === placement.pluginId)!;
-      const runtime = plugin.releases.find((release) => release.version === plugin.version)!.runtime;
-      items.push({ pluginId: placement.pluginId, version: placement.version, target: entry.target, runtime, reach: reachOf(runtime, factsReach(after, entry.target)) });
+      const item = exposureItem(after, placement.pluginId, pinnedRelease(plugin), entry.target);
+      if (item !== undefined) items.push(item);
     }
   }
   return items;
 }
 
-const sameExposure = (a: readonly ExposureItem[], b: readonly ExposureItem[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+export const sameExposure = (a: readonly ExposureItem[], b: readonly ExposureItem[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The records after an applied change, with every place an owner has confirmed: those confirmed
+ * before that still hold their plugin, and those this change placed and the owner confirmed.
+ */
+export function withConfirmedPlaces(before: ControllerModel, after: ControllerModel, placed: readonly ExposureItem[]): ControllerModel {
+  const kept = after.confirmedPlaces ?? Object.fromEntries(computeAssignment(before).targets.map(({ target, plugins }) => [targetKey(target), plugins.filter(runnable).map(({ pluginId }) => pluginId)]));
+  const confirmed = Object.fromEntries(
+    targetsOf(after).map(({ target, agent }) => {
+      const key = targetKey(target);
+      const holds = (pluginId: string): boolean => (kept[key] ?? []).includes(pluginId) || placed.some((item) => item.pluginId === pluginId && targetKey(item.target) === key);
+      return [key, [...assignedPlugins(after, agent).keys()].filter(holds)];
+    }),
+  );
+  return { ...after, confirmedPlaces: confirmed };
+}
 
 function agentOf(state: ControllerModel, agentId: string): AgentModel | undefined {
   return state.agents.find((agent) => agent.agentId === agentId);
@@ -60,10 +83,32 @@ function withAgent(state: ControllerModel, agentId: string, change: (agent: Agen
   return { ...state, agents: state.agents.map((agent) => (agent.agentId === agentId ? change(agent) : agent)) };
 }
 
+/** Refuses a change to a policy the Controller manages. `managed_policy` came with API 1.2, so an earlier caller gets its fallback. */
+function managedPolicy(state: ControllerModel, name: string, apiVersion: string): ChangeOutcome | undefined {
+  if (state.policies.find((policy) => policy.name === name)?.managedFor === undefined) return undefined;
+  return refuse(acceptsVersion(apiVersion, "1.2") ? "managed_policy" : "policy_in_use", [name], "The Controller manages this policy. Change where its plugin runs instead.");
+}
+
+/** Refuses a change to a policy with an `everywhere` binding from a caller of an API version that never shows it one. */
+function unseenBinding(state: ControllerModel, name: string, apiVersion: string): ChangeOutcome | undefined {
+  if (acceptsVersion(apiVersion, "1.2") || !state.bindings.some((binding) => binding.policy === name && binding.selector.kind === "everywhere")) return undefined;
+  return refuse("policy_in_use", [name], "This policy applies everywhere, which this client cannot show. Change it on the Controller's page.");
+}
+
+/** Whether an API version defines a change with everything it names. */
+export function definesChange(apiVersion: string, change: AssignmentChange): boolean {
+  if (acceptsVersion(apiVersion, "1.2")) return true;
+  if (change.kind === "binding.create") return change.selector.kind !== "everywhere";
+  if (change.kind === "binding.remove") return !change.id.endsWith(":everywhere");
+  return change.kind !== "plugin.place" && change.kind !== "placement.confirm";
+}
+
 /** The changed records, a refusal, or `unchanged`. Confirmation and numbering happen in `applyChange`. */
-function edit(state: ControllerModel, change: AssignmentChange): ControllerModel | ChangeOutcome | "unchanged" {
+function edit(state: ControllerModel, change: AssignmentChange, apiVersion: string): ControllerModel | ChangeOutcome | "unchanged" {
   switch (change.kind) {
     case "policy.put": {
+      const locked = managedPolicy(state, change.policy, apiVersion) ?? unseenBinding(state, change.policy, apiVersion);
+      if (locked !== undefined) return locked;
       const missing = change.plugins.filter((pluginId) => !state.plugins.some((plugin) => plugin.pluginId === pluginId));
       if (missing.length > 0) return refuse("unknown_plugin", missing, "A policy can include only installed plugins.");
       const existing = state.policies.find((policy) => policy.name === change.policy);
@@ -73,12 +118,16 @@ function edit(state: ControllerModel, change: AssignmentChange): ControllerModel
     }
     case "policy.delete": {
       if (!state.policies.some((policy) => policy.name === change.policy)) return refuse("unknown_policy", [change.policy], "No such policy.");
+      const locked = managedPolicy(state, change.policy, apiVersion) ?? unseenBinding(state, change.policy, apiVersion);
+      if (locked !== undefined) return locked;
       const bound = state.bindings.filter((binding) => binding.policy === change.policy).map((binding) => binding.id);
       if (bound.length > 0) return refuse("policy_in_use", bound, "Remove the policy's bindings first.");
       return { ...state, policies: state.policies.filter((policy) => policy.name !== change.policy) };
     }
     case "binding.create": {
       if (!state.policies.some((policy) => policy.name === change.policy)) return refuse("unknown_policy", [change.policy], "No such policy.");
+      const locked = managedPolicy(state, change.policy, apiVersion);
+      if (locked !== undefined) return locked;
       if (change.selector.kind === "agent") {
         const agent = agentOf(state, change.selector.agentId);
         if (agent === undefined || agent.state === "revoked") return refuse("unknown_agent", [change.selector.agentId], "No such Agent.");
@@ -88,7 +137,10 @@ function edit(state: ControllerModel, change: AssignmentChange): ControllerModel
       return { ...state, bindings: [...state.bindings, { id, policy: change.policy, selector: change.selector }] };
     }
     case "binding.remove": {
-      if (!state.bindings.some((binding) => binding.id === change.id)) return refuse("unknown_binding", [change.id], "No such binding.");
+      const bound = state.bindings.find((binding) => binding.id === change.id);
+      if (bound === undefined) return refuse("unknown_binding", [change.id], "No such binding.");
+      const locked = managedPolicy(state, bound.policy, apiVersion);
+      if (locked !== undefined) return locked;
       return { ...state, bindings: state.bindings.filter((binding) => binding.id !== change.id) };
     }
     case "agent.tags": {
@@ -99,11 +151,17 @@ function edit(state: ControllerModel, change: AssignmentChange): ControllerModel
     }
     case "plugin.pin":
       return pin(state, change.pluginId, change.version);
+    case "plugin.place":
+      if (!state.plugins.some((plugin) => plugin.pluginId === change.pluginId)) return refuse("unknown_plugin", [change.pluginId], "No such plugin.");
+      return place(state, change.pluginId, change.places);
+    case "placement.confirm":
+      return confirmPlacement(state, change);
     case "plugin.remove": {
       if (!state.plugins.some((plugin) => plugin.pluginId === change.pluginId)) return refuse("unknown_plugin", [change.pluginId], "No such plugin.");
-      const policies = state.policies.filter((policy) => policy.plugins.includes(change.pluginId)).map((policy) => policy.name);
+      const policies = state.policies.filter((policy) => policy.plugins.includes(change.pluginId) && policy.managedFor !== change.pluginId).map((policy) => policy.name);
       if (policies.length > 0) return refuse("plugin_in_policy", policies, "Remove the plugin from these policies first.");
-      return { ...state, plugins: state.plugins.filter((plugin) => plugin.pluginId !== change.pluginId) };
+      const withdrawn = place(state, change.pluginId, []);
+      return { ...(withdrawn === "unchanged" || "outcome" in withdrawn ? state : withdrawn), plugins: state.plugins.filter((plugin) => plugin.pluginId !== change.pluginId) };
     }
     case "agent.approve":
       return approve(state, change.agentId);
@@ -129,8 +187,53 @@ export function olderVersion(pluginId: string, pinned: string, candidate: string
   return refusal("incompatible_upgrade", [`${pluginId}@${pinned}`], `Version ${candidate} is older than the pinned version ${pinned}, which stays. Plugins only move to newer versions.`);
 }
 
+/**
+ * Runs a plugin in exactly the places an owner chose, through the policy the Controller manages
+ * for it, which it makes when there is none and removes when no place is left.
+ */
+export function place(state: ControllerModel, pluginId: string, places: Places): ControllerModel | ChangeOutcome | "unchanged" {
+  const selectors: readonly Selector[] = places === "everywhere" ? [{ kind: "everywhere" }] : places;
+  const absent = selectors.flatMap((selector) => (selector.kind === "agent" && (agentOf(state, selector.agentId)?.state ?? "revoked") === "revoked" ? [selector.agentId] : []));
+  if (absent.length > 0) return refuse("unknown_agent", absent, "No such Agent.");
+  const current = state.policies.find((policy) => policy.managedFor === pluginId);
+  let number = 1;
+  while (state.policies.some((policy) => policy.name === `managed-${number}`)) number += 1;
+  const name = current?.name ?? `managed-${number}`;
+  const wanted = selectors.map((selector) => ({ id: bindingId(name, selector), policy: name, selector }));
+  const kept = state.bindings.filter((binding) => binding.policy !== name || wanted.some(({ id }) => id === binding.id));
+  const added = wanted.filter(({ id }) => !state.bindings.some((binding) => binding.id === id));
+  if (added.length === 0 && kept.length === state.bindings.length) return "unchanged";
+  let policies = state.policies;
+  if (wanted.length === 0) policies = policies.filter((policy) => policy.name !== name);
+  else if (current === undefined) policies = [...policies, { name, plugins: [pluginId], managedFor: pluginId }];
+  return { ...state, policies, bindings: [...kept, ...added] };
+}
+
+/** Confirms a plugin on a target that began to meet its requirements by itself, when it is still what the owner saw. */
+function confirmPlacement(state: ControllerModel, change: PlacementConfirm): ControllerModel | ChangeOutcome | "unchanged" {
+  const plugin = state.plugins.find((candidate) => candidate.pluginId === change.pluginId);
+  if (plugin === undefined) return refuse("unknown_plugin", [change.pluginId], "No such plugin.");
+  if (change.target.kind === "agent" && (agentOf(state, change.target.agentId)?.state ?? "revoked") === "revoked") return refuse("unknown_agent", [change.target.agentId], "No such Agent.");
+  const release = pinnedRelease(plugin);
+  const placed = targetsOf(state).flatMap(({ target, agent }) => {
+    if (!assignedPlugins(state, agent).has(plugin.pluginId) || !meetsRequirements(release, (agent ?? state.controller).runtime, agent !== undefined)) return [];
+    const item = exposureItem(state, plugin.pluginId, release, target);
+    return item === undefined ? [] : [{ item, waiting: awaitsPlacement(state, release, target, plugin.pluginId) }];
+  });
+  const key = targetKey(change.target);
+  const seen = placed.find(({ item }) => item.version === change.version && sameTarget(item.target, change.target) && JSON.stringify(item.reach) === JSON.stringify(change.reach));
+  if (seen === undefined) {
+    const exposure = placed.filter(({ waiting }) => waiting).map(({ item }) => item);
+    return refuse("exposure_unconfirmed", [change.pluginId], "This place is no longer what you saw. Review it again.", { exposure, revision: state.revision });
+  }
+  if (!seen.waiting) return "unchanged";
+  return { ...state, confirmedPlaces: { ...state.confirmedPlaces, [key]: [...(state.confirmedPlaces?.[key] ?? []), plugin.pluginId] } };
+}
+
+const sameTarget = (a: ResolvedTarget, b: ResolvedTarget): boolean => targetKey(a) === targetKey(b) && (a.kind === "controller" || (b.kind === "agent" && a.environmentId === b.environmentId));
+
 /** Pins a newer trusted version, after checking it against every target where the plugin is assigned, connected or not. */
-function pin(state: ControllerModel, pluginId: string, version: string): ControllerModel | ChangeOutcome | "unchanged" {
+export function pin(state: ControllerModel, pluginId: string, version: string): ControllerModel | ChangeOutcome | "unchanged" {
   const plugin = state.plugins.find((candidate) => candidate.pluginId === pluginId);
   if (plugin === undefined) return refuse("unknown_plugin", [pluginId], "No such plugin.");
   const release = plugin.releases.find((candidate) => candidate.version === version);
@@ -210,11 +313,19 @@ export interface ChangeActor {
   readonly kind?: CallerKind;
 }
 
-/** Applies a change for an actor, or answers why it does not apply yet. */
-export function applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest): ChangeOutcome {
-  if (actor.kind === "thread-session") return { outcome: "error", error: { code: "denied", message: "A thread session reaches only its approved tools and its own thread's events.", reason: "outside_session_scope" } };
-  if (!state.owners.includes(actor.userId)) return { outcome: "error", error: { code: "denied", message: "Only a service owner can change placement.", reason: "not_owner" } };
-  const edited = edit(state, request.change);
+/** Why an actor may not do what only a service owner does, or undefined when they may. */
+export function denyUnlessOwner(owners: readonly Identifier[], actor: ChangeActor): DeniedError | undefined {
+  if (actor.kind === "thread-session") return { code: "denied", message: "A thread session reaches only its approved tools and its own thread's events.", reason: "outside_session_scope" };
+  if (!owners.includes(actor.userId)) return { code: "denied", message: "Only a service owner can do this.", reason: "not_owner" };
+  return undefined;
+}
+
+/** Applies a change for an actor that declared an API version, or answers why it does not apply yet. */
+export function applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest, options: { readonly apiVersion: string } = { apiVersion: API_VERSION }): ChangeOutcome {
+  if (!definesChange(options.apiVersion, request.change)) return { outcome: "error", error: { code: "invalid_input", message: "This change needs API 1.2.", reason: "malformed_request" } };
+  const denied = denyUnlessOwner(state.owners, actor);
+  if (denied !== undefined) return { outcome: "error", error: denied };
+  const edited = edit(state, request.change, options.apiVersion);
   if (edited === "unchanged") return { outcome: "result", result: { outcome: "unchanged", revision: state.revision }, state };
   if ("outcome" in edited) return edited;
   const placed = exposure(state, edited);
@@ -223,5 +334,5 @@ export function applyChange(state: ControllerModel, actor: ChangeActor, request:
     return refuse("stale_confirmation", [], "What this change exposes differs from what was confirmed. Review it again.");
   }
   const revision = state.revision + 1;
-  return { outcome: "result", result: { outcome: "applied", revision }, state: { ...edited, revision } };
+  return { outcome: "result", result: { outcome: "applied", revision }, state: withConfirmedPlaces(state, { ...edited, revision }, placed) };
 }

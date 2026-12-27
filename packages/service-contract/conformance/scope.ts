@@ -16,6 +16,11 @@ export interface ReadCase {
 export const readCases: readonly ReadCase[] = [
   { name: "a service owner reads policies", caller: ana, resource: "policies", expect: "all" },
   { name: "a user cannot read policies and bindings", caller: ben, resource: "policies", expect: "not_owner" },
+  { name: "a service owner reads the published plugins", caller: ana, resource: "plugin-catalog", expect: "all" },
+  { name: "a user cannot read the published plugins", caller: ben, resource: "plugin-catalog", expect: "not_owner" },
+  { name: "an owner's thread session cannot read the published plugins", caller: threadSession, resource: "plugin-catalog", expect: "outside_session_scope" },
+  { name: "a service owner reads who has an account", caller: ana, resource: "people", expect: "all" },
+  { name: "a user cannot read who has an account", caller: ben, resource: "people", expect: "not_owner" },
   { name: "a user reads only their own part of Agents", caller: ben, resource: "agents", expect: "caller" },
   { name: "a user reads only their own sessions", caller: ben, resource: "sessions", expect: "caller" },
   { name: "a user reads the assignment of the targets they can use", caller: ben, resource: "assignment", expect: "caller" },
@@ -232,8 +237,8 @@ export const admitCases: readonly AdmitCase[] = [
   { name: "a call ID of the wrong type is malformed", caller: ana, apiVersion: "1.0", body: { ...summarizeCall, callId: 7 }, expect: "invalid_input/malformed_request" },
   { name: "a member API 1.0 does not define is malformed under 1.0", caller: ana, apiVersion: "1.0", body: { ...summarizeCall, priority: "high" }, expect: "invalid_input/malformed_request" },
   { name: "a member named like an inherited property is malformed under 1.0", caller: ana, apiVersion: "1.0", body: JSON.parse(`{"toString":"metadata",${JSON.stringify(summarizeCall).slice(1)}`) as unknown, expect: "invalid_input/malformed_request" },
-  { name: "a JSON null body under API 1.2 is refused for its version", caller: ana, apiVersion: "1.2", body: null, expect: "unsupported_version/api" },
-  { name: "the version is checked before the credential", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.2", body: null, expect: "unsupported_version/api" },
+  { name: "a JSON null body under API 1.3 is refused for its version", caller: ana, apiVersion: "1.3", body: null, expect: "unsupported_version/api" },
+  { name: "the version is checked before the credential", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.3", body: null, expect: "unsupported_version/api" },
   { name: "the credential is checked before the body", caller: { ...ana, authentication: "invalid" }, apiVersion: "1.0", body: null, expect: "unauthenticated/invalid" },
   { name: "a valid call is admitted", caller: ana, apiVersion: "1.0", body: summarizeCall, expect: "admitted" },
 ];

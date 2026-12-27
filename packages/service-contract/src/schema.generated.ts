@@ -140,16 +140,16 @@ export type VersionReason = (typeof VERSION_REASONS)[number];
 export const DENIAL_REASONS = ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"] as const;
 export type DenialReason = (typeof DENIAL_REASONS)[number];
 
-/** Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. */
-export const UNAVAILABLE_REASONS = ["not_assigned", "incompatible", "exposure_unconfirmed", "no_agent", "agent_pending", "agent_disconnected", "agent_revoked", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling"] as const;
+/** Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package. Each names the Controller as the target. */
+export const UNAVAILABLE_REASONS = ["not_assigned", "incompatible", "exposure_unconfirmed", "no_agent", "agent_pending", "agent_disconnected", "agent_revoked", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling", "identity_provider_unreachable", "too_many_sign_ins", "source_unreachable"] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
 
 /** Why a running invocation stopped before its result. */
 export const INTERRUPTION_REASONS = ["access_revoked", "withdrawn", "agent_revoked", "server_lost", "connection_lost", "controller_restart"] as const;
 export type InterruptionReason = (typeof INTERRUPTION_REASONS)[number];
 
-/** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. */
-export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session"] as const;
+/** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. */
+export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session", "exposure_unconfirmed", "revision_conflict", "managed_policy", "invalid_package", "unknown_user"] as const;
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 export interface InvalidInputError {
@@ -223,6 +223,10 @@ export interface RefusedError {
   readonly reason: RefusalReason;
   /** The policies, bindings, targets or Agents the refusal concerns. */
   readonly names: readonly string[];
+  /** API 1.2. Present exactly when the reason is `exposure_unconfirmed`: what the change exposes now, to confirm instead. */
+  readonly exposure?: readonly ExposureItem[];
+  /** API 1.2. The assignment revision `exposure` was listed at. */
+  readonly revision?: Revision;
 }
 
 /** An error. `code` selects the shape. */
@@ -378,6 +382,11 @@ export interface SubscriptionEnded {
 /** A message the Controller sends on the event WebSocket. */
 export type ServerMessage = ServerWelcome | ServerError | Subscribed | EventMessage | SubscriptionEnded;
 
+/** API 1.2. Applies to the Controller and every approved Agent, including those approved later, and assigns each plugin only where its `places` allow and its runtime requirements are met. */
+export interface EverywhereSelector {
+  readonly kind: "everywhere";
+}
+
 export interface ControllerSelector {
   readonly kind: "controller";
 }
@@ -392,10 +401,10 @@ export interface TagSelector {
   readonly tag: Name;
 }
 
-/** What a binding applies to: the Controller, one Agent or every Agent carrying a tag. */
-export type Selector = ControllerSelector | AgentSelector | TagSelector;
+/** What a binding applies to: every target (API 1.2), the Controller, one Agent or every Agent carrying a tag. */
+export type Selector = EverywhereSelector | ControllerSelector | AgentSelector | TagSelector;
 
-/** `<policy>:controller`, `<policy>:agent:<agent ID>` or `<policy>:tag:<tag>`. The policy and selector identify a binding. */
+/** `<policy>:everywhere` (API 1.2), `<policy>:controller`, `<policy>:agent:<agent ID>` or `<policy>:tag:<tag>`. The policy and selector identify a binding. */
 export type BindingId = string;
 
 export interface Binding {
@@ -408,6 +417,8 @@ export interface Binding {
 export interface Policy {
   readonly name: Name;
   readonly plugins: readonly PluginId[];
+  /** API 1.2. Present on a policy the Controller manages: the one plugin it places. Only `plugin.place` and adding or removing that plugin change it. */
+  readonly managedFor?: PluginId;
 }
 
 /** `GET /v1/policies`: every policy and binding at the current revision. */
@@ -505,7 +516,7 @@ export interface AgentList {
   readonly agents: readonly AgentRecord[];
 }
 
-/** Why an assigned plugin is inactive on a target. */
+/** Why an assigned plugin is inactive on a target. `exposure_unconfirmed` waits for an owner: with `reach.confirm` when the target's account can read more than was confirmed for it, otherwise with `placement.confirm`, because the target began to meet the plugin's requirements by itself. */
 export const PLACEMENT_REASONS = ["incompatible", "exposure_unconfirmed", "agent_pending", "agent_disconnected", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling"] as const;
 export type PlacementReason = (typeof PLACEMENT_REASONS)[number];
 
@@ -577,6 +588,7 @@ export interface PluginPin {
   readonly version: PackageVersion;
 }
 
+/** Removes an installed plugin, and with it the policy the Controller manages for it and that policy's bindings. */
 export interface PluginRemove {
   readonly kind: "plugin.remove";
   readonly pluginId: PluginId;
@@ -607,8 +619,24 @@ export interface ReachConfirm {
   readonly stores: readonly Store[];
 }
 
+/** API 1.2. Runs an installed plugin in exactly these places, through the policy the Controller manages for it. An empty list withdraws that policy. Policies an owner made stay as they are. */
+export interface PluginPlace {
+  readonly kind: "plugin.place";
+  readonly pluginId: PluginId;
+  readonly places: Places;
+}
+
+/** API 1.2. Confirms an assigned plugin on a target that began to meet its requirements by itself, with the version and the reach the caller saw. Refused with `exposure_unconfirmed` and the current list when any of them changed. */
+export interface PlacementConfirm {
+  readonly kind: "placement.confirm";
+  readonly pluginId: PluginId;
+  readonly version: PackageVersion;
+  readonly target: ResolvedTarget;
+  readonly reach: Reach;
+}
+
 /** A change only a service owner can make. Every applied change is a new revision. */
-export type AssignmentChange = PolicyPut | PolicyDelete | BindingCreate | BindingRemove | AgentTags | PluginPin | PluginRemove | AgentApprove | AgentRevoke | AgentIdentity | ReachConfirm;
+export type AssignmentChange = PolicyPut | PolicyDelete | BindingCreate | BindingRemove | AgentTags | PluginPin | PluginRemove | AgentApprove | AgentRevoke | AgentIdentity | ReachConfirm | PluginPlace | PlacementConfirm;
 
 /** What a placed backend's code can reach: host operations alone (WebAssembly), or everything the target's operating system account can read, including these role stores (JavaScript). */
 export type Reach = {
@@ -725,6 +753,212 @@ export interface JobRecord {
 /** `GET /v1/jobs/{instanceId}/records`. */
 export interface JobHistory {
   readonly records: readonly JobRecord[];
+}
+
+/** API 1.2. A sign-in attempt: letters, digits and `-`, at most 64 characters. It holds no `.`, which separates it from the return value in the link that opens Desktop. */
+export type SignInAttemptId = string;
+
+/** API 1.2. 32 random bytes in unpadded base64url: an attempt's secret, or the return value the browser brings back for it. */
+export type SignInValue = string;
+
+/** API 1.2. `POST /auth/sign-in`: starts a sign-in. It carries no credential. Refused with `unavailable` when the identity provider cannot be reached or too many sign-ins are in progress. */
+export interface SignInStart {
+  /** Who starts it, which decides how the browser returns: with a link that opens Desktop and a code to type, or to the Controller's page. */
+  readonly client: "desktop" | "page";
+}
+
+/** API 1.2. A started sign-in. The client keeps the secret and sends the browser to `authorizationUrl`. */
+export interface SignInStarted {
+  readonly attemptId: SignInAttemptId;
+  readonly secret: SignInValue;
+  readonly authorizationUrl: string;
+  readonly expiresAt: Timestamp;
+}
+
+/** API 1.2. `POST /auth/sign-in/{attemptId}`: presents the attempt's secret with the value the browser brought back or the code a person typed, or alone to ask how the attempt stands. An unknown attempt and a wrong secret are answered alike, with `unauthenticated`, reason `invalid`. */
+export type SignInFinish = {
+  readonly secret: SignInValue;
+} | {
+  readonly secret: SignInValue;
+  readonly returnValue: SignInValue;
+} | {
+  readonly secret: SignInValue;
+  /** The code as the person typed it. Case, spaces and `-` do not count. */
+  readonly typedCode: string;
+};
+
+/** API 1.2. Why a sign-in ended without a session: the person cancelled at the identity provider, the provider signed nobody in or its answer could not be verified, or the attempt or its values expired. */
+export type SignInFailure = "cancelled" | "provider_refused" | "expired";
+
+/** API 1.2. How a sign-in stands. `signed_in`, `failed` and a `wrong_value` with no tries left end the attempt. */
+export type SignInResult = {
+  readonly status: "signed_in";
+  /** The Kiroshi session credential, given once. */
+  readonly session: string;
+  readonly expiresAt: Timestamp;
+  readonly user: Account;
+} | {
+  readonly status: "pending";
+  readonly expiresAt: Timestamp;
+} | {
+  readonly status: "failed";
+  readonly reason: SignInFailure;
+} | {
+  readonly status: "wrong_value";
+  readonly triesLeft: number;
+};
+
+/** API 1.2. A person's Kiroshi account: one subject at one identity provider, with the name and email the provider last gave. */
+export interface Account {
+  readonly userId: Identifier;
+  readonly name: string | null;
+  readonly email: string | null;
+  readonly issuer: string;
+  readonly subject: string;
+  /** Whether the person is a service owner. */
+  readonly owner: boolean;
+}
+
+/** API 1.2. `GET /people`: everyone who has an account, for a service owner. */
+export interface PersonList {
+  readonly people: readonly {
+    readonly user: Account;
+    /** Whether the person has a Kiroshi session that has not ended. */
+    readonly signedIn: boolean;
+    /** When a session of the person last made a request. Absent when none was recorded. */
+    readonly lastSeenAt?: Timestamp;
+  }[];
+}
+
+/** API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session and thread session of the person ended at once, and their running work was interrupted with `access_revoked`. */
+export interface SignedOutPerson {
+  readonly userId: Identifier;
+  /** How many sessions ended. */
+  readonly ended: number;
+}
+
+/** API 1.2. Where a listed package comes from. */
+export type PluginSource = "npm";
+
+/** An npm package name. */
+export type PackageName = string;
+
+/** API 1.2. Who stands behind a package: its scope, or its maintainers when it has none. */
+export type PackageOwner = {
+  readonly kind: "scope";
+  /** Without the `@`. */
+  readonly name: string;
+} | {
+  readonly kind: "maintainers";
+  readonly names: readonly string[];
+};
+
+/** API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest. */
+export interface PublishedPlugin {
+  readonly source: PluginSource;
+  readonly packageName: PackageName;
+  readonly version: PackageVersion;
+  /** When this version was published. */
+  readonly publishedAt: Timestamp;
+  readonly pluginId: PluginId;
+  /** The title of the plugin's settings schema, when it has one. */
+  readonly title?: string;
+  /** What the plugin does: the description of its settings schema, or else of its package, cut to this length. */
+  readonly description?: string;
+  readonly owner: PackageOwner;
+  /** The address of the source repository that the provenance of this version proves it was built from. Absent when nothing proves where its code comes from. */
+  readonly repository?: string;
+  /** Absent when the source counts none. */
+  readonly weeklyDownloads?: number;
+}
+
+/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. */
+export interface PluginCatalog {
+  readonly sources: readonly ({
+    readonly source: PluginSource;
+    readonly state: "listed" | "unreachable";
+  })[];
+  readonly plugins: readonly PublishedPlugin[];
+}
+
+/** API 1.2. `POST /plugins/stage` for a listed package, for a service owner: fetches and checks it, and runs nothing. Refused with `unavailable`, reason `source_unreachable`, when the source does not answer, and with `refused` when the version is not there (`unknown_version`), holds no valid plugin (`invalid_package`) or needs another Kiroshi (`incompatible_upgrade`). */
+export interface PluginStageRequest {
+  readonly source: PluginSource;
+  readonly packageName: PackageName;
+  readonly version: PackageVersion;
+}
+
+/** A kind of target a plugin is meant to run on: the Controller, or the Agents of T3 Code servers. */
+export const PLACE_KINDS = ["controller", "server"] as const;
+export type PlaceKind = (typeof PLACE_KINDS)[number];
+
+/** API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed. */
+export type Places = "everywhere" | readonly (ControllerSelector | AgentSelector)[];
+
+/** API 1.2. Whether a plugin can run on one target, and what its code can reach there. */
+export type PlaceOption = {
+  readonly target: LabeledTarget;
+  readonly state: "available";
+  /** Absent for a plugin without a backend, which runs no code there. */
+  readonly exposure?: ExposureItem;
+} | {
+  readonly target: LabeledTarget;
+  readonly state: "not_meant";
+} | {
+  readonly target: LabeledTarget;
+  readonly state: "incompatible";
+  /** Absent when the Agent never reported a runtime. */
+  readonly requirement?: Requirement;
+};
+
+/** API 1.2. A staged package from the list: everything an owner reads before adding it. Restarting the Controller drops it. */
+export interface StagedPlugin {
+  readonly stagedId: Identifier;
+  readonly plugin: PublishedPlugin;
+  /** The permissions each person is asked for. */
+  readonly access: {
+    readonly required: readonly AccessName[];
+    readonly optional: readonly AccessName[];
+  };
+  /** Whether it has a browser bundle, whose code can read what the T3 Code window shows. */
+  readonly hasFrontend: boolean;
+  /** What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend. */
+  readonly controllerReach?: Reach;
+  /** The kinds of target `everywhere` reaches, also for a server that joins later. */
+  readonly placeKinds: readonly PlaceKind[];
+  /** The Controller and every approved Agent. */
+  readonly places: readonly PlaceOption[];
+  /** The assignment revision `places` was read at. */
+  readonly revision: Revision;
+  /** The latest team base revision. */
+  readonly baseRevision: Revision;
+}
+
+/** API 1.2. `POST /plugins/add`, for a service owner: trusts and pins a staged package, places it, sets who uses it and approves its required permissions for this owner, as one change. A request with a known `requestId` is answered with the first result and changes nothing. */
+export interface PluginAddRequest {
+  /** Chosen by the caller, unique among its requests to add. */
+  readonly requestId: Identifier;
+  readonly stagedId: Identifier;
+  readonly places: Places;
+  /** `on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`. */
+  readonly use: "on" | "off";
+  /** The `exposure` of each chosen place, in the order of the staged plugin's `places`; for `everywhere`, of each available one. */
+  readonly confirm: readonly ExposureItem[];
+  /** The assignment revision `confirm` was listed at. */
+  readonly expectedRevision: Revision;
+  /** The team base revision the caller read. */
+  readonly expectedBaseRevision: Revision;
+}
+
+/** API 1.2. The plugin is added. Its targets install it afterwards, as `GET /v1/assignment` shows. */
+export interface PluginAddResult {
+  readonly requestId: Identifier;
+  readonly pluginId: PluginId;
+  readonly version: PackageVersion;
+  /** The new assignment revision. */
+  readonly revision: Revision;
+  /** The new team base revision. */
+  readonly baseRevision: Revision;
 }
 
 /** Unpadded base64url. */
@@ -1122,7 +1356,7 @@ export const QUALIFIED_OPERATION_NAME_PATTERN = new RegExp("^[a-z0-9]+(?:[.-][a-
 /** A policy name, Agent tag or Agent ID. */
 export const NAME_PATTERN = new RegExp("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "u");
 /** A binding ID. */
-export const BINDING_ID_PATTERN = new RegExp("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:controller|(?:agent|tag):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)$", "u");
+export const BINDING_ID_PATTERN = new RegExp("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:everywhere|controller|(?:agent|tag):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)$", "u");
 /** A plugin's own error code, `<plugin ID>/<code>`. */
 export const PLUGIN_ERROR_CODE_PATTERN = new RegExp("^[a-z0-9]+(?:[.-][a-z0-9]+)*/[a-z][a-z0-9_]*$", "u");
 /** A semantic version. */

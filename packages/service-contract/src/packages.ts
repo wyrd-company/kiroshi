@@ -12,6 +12,7 @@ import {
   CAPABILITIES,
   HOST_OPERATIONS,
   PACKAGE_VERSION_PATTERN,
+  PLACE_KINDS,
   PLUGIN_ID_PATTERN,
   QUALIFIED_OPERATION_NAME_PATTERN,
   OPERATION_NAME_PATTERN,
@@ -33,6 +34,7 @@ import type {
   OperationName,
   PackageRef,
   PackageVersion,
+  PlaceKind,
   PluginId,
   QualifiedOperationName,
   Runtime,
@@ -69,6 +71,7 @@ const INTEGRITY_PATTERN = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
 const RELATIVE_PATH_PATTERN = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\u0000\\]+$/u;
 const RUNTIME_SET = new Set<string>(BACKEND_RUNTIMES);
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);
+const PLACE_KIND_SET = new Set<string>(PLACE_KINDS);
 const HOST_OP_SET = new Set<string>(HOST_OPERATIONS);
 const LIFECYCLE_SET = new Set<string>(LIFECYCLE_SCRIPT_NAMES);
 
@@ -122,6 +125,8 @@ export interface ParsedPluginManifest {
   readonly access: AccessDeclaration;
   /** The plugin's own settings schema. A team base schema can only tighten it. */
   readonly configuration?: PluginConfigurationSchema;
+  /** Where the manifest says the plugin is meant to run. `placeKinds` gives the default when it says nothing. */
+  readonly places?: readonly PlaceKind[];
   readonly frontend?: FrontendEntryPoint;
   readonly backend?: BackendEntryPoint;
   readonly requirements: RuntimeRequirements;
@@ -367,7 +372,7 @@ export function validatePluginManifest(
     return { ok: false, issues };
   }
   const k = pkgJson.kiroshi;
-  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "access", "configuration", "frontend", "backend"]);
+  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "access", "configuration", "places", "frontend", "backend"]);
   for (const key of Object.keys(k)) {
     if (!allowedKiroshiKeys.has(key)) {
       issues.push({ field: `kiroshi.${key}`, message: `Unknown kiroshi manifest field \`${key}\`.` });
@@ -429,6 +434,13 @@ export function validatePluginManifest(
     const problems = pluginConfigurationSchemaProblems(k.configuration);
     for (const problem of problems) issues.push({ field: `kiroshi.configuration${problem.path}`, message: problem.message });
     if (problems.length === 0) configuration = k.configuration as unknown as PluginConfigurationSchema;
+  }
+
+  let places: readonly PlaceKind[] | undefined;
+  if (k.places !== undefined) {
+    if (!Array.isArray(k.places) || k.places.length === 0 || new Set(k.places).size !== k.places.length || !k.places.every((kind) => PLACE_KIND_SET.has(kind as string))) {
+      issues.push({ field: "kiroshi.places", message: "`kiroshi.places` must list `controller`, `server` or both, each once." });
+    } else places = [...k.places] as PlaceKind[];
   }
 
   if (k.frontend === undefined && k.backend === undefined) {
@@ -715,14 +727,7 @@ export function validatePluginManifest(
     ...(backend && backend.requires.length > 0 ? { requires: backend.requires } : {}),
   };
 
-  const release: PluginRelease | null = backend
-    ? {
-        version,
-        runtime: backend.runtime,
-        requirements,
-        operations: backend.operations,
-      }
-    : null;
+  const release: PluginRelease | null = backend ? pluginRelease({ version, requirements, ...(places && { places }), backend }) : null;
 
   return {
     ok: true,
@@ -734,6 +739,7 @@ export function validatePluginManifest(
       dependencies,
       access: { required: requiredAccess, optional: optionalAccess },
       ...(configuration ? { configuration } : {}),
+      ...(places ? { places } : {}),
       ...(frontend ? { frontend } : {}),
       ...(backend ? { backend } : {}),
       requirements,
@@ -741,6 +747,22 @@ export function validatePluginManifest(
       release,
     },
   };
+}
+
+/** The kinds of target a plugin is meant to run on: what its manifest says, or what its backend needs and addresses. */
+export function placeKinds({ places, backend }: Pick<ParsedPluginManifest, "places" | "backend">): readonly PlaceKind[] {
+  if (places !== undefined) return places;
+  if (backend?.requires.includes("server-host")) return ["server"];
+  const addressesServers =
+    backend !== undefined &&
+    ((backend.jobs ?? []).some((job) => job.target !== "controller") || (backend.triggers ?? []).some((trigger) => trigger.target === "thread-server") || backend.operations.some((operation) => operation.tool?.target === "thread-server"));
+  return addressesServers ? ["controller", "server"] : ["controller"];
+}
+
+/** A manifest as the placement rules read it. A plugin with only a browser bundle has a release here too, so it is placed like any other. */
+export function pluginRelease(manifest: Pick<ParsedPluginManifest, "version" | "requirements" | "places" | "backend">): PluginRelease {
+  const { version, requirements, backend } = manifest;
+  return { version, runtime: backend?.runtime ?? null, requirements, operations: backend?.operations ?? [], places: placeKinds(manifest) };
 }
 
 /**
@@ -1012,13 +1034,13 @@ export function checkPinCompatibility(options: {
 
 /**
  * Checks whether removing `pluginId` is allowed. Refuses when any policy still references the
- * plugin (`plugin_in_policy`) or when another installed plugin depends on it (`incompatible_upgrade`
+ * plugin (`plugin_in_policy`), other than the one the Controller manages for it, or when another installed plugin depends on it (`incompatible_upgrade`
  * naming the affected dependents), keeping the working set intact.
  */
 export function checkPluginRemoval(options: {
   readonly pluginId: PluginId;
   readonly installed: readonly { readonly pluginId: PluginId; readonly version: PackageVersion; readonly dependencies: Readonly<Record<PluginId, VersionRange>> }[];
-  readonly policies?: readonly { readonly name: string; readonly plugins: readonly PluginId[] }[];
+  readonly policies?: readonly { readonly name: string; readonly plugins: readonly PluginId[]; readonly managedFor?: PluginId }[];
 }): PinCompatibilityOutcome {
   const { pluginId, installed, policies = [] } = options;
   if (!installed.some((entry) => entry.pluginId === pluginId)) {
@@ -1032,7 +1054,7 @@ export function checkPluginRemoval(options: {
       },
     };
   }
-  const referencingPolicies = policies.filter((policy) => policy.plugins.includes(pluginId)).map((policy) => policy.name);
+  const referencingPolicies = policies.filter((policy) => policy.plugins.includes(pluginId) && policy.managedFor !== pluginId).map((policy) => policy.name);
   if (referencingPolicies.length > 0) {
     return {
       ok: false,

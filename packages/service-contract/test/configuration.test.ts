@@ -521,6 +521,7 @@ describe("layered configuration schema and rules", () => {
               version: "1.0.0",
               runtime: "javascript",
               requirements: { hostApi: "^1.0.0", backendContract: "1.0" },
+              places: ["controller"],
               operations: [
                 {
                   name: "example.notes/v1/summarize",
@@ -543,6 +544,7 @@ describe("layered configuration schema and rules", () => {
               version: "1.0.0",
               runtime: "wasm",
               requirements: { hostApi: "^1.0.0", backendContract: "1.0" },
+              places: ["server"],
               operations: [
                 {
                   name: "example.probe/v1/inspect",
