@@ -6,7 +6,7 @@ order: 8
 
 # Enroll and manage Kiroshi Agents
 
-A Kiroshi Agent runs alongside one T3 Code server and connects outbound to a single Kiroshi Controller over `/ws/agent`. Enrolling an Agent is separate from user server pairing and grants no user access on its own.
+A Kiroshi Agent runs alongside one T3 Code server and connects outbound to a single Kiroshi Controller over `/ws/agent`. Enrolling an Agent gives nobody access to the server. T3 Code connects each person's own access when a plugin of theirs [runs there](use-plugins.md#plugins-that-run-on-your-t3-code-servers).
 
 ## 1. Start the Agent
 
@@ -27,8 +27,8 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 
 1. As a service owner, open **Servers** on the Controller. Requests to join appear at the top, with the fingerprint of each Agent.
 2. Compare the fingerprint with the one the Agent printed where it runs. Reject requests you do not recognize. Anyone who can reach the Controller can ask to join using any server name.
-3. Select **Approve** next to the server name. Review which plugins will run on the server and what their code can read. If the request replaces an Agent, approving it also ends the old Agent's pairings.
-4. Select **Approve server**. Kiroshi connects within about 10 seconds. **Not paired yet** means its plugins wait for someone to pair the T3 Code server with Kiroshi.
+3. Select **Approve** next to the server name. Review which plugins will run on the server and what their code can read. If the request replaces an Agent, approving it also ends the old Agent's pairings, and T3 Code connects the people who use it again.
+4. Select **Approve server**. Kiroshi connects within about 10 seconds. **Not paired yet** means that nobody who uses a plugin there has opened T3 Code with this server since. It connects by itself when somebody does. You have nothing to do.
 
 ![Servers with a waiting request at the top and the fingerprint to compare](assets/controller-servers.png)
 
@@ -44,7 +44,17 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
 
 When plugins run everywhere, the answer is `confirmation_required` and lists what their code can read on this server. Review it, and send the request again with that list as `confirm`.
 
-After approval, the Agent reconciles and reports `server_unconfirmed` until a user pairs that T3 Code server through the Agent via `POST /api/pairings`.
+After approval, the Agent reconciles and reports `server_unconfirmed` until the first person is connected to that T3 Code server through it.
+
+### Pair a server from a program
+
+T3 Code pairs servers for people by itself. A program that signs in without T3 Code sends the request on its own:
+
+1. On the T3 Code server's host, create a pairing link that allows what Kiroshi uses: `t3 auth pairing create --base-url <server URL> --scope orchestration:read --scope orchestration:operate`. The link works once and expires after five minutes.
+2. Read the environment ID from `<server URL>/.well-known/t3/environment`.
+3. Send both with the person's session to `POST /api/pairings`: `{ "link": "<link>", "environmentId": "<environment ID>" }`.
+
+`GET /api/pairings` lists the person's pairings, and `DELETE /api/pairings/<environment ID>` ends one.
 
 ## 3. Tag, replace, or revoke an Agent
 
