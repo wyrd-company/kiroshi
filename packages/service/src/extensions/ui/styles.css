@@ -838,26 +838,8 @@ textarea {
   }
 }
 
-.pending-agents-list {
-  display: grid;
-  gap: 1rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pending-agents-list li {
-  display: grid;
-  gap: 0.35rem;
-  justify-items: start;
-}
-
-.pending-agent-fingerprint {
-  overflow-wrap: anywhere;
-}
-
-/* The pages about plugins. */
-:where(#plugins-view, .dialog) a:not([class]) {
+/* Controller overview pages. */
+:where(#plugins-view, #management-view, .dialog) a:not([class]) {
   color: var(--accent);
   text-underline-offset: 3px;
 }
@@ -1136,8 +1118,26 @@ textarea {
   display: block;
 }
 
+.item-detail {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .item-installed {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 12rem) minmax(0, 14rem) auto;
+}
+
+.person-state {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.exposure-list li + li {
+  margin-block-start: var(--space-3);
+}
+
+.box-words, .dialog {
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -1357,6 +1357,10 @@ legend {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     padding: var(--space-4);
+  }
+
+  .item-detail {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .item > :nth-child(n + 3) {

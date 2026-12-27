@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { resolveAgentConfiguration } from "../../packages/service/src/agent/config.mjs";
+import { startAgent } from "../../packages/service/src/agent/runtime.mjs";
 import { signIn } from "../../packages/service/test/support/extensions.mjs";
 import { createFakeServers } from "../../packages/service/test/support/fake-t3.mjs";
 import { startNpm } from "../../packages/service/test/support/npm.mjs";
@@ -19,7 +21,7 @@ export const PEOPLE = {
   dev: { sub: "dev", name: "Dev Rao", email: "dev@example.com" },
 };
 const environment = (name) => `env-${name.replace(" ", "-")}`;
-const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202" };
+const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203" };
 
 /** The published plugins. `servers` runs on servers, `both` on the Controller too, and the others on the Controller alone. */
 const PLUGINS = [
@@ -46,7 +48,7 @@ function writePackage(scratch, { name, id, title, version, where = "controller",
 }
 
 /** Starts it. `servers` are the ones that joined and are paired. Everybody has signed in before. */
-export async function startWorld({ servers = ["studio"] } = {}) {
+export async function startWorld({ servers = ["studio"], buildDir } = {}) {
   const cleanups = [];
   const t = { after: (cleanup) => cleanups.push(cleanup), mock: { method: (object, name, replacement) => (object[name] = replacement) } };
   const stop = async () => {
@@ -65,7 +67,7 @@ export async function startWorld({ servers = ["studio"] } = {}) {
     const fake = createFakeServers();
     for (const [name, url] of Object.entries(SERVERS)) fake.add(url, environment(name), { label: name });
     const start = async (from = {}) => {
-      const controller = await startController({ scratch, provider, connector: fake.connector, ...from });
+      const controller = await startController({ scratch, provider, connector: fake.connector, buildDir, ...from });
       t.after(() => controller.stop());
       return controller;
     };
@@ -78,23 +80,34 @@ export async function startWorld({ servers = ["studio"] } = {}) {
     }
     provider.setUser(PEOPLE.ana);
 
+    const pair = (name, who) => controller.api("pairings", { method: "POST", session: sessions[who], body: { link: fake.link(SERVERS[name]), environmentId: environment(name) } });
+
     /** A T3 Code server joins: an owner approves it, and somebody pairs it. */
     async function addServer(name, { paired = true } = {}) {
       const { agent } = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVERS[name], connector: fake.connector, name });
       t.after(() => agent.stop());
       if (!paired) return agent;
-      await controller.api("pairings", { method: "POST", session: sessions.ana, body: { link: fake.link(SERVERS[name]), environmentId: environment(name) } });
+      await pair(name, "ana");
       await waitFor(() => agent.status().server.state === "confirmed", { label: `${name} is ready` });
       return agent;
     }
     for (const name of servers) await addServer(name);
     return {
       origin: controller.origin,
+      state: controller.state,
       provider,
       npm,
       sessions,
       addServer,
+      pair,
       stop,
+      /** A fresh Agent asks to join and waits for the owner to compare its fingerprint. */
+      async requestServer(name) {
+        const config = resolveAgentConfiguration({ state: join(scratch, name), "agent-controller": controller.origin, "agent-server": SERVERS[name] }, {});
+        const agent = await startAgent(config, { connector: fake.connector, backoffBaseMs: 50, backoffMaxMs: 250 });
+        t.after(() => agent.stop());
+        return waitFor(() => agent.enrollment(), { label: `${name} asks to join` });
+      },
       /** The Controller starts again and now also runs beside a T3 Code server, under the same account. */
       async becomeCombined() {
         await controller.stop();

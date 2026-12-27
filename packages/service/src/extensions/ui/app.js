@@ -2,6 +2,7 @@
 // configuration. `plugin-pages.js` holds the pages about plugins and `policy-ui.js` the other sections.
 // Uses bearer sessions stored in sessionStorage (never cookies) and same-origin /api/* routes.
 import { createPluginPages } from "./plugin-pages.js";
+import { createManagementPages, ownerSections } from "./management-pages.js";
 import { createPolicyUi } from "./policy-ui.js";
 import { SESSION_KEY, startSignIn } from "./sign-in.js";
 
@@ -73,22 +74,36 @@ const policyUi = createPolicyUi({
   getUser: () => state.data?.user ?? null,
 });
 
+async function pageApi(path, options = {}) {
+  const { session } = state;
+  const answer = await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.2" } });
+  if (state.session !== session) return { ok: false };
+  if (answer.status === 401) reloadConfiguration();
+  return answer;
+}
+
 const pluginPages = createPluginPages({
   page: $("plugins-view"),
-  async api(path, options) {
-    const { session } = state;
-    const answer = await api(path, options);
-    // Reading the configuration finds out that the session ended, and shows it. An answer to a session
-    // that the person signed out of meanwhile says nothing: the page would sign them in again.
-    if (answer.status === 401 && state.session === session) reloadConfiguration();
-    return answer;
-  },
+  api: pageApi,
   configuration: () => state.latest,
   navigate,
   showToast,
 });
 
 const ADVANCED = /^\/controller\/advanced(?:\/([a-z]+))?$/u;
+const MANAGEMENT = new Set(["/controller/servers", "/controller/people", "/controller/activity", "/controller/advanced"]);
+const OWNER_PAGES = new Set(["/controller/people", "/controller/activity"]);
+const managementPages = createManagementPages({
+  page: $("management-view"),
+  api: pageApi,
+  configuration: () => state.latest,
+  showToast,
+  showWaiting(count) {
+    $("servers-waiting").hidden = count === 0;
+    $("servers-waiting").textContent = String(count);
+    $("servers-waiting-label").textContent = count > 0 ? `${count} ${count === 1 ? "server waits" : "servers wait"} for approval` : "";
+  },
+});
 
 /** A question on the page that is left behind needs no answer. */
 const closeDialog = () => document.querySelector("dialog[open]")?.close();
@@ -102,25 +117,40 @@ function navigate(address, { state: entry = null } = {}) {
 
 /** Shows what the address names, and puts the focus on its heading. */
 function showPage() {
-  const { pathname } = location;
+  let { pathname } = location;
+  const owner = state.latest.user.owner;
+  if (!owner && OWNER_PAGES.has(pathname)) {
+    pathname = "/controller";
+    history.replaceState(null, "", pathname);
+  }
+  const requested = ADVANCED.exec(pathname)?.[1];
+  if (requested && (!document.getElementById(`tab-${requested}`) || (!owner && ownerSections.has(requested)))) {
+    pathname = "/controller/advanced";
+    history.replaceState(null, "", pathname);
+  }
   const section = ADVANCED.exec(pathname);
+  const management = MANAGEMENT.has(pathname);
+  const plugins = !management && !section;
   const isFirst = state.shown === null;
   state.shown = pathname;
   clearToast();
   closeDialog();
-  $("plugins-view").hidden = section !== null;
-  $("workspace-view").hidden = section === null;
+  $("plugins-view").hidden = !plugins;
+  $("management-view").hidden = !management;
+  $("workspace-view").hidden = !section?.[1];
+  if (!management) managementPages.close();
+  if (!plugins) pluginPages.reset();
   for (const link of document.querySelectorAll("#site-nav a")) {
-    if (link.pathname === "/controller/advanced" ? section !== null : section === null) link.setAttribute("aria-current", "page");
+    if (link.pathname === (plugins ? "/controller" : section ? "/controller/advanced" : pathname)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (section === null) {
-    void pluginPages.open(pathname);
+  if (management || plugins) {
+    void (management ? managementPages : pluginPages).open(pathname);
     // The page that opens first leaves the focus where the browser puts it.
     if (!isFirst) $("page-title")?.focus({ preventScroll: true });
     return;
   }
-  selectTab(document.getElementById(`tab-${section[1]}`) ? `tab-${section[1]}` : "tab-effective");
+  selectTab(`tab-${section[1]}`);
   if (isFirst) return;
   void policyUi.loadAll();
   $("workspace-heading").focus({ preventScroll: true });
@@ -190,12 +220,12 @@ function chooseTab(tab, moveFocus) {
 
 function wireTabs() {
   const tablist = $("section-tablist");
-  const tabs = [...tablist.querySelectorAll("[role='tab']")];
   tablist.addEventListener("click", (event) => {
     const tab = event.target.closest("[role='tab']");
     if (tab) chooseTab(tab, false);
   });
   tablist.addEventListener("keydown", (event) => {
+    const tabs = [...tablist.querySelectorAll("[role='tab']:not([hidden])")];
     const current = document.activeElement?.closest?.("[role='tab']");
     if (!current) return;
     const index = tabs.indexOf(current);
@@ -218,9 +248,11 @@ function renderSignedOut(problem = "") {
   state.shown = null;
   closeDialog();
   pluginPages.reset();
+  managementPages.reset();
   $("site-nav").hidden = true;
   $("account-bar").hidden = true;
   $("plugins-view").hidden = true;
+  $("management-view").hidden = true;
   $("workspace-view").hidden = true;
   $("signin-view").hidden = false;
   $("signin-progress").hidden = true;
@@ -553,6 +585,8 @@ function renderWorkspace({ populatePersonal = false, populateBase = false, keepP
   $("site-nav").hidden = false;
   $("account-bar").hidden = false;
   $("account-name").textContent = user.name || user.email || user.subject;
+  for (const link of document.querySelectorAll("#site-nav a")) link.hidden = !user.owner && OWNER_PAGES.has(link.pathname);
+  for (const section of ownerSections) $(`tab-${section}`).hidden = !user.owner;
   $("account-role").textContent = user.owner ? "Service owner" : "Member";
   $("account-role").className = user.owner ? "badge badge-info" : "badge badge-neutral";
 
@@ -609,11 +643,13 @@ function followEvents() {
     if (message.type === "welcome") {
       send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
       send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
+      if (state.shown !== "/controller/servers" && state.shown !== "/controller/activity") void managementPages.readAgents();
     }
     // Agents that ask to enroll, connect, leave or install a plugin announce themselves as availability events.
     else if (message.subscriptionId === "agents") {
-      policyUi.refreshAgents().catch(() => {});
-      void pluginPages.refresh();
+      if (!$("workspace-view").hidden) policyUi.refreshAgents().catch(() => {});
+      if (state.shown !== "/controller/servers" && state.shown !== "/controller/activity") void managementPages.readAgents();
+      refreshShownPage();
     }
     // A change can land before the subscription starts, so each start reads again too. An error means the
     // session ended: the read answers 401, which signs this page out.
@@ -622,9 +658,14 @@ function followEvents() {
   socket.addEventListener("close", () => {
     if (state.events !== socket || !state.session) return;
     // The page says when the Controller does not answer, and reads again once it does.
-    void pluginPages.refresh();
+    refreshShownPage();
     state.eventsTimer = setTimeout(followEvents, 5000);
   });
+}
+
+function refreshShownPage() {
+  if (!$("plugins-view").hidden) void pluginPages.refresh();
+  if (!$("management-view").hidden) void managementPages.refresh();
 }
 
 /** The newest read of the configuration. Only its answer is used; an older read resolves to the same result. */
@@ -691,7 +732,8 @@ async function readConfiguration(count) {
   renderWorkspace({ populatePersonal, populateBase, keepPersonalDraft: editing });
   if (state.events === null) followEvents();
   if (state.shown === null) showPage();
-  else void pluginPages.refresh();
+  else if (!state.latest.user.owner && (OWNER_PAGES.has(state.shown) || ownerSections.has(ADVANCED.exec(state.shown)?.[1]))) showPage();
+  else refreshShownPage();
   if (populatePersonal) await policyUi.loadAll();
   return true;
 }

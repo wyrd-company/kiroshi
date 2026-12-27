@@ -175,6 +175,17 @@ export function createAgents({
   const approvedForServer = (environmentId) =>
     stored.agents.find((candidate) => candidate.state === "approved" && candidate.server.environmentId === environmentId) ?? null;
 
+  const activityOwner = (user) => ({ userId: user.userId, name: user.name ?? null, email: user.email ?? null, subject: user.subject });
+
+  function checkedChange(model, actor, request, apiVersion = API_VERSION) {
+    const outcome = applyChange(model, actor, request, { apiVersion });
+    if (outcome.outcome === "error") {
+      const status = outcome.error.code === "denied" ? 403 : outcome.error.code === "refused" ? 409 : 400;
+      throw new AgentApiError(status, outcome.error);
+    }
+    return outcome;
+  }
+
   const toAgentModel = (agent) => {
     const rt = getRuntime(agent.agentId);
     return {
@@ -1077,12 +1088,20 @@ export function createAgents({
       return controllerModel(owners);
     },
 
-    /** Returns placement/policy change history (owner-only). */
+    /** Returns owner activity, including placement changes and what each owner confirmed. */
     getChangeHistory(user) {
       if (!user?.owner) {
         throw new AgentApiError(403, { code: "denied", message: "Only a service owner can read placement change history.", reason: "not_owner" });
       }
       return { revision: stored.revision, history: [...stored.changeHistory].reverse() };
+    },
+
+    recordPersonSignOut(user, person) {
+      const entry = { kind: "person.sign-out", owner: activityOwner(user), person: activityOwner(person), at: new Date(clock()).toISOString(), exposure: [] };
+      const changeHistory = [...stored.changeHistory, entry];
+      writeRecord(agentsFile, { ...stored, changeHistory });
+      stored.changeHistory = changeHistory;
+      eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
     },
 
     /** The result of an owner's earlier request to add a plugin, which its entry in the history keeps. */
@@ -1110,16 +1129,16 @@ export function createAgents({
           const { confirmedPlaces, confirmedReach } = withConfirmed(model, model, confirmedExposure ?? []);
           Object.assign(stored, { confirmedPlaces, confirmedReach });
           stored.revision += 1;
-          stored.changeHistory.push({
-            revision: stored.revision,
-            kind,
-            pluginId,
-            owner: actor ? { userId: actor.userId, name: actor.name ?? null, email: actor.email ?? null, subject: actor.subject } : null,
-            at: new Date(clock()).toISOString(),
-            exposure: Array.isArray(confirmedExposure) ? [...confirmedExposure] : [],
-          });
-          saveAgents();
         }
+        stored.changeHistory.push({
+          ...(isAssignedAnywhere && { revision: stored.revision }),
+          kind,
+          pluginId,
+          owner: actor ? activityOwner(actor) : null,
+          at: new Date(clock()).toISOString(),
+          exposure: Array.isArray(confirmedExposure) ? [...confirmedExposure] : [],
+        });
+        saveAgents();
       }
       syncConnectedAgents();
       if (kind !== "startup") {
@@ -1186,16 +1205,30 @@ export function createAgents({
       };
     },
 
+    /** Uses the same change calculation as approval, with no writes or enrollment side effects. */
+    reviewApproval(user, agentId) {
+      const model = controllerModel(user.owner ? [user.userId] : []);
+      const { result } = checkedChange(model, { userId: user.userId }, { change: { kind: "agent.approve", agentId } });
+      const agent = findStored(agentId);
+      const previous = approvedForServer(agent.server.environmentId);
+      return {
+        revision: model.revision,
+        fingerprint: agent.fingerprint,
+        ...(previous && { replaces: previous.name }),
+        exposure: result.outcome === "confirmation_required" ? result.exposure : [],
+      };
+    },
+
     /** Contract `POST /v1/changes`: applies owner placement/Agent lifecycle changes through `applyChange`. */
-    applyOwnerChange(user, request, callerKind = "user", apiVersion = API_VERSION) {
+    applyOwnerChange(user, request, callerKind = "user", apiVersion = API_VERSION, reviewedRevision) {
       const run = async () => {
         completeAdding();
         const owners = user.owner ? [user.userId] : [];
         const before = controllerModel(owners);
-        const outcome = applyChange(before, { userId: user.userId, kind: callerKind }, request, { apiVersion });
-        if (outcome.outcome === "error") {
-          const status = outcome.error.code === "denied" ? 403 : outcome.error.code === "refused" ? 409 : 400;
-          throw new AgentApiError(status, outcome.error);
+        const outcome = checkedChange(before, { userId: user.userId, kind: callerKind }, request, apiVersion);
+        // Even a replacement that brings no plugins ends the previous Agent's pairings.
+        if (reviewedRevision !== undefined && reviewedRevision !== before.revision) {
+          throw new AgentApiError(409, { code: "refused", reason: "stale_confirmation", names: [], message: "The approval has changed. Review it again." });
         }
         if (outcome.result.outcome !== "applied") return outcome.result;
 
@@ -1248,9 +1281,9 @@ export function createAgents({
           revision: stored.revision,
           kind: request.change.kind,
           change: request.change,
-          owner: { userId: user.userId, name: user.name ?? null, email: user.email ?? null, subject: user.subject },
+          owner: activityOwner(user),
           at: new Date(clock()).toISOString(),
-          exposure: Array.isArray(request.confirm) ? [...request.confirm] : [],
+          exposure: request.change.kind === "placement.confirm" ? [request.change] : (request.confirm ?? []),
         });
         saveAgents();
         if (request.change.kind === "plugin.remove") pluginsBridge?.removePlugin(user, { pluginId: request.change.pluginId, policies: stored.policies });
@@ -1293,6 +1326,7 @@ export function createAgents({
         }
 
         syncConnectedAgents();
+        eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
         log("change-applied", { kind: request.change.kind, revision: stored.revision, user: user.userId });
         return outcome.result;
       };

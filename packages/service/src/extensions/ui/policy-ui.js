@@ -371,62 +371,19 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     }
   }
 
-  /** Lists the Agents that asked to enroll, for the owner to compare fingerprints and approve or reject. */
-  function renderPendingAgents(isOwner) {
-    const pending = pState.agents.filter((agent) => agent.state === "pending");
-    $("pending-agents").hidden = !isOwner;
-    $("pending-agents-empty").hidden = pending.length > 0;
-    $("pending-agents-help").hidden = pending.length === 0;
-    const list = $("pending-agents-list");
-    list.replaceChildren();
-    for (const agent of pending) {
-      const li = document.createElement("li");
-      li.dataset.agentId = agent.agentId;
-      const line = (tag, text, className = "") => {
-        const el = document.createElement(tag);
-        el.textContent = text;
-        el.className = className;
-        li.append(el);
-      };
-      line("strong", `${agent.name} (${agent.agentId})`);
-      line("code", agent.fingerprint, "pending-agent-fingerprint");
-      const runtime = agent.runtime ? ` · ${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi}` : "";
-      line("span", `Server ${agent.server.environmentId}${runtime}`, "muted");
-      const current = pState.agents.find((other) => other.state === "approved" && other.server.environmentId === agent.server.environmentId);
-      if (current) line("span", `Approving this Agent revokes ${current.name} (${current.agentId}), which runs beside the same server.`, "badge badge-warning");
-      const actions = document.createElement("div");
-      actions.className = "action-row";
-      for (const [label, className, kind] of [
-        ["Approve", "btn btn-primary", "agent.approve"],
-        ["Reject", "btn btn-danger", "agent.revoke"],
-      ]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = className;
-        button.textContent = label;
-        button.setAttribute("aria-label", `${label} ${agent.name} (${agent.agentId})`);
-        button.addEventListener("click", () => void submitChange({ kind, agentId: agent.agentId }, undefined, "agents"));
-        actions.append(button);
-      }
-      li.append(actions);
-      list.append(li);
-    }
-  }
-
   /** Reads the Agents again after an event, leaving the page alone while the owner is editing on it. */
   async function refreshAgents() {
     if (!getUser()) return;
     const res = await contractApi("v1/agents");
     if (!res.ok) return;
     pState.agents = res.body.agents ?? [];
-    if ($("agents-tbody").contains(document.activeElement)) renderPendingAgents(Boolean(getUser()?.owner));
-    else renderAgentsAndSessions();
+    if (!$("agents-tbody").contains(document.activeElement)) renderAgentsAndSessions();
   }
 
   function renderAgentsAndSessions() {
     const user = getUser();
     const isOwner = Boolean(user?.owner);
-    renderPendingAgents(isOwner);
+    $("agent-approval-link").hidden = !isOwner;
     const listed = pState.agents.filter((agent) => agent.state !== "pending");
 
     const currentRev = pState.assignment?.revision ?? 0;
@@ -755,7 +712,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     if (isOwner) {
       const hBody = $("placement-history-tbody");
       hBody.replaceChildren();
-      for (const item of pState.history) {
+      for (const item of pState.history.filter(({ revision }) => revision !== undefined)) {
         const tr = document.createElement("tr");
         const revTh = document.createElement("th");
         revTh.scope = "row";
@@ -823,9 +780,6 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
   }
 
   function wire() {
-    $("agent-start-command").textContent =
-      `kiroshi agent --agent-controller ${location.origin} --agent-server http://127.0.0.1:3773`;
-
     $("plugin-source-kind").addEventListener("change", () => {
       const isReg = $("plugin-source-kind").value === "registry";
       $("plugin-local-path-field").hidden = isReg;

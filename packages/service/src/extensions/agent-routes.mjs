@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi Agents: contract endpoints `GET v1/agents` and
 // `POST v1/changes`, plus owner-only Agent display-name updates.
 // Imported by `api.mjs` to keep shared routing files minimal.
-import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 export function createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }) {
   if (!agents) return [];
@@ -16,6 +16,28 @@ export function createAgentRoutes({ agents, authenticate, contractCaller, readJs
           throw malformed("Send { name }.");
         }
         return [200, agents.renameAgent(user, agentId, body.name)];
+      },
+    ],
+    [
+      "GET",
+      /^controller\/agent-approval\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/u,
+      (request, [agentId]) => {
+        const { user } = authenticate(request);
+        return [200, agents.reviewApproval(user, agentId)];
+      },
+    ],
+    [
+      "POST",
+      /^controller\/agent-approval\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/u,
+      async (request, [agentId]) => {
+        const body = await readJson(request);
+        const { user } = authenticate(request);
+        const change = { kind: "agent.approve", agentId };
+        const approval = { change, confirm: body?.exposure };
+        if (!Number.isSafeInteger(body?.revision) || !Array.isArray(body.exposure) || !isApiValue("ChangeRequest", approval)) {
+          throw malformed("Send the revision and exposure from the approval review.");
+        }
+        return [200, await agents.applyOwnerChange(user, approval, "user", API_VERSION, body.revision)];
       },
     ],
     [
