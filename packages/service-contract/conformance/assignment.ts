@@ -177,6 +177,7 @@ export const changeCases: readonly ChangeCase[] = [
     expect: refused("runtime_unknown", ["agent-b"]),
   },
   { name: "an older version cannot be pinned, and the pinned one stays", state: change(bound, { kind: "plugin.pin", pluginId: "example.probe", version: "1.1.0" }), actor: "ana", request: { change: { kind: "plugin.pin", pluginId: "example.probe", version: "1.0.0" } }, expect: refused("incompatible_upgrade", ["example.probe@1.1.0"]) },
+  { name: "an older version that was never kept is refused as older, not as unknown", state: bound, actor: "ana", request: { change: { kind: "plugin.pin", pluginId: "example.probe", version: "0.8.0" } }, expect: refused("incompatible_upgrade", ["example.probe@1.0.0"]) },
   { name: "a version that is not installed cannot be pinned", state: bound, actor: "ana", request: { change: { kind: "plugin.pin", pluginId: "example.probe", version: "9.0.0" } }, expect: refused("unknown_version", ["example.probe@9.0.0"]) },
   {
     name: "a compatible upgrade lists every target where the new version will run",
