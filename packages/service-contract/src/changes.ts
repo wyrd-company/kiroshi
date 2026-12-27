@@ -38,19 +38,22 @@ export function exposureItem(state: ControllerModel, pluginId: string, release: 
 
 /**
  * Every plugin and target a change newly places: runnable there after it and not before, or
- * runnable there with a new pinned version. A withdrawal places nothing and needs no confirmation.
+ * runnable there with a new pinned version or another kind of backend. A withdrawal places nothing
+ * and needs no confirmation.
  */
 export function exposure(before: ControllerModel, after: ControllerModel): readonly ExposureItem[] {
   const items: ExposureItem[] = [];
   // A target is keyed with its server, so plugins an Agent runs for a newly approved server are listed again.
   const place = (target: ResolvedTarget): string => (target.kind === "controller" ? "controller" : `${target.agentId}@${target.environmentId}`);
+  const pinned = (state: ControllerModel, pluginId: string): PluginRelease => pinnedRelease(state.plugins.find((candidate) => candidate.pluginId === pluginId)!);
   const old = new Map(computeAssignment(before).targets.map((entry) => [place(entry.target), entry.plugins.filter(runnable)]));
   for (const entry of computeAssignment(after).targets) {
     const previous = old.get(place(entry.target)) ?? [];
     for (const placement of entry.plugins.filter(runnable)) {
-      if (previous.some((was) => was.pluginId === placement.pluginId && was.version === placement.version)) continue;
-      const plugin = after.plugins.find((candidate) => candidate.pluginId === placement.pluginId)!;
-      const item = exposureItem(after, placement.pluginId, pinnedRelease(plugin), entry.target);
+      const { pluginId, version } = placement;
+      const release = pinned(after, pluginId);
+      if (previous.some((was) => was.pluginId === pluginId && was.version === version && pinned(before, pluginId).runtime === release.runtime)) continue;
+      const item = exposureItem(after, pluginId, release, entry.target);
       if (item !== undefined) items.push(item);
     }
   }

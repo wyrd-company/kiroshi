@@ -149,6 +149,12 @@ const probeAt = (version: string): Partial<AddContext> => ({ staged: { pluginId:
 const combined: ControllerModel = { ...installed, revision: bound.revision, controller: { ...installed.controller, reach: ["controller", "agent"] } };
 const held: ControllerModel = { ...bound, controller: { ...bound.controller, reach: ["controller", "agent"], active: [] } };
 const readsBoth: ExposureItem = { ...onController, reach: { kind: "account", stores: ["controller", "agent"] } };
+/** Version 1.2.0 with a WebAssembly backend runs on the Controller through an owner's policy, and the staged 1.2.0 has a JavaScript one. */
+const sandboxed: ControllerModel = change(
+  { ...bound, plugins: [...bound.plugins, { pluginId: "example.links", version: "1.2.0", releases: [{ ...release, runtime: "wasm" }] }] },
+  { kind: "policy.put", policy: "links", plugins: ["example.links"] },
+  { kind: "binding.create", policy: "links", selector: { kind: "controller" } },
+);
 const joined: ControllerModel = { ...bound, revision: bound.revision + 1, agents: [...bound.agents, agent("agent-c", "env-c", "linux")] };
 const others = { controller: { "example.notes": "active (team:controller)" }, a: "active (server-tools:tag:build; server-tools:agent:agent-a)", b: "active (server-tools:tag:build)" } as const;
 
@@ -185,6 +191,12 @@ export const addCases: readonly AddCase[] = [
       "agent-a": { "example.probe": others.a, "example.links": "active (managed-1:everywhere)" },
       "agent-b": { "example.probe": others.b, "example.links": "active (managed-1:everywhere)" },
     },
+  },
+  {
+    name: "the same version staged again with another kind of backend lists the place it already has",
+    state: sandboxed,
+    request: { ...request, places: [], confirm: [] },
+    expect: refused("exposure_unconfirmed", ["example.links"], { exposure: [onController], revision: sandboxed.revision }),
   },
   { name: "a plugin with only a browser bundle has nothing to confirm", state: bound, request: { ...request, confirm: [] }, context: { staged: { pluginId: "example.theme", release: theme.releases[0]! } }, expect: { result: { ...result, pluginId: "example.theme", version: "1.0.0" } } },
   { name: "repeating a request returns the first result, whatever changed since", state: joined, request, context: { staged: undefined, baseRevision: 4, earlier: result }, expect: { result } },
