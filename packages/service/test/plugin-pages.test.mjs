@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createPluginPages } from "../src/extensions/ui/plugin-pages.js";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
-import { ago, placeState, pluginState } from "../src/extensions/ui/words.js";
+import { ago, codeCanRead, placeState, pluginState } from "../src/extensions/ui/words.js";
 import { PLUGIN, records, SERVERS, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
@@ -100,7 +100,9 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await window.follow("Add plugin");
   await window.says("Link Titles", "Shows what a link leads to.", "example", "Built from github.com/example/links", "1.0.0, 2 days ago", "1,240 downloads a week");
   await window.follow("View");
-  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read your settings for this plugin", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
+  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read your settings for this plugin", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
+  assert.doesNotMatch(window.text(), /In T3 Code, it can/u, "it has no part there");
+
   window.press("Add Link Titles");
   await window.says("Change where it runs");
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
@@ -200,7 +202,7 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
   window.press("Change where it runs");
   assert.equal(window.find("button", "Save").disabled, true, "nothing is chosen yet");
   window.byId(`place-${agentId}`).choose();
-  await window.says("What its code can read in the added places", "On server-a:");
+  await window.says("What its code can read in the added places", "On server-a, its code can read everything that the account Kiroshi runs under can read there.", "On server-a:");
   window.press("Save");
   await window.says("Change where it runs");
   assert.deepEqual((await records(controller, owner)).bindings, [`managed-1:agent:${agentId}`]);
@@ -258,7 +260,7 @@ test("a place that waits for the owner is shown with what the code can read ther
   await window.says("Waiting for you", "On server-a");
   await window.go(`/controller/plugins/${PLUGIN}`);
   window.press("Review");
-  await window.says("Run Link Titles on server-a?", "This place can run it now.", "On server-a:");
+  await window.says("Run Link Titles on server-a?", "This place can run it now.", "On server-a, its code can read everything that the account Kiroshi runs under can read there.", "On server-a:");
   window.press("Run it on server-a");
   await waitFor(() => agent.status().activePlugins.length === 1, { label: "the plugin on the server" });
   assert.equal(agent.status().activePlugins[0].pluginId, PLUGIN, "the other plugin still waits for the owner");
@@ -270,7 +272,7 @@ test("a place that waits for the owner is shown with what the code can read ther
   window = await openWindow(t, controller, owner);
   await window.go(`/controller/plugins/${PLUGIN}`);
   window.byId("allow-controller").press();
-  await window.says("Run Link Titles on Kiroshi Controller?", "Its code can read more there than an owner has allowed.", "the T3 Code sign-ins of everyone who paired the server beside it", "This also starts Other Things, which waits for the same.");
+  await window.says("Run Link Titles on Kiroshi Controller?", "Its code can read more there than an owner has allowed.", "On the Kiroshi Controller's machine, its code can read everything", "The T3 Code sign-ins of everyone who paired the server beside it", "This also starts Other Things, which waits for the same.");
   window.press("Run it on Kiroshi Controller");
   const onController = async () => (await controller.v1("assignment", { session: owner })).body.targets[0].plugins.map(({ status }) => status);
   await waitFor(async () => (await onController()).every((status) => status === "active"), { label: "both run on the Controller again" });
@@ -341,6 +343,17 @@ test("each state of a place has its words, for its row and for the list", () => 
   assert.equal(placeState(at("studio", "incompatible"), { kind: "node", required: ">=26", actual: "22.0.0" }).detail, "The plugin needs Node.js >=26, and this place has 22.0.0.");
   const now = Date.parse("2026-12-27T12:00:00Z");
   assert.deepEqual(["2026-12-27T11:00:00Z", "2026-12-26T12:00:00Z", "2026-12-06T12:00:00Z", "2026-08-27T12:00:00Z", "2023-12-27T12:00:00Z"].map((time) => ago(time, now)), ["today", "yesterday", "3 weeks ago", "4 months ago", "3 years ago"]);
+});
+
+test("an owner reads what a plugin's code can do, whichever parts it has", () => {
+  const account = (...stores) => ({ kind: "account", stores });
+  const agent = { target: { kind: "agent", agentId: "studio", label: "studio" }, reach: account("agent") };
+  const window = "In T3 Code, it can do everything that T3 Code's own window can do.";
+  const backend = (where) => `On ${where}, its code can read everything that the account Kiroshi runs under can read there.`;
+  assert.deepEqual(codeCanRead({ controllerReach: account("controller"), hasFrontend: true }, [agent]).sentences, [backend("the Kiroshi Controller's machine and studio"), window]);
+  assert.deepEqual(codeCanRead({ hasFrontend: true }, []).sentences, [window], "a browser part alone");
+  const wasm = { kind: "host-operations" };
+  assert.deepEqual(codeCanRead({ controllerReach: wasm, hasFrontend: false }, [{ ...agent, reach: wasm }]), { sentences: [], details: [] }, "a backend that reads nothing by itself");
 });
 
 test("the source of the installed version stays when npm has a newer one, and only the list can know it", async (t) => {
