@@ -171,6 +171,10 @@ export function createPluginManager({
   const pluginStore = {
     plugins: initialPlugins?.plugins && typeof initialPlugins.plugins === "object" && !Array.isArray(initialPlugins.plugins) ? initialPlugins.plugins : {},
   };
+  // A release stored by an earlier Kiroshi does not say where its plugin is meant to run.
+  for (const record of Object.values(pluginStore.plugins)) {
+    for (const { manifest } of Object.values(record.releases)) if (manifest.release) manifest.release = pluginRelease(manifest);
+  }
   const initialGrants = readRecord(grantsFile, null);
   const grantStore = {
     users: initialGrants?.users && typeof initialGrants.users === "object" && !Array.isArray(initialGrants.users) ? initialGrants.users : {},
@@ -1027,9 +1031,9 @@ export function createPluginManager({
         for (const rel of Object.values(record.releases)) {
           if (!rel.manifest.release) continue;
           if (rel.version === record.version) {
-            releases.push(isRevoked ? { ...pluginRelease(rel.manifest), operations: [] } : pluginRelease(rel.manifest));
+            releases.push(isRevoked ? { ...rel.manifest.release, operations: [] } : rel.manifest.release);
           } else if (rel.trust.revokedAt === null) {
-            releases.push(pluginRelease(rel.manifest));
+            releases.push(rel.manifest.release);
           }
         }
         entries.push({

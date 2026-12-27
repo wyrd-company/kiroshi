@@ -29,7 +29,9 @@ import {
   endInvocation,
   failedRequirement,
   isAgentValue,
+  meetsRequirements,
   negotiateVersion,
+  pinnedRelease,
   protocolDefinesCallerKind,
   protocolDefinesEnrollmentRequest,
   protocolDefinesHostOperation,
@@ -38,6 +40,8 @@ import {
   releaseOutcome,
   routeFromAgent,
   stopInvocation,
+  targetKey,
+  targetsOf,
   visibleAgents,
   withConfirmedPlaces,
 } from "@wyrd-company/kiroshi-service-contract";
@@ -224,6 +228,28 @@ export function createAgents({
       pairings: activePairings,
       sessions: activeSessions,
     };
+  };
+
+  /**
+   * Fills in which places are confirmed in records from an earlier Kiroshi, which did not keep it:
+   * those its history shows an owner confirmed, and those an Agent could run, and so ran, on the
+   * runtime it last reported. It runs before an Agent can report another runtime, and the next
+   * write of the records keeps both together.
+   */
+  const confirmEarlierPlaces = () => {
+    if (stored.confirmedPlaces) return;
+    const model = controllerModel([]);
+    const recorded = new Set(stored.changeHistory.flatMap(({ exposure }) => (exposure ?? []).map((item) => `${targetKey(item.target)} ${item.pluginId}`)));
+    const ran = (pluginId, agent) => {
+      const plugin = model.plugins.find((candidate) => candidate.pluginId === pluginId);
+      return agent !== undefined && plugin !== undefined && meetsRequirements(pinnedRelease(plugin), agent.runtime, true);
+    };
+    stored.confirmedPlaces = Object.fromEntries(
+      targetsOf(model).map(({ target, agent }) => {
+        const key = targetKey(target);
+        return [key, [...assignedPlugins(model, agent).keys()].filter((pluginId) => recorded.has(`${key} ${pluginId}`) || ran(pluginId, agent))];
+      }),
+    );
   };
 
   /** Recomputes which installed plugins are active on the Controller itself and interrupts withdrawn Controller calls. */
@@ -1035,6 +1061,7 @@ export function createAgents({
       if (events) eventsBridge = events;
       if (plugins) pluginsBridge = plugins;
       if (dispatcher) dispatcherBridge = dispatcher;
+      confirmEarlierPlaces();
       recomputeControllerActive();
     },
 
