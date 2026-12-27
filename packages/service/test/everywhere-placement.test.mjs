@@ -149,10 +149,13 @@ test("records of an earlier release keep what ran, hold what no owner confirmed,
   };
   const placement = async (index) => Object.fromEntries((await controller.v1("assignment", { session })).body.targets[index].plugins.map(({ pluginId, status, reason }) => [pluginId, reason ?? status]));
 
-  for (const packed of [release("ran"), release("later", { node: ">=26" }), release("shown"), release("unseen"), release("kept"), release("kept", { version: "2.0.0" })]) await installLocalPlugin(controller, session, packed);
+  for (const packed of [release("ran"), release("later", { node: ">=26" }), release("shown"), release("unseen"), release("kept"), release("kept", { version: "2.0.0" }), release("again")]) await installLocalPlugin(controller, session, packed);
   const { agent: first, agentId, config } = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: SERVER, connector: servers.connector, name: "server-a" });
   open.push(first);
-  for (const name of ["ran", "later"]) await bind(name, { kind: "agent", agentId });
+  for (const name of ["ran", "later", "again"]) await bind(name, { kind: "agent", agentId });
+  await change({ kind: "binding.remove", id: `again:agent:${agentId}` });
+  await installLocalPlugin(controller, session, release("again", { version: "2.0.0", node: ">=26" }));
+  await bind("again", { kind: "agent", agentId });
   for (const name of ["shown", "unseen"]) await bind(name, { kind: "controller" });
   await stop(first);
   await stop(controller);
@@ -161,7 +164,8 @@ test("records of an earlier release keep what ran, hold what no owner confirmed,
   // confirmed nor where a plugin is meant to run, its Agents report backend contract 1.2, and it let
   // an owner go back to a kept version. An Agent on an older Node.js could not run `later`, so its
   // binding listed nothing to confirm, and neither did that of `unseen` on the Controller. `ran`
-  // began to run on the Agent by itself, which left nothing in the history either.
+  // began to run on the Agent by itself, which left nothing in the history either. An owner confirmed
+  // `again` 1.0.0 and withdrew it, and the Agent could not run 2.0.0 when it was bound later.
   const edit = (file, change) => {
     const records = JSON.parse(readFileSync(file, "utf8"));
     change(records);
@@ -169,7 +173,7 @@ test("records of an earlier release keep what ran, hold what no owner confirmed,
   };
   edit(join(controller.state, "controller", "agents.json"), (records) => {
     delete records.confirmedPlaces;
-    for (const entry of records.changeHistory) if (entry.change?.policy !== "shown") entry.exposure = [];
+    for (const entry of records.changeHistory) if (entry.change?.policy !== "shown" && !entry.exposure.some(({ pluginId, version }) => pluginId === "example.again" && version === "1.0.0")) entry.exposure = [];
     Object.assign(records.agents[0].runtime, { node: "22.0.0", backendContracts: ["1.2"] });
   });
   edit(join(controller.state, "controller", "plugins", "plugins.json"), ({ plugins }) => {
@@ -188,8 +192,9 @@ test("records of an earlier release keep what ran, hold what no owner confirmed,
   const agent = await startAgent(config, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
   open.push(agent);
   await waitFor(() => agent.status().reconciled && agent.status().activePlugins.length > 0, { label: "the Agent is back" });
-  assert.deepEqual(agent.status().activePlugins, [{ pluginId: "example.ran", version: "1.0.0" }], "the Agent now meets both, and runs only what it ran before, in the version that worked");
-  assert.equal((await placement(1))["example.later"], "exposure_unconfirmed");
+  assert.deepEqual(agent.status().activePlugins, [{ pluginId: "example.ran", version: "1.0.0" }], "the Agent now meets all three, and runs only what it ran before, in the version that worked");
+  const { "example.later": later, "example.again": again } = await placement(1);
+  assert.deepEqual([later, again], ["exposure_unconfirmed", "exposure_unconfirmed"]);
 
   await bind("kept", { kind: "everywhere" });
   const pinned = await change({ kind: "plugin.pin", pluginId: "example.kept", version: "2.0.0" });
