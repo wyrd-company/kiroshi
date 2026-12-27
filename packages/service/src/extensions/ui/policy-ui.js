@@ -35,7 +35,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     target.kind === "controller" ? "Controller" : `${target.agentId} (${target.environmentId})`;
 
   const selectorLabel = (selector) => {
-    if (selector.kind === "controller") return "controller";
+    if (selector.kind === "controller" || selector.kind === "everywhere") return selector.kind;
     if (selector.kind === "agent") return `agent:${selector.agentId}`;
     return `tag:${selector.tag}`;
   };

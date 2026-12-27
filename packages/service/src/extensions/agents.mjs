@@ -1070,9 +1070,6 @@ export function createAgents({
       return controllerModel(owners);
     },
 
-    /** Returns a snapshot of current policies for plugin removal validation. */
-    getPoliciesSnapshot: () => stored.policies.map((policy) => ({ name: policy.name, plugins: [...policy.plugins] })),
-
     /** Returns placement/policy change history (owner-only). */
     getChangeHistory(user) {
       if (!user?.owner) {
@@ -1180,8 +1177,9 @@ export function createAgents({
         }
         if (outcome.result.outcome !== "applied") return outcome.result;
 
-        // Synchronize durable plugin manager state for `plugin.pin` and `plugin.remove` before
-        // committing the new assignment revision.
+        // The plugin manager checks what the contract's rules do not know, and moves a pin before
+        // the new assignment revision is written. A removed plugin goes after it: a Controller that
+        // stops in between then has a plugin it runs nowhere, and never a policy without its plugin.
         if (pluginsBridge) {
           if (request.change.kind === "plugin.pin") {
             pluginsBridge.pinVersion(user, {
@@ -1192,10 +1190,7 @@ export function createAgents({
               controllerModel: before,
             });
           } else if (request.change.kind === "plugin.remove") {
-            pluginsBridge.removePlugin(user, {
-              pluginId: request.change.pluginId,
-              policies: stored.policies,
-            });
+            pluginsBridge.assertRemovable({ pluginId: request.change.pluginId, policies: stored.policies });
           }
         }
 
@@ -1236,6 +1231,7 @@ export function createAgents({
           exposure: Array.isArray(request.confirm) ? [...request.confirm] : [],
         });
         saveAgents();
+        if (request.change.kind === "plugin.remove") pluginsBridge?.removePlugin(user, { pluginId: request.change.pluginId, policies: stored.policies });
 
         for (const { agent, wasApproved } of revokedAgents) {
           // Mark the Agent's active invocations revoked BEFORE ending pairings so pairing-ended
