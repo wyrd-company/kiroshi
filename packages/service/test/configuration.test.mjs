@@ -444,8 +444,11 @@ test("Controller configuration web UI serves strict CSP assets on /controller wi
     assert.match(csp, /frame-ancestors 'none'/u);
     assert.doesNotMatch(csp, /unsafe-inline/u);
     const html = await htmlRes.text();
-    assert.match(html, /Kiroshi Controller/u);
-    assert.match(html, /Separate from stock T3 Code Desktop/u);
+    assert.match(html, /id="plugins-view"/u);
+    for (const page of ["/controller/", "/controller/plugins/add", "/controller/plugins/add/npm/@example/kiroshi-links", "/controller/plugins/example.links/versions", "/controller/advanced", "/controller/advanced/base"]) {
+      const answer = await fetch(`${service.origin}${page}`);
+      assert.deepEqual([answer.status, answer.headers.get("content-security-policy"), await answer.text()], [200, csp, html], `${page} opens the page`);
+    }
 
     const cssRes = await fetch(`${service.origin}/controller/styles.css`);
     assert.equal(cssRes.status, 200);
@@ -463,7 +466,7 @@ test("Controller configuration web UI serves strict CSP assets on /controller wi
     const watch = await openWatch(service.origin);
     const signedAsset = await fetchAsset(service.origin, "/controller", watch.identity, { accept: "text/html" });
     assert.equal(signedAsset.status, 200);
-    assert.doesNotMatch(signedAsset.body.toString(), /Kiroshi Controller/u, "signed Desktop SPA route serves build index.html, not Controller UI");
+    assert.doesNotMatch(signedAsset.body.toString(), /id="plugins-view"/u, "signed Desktop SPA route serves build index.html, not Controller UI");
     watch.close();
   } finally {
     await service.stop();

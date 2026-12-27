@@ -3,7 +3,7 @@
 // assignments), ended stock sessions, and placement change history.
 // Strictly uses safe DOM creation APIs (no innerHTML) and same-origin bearer requests.
 
-const API_VERSION = "1.0";
+const API_VERSION = "1.2";
 
 export function createPolicyUi({ $, api, showToast, getUser }) {
   const pState = {
@@ -246,18 +246,15 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       if (isOwner) {
         const actions = document.createElement("div");
         actions.className = "action-row";
-        if (plugin.retainedVersions.length > 1) {
-          const otherVersions = plugin.retainedVersions.filter((v) => v !== plugin.version);
-          for (const ver of otherVersions) {
-            const pinBtn = document.createElement("button");
-            pinBtn.type = "button";
-            pinBtn.className = "btn btn-secondary";
-            pinBtn.textContent = `Pin ${ver}`;
-            pinBtn.addEventListener("click", () => {
-              void submitChange({ kind: "plugin.pin", pluginId: plugin.pluginId, version: ver }, undefined, "plugins");
-            });
-            actions.append(pinBtn);
-          }
+        for (const ver of plugin.newerVersions ?? []) {
+          const pinBtn = document.createElement("button");
+          pinBtn.type = "button";
+          pinBtn.className = "btn btn-secondary";
+          pinBtn.textContent = `Pin ${ver}`;
+          pinBtn.addEventListener("click", () => {
+            void submitChange({ kind: "plugin.pin", pluginId: plugin.pluginId, version: ver }, undefined, "plugins");
+          });
+          actions.append(pinBtn);
         }
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
@@ -287,6 +284,14 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
 
       tbody.append(tr);
     }
+  }
+
+  /** Stands in for the buttons of a policy that only its plugin's page changes. */
+  function managedNote(pluginId) {
+    const note = document.createElement("a");
+    note.href = `/controller/plugins/${pluginId}`;
+    note.textContent = "Managed on the plugin's page";
+    return note;
   }
 
   function renderPoliciesAndBindings() {
@@ -324,7 +329,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       delBtn.addEventListener("click", () => {
         void submitChange({ kind: "policy.delete", policy: policy.name }, undefined, "policies");
       });
-      actTd.append(delBtn);
+      actTd.append(policy.managedFor ? managedNote(policy.managedFor) : delBtn);
       tr.append(actTd);
       polBody.append(tr);
     }
@@ -359,7 +364,8 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       rmBtn.addEventListener("click", () => {
         void submitChange({ kind: "binding.remove", id: binding.id }, undefined, "policies");
       });
-      actTd.append(rmBtn);
+      const { managedFor } = pState.policies.find(({ name }) => name === binding.policy) ?? {};
+      actTd.append(managedFor ? managedNote(managedFor) : rmBtn);
       tr.append(actTd);
       bindBody.append(tr);
     }

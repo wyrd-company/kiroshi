@@ -1,27 +1,94 @@
 // The little of a page's elements that the Controller page's own scripts use, to run them in Node.js.
 export class FakeElement {
-  constructor() {
+  constructor(tagName = "div") {
+    this.tagName = tagName;
+    this.attributes = {};
     this.listeners = new Map();
     this.children = [];
+    this.parent = null;
     this.classList = { toggle() {}, add() {}, remove() {} };
     this.dataset = {};
     this.disabled = false;
+    this.checked = false;
     this.hidden = false;
     this.value = "";
-    this.textContent = "";
+  }
+  get textContent() {
+    return this.children.map(({ textContent }) => textContent).join("");
+  }
+  set textContent(text) {
+    this.children = text === "" ? [] : [{ textContent: String(text) }];
   }
   addEventListener(type, listener) {
     this.listeners.set(type, listener);
   }
   append(...children) {
-    this.children.push(...children);
+    for (const child of children) {
+      if (child instanceof FakeElement) child.parent = this;
+      this.children.push(child instanceof Object ? child : { textContent: String(child) });
+    }
   }
   replaceChildren(...children) {
-    this.children = children;
+    this.children = [];
+    this.append(...children);
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
   }
   querySelectorAll() {
     return [];
   }
-  setAttribute() {}
-  focus() {}
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+    if (name === "disabled" || name === "checked") this[name] = true;
+    if (name === "value" || name === "id") this[name] = value;
+  }
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+  focus() {
+    globalThis.document.activeElement = this;
+  }
+  showModal() {}
+  close() {
+    this.listeners.get("close")?.();
+  }
+
+  // What a test does with the elements a script made.
+  /** This element and everything in it, in order. */
+  *all() {
+    yield this;
+    for (const child of this.children) if (child instanceof FakeElement) yield* child.all();
+  }
+  /** Presses a button, submitting its form when that is what it does. */
+  press() {
+    if (this.disabled) return;
+    const event = { currentTarget: this, preventDefault() {} };
+    this.listeners.get("click")?.(event);
+    if (this.attributes.type !== "submit") return;
+    let form = this.parent;
+    while (form.tagName !== "form") form = form.parent;
+    form.listeners.get("submit")(event);
+  }
+  /** Chooses a radio button, or gives a checkbox a value. */
+  choose(checked = true) {
+    this.checked = checked;
+    this.listeners.get("change")({ currentTarget: this });
+  }
 }
+
+/** A document whose elements with an ID are the ones `getElementById` answers. */
+export const fakeDocument = (getElementById) => ({
+  title: "",
+  activeElement: null,
+  body: new FakeElement("body"),
+  getElementById,
+  createElement: (tagName) => new FakeElement(tagName),
+  createElementNS: (_namespace, tagName) => new FakeElement(tagName),
+  createTextNode: (text) => ({ textContent: text }),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener() {},
+});
+
+export const fakeWindow = () => ({ addEventListener() {}, scrollTo() {} });

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kiroshi Controller — Plugins, Policies &amp; Configuration</title>
+  <title>Kiroshi</title>
   <link rel="stylesheet" href="/controller/styles.css">
   <script type="module" src="/controller/app.js"></script>
 </head>
@@ -13,20 +13,19 @@
   <header class="site-header">
     <div class="header-inner">
       <div class="brand-group">
-        <svg class="brand-mark" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="Kiroshi">
+        <svg class="brand-mark" viewBox="0 0 64 64" width="32" height="32" aria-hidden="true">
           <path d="M12 10L24 10L24 54L12 54ZM24 26L40 10L56 10L24 42ZM32 32L54 54L38 54L24 40Z" fill="currentColor" />
         </svg>
-        <div>
-          <div class="brand-title">Kiroshi Controller</div>
-          <div class="brand-subtitle">Extension configuration · Separate from stock T3 Code Desktop</div>
-        </div>
+        <div class="brand-title">Kiroshi</div>
       </div>
 
+      <nav id="site-nav" class="site-nav" aria-label="Kiroshi" hidden>
+        <a href="/controller">Plugins</a>
+        <a href="/controller/advanced">Advanced</a>
+      </nav>
+
       <div id="account-bar" class="account-bar" hidden>
-        <div class="account-summary">
-          <span id="account-name" class="account-name"></span>
-          <span id="account-role" class="badge badge-neutral"></span>
-        </div>
+        <span id="account-name" class="account-name"></span>
         <button id="sign-out-btn" type="button" class="btn btn-secondary">Sign out</button>
       </div>
     </div>
@@ -40,12 +39,8 @@
     </div>
 
     <section id="signin-view" class="panel signin-panel" aria-labelledby="signin-heading">
-      <h1 id="signin-heading" tabindex="-1">Sign in to Kiroshi Controller</h1>
-      <p class="lead">Manage shared team base defaults and your personal extension configuration layers. Stock T3 Code Desktop features work without signing in here.</p>
-
-      <div class="notice notice-info">
-        <strong>Extension identity stays separate:</strong> Signing in here authorizes only Kiroshi extension configuration on this Controller. Your stock Desktop connections and credentials are never read or shared.
-      </div>
+      <h1 id="signin-heading" tabindex="-1">Sign in to Kiroshi</h1>
+      <p class="lead">Manage your team's plugins for T3 Code. T3 Code itself works without signing in here.</p>
 
       <div id="signin-error" class="alert alert-error" role="alert" hidden></div>
 
@@ -53,11 +48,14 @@
       <button id="start-signin-btn" type="button" class="btn btn-primary" hidden>Sign in</button>
     </section>
 
+    <div id="plugins-view" hidden></div>
+
     <section id="workspace-view" class="workspace" hidden aria-labelledby="workspace-heading">
       <div class="workspace-head">
         <div>
-          <h1 id="workspace-heading" tabindex="-1">Layered Configuration</h1>
-          <p class="lead">Shared team defaults apply first, followed by your personal layers in order. Enabling a plugin never grants permission or assigns it to a target.</p>
+          <h1 id="workspace-heading" tabindex="-1">Advanced</h1>
+          <p class="lead">You need nothing here to add a plugin or choose where it runs. Shared team defaults apply first, followed by your personal layers in order. Enabling a plugin never grants permission or assigns it to a target.</p>
+          <span id="account-role" class="badge badge-neutral"></span>
         </div>
         <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
       </div>
@@ -624,7 +622,7 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>Kiroshi Controller configuration web UI — extension settings only; stock T3 Code Desktop remains independent.</span>
+      <span>Kiroshi is not part of T3 Code. T3 Code works without it.</span>
     </div>
   </footer>
 </body>

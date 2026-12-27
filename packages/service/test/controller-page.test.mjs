@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FakeElement } from "./support/fake-dom.mjs";
+import { fakeDocument, FakeElement, fakeWindow } from "./support/fake-dom.mjs";
 
 let instances = 0;
 
@@ -50,18 +50,15 @@ async function mountControllerPage(session = "session-1") {
 
   const stored = new Map(session ? [["kiroshi.controller.session", session]] : []);
   Object.assign(globalThis, {
-    document: {
-      getElementById: element,
-      createElement: () => new FakeElement(),
-      createTextNode: (text) => ({ textContent: text }),
-      querySelectorAll: () => [],
-    },
+    document: fakeDocument(element),
+    window: fakeWindow(),
+    history: { pushState() {}, replaceState() {} },
     sessionStorage: {
       getItem: (key) => stored.get(key) ?? null,
       setItem: (key, value) => stored.set(key, value),
       removeItem: (key) => stored.delete(key),
     },
-    location: { href: "http://127.0.0.1:1/controller" },
+    location: { href: "http://127.0.0.1:1/controller/advanced", pathname: "/controller/advanced" },
     WebSocket: FakeSocket,
     fetch: (path, { method, body }) =>
       path.startsWith("/api/configuration") || path.startsWith("/api/auth")

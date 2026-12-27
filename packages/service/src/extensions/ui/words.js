@@ -1,0 +1,125 @@
+// What the plugin pages say, in the words of the people who read them. A policy, a binding, a pin, a layer
+// and a revision are words for **Advanced**.
+const NPM = "https://registry.npmjs.org";
+const LIST = new Intl.ListFormat("en-GB");
+const NUMBER = new Intl.NumberFormat("en");
+const AGO = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+export const listed = (names) => LIST.format(names);
+export const counted = (count, one, many) => `${NUMBER.format(count)} ${count === 1 ? one : many}`;
+const each = (names, one, many) => (names.length === 1 ? one : many);
+
+/** How long ago a time was, in its largest unit. */
+export function ago(time, now = Date.now()) {
+  const days = Math.round((Date.parse(time) - now) / 86_400_000);
+  if (days > -14) return AGO.format(Math.min(days, 0), "day");
+  if (days > -60) return AGO.format(Math.round(days / 7), "week");
+  if (days > -730) return AGO.format(Math.round(days / 30), "month");
+  return AGO.format(Math.round(days / 365), "year");
+}
+
+/** What a plugin is called: a listed one and an installed one say it in different places. */
+export const nameOf = (plugin) => plugin.title ?? plugin.configuration?.title ?? plugin.pluginId;
+export const descriptionOf = (plugin) => plugin.description ?? plugin.configuration?.description;
+
+/** Who stands behind a package: its scope, or the maintainers that npm names. */
+export function publisherOf({ packageName, owner }) {
+  if (packageName.startsWith("@")) return packageName.slice(1, packageName.indexOf("/"));
+  return owner?.kind === "maintainers" ? listed(owner.names) : undefined;
+}
+
+/** Where an installed package came from. */
+export function sourceName(source) {
+  if (source.kind === "local") return "A folder on the server";
+  const { origin, host } = new URL(source.registryUrl);
+  return origin === NPM ? "npm" : host;
+}
+
+// The same words as T3 Code's Settings page.
+const ACCESS = {
+  "config.read": "Read your settings for this plugin",
+  "state.read": "Read what it saved for you",
+  "state.write": "Save data for you",
+  "shared.read": "Read data shared by everyone who uses this plugin here, including who last changed it",
+  "shared.write": "Add, change and delete data shared by everyone who uses this plugin here, shown with your name",
+  "thread.read": "Read the thread you use it in",
+  "thread.command": "Act in the thread you use it in",
+  "connection.call": "Call an external service",
+  "plugin.invoke": "Run another plugin",
+};
+
+export function accessText(access) {
+  const [name, ...scope] = access.split(":");
+  return `${ACCESS[name] ?? name}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
+}
+
+export const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);
+export const placeName = (target) => (target.kind === "controller" ? "Kiroshi Controller" : (target.label ?? target.agentId));
+export const placeKind = (target) => (target.kind === "controller" ? "The service itself" : "T3 Code server");
+
+/** What a target lacks to run a plugin. */
+export function lacks(requirement) {
+  if (requirement === undefined) return "It has not told Kiroshi yet what it can run";
+  const { kind, required, actual } = requirement;
+  if (kind === "node") return `The plugin needs Node.js ${required}${actual ? `, and this place has ${actual}` : ""}`;
+  if (kind === "os" || kind === "cpu") return `The plugin does not run on ${actual ?? "this system"}`;
+  if (kind === "capability") return "It only works beside a T3 Code server";
+  return "The plugin needs another version of Kiroshi than this place has";
+}
+
+/** Why an owner cannot choose a place, or undefined when they can. */
+export function whyNot({ target, state, requirement }) {
+  if (state === "available") return undefined;
+  if (state === "incompatible") return lacks(requirement);
+  return target.kind === "controller" ? "It only works beside a T3 Code server" : "It runs in Kiroshi itself, not on servers";
+}
+
+/** How a plugin does in one place, what that means, and what the start page says of several places like it. */
+const STATES = {
+  active: { tone: "success", label: "Running" },
+  reconciling: { tone: "neutral", label: "Installing" },
+  exposure_unconfirmed: { tone: "warning", label: "Waiting for you", detail: "It starts here once you allow what its code can read." },
+  agent_disconnected: { tone: "warning", label: "Offline", detail: "It catches up by itself when it is back.", sum: (names) => `${listed(names)} ${each(names, "is", "are")} offline` },
+  agent_pending: { tone: "warning", label: "Waiting for approval", detail: "This server asked to join and nobody approved it yet.", sum: (names) => `${listed(names)} ${each(names, "waits", "wait")} for approval` },
+  server_unavailable: { tone: "warning", label: "T3 Code does not answer", detail: "Kiroshi runs there, and cannot reach the T3 Code server beside it.", sum: (names) => `T3 Code does not answer on ${listed(names)}` },
+  server_unconfirmed: { tone: "warning", label: "Not paired yet", detail: "It starts here once someone pairs this T3 Code server with Kiroshi.", sum: (names) => `${listed(names)} ${each(names, "is", "are")} not paired yet` },
+  server_changed: { tone: "warning", label: "Another server answers", detail: "The T3 Code server there is not the one you approved.", sum: (names) => `Another T3 Code server answers on ${listed(names)}` },
+  incompatible: { tone: "warning", label: "Cannot run here", sum: (names) => `${listed(names)} cannot run it` },
+};
+
+export function placeState({ status, reason }, requirement) {
+  const { tone, label, detail } = STATES[status === "active" ? "active" : reason];
+  return { tone, label, detail: reason === "incompatible" ? `${lacks(requirement)}.` : detail };
+}
+
+/** Whether a plugin works, in a few words for the list of plugins. */
+export function pluginState({ trust, assignedTargets }) {
+  if (trust.revokedAt) return { tone: "error", label: "Stopped", detail: "An owner no longer trusts this version" };
+  if (assignedTargets.length === 0) return { tone: "warning", label: "Runs nowhere", detail: "Choose where it runs" };
+  const by = (reason) => assignedTargets.filter((place) => place.reason === reason).map(({ target }) => placeName(target));
+  const waiting = by("exposure_unconfirmed");
+  if (waiting.length > 0) return { tone: "warning", label: "Waiting for you", detail: `On ${listed(waiting)}` };
+  if (by("reconciling").length > 0) return { tone: "neutral", label: "Installing" };
+  const down = Object.entries(STATES).flatMap(([reason, { sum }]) => (sum && by(reason).length > 0 ? [sum(by(reason))] : []));
+  if (down.length === 0) return { tone: "success", label: "Working" };
+  return { tone: "warning", label: assignedTargets.some(({ status }) => status === "active") ? "Partly working" : "Not working", detail: down.join(". ") };
+}
+
+/**
+ * What a plugin's code can read, one line for each kind of place. `reaches` are the places its backend runs
+ * on, with what the Controller lists for each. The Controller also loads every backend once to check it.
+ */
+export function codeCanRead({ controllerReach, hasFrontend }, reaches) {
+  const accounts = [{ target: { kind: "controller" }, reach: controllerReach }, ...reaches].filter(({ reach }) => reach?.kind === "account");
+  const reads = (store) => accounts.some(({ reach }) => reach.stores.includes(store));
+  const servers = [...new Set(accounts.filter(({ target }) => target.kind === "agent").map(({ target }) => placeName(target)))];
+  return [
+    ...(reads("controller") ? ["Everything Kiroshi stores: sign-ins, settings and the data of every plugin"] : []),
+    ...(servers.length > 0 ? [`On ${listed(servers)}: the files and programs of Kiroshi's account, and the T3 Code sign-ins of everyone who paired it`] : []),
+    ...(servers.length === 0 && reads("agent") ? ["The files and programs of Kiroshi's account, and the T3 Code sign-ins of everyone who paired the server beside it"] : []),
+    ...(hasFrontend ? ["What T3 Code shows in its window"] : []),
+  ];
+}
+
+/** What the exposure of each chosen place says, for the request that confirms it. A place an owner's policy keeps is always one of them. */
+export const exposureOf = (places, chosen) => places.flatMap((place) => (place.exposure && (place.byPolicy || chosen(place)) ? [place.exposure] : []));
