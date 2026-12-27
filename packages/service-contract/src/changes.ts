@@ -236,10 +236,10 @@ const sameTarget = (a: ResolvedTarget, b: ResolvedTarget): boolean => targetKey(
 export function pin(state: ControllerModel, pluginId: string, version: string): ControllerModel | ChangeOutcome | "unchanged" {
   const plugin = state.plugins.find((candidate) => candidate.pluginId === pluginId);
   if (plugin === undefined) return refuse("unknown_plugin", [pluginId], "No such plugin.");
-  const release = plugin.releases.find((candidate) => candidate.version === version);
-  if (release === undefined) return refuse("unknown_version", [`${pluginId}@${version}`], "Install and trust this version first.");
   const older = olderVersion(pluginId, plugin.version, version);
   if (older !== undefined) return { outcome: "error", error: older };
+  const release = plugin.releases.find((candidate) => candidate.version === version);
+  if (release === undefined) return refuse("unknown_version", [`${pluginId}@${version}`], "Install and trust this version first.");
   if (plugin.version === version) return "unchanged";
   const unknown: string[] = [];
   const failing: string[] = [];
