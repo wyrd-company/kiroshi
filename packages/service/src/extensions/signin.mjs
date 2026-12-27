@@ -152,6 +152,15 @@ export function createSignIn({
     }
   };
 
+  // A person signed out everywhere: what the provider said about them before that starts no session.
+  accounts.onSessionEnd?.((_key, _reason, meta) => {
+    if (meta?.kind !== "person") return;
+    const { issuer, subject } = accounts.user(meta.userId);
+    for (const attempt of attempts.values()) {
+      if (attempt.verifiedIdentity?.issuer === issuer && attempt.verifiedIdentity.subject === subject) forget(attempt);
+    }
+  });
+
   const issueConfirmToken = (attempt) => {
     if (attempt.confirmTokenDigest) byConfirmToken.delete(attempt.confirmTokenDigest);
     const token = randomBytes(32).toString("base64url");
