@@ -470,15 +470,47 @@ describe("plugin package schema and rules", () => {
     assert.deepEqual(places(job("server")), ["controller", "server"]);
     assert.deepEqual(places({ backend: { ...backend, backendContract: "1.1", triggers: [{ name: "greet", event: "thread.created", operation: operation!.name, target: "thread-server" }] } }), ["controller", "server"]);
     assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["controller", "server"]);
-    assert.deepEqual(places({ places: ["server"] }), ["server"], "what the manifest says wins");
+    const current = { backend: { ...backend, backendContract: "1.3" } };
+    assert.deepEqual(places({ ...current, places: ["server"] }), ["server"], "what the manifest says wins");
     const bundle = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } });
     assert.ok(bundle.ok);
     assert.deepEqual([bundle.manifest.release, pluginRelease(bundle.manifest).runtime, pluginRelease(bundle.manifest).places], [null, null, ["controller"]]);
 
     for (const refused of [[], ["laptop"], ["server", "server"], "server"]) {
-      const result = validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, places: refused } });
-      assert.deepEqual([result.ok, accepts({ ...pkg.kiroshi, places: refused })], [false, false], JSON.stringify(refused));
+      const manifest = { ...pkg.kiroshi, ...current, places: refused };
+      assert.deepEqual([validatePluginManifest({ ...pkg, kiroshi: manifest }).ok, accepts(manifest)], [false, false], JSON.stringify(refused));
     }
+  });
+
+  it("refuses an upgrade that says where it runs while an Agent it runs on would reject its manifest", () => {
+    const pkg = validPkg({ version: "1.1.0" });
+    const says = (backendContract: string) => ({ ...pkg, kiroshi: { ...pkg.kiroshi, places: ["server"], backend: { ...pkg.kiroshi.backend, backendContract } } });
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    for (const [contract, valid] of [["1.2", false], ["1.3", true], ["1.10", true]] as const) {
+      const result = validatePluginManifest(says(contract));
+      assert.deepEqual([result.ok, accepts(says(contract).kiroshi)], [valid, valid], contract);
+      if (!result.ok) assert.deepEqual(result.issues.map((issue) => issue.field), ["kiroshi.backend.backendContract"]);
+    }
+    const [candidate, working] = [validatePluginManifest(says("1.3")), validatePluginManifest(validPkg())];
+    assert.ok(candidate.ok && working.ok);
+    const current: Runtime = { ...controllerRuntime, backendContracts: ["1.3"] };
+    // The last release before `kiroshi.places` reports backend contract 1.2, connected or not.
+    const agent = (agentId: string, backendContracts: readonly string[]) => ({ agentId, state: "approved", server: { environmentId: `env-${agentId}`, label: agentId, platform: "linux" }, tags: [], connected: false, reconciled: false, serverState: "confirmed", runtime: { ...controllerRuntime, backendContracts }, reach: ["agent"], active: [] }) as const;
+    const controllerModel: ControllerModel = {
+      revision: 1,
+      owners: ["ana"],
+      controller: { runtime: current, reach: ["controller"], active: [] },
+      confirmedReach: {},
+      plugins: [{ pluginId: "example.notes", version: "1.0.0", releases: [working.manifest.release!] }],
+      policies: [{ name: "team", plugins: ["example.notes"] }],
+      bindings: ["released", "updated"].map((agentId) => ({ id: `team:agent:${agentId}`, policy: "team", selector: { kind: "agent", agentId } })),
+      agents: [agent("released", ["1.2"]), agent("updated", ["1.3"])],
+      pairings: [],
+      sessions: [],
+    };
+    const pin = checkPinCompatibility({ controllerRuntime: current, installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }], candidate: candidate.manifest, controllerModel });
+    assert.ok(!pin.ok && "names" in pin.error);
+    assert.deepEqual([pin.error.reason, pin.error.names], ["incompatible_upgrade", ["released"]]);
   });
 
   it("refuses a candidate older than the pinned version before it checks anything else", () => {
