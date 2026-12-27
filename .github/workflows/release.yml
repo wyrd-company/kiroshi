@@ -165,6 +165,7 @@ jobs:
     uses: ./.github/workflows/publish-npm.yml
     with:
       release: ${{ inputs.release }}
+      target: "npm"
       staged: ${{ needs.build.outputs.staged }}
 
   publish-ghcr:
@@ -215,7 +216,7 @@ jobs:
       !fromJSON(inputs.plan).targets['github-release']
     runs-on: ubuntu-latest
     permissions:
-      contents: write # deletes the staged files from the draft GitHub Release and makes it public
+      contents: write # publishes the GitHub Release and removes staged files by default
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
