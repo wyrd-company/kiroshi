@@ -17,8 +17,10 @@ import { join } from "node:path";
 import {
   AGENT_PROTOCOL_VERSION,
   agentReadiness,
+  API_VERSION,
   applyChange,
   assignedPlugins,
+  awaitsPlacement,
   completeDeletion,
   connectAgent,
   disconnectAgent,
@@ -37,6 +39,7 @@ import {
   routeFromAgent,
   stopInvocation,
   visibleAgents,
+  withConfirmedPlaces,
 } from "@wyrd-company/kiroshi-service-contract";
 import { WebSocketServer } from "ws";
 
@@ -213,6 +216,7 @@ export function createAgents({
         active: [...controllerActive],
       },
       confirmedReach: stored.confirmedReach ?? {},
+      ...(stored.confirmedPlaces ? { confirmedPlaces: stored.confirmedPlaces } : {}),
       plugins: installedPlugins,
       policies: stored.policies ?? [],
       bindings: stored.bindings ?? [],
@@ -264,6 +268,7 @@ export function createAgents({
       const installed = pluginsBridge.getInstalledPlugin(pluginId);
       if (!installed || installed.pinned.trust.revokedAt !== null || !installed.pinned.manifest.release) continue;
       if (agentModel.runtime && failedRequirement(installed.pinned.manifest.release, agentModel.runtime, true) !== undefined) continue;
+      if (awaitsPlacement(model, installed.pinned.manifest.release, target, pluginId)) continue;
       const entry = pluginsBridge.buildAgentAssignmentEntry(pluginId, { reachConfirmed: isReachConfirmed });
       if (entry) entries.push(entry);
     }
@@ -1058,6 +1063,9 @@ export function createAgents({
         // Bump revision when an assigned plugin's pin or trust changes so connected Agents acknowledge the new revision.
         const isAssignedAnywhere = stored.policies.some((p) => p.plugins.includes(pluginId));
         if (isAssignedAnywhere) {
+          // The owner confirmed every place the new version runs, one it could not run before included.
+          const model = controllerModel([]);
+          stored.confirmedPlaces = withConfirmedPlaces(model, model, confirmedExposure ?? []).confirmedPlaces;
           stored.revision += 1;
           stored.changeHistory.push({
             revision: stored.revision,
@@ -1136,11 +1144,11 @@ export function createAgents({
     },
 
     /** Contract `POST /v1/changes`: applies owner placement/Agent lifecycle changes through `applyChange`. */
-    applyOwnerChange(user, request, callerKind = "user") {
+    applyOwnerChange(user, request, callerKind = "user", apiVersion = API_VERSION) {
       const run = async () => {
         const owners = user.owner ? [user.userId] : [];
         const before = controllerModel(owners);
-        const outcome = applyChange(before, { userId: user.userId, kind: callerKind }, request);
+        const outcome = applyChange(before, { userId: user.userId, kind: callerKind }, request, { apiVersion });
         if (outcome.outcome === "error") {
           const status = outcome.error.code === "denied" ? 403 : outcome.error.code === "refused" ? 409 : 400;
           throw new AgentApiError(status, outcome.error);
@@ -1193,6 +1201,7 @@ export function createAgents({
         stored.policies = [...after.policies];
         stored.bindings = [...after.bindings];
         stored.confirmedReach = { ...after.confirmedReach };
+        stored.confirmedPlaces = { ...after.confirmedPlaces };
         stored.changeHistory.push({
           revision: stored.revision,
           kind: request.change.kind,
