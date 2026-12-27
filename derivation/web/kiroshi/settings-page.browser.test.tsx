@@ -53,6 +53,8 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     conflicts: [] as unknown[],
     /** Plugins with a bundle that this window loads from the page's own server. */
     bundles: {} as Record<string, string>,
+    /** The servers of this window that wait to be connected. */
+    waiting: [] as { environmentId: string; plugins: string[]; reason?: string }[],
     down: false,
     revision: 1,
     requests: [] as string[],
@@ -78,7 +80,7 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     if (world.down) throw new TypeError("Failed to fetch");
     if (pathname === "/api/auth/session") return json({ user });
     if (pathname === "/api/auth/sign-out") return json({});
-    if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [] });
+    if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [], waitingServers: world.waiting });
     if (pathname === "/api/plugins") return json({ plugins: world.plugins });
     if (pathname === "/api/configuration/preview") return json({ conflicts: [] });
     if (pathname === "/api/configuration/personal") {
@@ -184,6 +186,22 @@ it("finds what is wrong with each of five plugins from the list, and fixes one",
   const back = screen.getByRole("link", { name: "Settings: Standup Notes" });
   await expect.element(back).toHaveFocus();
   expect(listed(screen.container).at(-1)).toEqual(["Standup Notes", "What Standup Notes does.", "On", "Settings"]);
+});
+
+it("says which server a plugin waits for, why it is not connected and what helps, without a button for it", async () => {
+  await signIn({ plugins: [{ ...team()[3]!, assignedTargets: [] }] as unknown as Installed[] });
+  controller.world.waiting = [{ environmentId: "env-studio", plugins: ["host-monitor"], reason: "ended" }];
+  activation.setServers([{ environmentId: "env-studio", label: "studio", connected: true }], () => Promise.reject(new Error("not asked")));
+  await vi.waitFor(() => expect(activation.getState().serverConnections).toHaveLength(1));
+  await using screen = await openSettings();
+  await expect.element(screen.getByText("Kiroshi's connection to studio was ended.")).toBeVisible();
+  expect(listed(screen.container)).toEqual([["Host Monitor", "Kiroshi's connection to studio was ended.", "Not connected", "Settings"]]);
+  await screen.getByRole("link", { name: "Settings: Host Monitor" }).click();
+  const notice = screen.container.querySelector("[data-kiroshi-plugin-notice]")!;
+  expect(notice.textContent).toContain("Kiroshi's connection to studio was ended. Turn this plugin off and on again to connect it.");
+  expect(notice.querySelector("button")).toBeNull();
+  expect(screen.container.querySelector('[data-kiroshi-target="env-studio"]')?.textContent).toBe("Runs on studioNot connectedTurn this plugin off and on again to connect it.");
+  activation.setServers([], () => Promise.reject(new Error("not asked")));
 });
 
 it("keeps an address in a package's own text off the controls beside it", async () => {

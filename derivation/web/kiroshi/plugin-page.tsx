@@ -14,7 +14,7 @@ import type { LiveActivationState } from "./activation.ts";
 import { useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
-import { accessText, placeName, placeStatus, pluginRows, publisherOf } from "./plugin-status.ts";
+import { accessText, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
 import { grantedRequired, missingAccess, needsRepair, savedSettings, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry.ts";
 import { ConflictList, same, SettingFieldRow } from "./settings-fields.tsx";
@@ -166,7 +166,7 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
 }
 
 /** The version in use and every place it runs, with what stops it there. */
-function AboutSection({ plugin, owner }: { plugin: InstalledPlugin; owner: boolean }) {
+function AboutSection({ plugin, places, owner }: { plugin: InstalledPlugin; places: readonly Placement[]; owner: boolean }) {
   const publisher = publisherOf(plugin);
   return (
     <SettingsSection title="About" data-kiroshi-about="">
@@ -175,7 +175,7 @@ function AboutSection({ plugin, owner }: { plugin: InstalledPlugin; owner: boole
           <PackageIcon aria-hidden="true" />
           <span className="min-w-0 wrap-anywhere">{`Version ${plugin.version}${publisher ? `, by ${publisher}` : ""}`}</span>
         </li>
-        {plugin.assignedTargets.map((place) => {
+        {places.map((place) => {
           // A place reports a plugin that nobody trusts any more as one it is still installing.
           const status = plugin.trust.revokedAt === null ? placeStatus(place, owner) : { label: "Stopped", tone: "warning" as const, detail: undefined };
           const id = place.target.kind === "controller" ? "controller" : place.target.agentId;
@@ -381,7 +381,6 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
       </div>
       <RepairBanner settings={settings} />
       {status.notice ? (
-        // A way to act on it, such as pairing the server, belongs here as the banner's action.
         <Banner variant="warning" title={status.notice.title} data-kiroshi-plugin-notice="">
           <p>{status.notice.text}</p>
         </Banner>
@@ -390,7 +389,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
       {plugin && waiting ? <AccessRequest plugin={plugin} title={title} missing={asked} disabled={disabled} error={problem} /> : null}
       <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
       {plugin ? <AccessSection plugin={plugin} asked={asked} disabled={disabled} error={waiting ? undefined : problem} /> : null}
-      {plugin ? <AboutSection plugin={plugin} owner={activation.user?.owner === true} /> : null}
+      {plugin ? <AboutSection plugin={plugin} places={placesOf(plugin, activation.serverConnections)} owner={activation.user?.owner === true} /> : null}
     </div>
   );
 }

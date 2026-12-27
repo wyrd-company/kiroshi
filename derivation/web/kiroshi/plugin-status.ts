@@ -1,11 +1,12 @@
 // What Settings → Plugins says of each plugin and of each place it runs, in the words the Controller's own
 // page uses (packages/service/src/extensions/ui/words.js). The plugin settings design gives the states. Pure.
-import type { LiveActivationState } from "./activation.ts";
+import type { LiveActivationState, ServerConnection } from "./activation.ts";
 import type { ContributionFailure } from "./contribution-failures.ts";
 import { configuredPlugins, missingAccess, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
 
 export type Tone = "success" | "warning" | "secondary";
-export type Placement = InstalledPlugin["assignedTargets"][number];
+/** Where a plugin runs. `connection` says how connecting the server for this person stands, when this window has the server. */
+export type Placement = InstalledPlugin["assignedTargets"][number] & { readonly connection?: ServerConnection };
 
 export interface PluginStatus {
   readonly label: string;
@@ -76,10 +77,49 @@ const OBSTACLES: Readonly<Record<PlacementReason, Obstacle>> = {
   agent_disconnected: { label: "Offline", sum: (names) => `${listed(names)} ${are(names)} offline` },
   agent_pending: { label: "Waiting for approval", detail: () => "This server asked to join and nobody approved it yet.", sum: (names) => `${listed(names)} ${names.length === 1 ? "waits" : "wait"} for approval` },
   server_unavailable: { label: "T3 Code does not answer", detail: () => "Kiroshi runs there, and cannot reach the T3 Code server beside it.", sum: (names) => `T3 Code does not answer on ${listed(names)}` },
-  server_unconfirmed: { label: "Not paired yet", detail: () => "It starts here once you pair this T3 Code server with Kiroshi.", sum: (names) => `${listed(names)} ${are(names)} not paired yet` },
+  server_unconfirmed: { label: "Not paired yet", detail: () => "It connects by itself when you open T3 Code with this server.", sum: (names) => `${listed(names)} ${are(names)} not paired yet` },
   server_changed: { label: "Another server answers", detail: () => "The T3 Code server there is not the one you paired.", sum: (names) => `Another T3 Code server answers on ${listed(names)}` },
   incompatible: { label: "Cannot run here", detail: () => "This version of the plugin cannot run there.", sum: (names) => `${listed(names)} cannot run it` },
 };
+
+/** What keeps a server of this window from being connected, and what helps. */
+const CONNECTIONS: Readonly<Record<Exclude<ServerConnection["state"], "connecting">, { readonly label: string; readonly problem: (server: string) => string; readonly help: (connection: ServerConnection, owner: boolean) => string }>> = {
+  ended: {
+    label: "Not connected",
+    problem: (server) => `Kiroshi's connection to ${server} was ended.`,
+    help: () => "Turn this plugin off and on again to connect it.",
+  },
+  no_access: {
+    label: "Not connected",
+    problem: (server) => `Your access to ${server} does not allow connecting Kiroshi.`,
+    help: () => "Connecting needs the Manage access permission there. Ask the person who runs the server for a pairing link that has it, and add the server to T3 Code again.",
+  },
+  failed: {
+    label: "Not connected",
+    problem: (server) => `Kiroshi could not connect to ${server}.`,
+    help: ({ message }) => `Turn this plugin off and on again to try once more, and tell a service owner when that does not help. What went wrong: ${message}`,
+  },
+  server_offline: { label: "Offline", problem: (server) => `T3 Code is not connected to ${server} right now.`, help: () => "Kiroshi connects to it by itself when T3 Code does." },
+  agent_disconnected: { label: "Offline", problem: (server) => `Kiroshi is offline on ${server}.`, help: () => "It connects by itself when it is back." },
+  agent_pending: {
+    label: "Waiting for approval",
+    problem: (server) => `${server} waits for approval.`,
+    help: (_, owner) => `It asked to join Kiroshi, and ${owner ? "you have" : "a service owner has"} to approve it. It connects by itself after that.`,
+  },
+  server_unavailable: { label: "T3 Code does not answer", problem: (server) => `Kiroshi cannot reach T3 Code on ${server}.`, help: () => "It connects by itself when T3 Code answers there again." },
+  server_changed: { label: "Another server answers", problem: (server) => `Another T3 Code server answers on ${server} than the one that was approved.`, help: () => "Tell a service owner." },
+};
+
+/** Where a plugin runs, with the servers of this window that wait to be connected for it. The Controller names those only here, except to service owners. */
+export function placesOf({ pluginId, assignedTargets }: InstalledPlugin, connections: readonly ServerConnection[]): readonly Placement[] {
+  const waiting = connections.filter(({ plugins }) => plugins.includes(pluginId));
+  const known = assignedTargets.map((place): Placement => {
+    const connection = place.paired || place.target.kind === "controller" ? undefined : waiting.find(({ environmentId }) => environmentId === (place.target as { readonly environmentId?: string }).environmentId);
+    return connection ? { ...place, connection } : place;
+  });
+  const named = waiting.filter(({ environmentId }) => !assignedTargets.some(({ target }) => target.kind !== "controller" && target.environmentId === environmentId));
+  return [...known, ...named.map((connection): Placement => ({ target: { kind: "agent", agentId: connection.environmentId, environmentId: connection.environmentId, label: connection.label }, status: "inactive", paired: false, connection }))];
+}
 
 /** Pairing a server helps only when nothing else stops the plugin there. */
 const BEFORE_PAIRING: readonly (PlacementReason | undefined)[] = ["incompatible", "exposure_unconfirmed", "agent_pending"];
@@ -91,6 +131,12 @@ function obstacle({ status, reason, paired }: Placement): PlacementReason | null
 }
 
 export function placeStatus(place: Placement, owner: boolean): { readonly label: string; readonly tone: Tone; readonly detail: string | undefined } | null {
+  const { connection } = place;
+  if (connection?.state === "connecting") return { label: "Connecting", tone: "secondary", detail: undefined };
+  if (connection) {
+    const { label, help } = CONNECTIONS[connection.state];
+    return { label, tone: "warning", detail: help(connection, owner) };
+  }
   const reason = obstacle(place);
   if (reason === null) return null;
   const { label, ownerLabel = label, tone = "warning", detail } = OBSTACLES[reason];
@@ -100,29 +146,41 @@ export function placeStatus(place: Placement, owner: boolean): { readonly label:
 const SETTINGS_STAY = "You can still change its settings.";
 
 /** How a plugin that is on, allowed and trusted does in its places. */
-function runningStatus({ assignedTargets }: InstalledPlugin, owner: boolean): PluginStatus {
+function runningStatus(assignedTargets: readonly Placement[], owner: boolean): PluginStatus {
   const theirs = assignedTargets.filter(({ paired }) => paired);
   const places = theirs.length > 0 ? theirs : assignedTargets;
   const named = (...reasons: readonly PlacementReason[]) => places.filter((place) => reasons.includes(obstacle(place)!)).map(placeName);
   const unreachable = named("agent_disconnected", "server_unavailable");
   const waits = { tone: "warning", needsPerson: false } as const;
+  const blocked = assignedTargets.flatMap((place) => {
+    const { connection } = place;
+    return connection && connection.state !== "connecting" ? [{ place, connection, ...CONNECTIONS[connection.state] }] : [];
+  });
+  const problems = blocked.map(({ place, problem }) => problem(placeName(place)));
   switch (targetAvailability({ assignedTargets })) {
     case "active":
-      return { label: "On", tone: "success", problem: unreachable.length > 0 ? `Not on ${listed(unreachable)}, which ${are(unreachable)} offline.` : null, needsPerson: false };
+      return { label: "On", tone: "success", problem: [...(unreachable.length > 0 ? [`Not on ${listed(unreachable)}, which ${are(unreachable)} offline.`] : []), ...problems].join(" ") || null, needsPerson: false };
     case "offline": {
       const text = `This plugin runs only there, and the ${unreachable.length === 1 ? "server" : "servers"} cannot be reached. It comes back by itself. ${SETTINGS_STAY}`;
       return { ...waits, label: "Offline", problem: `Runs on ${listed(unreachable)}, which cannot be reached. It comes back by itself.`, notice: { title: `Waiting for ${listed(unreachable)}`, text } };
     }
     case "unassigned": {
+      if (assignedTargets.some(({ connection }) => connection?.state === "connecting")) return { label: "Connecting", tone: "secondary", problem: null, needsPerson: false };
+      if (blocked.length > 0) {
+        const [first] = blocked;
+        const names = blocked.map(({ place }) => placeName(place));
+        const text = blocked.map(({ place, connection, problem, help }) => `${problem(placeName(place))} ${help(connection, owner)}`).join(" ");
+        return { ...waits, label: first!.label, problem: problems.join(" "), notice: { title: `${listed(names)} ${are(names)} not connected`, text: `${text} You can still change the plugin's settings.` } };
+      }
       const unpaired = named("server_unconfirmed");
       if (unpaired.length > 0) {
-        const text = `This plugin starts there once you pair ${unpaired.length === 1 ? "that T3 Code server" : "one of those T3 Code servers"} with Kiroshi. ${SETTINGS_STAY}`;
-        return { ...waits, label: "Not paired yet", problem: `Runs on ${listed(unpaired)}, which you have not paired with Kiroshi yet.`, notice: { title: `${listed(unpaired)} ${are(unpaired)} not paired yet`, text } };
+        const text = `This plugin runs only there. It connects by itself when you open T3 Code with ${unpaired.length === 1 ? "that server" : "one of those servers"}. ${SETTINGS_STAY}`;
+        return { ...waits, label: "Not paired yet", problem: `Runs on ${listed(unpaired)}, which this window does not have.`, notice: { title: `${listed(unpaired)} ${are(unpaired)} not paired yet`, text } };
       }
       if (assignedTargets.length === 0) {
         const text = owner
           ? "Choose where it runs under Manage plugins."
-          : "A service owner chooses where it runs. On a T3 Code server, it starts for you once you pair that server with Kiroshi.";
+          : "A service owner chooses where it runs. It runs neither in Kiroshi itself nor on a T3 Code server that this window has.";
         return { ...waits, label: "Not assigned", problem: "It does not run anywhere that you can use yet.", notice: { title: "Not running anywhere yet", text: `${text} ${SETTINGS_STAY}` } };
       }
     }
@@ -160,7 +218,7 @@ function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | un
   if (!plugin) return { label: "Not installed", tone: "warning", problem: missing, needsPerson: false, notice: { title: "Not installed", text: `${missing} A service owner can add it.` } };
   if (missingAccess(plugin).length > 0) return { label: "Needs permission", tone: "warning", problem: "It waits until you allow what it wants to do.", needsPerson: true };
   if (plugin.trust.revokedAt !== null) return unavailable("A service owner no longer trusts this version.");
-  const status = runningStatus(plugin, activation.user?.owner === true);
+  const status = runningStatus(placesOf(plugin, activation.serverConnections), activation.user?.owner === true);
   // Only the activation knows about the plugins that a plugin needs.
   const dependency = activation.suspendedByPlugin[pluginId]?.dependency;
   if (status.label !== "On") return status;

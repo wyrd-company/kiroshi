@@ -13,17 +13,19 @@ cpSync(new URL("../packages/frontend-extensions/src/", import.meta.url), join(sc
 for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", "plugin-settings.ts", "plugin-status.ts"]) {
   cpSync(new URL(`../derivation/web/kiroshi/${file}`, import.meta.url), join(scratch, "host", file));
 }
-const { accessText, placeStatus, pluginRows, publisherOf } = await import(pathToFileURL(join(scratch, "host/plugin-status.ts")).href);
+const { accessText, placesOf, placeStatus, pluginRows, publisherOf } = await import(pathToFileURL(join(scratch, "host/plugin-status.ts")).href);
 
 const CONTROLLER = { target: { kind: "controller" }, status: "active", paired: true };
 /** A server a plugin is placed on: running, or stopped by `reason`. */
 const server = (label, reason, paired = true) => ({ target: { kind: "agent", agentId: `agent-${label}`, environmentId: `env-${label}`, label }, status: reason ? "inactive" : "active", ...(reason ? { reason } : {}), paired });
+/** How connecting a server of this window for the plugin `notes` stands. */
+const connection = (label, state, message) => ({ environmentId: `env-${label}`, label, plugins: ["notes"], state, ...(message ? { message } : {}) });
 const installed = (pluginId, { places = [CONTROLLER], required = [], granted = required, ...rest } = {}) => ({
   pluginId, version: "1.0.0", packageName: `@acme/${pluginId}`, hasFrontend: true, access: { required, optional: [] }, userGrants: granted, trust: { revokedAt: null }, assignedTargets: places, ...rest,
 });
 
 /** The rows for these plugins, all on unless `off` names them. */
-function rows(plugins, { off = [], named = [], conflicts = [], owner = false, status = "signed-in", suspended = {}, notLoaded = [], failures = [] } = {}) {
+function rows(plugins, { off = [], named = [], conflicts = [], owner = false, status = "signed-in", suspended = {}, notLoaded = [], failures = [], connections = [] } = {}) {
   const ids = [...plugins.map(({ pluginId }) => pluginId), ...named];
   const configuration = {
     base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } } },
@@ -32,7 +34,7 @@ function rows(plugins, { off = [], named = [], conflicts = [], owner = false, st
     effective: { plugins: Object.fromEntries(ids.map((id) => [id, { enabled: !off.includes(id), settings: {} }])) },
     conflicts,
   };
-  return pluginRows({ configuration, plugins }, { status, user: { userId: "ana", owner }, suspendedByPlugin: suspended, loadDiagnostics: notLoaded }, failures);
+  return pluginRows({ configuration, plugins }, { status, user: { userId: "ana", owner }, suspendedByPlugin: suspended, loadDiagnostics: notLoaded, serverConnections: connections }, failures);
 }
 const statusOf = (plugin, options) => rows([plugin], options)[0].status;
 const said = ({ label, problem }) => [label, problem];
@@ -66,9 +68,52 @@ describe("the state of a plugin", () => {
     assert.match(statusOf(plugin, { owner: true }).notice.text, /^Choose where it runs/u);
   });
 
-  test("a plugin that runs only on servers the owner has not paired waits for pairing", () => {
+  test("a plugin whose server this window can connect says how that stands, and what helps", () => {
+    const nowhere = installed("notes", { places: [] });
+    const stands = (state, message, options) => statusOf(nowhere, { connections: [connection("studio", state, message)], ...options });
+    assert.deepEqual(stands("connecting"), { label: "Connecting", tone: "secondary", problem: null, needsPerson: false });
+    const cases = {
+      ended: ["Not connected", "Kiroshi's connection to studio was ended.", /Turn this plugin off and on again to connect it\./u],
+      no_access: ["Not connected", "Your access to studio does not allow connecting Kiroshi.", /Ask the person who runs the server for a pairing link/u],
+      failed: ["Not connected", "Kiroshi could not connect to studio.", /Turn this plugin off and on again to try once more.*What went wrong: It said no\./u],
+      server_offline: ["Offline", "T3 Code is not connected to studio right now.", /by itself when T3 Code does/u],
+      agent_disconnected: ["Offline", "Kiroshi is offline on studio.", /by itself when it is back/u],
+      agent_pending: ["Waiting for approval", "studio waits for approval.", /a service owner has to approve it\. It connects by itself after that/u],
+      server_unavailable: ["T3 Code does not answer", "Kiroshi cannot reach T3 Code on studio.", /by itself when T3 Code answers/u],
+      server_changed: ["Another server answers", "Another T3 Code server answers on studio than the one that was approved.", /Tell a service owner/u],
+    };
+    for (const [state, [label, problem, help]] of Object.entries(cases)) {
+      const status = stands(state, "It said no.");
+      assert.deepEqual([...said(status), status.tone, status.needsPerson], [label, problem, "warning", false], state);
+      assert.equal(status.notice.title, "studio is not connected");
+      assert.ok(status.notice.text.startsWith(problem), state);
+      assert.match(status.notice.text, help, state);
+      const [place] = placesOf(nowhere, [connection("studio", state, "It said no.")]);
+      assert.equal(placeStatus(place, false).label, label);
+      assert.match(placeStatus(place, false).detail, help);
+    }
+    assert.match(stands("agent_pending", undefined, { owner: true }).notice.text, /you have to approve it/u);
+    // Two servers, one of them on its way: it works soon, and the page has a row for the other.
+    const both = [connection("studio", "ended"), connection("lab", "connecting")];
+    assert.equal(statusOf(nowhere, { connections: both }).label, "Connecting");
+    assert.deepEqual(placesOf(nowhere, both).map((place) => placeStatus(place, false).label), ["Not connected", "Connecting"]);
+  });
+
+  test("a server that waits is named beside the places where the plugin works, once, and only for that plugin", () => {
+    const works = installed("notes", { places: [CONTROLLER] });
+    assert.deepEqual(said(statusOf(works, { connections: [connection("studio", "ended")] })), ["On", "Kiroshi's connection to studio was ended."]);
+    assert.deepEqual(said(statusOf(works, { connections: [connection("studio", "connecting")] })), ["On", null]);
+    assert.deepEqual(said(statusOf(installed("other"), { connections: [connection("studio", "ended")] })), ["On", null]);
+    // An owner's list has the server already, with what the owner may know of it.
+    const owned = installed("notes", { places: [CONTROLLER, server("studio", undefined, false), server("lab", undefined, false)] });
+    assert.deepEqual(placesOf(owned, [connection("studio", "no_access")]).map((place) => [place.target.label, placeStatus(place, true)?.label]), [[undefined, undefined], ["studio", "Not connected"], ["lab", "Not paired yet"]]);
+    // The list can say that the server is paired before the window hears that it waits no longer.
+    assert.equal(placeStatus(placesOf(installed("notes", { places: [server("studio")] }), [connection("studio", "connecting")])[0], false), null);
+  });
+
+  test("a plugin that runs only on servers that are not in this window waits for one that is", () => {
     const status = statusOf(installed("notes", { places: [server("studio", undefined, false), server("lab", "server_unconfirmed", false)] }), { owner: true });
-    assert.deepEqual(said(status), ["Not paired yet", "Runs on studio and lab, which you have not paired with Kiroshi yet."]);
+    assert.deepEqual(said(status), ["Not paired yet", "Runs on studio and lab, which this window does not have."]);
     assert.equal(status.notice.title, "studio and lab are not paired yet");
     // A server that somebody else uses says nothing about a plugin that works for this person.
     assert.deepEqual(said(statusOf(installed("notes", { places: [CONTROLLER, server("studio", undefined, false)] }), { owner: true })), ["On", null]);
@@ -134,7 +179,7 @@ test("plugins that wait for the person come first, then the others by title", ()
 
 test("a place says what stops the plugin there, to an owner and to everybody else", () => {
   assert.equal(placeStatus(CONTROLLER, false), null);
-  assert.deepEqual(placeStatus(server("studio", undefined, false), true), { label: "Not paired yet", tone: "warning", detail: "It starts here once you pair this T3 Code server with Kiroshi." });
+  assert.deepEqual(placeStatus(server("studio", undefined, false), true), { label: "Not paired yet", tone: "warning", detail: "It connects by itself when you open T3 Code with this server." });
   assert.equal(placeStatus(server("studio", "incompatible", false), true).label, "Cannot run here", "pairing it would not help");
   assert.equal(placeStatus(server("studio", "exposure_unconfirmed"), true).label, "Waiting for you");
   assert.equal(placeStatus(server("studio", "exposure_unconfirmed"), false).label, "Waiting for approval");

@@ -137,6 +137,16 @@ node scripts/capture-docs/capture.mjs --build <out>
 
 `packages/service/test/desktop-signin.test.mjs` runs the runtime against a real Controller and a synthetic provider. [`web/kiroshi/sign-in-link.browser.test.tsx`](web/kiroshi/sign-in-link.browser.test.tsx) opens links in the derived coordinator, and runs with upstream's `browser` suite. When a new release changes how Desktop passes a pairing link on, finish one sign-in in that Desktop.
 
+### Connecting this window's servers
+
+[`web/kiroshi/servers.tsx`](web/kiroshi/servers.tsx) tells Kiroshi's runtime which T3 Code servers this window has, and makes the pairing link for one that a plugin of the signed-in person waits for. It stands beside the question about the account in `__root.tsx`, draws nothing, and is the only file that uses the person's own access to a server: it calls the stock `createPairingCredential` command once for each link. [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) asks the Controller which servers wait, decides when to try, and sends the link. The [service roles](../docs/technical-designs/service-roles.yml) `connecting-servers` section gives the rules.
+
+`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and writes the recording of the user documentation. It takes the same options as `capture.mjs` above:
+
+```sh
+node scripts/capture-docs/connect-server.mjs --build <out>
+```
+
 ### Identity and notices
 
 Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md) asks it to use its own branding, to say prominently that it is unofficial and to keep references to T3 Code factual. The change set:
