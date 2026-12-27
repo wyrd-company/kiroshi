@@ -101,7 +101,7 @@ test("the page signs in with one redirect, for 12 hours, and nothing secret reac
   }
 });
 
-test("Desktop finishes with the link's value or the typed code, for session-ttl", async () => {
+test("Desktop finishes with the link's value or the typed code, for session-ttl, which is 30 days by default", async () => {
   const service = await start();
   try {
     for (const present of [({ returnValue }) => ({ returnValue }), ({ typedCode }) => ({ typedCode: ` ${typedCode.toLowerCase().replace("-", " ")} ` })]) {
@@ -116,7 +116,7 @@ test("Desktop finishes with the link's value or the typed code, for session-ttl"
       const done = await service.finish(started.attemptId, { secret: started.secret, ...present(returned) });
       assert.equal(done.body.status, "signed_in");
       const lasts = Date.parse(done.body.expiresAt) - Date.now();
-      assert.ok(lasts > DAY / 2 - MINUTE && lasts <= DAY / 2, `a Desktop session lasts 12 hours, not ${lasts} ms`);
+      assert.ok(lasts > 30 * DAY - MINUTE && lasts <= 30 * DAY, `a Desktop session lasts 30 days, not ${lasts} ms`);
       const logs = JSON.stringify(service.events);
       for (const value of [started.secret, returned.returnValue, returned.typedCode, returned.typedCode.replace("-", "")]) assert.ok(!logs.includes(value), "no secret is logged");
     }

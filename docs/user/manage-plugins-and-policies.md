@@ -12,7 +12,7 @@ Service owners install, trust, and bind plugin packages and publish versioned te
 
 Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
 
-Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most.
+Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most, which is 30 days by default.
 
 ## 1. Stage, trust, and pin a plugin package
 

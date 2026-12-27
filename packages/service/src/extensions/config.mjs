@@ -7,7 +7,6 @@ import { parsePairingOrigin } from "./pairing-policy.mjs";
 
 /** Where the identity provider returns the browser. Desktop never forwards /oauth as a frontend asset. */
 export const CALLBACK_PATH = "/oauth/callback";
-export const DEFAULT_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const MIN_SESSION_TTL_MS = 1_000;
 const MAX_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 
@@ -110,7 +109,7 @@ export function resolveSignInFromLayered(loaded, origin) {
     }
   }
 
-  const ttlText = config["session-ttl"] ?? "12h";
+  const ttlText = config["session-ttl"] ?? "30d";
   const sessionTtlMs = parseDurationMs(ttlText);
   if (sessionTtlMs === null || sessionTtlMs < MIN_SESSION_TTL_MS || sessionTtlMs > MAX_SESSION_TTL_MS || sessionTtlMs % 1_000 !== 0) {
     issues.push({

@@ -63,7 +63,7 @@ Kiroshi loads runtime configuration in precedence order: built-in defaults, `/et
 | `--oidc-redirect-uri` | `KIROSHI_OIDC_REDIRECT_URI` | The callback registered at the provider, whose path is `/oauth/callback`. Default: the origin followed by `/oauth/callback`. |
 | `--owners` | `KIROSHI_OWNERS` | A JSON array of the service owners' subjects at the configured `--oidc-issuer`, such as `'["248289761001"]'`. Default: none. Owner grants match issuer and subject together. |
 | `--pairing-origins` | `KIROSHI_PAIRING_ORIGINS` | A JSON array of bare `http://` or `https://` origins this Controller may pair with directly, such as `'["https://t3.example.lan:3773"]'`. Shared Controllers fail closed by default (empty list); personal loopback Controllers allow loopback servers (excluding self) by default plus any origins listed here. |
-| `--session-ttl` | `KIROSHI_SESSION_TTL` | How long a Kiroshi session lasts from sign-in, with an explicit unit (`1s` to `30d`, default `12h`). A session of the page at `/controller` lasts 12 hours at most. |
+| `--session-ttl` | `KIROSHI_SESSION_TTL` | How long a Kiroshi session lasts from sign-in, with an explicit unit (`1s` to `30d`, default `30d`). A session of the page at `/controller` lasts 12 hours at most. |
 
 No CLI flag carries a literal secret; configure secrets via a mode-`0600` file, OpenBao/Vault (`http://`, `https://`, or `unix://`), a credential helper command, or `--<secret>-stdin`. The private signing key stays in `<state>/identity/signing-key.pem`, readable only by the service account; the service refuses to start if other accounts can read it. Back up the state folder: a lost key is a new identity, which every Desktop must approve again; [Recover a window](#recover-a-window) says how.
 
