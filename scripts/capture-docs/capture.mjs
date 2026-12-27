@@ -142,8 +142,8 @@ export async function startTeam(plugins = PLUGINS) {
   };
 }
 
-/** Desktop in a fresh profile that has already chosen and trusted the fixture's frontend. */
-export async function startDesktop({ origin, publicKey }) {
+/** Desktop in a fresh profile that has already chosen and trusted the fixture's frontend. `serverSettings` are those of its own T3 Code server. */
+export async function startDesktop({ origin, publicKey }, serverSettings = {}) {
   const { tag, desktop } = JSON.parse(readFileSync(values.input, "utf8"));
   const { name, sha256 } = desktop.assets["linux-x64"];
   const url = `${desktop.release.replace("/tag/", "/download/")}/${name}`;
@@ -154,6 +154,7 @@ export async function startDesktop({ origin, publicKey }) {
   const shell = (script, input = "") => docker(["exec", "--interactive", container, "bash", "-c", script], { input });
   await waitFor(() => shell("test -f /tmp/ready && echo yes || true"), { timeoutMs: 20_000, label: "the container's display" });
   shell("mkdir -p ~/.t3/userdata && cat > ~/.t3/userdata/desktop-settings.json", JSON.stringify({ customFrontend: { server: origin, publicKey }, mainWindowBounds: { x: 0, y: 0, width: 1440, height: 900 } }));
+  shell("cat > ~/.t3/userdata/settings.json", JSON.stringify(serverSettings));
   const port = await freePort();
   shell(`. /tmp/session.env; T3CODE_DISABLE_AUTO_UPDATE=1 nohup /opt/t3code-desktop/AppRun --remote-debugging-port=${port} >/tmp/desktop.log 2>&1 &`);
   return waitFor(

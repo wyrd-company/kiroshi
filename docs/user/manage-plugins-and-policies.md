@@ -26,7 +26,7 @@ The recording chooses **Add plugin** on an empty start page, **View** beside Iss
 2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
 3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
-5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. **People turn it on** leaves it off until a user turns it on.
+5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. When the plugin runs on servers, T3 Code then also [connects Kiroshi](use-plugins.md#plugins-that-run-on-your-t3-code-servers) to those servers for each of them. **People turn it on** leaves it off until a user turns it on.
 6. Choose **Add**. This also approves the plugin's required permissions for you. Every other user approves them in T3 Code, under **Settings → Plugins**.
 
 ![The screen that adds a plugin, with where it runs, who uses it, what it can do and what its code can read](assets/controller-add-plugin.png)
@@ -46,7 +46,7 @@ When something changed while you were reading, such as a server that joined, not
 | Running | The plugin answers there |
 | Installing | The server is fetching the plugin |
 | Offline | The server's Agent is not connected. It catches up by itself when it is back |
-| Not paired yet | Nobody has paired this T3 Code server with Kiroshi, so its Agent cannot act for anyone there |
+| Not paired yet | Nobody who uses a plugin there has opened T3 Code with this server yet. It connects by itself when somebody does |
 | T3 Code does not answer | The Agent is connected, and cannot reach the T3 Code server beside it |
 | Cannot run here | The place does not meet a requirement of the plugin, which the page names |
 | Waiting for you | The plugin's code could read something there that no owner has allowed. Choose **Review**, read what it is, and choose **Run it** |

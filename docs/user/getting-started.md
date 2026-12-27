@@ -55,7 +55,7 @@ Desktop reloads into Kiroshi and remembers the signing key across restarts. You 
 
 ## 4. Enable sign-in and a local Agent (combined mode)
 
-To sign in for plugins and pair a local T3 Code server on the same machine, first stop the Step 2 Controller process in its terminal with `Ctrl+C` (so port `3780` and the `~/.kiroshi/service` state lock are released cleanly). Then start Kiroshi in combined mode with your OpenID Connect provider and local T3 Code server URL:
+To sign in for plugins and run them beside a local T3 Code server on the same machine, first stop the Step 2 Controller process in its terminal with `Ctrl+C` (so port `3780` and the `~/.kiroshi/service` state lock are released cleanly). Then start Kiroshi in combined mode with your OpenID Connect provider and local T3 Code server URL:
 
 ```sh
 kiroshi run --role combined \
@@ -76,7 +76,7 @@ curl -fsS http://127.0.0.1:3780/healthz
 kiroshi status --state ~/.kiroshi/service
 ```
 
-Then open `http://127.0.0.1:3780/controller`, which signs you in through your identity provider, and open **Servers** to review and approve the waiting server. [Enroll and manage Kiroshi Agents](manage-agents.md) explains the fingerprint check.
+Then open `http://127.0.0.1:3780/controller`, which signs you in through your identity provider, and open **Servers** to review and approve the waiting server. [Enroll and manage Kiroshi Agents](manage-agents.md) explains the fingerprint check. When you turn on a plugin that runs on the server, T3 Code [connects it for you](use-plugins.md#plugins-that-run-on-your-t3-code-servers).
 
 ## Next steps
 

@@ -17,7 +17,7 @@ Desktop verifies the signature, instance ID, status, content type, and exact byt
 ## Controller, Agents, and combined mode
 
 - **Kiroshi Controller:** serves the signed frontend, hosts the `/controller` configuration web UI, handles OpenID Connect sign-in, stores team and personal configuration layers, manages installed plugin packages and policy bindings, runs `/mcp`, schedules background jobs, and authorizes every operation call.
-- **Kiroshi Agent:** runs alongside one T3 Code server, connects outbound to a single Controller over `/ws/agent` using a pinned Ed25519 key pair, holds server pairing credentials privately beside that server, receives hashed plugin tarballs from the Controller without needing registry access, and runs assigned plugin operations on that host. An Agent starts no frontend HTTP server and holds no schedules.
+- **Kiroshi Agent:** runs alongside one T3 Code server, connects outbound to a single Controller over `/ws/agent` using a pinned Ed25519 key pair, holds server pairing credentials privately beside that server, receives hashed plugin tarballs from the Controller without needing registry access, and runs assigned plugin operations on that host. An Agent starts no frontend HTTP server and holds no schedules. T3 Code [connects people to its server](use-plugins.md#plugins-that-run-on-your-t3-code-servers) when a plugin of theirs runs there.
 - **Combined mode:** runs one Controller and one local Agent in a single standalone installation (for personal loopback or Dev Container use) while still keeping separate `<state>/controller` and `<state>/agent` stores and enforcing the same enrollment, approval, and authorization checks.
 
 ## Separation of trust, configuration, and grants
