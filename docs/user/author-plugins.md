@@ -136,6 +136,17 @@ export function resume(outcome) {
 }
 ```
 
+### Read a thread and act in it
+
+`thread.read` returns the thread that the user runs your plugin in. `thread.command` sends one of T3 Code's thread commands to it, as `{ command, args }`. Both work through the user's connection to that T3 Code server, which has T3 Code's permissions to read projects and threads and to act in them, and no others.
+
+T3 Code refuses two things that need more, because they change the server for everyone who uses it:
+
+- a message that is exactly `/logout`, which signs the server's account at the provider out
+- an answer to an approval that T3 Code would remember for the whole project
+
+Your backend then gets `{ error: { code: "backend_failed", message } }`. The user's connection stays, and other commands go on working.
+
 ### Keep secrets out of settings and stored data
 
 Settings, `state.*` and `shared.*` are for data that is not secret. The Controller stores the values as they are, and shows settings in a form and gives them to your code as plain JSON. Never ask for a password, a token or a private key in a setting, and never save one with `state.write` or `shared.write`. Names, email addresses and SSH public keys are not secret.

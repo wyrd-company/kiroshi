@@ -81,11 +81,13 @@ The recording starts on a thread with a message that is not sent yet. Host Monit
 
 **How to end it.** Choose the line with your name in that list, then **Revoke** beside a server. Your plugins stop there. Kiroshi is not connected to that server again until you turn on a plugin that runs there.
 
-When a server cannot be connected, the plugin's page says so:
+### When a server cannot be connected
+
+The plugin's page says so:
 
 | The page says | What to do |
 | --- | --- |
-| The connection was ended | Turn the plugin off and on again when you want it back |
+| The connection was ended | You, or somebody at the server, ended it. Turn the plugin off and on again when you want it back |
 | Your access does not allow connecting Kiroshi | Your access to that server lacks **Manage access**. Ask the person who runs the server for a pairing link that has it, and add the server to T3 Code again |
 | T3 Code or Kiroshi is offline there | Nothing. The server is connected by itself when it is back |
 | The server waits for approval | Ask a service owner to approve it on the Controller |
