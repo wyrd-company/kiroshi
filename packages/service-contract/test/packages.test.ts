@@ -254,7 +254,7 @@ describe("plugin package schema and rules", () => {
       assert.fail("expected RefusedError");
     }
 
-    // Frontend-only upgrade removing an assigned backend is refused naming the affected targets (including never-reported Agents).
+    // An upgrade without a backend runs no code, so each target that reported its host API can take it.
     const frontendOnlyV2 = validatePluginManifest({
       name: "@example/notes",
       version: "2.0.0",
@@ -265,19 +265,12 @@ describe("plugin package schema and rules", () => {
       },
     });
     assert.ok(frontendOnlyV2.ok);
-    const frontendRemovalRefusal = checkPinCompatibility({
-      controllerRuntime,
-      installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }],
-      candidate: frontendOnlyV2.manifest,
-      controllerModel: modelUnknown,
-    });
-    assert.equal(frontendRemovalRefusal.ok, false);
-    if ("reason" in frontendRemovalRefusal.error && "names" in frontendRemovalRefusal.error) {
-      assert.equal(frontendRemovalRefusal.error.reason, "incompatible_upgrade");
-      assert.deepEqual(frontendRemovalRefusal.error.names, ["agent-mac"]);
-    } else {
-      assert.fail("expected RefusedError");
-    }
+    const withoutBackend = (model: typeof modelWithOfflineMac) =>
+      checkPinCompatibility({ controllerRuntime, installed: [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }], candidate: frontendOnlyV2.manifest, controllerModel: model });
+    assert.deepEqual(withoutBackend(modelWithOfflineMac), { ok: true });
+    const neverReported = withoutBackend(modelUnknown);
+    assert.ok(!neverReported.ok && "names" in neverReported.error);
+    assert.deepEqual([neverReported.error.reason, neverReported.error.names], ["runtime_unknown", ["agent-mac"]]);
 
     // Removal refused when in policy or depended on by another plugin.
     const inPolicy = checkPluginRemoval({
