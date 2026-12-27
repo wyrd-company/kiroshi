@@ -1,7 +1,7 @@
 // Pure rules for Kiroshi plugin package manifests, dependencies, cycles, single-pin upgrades that
 // only go forward, removal refusals, fresh trust on runtime changes, startup validation and host
 // operation authorization. Zero external or Node.js dependencies.
-import { assignedPlugins, failedRequirement, targetKey, targetsOf } from "./assignment.ts";
+import { assignedPlugins, failedRequirement, pinnedRelease, targetKey, targetsOf } from "./assignment.ts";
 import { olderVersion } from "./changes.ts";
 import type { ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
 import { parseOperationName } from "./names.ts";
@@ -134,7 +134,7 @@ export interface ParsedPluginManifest {
   readonly backend?: BackendEntryPoint;
   readonly requirements: RuntimeRequirements;
   readonly lifecycleScriptsDetected: readonly string[];
-  readonly release: PluginRelease | null;
+  readonly release: PluginRelease;
 }
 
 export interface LockedDependencyConstraint {
@@ -734,8 +734,6 @@ export function validatePluginManifest(
     ...(backend && backend.requires.length > 0 ? { requires: backend.requires } : {}),
   };
 
-  const release: PluginRelease | null = backend ? pluginRelease({ version, requirements, ...(places && { places }), backend }) : null;
-
   return {
     ok: true,
     manifest: {
@@ -751,7 +749,7 @@ export function validatePluginManifest(
       ...(backend ? { backend } : {}),
       requirements,
       lifecycleScriptsDetected: [...lifecycleScripts].sort(),
-      release,
+      release: pluginRelease({ version, requirements, ...(places && { places }), ...(backend && { backend }) }),
     },
   };
 }
@@ -766,7 +764,7 @@ export function placeKinds({ places, backend }: Pick<ParsedPluginManifest, "plac
   return addressesServers ? ["controller", "server"] : ["controller"];
 }
 
-/** A manifest as the placement rules read it. A plugin with only a browser bundle has a release here too, so it is placed like any other. */
+/** A manifest as the placement rules read it. */
 export function pluginRelease(manifest: Pick<ParsedPluginManifest, "version" | "requirements" | "places" | "backend">): PluginRelease {
   const { version, requirements, backend } = manifest;
   return { version, runtime: backend?.runtime ?? null, requirements, operations: backend?.operations ?? [], places: placeKinds(manifest) };
@@ -993,7 +991,8 @@ export function checkPinCompatibility(options: {
         isAgent: agent !== undefined,
       });
     }
-    if (assignedTargets.length > 0 && candidate.release === null) {
+    const working = model.plugins.find((plugin) => plugin.pluginId === candidate.pluginId);
+    if (assignedTargets.length > 0 && candidate.release.runtime === null && working !== undefined && pinnedRelease(working).runtime !== null) {
       return {
         ok: false,
         error: {
@@ -1004,35 +1003,33 @@ export function checkPinCompatibility(options: {
         },
       };
     }
-    if (candidate.release) {
-      const unknown: string[] = [];
-      const failing: string[] = [];
-      for (const item of assignedTargets) {
-        if (item.runtime === undefined) unknown.push(item.targetKeyName);
-        else if (failedRequirement(candidate.release, item.runtime, item.isAgent) !== undefined) failing.push(item.targetKeyName);
-      }
-      if (unknown.length > 0) {
-        return {
-          ok: false,
-          error: {
-            code: "refused",
-            reason: "runtime_unknown",
-            names: unknown,
-            message: "These assigned Agents have never reported a runtime, so the upgrade cannot be checked. The working pin is kept.",
-          },
-        };
-      }
-      if (failing.length > 0) {
-        return {
-          ok: false,
-          error: {
-            code: "refused",
-            reason: "incompatible_upgrade",
-            names: failing,
-            message: "The new version would be incompatible with these assigned targets. The working pin is kept.",
-          },
-        };
-      }
+    const unknown: string[] = [];
+    const failing: string[] = [];
+    for (const item of assignedTargets) {
+      if (item.runtime === undefined) unknown.push(item.targetKeyName);
+      else if (failedRequirement(candidate.release, item.runtime, item.isAgent) !== undefined) failing.push(item.targetKeyName);
+    }
+    if (unknown.length > 0) {
+      return {
+        ok: false,
+        error: {
+          code: "refused",
+          reason: "runtime_unknown",
+          names: unknown,
+          message: "These assigned Agents have never reported a runtime, so the upgrade cannot be checked. The working pin is kept.",
+        },
+      };
+    }
+    if (failing.length > 0) {
+      return {
+        ok: false,
+        error: {
+          code: "refused",
+          reason: "incompatible_upgrade",
+          names: failing,
+          message: "The new version would be incompatible with these assigned targets. The working pin is kept.",
+        },
+      };
     }
   }
 

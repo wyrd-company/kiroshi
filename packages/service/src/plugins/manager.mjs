@@ -171,9 +171,9 @@ export function createPluginManager({
   const pluginStore = {
     plugins: initialPlugins?.plugins && typeof initialPlugins.plugins === "object" && !Array.isArray(initialPlugins.plugins) ? initialPlugins.plugins : {},
   };
-  // A release stored by an earlier Kiroshi does not say where its plugin is meant to run.
+  // A release stored by an earlier Kiroshi does not say where its plugin is meant to run, and has nothing here for a plugin without a backend.
   for (const record of Object.values(pluginStore.plugins)) {
-    for (const { manifest } of Object.values(record.releases)) if (manifest.release) manifest.release = pluginRelease(manifest);
+    for (const { manifest } of Object.values(record.releases)) manifest.release = pluginRelease(manifest);
   }
   const initialGrants = readRecord(grantsFile, null);
   const grantStore = {
@@ -243,7 +243,7 @@ export function createPluginManager({
 
   /** Computes the exact contract `ExposureItem[]` that pinning `manifest` would activate on bound targets. */
   const computeCandidatePinExposure = (controllerModel, manifest) => {
-    if (!controllerModel || !manifest?.release) return [];
+    if (!controllerModel) return [];
     const normalizedModel = {
       revision: 0,
       owners: [],
@@ -1023,7 +1023,7 @@ export function createPluginManager({
     },
 
     /**
-     * Projects installed backend plugins into `service-contract`'s `InstalledPlugin[]`.
+     * Projects installed plugins into `service-contract`'s `InstalledPlugin[]`.
      * Keeps a revoked pin represented (with zero runnable operations) so policies still naming it
      * never fail assignment/availability reads, while Controller/Agent activation keeps it stopped.
      */
@@ -1031,11 +1031,9 @@ export function createPluginManager({
       const entries = [];
       for (const record of Object.values(pluginStore.plugins)) {
         const pinned = record.releases[record.version];
-        if (!pinned || !pinned.manifest.release) continue;
         const isRevoked = pinned.trust.revokedAt !== null;
         const releases = [];
         for (const rel of Object.values(record.releases)) {
-          if (!rel.manifest.release) continue;
           if (rel.version === record.version) {
             releases.push(isRevoked ? { ...rel.manifest.release, operations: [] } : rel.manifest.release);
           } else if (rel.trust.revokedAt === null) {

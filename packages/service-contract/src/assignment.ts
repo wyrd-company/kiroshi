@@ -133,11 +133,13 @@ function platformList(allowed: readonly string[] | undefined, actual: string): b
 
 /**
  * The first runtime requirement of a release the target fails, in the order host API, backend
- * contract, Node.js, `os`, `cpu`, capabilities; or undefined when it meets them all.
+ * contract, Node.js, `os`, `cpu`, capabilities; or undefined when it meets them all. A release
+ * without a backend runs no code on the target, so only its host API range counts.
  */
 export function failedRequirement(release: PluginRelease, runtime: Runtime, isAgent: boolean): Requirement | undefined {
   const { requirements } = release;
   if (!satisfiesRange(runtime.hostApi, requirements.hostApi)) return { kind: "host-api", required: requirements.hostApi, actual: runtime.hostApi };
+  if (release.runtime === null) return undefined;
   if (!runtime.backendContracts.some((version) => acceptsVersion(version, requirements.backendContract))) {
     return { kind: "backend-contract", required: requirements.backendContract, actual: runtime.backendContracts.join(", ") };
   }

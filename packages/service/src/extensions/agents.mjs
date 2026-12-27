@@ -262,8 +262,8 @@ export function createAgents({
     const next = [];
     for (const pluginId of assigned.keys()) {
       const installed = pluginsBridge.getInstalledPlugin(pluginId);
-      if (!installed || installed.pinned.trust.revokedAt !== null || !installed.pinned.manifest.release) continue;
-      const release = installed.pinned.manifest.release;
+      const release = installed?.pinned.manifest.release;
+      if (!installed || installed.pinned.trust.revokedAt !== null || release.runtime === null) continue;
       if (failedRequirement(release, model.controller.runtime, false) !== undefined) continue;
       if (release.runtime === "javascript" && !reachConfirmed(model, { kind: "controller" }, model.controller.reach)) continue;
       next.push({ pluginId, version: installed.version });
@@ -290,7 +290,7 @@ export function createAgents({
     const entries = [];
     for (const pluginId of assigned.keys()) {
       const installed = pluginsBridge.getInstalledPlugin(pluginId);
-      if (!installed || installed.pinned.trust.revokedAt !== null || !installed.pinned.manifest.release) continue;
+      if (!installed || installed.pinned.trust.revokedAt !== null) continue;
       if (agentModel.runtime && failedRequirement(installed.pinned.manifest.release, agentModel.runtime, true) !== undefined) continue;
       if (awaitsPlacement(model, installed.pinned.manifest.release, target, pluginId)) continue;
       const entry = pluginsBridge.buildAgentAssignmentEntry(pluginId, { reachConfirmed: isReachConfirmed });
