@@ -43,7 +43,8 @@ The list shows every installed plugin. Those that wait for something from you co
 
 | State | Meaning | What to do |
 | --- | --- | --- |
-| On | The plugin works for you. The sentence names a server where it does not, because the server is offline | Nothing |
+| On | The plugin works for you. The sentence names a server where it does not, because the server is offline, or a widget or thread field that failed in this window | For a failed widget or field, choose **Try again** on the plugin's page |
+| Not loaded | Kiroshi runs the plugin, and its part in T3 Code did not load, so what it adds to this window is missing | Reload T3 Code. When that does not help, tell a service owner what its page says went wrong |
 | Off | You turned it off, or never turned it on | Turn it on on its page |
 | Needs permission | It is on, and waits until you allow what it wants to do | Choose **Review**, then **Allow** or **Turn it off** |
 | Offline | It runs only on servers that cannot be reached | Nothing. It comes back by itself, and its settings still save |
@@ -59,7 +60,7 @@ Open a plugin from the list and use the switch at the top of its page. Your team
 
 A plugin that is on also needs your permission before it runs. Its page asks for it under **Waiting for you**, with everything the plugin has to be able to do. **Allow** gives it at once, and is yours alone to choose: turning a plugin on or changing its settings never does.
 
-**What it can do** lists what you allowed. **Stop allowing** takes it back and stops the plugin's running work. A permission marked **Optional** has a button of its own, and the plugin works without it.
+**What it can do** lists what you allowed. **Stop allowing** takes it back and stops the plugin's running work. While a plugin is off, you find **Allow** there too, so you can allow it before you turn it on. A permission marked **Optional** has a button of its own, and the plugin works without it.
 
 **About** names the version, who published it and every place it runs. A place where it does not run says why.
 
