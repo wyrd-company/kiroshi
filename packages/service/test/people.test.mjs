@@ -14,6 +14,7 @@ import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, setPersonalPlug
 
 const MINUTE = 60_000;
 const MONTH = 30 * 24 * 60 * MINUTE;
+const ANA = { sub: "owner-1", name: "Ana", email: "ana@example.com" };
 const ALICE = { sub: "alice-subject", name: "Alice Example", email: "alice@example.invalid" };
 const valid = (definition, body) => assert.ok(isApiValue(definition, body), `${JSON.stringify(body)} is not a ${definition}`);
 
@@ -42,7 +43,7 @@ test("a service owner signs a person out everywhere at once, running work and jo
   const outside = (path, options) => controller.api(path, { ...options, headers: CONTRACT_HEADERS });
   const sessionOf = async (user) => (provider.setUser(user), (await signIn(controller, provider)).done.body);
   try {
-    const owner = await sessionOf({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
+    const owner = await sessionOf(ANA);
     const [first, second] = [await sessionOf(ALICE), await sessionOf(ALICE)];
 
     const plugin = writePluginPackage(join(scratch, "pkg-waits"), {
@@ -109,23 +110,49 @@ test("a service owner signs a person out everywhere at once, running work and jo
   }
 });
 
+/** Sends a request whose body stays open, so the service is reading it, until `finish` sends the rest. */
+async function hold(service, path, { session, headers = {} }) {
+  let body;
+  const stream = new ReadableStream({ start: (controller) => (body = controller) });
+  const send = (text) => body.enqueue(new TextEncoder().encode(text));
+  const answer = fetch(`${service.origin}/api/${path}`, { method: "POST", duplex: "half", headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json", ...headers }, body: stream });
+  send("{");
+  await new Promise((done) => setTimeout(done, 100));
+  return async (rest) => {
+    send(rest);
+    body.close();
+    const response = await answer;
+    return { status: response.status, body: await response.json() };
+  };
+}
+
 test("a session that ends while a request for a thread session arrives starts none", async () => {
   const service = await startController({ scratch, provider });
   try {
     for (const path of ["thread-sessions", "thread-sessions/requests/treq-1/approve"]) {
       const { session } = (await signIn(service, provider)).done.body;
-      let body;
-      const stream = new ReadableStream({ start: (controller) => (body = controller) });
-      const send = (text) => body.enqueue(new TextEncoder().encode(text));
-      const held = fetch(`${service.origin}/api/${path}`, { method: "POST", duplex: "half", headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json" }, body: stream });
-      send("{");
-      await new Promise((done) => setTimeout(done, 100));
+      const finish = await hold(service, path, { session });
       await service.api("auth/sign-out", { method: "POST", session });
-      send(`"environmentId":"env-a","threadId":"th-1","tools":[{"pluginId":"example.waits","tool":"wait"}]}`);
-      body.close();
-      const answer = await held;
-      assert.deepEqual([answer.status, (await answer.json()).error.reason], [401, "revoked"], path);
+      const answer = await finish(`"environmentId":"env-a","threadId":"th-1","tools":[{"pluginId":"example.waits","tool":"wait"}]}`);
+      assert.deepEqual([answer.status, answer.body.error.reason], [401, "revoked"], path);
     }
+  } finally {
+    await service.stop();
+  }
+});
+
+test("an owner whose own session ends while their request arrives signs nobody out", async () => {
+  const service = await startController({ scratch, provider, owners: ["owner-1"] });
+  try {
+    provider.setUser(ALICE);
+    const alice = (await signIn(service, provider)).done.body;
+    provider.setUser(ANA);
+    const owner = (await signIn(service, provider)).done.body;
+    const finish = await hold(service, `people/${alice.user.userId}/sign-out`, { session: owner.session, headers: CONTRACT_HEADERS });
+    await service.api("auth/sign-out", { method: "POST", session: owner.session });
+    const answer = await finish("}");
+    assert.deepEqual([answer.status, answer.body.error?.reason], [401, "revoked"]);
+    assert.equal((await service.api("auth/session", { session: alice.session })).status, 200, "the other person stays signed in");
   } finally {
     await service.stop();
   }
