@@ -28,8 +28,7 @@ const actionLabels = {
   "plugin.pin": "Changed the version of",
   "plugin.revoke_trust": "Stopped trusting",
   "plugin.remove": "Removed",
-  "plugin.place": "Changed where it runs",
-  "placement.confirm": "Allowed a plugin to run",
+  "placement.confirm": "Allowed",
   "agent.approve": "Approved",
   "agent.revoke": "Revoked access for",
   "agent.identity": "Approved a new identity for",
@@ -39,7 +38,6 @@ const actionLabels = {
   "binding.create": "Assigned plugins to a place",
   "binding.remove": "Removed a plugin assignment",
   "reach.confirm": "Allowed code to read data",
-  "person.sign-out": "Signed out everywhere",
   "team.settings": "Changed team settings",
 };
 
@@ -208,11 +206,13 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       const targetName = (place) => place.kind === "agent" ? (agents.get(place.agentId) ?? placeName(place)) : placeName(place);
       const subject = person ? personName(person) : id ? nameOf(plugins.get(id) ?? { pluginId: id }) :
         change?.agentId ? (agents.get(change.agentId) ?? change.agentId) : target ? targetName(target) : "";
+      const label = kind === "person.sign-out" ? `Signed ${subject} out everywhere` :
+        kind === "plugin.place" ? `Changed where ${subject} runs` : [actionLabels[kind] ?? "Made a change", subject].filter(Boolean).join(" ");
       const body = exposure?.length && h("ul", { class: "plain exposure-list" }, exposure.map((item) =>
         describeExposure(item, plugins, { ...item.target, label: targetName(item.target) }, targetName(item.target))));
       const stores = kind === "reach.confirm" && change.stores.map((store) => store === "agent" ? "T3 Code sign-ins kept on the server" : "Sign-ins, settings and plugin data kept by the Controller");
       return h("li", { class: "item item-detail" }, h("div", {},
-        h("h2", {}, [actionLabels[kind] ?? "Made a change", subject].filter(Boolean).join(" ")),
+        h("h2", {}, label),
         owner && muted(personName(owner)), summary && muted(summary), stores && muted(listed(stores)), body,
       ), h("div", { class: "item-end muted" }, at && time(at)));
     };

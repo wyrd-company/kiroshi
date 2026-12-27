@@ -242,7 +242,7 @@ async function main(world, ana, ben) {
   await ana.press("button", "Sign out everywhere", "Signed Ben Ortiz out everywhere.");
   await ben.settled("Your session ended. Sign in again.");
   record("the member's open page signs out without a reload", true);
-  await ana.press("link", "Activity", "Signed out everywhere Ben Ortiz");
+  await ana.press("link", "Activity", "Signed Ben Ortiz out everywhere");
   world.provider.setUser(PEOPLE.ana);
 
   await world.becomeCombined();
