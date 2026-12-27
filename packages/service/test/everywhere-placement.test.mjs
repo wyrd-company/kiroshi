@@ -119,3 +119,79 @@ test("an upgrade that a target can run for the first time is confirmed there by 
   assert.equal(trusted.status, 201);
   assert.deepEqual([(await status()).version, (await status()).status], ["1.1.0", "active"]);
 });
+
+test("records of an earlier release keep what ran, hold what no owner confirmed, and read its kept releases", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-earlier-records-"));
+  const provider = await startOidcProvider();
+  const servers = createFakeServers();
+  servers.add(SERVER, "env-a", { label: "Server A" });
+  const open = [];
+  t.after(async () => {
+    for (const running of open.reverse()) await running.stop().catch(() => {});
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const stop = (running) => open.splice(open.indexOf(running), 1)[0].stop();
+  let controller = await startController({ scratch, provider, connector: servers.connector });
+  open.push(controller);
+  provider.setUser({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
+  const session = (await signIn(controller, provider)).done.body.session;
+  const release = (name, { version = "1.0.0", node = ">=20", contract = "1.0", ...manifest } = {}) =>
+    writePluginPackage(
+      join(scratch, `${name}-${version}`),
+      { name: `@example/${name}`, version, type: "module", engines: { node }, kiroshi: { pluginId: `example.${name}`, hostApi: "^1.0.0", ...manifest, backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, operations: [] } } },
+      { "backend.mjs": "export function invoke() { return [0, {}]; }\nexport function resume(outcome) { return [0, outcome]; }\n" },
+    );
+  const change = (next) => applyOwnerChange(controller, session, next);
+  const bind = async (name, selector) => {
+    await change({ kind: "policy.put", policy: name, plugins: [`example.${name}`] });
+    assert.equal((await change({ kind: "binding.create", policy: name, selector })).body.outcome, "applied");
+  };
+  const placement = async (index) => Object.fromEntries((await controller.v1("assignment", { session })).body.targets[index].plugins.map(({ pluginId, status, reason }) => [pluginId, reason ?? status]));
+
+  for (const packed of [release("ran"), release("later", { node: ">=26" }), release("shown"), release("unseen"), release("kept"), release("kept", { version: "2.0.0" })]) await installLocalPlugin(controller, session, packed);
+  const { agent: first, agentId, config } = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: SERVER, connector: servers.connector, name: "server-a" });
+  open.push(first);
+  for (const name of ["ran", "later"]) await bind(name, { kind: "agent", agentId });
+  for (const name of ["shown", "unseen"]) await bind(name, { kind: "controller" });
+  await stop(first);
+  await stop(controller);
+
+  // The records as the last release before this one leaves them. It keeps neither which places are
+  // confirmed nor where a plugin is meant to run, its Agents report backend contract 1.2, and it let
+  // an owner go back to a kept version. An Agent on an older Node.js could not run `later`, so its
+  // binding listed nothing to confirm, and neither did that of `unseen` on the Controller. `ran`
+  // began to run on the Agent by itself, which left nothing in the history either.
+  const edit = (file, change) => {
+    const records = JSON.parse(readFileSync(file, "utf8"));
+    change(records);
+    writeFileSync(file, JSON.stringify(records));
+  };
+  edit(join(controller.state, "controller", "agents.json"), (records) => {
+    delete records.confirmedPlaces;
+    for (const entry of records.changeHistory) if (entry.change?.policy !== "shown") entry.exposure = [];
+    Object.assign(records.agents[0].runtime, { node: "22.0.0", backendContracts: ["1.2"] });
+  });
+  edit(join(controller.state, "controller", "plugins", "plugins.json"), ({ plugins }) => {
+    for (const { releases } of Object.values(plugins)) for (const { manifest } of Object.values(releases)) delete manifest.release.places;
+    plugins["example.kept"].version = "1.0.0";
+  });
+  controller = await startController({ scratch, provider, connector: servers.connector, stateDir: controller.state, listenPort: controller.port });
+  open.push(controller);
+  assert.deepEqual(await placement(0), { "example.shown": "active", "example.unseen": "exposure_unconfirmed" });
+
+  // An Agent of that release would reject a manifest with `kiroshi.places`, so the upgrade is refused.
+  const staged = await controller.api("plugins/stage", { method: "POST", session, body: { kind: "local", directory: release("ran", { version: "1.1.0", contract: "1.3", places: ["server"] }) } });
+  const trusted = await controller.api("plugins/trust", { method: "POST", session, body: { stagedId: staged.body.stagedId, confirm: staged.body.targetExposure } });
+  assert.deepEqual([trusted.status, trusted.body.error.reason, trusted.body.error.names], [409, "incompatible_upgrade", [agentId]]);
+
+  const agent = await startAgent(config, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  open.push(agent);
+  await waitFor(() => agent.status().reconciled && agent.status().activePlugins.length > 0, { label: "the Agent is back" });
+  assert.deepEqual(agent.status().activePlugins, [{ pluginId: "example.ran", version: "1.0.0" }], "the Agent now meets both, and runs only what it ran before, in the version that worked");
+  assert.equal((await placement(1))["example.later"], "exposure_unconfirmed");
+
+  await bind("kept", { kind: "everywhere" });
+  const pinned = await change({ kind: "plugin.pin", pluginId: "example.kept", version: "2.0.0" });
+  assert.deepEqual([pinned.status, pinned.body.outcome], [200, "applied"], "a newer version kept by that release can be pinned");
+});
