@@ -21,13 +21,27 @@ function attestations({ name, version, integrity, repository }) {
   return JSON.stringify({ attestations: [{ predicateType, bundle: { dsseEnvelope: { payload: Buffer.from(JSON.stringify(statement)).toString("base64") } } }] });
 }
 
+/** npm rejects searches outside its allowed text length before looking for matches. */
+export function refuseSearchLength(response, params) {
+  const length = params.get("text")?.trim().length ?? 0;
+  if (length >= 2 && length <= 64) return false;
+  response.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({
+    error: "The 'text' parameter must be between 2 and 64 characters",
+    code: "ERR_TEXT_LENGTH",
+  }));
+  return true;
+}
+
 export async function startNpm(t) {
   const answers = new Map([["/-/v1/search", JSON.stringify({ total: 0, objects: [] })]]);
   const packages = new Map();
   let down = false;
   const server = createServer((request, response) => {
-    const answer = answers.get(decodeURIComponent(request.url.split("?")[0]));
-    response.writeHead(down ? 503 : answer ? 200 : 404, { "Content-Type": "application/json" }).end(down ? undefined : answer);
+    const url = new URL(request.url, "http://localhost");
+    if (down) return void response.writeHead(503).end();
+    if (url.pathname === "/-/v1/search" && refuseSearchLength(response, url.searchParams)) return;
+    const answer = answers.get(decodeURIComponent(url.pathname));
+    response.writeHead(answer ? 200 : 404, { "Content-Type": "application/json" }).end(answer);
   });
   await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
   t.after(() => server.close());
@@ -49,10 +63,12 @@ export async function startNpm(t) {
       const { name, version } = manifest;
       const tarball = packDirectoryToTarball(directory);
       const integrity = sha512Integrity(tarball);
-      const dist = { tarball: `https://registry.npmjs.org/${name}/-/${version}.tgz`, integrity, ...(repository && { attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } } }) };
-      answers.set(`/${name}/-/${version}.tgz`, tarball);
+      const tarballPath = `/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
+      const dist = { tarball: `https://registry.npmjs.org${tarballPath}`, integrity, ...(repository && { attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } } }) };
+      answers.set(tarballPath, tarball);
       answers.set(`/${name}`, JSON.stringify({ name, "dist-tags": { latest: version }, time: { [version]: new Date(Date.now() - daysAgo * DAY).toISOString() }, ...(maintainers && { maintainers: maintainers.map((maintainer) => ({ name: maintainer })) }), versions: { [version]: { ...manifest, dist } } }));
       if (repository) answers.set(`/-/npm/v1/attestations/${name}@${version}`, attestations({ name, version, integrity, repository }));
+      if (weekly > 0) answers.set(`/downloads/point/last-week/${name}`, JSON.stringify({ package: name, downloads: weekly }));
       packages.set(name, { package: { name }, downloads: { weekly } });
       answers.set("/-/v1/search", JSON.stringify({ total: packages.size, objects: [...packages.values()] }));
     },

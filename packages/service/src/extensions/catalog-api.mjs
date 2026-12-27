@@ -56,7 +56,7 @@ export function createCatalogApi({ adding, plugins, authenticate, malformed, Req
         if (error instanceof PluginLifecycleError && error.details.reason === "incompatible_upgrade") {
           throw failure({ code: "refused", reason: "incompatible_upgrade", message: error.message, names: error.details.names });
         }
-        if ((error instanceof PackageSourceError && error.code === "invalid_package") || (error instanceof PluginLifecycleError && error.code === "invalid_input")) {
+        if ((error instanceof PackageSourceError && ["invalid_package", "registry_error"].includes(error.code)) || (error instanceof PluginLifecycleError && error.code === "invalid_input")) {
           throw failure({ code: "refused", reason: "invalid_package", message: "The npm package could not be staged as a Kiroshi plugin.", names: [packageName] });
         }
         throw error;

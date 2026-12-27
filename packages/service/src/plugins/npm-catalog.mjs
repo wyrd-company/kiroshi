@@ -3,6 +3,8 @@ import { isApiValue, validatePluginManifest } from "@wyrd-company/kiroshi-servic
 import { isNpmPackageName, NPM_REGISTRY, npmSha512, PackageSourceError, readNpmJson } from "./sources.mjs";
 
 const KEYWORD = "kiroshi-plugin";
+const KEYWORD_SEARCH = `keywords:${KEYWORD}`;
+const MAX_SEARCH_LENGTH = 64;
 const PAGE_SIZE = 250;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
@@ -128,18 +130,23 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
     const record = await cached(latest, name, 256, () => readVersion(name));
     if (!record) return undefined;
     const { keywords } = record.metadata;
-    if (name !== exact && (!Array.isArray(keywords) || !keywords.includes(KEYWORD))) return undefined;
+    if (!exact && (!Array.isArray(keywords) || !keywords.includes(KEYWORD))) return undefined;
     return publishedRelease(name, record, downloads);
   }
 
   async function list(query) {
-    const exact = isNpmPackageName(query) ? query : null;
+    if (isNpmPackageName(query)) {
+      const release = await latestRelease(query, true);
+      if (release) return [release.plugin];
+    }
+
+    const text = query ? `${KEYWORD_SEARCH} ${query}` : KEYWORD_SEARCH;
+    if (text.length > MAX_SEARCH_LENGTH) return [];
     const candidates = new Map();
-    if (exact) candidates.set(exact, undefined);
     for (let offset = 0; ; offset += PAGE_SIZE) {
       const url = new URL("/-/v1/search", NPM_REGISTRY);
       url.search = new URLSearchParams({
-        text: query ? `keywords:${KEYWORD} ${query}` : `keywords:${KEYWORD}`,
+        text,
         size: PAGE_SIZE,
         from: offset,
       });
@@ -158,7 +165,7 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
     // A search page can contain hundreds of names. Avoid opening a connection for all of them at once.
     const names = [...candidates.keys()];
     for (let index = 0; index < names.length; index += 8) {
-      const batch = await Promise.all(names.slice(index, index + 8).map((name) => latestRelease(name, exact, candidates.get(name)).catch((error) => {
+      const batch = await Promise.all(names.slice(index, index + 8).map((name) => latestRelease(name, false, candidates.get(name)).catch((error) => {
         // Anyone can publish a package with the keyword, so one that npm gives no details of leaves the others listed.
         if (!(error instanceof PackageSourceError)) throw error;
       })));
@@ -174,7 +181,8 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
         return { sources: [{ source: "npm", state: "listed" }], plugins };
       } catch (error) {
         if (!(error instanceof PackageSourceError)) throw error;
-        return { sources: [{ source: "npm", state: "unreachable" }], plugins: [] };
+        const state = error.code === "registry_error" || error.code === "invalid_package" ? "listed" : "unreachable";
+        return { sources: [{ source: "npm", state }], plugins: [] };
       }
     },
 

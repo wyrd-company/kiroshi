@@ -10,6 +10,7 @@ import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { createNpmCatalog } from "../src/plugins/npm-catalog.mjs";
 import { packTarball, sha512Integrity } from "../src/plugins/tarball.mjs";
 import { signIn } from "./support/extensions.mjs";
+import { refuseSearchLength } from "./support/npm.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, startController, startOidcProvider, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const PUBLISHED = "2026-12-20T09:30:00.000Z";
@@ -65,6 +66,7 @@ async function syntheticRegistry(t) {
     const url = new URL(request.url, "http://localhost");
     const path = decodeURIComponent(url.pathname);
     requests.push({ path, query: url.searchParams, authorization: request.headers.authorization });
+    if (path === "/-/v1/search" && refuseSearchLength(response, url.searchParams)) return;
     const handler = handlers.get(path);
     if (!handler) return response.writeHead(404).end();
     handler(response, url.searchParams);
@@ -134,7 +136,8 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     attestations: { url: "https://example.invalid/attestations", provenance: { predicateType: "https://slsa.dev/provenance/v1" } },
   } });
   const unscoped = release(manifest("standup", "example.standup"), { dist: { attestations: { provenance: {} } } });
-  const exactPackage = "without-keyword";
+  const exactPackage = "@example/_" + "a".repeat(204);
+  assert.equal(exactPackage.length, 214);
   const exact = release({ ...manifest(exactPackage, "example.exact"), keywords: [] });
   const badLatest = release(manifest("wrong-latest", "example.wrong"), { latest: "2.0.0", versions: { "2.0.0": { name: "wrong-latest", version: "2.0.0" } } });
   for (const [name, { packument }] of [[NAME, links], ["standup", unscoped], [exactPackage, exact], ["wrong-latest", badLatest]]) {
@@ -155,7 +158,7 @@ test("owners can list and statically stage npm releases through API 1.2", async 
   // npm can still name a package whose details it no longer gives, or gives in no usable form.
   registry.handlers.set("/broken", (response) => response.writeHead(500).end());
   registry.handlers.set("/garbled", (response) => response.end("not JSON"));
-  const firstPage = [row(NAME, 17), row("wrong-latest", 3), row("broken", 5), row("garbled", 5), row("removed", 5), row(exactPackage, 9), ...Array.from({ length: 244 }, () => row("https://example.invalid", 1))];
+  const firstPage = [row(NAME, 17), row("wrong-latest", 3), row("broken", 5), row("garbled", 5), row("removed", 5), ...Array.from({ length: 245 }, () => row("https://example.invalid", 1))];
   registry.handlers.set("/-/v1/search", (response, params) => {
     if (params.get("text") !== "keywords:kiroshi-plugin") return response.end(JSON.stringify({ objects: [], total: 0 }));
     const objects = params.get("from") === "0" ? firstPage : [row("standup", 31)];
@@ -189,8 +192,20 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     assert.deepEqual(repeated.body, body);
     assert.equal(registry.requests.filter(({ path }) => path === "/-/v1/search").length, 2);
 
+    const exactStart = registry.requests.length;
     const found = await list(exactPackage);
+    assert.deepEqual(found.body.sources, [{ source: "npm", state: "listed" }]);
     assert.deepEqual(found.body.plugins.map(({ packageName, weeklyDownloads }) => [packageName, weeklyDownloads]), [[exactPackage, 0]]);
+    assert.deepEqual(registry.requests.slice(exactStart).map(({ path }) => path), [
+      `/${exactPackage}`, `/downloads/point/last-week/${exactPackage}`,
+    ]);
+
+    const maxSearch = "time " + "a".repeat(35);
+    await list(maxSearch);
+    assert.equal(registry.requests.at(-1).query.get("text"), `keywords:kiroshi-plugin ${maxSearch}`);
+    assert.deepEqual((await list(maxSearch + "a")).body, { sources: [{ source: "npm", state: "listed" }], plugins: [] });
+    assert.equal(registry.requests.at(-1).query.get("text"), `keywords:kiroshi-plugin ${maxSearch}`);
+
     await list("time tracker & notes");
     assert.equal(registry.requests.at(-1).query.get("text"), "keywords:kiroshi-plugin time tracker & notes");
   });
@@ -250,6 +265,16 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     registry.redirect("/redirect-metadata", "/unfollowed-metadata");
     assert.equal((await stage("redirect-metadata")).body.error.reason, "source_unreachable");
     assert.equal(registry.requests.some(({ path }) => path === "/unfollowed-metadata"), false);
+  });
+
+  await t.test("a request npm refuses is distinct from an outage", async () => {
+    registry.handlers.set("/-/v1/search", (response) => response.writeHead(400).end());
+    const refused = await list("refused search");
+    assert.deepEqual(refused.body, { sources: [{ source: "npm", state: "listed" }], plugins: [] });
+
+    registry.handlers.set("/refused-package", (response) => response.writeHead(400).end());
+    const staged = await stage("refused-package");
+    assert.equal(staged.body.error.reason, "invalid_package");
   });
 
   await t.test("an npm outage leaves a running plugin assigned and the Controller answers with the source state", async () => {

@@ -11,7 +11,8 @@ export const NPM_REGISTRY = "https://registry.npmjs.org";
 const NPM_REQUEST_TIMEOUT_MS = 10_000;
 
 export function isNpmPackageName(name) {
-  return typeof name === "string" && name.length <= 214 && /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/iu.test(name);
+  return typeof name === "string" && name.length <= 214 &&
+    /^(?:@[a-z0-9._~'!()*-]+\/[a-z0-9_~'!()*-]|[a-z0-9~'!()*-])[a-z0-9._~'!()*-]*$/i.test(name);
 }
 
 export function npmSha512(integrity) {
@@ -58,6 +59,7 @@ async function fetchNpmBytes(url, { maxBytes, tarball = false, oversized = "sour
         if (!tarball) return null;
         throw new PackageSourceError("invalid_package", "The npm tarball could not be found.");
       }
+      if (response.status === 400) throw new PackageSourceError("registry_error", "npm refused the request.", response.status);
     } catch (error) {
       if (error instanceof PackageSourceError) throw error;
     }

@@ -261,7 +261,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     function nothing() {
       const words = query.trim();
       if (!words) return h("div", { class: "panel empty" }, h("h2", {}, "Nothing is published yet"), h("p", {}, "Plugins on npm show here once their authors publish them for Kiroshi."));
-      const isPackage = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/u.test(words);
+      const isPackage = words.length <= 214 && /^(?:@[a-z0-9._~'!()*-]+\/[a-z0-9_~'!()*-]|[a-z0-9~'!()*-])[a-z0-9._~'!()*-]*$/i.test(words);
       const clear = h("button", { type: "button", class: "btn", onclick: () => { search.value = query = ""; history.replaceState(history.state, "", location.pathname); drawResults(); search.focus(); } }, "Clear search");
       return h(
         "div",
