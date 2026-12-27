@@ -23,6 +23,7 @@ const ICONS = {
   info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 11.5V17", "M12 7.5v.01"],
   neutral: ["M12 4a8 8 0 1 1-7.4 5"],
   npm: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
+  person: ["M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"],
   search: ["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M16.2 16.2L21 21"],
   server: ["M4 4h16v7H4z", "M4 13h16v7H4z", "M7.5 7.5v.01", "M7.5 16.5v.01"],
   success: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M8 12.2l2.8 2.8L16 9.5"],
@@ -39,4 +40,51 @@ export function icon(name) {
     svg.append(path);
   }
   return svg;
+}
+
+export const tone = (kind, label, symbol = kind) => h("span", { class: `tone tone-${kind}` }, icon(symbol), label);
+
+export function box(kind, title, text, action = null) {
+  return h("div", { class: `box box-${kind}`, role: kind === "error" ? "alert" : "status" }, icon(kind), h("div", { class: "box-words" }, h("strong", {}, title), h("p", {}, text)), action);
+}
+
+/** The top of a page. Its heading takes the focus when the page opens. */
+export const heading = (title, ...rest) => h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, title), ...rest));
+
+export function choice(type, attributes, label, text) {
+  return h("label", { class: "choice" }, h("input", { type, ...attributes }), h("span", {}, h("b", {}, label), text));
+}
+
+/** Asks before something happens. `act` answers why it could not, or undefined when it is done and the page moved on. */
+export function ask({ title, content, label, danger = false, act }) {
+  const problem = h("p", { class: "tone-error", role: "alert" });
+  const cancel = h("button", { type: "button", class: "btn", autofocus: true, onclick: () => dialog.close() }, "Cancel");
+  const confirm = h("button", { type: "submit", class: danger ? "btn btn-danger" : "btn btn-primary" }, label);
+  const form = h("form", {
+    async onsubmit(event) {
+      event.preventDefault();
+      if (confirm.disabled) return;
+      confirm.disabled = cancel.disabled = true;
+      problem.replaceChildren();
+      const why = await act();
+      if (why === undefined) return dialog.close();
+      confirm.disabled = cancel.disabled = false;
+      problem.replaceChildren(...[why].flat());
+    },
+  }, h("h2", { id: "dialog-title" }, title), ...content, problem, h("div", { class: "dialog-actions" }, cancel, confirm));
+  const opener = document.activeElement?.id;
+  const dialog = h("dialog", { class: "dialog", "aria-labelledby": "dialog-title", onclose, oncancel: (event) => cancel.disabled && event.preventDefault() }, form);
+  function onclose() {
+    dialog.remove();
+    // The page may have drawn itself again meanwhile, without what opened this.
+    (document.getElementById(opener) ?? document.getElementById("page-title"))?.focus();
+  }
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/** Shows what `codeCanRead` answers, or `nothing` when the code can read nothing by itself. */
+export function readable({ sentences, details }, nothing = "Nothing beyond what is listed above.") {
+  if (sentences.length === 0) return [h("p", {}, nothing)];
+  return [sentences.map((sentence) => h("p", {}, sentence)), h("p", {}, "That includes:"), h("ul", { class: "plain" }, details.map((line) => h("li", {}, line)))].flat();
 }
