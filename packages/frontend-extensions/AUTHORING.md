@@ -205,7 +205,7 @@ T3 Code never overwrites what the user wrote. When a project's draft already hol
 ## Lifecycle, hiding, failures, and cleanup
 
 - Always honor `signal` (`AbortSignal`) in asynchronous work and event listeners, and return a `dispose()` handler for any timers or subscriptions you create. Never attach global listeners to `window` or `document`, so stock Desktop keyboard shortcuts continue working.
-- Handle operation errors (`denied`, `unavailable`, `interrupted`, `timeout`, `backend_failed`) in place or call `host.reportError(message)` (or `sink.fail(message)` for thread fields) so the host displays an accessible failure notice with a **Retry** control while keeping neighboring contributions and stock controls usable.
+- Handle operation errors (`denied`, `unavailable`, `interrupted`, `timeout`, `backend_failed`) in place or call `host.reportError(message)` (or `sink.fail(message)` for thread fields) so the host displays an accessible failure notice with a control to try again, while neighboring contributions and stock controls stay usable. The notice stands in place of a tab, page, popup or settings section. For a widget or thread field it stands on the plugin's page in **Settings → Plugins**, and nothing is left where it was.
 - Hiding a widget in the Desktop UI unmounts only that widget contribution; the plugin stays enabled and its authorized operations remain available to other contributions and callers.
 - Disabling a plugin in personal settings, revoking a required grant, removing the last policy binding, revoking package trust, or signing out removes stale contributions immediately and suspends the plugin's views and fields with a reason (`plugin-disabled`, `grant-revoked`, `server-unreachable`, `signed-out`, or `not-installed`).
 

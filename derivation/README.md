@@ -109,6 +109,7 @@ Retention keeps the loaded document working. A new document request, such as Rel
 | [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The entry, the breadcrumb, the list of plugins and the account |
 | [`web/kiroshi/plugin-page.tsx`](web/kiroshi/plugin-page.tsx) | A plugin's page: its switch, what it waits for, its settings, what it can do and where it runs |
 | [`web/kiroshi/settings-parts.tsx`](web/kiroshi/settings-parts.tsx) | What the list and a plugin's page share |
+| [`web/kiroshi/contribution-failures.ts`](web/kiroshi/contribution-failures.ts) | The widgets and thread fields that failed, for the plugin's page |
 | [`web/kiroshi/plugin-status.ts`](web/kiroshi/plugin-status.ts) | The state of each plugin and of each place it runs, in words, without React |
 | [`web/kiroshi/settings-fields.tsx`](web/kiroshi/settings-fields.tsx) | The control for each setting type a schema can declare |
 | [`web/kiroshi/plugin-settings.ts`](web/kiroshi/plugin-settings.ts) | Loading, the queue of configuration writes, drafts, grants and the `settings-section` host calls, without React |
