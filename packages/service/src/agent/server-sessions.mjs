@@ -11,7 +11,7 @@ import { endPairing, observeServer } from "@wyrd-company/kiroshi-service-contrac
 import { fileCredentialStore, generateDpopKey, memoryCredentialStore } from "@wyrd-company/t3code-lib";
 
 import { createPairingPolicy } from "../extensions/pairing-policy.mjs";
-import { classify, CLIENT_LABEL, createLibraryConnector } from "../extensions/pairings.mjs";
+import { classify, CLIENT_LABEL, createLibraryConnector, serverRefusal } from "../extensions/pairings.mjs";
 import { deleteRecord } from "../extensions/store.mjs";
 
 const DEFAULT_PROBE_MS = 5_000;
@@ -585,6 +585,8 @@ export function createAgentServerSessions({
             },
           };
         }
+        const refusal = serverRefusal(error);
+        if (refusal) return { error: { code: "backend_failed", message: refusal } };
         if (error?.kiroshiReason === "server_changed") {
           entry.open = false;
           entry.reportedEnvironmentId = null;
