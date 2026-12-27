@@ -1,7 +1,7 @@
 // Pure rules for Kiroshi plugin package manifests, dependencies, cycles, single-pin upgrades that
 // only go forward, removal refusals, fresh trust on runtime changes, startup validation and host
 // operation authorization. Zero external or Node.js dependencies.
-import { assignedPlugins, failedRequirement, pinnedRelease, targetKey, targetsOf } from "./assignment.ts";
+import { assignedPlugins, failedRequirement, targetKey, targetsOf } from "./assignment.ts";
 import { olderVersion } from "./changes.ts";
 import type { ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
 import { parseOperationName } from "./names.ts";
@@ -978,8 +978,7 @@ export function checkPinCompatibility(options: {
     };
   }
 
-  // If the plugin is assigned to any target in controllerModel, check every assigned target —
-  // including refusing a frontend-only upgrade that removes an assigned backend.
+  // If the plugin is assigned to any target in controllerModel, check every assigned target.
   if (controllerModel) {
     const model = controllerModel as ControllerModel;
     const assignedTargets: { readonly targetKeyName: string; readonly runtime: Runtime | undefined; readonly isAgent: boolean }[] = [];
@@ -990,18 +989,6 @@ export function checkPinCompatibility(options: {
         runtime: agent === undefined ? model.controller.runtime : agent.runtime,
         isAgent: agent !== undefined,
       });
-    }
-    const working = model.plugins.find((plugin) => plugin.pluginId === candidate.pluginId);
-    if (assignedTargets.length > 0 && candidate.release.runtime === null && working !== undefined && pinnedRelease(working).runtime !== null) {
-      return {
-        ok: false,
-        error: {
-          code: "refused",
-          reason: "incompatible_upgrade",
-          names: assignedTargets.map((item) => item.targetKeyName),
-          message: "Cannot replace an assigned backend plugin with a frontend-only release; withdraw it from these targets first. The working pin is kept.",
-        },
-      };
     }
     const unknown: string[] = [];
     const failing: string[] = [];

@@ -625,7 +625,7 @@ export function resume(o) {
   }
 });
 
-test("P1-7 & P1-12: trustAndPin compares runtime against live pin at commit and refuses frontend-only replacement of an assigned backend", async () => {
+test("P1-7 & P1-12: trustAndPin compares runtime against live pin at commit and refuses a release without a backend on an Agent that never reported a runtime", async () => {
   const dir = scratch();
   const host = createWorkerHost({ role: "controller", storeDir: join(dir, "worker") });
   try {
@@ -658,7 +658,7 @@ test("P1-7 & P1-12: trustAndPin compares runtime against live pin at commit and 
     const committed = await manager.trustAndPin(OWNER, { stagedId: s12.stagedId, confirmRuntimeChange: true });
     assert.equal(committed.trust.runtimeChanged, true);
 
-    // P1-12: Attempting to upgrade an assigned backend to a frontend-only 2.0.0 MUST be refused naming affected targets!
+    // P1-12: An upgrade that an assigned Agent cannot be checked for MUST be refused naming it, also without a backend.
     const fe20 = join(dir, "fe20");
     mkdirSync(fe20, { recursive: true });
     writeFileSync(
@@ -689,7 +689,7 @@ test("P1-7 & P1-12: trustAndPin compares runtime against live pin at commit and 
     };
     await assert.rejects(
       manager.trustAndPin(OWNER, { stagedId: sFe.stagedId, confirmRuntimeChange: true, controllerModel: assignedModel }),
-      (err) => err instanceof PluginLifecycleError && err.details.reason === "incompatible_upgrade" && err.details.names.includes("agent-unknown"),
+      (err) => err instanceof PluginLifecycleError && err.details.reason === "runtime_unknown" && err.details.names.includes("agent-unknown"),
     );
     assert.equal(manager.getInstalledPlugin("ex.live").version, "1.2.0", "working pin preserved");
   } finally {

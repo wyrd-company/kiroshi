@@ -244,6 +244,13 @@ test("a plugin with only a browser part is added like any other, off until a per
   assert.deepEqual((await window.next(({ event }) => event?.topic === "availability"))?.event.plugins, [{ pluginId: "example.theme", targets: [{ kind: "controller" }] }]);
   window.socket.close();
   assert.deepEqual(await active(), [["example.theme", ["controller"]]]);
+
+  // A plugin that gives up its backend stays where it is placed, and nothing of it runs there.
+  assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-2"))).status, 201);
+  const bare = writePluginPackage(join(here.scratch, "bare"), { name: "@example/kiroshi-links", version: "2.0.0", kiroshi: { pluginId: PLUGIN, hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } }, { "ui.mjs": "export default {};\n" });
+  const without = requestFor(await stage(controller, owner, { kind: "local", directory: bare }), "add-3");
+  assert.deepEqual([without.confirm, (await add(controller, owner, without)).status], [[], 201]);
+  assert.deepEqual((await controller.v1("assignment", { session: owner })).body.targets[0].plugins.map(({ pluginId, version, status }) => [pluginId, version, status]), [["example.theme", "1.0.0", "active"], [PLUGIN, "2.0.0", "active"]]);
 });
 
 test("a version that an offline server cannot run is refused with that server, which runs the working one when it returns", async (t) => {
