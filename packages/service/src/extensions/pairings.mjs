@@ -51,8 +51,8 @@ export function parsePairingLink(link) {
   return { serverUrl: base.href.replace(/\/$/u, ""), token };
 }
 
-/** Whether a pairing ended because its person, or somebody at the server, wanted that. */
-const endedOnPurpose = ({ cause }) => cause === "removed" || (cause.startsWith("session_rejected") && !cause.endsWith(":session_expired"));
+/** Why a pairing ended when its person, or somebody at the server, wanted that. Any other cause lets T3 Code connect again. */
+const ENDED_ON_PURPOSE = ["removed", "session_rejected:session_revoked"];
 
 /** What a failed request or connection to a server means for the session that made it. */
 export function classify(error) {
@@ -655,7 +655,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         const effect = classify(error);
         if (effect.effect === "session_rejected") {
           forget(record);
-          await end(holder, record, "session_rejected");
+          await end(holder, record, `session_rejected:${effect.cause}`);
           throw new PairingError(403, "denied", "Your server pairing session was rejected.", { reason: "no_pairing" });
         }
         throw new PairingError(503, "unavailable", "The paired T3 Code server could not complete the thread operation.", { reason: "server_unavailable", target: { kind: "server", environmentId } });
@@ -686,7 +686,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     /** Whether the user's last pairing with a server was ended on purpose, and they turned no plugin on there since. T3 Code then leaves the server alone. */
     staysEnded(userId, environmentId) {
       const last = ended.findLast((entry) => entry.userId === userId && entry.environmentId === environmentId);
-      return last !== undefined && endedOnPurpose(last) && last.turnedOn !== true;
+      return ENDED_ON_PURPOSE.includes(last?.cause) && last.turnedOn !== true;
     },
     /** The user turned on a plugin that runs beside the server, so T3 Code may connect it again. */
     allowAgain(userId, environmentId) {
@@ -821,7 +821,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         const effect = classify(error);
         if (effect.effect === "session_rejected") {
           forget(record);
-          const recorded = await end(holder, record, "session_rejected");
+          const recorded = await end(holder, record, `session_rejected:${effect.cause}`);
           return { ...view(record), state: "ended", reason: "session_rejected", cause: effect.cause, session: recorded };
         }
         dropHolder(record.pairingId, holder, "server_lost");
