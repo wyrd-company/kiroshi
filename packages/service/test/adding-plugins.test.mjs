@@ -228,7 +228,21 @@ test("a plugin with only a browser part is added like any other, off until a per
   assert.equal((await add(controller, owner, request)).status, 201);
   const active = async () => (await controller.api("frontend/activation", { session: member })).body.plugins.map(({ pluginId, activeTargets }) => [pluginId, activeTargets.map(({ kind }) => kind)]);
   assert.deepEqual([(await records(controller, owner)).base, await active()], [[1, { "example.theme": false }], []]);
-  assert.equal((await controller.api("configuration/personal", { method: "PUT", session: member, body: { expectedRevision: 0, layers: [{ id: "mine", name: "Mine", plugins: { "example.theme": { enabled: true } } }] } })).status, 200);
+  const save = async (expectedRevision, layers) => assert.equal((await controller.api("configuration/personal", { method: "PUT", session: member, body: { expectedRevision, layers } })).status, 200);
+  await save(0, [{ id: "mine", name: "Mine", plugins: { "example.theme": { enabled: true } } }]);
+  assert.deepEqual(await active(), [["example.theme", ["controller"]]]);
+
+  // When the owner turns it on for everyone later, that reaches an open window as well.
+  await save(1, []);
+  const window = await openEvents(controller);
+  window.send({ type: "hello", apiVersion: "1.2", session: member });
+  await window.next(({ type }) => type === "welcome");
+  window.send({ type: "subscribe", subscriptionId: "availability", topic: "availability" });
+  await window.next(({ type }) => type === "subscribed");
+  assert.deepEqual(await active(), []);
+  assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, layer: { id: "base", name: "Team base", plugins: { "example.theme": { enabled: true } } } } })).status, 201);
+  assert.deepEqual((await window.next(({ event }) => event?.topic === "availability"))?.event.plugins, [{ pluginId: "example.theme", targets: [{ kind: "controller" }] }]);
+  window.socket.close();
   assert.deepEqual(await active(), [["example.theme", ["controller"]]]);
 });
 
