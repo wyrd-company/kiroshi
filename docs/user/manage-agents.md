@@ -25,7 +25,12 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 
 ## 2. Approve the Agent on the Controller
 
-As a service owner, open `/controller` on the Controller, choose **Advanced** and then **Agents & Tags**. The Agent appears under **Agents waiting for approval**. Check that its fingerprint matches the one the Agent printed, then select **Approve**. Reject any request you do not recognize: anyone who can reach the Controller can send one, and it can claim any server name. The Agent connects within about 10 seconds of approval.
+1. As a service owner, open **Servers** on the Controller. Requests to join appear at the top, with the fingerprint of each Agent.
+2. Compare the fingerprint with the one the Agent printed where it runs. Reject requests you do not recognize. Anyone who can reach the Controller can ask to join using any server name.
+3. Select **Approve** next to the server name. Review which plugins will run on the server and what their code can read. If the request replaces an Agent, approving it also ends the old Agent's pairings.
+4. Select **Approve server**. Kiroshi connects within about 10 seconds. **Not paired yet** means its plugins wait for someone to pair the T3 Code server with Kiroshi.
+
+![Servers with a waiting request at the top and the fingerprint to compare](assets/controller-servers.png)
 
 To approve through the API instead, read the pending Agent from `GET /api/v1/agents`, compare its fingerprint, and submit:
 
@@ -50,4 +55,4 @@ After approval, the Agent reconciles and reports `server_unconfirmed` until a us
 
 ## Verify the setup
 
-Open `/controller` on the Controller and check **Agents & Tags** under **Advanced** (or query `GET /api/v1/agents`) to confirm the Agent is connected, reconciled, and showing its confirmed server environment once paired.
+Open **Servers** and look for **Connected** beside the server's name. To inspect the Agent's runtime or clean up ended pairings, open **Advanced** and choose **Groups of servers**. **Activity** records who approved a server, when they did so, and what they allowed its plugins to read.
