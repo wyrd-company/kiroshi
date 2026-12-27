@@ -143,7 +143,7 @@ proposed-design:
     - **Overview** says whether the plugin works on each target, what is left to do there, who uses it, and whether an update is available.
     - **People** sets who uses the plugin: on for everyone, required, or off until a person turns it on. For a required plugin it lists the settings that people can be asked for, with those the plugin's `suggestedRequired` names already chosen, and the choice between reminding people and putting the setup before everything else. Below, a table shows each person and what is missing.
     - **Settings** shows the same controls people get. Each setting that is not `own` has the value for everyone and whether people can change it. Owner settings come first, under **Only for owners**.
-    - **Versions** lists the versions, goes back to the previous one, shows where the package comes from and removes the plugin.
+    - **Versions** shows the installed version and a newer one when there is one, shows where the package comes from and removes the plugin.
 
     Every form saves one team base revision with the `expectedRevision` it loaded. When another owner saved first, the form keeps the edits, shows the newer values and asks the owner to save again. A saved change reaches everyone at once.
 
