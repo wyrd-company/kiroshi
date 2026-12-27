@@ -60,11 +60,12 @@ function installDesktop(t) {
         fetch: async (input, init = {}) => {
           const url = String(input);
           window.requests.push({ url, authorization: init.headers?.Authorization, body: init.body });
-          return answer(url, async () => {
+          const send = async () => {
             if (!url.startsWith("/")) return fetch(url, { ...init, headers: { Origin: APP, ...init.headers } });
             const asset = await fetchAsset(service.origin, url, watch.identity);
             return new Response(asset.body, { status: asset.status, headers: { "Content-Type": "application/json" } });
-          });
+          };
+          return answer(url, send, init.body);
         },
       });
       window.state = () => window.activation.getState();
@@ -193,6 +194,46 @@ test("the code from the browser signs the window in, and five wrong ones end the
   for (let i = 0; i < 5; i += 1) await window.activation.enterSignInCode("ZZZZ-ZZZZ");
   assert.deepEqual([window.state().status, window.state().pendingSignIn, window.state().lastError], ["signed-out", null, "The code was wrong too many times. Start again."]);
   assert.equal(desktop.kept(service).signIn, undefined);
+});
+
+test("a cancelled sign-in whose answer is slow does not hold up the next one, for the link and the code", async (t) => {
+  const service = await startController(t);
+  for (const [name, finish] of [
+    ["returnValue", (window, { attemptId, returnValue }) => window.activation.finishSignIn(attemptId, returnValue)],
+    ["typedCode", (window, { typedCode }) => window.activation.enterSignInCode(typedCode)],
+  ]) {
+    // The Controller answers each value when the test lets it.
+    const values = [];
+    const window = await installDesktop(t).open(service, {
+      async answer(_url, send, body) {
+        const response = await send();
+        if (body?.includes(name)) await new Promise((release) => values.push(release));
+        return response;
+      },
+    });
+    await window.activation.beginSignIn();
+    const cancelled = finish(window, await browse(window.opened[0], ALICE));
+    await waitFor(() => values.length === 1, { label: "the first answer to be on its way" });
+    window.activation.cancelSignIn();
+
+    await window.activation.beginSignIn();
+    const { attemptId } = window.state().pendingSignIn;
+    await waitFor(() => window.requests.some(({ url }) => url.endsWith(attemptId)), { label: `a question about the new sign-in (${name})` });
+    const back = await browse(window.opened[1], BEN);
+    const finished = finish(window, back);
+    await waitFor(() => values.length === 2, { label: "the second answer to be on its way" });
+
+    // The late answer to the first changes nothing, and the second is still asked about once.
+    values[0]();
+    await cancelled;
+    assert.deepEqual([window.state().status, window.state().accountToConfirm], ["signing-in", null]);
+    void finish(window, back);
+    await new Promise((done) => setTimeout(done, 50));
+    assert.equal(values.length, 2, "pressing the link again sends nothing while its value is on the way");
+    values[1]();
+    await finished;
+    assert.equal(window.state().accountToConfirm?.name, BEN.name, `${name}: the new sign-in finishes`);
+  }
 });
 
 test("a sign-in that does not finish says why and offers to start again", async (t) => {

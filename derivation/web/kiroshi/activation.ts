@@ -342,7 +342,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   let memory: ControllerMemory = {};
   /** The session of `accountToConfirm`, which is nowhere else until the person agrees. */
   let unconfirmedToken: string | null = null;
-  let finishing = false;
+  /** The sign-in whose value is on its way to the Controller. */
+  let finishing: ControllerMemory["signIn"];
   let signInQuestions = 0;
   let starting: Promise<void> | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1082,13 +1083,13 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   /** Asks how the pending sign-in stands, or finishes it with the value the browser brought back. */
   async function askSignIn(value: { readonly returnValue: string } | { readonly typedCode: string } | null): Promise<void> {
     const attempt = memory.signIn;
-    // One value at a time: the answer to the first can carry the session.
-    if (!attempt || finishing) return;
+    // One value at a time for each sign-in: the answer to the first can carry the session.
+    if (!attempt || finishing === attempt) return;
     clearPolling();
-    finishing = value !== null;
+    if (value !== null) finishing = attempt;
     const question = (signInQuestions += 1);
     const answer = await postSignIn(`auth/sign-in/${encodeURIComponent(attempt.attemptId)}`, { secret: attempt.secret, ...value });
-    if (value !== null) finishing = false;
+    if (value !== null && finishing === attempt) finishing = undefined;
     // A question about how it stands may be answered after a value was sent, or after the sign-in ended.
     if (closed || question !== signInQuestions || memory.signIn !== attempt) return;
     const result = answer?.ok ? answer.body : null;
