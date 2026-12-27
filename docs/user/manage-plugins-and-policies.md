@@ -55,7 +55,7 @@ A plugin waits for you in a place that begins to fit it later, such as after you
 
 **Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version and where its package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
 
-To install a newer version, or a package from a local folder or another registry, open **Advanced** and choose **Plugins**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
+To install a newer version, or a package from a local folder or another registry, open **Advanced** and choose **Plugin packages**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
 
 ### Add a plugin through the API
 
