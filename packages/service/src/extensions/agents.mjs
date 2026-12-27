@@ -231,24 +231,22 @@ export function createAgents({
   };
 
   /**
-   * Fills in which places are confirmed in records from an earlier Kiroshi, which did not keep it:
-   * those its history shows an owner confirmed, and those an Agent could run, and so ran, on the
-   * runtime it last reported. It runs before an Agent can report another runtime, and the next
-   * write of the records keeps both together.
+   * Fills in which places are confirmed in records from an earlier Kiroshi, which did not keep it.
+   * On an Agent it is what the runtime it last reported could run, because that ran there. The
+   * Controller's earlier runtime is not known, so there it is what the history shows an owner
+   * confirmed. It runs before an Agent can report another runtime, and the next write of the
+   * records keeps both together.
    */
   const confirmEarlierPlaces = () => {
     if (stored.confirmedPlaces) return;
     const model = controllerModel([]);
-    const recorded = new Set(stored.changeHistory.flatMap(({ exposure }) => (exposure ?? []).map((item) => `${targetKey(item.target)} ${item.pluginId}`)));
+    const onController = new Set(stored.changeHistory.flatMap(({ exposure }) => (exposure ?? []).filter((item) => item.target.kind === "controller").map((item) => item.pluginId)));
     const ran = (pluginId, agent) => {
       const plugin = model.plugins.find((candidate) => candidate.pluginId === pluginId);
-      return agent !== undefined && plugin !== undefined && meetsRequirements(pinnedRelease(plugin), agent.runtime, true);
+      return plugin !== undefined && meetsRequirements(pinnedRelease(plugin), agent.runtime, true);
     };
     stored.confirmedPlaces = Object.fromEntries(
-      targetsOf(model).map(({ target, agent }) => {
-        const key = targetKey(target);
-        return [key, [...assignedPlugins(model, agent).keys()].filter((pluginId) => recorded.has(`${key} ${pluginId}`) || ran(pluginId, agent))];
-      }),
+      targetsOf(model).map(({ target, agent }) => [targetKey(target), [...assignedPlugins(model, agent).keys()].filter((pluginId) => (agent === undefined ? onController.has(pluginId) : ran(pluginId, agent)))]),
     );
   };
 
