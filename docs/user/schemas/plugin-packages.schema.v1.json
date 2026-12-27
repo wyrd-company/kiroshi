@@ -77,6 +77,11 @@
       "type": "string",
       "enum": ["server-host"]
     },
+    "PlaceKind": {
+      "description": "A kind of target a plugin is meant to run on: the Controller, or the Agents of T3 Code servers.",
+      "type": "string",
+      "enum": ["controller", "server"]
+    },
     "AccessDeclaration": {
       "description": "Permissions requested by a plugin package: required before activation and optional on demand.",
       "type": "object",
@@ -225,6 +230,13 @@
         "configuration": {
           "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/PluginConfigurationSchema",
           "description": "The plugin's named settings and cross-setting constraints, which `Settings → Plugins` renders and the Controller validates."
+        },
+        "places": {
+          "description": "Where the plugin is meant to run. Without it, a backend that requires `server-host` runs on servers, a plugin whose jobs, triggers or tools address a server runs on both, and any other plugin runs on the Controller.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/PlaceKind" },
+          "minItems": 1,
+          "uniqueItems": true
         },
         "frontend": { "$ref": "#/$defs/FrontendEntryPoint" },
         "backend": { "$ref": "#/$defs/BackendEntryPoint" }

@@ -53,6 +53,7 @@ const probeRelease = (version: string, os?: readonly string[]): PluginRelease =>
   version,
   runtime: "wasm",
   requirements: { hostApi: "^1.0.0", backendContract: "1.0", requires: ["server-host"], ...(os && { os }) },
+  places: ["server"],
   operations: [inspect(version)],
 });
 
@@ -60,7 +61,7 @@ const probeRelease = (version: string, os?: readonly string[]): PluginRelease =>
 export const notes: InstalledPlugin = {
   pluginId: "example.notes",
   version: "1.0.0",
-  releases: [{ version: "1.0.0", runtime: "javascript", requirements: { hostApi: "^1.0.0", backendContract: "1.0", node: ">=26" }, operations: [summarize] }],
+  releases: [{ version: "1.0.0", runtime: "javascript", requirements: { hostApi: "^1.0.0", backendContract: "1.0", node: ">=26" }, places: ["controller"], operations: [summarize] }],
 };
 
 /** `example.probe` 1.0.0, with 1.1.0 trusted for an upgrade and 2.0.0, whose `os` field admits only macOS. */

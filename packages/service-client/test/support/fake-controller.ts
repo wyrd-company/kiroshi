@@ -16,6 +16,7 @@ import {
   API_VERSION,
   API_VERSION_HEADER,
   applyChange,
+  assignmentIn,
   authorizeRead,
   availability,
   callerKey,
@@ -31,6 +32,7 @@ import {
   mayReadJob,
   admitCall,
   openAvailability,
+  policyList,
   releaseOutcome,
   visibleAgents,
   visibleAssignment,
@@ -305,7 +307,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
     if (request.method === "POST" && path === "/api/v1/changes") {
       const change = await body(request);
       check("ChangeRequest", change, "client sent");
-      const outcome = applyChange(state, { userId: caller.userId, kind: caller.kind }, change as never);
+      const outcome = applyChange(state, { userId: caller.userId, kind: caller.kind }, change as never, { apiVersion: declared });
       if (outcome.outcome === "error") return fail(response, outcome.error);
       // Connected targets reconcile at once here, so a change's effect on availability is immediate.
       fake.state = settle(outcome.state);
@@ -333,9 +335,9 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
         case "/api/v1/availability":
           return read(response, caller, "availability", "Availability", () => availability(state, caller.enabled, caller.pairings));
         case "/api/v1/assignment":
-          return read(response, caller, "assignment", "AssignmentView", () => visibleAssignment(state, caller.userId, caller.pairings));
+          return read(response, caller, "assignment", "AssignmentView", () => assignmentIn(visibleAssignment(state, caller.userId, caller.pairings), declared));
         case "/api/v1/policies":
-          return read(response, caller, "policies", "PolicyList", () => ({ revision: state.revision, policies: state.policies, bindings: state.bindings }));
+          return read(response, caller, "policies", "PolicyList", () => policyList(state, declared));
         case "/api/v1/agents":
           return read(response, caller, "agents", "AgentList", () => ({ revision: state.revision, agents: agentRecords(state, caller) }));
         case "/api/v1/sessions":

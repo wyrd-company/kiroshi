@@ -14,6 +14,7 @@ import type {
   OperationName,
   PluginId,
   PackageVersion,
+  PlaceKind,
   PluginVersion,
   Policy,
   RecordedSession,
@@ -29,8 +30,11 @@ import type {
 /** One trusted version of an installed plugin. */
 export interface PluginRelease {
   readonly version: PackageVersion;
-  readonly runtime: BackendRuntime;
+  /** The backend's runtime, or null for a plugin with only a browser bundle: its placement decides who loads the bundle and runs no code on the target. */
+  readonly runtime: BackendRuntime | null;
   readonly requirements: RuntimeRequirements;
+  /** The kinds of target the plugin is meant to run on, which an `everywhere` binding keeps to. */
+  readonly places: readonly PlaceKind[];
   readonly operations: readonly OperationDescriptor[];
 }
 
@@ -73,6 +77,12 @@ export interface ControllerModel {
   readonly controller: TargetFacts & { readonly runtime: Runtime };
   /** The role stores an owner last confirmed for each target, keyed `controller` or by Agent ID. A target with no entry has its own role's store confirmed. */
   readonly confirmedReach: Readonly<Record<string, readonly Store[]>>;
+  /**
+   * The plugins an owner confirmed on each target, keyed the same way. `applyChange` and `addPlugin`
+   * keep it. Records from before it existed have none, and every plugin that runs on its target
+   * counts as confirmed there.
+   */
+  readonly confirmedPlaces?: Readonly<Record<string, readonly PluginId[]>>;
   readonly plugins: readonly InstalledPlugin[];
   readonly policies: readonly Policy[];
   readonly bindings: readonly Binding[];

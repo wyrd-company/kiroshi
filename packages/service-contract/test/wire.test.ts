@@ -27,10 +27,31 @@ import {
   markSessions,
   releaseCases,
   availabilityEventCase,
+  addCases,
+  addContext,
+  catalogs,
+  earlierCases,
+  earlierState,
+  everywhereSteps,
+  finishCases,
+  malformedSignIn,
+  placementCases,
+  signInExamples,
+  signOutCases,
+  signOutState,
+  placeOptionCases,
+  stagedPlugin,
+  stageRefusals,
+  stageRequest,
 } from "../conformance/index.ts";
 import {
+  addPlugin,
   API_VERSION,
   applyChange,
+  assignmentIn,
+  finishSignIn,
+  policyList,
+  signOutPerson,
   availability,
   computeAssignment,
   decideCall,
@@ -50,7 +71,7 @@ import {
   deliverAvailability,
   openAvailability,
 } from "../src/index.ts";
-import type { ApiError } from "../src/index.ts";
+import type { ApiError, RefusedError } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent } = readSchemas();
@@ -127,7 +148,7 @@ describe("decision values", () => {
   });
 
   it("validate the effective assignment, availability and the policies of every walkthrough state", () => {
-    for (const step of walkthrough) {
+    for (const step of [...walkthrough, ...everywhereSteps]) {
       apiValue("AssignmentView", computeAssignment(step.state));
       apiValue("PolicyList", { revision: step.state.revision, policies: step.state.policies, bindings: step.state.bindings });
     }
@@ -136,11 +157,57 @@ describe("decision values", () => {
   });
 
   it("validate every change request and its result or refusal", () => {
-    for (const entry of [...changeCases, ...identityCases]) {
+    for (const entry of [...changeCases, ...identityCases, ...placementCases]) {
       apiValue("ChangeRequest", entry.request);
-      const outcome = applyChange(entry.state, { userId: entry.actor }, entry.request);
+      const outcome = applyChange(entry.state, { userId: entry.actor }, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION });
       if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
       else apiValue("ChangeResult", outcome.result);
+    }
+  });
+});
+
+describe("values from API 1.2", () => {
+  it("validate every sign-in example and answer, and signing a person out", () => {
+    for (const [, definition, value] of signInExamples) apiValue(definition, value);
+    for (const [name, definition, value] of malformedSignIn) assert.equal(isApiValue(definition, value), false, name);
+    for (const entry of finishCases) {
+      const step = finishSignIn(entry.attempt, entry.proof, entry.at);
+      if (step.outcome === "answer") apiValue("SignInResult", step.result);
+      if (step.outcome === "error") apiValue("ErrorResponse", { error: step.error });
+    }
+    for (const entry of signOutCases) {
+      const outcome = signOutPerson(signOutState.owners, signOutState.accounts, signOutState.sessions, entry.actor, entry.userId);
+      if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
+      else apiValue("SignedOutPerson", outcome.result);
+    }
+  });
+
+  it("validate the list of plugins, a staged one with its refusals, and every request to add one", () => {
+    for (const [, catalog] of catalogs) apiValue("PluginCatalog", catalog);
+    apiValue("PluginStageRequest", stageRequest);
+    apiValue("StagedPlugin", stagedPlugin);
+    for (const entry of placeOptionCases) for (const place of entry.expect) apiValue("PlaceOption", place);
+    for (const [, error] of stageRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
+    for (const entry of addCases) {
+      apiValue("PluginAddRequest", entry.request);
+      const outcome = addPlugin(entry.state, entry.actor ?? { userId: "ana" }, entry.request, { ...addContext, ...entry.context });
+      if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
+      else apiValue("PluginAddResult", outcome.result);
+    }
+  });
+
+  it("give a caller of API 1.1 nothing that version does not define", () => {
+    const since = /"everywhere"|:everywhere|managedFor/;
+    for (const entry of earlierCases) {
+      const values = [policyList(earlierState, entry.apiVersion), assignmentIn(computeAssignment(earlierState), entry.apiVersion)] as const;
+      apiValue("PolicyList", values[0]);
+      apiValue("AssignmentView", values[1]);
+      assert.equal(since.test(JSON.stringify(values)), entry.apiVersion !== "1.1", entry.name);
+    }
+    for (const entry of placementCases.filter(({ apiVersion }) => apiVersion === "1.1")) {
+      const outcome = applyChange(entry.state, { userId: entry.actor }, entry.request, { apiVersion: "1.1" });
+      if (outcome.outcome !== "error" || outcome.error.code !== "refused") continue;
+      assert.deepEqual([(outcome.error as RefusedError).reason, "exposure" in outcome.error], ["policy_in_use", false], entry.name);
     }
   });
 });

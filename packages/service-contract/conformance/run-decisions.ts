@@ -30,8 +30,22 @@ import type {
   SessionEvent,
   SessionMarking,
   Submission,
+  AddContext,
+  AddOutcome,
+  LiveSession,
+  PluginAddRequest,
+  PluginRelease,
+  PolicyList,
+  SignInAttempt,
+  SignInProof,
+  SignInStep,
+  SignOutOutcome,
+  PlaceOption,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
+import { addCases, addContext, placeOptionCases } from "./adding.ts";
+import { earlierCases, earlierState, everywhereSteps, placementCases } from "./placement.ts";
+import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
@@ -52,7 +66,13 @@ export interface DecisionRules {
   computeAssignment(state: ControllerModel): AssignmentView;
   visibleAssignment(state: ControllerModel, userId: string, pairings: readonly PairingModel[]): AssignmentView;
   availability(state: ControllerModel, enabled: readonly string[], pairings: readonly PairingModel[]): Availability;
-  applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest): ChangeOutcome;
+  applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest, options?: { readonly apiVersion: string }): ChangeOutcome;
+  policyList(state: ControllerModel, apiVersion: string): PolicyList;
+  assignmentIn(view: AssignmentView, apiVersion: string): AssignmentView;
+  placeOptions(state: ControllerModel, pluginId: string, release: PluginRelease): readonly PlaceOption[];
+  addPlugin(state: ControllerModel, actor: ChangeActor, request: PluginAddRequest, context: AddContext): AddOutcome;
+  finishSignIn(attempt: SignInAttempt | undefined, proof: SignInProof, now: number): SignInStep;
+  signOutPerson(owners: readonly Identifier[], accounts: readonly Identifier[], sessions: readonly LiveSession[], actor: ChangeActor, userId: Identifier): SignOutOutcome;
   authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
   visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[];
   visibleAgents(state: ControllerModel, caller: CallerModel): readonly AgentModel[];
@@ -85,18 +105,55 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
     });
   }
 
-  for (const step of walkthrough) {
+  for (const step of [...walkthrough, ...everywhereSteps]) {
     register(`assignment: ${step.name}`, () => assert.deepEqual(table(implementation.computeAssignment(step.state)), step.expect));
   }
-  for (const entry of [...changeCases, ...identityCases]) {
+  for (const entry of [...changeCases, ...identityCases, ...placementCases]) {
     register(`change: ${entry.name}`, () => {
-      const outcome = implementation.applyChange(entry.state, { userId: entry.actor }, entry.request);
+      const outcome = implementation.applyChange(entry.state, { userId: entry.actor }, entry.request, { apiVersion: entry.apiVersion ?? API_VERSION });
       if (outcome.outcome === "error") assert.deepEqual({ error: errorShape(outcome.error) }, entry.expect);
       else {
         assert.deepEqual({ result: outcome.result }, entry.expect);
         if (entry.after !== undefined) assert.deepEqual(table(implementation.computeAssignment(settle(outcome.state))), entry.after);
         if (outcome.result.outcome !== "applied") assert.equal(outcome.state, entry.state, "a change that is not applied leaves the records as they were");
       }
+    });
+  }
+  for (const entry of earlierCases) {
+    register(`earlier version: ${entry.name}`, () => {
+      assert.deepEqual(implementation.policyList(earlierState, entry.apiVersion), entry.policies);
+      assert.deepEqual(table(implementation.assignmentIn(implementation.computeAssignment(earlierState), entry.apiVersion)), entry.assignment);
+    });
+  }
+  for (const entry of placeOptionCases) {
+    register(`place options: ${entry.name}`, () => assert.deepEqual(implementation.placeOptions(entry.state, entry.pluginId, entry.release), entry.expect));
+  }
+  for (const entry of addCases) {
+    register(`add: ${entry.name}`, () => {
+      const outcome = implementation.addPlugin(entry.state, entry.actor ?? { userId: "ana" }, entry.request, { ...addContext, ...entry.context });
+      if (outcome.outcome === "error") assert.deepEqual({ error: errorShape(outcome.error) }, entry.expect);
+      else {
+        assert.deepEqual({ result: outcome.result }, entry.expect);
+        if (entry.context?.earlier !== undefined) assert.equal(outcome.state, entry.state, "a repeated request leaves the records as they were");
+        if (entry.after !== undefined) assert.deepEqual(table(implementation.computeAssignment(settle(outcome.state))), entry.after);
+      }
+    });
+  }
+  for (const entry of finishCases) {
+    register(`sign-in: ${entry.name}`, () => {
+      const step = implementation.finishSignIn(entry.attempt, entry.proof, entry.at);
+      if (step.outcome === "signed_in") return assert.equal("signed_in", entry.expect);
+      if (step.outcome === "error") return assert.deepEqual(errorShape(step.error), entry.expect);
+      assert.deepEqual(step.result, entry.expect);
+      assert.equal(step.attempt === undefined ? "forgotten" : step.attempt.wrongValues, entry.keeps);
+    });
+  }
+  for (const entry of signOutCases) {
+    register(`people: ${entry.name}`, () => {
+      const outcome = implementation.signOutPerson(signOutState.owners, signOutState.accounts, signOutState.sessions, entry.actor, entry.userId);
+      if (outcome.outcome === "error") assert.deepEqual(errorShape(outcome.error), entry.expect);
+      else assert.deepEqual(outcome.result, { userId: entry.userId, ended: entry.expect });
+      assert.deepEqual((outcome.outcome === "error" ? signOutState.sessions : outcome.sessions).map((session) => session.sessionId), entry.left);
     });
   }
   for (const entry of visibilityCases) {

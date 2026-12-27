@@ -45,6 +45,7 @@ const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
   BackendRuntime: "BACKEND_RUNTIMES",
   Store: "STORES",
   Capability: "CAPABILITIES",
+  PlaceKind: "PLACE_KINDS",
   AgentState: "AGENT_STATES",
   ReadinessReason: "READINESS_REASONS",
   PlacementReason: "PLACEMENT_REASONS",

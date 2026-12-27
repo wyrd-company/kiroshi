@@ -26,6 +26,8 @@ import type {
 /** The ID of the binding of `policy` to `selector`. */
 export function bindingId(policy: Name, selector: Selector): BindingId {
   switch (selector.kind) {
+    case "everywhere":
+      return `${policy}:everywhere`;
     case "controller":
       return `${policy}:controller`;
     case "agent":
@@ -62,6 +64,8 @@ export function targetsOf(state: ControllerModel): readonly { readonly target: R
 
 function applies(selector: Selector, agent: AgentModel | undefined): boolean {
   switch (selector.kind) {
+    case "everywhere":
+      return agent === undefined || agent.state === "approved";
     case "controller":
       return agent === undefined;
     case "agent":
@@ -71,6 +75,28 @@ function applies(selector: Selector, agent: AgentModel | undefined): boolean {
   }
 }
 
+/** Whether an owner confirmed a plugin on a target. */
+function placeConfirmed(state: ControllerModel, key: string, pluginId: string): boolean {
+  return state.confirmedPlaces?.[key]?.includes(pluginId) ?? false;
+}
+
+/** Whether a target's last reported runtime meets every requirement of a release. */
+export function meetsRequirements(release: PluginRelease, runtime: Runtime | undefined, isAgent: boolean): boolean {
+  return runtime !== undefined && failedRequirement(release, runtime, isAgent) === undefined;
+}
+
+/**
+ * Whether an `everywhere` binding assigns a plugin to a target: the target is of a kind the plugin
+ * is meant to run on, and meets its requirements now or did when an owner confirmed it there.
+ */
+function runsAnywhere(state: ControllerModel, pluginId: string, agent: AgentModel | undefined): boolean {
+  const plugin = state.plugins.find((candidate) => candidate.pluginId === pluginId);
+  if (plugin === undefined) return false;
+  const release = pinnedRelease(plugin);
+  if (!release.places.includes(agent === undefined ? "controller" : "server")) return false;
+  return meetsRequirements(release, facts(state, agent).runtime, agent !== undefined) || placeConfirmed(state, agent?.agentId ?? "controller", pluginId);
+}
+
 /** Each plugin assigned to the target, with the IDs of every binding that assigns it, in binding order. */
 export function assignedPlugins(state: ControllerModel, agent: AgentModel | undefined): ReadonlyMap<string, readonly BindingId[]> {
   const assigned = new Map<string, BindingId[]>();
@@ -78,6 +104,7 @@ export function assignedPlugins(state: ControllerModel, agent: AgentModel | unde
     if (!applies(binding.selector, agent)) continue;
     const policy = state.policies.find((candidate) => candidate.name === binding.policy);
     for (const pluginId of policy?.plugins ?? []) {
+      if (binding.selector.kind === "everywhere" && !runsAnywhere(state, pluginId, agent)) continue;
       const ids = assigned.get(pluginId) ?? [];
       if (!ids.includes(binding.id)) ids.push(binding.id);
       assigned.set(pluginId, ids);
@@ -125,6 +152,14 @@ export function reachConfirmed(state: ControllerModel, target: ResolvedTarget, r
   return reach.every((store) => store === own || confirmed.includes(store));
 }
 
+/**
+ * Whether a plugin that a target can run waits for an owner's `placement.confirm`, because the
+ * target began to meet its requirements by itself. A plugin without a backend runs no code to confirm.
+ */
+export function awaitsPlacement(state: ControllerModel, release: PluginRelease, target: ResolvedTarget, pluginId: string): boolean {
+  return release.runtime !== null && state.confirmedPlaces !== undefined && !placeConfirmed(state, targetKey(target), pluginId);
+}
+
 /** Why an Agent is not ready, or undefined when it is. */
 export function agentReadiness(agent: AgentModel): ReadinessReason | undefined {
   if (agent.state === "pending") return "agent_pending";
@@ -153,8 +188,8 @@ export type PlacementStatus =
 
 /**
  * The status of an assigned plugin on a target, checked in the order the access decision
- * checks a target: compatibility, confirmed reach, the Agent's readiness, then whether the
- * target reports the pinned version active.
+ * checks a target: compatibility, confirmed place and reach, the Agent's readiness, then whether
+ * the target reports the pinned version active. A target reports nothing for a plugin without a backend.
  */
 export function placementStatus(state: ControllerModel, plugin: InstalledPlugin, target: ResolvedTarget, agent: AgentModel | undefined): PlacementStatus {
   const release = pinnedRelease(plugin);
@@ -163,13 +198,14 @@ export function placementStatus(state: ControllerModel, plugin: InstalledPlugin,
     const requirement = failedRequirement(release, runtime, agent !== undefined);
     if (requirement !== undefined) return { status: "inactive", reason: "incompatible", requirement };
   }
+  if (awaitsPlacement(state, release, target, plugin.pluginId)) return { status: "inactive", reason: "exposure_unconfirmed" };
   if (release.runtime === "javascript" && !reachConfirmed(state, target, reach)) return { status: "inactive", reason: "exposure_unconfirmed" };
   if (agent !== undefined) {
     const readiness = agentReadiness(agent);
     if (readiness === "agent_revoked") throw new Error(`a revoked Agent is not a target: ${agent.agentId}`);
     if (readiness !== undefined) return { status: "inactive", reason: readiness };
   }
-  if (!active.some((entry) => entry.pluginId === plugin.pluginId && entry.version === plugin.version)) return { status: "inactive", reason: "reconciling" };
+  if (release.runtime !== null && !active.some((entry) => entry.pluginId === plugin.pluginId && entry.version === plugin.version)) return { status: "inactive", reason: "reconciling" };
   return { status: "active" };
 }
 

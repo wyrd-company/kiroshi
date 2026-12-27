@@ -15,6 +15,7 @@ import {
   checkPluginRemoval,
   describeBackendExposure,
   hasHostOperationAccess,
+  pluginRelease,
   validateDependencyGraph,
   validateHostOperationRequest,
   validateInstalledSet,
@@ -452,6 +453,34 @@ describe("plugin package schema and rules", () => {
     assert.equal(pin.error.code, "refused");
   });
 
+  it("takes the kinds of target a plugin is meant to run on from its manifest, or from what its backend needs and addresses", () => {
+    const pkg = validPkg();
+    const { backend } = pkg.kiroshi;
+    const [operation] = backend.operations;
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    const places = (manifest: Record<string, unknown>): readonly string[] => {
+      const result = validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, ...manifest } });
+      assert.ok(result.ok && accepts({ ...pkg.kiroshi, ...manifest }), JSON.stringify(manifest));
+      return pluginRelease(result.manifest).places;
+    };
+    const job = (target: string) => ({ backend: { ...backend, jobs: [{ name: "digest", operation: operation!.name, schedule: { intervalMs: 60_000 }, scope: "shared", target }] } });
+    assert.deepEqual(places({}), ["controller"]);
+    assert.deepEqual(places({ backend: { ...backend, requires: ["server-host"] } }), ["server"]);
+    assert.deepEqual(places(job("controller")), ["controller"]);
+    assert.deepEqual(places(job("server")), ["controller", "server"]);
+    assert.deepEqual(places({ backend: { ...backend, backendContract: "1.1", triggers: [{ name: "greet", event: "thread.created", operation: operation!.name, target: "thread-server" }] } }), ["controller", "server"]);
+    assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["controller", "server"]);
+    assert.deepEqual(places({ places: ["server"] }), ["server"], "what the manifest says wins");
+    const bundle = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } });
+    assert.ok(bundle.ok);
+    assert.deepEqual([bundle.manifest.release, pluginRelease(bundle.manifest).runtime, pluginRelease(bundle.manifest).places], [null, null, ["controller"]]);
+
+    for (const refused of [[], ["laptop"], ["server", "server"], "server"]) {
+      const result = validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, places: refused } });
+      assert.deepEqual([result.ok, accepts({ ...pkg.kiroshi, places: refused })], [false, false], JSON.stringify(refused));
+    }
+  });
+
   it("refuses a candidate older than the pinned version before it checks anything else", () => {
     const candidate = validatePluginManifest({ ...validPkg({ version: "1.4.0" }), kiroshi: { ...validPkg().kiroshi, hostApi: "^9.0.0" } });
     assert.ok(candidate.ok);
@@ -462,6 +491,15 @@ describe("plugin package schema and rules", () => {
     const same = check("1.4.0");
     assert.ok(!same.ok && "names" in same.error);
     assert.deepEqual(same.error.names, ["example.notes"], "the pinned version again meets the other checks");
+  });
+
+  it("removes a plugin whose only policy is the one the Controller manages for it", () => {
+    const installed = [{ pluginId: "example.notes", version: "1.0.0", dependencies: {} }];
+    const managed = { name: "managed-1", plugins: ["example.notes"], managedFor: "example.notes" };
+    assert.deepEqual(checkPluginRemoval({ pluginId: "example.notes", installed, policies: [managed] }), { ok: true });
+    const shared = checkPluginRemoval({ pluginId: "example.notes", installed, policies: [managed, { name: "team", plugins: ["example.notes"] }] });
+    assert.ok(!shared.ok && "names" in shared.error);
+    assert.deepEqual(shared.error.names, ["team"]);
   });
 
   it("validates optional backend job declarations against schema and operation references", () => {

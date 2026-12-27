@@ -84,6 +84,8 @@ export interface ChangeCase {
   readonly state: ControllerModel;
   readonly actor: string;
   readonly request: ChangeRequest;
+  /** The API version the caller declared, when it is not the latest. */
+  readonly apiVersion?: string;
   /** The result, or the error with its message left out. */
   readonly expect: { readonly result: unknown } | { readonly error: Readonly<Record<string, unknown>> };
   /** The table after an applied change, settled, when the case checks it. */
