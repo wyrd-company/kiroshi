@@ -577,3 +577,14 @@ test("a personal save is checked with the team base that is the latest when its 
     await service.stop();
   }
 });
+
+test("a publish answers with the configuration of the revision it published", async () => {
+  const service = await startController();
+  try {
+    const { publish } = await team(service);
+    const { published, configuration } = await publish(SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer);
+    assert.deepEqual([published.revision, configuration.session.activeBaseRevision, configuration.session.updatePending, configuration.effective.baseRevision], [2, 2, false, 2]);
+  } finally {
+    await service.stop();
+  }
+});
