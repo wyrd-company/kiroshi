@@ -19,7 +19,7 @@ const execFileAsync = promisify(execFile);
 import { decideCall } from "../../packages/service-contract/src/index.ts";
 import { makeBuild } from "../../packages/service/test/support/builds.mjs";
 import { fetchAsset, openWatch } from "../../packages/service/test/support/desktop.mjs";
-import { extractConfirmToken, freePort, startSignedIn } from "../../packages/service/test/support/extensions.mjs";
+import { freePort, startSignedIn } from "../../packages/service/test/support/extensions.mjs";
 import { startProvider } from "../../packages/service/test/support/oidc-provider.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -64,48 +64,13 @@ async function waitFor(fn, description, timeoutMs = 15_000, intervalMs = 150) {
   throw new Error(`Timed out waiting for ${description}${lastError ? `: ${lastError.message}` : ""}`);
 }
 
-/** Completes the real browser OIDC + PKCE + explicit same-origin POST confirmation for `user` in `session`. */
-async function uiSignIn(session, serviceOrigin, provider, user) {
+/**
+ * Signs `user` in on the page, in a browser where the provider asks nothing. Opening the page is
+ * enough; after a sign-out it takes **Sign in**.
+ */
+async function uiSignIn(session, serviceOrigin, provider, user, { afterSignOut = false } = {}) {
   provider.state.user = user;
-  await ab(session, ["click", "#start-signin-btn"]);
-  const pending = await waitFor(
-    () =>
-      abJson(
-        session,
-        `JSON.stringify((() => {
-          const area = document.getElementById("signin-pending-area");
-          if (!area || area.hidden) return null;
-          return {
-            code: document.getElementById("signin-code")?.textContent?.trim() || "",
-            href: document.getElementById("signin-provider-link")?.getAttribute("href") || ""
-          };
-        })())`,
-      ),
-    `pending sign-in UI for ${user.sub}`,
-  );
-  if (!pending.code || !pending.href) throw new Error("Missing confirmation code or provider URL in UI.");
-
-  // Simulate the user opening the identity provider link in their system browser and submitting
-  // the confirmation code shown in the UI on the Controller's /oauth/callback confirmation page.
-  const callbackUrl = await provider.authorize(pending.href);
-  const landed = await fetch(callbackUrl);
-  const html = await landed.text();
-  if (landed.status !== 200) throw new Error(`GET /oauth/callback failed with ${landed.status}`);
-  const token = extractConfirmToken(html);
-  if (!token) throw new Error("Confirmation token missing on /oauth/callback page.");
-  const target = new URL(callbackUrl);
-  const postRes = await fetch(`${target.origin}${target.pathname}`, {
-    method: "POST",
-    headers: {
-      Origin: target.origin,
-      "Sec-Fetch-Site": "same-origin",
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ token, code: pending.code, action: "confirm" }).toString(),
-  });
-  if (postRes.status !== 200) throw new Error(`POST /oauth/callback failed with ${postRes.status}`);
-
-  // Wait for /controller's automatic polling to receive the session and render the workspace.
+  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller#asked`]);
   await waitFor(
     () =>
       abJson(
@@ -119,7 +84,7 @@ async function uiSignIn(session, serviceOrigin, provider, user) {
   );
   const sessionToken = await abJson(session, `JSON.stringify(sessionStorage.getItem("kiroshi.controller.session") || "")`);
   if (!sessionToken) throw new Error("Expected bearer session in sessionStorage.");
-  return { sessionToken, serviceOrigin };
+  return { sessionToken };
 }
 
 async function main() {
@@ -195,16 +160,11 @@ async function main() {
       "Signed Desktop watch and assets work with no Kiroshi session; signed /controller serves build index.html.",
     );
 
-    // 2. Owner (Ana) opens /controller, signs in via real OIDC + POST confirmation, publishes Team Base v1.
-    await ab(anaSession, ["open", `${service.origin}/controller`]);
-    await ab(anaSession, ["set", "viewport", "1280", "900"]);
-    await waitFor(
-      () => abJson(anaSession, `JSON.stringify(Boolean(document.getElementById("start-signin-btn")))`),
-      "Ana sign-in button",
-    );
-    await shot(anaSession, "01-signin-desktop.png");
-
+    // 2. Owner (Ana) opens /controller, which signs her in by itself, and publishes Team Base v1.
     await uiSignIn(anaSession, service.origin, provider, ANA);
+    await ab(anaSession, ["set", "viewport", "1280", "900"]);
+    const arrived = await abJson(anaSession, `JSON.stringify({ address: location.href, entries: history.length, kept: Object.keys(sessionStorage) })`);
+    record("page_signs_in_by_itself", arrived.address === `${service.origin}/controller#asked` && arrived.kept.join() === "kiroshi.controller.session", arrived);
     const anaRole = await ab(anaSession, ["get", "text", "#account-role"]);
     record("owner_signin_ui", anaRole === "Service owner", `Ana signed in via browser OIDC with role "${anaRole}".`);
 
@@ -266,13 +226,8 @@ async function main() {
     );
 
     // 4. Second isolated session: Ben (Member) signs in AFTER base rev 1 -> pinned to rev 1.
-    await ab(benSession, ["open", `${service.origin}/controller`]);
-    await ab(benSession, ["set", "viewport", "1280", "900"]);
-    await waitFor(
-      () => abJson(benSession, `JSON.stringify(Boolean(document.getElementById("start-signin-btn")))`),
-      "Ben sign-in button",
-    );
     const { sessionToken: benToken } = await uiSignIn(benSession, service.origin, provider, BEN);
+    await ab(benSession, ["set", "viewport", "1280", "900"]);
     const benRole = await ab(benSession, ["get", "text", "#account-role"]);
     await ab(benSession, ["click", "#tab-base"]);
     const benBaseReadonly = await abJson(
@@ -385,7 +340,8 @@ async function main() {
     // in Ana's personal layer -> Ben's session stays completely unaffected.
     await ab(anaSession, ["click", "#sign-out-btn"]);
     await waitFor(() => abJson(anaSession, `JSON.stringify(!document.getElementById("signin-view")?.hidden)`), "Ana signed out");
-    await uiSignIn(anaSession, service.origin, provider, ANA);
+    await shot(anaSession, "01-signed-out-desktop.png");
+    await uiSignIn(anaSession, service.origin, provider, ANA, { afterSignOut: true });
     await ab(anaSession, ["click", "#tab-personal"]);
     await ab(anaSession, ["click", "#personal-add-layer-btn"]);
     await ab(anaSession, ["fill", "#personal-layer-id", "ana-quiet"]);
@@ -460,7 +416,7 @@ async function main() {
     // Ben signs out and signs in again -> triggers combined validation against rev 2 -> rollback to rev 1 with visible conflicts!
     await ab(benSession, ["click", "#sign-out-btn"]);
     await waitFor(() => abJson(benSession, `JSON.stringify(!document.getElementById("signin-view")?.hidden)`), "Ben signed out");
-    await uiSignIn(benSession, service.origin, provider, BEN);
+    await uiSignIn(benSession, service.origin, provider, BEN, { afterSignOut: true });
     const benRollbackState = await waitFor(
       () =>
         abJson(

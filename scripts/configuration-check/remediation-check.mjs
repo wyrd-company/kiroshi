@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 
 import { SYNTHETIC_CONFIGURATION_EXAMPLES } from "../../packages/service-contract/src/index.ts";
 import { makeBuild } from "../../packages/service/test/support/builds.mjs";
-import { extractConfirmToken, freePort, signIn, startSignedIn } from "../../packages/service/test/support/extensions.mjs";
+import { freePort, signIn, startSignedIn } from "../../packages/service/test/support/extensions.mjs";
 import { startProvider } from "../../packages/service/test/support/oidc-provider.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -65,41 +65,13 @@ async function waitFor(fn, description, timeoutMs = 15_000, intervalMs = 150) {
   throw new Error(`Timed out waiting for ${description}${lastError ? `: ${lastError.message}` : ""}`);
 }
 
-async function uiSignIn(session, provider, user) {
+/**
+ * Signs `user` in on the page, in a browser where the provider asks nothing. Opening the page is
+ * enough; after a sign-out it takes **Sign in**.
+ */
+async function uiSignIn(session, serviceOrigin, provider, user, { afterSignOut = false } = {}) {
   provider.state.user = user;
-  await ab(session, ["click", "#start-signin-btn"]);
-  const pending = await waitFor(
-    () =>
-      abJson(
-        session,
-        `JSON.stringify((() => {
-          const area = document.getElementById("signin-pending-area");
-          if (!area || area.hidden) return null;
-          return {
-            code: document.getElementById("signin-code")?.textContent?.trim() || "",
-            href: document.getElementById("signin-provider-link")?.getAttribute("href") || ""
-          };
-        })())`,
-      ),
-    `pending sign-in UI for ${user.sub}`,
-  );
-  const callbackUrl = await provider.authorize(pending.href);
-  const landed = await fetch(callbackUrl);
-  const html = await landed.text();
-  if (landed.status !== 200) throw new Error(`GET /oauth/callback failed with ${landed.status}`);
-  const token = extractConfirmToken(html);
-  if (!token) throw new Error("Confirmation token missing on /oauth/callback page.");
-  const target = new URL(callbackUrl);
-  const postRes = await fetch(`${target.origin}${target.pathname}`, {
-    method: "POST",
-    headers: {
-      Origin: target.origin,
-      "Sec-Fetch-Site": "same-origin",
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ token, code: pending.code, action: "confirm" }).toString(),
-  });
-  if (postRes.status !== 200) throw new Error(`POST /oauth/callback failed with ${postRes.status}`);
+  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller`]);
   await waitFor(
     () =>
       abJson(
@@ -187,9 +159,8 @@ async function main() {
     if (pub1.status !== 201) throw new Error(`Expected 201 on pub1, got ${pub1.status}`);
 
     // --- P1 #1: Open draft editor identity across reorder and preceding-row removal ---
-    await ab(s1Browser, ["open", `${service.origin}/controller`]);
+    await uiSignIn(s1Browser, service.origin, provider, BEN);
     await ab(s1Browser, ["set", "viewport", "1280", "900"]);
-    await uiSignIn(s1Browser, provider, BEN);
     await ab(s1Browser, ["click", "#tab-personal"]);
     await ab(s1Browser, ["click", "#personal-load-example-btn"]);
 
@@ -274,9 +245,8 @@ async function main() {
     if (pub2.status !== 201) throw new Error(`Expected 201 on pub2, got ${pub2.status}`);
 
     // Open overlapping Browser Session 2 for Ben (pins base rev 2), fix personal layer -> adopts rev 2!
-    await ab(s2Browser, ["open", `${service.origin}/controller`]);
+    await uiSignIn(s2Browser, service.origin, provider, BEN);
     await ab(s2Browser, ["set", "viewport", "1280", "900"]);
-    await uiSignIn(s2Browser, provider, BEN);
     await ab(s2Browser, ["click", "#goto-personal-btn"]);
     await ab(s2Browser, ["click", 'button[aria-label="Edit layer Workstation defaults"]']);
     await abJson(
@@ -329,9 +299,8 @@ async function main() {
     if (pub3.status !== 201) throw new Error(`Expected 201 on pub3, got ${pub3.status}`);
 
     // Open Browser Session 3 for Ben (pins base rev 3) -> must roll back to rev 2 (NOT rev 1!).
-    await ab(s3Browser, ["open", `${service.origin}/controller`]);
+    await uiSignIn(s3Browser, service.origin, provider, BEN);
     await ab(s3Browser, ["set", "viewport", "1280", "900"]);
-    await uiSignIn(s3Browser, provider, BEN);
     const s3Rollback = await waitFor(
       () =>
         abJson(
@@ -383,7 +352,7 @@ async function main() {
 
     await ab(s3Browser, ["click", "#sign-out-btn"]);
     await waitFor(() => abJson(s3Browser, `JSON.stringify(!document.getElementById("signin-view")?.hidden)`), "S3 signed out");
-    await uiSignIn(s3Browser, provider, BEN);
+    await uiSignIn(s3Browser, service.origin, provider, BEN, { afterSignOut: true });
     await ab(s3Browser, ["click", "#tab-personal"]);
     await ab(s3Browser, ["click", 'button[aria-label="Edit layer Workstation defaults"]']);
     await abJson(
