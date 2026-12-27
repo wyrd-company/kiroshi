@@ -232,7 +232,7 @@ function generateContractsReference() {
     "| `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |",
     "| `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective configuration and provenance; publish base or personal layers |",
     "| `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |",
-    "| `GET /api/plugins` | User session | Installed plugins with their settings schema, declared access, your grants, and assigned targets. Owners also read where each one can run |",
+    "| `GET /api/plugins` | User session | Installed plugins with their settings schema, declared access, your grants, and assigned targets. Owners also read where each one can run and how many people use it |",
     "| `GET /api/plugin-catalog` | Owner + API version `1.2` | List the plugins published on npm |",
     "| `POST /api/plugins/stage` | Owner, with API version `1.2` for a listed plugin | Check a package without running it, and list where it can run |",
     "| `POST /api/plugins/add` | Owner + API version `1.2` | Trust, pin, place and turn on a staged package as one change |",

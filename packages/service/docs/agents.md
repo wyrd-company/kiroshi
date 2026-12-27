@@ -21,7 +21,7 @@ The Agent generates an Ed25519 key pair in `<state>/agent-key.pem` (mode 600), r
 node packages/service/bin/kiroshi-service.mjs fingerprint
 ```
 
-2. As a service owner, open **Agents & Tags** on `<origin>/controller`, compare the fingerprint with the one the Agent printed, and select **Approve** or **Reject**. The API equivalent is `GET /api/v1/agents` and then:
+2. As a service owner, open **Agents & Tags** under **Advanced** on `<origin>/controller`, compare the fingerprint with the one the Agent printed, and select **Approve** or **Reject**. The API equivalent is `GET /api/v1/agents` and then:
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
