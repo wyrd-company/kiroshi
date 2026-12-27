@@ -28,6 +28,10 @@ expected-outcomes:
         The session that Kiroshi gets has two of T3 Code's permissions, to read projects and threads and to act in them. A link made by hand with T3 Code's defaults has 16, among them files, terminals, settings and access for other clients.
   negative:
     - >-
+        T3 Code refuses two thread commands through this session, which a link made by hand allows: signing the server's provider account out with `/logout`, and remembering an approval for the whole project.
+    - >-
+        A person who had paired a server with the Controller directly gets the pairing through the Agent in its place, once an Agent is approved there and a plugin of theirs runs beside it. That is what the [service roles](../technical-designs/service-roles.yml) design says a pairing through the Agent does, and it happens by itself. The direct session was Kiroshi's own, so nothing else loses it.
+    - >-
         A service owner who turns a plugin on for everyone also causes Kiroshi to be connected to the servers of everyone who uses it, without asking them. T3 Code lists the connection on each server, each person can end it there or turn the plugin off, and a connection that was ended stays ended.
     - >-
         The front end uses the person's own access to a T3 Code server for one step. A Controller that is taken over could say that every server of a window waits, and receive a link for each. It already supplies the code that runs in that window.

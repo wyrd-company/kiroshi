@@ -46,7 +46,7 @@ When something changed while you were reading, such as a server that joined, not
 | Running | The plugin answers there |
 | Installing | The server is fetching the plugin |
 | Offline | The server's Agent is not connected. It catches up by itself when it is back |
-| Not paired yet | Nobody who uses a plugin there has opened T3 Code with this server yet. It connects by itself when somebody does |
+| Not paired yet | Kiroshi has no connection to this T3 Code server for anyone yet. It makes one when somebody who uses the plugin opens T3 Code with this server. [When it stays](manage-agents.md#2-approve-the-agent-on-the-controller), the connection did not succeed |
 | T3 Code does not answer | The Agent is connected, and cannot reach the T3 Code server beside it |
 | Cannot run here | The place does not meet a requirement of the plugin, which the page names |
 | Waiting for you | The plugin's code could read something there that no owner has allowed. Choose **Review**, read what it is, and choose **Run it** |

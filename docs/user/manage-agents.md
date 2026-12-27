@@ -28,7 +28,7 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 1. As a service owner, open **Servers** on the Controller. Requests to join appear at the top, with the fingerprint of each Agent.
 2. Compare the fingerprint with the one the Agent printed where it runs. Reject requests you do not recognize. Anyone who can reach the Controller can ask to join using any server name.
 3. Select **Approve** next to the server name. Review which plugins will run on the server and what their code can read. If the request replaces an Agent, approving it also ends the old Agent's pairings, and T3 Code connects the people who use it again.
-4. Select **Approve server**. Kiroshi connects within about 10 seconds. **Not paired yet** means that nobody who uses a plugin there has opened T3 Code with this server since. It connects by itself when somebody does. You have nothing to do.
+4. Select **Approve server**. Kiroshi connects within about 10 seconds. **Not paired yet** means that Kiroshi has no connection to the T3 Code server for anyone yet. It makes one when somebody who uses a plugin there opens T3 Code with this server, and the server says **Not paired yet** until that succeeds. When it stays, ask that person what the plugin's page in **Settings → Plugins** says: their access to the server may not allow it, they may have ended the connection, or the attempt failed. [What to do in each case](use-plugins.md#when-a-server-cannot-be-connected) is in the guide for plugins.
 
 ![Servers with a waiting request at the top and the fingerprint to compare](assets/controller-servers.png)
 
