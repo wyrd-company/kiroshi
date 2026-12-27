@@ -24,12 +24,12 @@ import {
   type ThreadScope,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation, pluginSettingsHref } from "./activation.ts";
+import { pluginSettingsHref } from "./activation.ts";
 import {
+  hideWidget,
   useContributionHostBridge,
   useKiroshiActivationState,
   usePluginSuspensionReason,
-  useSuspendedContributions,
 } from "./activation-react.ts";
 import type { PluginSettingsHostCalls } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry";
@@ -245,12 +245,8 @@ export function KiroshiDetailsWidgets({
   projectId: string | null;
   isServerThread: boolean;
 }) {
-  const widgets = useKiroshiRegistry().contributions("thread-details-widget");
-  const suspendedWidgets = useSuspendedContributions("thread-details-widget");
   const { hiddenContributions } = useKiroshiActivationState();
-  const activation = getKiroshiActivation();
-  const visibleWidgets = widgets.filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
-  const hiddenWidgets = widgets.filter((widget) => hiddenContributions.includes(widget.qualifiedId));
+  const widgets = useKiroshiRegistry().contributions("thread-details-widget").filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
   const { environmentId, threadId } = thread;
   const scope = useMemo(
     () =>
@@ -262,10 +258,10 @@ export function KiroshiDetailsWidgets({
     [environmentId, threadId, projectId, isServerThread],
   );
 
-  if (widgets.length === 0 && suspendedWidgets.length === 0) return null;
+  if (widgets.length === 0) return null;
   return (
     <div className="space-y-2 border-t p-2" data-kiroshi-details-widgets>
-      {visibleWidgets.map((widget) => (
+      {widgets.map((widget) => (
         <div key={widget.qualifiedId} data-kiroshi-details-widget={widget.qualifiedId}>
           <ContributionView<"thread-details-widget">
             contribution={widget}
@@ -282,38 +278,12 @@ export function KiroshiDetailsWidgets({
             type="button"
             className="mt-1 text-xs text-muted-foreground underline"
             aria-label={`Hide ${widget.title}`}
-            onClick={() => activation.hideContribution(widget.qualifiedId)}
+            onClick={() => hideWidget(widget)}
           >
             Hide widget
           </button>
         </div>
       ))}
-      {suspendedWidgets.map((item) => (
-        <div
-          key={item.qualifiedId}
-          role="status"
-          data-kiroshi-suspended={item.qualifiedId}
-          data-kiroshi-unavailable={item.reason}
-        >
-          <p>
-            {item.title} {UNAVAILABLE_TEXT[item.reason]}
-          </p>
-        </div>
-      ))}
-      {hiddenWidgets.length > 0 ? (
-        <div className="text-xs text-muted-foreground" data-kiroshi-hidden-details-widgets="">
-          <span>{hiddenWidgets.length} hidden widget(s). </span>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              for (const widget of hiddenWidgets) activation.showContribution(widget.qualifiedId);
-            }}
-          >
-            Show hidden widgets
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }

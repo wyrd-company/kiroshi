@@ -18,12 +18,12 @@ import {
   type ThreadRef,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation, pluginSettingsHref, type SuspendedContributionNotice } from "../host/activation.ts";
+import { pluginSettingsHref } from "../host/activation.ts";
 import {
+  hideWidget,
   useContributionHostBridge,
   useKiroshiActivationState,
   usePluginSuspensionReason,
-  useSuspendedContributions,
 } from "../host/activation-react.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { SidebarInset, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
@@ -208,24 +208,19 @@ type SidebarRegionProps = {
 
 export function KiroshiSidebarRegion(props: SidebarRegionProps) {
   const registry = useKiroshiRegistry();
-  const widgets = registry.contributions("sidebar-widget");
+  const { hiddenContributions } = useKiroshiActivationState();
+  const widgets = registry.contributions("sidebar-widget").filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
   const pages = registry.contributions("sidebar-page");
-  const suspendedWidgets = useSuspendedContributions("sidebar-widget");
-  if (widgets.length === 0 && pages.length === 0 && suspendedWidgets.length === 0) return null;
-  return <SidebarRegion {...props} widgets={widgets} pages={pages} suspendedWidgets={suspendedWidgets} />;
+  if (widgets.length === 0 && pages.length === 0) return null;
+  return <SidebarRegion {...props} widgets={widgets} pages={pages} />;
 }
 
-function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages, suspendedWidgets }: SidebarRegionProps & {
+function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages }: SidebarRegionProps & {
   readonly widgets: readonly RegisteredContribution<"sidebar-widget">[];
   readonly pages: readonly RegisteredContribution<"sidebar-page">[];
-  readonly suspendedWidgets: readonly SuspendedContributionNotice[];
 }) {
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
-  const { hiddenContributions } = useKiroshiActivationState();
-  const activation = getKiroshiActivation();
-  const visibleWidgets = widgets.filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
-  const hiddenWidgets = widgets.filter((widget) => hiddenContributions.includes(widget.qualifiedId));
   const group = useRef<HTMLDivElement>(null);
   const current = parsePageHref(href);
   const activeProject = useQuietThreadShell(activeThread) ?? draftProject;
@@ -261,42 +256,16 @@ function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages
           })}
         </SidebarMenu>
       ) : null}
-      {visibleWidgets.map((widget) => (
+      {widgets.map((widget) => (
         <SidebarWidget
           key={widget.qualifiedId}
           contribution={widget}
           scope={scope}
           restoreFocus={() => focusStockSidebar(group.current ?? document.querySelector('[data-sidebar="sidebar"]'))}
           closeMobile={closeMobile}
-          onHide={() => activation.hideContribution(widget.qualifiedId)}
+          onHide={() => hideWidget(widget)}
         />
       ))}
-      {suspendedWidgets.map((item) => (
-        <section
-          key={item.qualifiedId}
-          aria-label={item.title}
-          data-kiroshi-suspended={item.qualifiedId}
-          data-kiroshi-unavailable={item.reason}
-        >
-          <div role="status" className="px-2 py-1 text-sm">
-            {item.title} · {contributionMessage({ status: "unavailable", reason: item.reason })}
-          </div>
-        </section>
-      ))}
-      {hiddenWidgets.length > 0 ? (
-        <div className="px-2 py-1 text-xs text-sidebar-muted-foreground" data-kiroshi-hidden-sidebar-widgets="">
-          <span>{hiddenWidgets.length} hidden widget(s). </span>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              for (const widget of hiddenWidgets) activation.showContribution(widget.qualifiedId);
-            }}
-          >
-            Show hidden widgets
-          </button>
-        </div>
-      ) : null}
     </SidebarGroup>
   );
 }
