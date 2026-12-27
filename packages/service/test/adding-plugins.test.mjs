@@ -75,7 +75,7 @@ test("a published plugin is picked from the list and added everywhere in one req
   assert.deepEqual([added.body.revision, added.body.baseRevision], [after.revision, 1]);
 
   // Ben signed in before it. It is on for him, his open window learned of it, and he approves its permission himself.
-  assert.equal((await controller.api("configuration", { session: member })).body.effective.plugins[PLUGIN].enabled, true);
+  assert.equal((await controller.api("configuration", { session: member })).body.effective.plugins[PLUGIN]?.enabled, true);
   assert.ok(await window.next(({ event }) => event?.topic === "configuration" && event.baseRevision === 1));
   await waitFor(() => a.agent.status().activePlugins.length === 1, { label: "the plugin on the Agent" });
   assert.ok(await window.next(({ event }) => event?.topic === "availability" && event.plugins.some(({ pluginId, targets }) => pluginId === PLUGIN && targets.length === 2)));
@@ -152,7 +152,7 @@ test("a request that no longer fits what the owner saw changes nothing and says 
   assert.equal((await applyOwnerChange(controller, owner, { kind: "agent.approve", agentId: b.agentId })).body.outcome, "applied");
   before = await records(controller, owner);
   const late = await answer;
-  assert.deepEqual([...refusalOf(late), late.body.error.exposure.map(({ target }) => target.environmentId ?? target.kind)], [409, "exposure_unconfirmed", [PLUGIN], ["controller", "env-a", "env-b"]]);
+  assert.deepEqual([...refusalOf(late), late.body.error?.exposure.map(({ target }) => target.environmentId ?? target.kind)], [409, "exposure_unconfirmed", [PLUGIN], ["controller", "env-a", "env-b"]]);
   assert.deepEqual(await records(controller, owner), before);
 
   // The team settings, or only the assignment's revision, changed since.
@@ -193,7 +193,7 @@ test("every request that brings an older version is refused before any of its co
       await controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "plugin.pin", pluginId: PLUGIN, version: "1.0.0" } } }),
     ];
     assert.deepEqual(answers.map(refusalOf), answers.map(() => [409, "incompatible_upgrade", [`${PLUGIN}@2.0.0`]]));
-    assert.equal(existsSync(loaded), false);
+    assert.equal(existsSync(loaded), false, "none of its code was loaded");
   };
   await refusedEverywhere();
   assert.deepEqual(await records(controller, owner), before);
@@ -292,6 +292,8 @@ test("in combined mode one confirmation is enough, and a plugin that a change of
     assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
     return { agent, target: { kind: "agent", agentId, environmentId: "env-a" } };
   };
+  /** The places where a plugin waits for an owner to confirm what its code can read. */
+  const held = async (controller, session) => (await controller.v1("assignment", { session })).body.targets.filter(({ plugins }) => plugins.some(({ reason }) => reason === "exposure_unconfirmed")).map(({ target }) => target.kind);
   const runsOn = (agent, pluginId) => waitFor(() => agent.status().activePlugins.some((active) => active.pluginId === pluginId), { label: `${pluginId} on the Agent` });
 
   // A new installation: the list names both stores for each place, and after Add the plugin answers in both.
@@ -301,6 +303,7 @@ test("in combined mode one confirmation is enough, and a plugin that a change of
   const staged = await stage(fresh, ana, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
   assert.deepEqual(staged.places.map(({ exposure }) => exposure.reach.stores), [["controller", "agent"], ["controller", "agent"]]);
   assert.equal((await add(fresh, ana, requestFor(staged, "add-1"))).status, 201);
+  assert.deepEqual(await held(fresh, ana), [], "no place waits for another confirmation");
   await runsOn(agent, PLUGIN);
   assert.deepEqual(await answers(fresh, ana, PLUGIN), ["1.0.0", "1.0.0"]);
   await here.stop(fresh);

@@ -109,7 +109,7 @@ export const requestFor = (staged, requestId, places = "everywhere", use = "on")
   expectedRevision: staged.revision,
   expectedBaseRevision: staged.baseRevision,
 });
-export const refusalOf = ({ status, body }) => [status, body.error.reason, body.error.names];
+export const refusalOf = ({ status, body }) => [status, body.error?.reason, body.error?.names];
 
 /** Everything adding a plugin changes, as the owner's page reads it. */
 export async function records(controller, session) {
