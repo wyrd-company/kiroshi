@@ -56,10 +56,11 @@ export function choice(type, attributes, label, text) {
 }
 
 /** Asks before something happens. `act` answers why it could not, or undefined when it is done and the page moved on. */
-export function ask({ title, content, label, danger = false, act }) {
+export function ask({ title, content, label, danger = false, startAtTitle = false, act }) {
   const problem = h("p", { class: "tone-error", role: "alert" });
-  const cancel = h("button", { type: "button", class: "btn", autofocus: true, onclick: () => dialog.close() }, "Cancel");
+  const cancel = h("button", { type: "button", class: "btn", autofocus: !startAtTitle, onclick: () => dialog.close() }, "Cancel");
   const confirm = h("button", { type: "submit", class: danger ? "btn btn-danger" : "btn btn-primary" }, label);
+  const contents = [h("h2", { id: "dialog-title", tabindex: startAtTitle ? "-1" : undefined, autofocus: startAtTitle }, title), ...content, problem];
   const form = h("form", {
     async onsubmit(event) {
       event.preventDefault();
@@ -71,9 +72,10 @@ export function ask({ title, content, label, danger = false, act }) {
       confirm.disabled = cancel.disabled = false;
       problem.replaceChildren(...[why].flat());
     },
-  }, h("h2", { id: "dialog-title" }, title), ...content, problem, h("div", { class: "dialog-actions" }, cancel, confirm));
+  }, startAtTitle ? h("div", { class: "dialog-content", tabindex: "0", role: "region", "aria-label": "Approval details" }, contents) : contents,
+  h("div", { class: "dialog-actions" }, cancel, confirm));
   const opener = document.activeElement?.id;
-  const dialog = h("dialog", { class: "dialog", "aria-labelledby": "dialog-title", onclose, oncancel: (event) => cancel.disabled && event.preventDefault() }, form);
+  const dialog = h("dialog", { class: startAtTitle ? "dialog dialog-review" : "dialog", "aria-labelledby": "dialog-title", onclose, oncancel: (event) => cancel.disabled && event.preventDefault() }, form);
   function onclose() {
     dialog.remove();
     // The page may have drawn itself again meanwhile, without what opened this.

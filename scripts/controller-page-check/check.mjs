@@ -17,7 +17,7 @@ const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
 
-const SIZES = { computer: [1280, 900], phone: [390, 844] };
+const SIZES = { computer: [1280, 720], phone: [390, 844] };
 const RULES = "wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa,best-practice";
 /** Words that belong to **Advanced** alone. */
 const ADVANCED_WORDS = "polic(?:y|ies)|bindings?|pin(?:s|ned)?|layers?|revisions?";
@@ -129,6 +129,14 @@ async function main(world, ana, ben) {
     await browser.settled(text);
   };
 
+  await go("/controller/servers", "No servers yet");
+  record("an owner without servers sees the start command and fingerprint help", await ana.evaluate(`(() => {
+    const view = document.querySelector("#management-view");
+    return view.innerText.includes(\`kiroshi agent --agent-controller \${location.origin} --agent-server http://127.0.0.1:3773\`)
+      && view.innerText.includes("kiroshi fingerprint") && view.innerText.includes("--state");
+  })()`));
+  await ana.shoot("servers-empty");
+  await world.addServer("studio");
   await go("/controller", "No plugins yet");
   await ana.shoot("start-empty");
   await ana.evaluate(`(() => { const bad = document.createElement("div"); bad.id = "planted"; bad.append(document.createElement("button"), Object.assign(document.createElement("p"), { textContent: "Hard to read" })); bad.lastChild.style.color = "#bbb"; document.querySelector("main").append(bad); return true; })()`);
@@ -187,21 +195,48 @@ async function main(world, ana, ben) {
   await ana.press("button", "Save", "Change where it runs");
   await go("/controller/advanced", "Why a setting has its value");
   await ana.shoot("advanced", { advanced: true });
-  await ana.press("link", "Open Why a setting has its value", "Effective Configuration");
+  await ana.press("link", "Open Why a setting has its value", "Why a setting has its value");
+  record("Advanced links, tabs and section titles use the same name", await ana.evaluate(`(() => {
+    const title = document.getElementById("workspace-heading").textContent;
+    return title === "Why a setting has its value"
+      && document.querySelector('[role="tab"][aria-selected="true"]').textContent === title
+      && document.querySelector('[role="tabpanel"]:not([hidden]) h2').textContent === title;
+  })()`));
   await ana.shoot("advanced-effective", { advanced: true });
 
-  const waiting = await world.requestServer("lab-pc");
+  const waiting = await world.requestServer("build box");
   await ana.press("link", "Servers", "A server asks to join");
   record("the navigation counts waiting servers", await ana.evaluate('document.getElementById("servers-waiting").textContent') === "1");
+  record("Servers warns that the request replaces build box", await ana.evaluate('document.querySelector(".box-warning").innerText.includes("This replaces build box")'));
   await ana.shoot("servers");
-  await ana.press("button", "Approve lab-pc", "What will run here");
-  await ana.shoot("server-approval", { full: false });
-  await ana.press("button", "Cancel", "A server asks to join");
+  for (const size of ["computer", "phone"]) {
+    await ana.look("light", size);
+    await ana.press("button", "Approve build box", "What will run here");
+    const found = await ana.evaluate(`(() => {
+      const dialog = document.querySelector("dialog");
+      const bounds = dialog.getBoundingClientRect();
+      const visible = (element) => {
+        const rect = element?.getBoundingClientRect();
+        return rect && rect.top >= bounds.top && rect.bottom <= Math.min(innerHeight, bounds.bottom);
+      };
+      return {
+        atTop: dialog.scrollTop === 0 && (dialog.querySelector(".dialog-content")?.scrollTop ?? 0) === 0,
+        title: visible(dialog.querySelector("h2")),
+        fingerprint: visible(dialog.querySelector("code")),
+        replacement: visible([...dialog.querySelectorAll("p")].find((node) => node.textContent.startsWith("This replaces build box"))),
+        actions: visible(dialog.querySelector(".dialog-actions")),
+        twoPlugins: dialog.innerText.includes("Issue Links") && dialog.innerText.includes("Host Monitor"),
+      };
+    })()`);
+    record(`replacement approval opens with its title, fingerprint and warning at ${size} width`, Object.values(found).every(Boolean), found);
+    if (size === "phone") await ana.shoot("server-approval", { full: false });
+    await ana.press("button", "Cancel", "A server asks to join");
+  }
   const approvalVideo = join(out, "server-approval.webm");
   await ana.ab("record", "start", approvalVideo, "--fps", "12");
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
   await pause(800);
-  await ana.press("button", "Approve lab-pc", "What will run here");
+  await ana.press("button", "Approve build box", "What will run here");
   const preview = await ana.evaluate('document.querySelector("dialog").innerText');
   record("approval shows the fingerprint and both descriptions of what Issue Links can read",
     preview.includes(waiting.fingerprint) && preview.includes("Issue Links") &&
@@ -214,8 +249,24 @@ async function main(world, ana, ben) {
   gifFrom(approvalVideo, "server-approval");
   record("approval clears the waiting count", await ana.evaluate('document.getElementById("servers-waiting").hidden'));
   await ana.shoot("servers-approved");
-  await ana.press("link", "Activity", "Approved lab-pc");
+  await world.requestServer("lab-pc");
+  await ana.settled("A server asks to join");
+  await ana.press("button", "Reject lab-pc", "Reject lab-pc?");
+  await ana.press("button", "Reject server", "Rejected lab-pc");
+  await ana.press("link", "Activity", "Approved build box");
+  record("rejecting a pending server is recorded as a rejection",
+    await ana.evaluate('document.querySelector("#management-view").innerText.includes("Rejected lab-pc")'));
+  record("activity entries without confirmed access show no stray zero",
+    await ana.evaluate('!document.querySelector("#management-view").innerText.split("\\n").some((line) => line.trim() === "0")'));
   await ana.shoot("activity");
+  const changed = '.activity-row details';
+  record("Activity keeps confirmed access collapsed until requested", await ana.evaluate(`(() => {
+    const details = [...document.querySelectorAll(${JSON.stringify(changed)})].find((row) => row.querySelector("summary").textContent.includes("Approved build box"));
+    if (!details || details.open) return false;
+    details.querySelector("summary").click();
+    return details.open && details.innerText.includes("Issue Links") && details.innerText.includes("Host Monitor");
+  })()`));
+  await ana.shoot("activity-expanded");
 
   world.provider.setUser(PEOPLE.ben);
   await go("/controller", "Service owners manage", ben);
@@ -230,12 +281,16 @@ async function main(world, ana, ben) {
   await ben.shoot("servers-member");
   await go("/controller/people", "Service owners manage", ben);
   await go("/controller/advanced", "My layers", ben);
-  await ben.press("link", "Open My layers", "Personal Configuration Layers");
-  await ben.press("tab", "Team Base", "Read-only (Member)");
+  await ben.press("link", "Open My layers", "My layers");
+  await ben.press("tab", "Team settings as a file", "Read-only (Member)");
   record("a member can read team settings without publishing them",
     await ben.evaluate('!document.getElementById("base-readonly-view").hidden && document.getElementById("base-owner-form").hidden'));
   await ana.press("link", "People", "Ben Ortiz");
   record("an account without a last visit since the upgrade has an explanation", await ana.evaluate('document.querySelector("#management-view").innerText.includes("Has not been here since Kiroshi was upgraded.")'));
+  record("People aligns the desktop buttons at the right edge", await ana.evaluate(`(() => {
+    const ends = [...document.querySelectorAll(".person-state button")].map((button) => button.getBoundingClientRect().right);
+    return ends.length > 1 && Math.max(...ends) - Math.min(...ends) <= 1;
+  })()`));
   await ana.shoot("people");
   await ana.press("button", "Sign Ben Ortiz out everywhere", "They can sign in again");
   await ana.shoot("people-confirm", { full: false });
@@ -261,7 +316,7 @@ async function main(world, ana, ben) {
   await ana.shoot("add-list-no-npm");
 }
 
-const world = await startWorld();
+const world = await startWorld({ servers: [] });
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
   await main(world, ...browsers);

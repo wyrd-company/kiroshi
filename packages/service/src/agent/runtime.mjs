@@ -288,7 +288,7 @@ export async function startAgent(
       fingerprint: enrollment.fingerprint,
       environmentId: enrollment.approvedEnvironmentId,
       controller: enrollment.controllerOrigin,
-      approveAt: `${enrollment.controllerOrigin}/controller`,
+      approveAt: `${enrollment.controllerOrigin}/controller/servers`,
     });
     return enrollment;
   }

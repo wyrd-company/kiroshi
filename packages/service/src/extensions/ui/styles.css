@@ -1127,9 +1127,58 @@ textarea {
 }
 
 .person-state {
-  display: grid;
-  justify-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
+}
+
+.person-state .tone {
+  flex: none;
+}
+
+.replacement-warning {
+  display: block;
+}
+
+.server-setup summary + p {
+  margin-block-start: var(--space-3);
+}
+
+.activity-row {
+  display: block;
+  padding-block: var(--space-3);
+}
+
+.activity-row summary, .server-setup summary {
+  cursor: pointer;
+}
+
+.activity-line {
+  display: inline-grid;
+  inline-size: calc(100% - 1.25rem);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-4);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.activity-owner {
+  margin-inline-start: var(--space-2);
+  color: var(--text-muted);
+}
+
+.activity-static, .activity-details {
+  padding-inline-start: 1.25rem;
+}
+
+.activity-static .activity-line {
+  inline-size: 100%;
+}
+
+.activity-details {
+  margin-block-start: var(--space-3);
 }
 
 .exposure-list li + li {
@@ -1348,6 +1397,30 @@ legend {
   margin-block-start: var(--space-4);
 }
 
+.dialog-review {
+  max-block-size: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: hidden;
+}
+
+.dialog-review form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  max-block-size: calc(100dvh - 2rem - 2px);
+}
+
+.dialog-review .dialog-content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+}
+
+.dialog-review .dialog-actions {
+  margin-block-start: 0;
+  padding: var(--space-3) var(--space-5);
+  border-block-start: 1px solid var(--border);
+}
+
 @media (width < 52rem) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
@@ -1365,6 +1438,16 @@ legend {
 
   .item > :nth-child(n + 3) {
     grid-column: 2;
+  }
+
+  .person-state {
+    display: grid;
+    justify-items: start;
+    justify-content: start;
+  }
+
+  .activity-line {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

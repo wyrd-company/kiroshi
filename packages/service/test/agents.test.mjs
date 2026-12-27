@@ -994,7 +994,9 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
         "--enroll-only",
       ],
     );
-    assert.match(enrolled.stdout, /"event":"agent-enrolled"/u);
+    const event = enrolled.stdout.split("\n").map((line) => line.trim()).filter(Boolean)
+      .map((line) => JSON.parse(line)).find(({ event }) => event === "agent-enrolled");
+    assert.equal(event?.approveAt, controller.origin + "/controller/servers");
 
     const fp = await exec(process.execPath, [BIN, "fingerprint", "--state", cliState]);
     assert.match(fp.stdout, /^fingerprint: SHA256:[A-Za-z0-9_-]{43}\npublic key: [A-Za-z0-9_-]+\n$/u);

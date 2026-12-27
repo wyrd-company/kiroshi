@@ -17,7 +17,7 @@ const advanced = [
   ["effective", "Why a setting has its value", "See where each of your settings comes from."],
   ["history", "Team settings history", "See previous versions of the team settings."],
   ["plugins", "Plugin packages", "Install or upgrade a plugin from a package."],
-  ["policies", "Policies and bindings", "Choose which plugins run on each group of servers."],
+  ["policies", "Policies & Bindings", "Choose which plugins run on each group of servers."],
   ["assignment", "Where plugins are assigned", "See what runs on each server and why."],
 ];
 export const ownerSections = new Set(["plugins", "policies"]);
@@ -30,6 +30,7 @@ const actionLabels = {
   "plugin.remove": "Removed",
   "placement.confirm": "Allowed",
   "agent.approve": "Approved",
+  "agent.reject": "Rejected",
   "agent.revoke": "Revoked access for",
   "agent.identity": "Approved a new identity for",
   "agent.tags": "Changed the tags for",
@@ -40,6 +41,20 @@ const actionLabels = {
   "reach.confirm": "Allowed code to read data",
   "team.settings": "Changed team settings",
 };
+
+const replacementWarning = (name) => `This replaces ${name} and ends its existing pairings.`;
+const fingerprintHelp = () => h("p", {}, "To print the fingerprint again, run ", h("code", {}, "kiroshi fingerprint"), " on the server. Add ", h("code", {}, "--state <dir>"), " if the Agent was started with it.");
+
+function serverSetup(firstServer) {
+  const steps = [
+    h("p", {}, "Start a Kiroshi Agent beside the T3 Code server. Use that server’s local URL if it differs from the one below."),
+    h("div", { class: "code-box" }, h("code", {}, `kiroshi agent --agent-controller ${location.origin} --agent-server http://127.0.0.1:3773`)),
+    fingerprintHelp(),
+  ];
+  return firstServer
+    ? h("section", { class: "panel server-setup" }, h("h2", {}, "No servers yet"), steps)
+    : h("details", { class: "panel server-setup" }, h("summary", {}, "How to add a server"), steps);
+}
 
 export function createManagementPages({ page, api, configuration, showToast, showWaiting }) {
   let shown = null;
@@ -96,10 +111,12 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     const target = { kind: "agent", label: agent.name };
     ask({
       title: `Approve ${agent.name}?`,
+      startAtTitle: true,
       content: [
         h("p", {}, "Compare this fingerprint with the one shown where the server runs."),
         h("p", {}, h("code", {}, fingerprint)),
-        replaces && h("p", {}, `This replaces ${replaces} and ends its existing pairings.`),
+        replaces && h("p", {}, replacementWarning(replaces)),
+        fingerprintHelp(),
         h("h3", {}, "What will run here"),
         plugins.length
           ? h("ul", { class: "plain exposure-list" }, plugins.map((plugin) =>
@@ -137,14 +154,18 @@ export function createManagementPages({ page, api, configuration, showToast, sho
   function servers(agents, installed) {
     const pending = agents.filter(({ state }) => state === "pending");
     const approved = agents.filter(({ state }) => state === "approved").sort((a, b) => a.name.localeCompare(b.name));
-    const pendingBoxes = pending.map((agent) => box("warning", "A server asks to join", [
-      agent.name, ". Compare this fingerprint with the one it shows: ", h("code", {}, agent.fingerprint),
-    ], h("div", { class: "actions" },
+    const pendingBoxes = pending.map((agent) => {
+      const replaces = approved.find(({ server }) => server.environmentId === agent.server.environmentId);
+      return box("warning", "A server asks to join", [
+        agent.name, ". Compare this fingerprint with the one it shows: ", h("code", {}, agent.fingerprint),
+        replaces && h("span", { class: "replacement-warning" }, replacementWarning(replaces.name)),
+      ], h("div", { class: "actions" },
       h("button", { type: "button", class: "btn btn-primary", id: `approve-${agent.agentId}`,
         "aria-disabled": pendingReview === agent.agentId ? "true" : undefined,
         onclick: () => { if (pendingReview === null) void review(agent); } }, pendingReview === agent.agentId ? "Opening review…" : `Approve ${agent.name}`),
       h("button", { type: "button", class: "btn", id: `reject-${agent.agentId}`, "aria-label": `Reject ${agent.name}`, onclick: () => reject(agent) }, "Reject"),
-    )));
+      ));
+    });
     const serverRow = (agent) => {
       const assigned = installed.filter(({ assignedTargets }) => assignedTargets.some(({ target }) => target.kind === "agent" && target.agentId === agent.agentId));
       const state = agent.ready ? { tone: "success", label: "Connected" } : placeState({ reason: agent.reason });
@@ -153,8 +174,9 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       return h("li", { class: "item" }, mark("server"), h("div", {}, h("h2", {}, agent.name), h("p", {}, description), detail && muted(detail)),
         h("div", { class: "item-end" }, tone(state.tone, state.label)));
     };
-    return rows(pendingBoxes, approved.length > 0 ? list(approved.map(serverRow)) :
-      (pending.length === 0 && empty("No servers yet", isOwner() ? "A server appears here when a Kiroshi Agent beside it asks to join." : "Servers you have paired with Kiroshi appear here.")));
+    const firstServer = approved.length === 0 && pending.length === 0;
+    return rows(pendingBoxes, approved.length > 0 && list(approved.map(serverRow)),
+      isOwner() ? serverSetup(firstServer) : firstServer && empty("No servers yet", "Servers you have paired with Kiroshi appear here."));
   }
 
   function signOut(user) {
@@ -199,8 +221,9 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     const added = new Set(history.filter(({ kind }) => kind === "plugin.add").map(({ result }) => result.baseRevision));
     const team = configuration().base.history.filter(({ publishedBy, publishedAt, revision }) => publishedBy && publishedAt && !added.has(revision))
       .map(({ publishedBy, publishedAt, summary }) => ({ kind: "team.settings", owner: publishedBy, at: publishedAt, summary }));
+    const openRows = new Set([...page.querySelectorAll(".activity-row details[open]")].map(({ dataset }) => dataset.entry));
     const row = (entry) => {
-      const { change, owner, at, person, kind, exposure, summary } = entry;
+      const { change, owner, at, person, kind, exposure, summary, revision } = entry;
       const id = entry.pluginId ?? change?.pluginId;
       const target = change?.target;
       const targetName = (place) => place.kind === "agent" ? (agents.get(place.agentId) ?? placeName(place)) : placeName(place);
@@ -208,13 +231,18 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         change?.agentId ? (agents.get(change.agentId) ?? change.agentId) : target ? targetName(target) : "";
       const label = kind === "person.sign-out" ? `Signed ${subject} out everywhere` :
         kind === "plugin.place" ? `Changed where ${subject} runs` : [actionLabels[kind] ?? "Made a change", subject].filter(Boolean).join(" ");
-      const body = exposure?.length && h("ul", { class: "plain exposure-list" }, exposure.map((item) =>
+      const body = exposure?.length > 0 && h("ul", { class: "plain exposure-list" }, exposure.map((item) =>
         describeExposure(item, plugins, { ...item.target, label: targetName(item.target) }, targetName(item.target))));
       const stores = kind === "reach.confirm" && change.stores.map((store) => store === "agent" ? "T3 Code sign-ins kept on the server" : "Sign-ins, settings and plugin data kept by the Controller");
-      return h("li", { class: "item item-detail" }, h("div", {},
-        h("h2", {}, label),
-        owner && muted(personName(owner)), summary && muted(summary), stores && muted(listed(stores)), body,
-      ), h("div", { class: "item-end muted" }, at && time(at)));
+      const line = h("span", { class: "activity-line" },
+        h("span", {}, h("strong", {}, label), owner && h("span", { class: "activity-owner" }, personName(owner))),
+        at && h("span", { class: "muted" }, time(at)));
+      const entryKey = JSON.stringify([kind, at, revision, id, change?.agentId, person?.userId]);
+      return h("li", { class: "item activity-row" }, body || stores || summary
+        ? h("details", { "data-entry": entryKey, open: openRows.has(entryKey) },
+          h("summary", { id: `activity-${encodeURIComponent(entryKey)}` }, line),
+          h("div", { class: "activity-details" }, summary && muted(summary), stores && muted(listed(stores)), body))
+        : h("div", { class: "activity-static" }, line));
     };
     const entries = [...history, ...team].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     return entries.length ? list(entries.map(row)) : empty("Nothing yet", "Changes owners make to plugins, people and servers show up here.");
