@@ -112,6 +112,7 @@ export function createAgents({
   accounts,
   combined = false,
   localAgentKeyFile = null,
+  completeAdding = () => {},
   heartbeatMs = AGENT_HEARTBEAT_MS,
   handshakeMs = DEFAULT_HANDSHAKE_MS,
   pairTimeoutMs = DEFAULT_PAIR_TIMEOUT_MS,
@@ -1188,6 +1189,7 @@ export function createAgents({
     /** Contract `POST /v1/changes`: applies owner placement/Agent lifecycle changes through `applyChange`. */
     applyOwnerChange(user, request, callerKind = "user", apiVersion = API_VERSION) {
       const run = async () => {
+        completeAdding();
         const owners = user.owner ? [user.userId] : [];
         const before = controllerModel(owners);
         const outcome = applyChange(before, { userId: user.userId, kind: callerKind }, request, { apiVersion });

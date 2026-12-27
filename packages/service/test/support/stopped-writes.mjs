@@ -4,14 +4,14 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename } from "node:path";
 
-/** Lets `count` durable writes through and refuses the rest until `restore()`. A write is a rename into place, or the removal of `removed`. The worker host's journal is not counted, because checking a plugin's code writes it before the change begins. */
-export function stopWritesAfter(count, { removed = [] } = {}) {
+/** Lets `count` durable writes through and refuses the rest until `restore()`. A write is a rename into place, or the removal of `removed`. With `before`, the write of that name is refused as well. The worker host's journal is not counted, because checking a plugin's code writes it before the change begins. */
+export function stopWritesAfter(count, { removed = [], before = null } = {}) {
   const { renameSync, rmSync } = fs;
   const passed = [];
   let stopped = null;
   const step = (path) => {
     if (basename(path) === "worker-journal.json") return;
-    if (stopped === null && passed.length < count) return void passed.push(basename(path));
+    if (stopped === null && passed.length < count && basename(path) !== before) return void passed.push(basename(path));
     stopped ??= basename(path);
     throw new Error(`The Controller stopped before ${basename(path)}.`);
   };

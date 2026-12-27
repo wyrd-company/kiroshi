@@ -271,13 +271,12 @@ export function createPluginRoutes({
         if (typeof body !== "object" || body === null || typeof body.pluginId !== "string" || typeof body.version !== "string") {
           throw malformed("Send { pluginId, version, confirmRuntimeChange?, confirm? }.");
         }
-        const controllerModel = agents.getControllerModel(user.userId);
         const result = plugins.pinVersion(user, {
           pluginId: body.pluginId,
           version: body.version,
           confirmRuntimeChange: body.confirmRuntimeChange === true,
           ...(body.confirm !== undefined ? { confirm: body.confirm } : {}),
-          controllerModel,
+          getControllerModel: () => agents.getControllerModel(user.userId),
         });
         agents.syncAfterPluginMutation(user, "plugin.pin", result.pluginId, result.confirmedExposure);
         return [200, result];

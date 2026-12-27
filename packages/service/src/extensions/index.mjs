@@ -59,7 +59,10 @@ export function createExtensions({
   const resolvedSecretProvider = clientSecretProvider ?? (secretSource ? createSecretProvider(secretSource, { name: "oidc.client-secret", clock }) : null);
   // The plugin manager starts after configuration, which reads its schemas only when it answers a request.
   let plugins;
-  const configuration = createConfiguration({ dir, log, manifestSchemas: () => plugins.configurationSchemas() });
+  // Every other change of the records that adding a plugin writes completes an unfinished Add first.
+  let adding;
+  const completeAdding = () => adding.recover();
+  const configuration = createConfiguration({ dir, completeAdding, log, manifestSchemas: () => plugins.configurationSchemas() });
   const accounts = createAccounts({
     dir,
     issuer: settings.oidc.issuer,
@@ -76,7 +79,7 @@ export function createExtensions({
     ...(discover ? { discover } : {}),
   });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
-  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, log, ...agentOptions });
+  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, completeAdding, log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
   const controllerWorkerHost = createWorkerHost({
@@ -92,6 +95,7 @@ export function createExtensions({
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
+    completeAdding,
     log,
   });
   const hostOperations = createHostOperations({
@@ -139,7 +143,7 @@ export function createExtensions({
   });
   pairings.attachEvents(events);
   agents.attach({ pairings, events, plugins, dispatcher });
-  const adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
+  adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
   adding.recover();
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
     events.notifyAvailabilityChanged(userId);
