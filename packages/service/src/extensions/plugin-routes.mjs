@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, authorizeRead, availability, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
@@ -122,7 +122,7 @@ export function createPluginRoutes({
       (request) => {
         const verified = contractCaller(request);
         const { model, caller } = enforceRead(verified, "assignment");
-        return [200, visibleAssignment(model, caller.userId, caller.pairings)];
+        return [200, assignmentIn(visibleAssignment(model, caller.userId, caller.pairings), request.headers[VERSION_HEADER])];
       },
     ],
     [
@@ -131,7 +131,7 @@ export function createPluginRoutes({
       (request) => {
         const verified = contractCaller(request);
         const { model } = enforceRead(verified, "policies");
-        return [200, { revision: model.revision, policies: model.policies, bindings: model.bindings }];
+        return [200, policyList(model, request.headers[VERSION_HEADER])];
       },
     ],
     [

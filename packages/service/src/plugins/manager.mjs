@@ -28,6 +28,7 @@ import {
   describeBackendExposure,
   exposure as computeModelExposure,
   olderVersion,
+  pluginRelease,
   satisfiesRange,
   toInstalledPluginsModel,
   validateInstalledSet,
@@ -1026,9 +1027,9 @@ export function createPluginManager({
         for (const rel of Object.values(record.releases)) {
           if (!rel.manifest.release) continue;
           if (rel.version === record.version) {
-            releases.push(isRevoked ? { ...rel.manifest.release, operations: [] } : rel.manifest.release);
+            releases.push(isRevoked ? { ...pluginRelease(rel.manifest), operations: [] } : pluginRelease(rel.manifest));
           } else if (rel.trust.revokedAt === null) {
-            releases.push(rel.manifest.release);
+            releases.push(pluginRelease(rel.manifest));
           }
         }
         entries.push({
