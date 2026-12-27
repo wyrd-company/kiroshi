@@ -47,7 +47,9 @@ export async function world(t) {
     async again({ state, port, from = null, combinedServer = null }) {
       if (from) cpSync(from, state, { recursive: true });
       const controller = await start({ stateDir: state, listenPort: port, combinedServer });
-      await waitFor(() => controller.api("auth/session").then(() => true, () => false), { label: "the Controller answers" });
+      // Enough requests at once to use every idle connection, because one that is dead fails its request.
+      const answered = async () => (await Promise.allSettled(Array.from({ length: 8 }, () => controller.api("auth/session")))).every(({ status }) => status === "fulfilled");
+      await waitFor(answered, { label: "the Controller answers" });
       return controller;
     },
     async session(controller, sub, name) {
