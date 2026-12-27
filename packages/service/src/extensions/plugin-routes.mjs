@@ -271,12 +271,11 @@ export function createPluginRoutes({
     [
       "DELETE",
       /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)$/u,
-      (request, [pluginId]) => {
+      async (request, [pluginId]) => {
         const { user } = authenticate(request);
-        const policies = agents.getPoliciesSnapshot();
-        const result = plugins.removePlugin(user, { pluginId, policies });
+        await agents.applyOwnerChange(user, { change: { kind: "plugin.remove", pluginId } });
         agents.syncAfterPluginMutation(user, "plugin.remove", pluginId);
-        return [200, result];
+        return [200, { removed: pluginId }];
       },
     ],
     [

@@ -311,6 +311,12 @@ export function createPluginManager({
     if (error !== undefined) throw new PluginLifecycleError(409, error.code, error.message, error);
   }
 
+  /** Refuses to remove a plugin that an owner's policy includes or another installed plugin depends on. */
+  function assertRemovable({ pluginId, policies }) {
+    const check = checkPluginRemoval({ pluginId, installed: installedSummaryList(), policies });
+    if (!check.ok) throw new PluginLifecycleError(409, check.error.code, check.error.message, check.error);
+  }
+
   /** Keeps the working pin when a release's settings schema contradicts the latest team base. */
   function assertConfigurationCompatible(manifest) {
     const conflicts = configurationConflicts(manifest);
@@ -809,20 +815,15 @@ export function createPluginManager({
       };
     },
 
+    assertRemovable,
+
     /**
      * Removes an installed plugin unless a policy still references it or another installed plugin
      * depends on it. On refusal, preserves the entire working set unchanged.
      */
     removePlugin(actor, { pluginId, policies = [] } = {}) {
       assertOwner(actor, "remove an installed plugin");
-      const check = checkPluginRemoval({
-        pluginId,
-        installed: installedSummaryList(),
-        policies,
-      });
-      if (!check.ok) {
-        throw new PluginLifecycleError(409, check.error.code, check.error.message, check.error);
-      }
+      assertRemovable({ pluginId, policies });
       delete pluginStore.plugins[pluginId];
       pinEpoch += 1;
       savePlugins();
