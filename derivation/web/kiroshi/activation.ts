@@ -798,15 +798,16 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   /**
    * Says how each server that the person's plugins wait for stands, and connects those that can be. A server
    * is tried once in each situation, so an attempt that failed is repeated only when something about it changes.
+   * An attempt is dropped once its server waits no longer, leaves the window or belongs to another session.
    */
   function updateServers(): void {
-    const waiting = state.status === "signed-in" ? waitingServers : [];
-    for (const environmentId of attempts.keys()) if (!waiting.some((server) => server.environmentId === environmentId)) attempts.delete(environmentId);
-    const serverConnections = waiting.flatMap((entry): readonly ServerConnection[] => {
+    const waiting = (state.status === "signed-in" ? waitingServers : []).flatMap((entry) => {
+      const server = windowServers.find((candidate) => candidate.environmentId === entry.environmentId);
+      return server ? [{ entry, server }] : [];
+    });
+    for (const environmentId of attempts.keys()) if (!waiting.some(({ entry }) => entry.environmentId === environmentId)) attempts.delete(environmentId);
+    const serverConnections = waiting.map(({ entry, server: { label, connected } }): ServerConnection => {
       const { environmentId, plugins, reason } = entry;
-      const server = windowServers.find((candidate) => candidate.environmentId === environmentId);
-      if (!server) return [];
-      const { label, connected } = server;
       const situation = JSON.stringify([entry, connected]);
       let attempt = attempts.get(environmentId);
       if (attempt?.situation !== situation && !connecting.has(environmentId)) {
@@ -815,7 +816,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         if (reason === undefined && connected) void connectServer(environmentId, attempt);
       }
       const stands = reason === undefined && !connected ? "server_offline" : reason === undefined || reason === "reconciling" ? "connecting" : reason;
-      return [Object.freeze({ environmentId, label, plugins, state: stands, ...attempt?.problem })];
+      return Object.freeze({ environmentId, label, plugins, state: stands, ...attempt?.problem });
     });
     if (serverConnections.length + state.serverConnections.length > 0) emitState({ serverConnections: Object.freeze(serverConnections) });
   }
@@ -825,9 +826,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     connecting.add(environmentId);
     try {
       const link = await makeLink!(environmentId);
-      // The person can have turned the plugin off or signed out meanwhile. The link then goes nowhere and expires.
+      // The attempt can have been dropped meanwhile. The link then goes nowhere and expires.
       if (attempts.get(environmentId) === attempt) {
-        const { status, body } = await request("pairings", { method: "POST", body: { environmentId, link } });
+        const { status, body } = await request("pairings", { method: "POST", body: { environmentId, link }, redirect: "error" });
         const error = (body as { readonly error?: { readonly code?: string; readonly message?: string } } | null)?.error;
         if (status !== 201 && error?.code !== "already_paired") attempt.problem = { state: "failed", message: error?.message ?? `The Kiroshi Controller answered HTTP ${status}.` };
       }
@@ -1142,6 +1143,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     loadAccountHidden(origin, user.userId);
 
     sessionToken = token;
+    waitingServers = [];
     remember({ session: token, account: user.userId, signIn: undefined });
     emitState({
       status: "signed-in",
@@ -1150,6 +1152,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       hiddenContributions: Object.freeze([...hiddenSet].sort()),
       lastError: null,
     });
+    updateServers();
     await refresh();
     if (closed || expectedGen !== authGeneration || token !== sessionToken) return false;
     connectEvents(expectedGen);
@@ -1237,7 +1240,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
-  async function request(path: string, { method = "GET", body }: { readonly method?: string; readonly body?: unknown } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
+  async function request(path: string, { method = "GET", body, redirect }: { readonly method?: string; readonly body?: unknown; readonly redirect?: "error" } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
     const token = sessionToken;
     if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
     if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
@@ -1247,6 +1250,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         method,
         headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(redirect === undefined ? {} : { redirect }),
       });
     } catch {
       // The activation request fails the same way and suspends the plugins until the service answers.
