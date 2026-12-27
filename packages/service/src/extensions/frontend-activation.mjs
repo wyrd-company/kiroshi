@@ -42,6 +42,9 @@ const FRONTEND_CONTENT_TYPES = {
   ".json": "application/json; charset=utf-8",
 };
 
+/** The plugins placed beside an Agent's server. One that waits for approval has those it gets with it. */
+export const placedBeside = (model, agent) => assignedPlugins(model, { ...agent, state: "approved" });
+
 const normalizeRel = (value) => value.replace(/^\.\//u, "");
 
 function isSafeRelativePath(relPath) {
@@ -335,11 +338,10 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       const agents = model.agents.filter(({ server, state }) => server.environmentId === environmentId && state !== "revoked");
       const agent = agents.find(({ state }) => state === "approved") ?? agents[0];
       if (agent === undefined || userPairings.some((pairing) => pairing.holder === agent.agentId && pairing.environmentId === environmentId)) return [];
-      const approved = { ...agent, state: "approved" };
-      const placed = assignedPlugins(model, approved);
+      const placed = placedBeside(model, agent);
       const waiting = model.plugins.filter((plugin) => {
         if (!enabled.includes(plugin.pluginId) || !placed.has(plugin.pluginId) || pinnedRelease(plugin).revoked) return false;
-        const { reason } = placementStatus(model, plugin, agentTarget(agent), approved);
+        const { reason } = placementStatus(model, plugin, agentTarget(agent), { ...agent, state: "approved" });
         // Approving an Agent also confirms what runs beside its server.
         return reason !== "incompatible" && (reason !== "exposure_unconfirmed" || agent.state === "pending");
       });
