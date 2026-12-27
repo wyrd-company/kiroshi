@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createPluginPages } from "../src/extensions/ui/plugin-pages.js";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
-import { ago, codeCanRead, placeState, pluginState } from "../src/extensions/ui/words.js";
+import { accessText, ago, codeCanRead, placeState, pluginState } from "../src/extensions/ui/words.js";
 import { PLUGIN, records, SERVERS, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
@@ -19,6 +19,11 @@ import { applyOwnerChange, installLocalPlugin, waitFor } from "./support/policy-
 const ADVANCED_WORDS = /\b(polic(y|ies)|bindings?|pin(s|ned)?|layers?|revisions?)\b/iu;
 const TITLES = { configuration: { title: "Link Titles", description: "Shows what a link leads to.", settings: { label: { type: "string" } } } };
 const LISTED = "/controller/plugins/add/npm/@example/kiroshi-links";
+
+test("permissions distinguish calls to this plugin from calls to another one", () => {
+  assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
+  assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");
+});
 
 /** A browser window of a person on the plugin pages, with everything it showed checked for words it must not say. */
 async function openWindow(t, controller, session) {

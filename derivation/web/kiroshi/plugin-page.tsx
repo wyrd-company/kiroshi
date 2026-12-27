@@ -22,14 +22,14 @@ import { Banner, leavePluginPage, PluginMark, pluginRoute, pluginSettings, Repai
 import { ContributionView } from "./ThreadContributions.tsx";
 
 /** Permissions in words. `allowed` says which ones the person has allowed. */
-function Permissions({ access, allowed }: { access: readonly string[]; allowed: (name: string) => boolean }) {
+function Permissions({ pluginId, access, allowed }: { pluginId: string; access: readonly string[]; allowed: (name: string) => boolean }) {
   return (
     <ul className="space-y-2 text-sm">
       {access.map((name) => (
         <li key={name} className="flex items-start gap-2" data-kiroshi-access={name}>
           {allowed(name) ? <CheckIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <CircleDashedIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
           <span className="min-w-0 wrap-anywhere">
-            {accessText(name)}
+            {accessText(name, pluginId)}
             {allowed(name) ? null : <span className="sr-only"> (not allowed yet)</span>}
           </span>
         </li>
@@ -67,7 +67,7 @@ function AccessRequest({ plugin, title, missing, disabled, error }: { plugin: In
     <SettingsSection title="Waiting for you" data-kiroshi-access-request="">
       <div className="space-y-3 px-3 py-4 sm:px-4">
         <h3 dir="auto" className="text-sm font-medium">{wants}</h3>
-        <Permissions access={missing} allowed={() => true} />
+        <Permissions pluginId={plugin.pluginId} access={missing} allowed={() => true} />
         <div className="flex flex-wrap items-center gap-2">
           <Button className={BUSY} disabled={disabled} aria-disabled={busy || undefined} onClick={() => run(() => pluginSettings().setGrants(plugin.pluginId, missing, true))}>
             Allow
@@ -119,7 +119,7 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
     <SettingsSection title="What it can do" data-kiroshi-access-section="">
       {required.length > 0 ? (
         <div className="px-3 py-3 sm:px-4">
-          <Permissions access={required} allowed={(name) => !missing.includes(name)} />
+          <Permissions pluginId={plugin.pluginId} access={required} allowed={(name) => !missing.includes(name)} />
         </div>
       ) : null}
       {missing.length > asked.length ? (
@@ -146,14 +146,15 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
       ) : null}
       {optional.map((name) => {
         const allowed = plugin.userGrants.includes(name);
+        const label = accessText(name, plugin.pluginId);
         return (
           <SettingsRow
             key={name}
-            title={accessText(name)}
+            title={label}
             description="Optional. The plugin works without it."
             data-kiroshi-access={name}
             control={
-              <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} aria-label={`${allowed ? "Stop allowing" : "Allow"}: ${accessText(name)}`} onClick={change([name], !allowed)}>
+              <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} aria-label={`${allowed ? "Stop allowing" : "Allow"}: ${label}`} onClick={change([name], !allowed)}>
                 {allowed ? "Stop allowing" : "Allow"}
               </Button>
             }

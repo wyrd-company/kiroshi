@@ -186,8 +186,10 @@ test("a place says what stops the plugin there, to an owner and to everybody els
 });
 
 test("permissions and publishers in words", () => {
-  assert.equal(accessText("connection.call:issues"), "Call an external service (issues)");
-  assert.equal(accessText("future.power"), "future.power");
+  assert.equal(accessText("connection.call:issues", "example.notes"), "Call an external service (issues)");
+  assert.equal(accessText("future.power", "example.notes"), "future.power");
+  assert.equal(accessText("plugin.invoke:example.notes", "example.notes"), "Run another part of this plugin");
+  assert.equal(accessText("plugin.invoke:example.links", "example.notes"), "Run another plugin (example.links)");
   assert.equal(publisherOf(installed("notes")), "acme");
   assert.equal(publisherOf(installed("notes", { packageName: "notes" })), undefined);
   assert.equal(publisherOf(installed("notes", { packageName: "notes", source: { owner: { kind: "maintainers", names: ["mira", "sol"] } } })), "mira and sol");

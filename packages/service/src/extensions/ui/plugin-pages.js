@@ -413,7 +413,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
       const users = h("fieldset", {}, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => choice("radio", { id: `use-${use}`, name: "use", checked: chosen.use === use, onchange: () => (chosen.use = use) }, label, text)));
       const { required, optional } = staged.access;
-      const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access))));
+      const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access, plugin.pluginId))));
       return h(
         "form",
         { class: "columns", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void add(); } },
