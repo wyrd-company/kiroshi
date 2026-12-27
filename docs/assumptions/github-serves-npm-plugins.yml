@@ -1,0 +1,9 @@
+$schema: https://refinery.systems/ontology/assumption
+description: >-
+  With a classic personal access token that can read packages, GitHub lists an organization's npm packages and serves each package's metadata, its `kiroshi` manifest and its tarball with a SHA-512 integrity hash.
+end-descendant-type: behavior
+evidence:
+  - >-
+      On 2026-12-26 UTC `GET https://api.github.com/orgs/<organization>/packages?package_type=npm` answered 401 without a login and listed the organization's packages to a GitHub App with access. `https://npm.pkg.github.com` answered 401 without a login for a public package, and 403 to the App.
+  - >-
+      Confirm with a token that has `read:packages`: list an organization's packages, read one package's metadata, and download its tarball. Record whether the download redirects to another origin and whether the metadata has `dist.integrity`. A missing integrity hash disproves the assumption for that package.
