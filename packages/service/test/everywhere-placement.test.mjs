@@ -42,7 +42,7 @@ test("an everywhere binding keeps to its caller's API version and starts nothing
     session,
     writePluginPackage(
       join(scratch, "pkg"),
-      { name: "@example/host", version: "1.0.0", type: "module", engines: { node: ">=26" }, kiroshi: { pluginId: "example.host", hostApi: "^1.0.0", places: ["server"], backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.0", operations: [] } } },
+      { name: "@example/host", version: "1.0.0", type: "module", engines: { node: ">=26" }, kiroshi: { pluginId: "example.host", hostApi: "^1.0.0", places: ["server"], backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.3", operations: [] } } },
       { "backend.mjs": "export function invoke() { return [0, {}]; }\nexport function resume(outcome) { return [0, outcome]; }\n" },
     ),
   );
