@@ -1,0 +1,355 @@
+// Settings → Plugins as a person uses it: the list, a page for each plugin, and the way between them, with
+// Kiroshi's own runtime behind it and a made-up Controller. It runs with upstream's browser suite.
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useLocation } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { afterAll, afterEach, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+// Without this, the stock settings scope keeps looking for a T3 Code server.
+vi.mock(import("../../state/environments"), async (original) => ({ ...(await original()), useEnvironments: (() => ({ environments: [] })) as never }));
+
+import "../../index.css";
+import { SettingsBreadcrumb } from "../../components/settings/SettingsBreadcrumb";
+import { SidebarProvider } from "../../components/ui/sidebar";
+import { render, stubGlobal } from "../../../test/render";
+import { getKiroshiActivation } from "./activation.ts";
+import { setKiroshiDefinitions } from "./registry-store.ts";
+import { KiroshiPluginsNavItem, KiroshiPluginsSettingsPage } from "./settings-page.tsx";
+import { KiroshiSidebarLine } from "./sign-in.tsx";
+import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
+
+const CONTROLLER = "http://127.0.0.1:3780";
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const server = (label: string, reason?: string, paired = true) => ({ target: { kind: "agent", agentId: `agent-${label}`, environmentId: `env-${label}`, label }, status: reason ? "inactive" : "active", ...(reason ? { reason } : {}), paired });
+const onController = { target: { kind: "controller" }, status: "active", paired: true };
+
+interface Installed {
+  readonly pluginId: string;
+  userGrants: string[];
+  readonly [key: string]: unknown;
+}
+
+/** Five installed plugins: one works, one is off, one waits for a permission, one is offline, and one has a setting. */
+function team() {
+  const plugin = (pluginId: string, title: string, { required = [], optional = [], granted = required, places = [onController], settings = {} }: { required?: string[]; optional?: string[]; granted?: string[]; places?: unknown[]; settings?: object } = {}) => ({
+    pluginId, title, version: "1.2.0", packageName: `@northwind/${pluginId}`, hasFrontend: true, access: { required, optional }, userGrants: granted, trust: { revokedAt: null }, assignedTargets: places, configuration: { title, description: `What ${title} does.`, settings },
+  });
+  return [
+    plugin("issue-links", "Issue Links", { places: [onController, server("build box", "agent_disconnected")] }),
+    plugin("deploy-status", "Deploy Status", { required: ["thread.read"], granted: [] }),
+    plugin("standup-notes", "Standup Notes", { required: ["thread.read", "state.write"], optional: ["thread.command"], granted: [] }),
+    plugin("host-monitor", "Host Monitor", { places: [server("build box", "agent_disconnected")] }),
+    plugin("branch-names", "<b>Branch</b> Names", { settings: { prefix: { type: "string", title: "Prefix", description: "Starts every branch." } } }),
+  ];
+}
+
+function fakeController({ owner = false, plugins = team() as Installed[] } = {}) {
+  const world = {
+    plugins,
+    off: new Set(["deploy-status"]),
+    layers: [] as { id: string; name: string; plugins: Record<string, { enabled: boolean; settings?: Record<string, unknown> }> }[],
+    conflicts: [] as unknown[],
+    down: false,
+    revision: 1,
+    requests: [] as string[],
+  };
+  const configuration = () => {
+    const effective = Object.fromEntries(world.plugins.map(({ pluginId }) => [pluginId, { enabled: !world.off.has(pluginId), settings: {} as Record<string, unknown>, provenance: { enabled: null, settings: {} } }]));
+    for (const layer of world.layers) for (const [id, entry] of Object.entries(layer.plugins)) Object.assign(effective[id]!, { enabled: entry.enabled, settings: { ...effective[id]!.settings, ...entry.settings } });
+    return {
+      base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } } },
+      session: { latestBaseRevision: 1, rolledBack: false },
+      personal: { revision: world.revision, layers: world.layers },
+      schemas: Object.fromEntries(world.plugins.map(({ pluginId, configuration: declared }) => [pluginId, declared])),
+      effective: { baseRevision: 1, personalRevision: world.revision, plugins: effective },
+      conflicts: world.conflicts,
+    };
+  };
+  const user = { userId: "ana", name: "Ana Lee", email: "ana@example.com", owner };
+  const answer = async (input: unknown, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), CONTROLLER);
+    const method = init?.method ?? "GET";
+    if (method !== "GET") world.requests.push(`${method} ${pathname} ${String(init?.body)}`);
+    if (pathname === "/kiroshi-config.json") return json({ kind: "kiroshi-service-configuration", version: 1, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
+    if (world.down) throw new TypeError("Failed to fetch");
+    if (pathname === "/api/auth/session") return json({ user });
+    if (pathname === "/api/auth/sign-out") return json({});
+    if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: [], suspended: [] });
+    if (pathname === "/api/plugins") return json({ plugins: world.plugins });
+    if (pathname === "/api/configuration/preview") return json({ conflicts: [] });
+    if (pathname === "/api/configuration/personal") {
+      world.conflicts = [];
+      world.layers = (JSON.parse(String(init?.body)) as { layers: typeof world.layers }).layers;
+      world.revision += 1;
+      return json({ configuration: configuration() });
+    }
+    if (pathname === "/api/configuration") return json(configuration());
+    const grants = /^\/api\/plugins\/([^/]+)\/grants$/u.exec(pathname);
+    if (grants) {
+      const plugin = world.plugins.find(({ pluginId }) => pluginId === grants[1])!;
+      const { access } = JSON.parse(String(init?.body)) as { access: string[] };
+      plugin.userGrants = method === "POST" ? [...new Set([...plugin.userGrants, ...access])] : plugin.userGrants.filter((name) => !access.includes(name));
+      return json({ granted: plugin.userGrants });
+    }
+    return json({ error: { message: `No ${method} ${pathname}` } }, 404);
+  };
+  return { world, answer };
+}
+
+/** Settings as the window frames it: the entry in the navigation, the breadcrumb and the page. */
+function openSettings(path = "/settings/plugins", beside: ReactNode = null) {
+  const Frame = () => {
+    const pathname = useLocation({ select: (location) => location.pathname });
+    return (
+      <SidebarProvider className="bg-background text-foreground">
+        <nav aria-label="Settings sections" className="w-56">
+          <KiroshiPluginsNavItem labelHidden={false} onOpen={() => undefined} />
+        </nav>
+        <main className="flex h-52 min-w-0 flex-1 flex-col">
+          <SettingsBreadcrumb pathname={pathname} />
+          <Outlet />
+        </main>
+        <KiroshiSidebarLine />
+        {beside}
+      </SidebarProvider>
+    );
+  };
+  const root = createRootRoute({ component: Frame });
+  const routes = ["/settings/plugins", "/settings/plugins/$pluginId"].map((route) => createRoute({ getParentRoute: () => root, path: route, component: KiroshiPluginsSettingsPage }));
+  const router = createRouter({ routeTree: root.addChildren(routes), history: createMemoryHistory({ initialEntries: [path] }) });
+  return render(<RouterProvider router={router as never} />, { router: false });
+}
+
+let controller = fakeController();
+const globals = [
+  stubGlobal("fetch", (input: unknown, init?: RequestInit) => controller.answer(input, init)),
+  // No events: the page has to be right from what it loads.
+  stubGlobal("WebSocket", class { addEventListener() {} send() {} close() {} }),
+];
+afterAll(() => globals.forEach((stubbed) => stubbed[Symbol.dispose]()));
+// The runtime takes the window's fetch when it is made. It is one for the window, so each test signs in to it again.
+const activation = getKiroshiActivation();
+
+async function signIn(options?: Parameters<typeof fakeController>[0]) {
+  await page.viewport(1280, 900);
+  controller = fakeController(options);
+  await activation.start();
+  expect(await activation.setSession("a-session")).toBe(true);
+}
+
+afterEach(async () => {
+  controller.world.down = false;
+  await activation.signOut();
+});
+
+const listed = (container: HTMLElement) =>
+  [...container.querySelectorAll("[data-kiroshi-plugin]")].map((row) => [row.querySelector("h3"), row.querySelector("p"), row.querySelector("[data-slot=badge]"), row.querySelector("a")].map((part) => part?.textContent));
+
+it("finds what is wrong with each of five plugins from the list, and fixes one", async () => {
+  await signIn();
+  await using screen = await openSettings();
+  await expect.element(screen.getByRole("heading", { name: "Standup Notes" })).toBeVisible();
+  expect(listed(screen.container)).toEqual([
+    ["Standup Notes", "It waits until you allow what it wants to do.", "Needs permission", "Review"],
+    // A name is text that somebody else wrote.
+    ["<b>Branch</b> Names", "What <b>Branch</b> Names does.", "On", "Settings"],
+    ["Deploy Status", "What Deploy Status does.", "Off", "Settings"],
+    ["Host Monitor", "Runs on build box, which cannot be reached. It comes back by itself.", "Offline", "Settings"],
+    ["Issue Links", "Not on build box, which is offline.", "On", "Settings"],
+  ]);
+  const mark = screen.getByText("Something needs you");
+  expect(mark.elements()).toHaveLength(1);
+
+  await screen.getByRole("link", { name: "Review: Standup Notes" }).click();
+  const heading = screen.getByRole("heading", { level: 1, name: "Standup Notes" });
+  await expect.element(heading).toHaveFocus();
+  await expect.element(screen.getByRole("navigation", { name: "Settings breadcrumb" })).toHaveTextContent("Settings/Plugins/Standup Notes");
+  await expect.element(screen.getByRole("heading", { name: "Standup Notes wants to" })).toBeVisible();
+  // Only what it requires is asked for. The rest waits below, as a choice.
+  expect([...screen.container.querySelectorAll("[data-kiroshi-access-request] li")].map((item) => item.textContent)).toEqual(["Read the thread you use it in", "Save data for you"]);
+  await expect.element(screen.getByRole("button", { name: "Allow: Act in the thread you use it in" })).toBeVisible();
+
+  await screen.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.element(screen.getByText("You allowed this")).toBeVisible();
+  expect(controller.world.requests.filter((request) => request.includes("/grants"))).toEqual(['POST /api/plugins/standup-notes/grants {"access":["thread.read","state.write"]}']);
+  await expect.element(heading).toHaveFocus();
+  expect(mark.elements()).toHaveLength(0);
+
+  await screen.getByRole("link", { name: "Plugins" }).click();
+  const back = screen.getByRole("link", { name: "Settings: Standup Notes" });
+  await expect.element(back).toHaveFocus();
+  expect(listed(screen.container).at(-1)).toEqual(["Standup Notes", "What Standup Notes does.", "On", "Settings"]);
+});
+
+it("turns a plugin off instead, and takes a permission back", async () => {
+  await signIn();
+  await using screen = await openSettings("/settings/plugins/standup-notes");
+  const use = screen.getByRole("switch", { name: "Use Standup Notes" });
+  await screen.getByRole("button", { name: "Turn it off" }).click();
+  await expect.element(use).not.toBeChecked();
+  await expect.element(screen.getByText("Standup Notes wants to")).not.toBeInTheDocument();
+  expect(controller.world.requests.some((request) => request.includes("/grants"))).toBe(false);
+
+  await use.click();
+  await screen.getByRole("button", { name: "Allow", exact: true }).click();
+  await screen.getByRole("button", { name: "Allow: Act in the thread you use it in" }).click();
+  await screen.getByRole("button", { name: "Stop allowing", exact: true }).click();
+  await expect.element(screen.getByText("Standup Notes wants to")).toBeVisible();
+  // The button is gone, and the keyboard goes on from the top of the page.
+  await expect.element(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  expect(controller.world.requests.at(-1)).toBe('DELETE /api/plugins/standup-notes/grants {"access":["thread.read","state.write"]}');
+  expect(controller.world.plugins[2]!.userGrants).toEqual(["thread.command"]);
+});
+
+it("names the server an offline plugin waits for, and its settings still save", async () => {
+  await signIn();
+  await using screen = await openSettings("/settings/plugins/host-monitor");
+  await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
+  await expect.element(screen.getByText("Runs on build box")).toBeVisible();
+  await expect.element(screen.getByText("Version 1.2.0, by northwind")).toBeVisible();
+  await screen.getByRole("switch", { name: "Use Host Monitor" }).click();
+  await expect.element(screen.getByText("Waiting for build box")).not.toBeInTheDocument();
+  expect(controller.world.layers[0]!.plugins["host-monitor"]!.enabled).toBe(false);
+});
+
+it("opens a page at its top, also from the end of a long list", async () => {
+  await signIn();
+  await using screen = await openSettings();
+  const last = screen.getByRole("link", { name: "Settings: Issue Links" });
+  await expect.element(last).toBeVisible();
+  const scrolled = () => screen.container.querySelector("[data-settings-page-scroll]")!.scrollTop;
+  last.element().scrollIntoView();
+  expect(scrolled()).toBeGreaterThan(0);
+  await last.click();
+  await expect.element(screen.getByRole("heading", { level: 1, name: "Issue Links" })).toHaveFocus();
+  const box = screen.container.querySelector("[data-settings-page-scroll]")!;
+  expect(box.scrollHeight).toBeGreaterThan(box.clientHeight);
+  expect(scrolled()).toBe(0);
+  await screen.getByRole("link", { name: "Plugins" }).click();
+  await expect.element(last).toHaveFocus();
+});
+
+it("says who chose a setting and undoes a change", async () => {
+  await signIn();
+  await using screen = await openSettings("/settings/plugins/branch-names");
+  await screen.getByRole("textbox", { name: "Prefix" }).fill("ana/");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Changed by you", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Undo my change: Prefix" }).click();
+  await expect.element(screen.getByText("Changed by you", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox", { name: "Prefix" })).toHaveValue("");
+  // The focus stays on the setting whose button is gone.
+  expect(document.activeElement?.getAttribute("data-kiroshi-setting")).toBe("prefix");
+
+  await screen.getByRole("switch", { name: "Use <b>Branch</b> Names" }).click();
+  await screen.getByRole("button", { name: "Reset <b>Branch</b> Names to team defaults" }).click();
+  await expect.element(screen.getByRole("switch", { name: "Use <b>Branch</b> Names" })).toBeChecked();
+  await expect.element(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+});
+
+it("draws a plugin's own section on that plugin's page alone", async () => {
+  await signIn();
+  const mounted: unknown[] = [];
+  const mount = ({ element, scope }: { element: HTMLElement; scope: { pluginId: string } }) => {
+    mounted.push(scope.pluginId);
+    element.textContent = "Drawn by the plugin";
+  };
+  const definition = { pluginId: "issue-links", contractVersion: "1.1", contributions: [{ point: "settings-section", id: "repositories", title: "Repositories", mount }] };
+  setKiroshiDefinitions([{ source: "issue-links@1.2.0", definition }]);
+  {
+    await using screen = await openSettings("/settings/plugins/issue-links");
+    await expect.element(screen.getByText("Drawn by the plugin")).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Repositories" })).toBeVisible();
+    expect(mounted).toEqual(["issue-links"]);
+  }
+  await using screen = await openSettings("/settings/plugins/host-monitor");
+  await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
+  await expect.element(screen.getByText("Drawn by the plugin")).not.toBeInTheDocument();
+});
+
+it("pauses the plugins and keeps their pages readable while the Controller does not answer", async () => {
+  await signIn();
+  await using screen = await openSettings();
+  await expect.element(screen.getByRole("heading", { name: "Host Monitor" })).toBeVisible();
+  controller.world.down = true;
+  await activation.refresh();
+  await expect.element(screen.getByText("Kiroshi does not answer")).toBeVisible();
+  expect(listed(screen.container).map(([name, , state]) => [name, state])).toEqual([["<b>Branch</b> Names", "Paused"], ["Deploy Status", "Off"], ["Host Monitor", "Paused"], ["Issue Links", "Paused"], ["Standup Notes", "Paused"]]);
+  await screen.getByRole("link", { name: "Settings: Standup Notes" }).click();
+  await expect.element(screen.getByRole("switch", { name: "Use Standup Notes" })).toHaveAttribute("aria-disabled", "true");
+  await expect.element(screen.getByRole("button", { name: "Allow", exact: true })).toBeDisabled();
+  controller.world.down = false;
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByText("Kiroshi does not answer")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Allow", exact: true })).toBeEnabled();
+});
+
+it("leads to the settings that need a repair, and saves them", async () => {
+  await signIn();
+  controller.world.layers = [{ id: "personal", name: "Personal", plugins: { "branch-names": { enabled: true, settings: { prefix: "a much too long prefix" } } } }];
+  controller.world.conflicts = [{ code: "invalid_setting_value", layerName: "Personal", pluginId: "branch-names", setting: "prefix", message: "At most 10 characters." }];
+  await using screen = await openSettings();
+  await expect.element(screen.getByText("Some of your settings are not in use")).toBeVisible();
+  expect(listed(screen.container)[0]).toEqual(["<b>Branch</b> Names", "Some of your settings for it are not in use.", "On", "Review"]);
+  await screen.getByRole("link", { name: "<b>Branch</b> Names", exact: true }).click();
+  await expect.element(screen.getByText("At most 10 characters.")).toBeVisible();
+  await screen.getByRole("textbox", { name: "Prefix" }).fill("ana/");
+  await userEvent.keyboard("{Enter}");
+  await screen.getByRole("button", { name: "Save changes" }).click();
+  await expect.element(screen.getByText("Some of your settings are not in use")).not.toBeInTheDocument();
+  expect(controller.world.layers[0]!.plugins["branch-names"]!.settings).toEqual({ prefix: "ana/" });
+});
+
+it("says that an owner stopped a plugin, and does not ask to allow it again", async () => {
+  await signIn();
+  Object.assign(controller.world.plugins[0]!, { trust: { revokedAt: "2026-01-01T00:00:00Z" }, assignedTargets: [{ ...onController, status: "inactive", reason: "reconciling" }] });
+  await using screen = await openSettings("/settings/plugins/issue-links");
+  await expect.element(screen.getByText(/no longer trusts this version/u)).toBeVisible();
+  await expect.element(screen.getByText("Stopped")).toBeVisible();
+  await expect.element(screen.getByText("Installing")).not.toBeInTheDocument();
+});
+
+it("counts a hidden widget in Settings and nowhere else", async () => {
+  await signIn();
+  const mount = ({ element }: { element: HTMLElement }) => void (element.textContent = "Deployed to staging");
+  setKiroshiDefinitions([{ source: "deploy-status@1.2.0", definition: { pluginId: "deploy-status", contractVersion: "1.0", contributions: [{ point: "thread-details-widget", id: "state", title: "Deployment", mount }] } }]);
+  const details = <KiroshiDetailsWidgets thread={{ environmentId: "env-studio", threadId: "thread-1" } as never} projectId={null} isServerThread />;
+  await using screen = await openSettings("/settings/plugins", details);
+  await expect.element(screen.getByText("Deployed to staging")).toBeVisible();
+  await screen.getByRole("button", { name: "Hide Deployment" }).click();
+  await expect.element(screen.getByText("Deployed to staging")).not.toBeInTheDocument();
+  expect(screen.container.querySelector("[data-kiroshi-details-widgets]")).toBeNull();
+  await expect.element(screen.getByText("You hid 1 plugin widget.")).toBeVisible();
+  await screen.getByRole("button", { name: "Show all" }).click();
+  await expect.element(screen.getByText("Deployed to staging")).toBeVisible();
+});
+
+it("sends owners to the Controller's page, and tells everybody else who adds plugins", async () => {
+  await signIn({ owner: true, plugins: [] });
+  {
+    await using screen = await openSettings();
+    await expect.element(screen.getByText("No plugins yet")).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Add plugin" })).toHaveAttribute("href", `${CONTROLLER}/controller/plugins/add`);
+    await expect.element(screen.getByRole("link", { name: "Manage plugins" })).toHaveAttribute("href", `${CONTROLLER}/controller`);
+  }
+  await activation.signOut();
+  await signIn({ plugins: [] });
+  await using screen = await openSettings();
+  await expect.element(screen.getByText("Plugins show up here once a service owner adds them.")).toBeVisible();
+  expect(screen.getByRole("link").elements()).toHaveLength(0);
+});
+
+it("shows the line in the sidebar only while there is a sign-in to start", async () => {
+  await signIn();
+  await using screen = await openSettings("/settings/plugins/host-monitor");
+  await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
+  const line = () => screen.container.querySelector("[data-kiroshi-sidebar-line]");
+  expect(line()).toBeNull();
+  await activation.signOut();
+  await vi.waitFor(() => expect(line()?.textContent).toContain("Sign in to Kiroshi"));
+  // The page asks for the sign-in too, and is this plugin's page again after it.
+  await expect.element(screen.getByText("Sign in to use plugins")).toBeVisible();
+  await signIn();
+  await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
+  expect(line()).toBeNull();
+});
