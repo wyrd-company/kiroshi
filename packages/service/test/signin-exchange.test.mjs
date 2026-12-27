@@ -307,6 +307,35 @@ test("starts beyond a limit and an unreachable provider are answered as unavaila
   }
 });
 
+test("a provider the Controller has reached before is asked again at every start, for five seconds at most", async () => {
+  const service = await start();
+  try {
+    const waiting = await service.begin("page");
+    const { state } = provider;
+    const refused = async (client) => {
+      const { status, body } = await service.call("auth/sign-in", { method: "POST", body: { client } });
+      return [status, body.error?.code, body.error?.reason];
+    };
+    const unreachable = [503, "unavailable", "identity_provider_unreachable"];
+    state.outage = "down";
+    assert.deepEqual([await refused("desktop"), await refused("page")], [unreachable, unreachable]);
+    state.outage = "silent";
+    const asked = Date.now();
+    const silent = refused("page");
+    // Somebody who is at the provider already comes back while the start still waits, and finishes.
+    await new Promise((done) => setTimeout(done, 100));
+    state.outage = null;
+    const { returnValue } = await service.browse(waiting);
+    assert.equal((await service.finish(waiting.attemptId, { secret: waiting.secret, returnValue })).body.status, "signed_in");
+    assert.deepEqual(await silent, unreachable);
+    assert.ok(Date.now() - asked < 8_000, `the start gave up after ${Date.now() - asked} ms`);
+    assert.ok((await service.begin("desktop")).attemptId, "a start works again once the provider is back");
+  } finally {
+    provider.state.outage = null;
+    await service.stop();
+  }
+});
+
 test("the callback page opens the link by itself with the Controller's own script, also at another address", async () => {
   const service = await start((port) => ({ listen: `0.0.0.0:${port}`, "oidc-redirect-uri": `http://127.0.0.2:${port}/oauth/callback` }));
   try {
