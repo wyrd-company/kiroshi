@@ -84,16 +84,16 @@ function ask({ title, content, label, danger = false, act }) {
     async onsubmit(event) {
       event.preventDefault();
       if (confirm.disabled) return;
-      confirm.disabled = true;
+      confirm.disabled = cancel.disabled = true;
       problem.replaceChildren();
       const why = await act();
       if (why === undefined) return dialog.close();
-      confirm.disabled = false;
+      confirm.disabled = cancel.disabled = false;
       problem.replaceChildren(...[why].flat());
     },
   }, h("h2", { id: "dialog-title" }, title), ...content, problem, h("div", { class: "dialog-actions" }, cancel, confirm));
   const opener = document.activeElement?.id;
-  const dialog = h("dialog", { class: "dialog", "aria-labelledby": "dialog-title", onclose }, form);
+  const dialog = h("dialog", { class: "dialog", "aria-labelledby": "dialog-title", onclose, oncancel: (event) => cancel.disabled && event.preventDefault() }, form);
   function onclose() {
     dialog.remove();
     // The page may have drawn itself again meanwhile, without what opened this.
@@ -435,14 +435,15 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         const body = { stagedId, places: chosen.places, use: chosen.use, confirm: places.exposure(), expectedRevision: revision, expectedBaseRevision: baseRevision };
         // Sending the same form again after a lost answer finds what the first one did.
         if (JSON.stringify(sent.body) !== JSON.stringify(body)) sent = { requestId: newId(), body };
-        button.disabled = true;
+        // The choices stay as they were sent until the answer is here. A failure makes the form again.
+        for (const element of [button, places.element, users]) element.disabled = true;
         button.replaceChildren("Adding…");
         problem.replaceChildren();
         notice = null;
         const answer = await request("plugins/add", { method: "POST", body: { requestId: sent.requestId, ...body } });
         if (answer.ok) {
           await readInstalled();
-          return navigate(pluginAddress(plugin.pluginId), { state: { added: chosen.use } });
+          return navigate(pluginAddress(plugin.pluginId), { state: { added: body.use } });
         }
         const error = errorOf(answer);
         // Something else changed since this page was read, or the Controller started again and dropped the package.
@@ -457,6 +458,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         document.getElementById("add")?.focus();
       }
 
+      const users = h("fieldset", {}, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => choice("radio", { id: `use-${use}`, name: "use", checked: chosen.use === use, onchange: () => (chosen.use = use) }, label, text)));
       const { required, optional } = staged.access;
       const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access))));
       return h(
@@ -466,7 +468,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           "div",
           { class: "stack" },
           h("section", { class: "panel" }, places.element),
-          h("section", { class: "panel" }, h("fieldset", {}, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => choice("radio", { id: `use-${use}`, name: "use", checked: chosen.use === use, onchange: () => (chosen.use = use) }, label, text)))),
+          h("section", { class: "panel" }, users),
         ),
         h(
           "section",
@@ -581,6 +583,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const code = h("div", {});
       const problem = h("div", {});
       const save = h("button", { type: "submit", class: "btn btn-primary" }, "Save");
+      const cancel = h("button", { type: "button", class: "btn", onclick: () => close() }, "Cancel");
       const places = placesChoice({ ...plugin, start: own(), changed: update });
       function update() {
         save.disabled = places.none();
@@ -595,8 +598,12 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         shown.draw();
         document.getElementById("change-places")?.focus();
       };
+      /** The choices stay as they were sent until the answer is here. */
+      const lock = (locked) => {
+        for (const element of [save, cancel, places.element]) element.disabled = locked;
+      };
       async function submit() {
-        save.disabled = true;
+        lock(true);
         const confirm = places.exposure();
         const answer = await change({ change: { kind: "plugin.place", pluginId, places: places.value() }, ...(confirm.length > 0 && { confirm }) });
         if (answer.ok && answer.body.outcome !== "confirmation_required") {
@@ -610,7 +617,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           edit(installed.plugins.find((entry) => entry.pluginId === pluginId));
           return editing.problem.replaceChildren(box("warning", "Look at this once more", "The places changed since you opened this. Nothing was saved."));
         }
-        save.disabled = false;
+        lock(false);
         problem.replaceChildren(reason === "unreachable" ? box("error", "Kiroshi does not answer", "Nothing was saved. Try again.") : box("error", "Nothing was saved", errorOf(answer).message));
       }
       const element = h(
@@ -619,7 +626,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         problem,
         places.element,
         code,
-        h("div", { class: "actions form-actions" }, save, h("button", { type: "button", class: "btn", onclick: close }, "Cancel")),
+        h("div", { class: "actions form-actions" }, save, cancel),
       );
       editing = { element, problem };
       shown.draw();

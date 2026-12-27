@@ -60,9 +60,13 @@ export class FakeElement {
     yield this;
     for (const child of this.children) if (child instanceof FakeElement) yield* child.all();
   }
+  /** Whether the element answers nobody, by itself or with the group of choices it is in. */
+  isDisabled() {
+    return this.disabled || (this.parent?.tagName === "fieldset" && this.parent.disabled) || (this.parent?.isDisabled() ?? false);
+  }
   /** Presses a button, submitting its form when that is what it does. */
   press() {
-    if (this.disabled) return;
+    if (this.isDisabled()) return;
     const event = { currentTarget: this, preventDefault() {} };
     this.listeners.get("click")?.(event);
     if (this.attributes.type !== "submit") return;
@@ -72,6 +76,7 @@ export class FakeElement {
   }
   /** Chooses a radio button, or gives a checkbox a value. */
   choose(checked = true) {
+    if (this.isDisabled()) return;
     this.checked = checked;
     this.listeners.get("change")({ currentTarget: this });
   }

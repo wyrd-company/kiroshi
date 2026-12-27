@@ -46,6 +46,7 @@ async function openWindow(t, controller, session) {
     async api(path, options) {
       if (window.offline) throw new TypeError("fetch failed");
       sent.push({ path, ...options });
+      if (path === window.held?.path) await window.held.until;
       const { status, body } = await controller.api(path, { ...options, session });
       return { status, ok: status < 400, body };
     },
@@ -77,6 +78,15 @@ async function openWindow(t, controller, session) {
     press: (text) => window.find("button", text).press(),
     refresh: async () => (await read(), pages.refresh()),
     hear: () => pages.refresh(),
+    /** Keeps the answers to a request back until the function this returns is called. */
+    hold(path) {
+      const { promise, resolve } = Promise.withResolvers();
+      window.held = { path, until: promise };
+      return () => {
+        window.held = null;
+        resolve();
+      };
+    },
   };
   await window.go("/controller");
   return window;
@@ -103,8 +113,15 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read your settings for this plugin", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
   assert.doesNotMatch(window.text(), /In T3 Code, it can/u, "it has no part there");
 
+  // Until the answer is here, what was sent cannot be changed or sent again.
+  const release = window.hold("plugins/add");
   window.press("Add Link Titles");
+  window.byId("places-chosen").choose();
+  window.byId("use-off").choose();
+  window.byId("add").press();
+  release();
   await window.says("Change where it runs");
+  assert.equal(window.sent.filter(({ path }) => path === "plugins/add").length, 1);
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
   assert.deepEqual([lastBody(window, "plugins/add").places, lastBody(window, "plugins/add").use], ["everywhere", "on"]);
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
@@ -203,8 +220,15 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
   assert.equal(window.find("button", "Save").disabled, true, "nothing is chosen yet");
   window.byId(`place-${agentId}`).choose();
   await window.says("What its code can read in the added places", "On server-a, its code can read everything that the account Kiroshi runs under can read there.", "On server-a:");
+  const release = window.hold("v1/changes");
   window.press("Save");
+  window.byId("place-controller").choose();
+  window.press("Save");
+  window.press("Cancel");
+  assert.ok(window.find("button", "Save"), "the form is there until the answer is");
+  release();
   await window.says("Change where it runs");
+  assert.equal(window.sent.filter(({ path }) => path === "v1/changes").length, 1);
   assert.deepEqual((await records(controller, owner)).bindings, [`managed-1:agent:${agentId}`]);
   await waitFor(() => agent.status().activePlugins.length === 1, { label: "the plugin on the server" });
 
@@ -223,8 +247,15 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
   window.press("Remove Link Titles");
   await window.says("Remove Link Titles?", "It stops for you, the only person here.");
   const confirm = () => [...document.body.all()].find(({ attributes }) => attributes.type === "submit");
+  const cancel = [...document.body.all()].find(({ textContent, tagName }) => tagName === "button" && textContent === "Cancel");
+  const answer = window.hold(`plugins/${PLUGIN}`);
   confirm().press();
+  cancel.press();
+  assert.ok(confirm(), "a question that was answered cannot be taken back");
+  confirm().press();
+  answer();
   await window.says("Your own choices under Advanced also run it: team.");
+  assert.equal(window.sent.filter(({ path }) => path === `plugins/${PLUGIN}`).length, 1, "or answered twice");
   await applyOwnerChange(controller, owner, { kind: "policy.delete", policy: "team" });
   await controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session: owner, body: {} });
   await window.go(`/controller/plugins/${PLUGIN}`);
