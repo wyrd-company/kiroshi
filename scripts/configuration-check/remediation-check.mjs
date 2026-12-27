@@ -67,7 +67,7 @@ async function waitFor(fn, description, timeoutMs = 15_000, intervalMs = 150) {
  */
 async function uiSignIn(session, serviceOrigin, provider, user, { afterSignOut = false } = {}) {
   provider.state.user = user;
-  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller/advanced`]);
+  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller/advanced/effective`]);
   await waitFor(
     () =>
       abJson(

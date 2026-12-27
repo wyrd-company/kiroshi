@@ -231,6 +231,9 @@ async function main(world, ana, ben) {
   await go("/controller/people", "Service owners manage", ben);
   await go("/controller/advanced", "My layers", ben);
   await ben.press("link", "Open My layers", "Personal Configuration Layers");
+  await ben.press("tab", "Team Base", "Read-only (Member)");
+  record("a member can read team settings without publishing them",
+    await ben.evaluate('!document.getElementById("base-readonly-view").hidden && document.getElementById("base-owner-form").hidden'));
   await ana.press("link", "People", "Ben Ortiz");
   record("an account without a last visit since the upgrade has an explanation", await ana.evaluate('document.querySelector("#management-view").innerText.includes("Has not been here since Kiroshi was upgraded.")'));
   await ana.shoot("people");
