@@ -30,6 +30,7 @@ import {
   addCases,
   addContext,
   catalogs,
+  confirmationStates,
   earlierCases,
   everywhereSteps,
   finishCases,
@@ -50,6 +51,7 @@ import {
   assignmentIn,
   finishSignIn,
   isEverywhereBinding,
+  placeOptions,
   policyList,
   signOutPerson,
   availability,
@@ -187,6 +189,7 @@ describe("values from API 1.2", () => {
     apiValue("PluginStageRequest", stageRequest);
     apiValue("StagedPlugin", stagedPlugin);
     for (const entry of placeOptionCases) for (const place of entry.expect) apiValue("PlaceOption", place);
+    for (const entry of confirmationStates) for (const place of placeOptions(entry.state, entry.pluginId, entry.release)) apiValue("PlaceOption", place);
     for (const [, error] of stageRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
     for (const entry of addCases) {
       apiValue("PluginAddRequest", entry.request);
