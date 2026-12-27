@@ -5,6 +5,7 @@ import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, policyLi
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
+import { createCatalogApi } from "./catalog-api.mjs";
 import { frontendOnlyBindings } from "./frontend-activation.mjs";
 import { filterUsableToolOperations } from "./mcp.mjs";
 
@@ -30,6 +31,7 @@ export function createPluginRoutes({
   accounts,
   pairings,
   agents,
+  configuration,
   plugins,
   dispatcher,
   hostOperations,
@@ -41,6 +43,7 @@ export function createPluginRoutes({
   RequestError,
 }) {
   if (!plugins || !dispatcher || !agents) return [];
+  const catalog = createCatalogApi({ agents, configuration, plugins, authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);
@@ -219,6 +222,7 @@ export function createPluginRoutes({
         return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed, targetReach }];
       },
     ],
+    ["GET", /^plugin-catalog$/u, catalog.list],
     [
       "POST",
       /^plugins\/stage$/u,
@@ -228,6 +232,7 @@ export function createPluginRoutes({
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send a plugin source object, such as { kind: 'local', directory } or { kind: 'public-registry', packageName, version, registryUrl }.");
         }
+        if (Object.hasOwn(body, "source")) return catalog.stage(request, user, body);
         return [201, await plugins.stagePackage(user, body, { controllerModel: agents.getControllerModel(user.userId) })];
       },
     ],
