@@ -1,6 +1,6 @@
 // Focused regression tests for all 13 Round 1 review findings on PR #31 (5 P0, 8 P1).
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -319,28 +319,24 @@ export function resume(o) { return [0, o]; }`,
     await restarted.trustAndPin(OWNER, { stagedId: sFe.stagedId });
     assert.equal(restarted.isStartupValidated(), false, "pinning one package must not reopen a failed startup gate");
 
-    // P0-3 on pinVersion: tamper with v1 installed backend.mjs too, then roll back via pinVersion -> MUST reconstruct clean v1 from verified tarball!
-    writeFileSync(
-      join(storeDir, "installed", "ex.tree", "1.0.0", "backend.mjs"),
-      `export function invoke() { return [0, { echoed: "tampered-v1" }]; } export function resume(o) { return [0, o]; }`,
-    );
-    restarted.pinVersion(OWNER, { pluginId: "ex.tree", version: "1.0.0" });
-    const startupAfterRollback = await restarted.validateStartup();
-    assert.equal(startupAfterRollback.ok, true);
+    // P0-3 on pinVersion: pinning the tampered v2 again MUST reconstruct a clean v2 from the verified tarball!
+    restarted.pinVersion(OWNER, { pluginId: "ex.tree", version: "2.0.0" });
+    const startupAfterPin = await restarted.validateStartup();
+    assert.equal(startupAfterPin.ok, true);
     assert.equal(restarted.isStartupValidated(), true);
 
-    const installedV1 = restarted.getInstalledPlugin("ex.tree");
+    const installed = restarted.getInstalledPlugin("ex.tree");
     const execRes = await host.invoke({
       userId: "ana",
       pluginId: "ex.tree",
       runtime: "javascript",
-      packageDir: installedV1.releaseDir,
+      packageDir: installed.releaseDir,
       modulePath: "backend.mjs",
-      operation: installedV1.pinned.manifest.backend.operations[0],
+      operation: installed.pinned.manifest.backend.operations[0],
       input: { text: "hi" },
     });
     assert.equal(execRes.outcome, "result");
-    assert.deepEqual(execRes.result.result, { echoed: "clean-v1:hi" });
+    assert.deepEqual(execRes.result.result, { echoed: "clean-v2:hi" });
   } finally {
     await host.close();
     rmSync(dir, { recursive: true, force: true });
@@ -817,24 +813,44 @@ test("Round 2 P0 (#discussion_r4992980409): Agent runner refuses nonlocal Agent 
   }
 });
 
-test("Round 2 P1 (#discussion_r4992980596): overlapping pinVersion rollback during async worker validation prevents stale trustAndPin commit", async () => {
+test("Round 2 P1 (#discussion_r4992980596): overlapping pinVersion during async worker validation prevents stale trustAndPin commit", async () => {
   const dir = scratch();
   const host = createWorkerHost({ role: "controller", storeDir: join(dir, "worker") });
   try {
     await host.recover();
-    const manager = createPluginManager({ storeDir: join(dir, "plugins"), controllerRuntime: CONTROLLER_RUNTIME, workerHost: host });
-
-    // Retain Wasm 1.1.0, then pin JS 1.0.0 as the live version.
-    const wasm11 = join(dir, "wasm11");
-    writeWasmPluginDir(wasm11, { pluginId: "ex.race", version: "1.1.0" });
-    const s11 = await manager.stagePackage(OWNER, { kind: "local", directory: wasm11 });
-    await manager.trustAndPin(OWNER, { stagedId: s11.stagedId });
+    const storeDir = join(dir, "plugins");
+    const open = () => createPluginManager({ storeDir, controllerRuntime: CONTROLLER_RUNTIME, workerHost: host });
+    let manager = open();
 
     const js10 = join(dir, "js10");
     writeJsPluginDir(js10, { pluginId: "ex.race", version: "1.0.0" });
     const s10 = await manager.stagePackage(OWNER, { kind: "local", directory: js10 });
-    await manager.trustAndPin(OWNER, { stagedId: s10.stagedId, confirmRuntimeChange: true });
+    await manager.trustAndPin(OWNER, { stagedId: s10.stagedId });
+    const wasm11 = join(dir, "wasm11");
+    writeWasmPluginDir(wasm11, { pluginId: "ex.race", version: "1.1.0" });
+    const s11 = await manager.stagePackage(OWNER, { kind: "local", directory: wasm11 });
+    await manager.trustAndPin(OWNER, { stagedId: s11.stagedId, confirmRuntimeChange: true });
+
+    // A store in which an owner went back to JS 1.0.0 while that was possible: Wasm 1.1.0 is kept and newer.
+    const store = JSON.parse(readFileSync(join(storeDir, "plugins.json"), "utf8"));
+    store.plugins["ex.race"].version = "1.0.0";
+    writeFileSync(join(storeDir, "plugins.json"), JSON.stringify(store));
+    manager = open();
     assert.equal(manager.getInstalledPlugin("ex.race").version, "1.0.0");
+
+    // Pinning the kept newer version on a target it is bound to needs exactly the exposure it lists.
+    const controllerModel = {
+      controller: { runtime: CONTROLLER_RUNTIME, reach: ["controller"], active: [] },
+      plugins: manager.toControllerPlugins(),
+      policies: [{ name: "race", plugins: ["ex.race"] }],
+      bindings: [{ id: "race:controller", policy: "race", selector: { kind: "controller" } }],
+      agents: [],
+    };
+    const listed = [{ pluginId: "ex.race", version: "1.1.0", target: { kind: "controller" }, runtime: "wasm", reach: { kind: "host-operations" } }];
+    assert.throws(
+      () => manager.pinVersion(OWNER, { pluginId: "ex.race", version: "1.1.0", confirmRuntimeChange: true, controllerModel }),
+      (err) => err instanceof PluginLifecycleError && err.details.reason === "stale_confirmation" && JSON.stringify(err.details.exposure) === JSON.stringify(listed),
+    );
 
     // Stage JS 1.2.0 while JS 1.0.0 is pinned (no runtime change at start).
     const js12 = join(dir, "js12");
@@ -844,8 +860,8 @@ test("Round 2 P1 (#discussion_r4992980596): overlapping pinVersion rollback duri
     // Start async trustAndPin for JS 1.2.0 (spawns real disposable worker validation).
     const pendingTrust = manager.trustAndPin(OWNER, { stagedId: s12.stagedId, confirmRuntimeChange: false });
 
-    // Before the worker validation finishes, roll back synchronously to Wasm 1.1.0 with confirmation.
-    manager.pinVersion(OWNER, { pluginId: "ex.race", version: "1.1.0", confirmRuntimeChange: true });
+    // Before the worker validation finishes, pin Wasm 1.1.0 synchronously with confirmation.
+    manager.pinVersion(OWNER, { pluginId: "ex.race", version: "1.1.0", confirmRuntimeChange: true, controllerModel, confirm: listed });
     assert.equal(manager.getInstalledPlugin("ex.race").version, "1.1.0");
 
     // The pending JS 1.2.0 commit MUST detect the live pin changed and refuse without overwriting Wasm 1.1.0!
@@ -858,7 +874,7 @@ test("Round 2 P1 (#discussion_r4992980596): overlapping pinVersion rollback duri
         err.details.previousRuntime === "wasm" &&
         err.details.nextRuntime === "javascript",
     );
-    assert.equal(manager.getInstalledPlugin("ex.race").version, "1.1.0", "Wasm 1.1.0 rollback pin must not be overwritten");
+    assert.equal(manager.getInstalledPlugin("ex.race").version, "1.1.0", "the Wasm 1.1.0 pin must not be overwritten");
 
     // Explicit re-submission with fresh runtime confirmation commits cleanly with runtimeChanged: true.
     const confirmed = await manager.trustAndPin(OWNER, { stagedId: s12.stagedId, confirmRuntimeChange: true });
