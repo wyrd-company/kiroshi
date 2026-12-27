@@ -10,11 +10,11 @@ Service owners add plugins, choose where they run, and publish versioned team ba
 
 ## Open the Controller's page
 
-Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. Policies, bindings, Agents and configuration layers are under **Advanced**. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
+Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. **Servers** shows their connections, **People** shows who has signed in, and **Activity** records what owners changed. Policies, bindings and configuration layers are under **Advanced**. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
 
 Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most, which is 30 days by default.
 
-To sign a person out everywhere, send `POST /api/people/<userId>/sign-out` as a service owner, with a `userId` from `GET /api/people`. The person can sign in again until you remove them at your identity provider.
+To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.md) or send `POST /api/people/<userId>/sign-out` as a service owner, with a `userId` from `GET /api/people`.
 
 ## 1. Add a plugin
 
@@ -127,9 +127,9 @@ The list you confirm names what a plugin's code can read in each place, and conf
 
 ## 3. Publish team base configuration layers
 
-1. As a service owner, open **Advanced** and choose **Team Base**.
+1. As a service owner, open **Advanced** and choose **Team settings as a file**.
 2. Publish a new versioned base layer (`POST /api/configuration/base`). Every declared plugin entry requires an explicit boolean `enabled` field.
-3. A new base revision applies to everyone at once, also to users who are signed in. Users change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or manage several **Personal Layers** under **Advanced**. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
+3. A new base revision applies to everyone at once, also to users who are signed in. Users change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or keep several sets of settings under **Advanced**, **My layers**. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
 
 ### Set team limits on a plugin's settings
 
@@ -156,4 +156,4 @@ If a base update conflicts with a user's personal layers, Kiroshi keeps that use
 
 ## Verify the setup
 
-Open **Advanced** and choose **Effective Assignment** (or query `GET /api/v1/assignment` and `GET /api/v1/availability`) to confirm each target lists the expected pinned plugin versions and active status.
+Open **Advanced** and choose **Where plugins are assigned** (or query `GET /api/v1/assignment` and `GET /api/v1/availability`) to confirm each target lists the expected pinned plugin versions and active status.
