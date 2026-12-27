@@ -144,7 +144,7 @@ Paths are relative to the `apiUrl` of the [configuration asset](#configuration),
 | `GET auth/session` | session | `{ user: { userId, name, email, issuer, subject, owner }, expiresAt }` |
 | `POST auth/sign-out` | session | `{ signedOut: true }`; the session is revoked and every WebSocket it opened closes |
 | `GET people` | owner session, API `1.2` | `{ people }`: everyone who has an account, whether each is signed in, and when a session of theirs last made a request, to the minute |
-| `POST people/<userId>/sign-out` | owner session, API `1.2` | `{ userId, ended }`: ends every session and thread session of that person and closes their WebSockets, and their running calls and background jobs stop as `interrupted` (`access_revoked`). Scheduled jobs keep their schedule |
+| `POST people/<userId>/sign-out` | owner session, API `1.2` | `{ userId, ended }`: ends every session and thread session of that person and closes their WebSockets, and their running calls and background jobs stop as `interrupted` (`access_revoked`). A sign-in of theirs that the provider verified and no client finished ends too. Scheduled jobs keep their schedule |
 | `GET pairings` | session | `{ pairings }`: the caller's own, without credentials |
 | `POST pairings` | session | `{ link, environmentId }` pairs that server; see below |
 | `GET pairings/<environmentId>` | session | The pairing, checked now through its own session: `confirmed`, `unavailable`, `changed` or `ended` |

@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { createAccounts } from "../src/extensions/accounts.mjs";
-import { openEvents, signIn } from "./support/extensions.mjs";
+import { extractConfirmToken, openEvents, signIn } from "./support/extensions.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, setPersonalPluginEnabled, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const MINUTE = 60_000;
@@ -153,6 +153,54 @@ test("an owner whose own session ends while their request arrives signs nobody o
     const answer = await finish("}");
     assert.deepEqual([answer.status, answer.body.error?.reason], [401, "revoked"]);
     assert.equal((await service.api("auth/session", { session: alice.session })).status, 200, "the other person stays signed in");
+  } finally {
+    await service.stop();
+  }
+});
+
+test("signing a person out also ends the sign-ins that were verified and not finished, and nobody else's", async () => {
+  const service = await startController({ scratch, provider, owners: ["owner-1"] });
+  const current = (path, body) => service.api(path, { method: "POST", body, headers: CONTRACT_HEADERS });
+  /** Signs `user` in at the provider and stops before the client finishes. Returns how it would. */
+  const verified = async (user, client) => {
+    provider.setUser(user);
+    const { attemptId, secret, authorizationUrl } = (await current("auth/sign-in", { client })).body;
+    const landed = await fetch(await provider.authorize(authorizationUrl), { redirect: "manual" });
+    const returnValue = /(?:#|kiroshi-signin:)[\w-]+\.([\w-]{43})/u.exec(landed.headers.get("location") ?? (await landed.text()))[1];
+    return () => current(`auth/sign-in/${attemptId}`, { secret, returnValue });
+  };
+  /** The same with the typed code of released Desktops, before or after the person typed it. */
+  const typed = async ({ confirmed }) => {
+    provider.setUser(ALICE);
+    const { attemptId, secret, authorizationUrl, confirmation } = (await service.api("auth/sign-in", { method: "POST" })).body;
+    const token = extractConfirmToken(await (await fetch(await provider.authorize(authorizationUrl))).text());
+    const confirm = () => fetch(`${service.origin}/oauth/callback`, { method: "POST", headers: { Origin: service.origin, "Sec-Fetch-Site": "same-origin" }, body: new URLSearchParams({ token, code: confirmation.code, action: "confirm" }) });
+    if (confirmed) assert.equal((await confirm()).status, 200);
+    return { confirm, poll: () => service.api(`auth/sign-in/${attemptId}`, { method: "POST", body: { secret } }) };
+  };
+  try {
+    provider.setUser(ANA);
+    const owner = (await signIn(service, provider)).done.body;
+    provider.setUser(ALICE);
+    const alice = (await signIn(service, provider)).done.body;
+    const hers = [await verified(ALICE, "desktop"), await verified(ALICE, "page")];
+    const waiting = await typed({ confirmed: false });
+    const confirmed = await typed({ confirmed: true });
+    const anas = await verified(ANA, "page");
+
+    const ended = await service.api(`people/${alice.user.userId}/sign-out`, { method: "POST", session: owner.session, body: {}, headers: CONTRACT_HEADERS });
+    assert.deepEqual([ended.status, ended.body.ended], [200, 1]);
+    for (const finish of hers) {
+      const answer = await finish();
+      assert.deepEqual([answer.status, answer.body.error?.reason], [401, "invalid"]);
+    }
+    assert.equal((await waiting.confirm()).status, 400, "the code can no longer be typed");
+    for (const { poll } of [waiting, confirmed]) {
+      const answer = await poll();
+      assert.deepEqual([answer.status, answer.body.error?.code], [404, "unknown_sign_in"]);
+    }
+    assert.equal((await anas()).body.status, "signed_in", "another person's sign-in goes on");
+    assert.equal((await (await verified(ALICE, "page"))()).body.status, "signed_in", "a new sign-in works as before");
   } finally {
     await service.stop();
   }
