@@ -172,11 +172,20 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
 
   /**
    * Makes a validated revision the latest one. Publishing it again changes nothing, and a save that
-   * fails leaves the store in memory as it is on the disk.
+   * fails leaves the store in memory as it is on the disk. Everyone whose own settings are valid
+   * with the revision keeps it as the one to fall back to, whether or not they read it before the next.
    */
   function publish(base) {
     if (latestBase().revision >= base.revision) return;
-    const next = { baseHistory: [...store.baseHistory, base] };
+    const personal = { ...store.personal };
+    for (const userId of Object.keys(personal)) {
+      const entry = personalEntry(userId);
+      const resolved = resolveEffectiveConfiguration({ base, personal: entry.state, manifestSchemas: manifestSchemas(), grantsByPlugin: {}, assignedTargetsByPlugin: {} });
+      if (resolved.outcome === "valid") {
+        personal[userId] = { state: entry.state, lastValidBaseRevision: base.revision, validSnapshots: { ...entry.validSnapshots, [String(base.revision)]: resolved.effective } };
+      }
+    }
+    const next = { baseHistory: [...store.baseHistory, base], personal };
     writeRecord(file, next);
     Object.assign(store, next);
     log("configuration-base-published", { user: base.publishedBy.userId, revision: base.revision, plugins: Object.keys(base.layer.plugins).length });

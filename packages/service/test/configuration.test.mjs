@@ -521,3 +521,34 @@ test("every session of an account shares one evaluation, which falls back to the
     await second.stop();
   }
 });
+
+/** Ana, who publishes team bases in order, and Ben, who has saved `layers`. */
+async function team(service, layers) {
+  const { baseV1, schemas } = SYNTHETIC_CONFIGURATION_EXAMPLES;
+  const ana = (await signInAs(service, ANA)).session;
+  const ben = (await signInAs(service, BEN)).session;
+  let revision = 0;
+  const publish = async (layer) => {
+    const published = await service.api("configuration/base", { method: "POST", session: ana, body: { expectedRevision: revision, summary: "test", layer, schemas } });
+    assert.equal(published.status, 201);
+    revision += 1;
+    return published.body;
+  };
+  await publish(baseV1.layer);
+  if (layers) assert.equal((await service.api("configuration/personal", { method: "PUT", session: ben, body: { expectedRevision: 0, layers } })).status, 200);
+  return { ben, publish, read: async () => (await service.api("configuration", { session: ben })).body };
+}
+
+test("a person with no open window falls back to the last team base that was valid with their settings", async () => {
+  const service = await startController();
+  const { baseV1, baseV2Tightened, personalLayers } = SYNTHETIC_CONFIGURATION_EXAMPLES;
+  try {
+    const { publish, read } = await team(service, personalLayers);
+    await publish({ ...baseV1.layer, plugins: { ...baseV1.layer.plugins, "example.added": { enabled: true } } });
+    await publish(baseV2Tightened.layer);
+    const { session, effective } = await read();
+    assert.deepEqual([session.rolledBack, session.activeBaseRevision, effective.plugins["example.added"]?.enabled], [true, 2, true]);
+  } finally {
+    await service.stop();
+  }
+});
