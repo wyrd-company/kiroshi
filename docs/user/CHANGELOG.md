@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+### Features
+
+- Let plugins act in T3 Code from their own controls, in frontend extension contract `1.2`: read the unsent message, open their own right panel tab, open a project file at a line, show a notification, and start a new thread with a prompt for the user to send. Starting a thread never sends the message or replaces text the user wrote.
+- Let plugins keep data that all their users share, with the `shared.list`, `shared.read`, `shared.write` and `shared.delete` host operations in backend contract `1.2` and Agent protocol `1.3`. Users approve reading and changing shared data separately from private data, Kiroshi records who made each change, and a change to an entry someone else has edited is refused instead of overwriting it. Update Agents to run plugins that use shared data there; other plugins keep working on earlier Agents.
+- Let plugins put text at the cursor of the message box with `host.insertComposerText(text, { thread })`, in frontend extension contract `1.2`. The call never sends the message or removes selected text, and refuses when the message box shows another thread, is hidden or takes no text. Plugins written for contract `1.0` and `1.1` keep working.
+- Let plugins add a button to the message box that opens their own popup, with the `composer-button` extension point in frontend extension contract `1.2`. When space is short, buttons move into a Kiroshi menu before T3 Code's own controls give way. It works in the main view, popped-out windows, side chats and new threads.
+
 ## 0.3.1
 
 ### Features
