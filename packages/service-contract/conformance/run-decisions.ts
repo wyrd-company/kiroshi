@@ -44,7 +44,7 @@ import type {
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
 import { addCases, addContext, placeOptionCases } from "./adding.ts";
-import { earlierCases, earlierState, everywhereSteps, placementCases } from "./placement.ts";
+import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
@@ -121,8 +121,8 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   }
   for (const entry of earlierCases) {
     register(`earlier version: ${entry.name}`, () => {
-      assert.deepEqual(implementation.policyList(earlierState, entry.apiVersion), entry.policies);
-      assert.deepEqual(table(implementation.assignmentIn(implementation.computeAssignment(earlierState), entry.apiVersion)), entry.assignment);
+      assert.deepEqual(implementation.policyList(entry.state, entry.apiVersion), entry.policies);
+      assert.deepEqual(table(implementation.assignmentIn(implementation.computeAssignment(entry.state), entry.apiVersion)), entry.assignment);
     });
   }
   for (const entry of placeOptionCases) {
