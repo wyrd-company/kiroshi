@@ -12,6 +12,7 @@
 // - Agent-mediated pairing (`pair`), pairing removal (`end_pairing`), definitive stock rejection
 //   (`session_rejected`), revocation (`revoke`), and thread event routing (`routeFromAgent`).
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -110,6 +111,7 @@ export function createAgents({
   origin,
   accounts,
   combined = false,
+  localAgentKeyFile = null,
   heartbeatMs = AGENT_HEARTBEAT_MS,
   handshakeMs = DEFAULT_HANDSHAKE_MS,
   pairTimeoutMs = DEFAULT_PAIR_TIMEOUT_MS,
@@ -151,6 +153,9 @@ export function createAgents({
   let dispatcherBridge = null;
   const assignmentListeners = new Set();
   const reportListeners = new Set();
+
+  // The Agent of this installation shares its account with the Controller, so its code can read both stores.
+  const isLocalAgent = (publicKey) => localAgentKeyFile !== null && existsSync(localAgentKeyFile) && loadEd25519Identity(localAgentKeyFile).publicKey === publicKey;
 
   const getRuntime = (agentId) => {
     let entry = runtimeState.get(agentId);
@@ -599,7 +604,8 @@ export function createAgents({
             server: message.server,
             tags: [],
             runtime: message.runtime,
-            reach: ["agent"],
+            // Any other Agent says what its account can read when it first connects.
+            reach: isLocalAgent(message.publicKey) ? ["controller", "agent"] : ["agent"],
             acknowledged: null,
             pendingEndPairings: [],
           };

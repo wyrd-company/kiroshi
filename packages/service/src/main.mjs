@@ -3,9 +3,10 @@
 // verifies the build, resolves configured secrets, and then listens.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { resolveAgentFromLayered, resolveCombinedAgentFromLayered } from "./agent/config.mjs";
+import { AGENT_KEY_FILE } from "./agent/store.mjs";
 import { selectBuild } from "./builds.mjs";
 import { ConfigValidationError, createSecretProvider, loadLayeredConfig, parseDurationMs } from "./config/index.mjs";
 import { resolveSignInFromLayered } from "./extensions/config.mjs";
@@ -304,6 +305,7 @@ export async function startService(
       settings: configuration.signIn,
       clientSecretProvider,
       combined: Boolean(configuration.combinedAgent),
+      localAgentKeyFile: configuration.combinedAgent ? join(configuration.combinedAgent.state, AGENT_KEY_FILE) : null,
       agentOptions,
       jobOptions,
       workerLimits,

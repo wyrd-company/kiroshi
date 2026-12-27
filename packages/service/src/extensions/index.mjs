@@ -41,6 +41,7 @@ export function createExtensions({
   settings,
   clientSecretProvider = null,
   combined = false,
+  localAgentKeyFile = null,
   agentOptions = {},
   jobOptions = {},
   workerLimits = {},
@@ -75,7 +76,7 @@ export function createExtensions({
     ...(discover ? { discover } : {}),
   });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
-  const agents = createAgents({ state, dir, origin, accounts, combined, log, ...agentOptions });
+  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
   const controllerWorkerHost = createWorkerHost({

@@ -299,6 +299,17 @@ test("in combined mode one confirmation is enough, and a plugin that a change of
   assert.deepEqual(await answers(fresh, ana, PLUGIN), ["1.0.0", "1.0.0"]);
   await here.stop(fresh);
 
+  // In the other order, approving the local server lists both stores too, and the plugin runs there as well.
+  const later = await here.start({ combinedServer: SERVERS.a });
+  const eve = await here.session(later, "owner-1", "Eve");
+  assert.equal((await add(later, eve, requestFor(await stage(later, eve, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-1"))).status, 201);
+  const approved = await join(later, eve);
+  const [approval] = (await later.api("controller/history", { session: eve })).body.history;
+  assert.deepEqual([approval.kind, approval.exposure.map(({ reach }) => reach.stores)], ["agent.approve", [["controller", "agent"]]]);
+  await runsOn(approved.agent, PLUGIN);
+  assert.deepEqual(await answers(later, eve, PLUGIN), ["1.0.0", "1.0.0"]);
+  await here.stop(later);
+
   // An installation that becomes combined while a plugin runs on its Controller still asks about that plugin.
   const alone = await here.start();
   const owner = await here.session(alone, "owner-1", "Ana");
@@ -314,8 +325,12 @@ test("in combined mode one confirmation is enough, and a plugin that a change of
   assert.equal((await add(combined, owner, requestFor(second, "add-2"))).status, 201);
   await runsOn(joined.agent, "example.second");
   assert.deepEqual([(await answers(combined, owner, PLUGIN))[0], await answers(combined, owner, "example.second")], ["exposure_unconfirmed", ["exposure_unconfirmed", "1.0.0"]]);
-  await applyOwnerChange(combined, owner, { kind: "reach.confirm", target: { kind: "controller" }, stores: ["controller", "agent"] });
-  assert.deepEqual([(await answers(combined, owner, PLUGIN))[0], await answers(combined, owner, "example.second")], ["1.0.0", ["1.0.0", "1.0.0"]]);
+
+  // Once the first is alone there, the list for its new version shows all of the code it releases.
+  assert.equal((await combined.api("plugins/example.second", { method: "DELETE", session: owner })).status, 200);
+  const upgrade = await stage(combined, owner, { kind: "local", directory: writePlugin(here.scratch, "1.1.0") });
+  assert.equal((await combined.api("plugins/trust", { method: "POST", session: owner, body: { stagedId: upgrade.stagedId, confirm: upgrade.targetExposure } })).status, 201);
+  assert.deepEqual((await answers(combined, owner, PLUGIN))[0], "1.1.0");
 });
 
 test("a version that an offline server cannot run is refused with that server, which runs the working one when it returns", async (t) => {
