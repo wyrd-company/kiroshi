@@ -1024,7 +1024,7 @@ export function createPluginManager({
         const releases = [];
         for (const rel of Object.values(record.releases)) {
           if (rel.version === record.version) {
-            releases.push(isRevoked ? { ...rel.manifest.release, operations: [] } : rel.manifest.release);
+            releases.push(isRevoked ? { ...rel.manifest.release, operations: [], revoked: true } : rel.manifest.release);
           } else if (rel.trust.revokedAt === null) {
             releases.push(rel.manifest.release);
           }

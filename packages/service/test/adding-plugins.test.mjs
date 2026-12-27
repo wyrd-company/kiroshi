@@ -257,6 +257,12 @@ test("a plugin with only a browser part is added like any other, off until a per
   window.socket.close();
   assert.deepEqual(await active(), [["example.theme", ["controller"]]]);
 
+  // Without trust it runs nowhere, and every answer says so.
+  assert.equal((await controller.api("plugins/example.theme/revoke-trust", { method: "POST", session: owner, body: {} })).status, 200);
+  assert.deepEqual([(await controller.v1("assignment", { session: owner })).body.targets[0].plugins.map(({ status }) => status), (await controller.v1("availability", { session: member })).body.plugins[0].targets, await active()], [["inactive"], [], []]);
+  assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory }), "add-again"))).status, 201);
+  assert.deepEqual(await active(), [["example.theme", ["controller"]]]);
+
   // A plugin that gives up its backend stays where it is placed, and nothing of it runs there.
   assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-2"))).status, 201);
   const bare = writePluginPackage(join(here.scratch, "bare"), { name: "@example/kiroshi-links", version: "2.0.0", kiroshi: { pluginId: PLUGIN, hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } }, { "ui.mjs": "export default {};\n" });

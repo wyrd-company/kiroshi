@@ -196,7 +196,8 @@ export type PlacementStatus =
 /**
  * The status of an assigned plugin on a target, checked in the order the access decision
  * checks a target: compatibility, confirmed place and reach, the Agent's readiness, then whether
- * the target reports the pinned version active. A target reports nothing for a plugin without a backend.
+ * the target reports the pinned version active. A target reports nothing for a plugin without a
+ * backend, which is active unless its trust is revoked.
  */
 export function placementStatus(state: ControllerModel, plugin: InstalledPlugin, target: ResolvedTarget, agent: AgentModel | undefined): PlacementStatus {
   const release = pinnedRelease(plugin);
@@ -212,7 +213,7 @@ export function placementStatus(state: ControllerModel, plugin: InstalledPlugin,
     if (readiness === "agent_revoked") throw new Error(`a revoked Agent is not a target: ${agent.agentId}`);
     if (readiness !== undefined) return { status: "inactive", reason: readiness };
   }
-  if (release.runtime !== null && !active.some((entry) => entry.pluginId === plugin.pluginId && entry.version === plugin.version)) return { status: "inactive", reason: "reconciling" };
+  if (release.revoked || (release.runtime !== null && !active.some((entry) => entry.pluginId === plugin.pluginId && entry.version === plugin.version))) return { status: "inactive", reason: "reconciling" };
   return { status: "active" };
 }
 
