@@ -30,7 +30,6 @@ export function createPluginRoutes({
   accounts,
   pairings,
   agents,
-  configuration,
   plugins,
   adding,
   dispatcher,
@@ -43,7 +42,7 @@ export function createPluginRoutes({
   RequestError,
 }) {
   if (!plugins || !dispatcher || !agents) return [];
-  const catalog = createCatalogApi({ agents, configuration, plugins, authenticate, malformed, RequestError });
+  const catalog = createCatalogApi({ adding, plugins, authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);

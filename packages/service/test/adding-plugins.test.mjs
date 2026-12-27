@@ -13,32 +13,41 @@ import { startAgent } from "../src/agent/runtime.mjs";
 import { packDirectoryToTarball, sha512Integrity } from "../src/plugins/index.mjs";
 import { add, OPERATION, PLUGIN, records, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { applyOwnerChange, installLocalPlugin, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
+import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
-async function startRegistry(t) {
-  const files = new Map();
+/** npm with the packages that `publish` receives, on a local port in place of its own address. */
+async function startNpm(t) {
+  const answers = new Map();
+  const packages = [];
   const server = createServer((request, response) => {
-    const file = files.get(decodeURIComponent(request.url));
-    response.writeHead(file ? 200 : 404).end(file);
+    const answer = answers.get(decodeURIComponent(request.url.split("?")[0]));
+    response.writeHead(answer ? 200 : 404, { "Content-Type": "application/json" }).end(answer);
   });
   await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
   t.after(() => server.close());
-  const url = `http://127.0.0.1:${server.address().port}`;
+  const { fetch } = globalThis;
+  t.mock.method(globalThis, "fetch", (input, options) => {
+    const { origin, hostname, pathname, search } = new URL(input);
+    if (origin === "https://registry.npmjs.org" || origin === "https://api.npmjs.org") return fetch(`http://127.0.0.1:${server.address().port}${pathname}${search}`, options);
+    assert.equal(hostname, "127.0.0.1", "this test reaches no other host");
+    return fetch(input, options);
+  });
   return {
-    url,
     publish(directory) {
-      const { name, version } = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+      const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+      const { name, version } = manifest;
       const tarball = packDirectoryToTarball(directory);
-      files.set(`/tarballs/${version}.tgz`, tarball);
-      files.set(`/${name}/${version}`, JSON.stringify({ name, version, dist: { tarball: `${url}/tarballs/${version}.tgz`, integrity: sha512Integrity(tarball) } }));
-      return { kind: "public-registry", registryUrl: url, packageName: name, version };
+      answers.set(`/${name}/-/${version}.tgz`, tarball);
+      answers.set(`/${name}`, JSON.stringify({ name, "dist-tags": { latest: version }, time: { [version]: "2026-12-20T09:30:00.000Z" }, versions: { [version]: { ...manifest, dist: { tarball: `https://registry.npmjs.org/${name}/-/${version}.tgz`, integrity: sha512Integrity(tarball) } } } }));
+      packages.push({ package: { name } });
+      answers.set("/-/v1/search", JSON.stringify({ total: packages.length, objects: packages }));
     },
   };
 }
 
-test("one request adds a plugin everywhere, for people who are signed in already and servers that join later", async (t) => {
+test("a published plugin is picked from the list and added everywhere in one request, for people who are signed in already and servers that join later", async (t) => {
   const here = await world(t);
-  const registry = await startRegistry(t);
+  const npm = await startNpm(t);
   let controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
   const member = await here.session(controller, "member-1", "Ben");
@@ -51,7 +60,10 @@ test("one request adds a plugin everywhere, for people who are signed in already
   for (const topic of ["availability", "configuration"]) window.send({ type: "subscribe", subscriptionId: topic, topic });
   await window.next(({ type, subscriptionId }) => type === "subscribed" && subscriptionId === "configuration");
 
-  const staged = await stage(controller, owner, registry.publish(writePlugin(here.scratch, "1.0.0")));
+  npm.publish(writePlugin(here.scratch, "1.0.0", { keywords: ["kiroshi-plugin"] }));
+  const [{ source, packageName, version }] = (await controller.api("plugin-catalog", { session: owner, headers: CONTRACT_HEADERS })).body.plugins;
+  const staged = await stage(controller, owner, { source, packageName, version });
+  assert.ok(isApiValue("StagedPlugin", staged), JSON.stringify(staged));
   assert.deepEqual([staged.placeKinds, staged.places.map(({ target, state }) => [target.label ?? target.kind, state])], [["controller", "server"], [["controller", "available"], ["server-a", "available"]]]);
   assert.ok(staged.places.every((place) => isApiValue("PlaceOption", place)));
   const request = requestFor(staged, "add-1");
