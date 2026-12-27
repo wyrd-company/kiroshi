@@ -5,7 +5,7 @@
 import { assignedPlugins, failedRequirement, labeledAgentTarget, targetKey, targetsOf } from "./assignment.ts";
 import { denyUnlessOwner, exposure, pin, place, refusal, sameExposure, withConfirmedPlaces } from "./changes.ts";
 import type { ChangeActor } from "./changes.ts";
-import type { ControllerModel, PluginRelease } from "./model.ts";
+import type { AgentModel, ControllerModel, PluginRelease } from "./model.ts";
 import type { ApiError, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, Revision } from "./schema.generated.ts";
 
 /** The records with a release trusted beside the versions kept, and the plugin's pin as it was. */
@@ -20,7 +20,8 @@ function trusted(state: ControllerModel, pluginId: PluginId, release: PluginRele
 /**
  * Whether a release, staged or installed, can run on the Controller and each approved Agent, and
  * what running it there newly exposes. `exposure` compares the records before and after, as
- * `addPlugin` does, so what a caller reads here is what it confirms there.
+ * `addPlugin` does, so what a caller reads here is what it confirms there. An Agent that waits for
+ * approval is no choice, and is listed only when an owner's own policy places the plugin on it.
  */
 export function placeOptions(state: ControllerModel, pluginId: PluginId, release: PluginRelease): readonly PlaceOption[] {
   const known = trusted(state, pluginId, release);
@@ -29,12 +30,13 @@ export function placeOptions(state: ControllerModel, pluginId: PluginId, release
     const outcome = place(pinned, pluginId, places);
     return outcome === "unchanged" || "outcome" in outcome ? pinned : outcome;
   };
-  const targets = targetsOf(state).filter(({ agent }) => agent === undefined || agent.state === "approved");
   const byOwner = placed([]);
+  const keptByOwner = (agent: AgentModel | undefined): boolean => assignedPlugins(byOwner, agent).has(pluginId);
+  const targets = targetsOf(state).filter(({ agent }) => agent === undefined || agent.state === "approved" || keptByOwner(agent));
   const exposed = exposure(state, placed(targets.map(({ agent }) => (agent === undefined ? { kind: "controller" } : { kind: "agent", agentId: agent.agentId }))));
   return targets.map(({ target, agent }): PlaceOption => {
     const labeled = agent === undefined ? ({ kind: "controller" } as const) : labeledAgentTarget(agent);
-    const byPolicy = assignedPlugins(byOwner, agent).has(pluginId);
+    const byPolicy = keptByOwner(agent);
     if (!byPolicy && !release.places.includes(agent === undefined ? "controller" : "server")) return { target: labeled, state: "not_meant" };
     const { runtime } = agent ?? state.controller;
     if (runtime === undefined) return { target: labeled, state: "incompatible" };
