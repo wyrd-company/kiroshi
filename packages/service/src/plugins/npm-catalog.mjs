@@ -124,6 +124,14 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
     });
   };
 
+  async function latestRelease(name, exact, downloads) {
+    const record = await cached(latest, name, 256, () => readVersion(name));
+    if (!record) return undefined;
+    const { keywords } = record.metadata;
+    if (name !== exact && (!Array.isArray(keywords) || !keywords.includes(KEYWORD))) return undefined;
+    return publishedRelease(name, record, downloads);
+  }
+
   async function list(query) {
     const exact = isNpmPackageName(query) ? query : null;
     const candidates = new Map();
@@ -150,15 +158,10 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
     // A search page can contain hundreds of names. Avoid opening a connection for all of them at once.
     const names = [...candidates.keys()];
     for (let index = 0; index < names.length; index += 8) {
-      const batch = await Promise.all(names.slice(index, index + 8).map(async (name) => {
-        const record = await cached(latest, name, 256, () => readVersion(name)).catch((error) => {
-          if (!(error instanceof PackageSourceError) || error.code !== "invalid_package") throw error;
-        });
-        if (!record) return undefined;
-        const { keywords } = record.metadata;
-        if (name !== exact && (!Array.isArray(keywords) || !keywords.includes(KEYWORD))) return undefined;
-        return publishedRelease(name, record, candidates.get(name));
-      }));
+      const batch = await Promise.all(names.slice(index, index + 8).map((name) => latestRelease(name, exact, candidates.get(name)).catch((error) => {
+        // Anyone can publish a package with the keyword, so one that npm gives no details of leaves the others listed.
+        if (!(error instanceof PackageSourceError)) throw error;
+      })));
       for (const release of batch) if (release) plugins.push(release.plugin);
     }
     return plugins;
