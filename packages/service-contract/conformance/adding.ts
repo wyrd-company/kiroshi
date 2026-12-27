@@ -46,6 +46,16 @@ const available: readonly PlaceOption[] = [
 const pending = { ...agent("agent-c", "env-c", "linux"), state: "pending" as const };
 const { runtime: _never, ...unreported } = agent("agent-c", "env-c", "linux");
 
+/** Records in which the staged plugin is already installed and an owner's own policy places it. */
+const owned = (version: string, places: PluginRelease["places"], agentId?: string, state: ControllerModel = bound): ControllerModel =>
+  change(
+    { ...state, plugins: [...state.plugins, { pluginId: "example.links", version, releases: [{ ...release, version, places }] }] },
+    { kind: "policy.put", policy: "links", plugins: ["example.links"] },
+    { kind: "binding.create", policy: "links", selector: agentId === undefined ? { kind: "controller" } : { kind: "agent", agentId } },
+  );
+
+const ownedOnWaiting = owned("1.1.0", release.places, "agent-c", { ...bound, agents: [...bound.agents, pending] });
+
 export const placeOptionCases: readonly PlaceOptionCase[] = [
   { name: "a plugin for both kinds of target can run on each, and a server that waits for approval is left out", state: { ...installed, agents: [...installed.agents, pending] }, pluginId: "example.links", release, expect: available },
   {
@@ -58,6 +68,13 @@ export const placeOptionCases: readonly PlaceOptionCase[] = [
       { target: labeled("agent-a", "env-a"), state: "incompatible", requirement: { kind: "os", required: "darwin", actual: "linux" } },
       { target: labeled("agent-b", "env-b"), state: "available", exposure: { pluginId: "example.probe", version: "2.0.0", target: { kind: "agent", agentId: "agent-b", environmentId: "env-b" }, runtime: "wasm", reach: { kind: "host-operations" } } },
     ],
+  },
+  {
+    name: "a server that waits for approval is listed when an owner's policy places the plugin there",
+    state: ownedOnWaiting,
+    pluginId: "example.links",
+    release,
+    expect: [...available, { target: labeled("agent-c", "env-c"), state: "available", byPolicy: true, exposure: onC }],
   },
   { name: "an Agent that never reported a runtime cannot be checked", state: { ...installed, agents: [unreported] }, pluginId: "example.links", release, expect: [available[0]!, { target: labeled("agent-c", "env-c"), state: "incompatible" }] },
   {
@@ -82,14 +99,6 @@ export const stagedPlugin: StagedPlugin = {
   baseRevision: 3,
 };
 
-/** Records in which the staged plugin is already installed, or an owner's own policy places it. */
-const owned = (version: string, places: PluginRelease["places"], agentId?: string): ControllerModel =>
-  change(
-    { ...bound, plugins: [...bound.plugins, { pluginId: "example.links", version, releases: [{ ...release, version, places }] }] },
-    { kind: "policy.put", policy: "links", plugins: ["example.links"] },
-    { kind: "binding.create", policy: "links", selector: agentId === undefined ? { kind: "controller" } : { kind: "agent", agentId } },
-  );
-
 /**
  * What a staged plugin lists is what adding it compares: for every choice of its places, the
  * exposure of each place that is chosen or `byPolicy` adds the plugin when nothing changed since.
@@ -100,6 +109,7 @@ export const confirmationStates: readonly { readonly name: string; readonly stat
   { name: "a version that an owner's policy already runs on the Controller", state: owned("1.2.0", release.places), pluginId: "example.links", release },
   { name: "a newer version of a plugin that an owner's policy runs on one server", state: owned("1.1.0", release.places, "agent-b"), pluginId: "example.links", release },
   { name: "a newer version of a plugin that an owner's policy runs where it is not meant to", state: owned("1.1.0", ["controller"], "agent-a"), pluginId: "example.links", release: { ...release, places: ["controller"] } },
+  { name: "a newer version of a plugin that an owner's policy places on a server that waits for approval", state: ownedOnWaiting, pluginId: "example.links", release },
   { name: "a version that the Controller's own policy already runs everywhere", state: change({ ...bound, plugins: [...bound.plugins, { pluginId: "example.links", version: "1.2.0", releases: [release] }] }, { kind: "plugin.place", pluginId: "example.links", places: "everywhere" }), pluginId: "example.links", release },
 ];
 

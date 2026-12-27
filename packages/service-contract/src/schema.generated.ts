@@ -928,7 +928,7 @@ export interface StagedPlugin {
   readonly controllerReach?: Reach;
   /** The kinds of target `everywhere` reaches, also for a server that joins later. */
   readonly placeKinds: readonly PlaceKind[];
-  /** The Controller and every approved Agent. */
+  /** The Controller and every approved Agent, and each Agent waiting for approval on which an owner's own policy places the plugin. */
   readonly places: readonly PlaceOption[];
   /** The assignment revision `places` was read at. */
   readonly revision: Revision;

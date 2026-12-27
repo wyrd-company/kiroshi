@@ -3238,7 +3238,7 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/PlaceOption"
           },
-          "description": "The Controller and every approved Agent."
+          "description": "The Controller and every approved Agent, and each Agent waiting for approval on which an owner's own policy places the plugin."
         },
         "revision": {
           "$ref": "#/$defs/Revision",
