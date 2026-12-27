@@ -35,17 +35,22 @@ function greet() {
 }
 
 /**
- * Takes the text of a `t3code://pair` link when it returns a Kiroshi sign-in, and resolves to whether
- * it did. The stock pairing code reads every other text.
+ * Takes the text of a `t3code://pair` link when it returns a Kiroshi sign-in, and says whether it did.
+ * The stock pairing code reads every other text. T3 Code opens links one after another, so this never
+ * makes the next one wait for the Controller.
  */
-export async function receiveSignInLink(text: string): Promise<boolean> {
+export function receiveSignInLink(text: string): boolean {
   if (!text.startsWith(LINK_PREFIX)) return false;
   const [attemptId = "", returnValue = ""] = text.slice(LINK_PREFIX.length).split(".");
-  if (await getKiroshiActivation().finishSignIn(attemptId, returnValue)) greet();
-  else
-    toastManager.add(
-      stackedThreadToast({ type: "error", title: "No sign-in is waiting here", description: "The link belongs to another sign-in or to one that ended. If you are not signed in to Kiroshi, start again from this window." }),
-    );
+  void getKiroshiActivation()
+    .finishSignIn(attemptId, returnValue)
+    .then((taken) => {
+      if (taken) greet();
+      else
+        toastManager.add(
+          stackedThreadToast({ type: "error", title: "No sign-in is waiting here", description: "The link belongs to another sign-in or to one that ended. If you are not signed in to Kiroshi, start again from this window." }),
+        );
+    });
   return true;
 }
 

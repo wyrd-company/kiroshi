@@ -14,7 +14,7 @@ export const signInChanges = [
     'import { receiveSignInLink } from "../../kiroshi/host/sign-in";\n'),
   edit("link", COORDINATOR, "A pairing link whose text is a Kiroshi sign-in never reaches the stock pairing code, which reads every other link as before.",
     "    if (pairingUrl !== null) {\n      await pairFromLink(pairingUrl);\n", "replace",
-    "    if (pairingUrl !== null) {\n      if (await receiveSignInLink(pairingUrl)) return;\n      await pairFromLink(pairingUrl);\n"),
+    "    if (pairingUrl !== null) {\n      if (receiveSignInLink(pairingUrl)) return;\n      await pairFromLink(pairingUrl);\n"),
   edit("account-import", ROOT, "Import the question about the account.",
     'import { ConfirmDialogHost } from "../components/ConfirmDialogHost";\n', "after",
     'import { KiroshiAccountDialog } from "../kiroshi/host/sign-in";\n'),
