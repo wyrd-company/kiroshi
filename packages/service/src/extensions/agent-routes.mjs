@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi Agents: contract endpoints `GET v1/agents` and
 // `POST v1/changes`, plus owner-only Agent display-name updates.
 // Imported by `api.mjs` to keep shared routing files minimal.
-import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 export function createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }) {
   if (!agents) return [];
@@ -35,7 +35,7 @@ export function createAgentRoutes({ agents, authenticate, contractCaller, readJs
         if (!isApiValue("ChangeRequest", body)) {
           throw malformed("Send a valid ChangeRequest: { change, confirm? }.");
         }
-        return [200, await agents.applyOwnerChange(verified.user, body, verified.kind ?? "user")];
+        return [200, await agents.applyOwnerChange(verified.user, body, verified.kind ?? "user", request.headers[API_VERSION_HEADER.toLowerCase()])];
       },
     ],
   ];
