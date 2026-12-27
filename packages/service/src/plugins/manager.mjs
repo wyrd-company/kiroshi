@@ -420,9 +420,10 @@ export function createPluginManager({
      * registry, private registry or local development directory with lifecycle scripts disabled
      * and credential files excluded, validates its manifest and module containment without running
      * ANY JavaScript or WebAssembly code, and returns the trust inspection report.
-     * Nothing is executed, installed, trusted or activated yet.
+     * Nothing is executed, installed, trusted or activated yet. `published` is what the list says of who
+     * stands behind the package, which stays with the plugin's record.
      */
-    async stagePackage(actor, source, { controllerModel = null, npmMetadata } = {}) {
+    async stagePackage(actor, source, { controllerModel = null, npmMetadata, published } = {}) {
       assertOwner(actor, "stage a plugin package");
       const fetched = await fetchPackageSource(source, { npmMetadata });
       const stagedId = `stage-${randomUUID()}`;
@@ -500,7 +501,7 @@ export function createPluginManager({
           stageDir,
           manifest,
           integrity: fetched.primary.integrity,
-          source: fetched.sourceDescriptor,
+          source: { ...fetched.sourceDescriptor, ...published },
           primaryBytes: fetched.primary.tarballBytes,
           dependencies: fetched.dependencies,
           packages,

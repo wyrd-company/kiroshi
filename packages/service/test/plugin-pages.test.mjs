@@ -106,7 +106,7 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
   assert.deepEqual([lastBody(window, "plugins/add").places, lastBody(window, "plugins/add").use], ["everywhere", "on"]);
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
-  await window.says("Link Titles is added", "On for everyone. 1 of 2 people use it.");
+  await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On for everyone. 1 of 2 people use it.");
   assert.doesNotMatch(window.said.join("\n"), /not installed/u, "the page never says that what was just added is missing");
 
   await window.follow("Versions");
@@ -341,6 +341,34 @@ test("each state of a place has its words, for its row and for the list", () => 
   assert.equal(placeState(at("studio", "incompatible"), { kind: "node", required: ">=26", actual: "22.0.0" }).detail, "The plugin needs Node.js >=26, and this place has 22.0.0.");
   const now = Date.parse("2026-12-27T12:00:00Z");
   assert.deepEqual(["2026-12-27T11:00:00Z", "2026-12-26T12:00:00Z", "2026-12-06T12:00:00Z", "2026-08-27T12:00:00Z", "2023-12-27T12:00:00Z"].map((time) => ago(time, now)), ["today", "yesterday", "3 weeks ago", "4 months ago", "3 years ago"]);
+});
+
+test("the source of the installed version stays when npm has a newer one, and only the list can know it", async (t) => {
+  const here = await world(t);
+  const npm = await startNpm(t);
+  let controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  publish(npm, here, {}, { repository: "https://github.com/example/links" });
+  let window = await openWindow(t, controller, owner);
+  await window.go(LISTED);
+  await window.says("Where it runs");
+  window.press("Add Link Titles");
+  await window.says("Link Titles is added");
+
+  // A newer version from elsewhere is out, and the Controller has nothing in memory.
+  npm.publish(writePlugin(here.scratch, "1.1.0", { keywords: ["kiroshi-plugin"], manifest: TITLES }));
+  await here.stop(controller);
+  controller = await here.again(controller);
+  window = await openWindow(t, controller, owner);
+  await window.go(`/controller/plugins/${PLUGIN}/versions`);
+  await window.says("Built from github.com/example/links", "1.0.0");
+  assert.ok(window.sent.every(({ path }) => !path.startsWith("plugin-catalog")), "nothing is looked up");
+
+  // Of a package from a folder nobody can say where it was built.
+  await installLocalPlugin(controller, owner, writePlugin(here.scratch, "1.0.0", { pluginId: "example.local" }));
+  await window.go("/controller/plugins/example.local/versions");
+  await window.says("A folder on the server");
+  assert.doesNotMatch(window.text(), /Built from|Nothing proves/u);
 });
 
 test("the page's scripts never read text as HTML", () => {
