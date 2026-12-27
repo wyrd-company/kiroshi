@@ -3,7 +3,7 @@
 import type { AddContext, ChangeActor, ControllerModel, ExposureItem, PluginAddRequest, PluginAddResult, PluginCatalog, PluginRelease, PublishedPlugin, PlaceOption, StagedPlugin } from "../src/index.ts";
 import type { Table } from "./assignment.ts";
 import { theme } from "./placement.ts";
-import { agent, bound, installed, probe } from "./world.ts";
+import { agent, bound, change, installed, probe } from "./world.ts";
 
 const links: PublishedPlugin = {
   source: "npm",
@@ -81,6 +81,27 @@ export const stagedPlugin: StagedPlugin = {
   revision: bound.revision,
   baseRevision: 3,
 };
+
+/** Records in which the staged plugin is already installed, or an owner's own policy places it. */
+const owned = (version: string, places: PluginRelease["places"], agentId?: string): ControllerModel =>
+  change(
+    { ...bound, plugins: [...bound.plugins, { pluginId: "example.links", version, releases: [{ ...release, version, places }] }] },
+    { kind: "policy.put", policy: "links", plugins: ["example.links"] },
+    { kind: "binding.create", policy: "links", selector: agentId === undefined ? { kind: "controller" } : { kind: "agent", agentId } },
+  );
+
+/**
+ * What a staged plugin lists is what adding it compares: for every choice of its places, the
+ * exposure of each place that is chosen or `byPolicy` adds the plugin when nothing changed since.
+ */
+export const confirmationStates: readonly { readonly name: string; readonly state: ControllerModel; readonly pluginId: string; readonly release: PluginRelease }[] = [
+  { name: "a plugin that is not installed", state: bound, pluginId: "example.links", release },
+  { name: "a plugin without a backend", state: bound, pluginId: "example.theme", release: theme.releases[0]! },
+  { name: "a version that an owner's policy already runs on the Controller", state: owned("1.2.0", release.places), pluginId: "example.links", release },
+  { name: "a newer version of a plugin that an owner's policy runs on one server", state: owned("1.1.0", release.places, "agent-b"), pluginId: "example.links", release },
+  { name: "a newer version of a plugin that an owner's policy runs where it is not meant to", state: owned("1.1.0", ["controller"], "agent-a"), pluginId: "example.links", release: { ...release, places: ["controller"] } },
+  { name: "a version that the Controller's own policy already runs everywhere", state: change({ ...bound, plugins: [...bound.plugins, { pluginId: "example.links", version: "1.2.0", releases: [release] }] }, { kind: "plugin.place", pluginId: "example.links", places: "everywhere" }), pluginId: "example.links", release },
+];
 
 /** What staging a listed package and listing them are refused with. */
 export const stageRefusals = [

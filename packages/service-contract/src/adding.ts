@@ -2,26 +2,47 @@
 // reach there, and the one change that pins it and places it. The Controller also trusts the
 // package, checks it as any upgrade (`checkPinCompatibility`), publishes a team base revision with
 // the plugin's `enabled`, and approves its required permissions for the owner who added it.
-import { failedRequirement, labeledAgentTarget, targetsOf } from "./assignment.ts";
-import { denyUnlessOwner, exposure, exposureItem, pin, place, refusal, sameExposure, withConfirmedPlaces } from "./changes.ts";
+import { assignedPlugins, failedRequirement, labeledAgentTarget, targetKey, targetsOf } from "./assignment.ts";
+import { denyUnlessOwner, exposure, pin, place, refusal, sameExposure, withConfirmedPlaces } from "./changes.ts";
 import type { ChangeActor } from "./changes.ts";
 import type { ControllerModel, PluginRelease } from "./model.ts";
-import type { ApiError, PluginAddRequest, PluginAddResult, PluginId, Revision, PlaceOption } from "./schema.generated.ts";
+import type { ApiError, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, Revision } from "./schema.generated.ts";
 
-/** Whether a release, staged or installed, can run on the Controller and each approved Agent, and what its code can reach there. */
+/** The records with a release trusted beside the versions kept, and the plugin's pin as it was. */
+function trusted(state: ControllerModel, pluginId: PluginId, release: PluginRelease): ControllerModel {
+  const { version } = release;
+  const installed = state.plugins.find((plugin) => plugin.pluginId === pluginId);
+  if (installed === undefined) return { ...state, plugins: [...state.plugins, { pluginId, version, releases: [release] }] };
+  const releases = [...installed.releases.filter((kept) => kept.version !== version), release];
+  return { ...state, plugins: state.plugins.map((plugin) => (plugin === installed ? { ...plugin, releases } : plugin)) };
+}
+
+/**
+ * Whether a release, staged or installed, can run on the Controller and each approved Agent, and
+ * what running it there newly exposes. `exposure` compares the records before and after, as
+ * `addPlugin` does, so what a caller reads here is what it confirms there.
+ */
 export function placeOptions(state: ControllerModel, pluginId: PluginId, release: PluginRelease): readonly PlaceOption[] {
-  return targetsOf(state)
-    .filter(({ agent }) => agent === undefined || agent.state === "approved")
-    .map(({ target, agent }): PlaceOption => {
-      const labeled = agent === undefined ? ({ kind: "controller" } as const) : labeledAgentTarget(agent);
-      if (!release.places.includes(agent === undefined ? "controller" : "server")) return { target: labeled, state: "not_meant" };
-      const { runtime } = agent ?? state.controller;
-      if (runtime === undefined) return { target: labeled, state: "incompatible" };
-      const requirement = failedRequirement(release, runtime, agent !== undefined);
-      if (requirement !== undefined) return { target: labeled, state: "incompatible", requirement };
-      const item = exposureItem(state, pluginId, release, target);
-      return { target: labeled, state: "available", ...(item !== undefined && { exposure: item }) };
-    });
+  const known = trusted(state, pluginId, release);
+  const pinned: ControllerModel = { ...known, plugins: known.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version: release.version } : plugin)) };
+  const placed = (places: Places): ControllerModel => {
+    const outcome = place(pinned, pluginId, places);
+    return outcome === "unchanged" || "outcome" in outcome ? pinned : outcome;
+  };
+  const targets = targetsOf(state).filter(({ agent }) => agent === undefined || agent.state === "approved");
+  const byOwner = placed([]);
+  const exposed = exposure(state, placed(targets.map(({ agent }) => (agent === undefined ? { kind: "controller" } : { kind: "agent", agentId: agent.agentId }))));
+  return targets.map(({ target, agent }): PlaceOption => {
+    const labeled = agent === undefined ? ({ kind: "controller" } as const) : labeledAgentTarget(agent);
+    const byPolicy = assignedPlugins(byOwner, agent).has(pluginId);
+    if (!byPolicy && !release.places.includes(agent === undefined ? "controller" : "server")) return { target: labeled, state: "not_meant" };
+    const { runtime } = agent ?? state.controller;
+    if (runtime === undefined) return { target: labeled, state: "incompatible" };
+    const requirement = failedRequirement(release, runtime, agent !== undefined);
+    if (requirement !== undefined) return { target: labeled, state: "incompatible", requirement };
+    const item = exposed.find((candidate) => targetKey(candidate.target) === targetKey(target));
+    return { target: labeled, state: "available", ...(byPolicy && { byPolicy }), ...(item !== undefined && { exposure: item }) };
+  });
 }
 
 export interface AddContext {
@@ -51,14 +72,10 @@ export function addPlugin(state: ControllerModel, actor: ChangeActor, request: P
   const { pluginId, release } = context.staged;
   const { version } = release;
 
-  const installed = state.plugins.find((plugin) => plugin.pluginId === pluginId);
-  const plugins = installed
-    ? state.plugins.map((plugin) => (plugin === installed ? { ...plugin, releases: [...plugin.releases.filter((kept) => kept.version !== version), release] } : plugin))
-    : [...state.plugins, { pluginId, version, releases: [release] }];
-  const trusted: ControllerModel = { ...state, plugins };
-  const pinned = pin(trusted, pluginId, version);
+  const known = trusted(state, pluginId, release);
+  const pinned = pin(known, pluginId, version);
   if (pinned !== "unchanged" && "outcome" in pinned) return pinned as AddOutcome;
-  const base = pinned === "unchanged" ? trusted : pinned;
+  const base = pinned === "unchanged" ? known : pinned;
   const placed = place(base, pluginId, request.places);
   if (placed !== "unchanged" && "outcome" in placed) return placed as AddOutcome;
   const after = placed === "unchanged" ? base : placed;

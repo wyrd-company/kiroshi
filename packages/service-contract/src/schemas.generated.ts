@@ -3127,9 +3127,13 @@ export const API_SCHEMA: unknown = {
             "state": {
               "const": "available"
             },
+            "byPolicy": {
+              "const": true,
+              "description": "Present when an owner's own policy runs the plugin here, whatever places are chosen."
+            },
             "exposure": {
               "$ref": "#/$defs/ExposureItem",
-              "description": "Absent for a plugin without a backend, which runs no code there."
+              "description": "Absent when running it here exposes nothing new: the plugin has no backend, or this version runs here already."
             }
           },
           "required": [
@@ -3283,7 +3287,7 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/ExposureItem"
           },
-          "description": "The `exposure` of each chosen place, in the order of the staged plugin's `places`; for `everywhere`, of each available one."
+          "description": "The `exposure` of each place that is chosen or marked `byPolicy`, in the order of the staged plugin's `places`; for `everywhere`, of each available one."
         },
         "expectedRevision": {
           "$ref": "#/$defs/Revision",
