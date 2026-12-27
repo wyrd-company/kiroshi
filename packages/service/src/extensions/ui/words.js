@@ -82,7 +82,7 @@ const STATES = {
   agent_disconnected: { tone: "warning", label: "Offline", detail: "It catches up by itself when it is back.", sum: (names) => `${listed(names)} ${each(names, "is", "are")} offline` },
   agent_pending: { tone: "warning", label: "Waiting for approval", detail: "This server asked to join and nobody approved it yet.", sum: (names) => `${listed(names)} ${each(names, "waits", "wait")} for approval` },
   server_unavailable: { tone: "warning", label: "T3 Code does not answer", detail: "Kiroshi runs there, and cannot reach the T3 Code server beside it.", sum: (names) => `T3 Code does not answer on ${listed(names)}` },
-  server_unconfirmed: { tone: "warning", label: "Not paired yet", detail: "It starts here once someone pairs this T3 Code server with Kiroshi.", sum: (names) => `${listed(names)} ${each(names, "is", "are")} not paired yet` },
+  server_unconfirmed: { tone: "warning", label: "Not paired yet", detail: "It connects by itself when somebody who uses the plugin opens T3 Code with this server.", sum: (names) => `${listed(names)} ${each(names, "is", "are")} not paired yet` },
   server_changed: { tone: "warning", label: "Another server answers", detail: "The T3 Code server there is not the one you approved.", sum: (names) => `Another T3 Code server answers on ${listed(names)}` },
   incompatible: { tone: "warning", label: "Cannot run here", sum: (names) => `${listed(names)} cannot run it` },
 };
@@ -121,8 +121,8 @@ export function codeCanRead({ controllerReach, hasFrontend }, reaches) {
   ];
   const details = [
     ...(reads("controller") ? ["Everything Kiroshi stores: sign-ins, settings and the data of every plugin"] : []),
-    ...(servers.length > 0 ? [`On ${listed(servers)}: the T3 Code sign-ins of everyone who paired it`] : []),
-    ...(servers.length === 0 && reads("agent") ? ["The T3 Code sign-ins of everyone who paired the server beside it"] : []),
+    ...(servers.length > 0 ? [`On ${listed(servers)}: the T3 Code sign-ins of everyone who uses a plugin there`] : []),
+    ...(servers.length === 0 && reads("agent") ? ["The T3 Code sign-ins of everyone who uses a plugin on the server beside it"] : []),
     ...(hasFrontend ? ["What T3 Code shows and keeps, its connections to servers included"] : []),
   ];
   return { sentences, details };

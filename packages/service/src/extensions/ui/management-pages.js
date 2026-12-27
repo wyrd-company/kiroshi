@@ -170,13 +170,13 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       const assigned = installed.filter(({ assignedTargets }) => assignedTargets.some(({ target }) => target.kind === "agent" && target.agentId === agent.agentId));
       const state = agent.ready ? { tone: "success", label: "Connected" } : placeState({ reason: agent.reason });
       const description = assigned.length ? listed(assigned.map(nameOf).sort((a, b) => a.localeCompare(b))) : "No plugins run here";
-      const detail = agent.reason === "server_unconfirmed" ? "Plugins wait here until someone pairs this T3 Code server with Kiroshi." : state.detail;
+      const detail = agent.reason === "server_unconfirmed" ? "It connects by itself when somebody who uses a plugin here opens T3 Code with this server." : state.detail;
       return h("li", { class: "item" }, mark("server"), h("div", {}, h("h2", {}, agent.name), h("p", {}, description), detail && muted(detail)),
         h("div", { class: "item-end" }, tone(state.tone, state.label)));
     };
     const firstServer = approved.length === 0 && pending.length === 0;
     return rows(pendingBoxes, approved.length > 0 && list(approved.map(serverRow)),
-      isOwner() ? serverSetup(firstServer) : firstServer && empty("No servers yet", "Servers you have paired with Kiroshi appear here."));
+      isOwner() ? serverSetup(firstServer) : firstServer && empty("No servers yet", "T3 Code servers that Kiroshi is connected to for you appear here."));
   }
 
   function signOut(user) {

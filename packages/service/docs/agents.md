@@ -21,7 +21,7 @@ The Agent generates an Ed25519 key pair in `<state>/agent-key.pem` (mode 600), r
 node packages/service/bin/kiroshi-service.mjs fingerprint
 ```
 
-2. As a service owner, open **Agents & Tags** under **Advanced** on `<origin>/controller`, compare the fingerprint with the one the Agent printed, and select **Approve** or **Reject**. The API equivalent is `GET /api/v1/agents` and then:
+2. As a service owner, open **Servers** on `<origin>/controller`, compare the fingerprint with the one the Agent printed, and select **Approve** or **Reject**. The API equivalent is `GET /api/v1/agents` and then:
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
@@ -31,7 +31,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
   -d '{"change":{"kind":"agent.approve","agentId":"agent-1"}}'
 ```
 
-3. After approval, the Agent authenticates with its private key, verifies the Controller's pinned identity key, reconciles, and reports `server_unconfirmed` until a user pairs that server through the Agent via `POST /api/pairings`. Because the public descriptor needs no credentials, the Agent confirms its server only through an authenticated RPC connection with a stock client session it holds.
+3. After approval, the Agent authenticates with its private key, verifies the Controller's pinned identity key, reconciles, and reports `server_unconfirmed` until a user's T3 Code window, or a program, pairs that server through the Agent via `POST /api/pairings`. Because the public descriptor needs no credentials, the Agent confirms its server only through an authenticated RPC connection with a stock client session it holds.
 
 The Controller keeps at most 50 pending Agents and refuses more requests with `too_many_pending`, which an Agent started with `--retry-enroll` or under the supervisor retries. A repeated request with the same key returns the existing record, and a revoked Agent's key is refused with `key_revoked`.
 
@@ -51,7 +51,7 @@ Both the Controller and Agents share a fixed 15-second Agent protocol heartbeat 
 
 Combined mode runs the Controller and one local Agent in the same installation alongside a T3 Code server by passing `--agent-server <url>` to `kiroshi-service serve` (with `--oidc-issuer` configured). The local Agent keeps its own private store (`--agent-state`, defaulting to `<state>/agent`), requests enrollment over the Controller's loopback `/ws/agent` endpoint, waits for service owner approval, requires its T3 Code server to be confirmed through a pairing, and passes through the same authentication, reconciliation, and revocation checks as a separate Agent. If the local T3 Code server is unavailable when combined mode starts, the Controller stays up serving its signed frontend and API while the local Agent retries enrollment with capped exponential backoff until the server is reachable. Because both roles run under the same operating system account, the local Agent reports `["controller", "agent"]` in its reach during reconciliation. A Controller in combined mode also accepts separate remote Agents.
 
-Approve the local Agent on **Agents & Tags** as you would any other.
+Approve the local Agent on **Servers** as you would any other.
 
 ## Agent-held pairings
 

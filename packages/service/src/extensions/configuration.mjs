@@ -226,7 +226,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return latestBase().revision;
     },
 
-    /** Registers a listener invoked whenever a user saves updated personal configuration layers. */
+    /** Registers a listener invoked with a user's effective configuration, and the one before, whenever they save personal layers. */
     onPersonalChange(listener) {
       personalChangeListeners.add(listener);
       return () => personalChangeListeners.delete(listener);
@@ -336,6 +336,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
           conflicts: result.conflicts,
         });
       }
+      const before = evaluate(user.userId, targetBase.revision).evaluated.effective;
       store.personal[user.userId] = {
         state: result.personal,
         lastValidBaseRevision: targetBase.revision,
@@ -343,7 +344,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       };
       save();
       log("configuration-personal-updated", { user: user.userId, revision: result.personal.revision, layers: result.personal.layers.length });
-      notify(personalChangeListeners, user.userId, result.effective);
+      notify(personalChangeListeners, user.userId, result.effective, before);
       return {
         updated: result.personal,
         configuration: getForSession(user, targetBase.revision),
