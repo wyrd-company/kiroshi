@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { acceptsVersion, negotiateVersion, parseRange, satisfiesRange } from "../src/index.ts";
+import { acceptsVersion, comparePackageVersions, negotiateVersion, parseRange, satisfiesRange } from "../src/index.ts";
 
 // [version, range, npm's answer], from `semver.satisfies` for release versions.
 const CASES: readonly (readonly [string, string, boolean])[] = [
@@ -45,6 +45,17 @@ describe("version ranges", () => {
   it("reject forms outside the grammar instead of guessing", () => {
     for (const range of ["1.2.3 - 2.0.0", ">=1.0.0-beta", "latest", "^1.2.3.4", "1.x.3"]) assert.equal(parseRange(range), undefined, range);
     assert.throws(() => satisfiesRange("1.0.0-beta.1", ">=1"));
+  });
+});
+
+describe("version order", () => {
+  it("follows semantic version precedence, prereleases included", () => {
+    // The order the semantic versioning specification gives, oldest first.
+    const ordered = ["0.9.10", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.10.0", "2.0.0-0", "2.0.0"];
+    for (const [index, version] of ordered.entries()) {
+      for (const [other, candidate] of ordered.entries()) assert.equal(Math.sign(comparePackageVersions(candidate, version)), Math.sign(other - index), `${candidate} against ${version}`);
+    }
+    assert.equal(comparePackageVersions("1.0.0+build.2", "1.0.0+build.1"), 0, "build metadata does not count");
   });
 });
 

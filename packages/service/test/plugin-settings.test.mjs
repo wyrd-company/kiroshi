@@ -318,10 +318,9 @@ test("an upgrade whose schema contradicts the latest team base keeps the working
   assert.equal(repaired.status, 200);
   assert.equal(repaired.body.configuration.session.rolledBack, false);
 
-  // Rolling the pin back is held to the same check.
-  assert.equal((await publish({ [PLUGIN]: { enabled: true, settings: { limit: 12 } } }, { [PLUGIN]: { settings: { limit: { type: "integer", maximum: 14 } } } })).status, 201);
-  const exposure = (await controller.api("plugins/pin", { method: "POST", session: owner, body: { pluginId: PLUGIN, version: "1.0.0" } })).body.error?.exposure;
-  assert.equal((await controller.api("plugins/pin", { method: "POST", session: owner, body: { pluginId: PLUGIN, version: "1.0.0", confirm: exposure } })).status, 200);
+  // The version before is older, so it is refused although its schema would fit.
+  const back = await controller.api("plugins/pin", { method: "POST", session: owner, body: { pluginId: PLUGIN, version: "1.0.0" } });
+  assert.deepEqual([back.status, back.body.error.reason, back.body.error.names], [409, "incompatible_upgrade", [`${PLUGIN}@1.3.0`]]);
 });
 
 test("the package in the published settings guide installs, and its backend and panel work", async () => {

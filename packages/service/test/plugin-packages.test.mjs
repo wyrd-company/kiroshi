@@ -1,5 +1,5 @@
 // Integration tests for Kiroshi plugin package installation, approval, trust, user grants,
-// rollback retention, registry-free Agent sync, and startup validation before activation.
+// refusal of older versions, registry-free Agent sync, and startup validation before activation.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -296,7 +296,7 @@ test("installs from public registry, private registry and local directory with l
   }
 });
 
-test("enforces manifest compatibility, dependencies, cycles, fresh trust on runtime change, upgrade refusals on offline/never-reported Agents, offline rollback and removal refusals", async () => {
+test("enforces manifest compatibility, dependencies, cycles, fresh trust on runtime change, upgrade refusals on offline/never-reported Agents, refusal of older versions and removal refusals", async () => {
   const dir = scratch();
   const reg = await startSyntheticRegistry();
   const workerHost = createWorkerHost({ role: "controller", storeDir: join(dir, "worker") });
@@ -423,16 +423,12 @@ test("enforces manifest compatibility, dependencies, cycles, fresh trust on runt
     assert.equal(upgraded.version, "1.1.0");
     assert.deepEqual(upgraded.retainedVersions, ["1.0.0", "1.1.0"]);
 
-    // Shut down the registry completely and roll back offline to 1.0.0 (requires fresh runtime confirm back to wasm)!
-    await reg.close();
-    assert.throws(
-      () => manager.pinVersion(OWNER, { pluginId: "ex.core", version: "1.0.0", confirmRuntimeChange: false }),
-      (err) => err instanceof PluginLifecycleError && err.details.runtimeChanged === true,
-    );
-    const rolledBack = manager.pinVersion(OWNER, { pluginId: "ex.core", version: "1.0.0", confirmRuntimeChange: true });
-    assert.equal(rolledBack.version, "1.0.0");
-    assert.equal(rolledBack.offlineRollback, true);
-    assert.equal(manager.getInstalledPlugin("ex.core").version, "1.0.0");
+    // No request goes back to 1.0.0: neither pinning the kept release nor staging and trusting it again.
+    const older = (err) => err instanceof PluginLifecycleError && err.details.reason === "incompatible_upgrade" && err.details.names.includes("ex.core@1.1.0");
+    assert.throws(() => manager.pinVersion(OWNER, { pluginId: "ex.core", version: "1.0.0" }), older, "the version comes before the change of runtime");
+    const again = await manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: reg.registryUrl, packageName: "@ex/core", version: "1.0.0" });
+    await assert.rejects(manager.trustAndPin(OWNER, { stagedId: again.stagedId }), older);
+    assert.equal(manager.getInstalledPlugin("ex.core").version, "1.1.0", "the pinned version stays");
   } finally {
     await workerHost.close();
     await reg.close().catch(() => {});

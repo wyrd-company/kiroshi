@@ -53,9 +53,9 @@ You can raise a minimum, lower a maximum, keep some of an `enum`'s values, add `
 
 If a base update conflicts with a user's personal layers at sign-in, Kiroshi rolls back to the last valid revision and reports the exact conflicting layer, plugin, and setting. If a plugin upgrade refuses a value the user saved and no earlier settings of theirs are valid, only that plugin falls back to its team base entry, or turns off, and the user's other plugins keep their settings. Enabling a plugin in configuration grants no permission and assigns no target.
 
-## 4. Roll back or remove a plugin
+## 4. Replace a faulty version or remove a plugin
 
-- **Offline rollback:** previously trusted SHA-512 tarballs stay retained on the Controller so owners can re-pin an earlier version without registry access.
+- **Versions only go forward:** Kiroshi refuses to trust or pin a version older than the pinned one (`incompatible_upgrade`, naming the pinned version). When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
 - **Safe removal:** Kiroshi refuses to remove a plugin still referenced by any policy (`plugin_in_policy`) or depended on by another installed plugin (`incompatible_upgrade`). Remove those bindings or dependents first.
 
 ## Verify the setup

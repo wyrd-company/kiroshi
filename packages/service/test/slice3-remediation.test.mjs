@@ -926,26 +926,16 @@ test("Finding 5: bound plugin upgrades report exact target/reach exposure, requi
     assert.ok(trustHist, "Expected plugin.trust entry in history");
     assert.equal(trustHist.exposure.length, 2);
 
-    // Direct POST /api/plugins/pin rollback to 1.0.0 without confirm MUST be refused!
-    const unconfirmedPin = await controller.api("plugins/pin", {
-      method: "POST",
-      session: ownerSession,
-      body: { pluginId: "rem.upg", version: "1.0.0" },
-    });
-    assert.equal(unconfirmedPin.status, 409);
-    assert.equal(unconfirmedPin.body.error.reason, "stale_confirmation");
-    assert.equal(unconfirmedPin.body.error.exposure.length, 2);
-
-    // Direct POST /api/plugins/pin with exact returned exposure succeeds and records history!
-    const confirmedPin = await controller.api("plugins/pin", {
-      method: "POST",
-      session: ownerSession,
-      body: { pluginId: "rem.upg", version: "1.0.0", confirm: unconfirmedPin.body.error.exposure },
-    });
-    assert.equal(confirmedPin.status, 200);
+    // Neither request that pins a kept version goes back to 1.0.0, and nothing is recorded!
+    const back = { pluginId: "rem.upg", version: "1.0.0" };
+    for (const refused of [
+      await controller.api("plugins/pin", { method: "POST", session: ownerSession, body: back }),
+      await controller.v1("changes", { method: "POST", session: ownerSession, body: { change: { kind: "plugin.pin", ...back } } }),
+    ]) {
+      assert.deepEqual([refused.status, refused.body.error.reason, refused.body.error.names], [409, "incompatible_upgrade", ["rem.upg@1.1.0"]]);
+    }
     const histAfterPin = await controller.api("controller/history", { session: ownerSession });
-    const pinHist = histAfterPin.body.history.find((h) => h.kind === "plugin.pin" && h.pluginId === "rem.upg");
-    assert.ok(pinHist && pinHist.exposure.length === 2);
+    assert.equal(histAfterPin.body.history.some((h) => h.kind === "plugin.pin"), false);
 
     // Async race check: if a new target is bound while worker validation awaits, trustAndPin refuses stale confirmation!
     let releaseValidation;

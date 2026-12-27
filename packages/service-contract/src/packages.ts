@@ -1,7 +1,8 @@
-// Pure rules for Kiroshi plugin package manifests, dependencies, cycles, single-pin upgrades,
-// rollbacks, removal refusals, fresh trust on runtime changes, startup validation and host
+// Pure rules for Kiroshi plugin package manifests, dependencies, cycles, single-pin upgrades that
+// only go forward, removal refusals, fresh trust on runtime changes, startup validation and host
 // operation authorization. Zero external or Node.js dependencies.
 import { assignedPlugins, failedRequirement, targetKey, targetsOf } from "./assignment.ts";
+import { olderVersion } from "./changes.ts";
 import type { ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
 import { parseOperationName } from "./names.ts";
 import { parseRange, satisfiesRange } from "./ranges.ts";
@@ -889,7 +890,8 @@ export type PinCompatibilityOutcome =
   | { readonly ok: false; readonly error: ApiError };
 
 /**
- * Checks whether pinning `candidate` (an upgrade or rollback) is compatible with:
+ * Checks whether `candidate` can be pinned. A version older than the pinned one is refused before
+ * anything else is checked. Otherwise it must be compatible with:
  * 1. The Controller's own `hostApi` and supported `backendContracts`.
  * 2. Every target where the plugin is currently assigned (connected, offline or never-reported).
  * 3. Required dependencies, reverse dependents, and dependency graph acyclicity.
@@ -901,6 +903,10 @@ export function checkPinCompatibility(options: {
   readonly controllerModel?: Pick<ControllerModel, "controller" | "agents" | "policies" | "bindings" | "plugins">;
 }): PinCompatibilityOutcome {
   const { controllerRuntime, installed, candidate, controllerModel } = options;
+
+  const pinned = installed.find((entry) => entry.pluginId === candidate.pluginId);
+  const older = pinned && olderVersion(candidate.pluginId, pinned.version, candidate.version);
+  if (older !== undefined) return { ok: false, error: older };
 
   if (!satisfiesRange(controllerRuntime.hostApi, candidate.hostApi)) {
     return {

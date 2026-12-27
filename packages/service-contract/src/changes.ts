@@ -5,14 +5,16 @@
 // lists for it, and a change that would leave a working target broken or an explanation
 // dangling is refused with the names involved.
 import { assignedPlugins, bindingId, computeAssignment, failedRequirement, targetKey, targetsOf } from "./assignment.ts";
+import { comparePackageVersions } from "./ranges.ts";
 import type { AgentModel, ControllerModel, InstalledPlugin } from "./model.ts";
-import type { ApiError, AssignmentChange, CallerKind, ChangeRequest, ChangeResult, ExposureItem, Identifier, Placement, Reach, RefusalReason, ResolvedTarget, Store } from "./schema.generated.ts";
+import type { ApiError, AssignmentChange, CallerKind, ChangeRequest, ChangeResult, ExposureItem, Identifier, Placement, Reach, RefusalReason, RefusedError, ResolvedTarget, Store } from "./schema.generated.ts";
 
 export type ChangeOutcome =
   | { readonly outcome: "result"; readonly result: ChangeResult; readonly state: ControllerModel }
   | { readonly outcome: "error"; readonly error: ApiError };
 
-const refuse = (reason: RefusalReason, names: readonly string[], message: string): ChangeOutcome => ({ outcome: "error", error: { code: "refused", message, reason, names } });
+const refusal = (reason: RefusalReason, names: readonly string[], message: string): RefusedError => ({ code: "refused", message, reason, names });
+const refuse = (...parts: Parameters<typeof refusal>): ChangeOutcome => ({ outcome: "error", error: refusal(...parts) });
 
 /** What a plugin's backend can reach on a target, as the confirmation states it. */
 export function reachOf(runtime: "javascript" | "wasm", reach: readonly Store[]): Reach {
@@ -121,12 +123,20 @@ function edit(state: ControllerModel, change: AssignmentChange): ControllerModel
   }
 }
 
-/** Pins another trusted version, after checking it against every target where the plugin is assigned, connected or not. */
+/** Refuses a version older than the pinned one, before anything else is checked or any of its code is loaded. Every request that moves a pin starts here. */
+export function olderVersion(pluginId: string, pinned: string, candidate: string): RefusedError | undefined {
+  if (comparePackageVersions(candidate, pinned) >= 0) return undefined;
+  return refusal("incompatible_upgrade", [`${pluginId}@${pinned}`], `Version ${candidate} is older than the pinned version ${pinned}, which stays. Plugins only move to newer versions.`);
+}
+
+/** Pins a newer trusted version, after checking it against every target where the plugin is assigned, connected or not. */
 function pin(state: ControllerModel, pluginId: string, version: string): ControllerModel | ChangeOutcome | "unchanged" {
   const plugin = state.plugins.find((candidate) => candidate.pluginId === pluginId);
   if (plugin === undefined) return refuse("unknown_plugin", [pluginId], "No such plugin.");
   const release = plugin.releases.find((candidate) => candidate.version === version);
   if (release === undefined) return refuse("unknown_version", [`${pluginId}@${version}`], "Install and trust this version first.");
+  const older = olderVersion(pluginId, plugin.version, version);
+  if (older !== undefined) return { outcome: "error", error: older };
   if (plugin.version === version) return "unchanged";
   const unknown: string[] = [];
   const failing: string[] = [];
