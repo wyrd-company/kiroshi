@@ -6,7 +6,7 @@ order: 10
 
 # Author a Kiroshi plugin
 
-A Kiroshi plugin is a standard npm-format package carrying a `kiroshi` manifest in `package.json` with a backend entry point (`javascript` or standalone zero-import `wasm`) and an optional self-contained ES module frontend bundle.
+A Kiroshi plugin is a standard npm-format package carrying a `kiroshi` manifest in `package.json` with a backend entry point (`javascript` or standalone zero-import `wasm`), a self-contained ES module frontend bundle, or both.
 
 ## 1. Declare the `package.json` manifest
 
@@ -63,9 +63,23 @@ To react automatically when a new thread is created on a user's paired server (f
 
 Triggers run under the pairing user's authority through the same access, enablement, grant, and placement checks as direct calls, and pass `{ event: "thread.created", thread: { environmentId, threadId } }` as the operation `input`. Thread content stays behind the user's `thread.read` grant: a trigger that needs thread messages or metadata must declare `thread.read` and fetch them through the authorized `thread.read` host operation.
 
+### Say where your plugin runs
+
+An owner who adds your plugin can run it everywhere it can run, which keeps to the kinds of place it is meant for. Kiroshi works those out from your manifest:
+
+| Your plugin | Where it is meant to run |
+| --- | --- |
+| Its backend requires `server-host` | On servers, through their Agents |
+| A job, a trigger or a tool of its backend addresses a thread's server | On the Controller and on servers |
+| Any other, also with only a frontend bundle | On the Controller |
+
+When that does not fit, declare it as `"places": ["controller"]`, `["server"]` or `["controller", "server"]` beside `pluginId`. A package with a backend then needs `backendContract` `1.3`, and cannot run on a Controller or Agent that does not support it.
+
+A plugin with only a frontend bundle runs no code in these places. They decide who gets the bundle: users who can use at least one of them.
+
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), and version `1.3` adds `kiroshi.places` to the manifest: `controller`, `server` or both, where your plugin is meant to run. A package must declare a version that has everything it uses.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), and version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs). A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 

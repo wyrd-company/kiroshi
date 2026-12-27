@@ -6,7 +6,7 @@ order: 9
 
 # Manage plugins, policies, and layered configuration
 
-Service owners install, trust, and bind plugin packages and publish versioned team base configuration layers through the Controller's `/controller` web UI or its HTTP API.
+Service owners add plugins, choose where they run, and publish versioned team base configuration layers through the Controller's `/controller` web UI or its HTTP API.
 
 ## Open the Controller's page
 
@@ -16,24 +16,70 @@ Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`
 
 To sign a person out everywhere, send `POST /api/people/<userId>/sign-out` as a service owner, with a `userId` from `GET /api/people`. The person can sign in again until you remove them at your identity provider.
 
-## 1. Stage, trust, and pin a plugin package
+## 1. Add a plugin
 
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
 
-1. **Stage statically (`POST /api/plugins/stage`):** fetches or packs the package from a public registry, private registry (with in-memory Bearer auth and redirects refused), or local directory, checks SHA-512 integrity, validates the `kiroshi` manifest, and lists any detected lifecycle scripts without executing any code.
-2. **Trust and pin (`POST /api/plugins/trust`):** validates dependencies, target compatibility, and backend exports inside a disposable worker, then pins `(pluginId, version, integrity, runtime)`. Switching runtimes (`javascript` ↔ `wasm`) requires explicit fresh confirmation.
+1. **Stage the package (`POST /api/plugins/stage`):** fetches or packs the package from a public registry, private registry (with in-memory Bearer auth and redirects refused), or local directory, checks SHA-512 integrity, validates the `kiroshi` manifest, and lists any detected lifecycle scripts without executing any code. The answer's `places` say whether the plugin can run on the Controller and on each approved Agent, and `exposure` says what its code can read there.
+2. **Add it (`POST /api/plugins/add`):** trusts and pins the version, runs it in the places you choose, sets who uses it, and approves its required permissions for you, as one change. Before anything changes, Kiroshi checks dependencies and target compatibility and loads the backend once in a disposable worker on the Controller.
 
-Installing and trusting a plugin activates it on zero targets until a policy binding assigns it.
+```sh
+curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
+  -H "Kiroshi-Api-Version: 1.2" \
+  -H "Authorization: Bearer <owner-session>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "requestId": "add-notes",
+    "stagedId": "<staged-id>",
+    "places": [{ "kind": "controller" }],
+    "use": "on",
+    "confirm": [{
+      "pluginId": "example.notes",
+      "version": "1.0.0",
+      "target": { "kind": "controller" },
+      "runtime": "javascript",
+      "reach": { "kind": "account", "stores": ["controller"] }
+    }],
+    "expectedRevision": 4,
+    "expectedBaseRevision": 1
+  }'
+```
 
-Kiroshi refuses to trust or pin a version (`incompatible_upgrade`) whose settings schema contradicts the latest team base: a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer lists each conflict and the working version stays pinned.
+| Member | What to send |
+| --- | --- |
+| `requestId` | An ID you choose. Send the same request again when you got no answer: it returns the first result and adds nothing |
+| `stagedId` | The staged package's ID. Restarting the Controller drops staged packages |
+| `places` | `"everywhere"` for each place it can run, also on Agents you approve later, or a list of `{ "kind": "controller" }` and `{ "kind": "agent", "agentId": "<agent-id>" }` |
+| `use` | `"on"` turns it on for everyone until a user turns it off. `"off"` leaves it off until a user turns it on. The team base records your choice |
+| `confirm` | The `exposure` of each place you chose, and of each place marked `byPolicy` because one of your own policies runs the plugin there, in the order of `places`. Leave out places without one |
+| `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
+
+When an Agent joined or anything else changed what the plugin exposes, Kiroshi refuses with `exposure_unconfirmed` and answers with the list as it is. When only the assignment or the team base changed, it refuses with `revision_conflict`. Stage the package again, and review it. Users who are signed in get the plugin at once, and each of them approves its permissions.
+
+To add a newer version of an installed plugin, send the same two requests. To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
+
+A plugin that begins to fit an Agent later, such as after you update its Node.js, waits there as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
+
+### Trust a version without running it
+
+**Trust and pin (`POST /api/plugins/trust`)** validates dependencies, target compatibility, and backend exports as adding does, then pins `(pluginId, version, integrity, runtime)`. Switching runtimes (`javascript` ↔ `wasm`) requires explicit fresh confirmation. The plugin runs on zero targets until you place it or a policy binding assigns it.
+
+### Versions Kiroshi refuses
+
+- **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
+- **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
+- **A version whose settings schema contradicts the latest team base** (`incompatible_upgrade`): a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer names the conflict.
 
 ## 2. Bind plugins to targets with policies
+
+To split plugins between groups of servers, make your own policies. The policy named `managed-<number>` belongs to a plugin you added: Kiroshi changes it when you choose other places for the plugin, and refuses any other change to it (`managed_policy`).
 
 Use **Policies & Bindings** in `/controller` (or `POST /api/v1/changes`) to collect installed plugins into policies and bind those policies to:
 
 - The Kiroshi Controller (`controller`).
 - An individual Kiroshi Agent (`agent`).
 - An Agent tag (`tag`), activating once per matching Agent without duplicate runs when direct and tag bindings overlap.
+- Everywhere (`everywhere`): the Controller and every approved Agent, now and later, where each plugin is meant to run and can.
 
 When a binding targets a host whose ambient operating system reach widened, JavaScript backends wait in `exposure_unconfirmed` until an owner explicitly confirms reach (`reach.confirm`), while zero-import WebAssembly backends keep running.
 
@@ -63,8 +109,8 @@ If a base update conflicts with a user's personal layers, Kiroshi keeps that use
 
 ## 4. Replace a faulty version or remove a plugin
 
-- **Versions only go forward:** Kiroshi refuses to trust or pin a version older than the pinned one (`incompatible_upgrade`, naming the pinned version). When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
-- **Safe removal:** Kiroshi refuses to remove a plugin still referenced by any policy (`plugin_in_policy`) or depended on by another installed plugin (`incompatible_upgrade`). Remove those bindings or dependents first.
+- **Versions only go forward:** there is no way back to an earlier version. When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
+- **Removal:** `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first.
 
 ## Verify the setup
 

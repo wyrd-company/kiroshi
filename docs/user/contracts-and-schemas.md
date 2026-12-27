@@ -40,11 +40,13 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |
 | `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective configuration and provenance; publish base or personal layers |
 | `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |
-| `GET /api/plugins` | User session | Installed plugins with their settings schema, declared access, your grants, and assigned targets |
+| `GET /api/plugins` | User session | Installed plugins with their settings schema, declared access, your grants, and assigned targets. Owners also read where each one can run |
+| `POST /api/plugins/stage` | Owner | Check a package without running it, and list where it can run |
+| `POST /api/plugins/add` | Owner + API version `1.2` | Trust, pin, place and turn on a staged package as one change |
 | `POST /api/plugins/<pluginId>/grants`, `DELETE /api/plugins/<pluginId>/grants` | User session | Approve or revoke your own permission grants |
 | `POST /api/v1/calls` | Session + API version | Invoke an authorized plugin operation |
 | `GET /api/v1/operations`, `GET /api/v1/availability`, `GET /api/v1/assignment` | Session + API version | Discover usable operations, target availability, and effective assignments |
-| `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, policy bindings) |
+| `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, `plugin.place`, `placement.confirm`, policy bindings) |
 | `GET /api/v1/sessions`, `POST /api/v1/sessions/mark-revoked` | Session + API version | Track ended T3 Code server pairings and mark revoked stock sessions |
 | `GET /api/v1/jobs/<instanceId>/records` | Session + API version | Inspect durable background job occurrence history |
 | `POST /mcp` | User or thread session | Streamable HTTP MCP JSON-RPC 2.0 endpoint (`tools/list`, `tools/call`) |
