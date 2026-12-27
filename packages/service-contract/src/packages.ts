@@ -80,6 +80,9 @@ export interface AccessDeclaration {
   readonly optional: readonly AccessName[];
 }
 
+/** The backend contract version from which a manifest can say where its plugin is meant to run. An Agent of an earlier one rejects the member. */
+const PLACES_CONTRACT_VERSION: ApiVersion = "1.3";
+
 /** Access that arrived with a later backend contract version than 1.0, and that version. */
 const ACCESS_CONTRACT_VERSIONS: Readonly<Record<AccessName, ApiVersion>> = { "config.read": "1.1", "shared.read": "1.2", "shared.write": "1.2" };
 
@@ -487,6 +490,10 @@ export function validatePluginManifest(
 
       const backendContract = typeof k.backend.backendContract === "string" && API_VERSION_PATTERN.test(k.backend.backendContract) ? k.backend.backendContract : "";
       if (!backendContract) issues.push({ field: "kiroshi.backend.backendContract", message: "`kiroshi.backend.backendContract` must be `MAJOR.MINOR`." });
+
+      if (places !== undefined && backendContract && !acceptsVersion(backendContract, PLACES_CONTRACT_VERSION)) {
+        issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.places\` needs \`backendContract\` ${PLACES_CONTRACT_VERSION} or a later minor version.` });
+      }
 
       for (const access of declaredAccess) {
         const since = Object.hasOwn(ACCESS_CONTRACT_VERSIONS, access) ? ACCESS_CONTRACT_VERSIONS[access]! : undefined;

@@ -65,7 +65,7 @@ Triggers run under the pairing user's authority through the same access, enablem
 
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, and version `1.2` adds [shared data](#share-data-between-users). A package must declare a version that has everything it uses.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), and version `1.3` adds `kiroshi.places` to the manifest: `controller`, `server` or both, where your plugin is meant to run. A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
