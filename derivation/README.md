@@ -106,7 +106,7 @@ Retention keeps the loaded document working. A new document request, such as Rel
 
 | File | Holds |
 | --- | --- |
-| [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The page and its entry: sign-in, banners and a card for each plugin |
+| [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The page and its entry: the account, banners and a card for each plugin |
 | [`web/kiroshi/settings-fields.tsx`](web/kiroshi/settings-fields.tsx) | The control for each setting type a schema can declare |
 | [`web/kiroshi/plugin-settings.ts`](web/kiroshi/plugin-settings.ts) | Loading, the queue of configuration writes, drafts, grants and the `settings-section` host calls, without React |
 | [`web/kiroshi/personal-layers.ts`](web/kiroshi/personal-layers.ts) | Where an edit lands in a user's ordered personal layers |
@@ -121,6 +121,17 @@ node scripts/capture-docs/capture.mjs --build <out>
 ```
 
 [`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with the example package of [Add settings to a plugin](../docs/user/plugin-settings.md) installed, and turns the plugin on, approves its permission and saves a setting.
+
+### Signing in to Kiroshi
+
+[`sign-in-changes.mjs`](sign-in-changes.mjs) places what a person meets outside Settings, and the [sign-in design](../docs/technical-designs/sign-in.yml) says how the exchange works. An edit in the stock `DesktopWebLinkCoordinator.tsx` reads the text of a `t3code://pair` link before the stock pairing code. A text that starts with `kiroshi-signin:` finishes the sign-in, and every other link pairs a server as in stock. The question whose account it is stands beside the stock confirmation in `__root.tsx`, so it covers whatever the window shows, and the line to sign in is the first child of the sidebar's footer.
+
+| File | Holds |
+| --- | --- |
+| [`web/kiroshi/sign-in.tsx`](web/kiroshi/sign-in.tsx) | The card in Settings, the sidebar line, the question about the account and the link's receiver |
+| [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) | The exchange with the Controller, and what the window keeps in `localStorage` for each Controller origin: the session, the last account and the pending sign-in |
+
+`packages/service/test/desktop-signin.test.mjs` runs the runtime against a real Controller and a synthetic provider. When a new release changes how Desktop passes a pairing link on, finish one sign-in in that Desktop.
 
 ### Identity and notices
 

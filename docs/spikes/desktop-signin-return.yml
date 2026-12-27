@@ -42,5 +42,5 @@ ideas:
 conclusion: >-
   A sign-in on one machine returns to unmodified Desktop with nothing to type and nothing interrupted, through the pairing link. It needs one small change to the frontend where it receives links, and a new value from the Controller. The settings link is a working second choice that interrupts the window. The pairing link relies on Desktop not checking its text further, so each release refresh has to check it.
 next-steps:
-  - Click the link from the callback page in Chrome, Safari and Firefox. The links here were opened with the operating system's own command, so the browsers' question before opening an application was not seen.
-  - Run the whole sign-in on macOS and on Windows.
+  - >-
+      The [assumption that Desktop passes sign-in links on](../assumptions/desktop-passes-sign-in-links.yml) records what each browser and each operating system did once the return was built.

@@ -12,11 +12,26 @@ order: 3
 
 ## Sign in
 
-1. Open **Settings → Plugins** and choose **Sign in to Kiroshi**. Your browser opens the sign-in page.
-2. Enter the code Desktop shows on the browser's confirmation page.
-3. Return to Desktop. Your plugins load on their own.
+Choose **Sign in**, in the line at the bottom of the sidebar or in **Settings → Plugins**. Your browser opens your identity provider. After you sign in there, the browser asks whether to open T3 Code. Agree, and the window you left is signed in, on the same thread and with your unsent message.
 
-Chats, tools and every other setting work without signing in. **Sign out** on the same page removes your plugins from the window.
+The first time on a computer, and when the account changes, T3 Code asks whether to continue as that person. Choose **That's not me** when it is somebody else's.
+
+You stay signed in for 30 days, or for as long as your service owner chose, also when you close Desktop. Chats, tools and every other setting work without signing in. **Sign out** in **Settings → Plugins** ends the session and removes your plugins from the window.
+
+### When T3 Code does not open
+
+The page in the browser also shows a code of eight characters. Use it when the browser is on another computer, or when nothing happens in T3 Code. On a computer without T3 Code, Safari first says that the address is invalid. Choose **OK**, and the code is on the page.
+
+1. In T3 Code, open **Settings → Plugins** and choose **Enter a code** under **Finish signing in in your browser**.
+2. Type the code from the browser and choose **Sign in**.
+
+Type the code only in a T3 Code window where you started signing in yourself. If somebody asks you for it, close the page: whoever has the code can sign in as you.
+
+| T3 Code says | What to do |
+| --- | --- |
+| The sign-in took too long, or has ended | Choose **Sign in** again. A sign-in waits for five minutes, and the code works for two |
+| No sign-in is waiting here | The link belongs to another sign-in. If you are not signed in, choose **Sign in** |
+| The identity provider or the Kiroshi Controller cannot be reached | Try again in a few minutes. T3 Code works in the meantime |
 
 ## Turn a plugin on
 
