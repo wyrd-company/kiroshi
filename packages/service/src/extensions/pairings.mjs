@@ -61,6 +61,12 @@ export function classify(error) {
   return classifyServerFailure({ kind: "network" });
 }
 
+/** What a plugin is told when the server itself answers a thread operation with an error, or null when it did not. The session stays. */
+export function serverRefusal(error) {
+  if (error?.code === "insufficient_scope") return "T3 Code refused the thread operation, because it needs a permission that Kiroshi does not have at this server.";
+  return error?.name === "T3RpcError" ? "The T3 Code server rejected the thread operation." : null;
+}
+
 /**
  * Repeats an authenticated request outside the library ONLY after a 401, using the same restricted
  * transport, and extracts only the safe enumerated stock fields (`code` and
@@ -649,9 +655,8 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         if (error?.name === "T3PreconditionError") {
           throw new PairingError(400, "invalid_input", "The thread command or payload is not supported by the T3 Code server.", { reason: "malformed_request" });
         }
-        if (error?.name === "T3RpcError") {
-          throw new PairingError(502, "backend_failed", "The T3 Code server rejected the thread operation.");
-        }
+        const refusal = serverRefusal(error);
+        if (refusal) throw new PairingError(502, "backend_failed", refusal);
         const effect = classify(error);
         if (effect.effect === "session_rejected") {
           forget(record);
