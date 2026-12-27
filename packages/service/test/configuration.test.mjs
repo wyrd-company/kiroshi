@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -548,6 +549,30 @@ test("a person with no open window falls back to the last team base that was val
     await publish(baseV2Tightened.layer);
     const { session, effective } = await read();
     assert.deepEqual([session.rolledBack, session.activeBaseRevision, effective.plugins["example.added"]?.enabled], [true, 2, true]);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("a personal save is checked with the team base that is the latest when its body has arrived", async () => {
+  const service = await startController();
+  const { baseV2Tightened } = SYNTHETIC_CONFIGURATION_EXAMPLES;
+  try {
+    const { ben, publish, read } = await team(service);
+    const body = JSON.stringify({ expectedRevision: 0, layers: [{ id: "late", name: "Late", plugins: { "example.notes": { enabled: true, settings: { maxItems: 40 } } } }] });
+    const answer = await new Promise((resolve, reject) => {
+      const request = httpRequest(new URL("/api/configuration/personal", service.origin), { method: "PUT", headers: { Authorization: `Bearer ${ben}`, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), Expect: "100-continue" } }, async (response) => {
+        let text = "";
+        for await (const chunk of response) text += chunk;
+        resolve({ status: response.statusCode, body: JSON.parse(text) });
+      });
+      request.on("error", reject);
+      // The Controller has the request and waits for its body.
+      request.on("continue", () => publish(baseV2Tightened.layer).then(() => request.end(body), reject));
+      request.flushHeaders();
+    });
+    assert.deepEqual([answer.status, answer.body.error?.conflicts.map(({ setting }) => setting)], [422, ["maxItems"]]);
+    assert.equal((await read()).personal.revision, 0);
   } finally {
     await service.stop();
   }

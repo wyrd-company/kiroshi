@@ -293,9 +293,9 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       };
     },
 
-    /** Validates and saves the caller's ordered personal layers immediately without affecting other users. */
-    updatePersonal(user, sessionBaseRevision, request) {
-      const targetBase = baseAt(sessionBaseRevision);
+    /** Validates the caller's ordered personal layers with the latest base and saves them immediately without affecting other users. */
+    updatePersonal(user, request) {
+      const targetBase = latestBase();
       const entry = personalEntry(user.userId);
       const now = new Date(clock()).toISOString();
       const result = updatePersonalConfiguration({
@@ -322,37 +322,17 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
           conflicts: result.conflicts,
         });
       }
-      const nextSnapshots = {
-        ...entry.validSnapshots,
-        [String(targetBase.revision)]: result.effective,
-      };
-      let nextLastValidBase = targetBase.revision;
-      if (entry.lastValidBaseRevision > targetBase.revision) {
-        // Preserve a newer adopted base revision if the updated personal layers remain valid on it.
-        const higherBase = baseAt(entry.lastValidBaseRevision);
-        const higherCheck = resolveEffectiveConfiguration({
-          base: higherBase,
-          personal: result.personal,
-          manifestSchemas: manifestSchemas(),
-          grantsByPlugin: {},
-          assignedTargetsByPlugin: {},
-        });
-        if (higherCheck.outcome === "valid") {
-          nextLastValidBase = entry.lastValidBaseRevision;
-          nextSnapshots[String(entry.lastValidBaseRevision)] = higherCheck.effective;
-        }
-      }
       store.personal[user.userId] = {
         state: result.personal,
-        lastValidBaseRevision: nextLastValidBase,
-        validSnapshots: nextSnapshots,
+        lastValidBaseRevision: targetBase.revision,
+        validSnapshots: { ...entry.validSnapshots, [String(targetBase.revision)]: result.effective },
       };
       save();
       log("configuration-personal-updated", { user: user.userId, revision: result.personal.revision, layers: result.personal.layers.length });
       notify(personalChangeListeners, user.userId, result.effective);
       return {
         updated: result.personal,
-        configuration: getForSession(user, sessionBaseRevision),
+        configuration: getForSession(user, targetBase.revision),
       };
     },
 
