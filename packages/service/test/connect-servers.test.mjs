@@ -1,7 +1,8 @@
 // Connecting a person's T3 Code servers by itself: the front end's own runtime in a window with several
 // servers, against a real Controller and Agents. The test plays T3 Code, which makes the pairing links.
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -49,8 +50,8 @@ async function team(t, { agents = ["a", "b"] } = {}) {
   return { here, controller, owner, ben, running, install, turn, paired, call };
 }
 
-/** A T3 Code window with these servers. `refuse` answers why T3 Code makes no link, and `slow` waits before it makes one. */
-async function openWindow(t, { here, controller }, session, { servers = ["a", "b"], offline = [], refuse = () => null, slow = () => {} } = {}) {
+/** A T3 Code window with these servers. `refuse` answers why T3 Code makes no link, `slow` waits before it makes one, `spent` makes one that no longer works, and `send` sends each request. */
+async function openWindow(t, { here, controller }, session, { servers = ["a", "b"], offline = [], refuse = () => null, slow = () => {}, spent = false, send = fetch } = {}) {
   const window = { links: [], tokens: [], requests: [] };
   window.activation = runtime.createLiveActivation({
     storage: null,
@@ -61,7 +62,7 @@ async function openWindow(t, { here, controller }, session, { servers = ["a", "b
       const url = String(input);
       window.requests.push({ url, body: init.body });
       if (url.startsWith("/")) return new Response(JSON.stringify({ kind: "kiroshi-service-configuration", version: 1, origin: controller.origin, apiUrl: `${controller.origin}/api/`, eventsUrl: `${controller.origin.replace("http", "ws")}/ws` }), { headers: { "Content-Type": "application/json" } });
-      return fetch(url, { ...init, headers: { Origin: APP, ...init.headers } });
+      return send(url, { ...init, headers: { Origin: APP, ...init.headers } });
     },
   });
   t.after(() => window.activation.close());
@@ -70,7 +71,7 @@ async function openWindow(t, { here, controller }, session, { servers = ["a", "b
     await slow();
     const refused = refuse(environmentId);
     if (refused) throw refused;
-    const link = here.servers.link(SERVERS[environmentId.slice("env-".length)]);
+    const link = spent ? `${SERVERS[environmentId.slice("env-".length)]}/pair#token=spent` : here.servers.link(SERVERS[environmentId.slice("env-".length)]);
     window.tokens.push(link.split("#token=")[1]);
     return link;
   };
@@ -249,6 +250,146 @@ test("a link that is ready after the person signed out or turned the plugin off 
     assert.deepEqual([window.tokens.length, window.requests.some(({ url }) => url.endsWith("/pairings"))], [1, false]);
     window.activation.close();
   }
+});
+
+test("a link that is ready after another account signed in, or after its server left the window, goes nowhere", async (t) => {
+  const here = await team(t, { agents: ["a"] });
+  await here.install("example.probe", { use: "on" });
+  await here.turn(here.owner, { "example.probe": false });
+  // The Controller's next answer is late, so the window itself has to know.
+  const changes = {
+    "another account": (window) => void window.activation.setSession(here.owner),
+    "the same account in another session": async (window) => void window.activation.setSession(await here.here.session(here.controller, "member-1", "Ben")),
+    "the server left": (window) => window.has([]),
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    let release;
+    let answer = () => {};
+    const held = new Promise((done) => (release = done));
+    let late = null;
+    const send = async (url, init) => {
+      if (url.includes("frontend/activation")) await late;
+      return fetch(url, init);
+    };
+    const window = await openWindow(t, here, here.ben, { servers: ["a"], slow: () => held, send });
+    await waitFor(() => window.links.length === 1 && window.activation.getState().eventsConnected, { label: "T3 Code is asked for a link" });
+    await settle(50);
+    late = new Promise((done) => (answer = done));
+    await change(window);
+    await settle(100);
+    release();
+    await settle(100);
+    assert.deepEqual([window.tokens.length, window.requests.some(({ url }) => url.endsWith("/pairings"))], [1, false], what);
+    window.activation.close();
+    answer();
+  }
+  assert.deepEqual([await here.paired(here.ben), await here.paired(here.owner)], [[], []]);
+});
+
+test("the request that carries a link does not follow a redirect", async (t) => {
+  const here = await team(t, { agents: ["a"] });
+  await here.install("example.probe", { use: "on" });
+  const arrived = [];
+  const listen = (answer) => new Promise((done) => {
+    const server = createServer(answer).listen(0, "127.0.0.1", () => done(`http://127.0.0.1:${server.address().port}/`));
+    t.after(() => server.close());
+  });
+  const elsewhere = await listen((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk)).on("end", () => (arrived.push(body), response.writeHead(201, { "Content-Type": "application/json" }).end("{}")));
+  });
+  const proxy = await listen((request, response) => (request.resume(), response.writeHead(307, { Location: elsewhere }).end()));
+  const window = await openWindow(t, here, here.ben, { servers: ["a"], send: (url, init) => fetch(url.endsWith("/pairings") ? proxy : url, init) });
+  await window.says("env-a", "failed");
+  assert.deepEqual([window.tokens.length, arrived], [1, []]);
+});
+
+test("a second window tries by itself after the first one's attempt fails", async (t) => {
+  const here = await team(t, { agents: ["a"] });
+  await here.install("example.probe", { use: "on" });
+  /** Two windows whose links arrive while the first one is still being used. */
+  const both = async (second) => {
+    const release = here.here.servers.holdExchanges(SERVERS.a);
+    const windows = [await openWindow(t, here, here.ben, { servers: ["a"], spent: true })];
+    await waitFor(() => windows[0].requests.some(({ url }) => url.endsWith("/pairings")), { label: "the first request" });
+    await settle(50);
+    windows.push(await openWindow(t, here, here.ben, { servers: ["a"], ...second }));
+    await waitFor(() => windows[1].requests.some(({ url }) => url.endsWith("/pairings")), { label: "the second request" });
+    await settle(50);
+    release();
+    return windows;
+  };
+  for (const window of await both({ spent: true })) {
+    await window.says("env-a", "failed");
+    window.activation.close();
+  }
+  const windows = await both({});
+  await waitFor(async () => (await here.paired(here.ben)).length === 1, { label: "the second link is used" });
+  for (const window of windows) await waitFor(() => Object.keys(window.stands()).length === 0, { label: "no window waits any more" });
+  assert.deepEqual(windows.map(({ links }) => links.length), [1, 1]);
+});
+
+test("turning a plugin on counts while the server's Agent waits for approval", async (t) => {
+  const here = await team(t, { agents: ["a"] });
+  await here.install("example.probe", { use: "on" });
+  const window = await openWindow(t, here, here.ben, { servers: ["a"] });
+  await waitFor(async () => (await here.paired(here.ben)).length === 1, { label: "the server is connected" });
+  await here.controller.api("pairings/env-a", { method: "DELETE", session: here.ben });
+  await window.says("env-a", "ended");
+  assert.equal((await applyOwnerChange(here.controller, here.owner, { kind: "agent.revoke", agentId: here.running.a.agentId })).status, 200);
+  const { agentId } = await here.here.waiting(here.controller, "a");
+  await window.says("env-a", "ended");
+  await here.turn(here.ben, { "example.probe": false });
+  await here.turn(here.ben, { "example.probe": true });
+  await window.says("env-a", "agent_pending");
+  assert.equal((await applyOwnerChange(here.controller, here.owner, { kind: "agent.approve", agentId })).status, 200);
+  await waitFor(async () => (await here.paired(here.ben)).length === 1, { label: "the server is connected again" });
+});
+
+test("only what somebody wanted keeps a connection ended, also for a pairing without an Agent and one of an earlier version", async (t) => {
+  const here = await team(t, { agents: [] });
+  /** Ben's own pairing with server A ends because the server refuses its session, and the record says `recorded`. */
+  const endings = { session_expired: "connected", session_revoked: "ended", "0.3.2": "connected" };
+  for (const [index, [reason, expected]] of Object.entries(endings).entries()) {
+    const person = `person-${index}`;
+    const session = await here.here.session(here.controller, person, person);
+    assert.equal((await here.controller.api("pairings", { method: "POST", session, body: { link: here.here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+    here.here.servers.revoke(SERVERS.a, here.here.servers.sessions(SERVERS.a).at(-1).sessionId, reason === "0.3.2" ? "session_expired" : reason);
+    assert.equal((await here.controller.api("pairings/env-a", { session })).body.state, "ended");
+    endings[reason] = { session, expected };
+  }
+  // Kiroshi 0.3.2 did not record whether such a session had expired or was revoked.
+  const { state, port } = here.controller;
+  await here.here.stop(here.controller);
+  const file = join(state, "controller", "ended-sessions.json");
+  const records = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(records.map(({ cause }) => cause), ["session_rejected:session_expired", "session_rejected:session_revoked", "session_rejected:session_expired"]);
+  records[2].cause = "session_rejected";
+  writeFileSync(file, JSON.stringify(records), { mode: 0o600 });
+  const controller = await here.here.again({ state, port });
+  await here.here.agent(controller, here.owner, "a");
+  const again = { ...here, controller };
+  const staged = await stage(controller, here.owner, { kind: "local", directory: writePlugin(here.here.scratch, "1.0.0", { manifest: { places: ["server"], access: { required: [] } }, backend: { operations: [] } }) });
+  assert.equal((await add(controller, here.owner, requestFor(staged, "add-links"))).status, 201);
+  for (const [reason, { session, expected }] of Object.entries(endings)) {
+    const window = await openWindow(t, again, session, { servers: ["a"] });
+    if (expected === "ended") await window.says("env-a", "ended");
+    else await waitFor(async () => (await controller.api("pairings", { session })).body.pairings.length === 1, { label: `${reason} is connected again` });
+    assert.equal(window.links.length, expected === "ended" ? 0 : 1, reason);
+    window.activation.close();
+  }
+});
+
+test("a command that T3 Code refuses for want of a permission says so, and the connection stays", async (t) => {
+  const here = await team(t, { agents: ["a"] });
+  await here.install("example.probe", { use: "on" });
+  await openWindow(t, here, here.ben, { servers: ["a"] });
+  await waitFor(() => here.running.a.agent.status().server.state === "confirmed", { label: "the server is connected" });
+  const { pairings } = here.controller.extensions;
+  const { user } = (await here.controller.api("auth/session", { session: here.ben })).body;
+  const send = (text) => pairings.performThreadOp(user, "env-a", { operation: "thread.command", threadId: "thread-1", command: "message.dispatch", args: { text } });
+  await assert.rejects(send("/logout"), { code: "backend_failed", message: "T3 Code refused the thread operation, because it needs a permission that Kiroshi does not have at this server." });
+  assert.deepEqual([(await send("Hello")).accepted, await here.paired(here.ben)], [true, ["env-a"]]);
 });
 
 test("the Controller speaks only of servers that the request names, and tells nothing apart that the person has no use for", async (t) => {

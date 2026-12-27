@@ -31,12 +31,13 @@ export function createFakeServers() {
         const credentials = await store.load();
         const session = server.sessions.get(credentials.accessToken);
         if (!session || !credentials.dpopKey) throw httpError(401, { code: "auth_invalid", reason: "invalid_token" });
-        if (session.revoked) throw httpError(401, { code: "auth_invalid", reason: "invalid_token", credentialFailureReason: "session_revoked" });
+        if (session.revoked) throw httpError(401, { code: "auth_invalid", reason: "invalid_token", credentialFailureReason: session.revoked });
         return { server, session };
       };
       return {
         async exchange(token, dpopKey) {
           const server = at(serverUrl);
+          await server.exchanging;
           if (!server.tokens.delete(token)) throw httpError(401, { code: "auth_invalid", reason: "invalid_pairing_token" });
           const accessToken = `fake-${randomUUID()}`;
           const session = { sessionId: `session-${randomUUID()}`, expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(), revoked: false, proof: dpopKey.x };
@@ -67,6 +68,7 @@ export function createFakeServers() {
         threadCommand: async (threadId, command, args, signal) => {
           if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
           const { server, session } = await authorized();
+          if (args?.text === "/logout") throw Object.assign(httpError(403, { _tag: "EnvironmentAuthorizationError" }), { code: "insufficient_scope", requiredScope: "providers:manage" });
           const entry = { threadId, command, ...(args !== undefined ? { args } : {}), sessionId: session.sessionId, environmentId: server.environmentId };
           server.commands.push(entry);
           return { accepted: true, environmentId: server.environmentId, threadId, command };
@@ -134,9 +136,15 @@ export function createFakeServers() {
     replaceEnvironment(serverUrl, environmentId) {
       servers.get(serverUrl).environmentId = environmentId;
     },
-    /** Revokes a session as the server's owner does with `t3 auth session revoke`. */
-    revoke(serverUrl, sessionId) {
-      for (const session of servers.get(serverUrl).sessions.values()) if (session.sessionId === sessionId) session.revoked = true;
+    /** Revokes a session as the server's owner does with `t3 auth session revoke`, or lets it expire. */
+    revoke(serverUrl, sessionId, reason = "session_revoked") {
+      for (const session of servers.get(serverUrl).sessions.values()) if (session.sessionId === sessionId) session.revoked = reason;
+    },
+    /** Keeps the next exchanges of a pairing link waiting. Returns what lets them go on. */
+    holdExchanges(serverUrl) {
+      let release;
+      servers.get(serverUrl).exchanging = new Promise((done) => (release = done));
+      return release;
     },
     sessions: (serverUrl) => [...servers.get(serverUrl).sessions.values()],
     emit: (serverUrl, event) => servers.get(serverUrl).watchers.forEach((watcher) => watcher.push(event)),
