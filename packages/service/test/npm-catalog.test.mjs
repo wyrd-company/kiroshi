@@ -152,7 +152,10 @@ test("owners can list and statically stage npm releases through API 1.2", async 
   registry.tar("/tarball", links.archive);
 
   const row = (name, weekly) => ({ package: { name, version: "0.0.1", publisher: { username: "ci" } }, downloads: { weekly } });
-  const firstPage = [row(NAME, 17), row("wrong-latest", 3), row(exactPackage, 9), ...Array.from({ length: 247 }, () => row("https://example.invalid", 1))];
+  // npm can still name a package whose details it no longer gives, or gives in no usable form.
+  registry.handlers.set("/broken", (response) => response.writeHead(500).end());
+  registry.handlers.set("/garbled", (response) => response.end("not JSON"));
+  const firstPage = [row(NAME, 17), row("wrong-latest", 3), row("broken", 5), row("garbled", 5), row("removed", 5), row(exactPackage, 9), ...Array.from({ length: 244 }, () => row("https://example.invalid", 1))];
   registry.handlers.set("/-/v1/search", (response, params) => {
     if (params.get("text") !== "keywords:kiroshi-plugin") return response.end(JSON.stringify({ objects: [], total: 0 }));
     const objects = params.get("from") === "0" ? firstPage : [row("standup", 31)];
