@@ -157,8 +157,9 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       return [200, { people: accounts.people() }];
     }],
     ["POST", /^people\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/sign-out$/u, async (request, [userId]) => {
-      const { kind, user } = contractCaller(request, "1.2");
+      // Checked after the body arrives, so an owner whose session ends meanwhile signs nobody out.
       await readJson(request);
+      const { kind, user } = contractCaller(request, "1.2");
       const outcome = accounts.signOutPerson({ kind, userId: user.userId }, userId);
       if (outcome.outcome === "error") throw new RequestError(apiErrorHttpStatus(outcome.error), outcome.error);
       log("person-signed-out", { user: userId, by: user.userId, ended: outcome.result.ended });
