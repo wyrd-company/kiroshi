@@ -2,7 +2,8 @@
 // through the system browser, keeps their session for each Controller origin on its own and
 // separately from stock Desktop credentials, loads trusted pinned frontend plugin bundles only when
 // active for the user, subscribes to live availability and configuration changes over the Controller
-// WebSocket, sends authenticated requests for the plugin settings page, routes live operation calls
+// WebSocket, connects the window's T3 Code servers that the user's plugins wait for, sends
+// authenticated requests for the plugin settings page, routes live operation calls
 // through `POST /api/v1/calls`, and tracks host-owned suspended contribution metadata and
 // per-account widget visibility.
 import {
@@ -96,11 +97,48 @@ export interface SuspendedContributionNotice extends ContributionDisplayMetadata
   readonly dependency?: string;
 }
 
+/** A T3 Code server of this window that the person's plugins wait for, because Kiroshi is not connected to it for them. */
+export interface WaitingServer {
+  readonly environmentId: string;
+  readonly plugins: readonly string[];
+  /** What has to change first. Without it, the server can be connected now. */
+  readonly reason?: "ended" | "agent_pending" | "agent_disconnected" | "reconciling" | "server_unavailable" | "server_changed";
+}
+
 export interface ActivationManifest {
   readonly revision: number;
   readonly user: KiroshiUser;
   readonly plugins: readonly ActivePluginDescriptor[];
   readonly suspended: readonly SuspendedPluginDescriptor[];
+  readonly waitingServers?: readonly WaitingServer[];
+}
+
+/** A T3 Code server of this window, and whether the window is connected to it now. */
+export interface WindowServer {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly connected: boolean;
+}
+
+/** How connecting a server that the person's plugins wait for stands. `message` says what went wrong in `failed`. */
+export interface ServerConnection extends Pick<WindowServer, "environmentId" | "label"> {
+  readonly plugins: readonly string[];
+  readonly state: "connecting" | "server_offline" | "no_access" | "failed" | Exclude<NonNullable<WaitingServer["reason"]>, "reconciling">;
+  readonly message?: string;
+}
+
+interface ConnectionAttempt {
+  readonly situation: string;
+  problem?: Pick<ServerConnection, "state" | "message">;
+}
+
+/** T3 Code made no pairing link. `noAccess` when the person's own access to the server does not allow it. */
+export class LinkRefused extends Error {
+  readonly noAccess: boolean;
+  constructor(message: string, noAccess: boolean) {
+    super(message);
+    this.noAccess = noAccess;
+  }
 }
 
 /** A sign-in that waits for the browser. */
@@ -145,6 +183,7 @@ export interface LiveActivationState {
   readonly suspendedContributions: readonly SuspendedContributionNotice[];
   readonly hiddenContributions: readonly string[];
   readonly loadDiagnostics: readonly PluginLoadDiagnostic[];
+  readonly serverConnections: readonly ServerConnection[];
   readonly eventsConnected: boolean;
   readonly lastError: string | null;
 }
@@ -212,6 +251,11 @@ export interface LiveActivationController {
   confirmAccount(mine: boolean): Promise<void>;
   setSession(token: string): Promise<boolean>;
   signOut(): Promise<void>;
+  /**
+   * Names the T3 Code servers of this window. The Controller says which of them the person's plugins wait
+   * for, and the runtime connects those with a pairing link from `makeLink`, which uses the person's own access.
+   */
+  setServers(servers: readonly WindowServer[], makeLink: (environmentId: string) => Promise<string>): void;
   refresh(): Promise<void>;
   callOperation<Result = unknown>(pluginId: string, operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;
   /**
@@ -354,6 +398,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   let refreshSequence = 0;
   let authGeneration = 0;
   let activeAccountKey: string | null = null;
+  let windowServers: readonly WindowServer[] = [];
+  let waitingServers: readonly WaitingServer[] = [];
+  let makeLink: ((environmentId: string) => Promise<string>) | null = null;
+  /** The last situation each server was tried in, and what came of it. */
+  const attempts = new Map<string, ConnectionAttempt>();
+  const connecting = new Set<string>();
 
   const loadedModules = new Map<string, DefinitionEntry>();
   const activeTargetMap = new Map<string, readonly ActiveTarget[]>();
@@ -385,6 +435,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     suspendedContributions: Object.freeze([]),
     hiddenContributions: Object.freeze([]),
     loadDiagnostics: Object.freeze([]),
+    serverConnections: Object.freeze([]),
     eventsConnected: false,
     lastError: null,
   });
@@ -687,6 +738,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     abortInFlightCalls();
     sessionToken = null;
     remember({ session: undefined });
+    waitingServers = [];
     loadedModules.clear();
     hiddenSet = new Set();
 
@@ -718,6 +770,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       eventsConnected: false,
       lastError: reasonMessage,
     });
+    updateServers();
   }
 
   function transitionUnreachable(reasonMessage: string): void {
@@ -739,6 +792,52 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       suspendedContributions,
       lastError: reasonMessage,
     });
+    updateServers();
+  }
+
+  /**
+   * Says how each server that the person's plugins wait for stands, and connects those that can be. A server
+   * is tried once in each situation, so an attempt that failed is repeated only when something about it changes.
+   */
+  function updateServers(): void {
+    const waiting = state.status === "signed-in" ? waitingServers : [];
+    for (const environmentId of attempts.keys()) if (!waiting.some((server) => server.environmentId === environmentId)) attempts.delete(environmentId);
+    const serverConnections = waiting.flatMap((entry): readonly ServerConnection[] => {
+      const { environmentId, plugins, reason } = entry;
+      const server = windowServers.find((candidate) => candidate.environmentId === environmentId);
+      if (!server) return [];
+      const { label, connected } = server;
+      const situation = JSON.stringify([entry, connected]);
+      let attempt = attempts.get(environmentId);
+      if (attempt?.situation !== situation && !connecting.has(environmentId)) {
+        attempt = { situation };
+        attempts.set(environmentId, attempt);
+        if (reason === undefined && connected) void connectServer(environmentId, attempt);
+      }
+      const stands = reason === undefined && !connected ? "server_offline" : reason === undefined || reason === "reconciling" ? "connecting" : reason;
+      return [Object.freeze({ environmentId, label, plugins, state: stands, ...attempt?.problem })];
+    });
+    if (serverConnections.length + state.serverConnections.length > 0) emitState({ serverConnections: Object.freeze(serverConnections) });
+  }
+
+  /** Lets Kiroshi reach a server for the person: T3 Code makes a link that works once, and the Controller gives it to the Agent beside the server. */
+  async function connectServer(environmentId: string, attempt: ConnectionAttempt): Promise<void> {
+    connecting.add(environmentId);
+    try {
+      const link = await makeLink!(environmentId);
+      // The person can have turned the plugin off or signed out meanwhile. The link then goes nowhere and expires.
+      if (attempts.get(environmentId) === attempt) {
+        const { status, body } = await request("pairings", { method: "POST", body: { environmentId, link } });
+        const error = (body as { readonly error?: { readonly code?: string; readonly message?: string } } | null)?.error;
+        if (status !== 201 && error?.code !== "already_paired") attempt.problem = { state: "failed", message: error?.message ?? `The Kiroshi Controller answered HTTP ${status}.` };
+      }
+    } catch (error) {
+      attempt.problem = error instanceof LinkRefused && error.noAccess ? { state: "no_access" } : { state: "failed", message: error instanceof Error ? error.message : String(error) };
+    }
+    // The answer says that the server waits no longer, or what stops it now.
+    await refresh();
+    connecting.delete(environmentId);
+    updateServers();
   }
 
   function scheduleReconnect(expectedGen: number): void {
@@ -864,9 +963,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const config = state.config;
     const isStale = () => closed || seq !== refreshSequence || gen !== authGeneration || token !== sessionToken;
 
+    const url = new URL("frontend/activation", config.apiUrl);
+    for (const { environmentId } of windowServers) url.searchParams.append("server", environmentId);
     let response: Response;
     try {
-      response = await doFetch(new URL("frontend/activation", config.apiUrl), {
+      response = await doFetch(url, {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -986,6 +1087,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       loadDiagnostics: Object.freeze(diagnostics),
       lastError: null,
     });
+    waitingServers = manifest.waitingServers ?? [];
+    updateServers();
   }
 
   async function validateAndActivate(token: string, expectedGen: number, { allowNetworkRetry = false } = {}): Promise<boolean> {
@@ -1134,6 +1237,30 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
+  async function request(path: string, { method = "GET", body }: { readonly method?: string; readonly body?: unknown } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
+    const token = sessionToken;
+    if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
+    if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
+    let response: Response;
+    try {
+      response = await doFetch(new URL(path, state.config.apiUrl), {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      // The activation request fails the same way and suspends the plugins until the service answers.
+      if (token === sessionToken) void refresh();
+      throw new KiroshiOperationError("unavailable", "The Kiroshi service could not be reached.", 503);
+    }
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.status === 401) {
+      if (token === sessionToken) transitionSignedOut("Your Kiroshi session expired. Sign in again.");
+      throw new KiroshiOperationError("unauthenticated", "Your Kiroshi session expired. Sign in again.", 401);
+    }
+    return { status: response.status, body: payload };
+  }
+
   function start(): Promise<void> {
     starting ??= (async () => {
       const config = await discoverConfig();
@@ -1229,6 +1356,15 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (token) await revoke(token);
     },
 
+    setServers(servers, linkMaker) {
+      const ids = (list: readonly WindowServer[]) => list.map(({ environmentId }) => environmentId).join();
+      const named = ids(windowServers);
+      windowServers = servers;
+      makeLink = linkMaker;
+      updateServers();
+      if (ids(servers) !== named) void refresh();
+    },
+
     refresh,
 
     async callOperation<Result = unknown>(_pluginId: string, operation: string, callOptions: OperationCallOptions): Promise<OperationCallResult<Result>> {
@@ -1313,29 +1449,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
     },
 
-    async request(path, { method = "GET", body }: { readonly method?: string; readonly body?: unknown } = {}) {
-      const token = sessionToken;
-      if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
-      if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
-      let response: Response;
-      try {
-        response = await doFetch(new URL(path, state.config.apiUrl), {
-          method,
-          headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-      } catch {
-        // The activation request fails the same way and suspends the plugins until the service answers.
-        if (token === sessionToken) void refresh();
-        throw new KiroshiOperationError("unavailable", "The Kiroshi service could not be reached.", 503);
-      }
-      const payload: unknown = await response.json().catch(() => null);
-      if (response.status === 401) {
-        if (token === sessionToken) transitionSignedOut("Your Kiroshi session expired. Sign in again.");
-        throw new KiroshiOperationError("unauthenticated", "Your Kiroshi session expired. Sign in again.", 401);
-      }
-      return { status: response.status, body: payload };
-    },
+    request,
 
     onServiceChange(listener) {
       serviceListeners.add(listener);

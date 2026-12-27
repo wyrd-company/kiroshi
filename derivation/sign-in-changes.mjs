@@ -8,6 +8,7 @@ function edit(id, file, reason, anchor, mode, text) {
 
 // Signing in to Kiroshi outside Settings: the link back from the browser, the question whose account it
 // is, and the line in the sidebar. The sign-in design says why the sign-in returns in a pairing link.
+// A signed-in person's servers are connected from here too, which the service roles design describes.
 export const signInChanges = [
   edit("link-import", COORDINATOR, "Read the links that return a Kiroshi sign-in.",
     'import { stackedThreadToast, toastManager } from "../ui/toast";\n', "after",
@@ -20,6 +21,11 @@ export const signInChanges = [
     'import { KiroshiAccountDialog } from "../kiroshi/host/sign-in";\n'),
   edit("account", ROOT, "Ask over whatever the window shows, beside the stock confirmation, so the person stays on their thread.",
     "      <ConfirmDialogHost />\n", "after", "      <KiroshiAccountDialog />\n"),
+  edit("servers-import", ROOT, "Import the part that connects this window's servers.",
+    'import { KiroshiAccountDialog } from "../kiroshi/host/sign-in";\n', "after",
+    'import { KiroshiServers } from "../kiroshi/host/servers";\n'),
+  edit("servers", ROOT, "Connect the servers that the person's plugins run on, whatever the window shows. It draws nothing.",
+    "      <KiroshiAccountDialog />\n", "after", "      <KiroshiServers />\n"),
   edit("line-import", SIDEBAR_CHROME, "Import the sidebar line.",
     'import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";\n', "after",
     'import { KiroshiSidebarLine } from "../../kiroshi/host/sign-in";\n'),
