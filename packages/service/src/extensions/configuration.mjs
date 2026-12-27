@@ -258,7 +258,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     },
 
     /** Publishes a new versioned team base layer. Owner-only; rejects invalid or stale revisions. */
-    publishBase(user, sessionBaseRevision, request) {
+    publishBase(user, request) {
       if (!user.owner) {
         throw new ConfigurationRequestError(403, "denied", "Only a service owner can publish the team base configuration.", { reason: "not_owner" });
       }
@@ -289,7 +289,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       publish(result.base);
       return {
         published: result.base,
-        configuration: getForSession(user, sessionBaseRevision),
+        configuration: getForSession(user, result.base.revision),
       };
     },
 
