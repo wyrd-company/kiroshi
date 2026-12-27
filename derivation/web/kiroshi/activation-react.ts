@@ -65,6 +65,20 @@ export function useIsContributionHidden(qualifiedId: string): boolean {
   return state.hiddenContributions.includes(qualifiedId);
 }
 
+/** Hides a widget, and says where it is found again. */
+export function hideWidget({ qualifiedId, title }: { readonly qualifiedId: string; readonly title: string }): void {
+  const controller = getKiroshiActivation();
+  controller.hideContribution(qualifiedId);
+  toastManager.add(
+    stackedThreadToast({
+      type: "success",
+      title: `${title} is hidden`,
+      description: "Settings → Plugins shows it again.",
+      actionProps: { children: "Undo", onClick: () => controller.showContribution(qualifiedId) },
+    }),
+  );
+}
+
 const stockThreadRef = (thread: ThreadRef) =>
   scopeThreadRef(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId));
 
