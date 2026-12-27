@@ -24,7 +24,7 @@ The recording chooses **Add plugin** on an empty start page, **View** beside Iss
 
 1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm, with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
 2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
-3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything Kiroshi stores, because the Controller loads it once to check it, and what Kiroshi's account can read on each server where it runs. Add it only if you trust its publisher.
+3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
 5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. **People turn it on** leaves it off until a user turns it on.
 6. Choose **Add**. This also approves the plugin's required permissions for you. Every other user approves them in T3 Code, under **Settings → Plugins**.
@@ -53,7 +53,7 @@ When something changed while you were reading, such as a server that joined, not
 
 A plugin waits for you in a place that begins to fit it later, such as after you update that server's Node.js, and on an installation that starts to run a Controller and an Agent together, because the plugin's code can then read what both keep.
 
-**Change where it runs** offers the same choice as adding the plugin. **Versions** shows the installed version and where its package comes from, and removes the plugin.
+**Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version and where its package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
 
 To install a newer version, or a package from a local folder or another registry, open **Advanced** and choose **Plugins**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
 
