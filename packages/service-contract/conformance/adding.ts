@@ -19,10 +19,10 @@ const links: PublishedPlugin = {
 };
 const release: PluginRelease = { version: "1.2.0", runtime: "javascript", requirements: { hostApi: "^1.0.0", backendContract: "1.0" }, places: ["controller", "server"], operations: [] };
 
-/** The list as npm answers it, and while npm does not answer. */
+/** The list when npm answers and when npm is unavailable. */
 export const catalogs: readonly (readonly [name: string, catalog: PluginCatalog])[] = [
   ["npm lists a package with proof of its source and one without", { sources: [{ source: "npm", state: "listed" }], plugins: [links, { source: "npm", packageName: "kiroshi-standup", version: "0.0.9", publishedAt: "2026-08-01T00:00:00Z", pluginId: "standup", owner: { kind: "maintainers", names: ["mira"] } }] }],
-  ["npm cannot be reached", { sources: [{ source: "npm", state: "unreachable" }], plugins: [] }],
+  ["npm is not available right now", { sources: [{ source: "npm", state: "unreachable" }], plugins: [] }],
 ];
 
 const onController: ExposureItem = { pluginId: "example.links", version: "1.2.0", target: { kind: "controller" }, runtime: "javascript", reach: { kind: "account", stores: ["controller"] } };
