@@ -1294,7 +1294,8 @@ export function createAgents({
         stored.confirmedPlaces = { ...after.confirmedPlaces };
         stored.changeHistory.push({
           revision: stored.revision,
-          kind: request.change.kind,
+          kind: request.change.kind === "agent.revoke" && revokedAgents.some(({ wasApproved }) => !wasApproved)
+            ? "agent.reject" : request.change.kind,
           change: request.change,
           owner: activityOwner(user),
           at: new Date(clock()).toISOString(),

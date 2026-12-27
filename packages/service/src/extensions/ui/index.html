@@ -107,21 +107,21 @@
 
       <div class="tabs-shell">
         <div id="section-tablist" class="tablist" role="tablist" aria-label="Controller configuration sections">
-          <button type="button" role="tab" id="tab-effective" aria-selected="true" tabindex="0" data-panel="panel-effective">Effective &amp; Provenance</button>
-          <button type="button" role="tab" id="tab-personal" aria-selected="false" tabindex="-1" data-panel="panel-personal">Personal Layers</button>
-          <button type="button" role="tab" id="tab-base" aria-selected="false" tabindex="-1" data-panel="panel-base">Team Base</button>
-          <button type="button" role="tab" id="tab-history" aria-selected="false" tabindex="-1" data-panel="panel-history">Revision History</button>
-          <button type="button" role="tab" id="tab-plugins" aria-selected="false" tabindex="-1" data-panel="panel-plugins">Plugins</button>
+          <button type="button" role="tab" id="tab-effective" aria-selected="true" tabindex="0" data-panel="panel-effective">Why a setting has its value</button>
+          <button type="button" role="tab" id="tab-personal" aria-selected="false" tabindex="-1" data-panel="panel-personal">My layers</button>
+          <button type="button" role="tab" id="tab-base" aria-selected="false" tabindex="-1" data-panel="panel-base">Team settings as a file</button>
+          <button type="button" role="tab" id="tab-history" aria-selected="false" tabindex="-1" data-panel="panel-history">Team settings history</button>
+          <button type="button" role="tab" id="tab-plugins" aria-selected="false" tabindex="-1" data-panel="panel-plugins">Plugin packages</button>
           <button type="button" role="tab" id="tab-policies" aria-selected="false" tabindex="-1" data-panel="panel-policies">Policies &amp; Bindings</button>
-          <button type="button" role="tab" id="tab-agents" aria-selected="false" tabindex="-1" data-panel="panel-agents">Agents &amp; Tags</button>
-          <button type="button" role="tab" id="tab-assignment" aria-selected="false" tabindex="-1" data-panel="panel-assignment">Effective Assignment</button>
+          <button type="button" role="tab" id="tab-agents" aria-selected="false" tabindex="-1" data-panel="panel-agents">Groups of servers</button>
+          <button type="button" role="tab" id="tab-assignment" aria-selected="false" tabindex="-1" data-panel="panel-assignment">Where plugins are assigned</button>
         </div>
 
         <div id="panel-effective" role="tabpanel" aria-labelledby="tab-effective">
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Effective Configuration &amp; Provenance</h2>
+                <h2>Why a setting has its value</h2>
                 <p class="muted">Resolved by applying the active team base first, then your ordered personal layers. Omitted values inherit; declared settings replace as a whole, including lists.</p>
               </div>
             </div>
@@ -150,7 +150,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Personal Configuration Layers</h2>
+                <h2>My layers</h2>
                 <p class="muted">Private to your account. Applied in order after the team base; updates apply immediately and never affect other users or service owner defaults.</p>
               </div>
               <div class="action-row">
@@ -214,7 +214,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2 id="base-panel-heading">Team Base Configuration</h2>
+                <h2 id="base-panel-heading">Team settings as a file</h2>
                 <p id="base-panel-subtitle" class="muted">Service owner controls are kept separate from personal layers. A published base revision applies to everyone at once.</p>
               </div>
               <span id="base-owner-badge" class="badge badge-neutral"></span>
@@ -287,7 +287,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Base Revision History</h2>
+                <h2>Team settings history</h2>
                 <p class="muted">Every valid team base revision published by a service owner. Rejected revisions are never added.</p>
               </div>
             </div>
@@ -314,7 +314,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Installed Plugins &amp; Trust</h2>
+                <h2>Plugin packages</h2>
                 <p class="muted">Installing and trusting a plugin activates it nowhere until a policy binding assigns it. Owner trust and user permission grants stay separate.</p>
               </div>
               <span id="plugins-owner-badge" class="badge badge-neutral"></span>
@@ -505,7 +505,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Kiroshi Agents, Tags &amp; Ended Sessions</h2>
+                <h2>Groups of servers</h2>
                 <p class="muted">Compare each Agent's current assignment at the Controller revision against the last confirmed state reported by that Agent. Disconnected Agents show stale last-acknowledged state separately from current assignments.</p>
               </div>
             </div>
@@ -567,7 +567,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Effective Assignment &amp; Placement History</h2>
+                <h2>Where plugins are assigned</h2>
                 <p class="muted">Each target runs only the plugins assigned to it at the current revision, with every binding that explains why it applies. Bindings never grant caller access.</p>
               </div>
               <span id="assignment-rev-badge" class="badge badge-info">rev 0</span>

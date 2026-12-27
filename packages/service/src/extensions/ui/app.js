@@ -207,7 +207,9 @@ function selectTab(tabId, moveFocus = false) {
   }
   const activeTab = $(tabId);
   if (activeTab) {
-    document.title = `${activeTab.textContent.trim()} — Kiroshi`;
+    const title = activeTab.textContent.trim();
+    $("workspace-heading").textContent = title;
+    document.title = `${title} — Kiroshi`;
   }
 }
 
