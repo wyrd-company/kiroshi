@@ -170,7 +170,37 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     };
   }
 
+  /** Makes a validated revision the latest one. Publishing it again changes nothing. */
+  function publish(base) {
+    if (latestBase().revision >= base.revision) return;
+    store.baseHistory.push(base);
+    save();
+    log("configuration-base-published", { user: base.publishedBy.userId, revision: base.revision, plugins: Object.keys(base.layer.plugins).length });
+    notify(basePublishListeners, base.revision);
+  }
+
   return {
+    publish,
+
+    /** The next team base revision with an added plugin on for everyone, or off until a person turns it on. It is not published yet. */
+    withPlugin(user, { pluginId, version, configuration }, enabled) {
+      const current = latestBase();
+      const { plugins } = current.layer;
+      const result = publishBaseRevision({
+        current,
+        request: {
+          expectedRevision: current.revision,
+          summary: `Added ${pluginId} ${version}, ${enabled ? "on for everyone" : "off until a person turns it on"}`,
+          layer: { ...current.layer, plugins: { ...plugins, [pluginId]: { ...plugins[pluginId], enabled } } },
+        },
+        publisher: publisherOf(user),
+        now: new Date(clock()).toISOString(),
+        manifestSchemas: { ...manifestSchemas(), ...(configuration && { [pluginId]: configuration }) },
+      });
+      if (result.outcome !== "published") throw new ConfigurationRequestError(422, "invalid_configuration", result.conflicts[0].message, { conflicts: result.conflicts });
+      return result.base;
+    },
+
     /** Latest published team base revision number. */
     latestBaseRevision() {
       return latestBase().revision;
@@ -243,10 +273,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
           conflicts: result.conflicts,
         });
       }
-      store.baseHistory.push(result.base);
-      save();
-      log("configuration-base-published", { user: user.userId, revision: result.base.revision, plugins: Object.keys(result.base.layer.plugins).length });
-      notify(basePublishListeners, result.base.revision);
+      publish(result.base);
       return {
         published: result.base,
         configuration: getForSession(user, sessionBaseRevision),

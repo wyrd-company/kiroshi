@@ -10,6 +10,7 @@ import { createSecretProvider } from "../config/index.mjs";
 import { createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
+import { createPluginAdding } from "./adding.mjs";
 import { AGENT_WS_PATH, createAgents } from "./agents.mjs";
 import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
@@ -137,6 +138,8 @@ export function createExtensions({
   });
   pairings.attachEvents(events);
   agents.attach({ pairings, events, plugins, dispatcher });
+  const adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
+  adding.recover();
   const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
     events.notifyAvailabilityChanged(userId);
     events.notifyConfigurationChanged(userId);
@@ -178,6 +181,7 @@ export function createExtensions({
     agents,
     configuration,
     plugins,
+    adding,
     dispatcher,
     hostOperations,
     jobs,

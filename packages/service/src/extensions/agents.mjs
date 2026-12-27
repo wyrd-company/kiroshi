@@ -1078,6 +1078,19 @@ export function createAgents({
       return { revision: stored.revision, history: [...stored.changeHistory].reverse() };
     },
 
+    /** The result of an owner's earlier request to add a plugin, which its entry in the history keeps. */
+    addResult(userId, requestId) {
+      return stored.changeHistory.find(({ kind, owner, result }) => kind === "plugin.add" && owner.userId === userId && result.requestId === requestId)?.result;
+    },
+
+    /** Writes where an added plugin runs, with the change's entry in the history, and tells every target. */
+    commitAdded({ policies, bindings, confirmedPlaces, entry }) {
+      Object.assign(stored, { revision: entry.revision, policies, bindings, confirmedPlaces });
+      stored.changeHistory.push(entry);
+      saveAgents();
+      this.syncAfterPluginMutation(entry.owner, entry.kind, entry.pluginId);
+    },
+
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
     syncAfterPluginMutation(actor, kind, pluginId, confirmedExposure = []) {
       const beforeRevision = stored.revision;
@@ -1101,7 +1114,7 @@ export function createAgents({
         }
       }
       syncConnectedAgents();
-      if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust" || kind === "plugin.remove") {
+      if (kind !== "startup") {
         eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
         // The plugin's own settings schema changed with its pin.
         eventsBridge?.notifyConfigurationChanged?.();
