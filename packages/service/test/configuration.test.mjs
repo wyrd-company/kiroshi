@@ -162,17 +162,9 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
     });
     assert.equal(pub1.status, 201);
 
-    // Ana's existing session (signed in at rev 0) still pins rev 0 and sees updatePending = true.
-    assert.equal(pub1.body.configuration.session.pinnedBaseRevision, 0);
-    assert.equal(pub1.body.configuration.session.activeBaseRevision, 0);
-    assert.equal(pub1.body.configuration.session.latestBaseRevision, 1);
-    assert.equal(pub1.body.configuration.session.updatePending, true);
-
-    // Both Ana and Ben sign in fresh after rev 1 -> both pin base revision 1.
-    const ana2 = await signInAs(service, ANA);
+    // Ana signed in at revision 0, and the published revision answers the request that published it.
     const ben1 = await signInAs(service, BEN);
-
-    const anaView1 = await service.api("configuration", { session: ana2.session });
+    const anaView1 = await service.api("configuration", { session: ana1.session });
     const benView1 = await service.api("configuration", { session: ben1.session });
     assert.equal(anaView1.body.session.activeBaseRevision, 1);
     assert.equal(benView1.body.session.activeBaseRevision, 1);
@@ -211,7 +203,7 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
     const probeDecision = decideCall(
       {
         revision: 1,
-        owners: [ana2.user.userId],
+        owners: [ana1.user.userId],
         controller: {
           runtime: { platform: "linux", arch: "x64", node: "26.14.0", kiroshi: "0.1.0", hostApi: "1.0.0", backendContracts: ["1.0"] },
           reach: ["controller"],
@@ -267,7 +259,7 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
     // and Ana disabling example.notes in Ana's personal layer leaves Ben's session untouched.
     const anaDisable = await service.api("configuration/personal", {
       method: "PUT",
-      session: ana2.session,
+      session: ana1.session,
       body: {
         expectedRevision: 0,
         layers: [{ id: "ana-mute", name: "Ana mute", plugins: { "example.notes": { enabled: false } } }],
@@ -301,7 +293,7 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
     // Owner publishes base revision 2 tightening allowedFormats -> ["markdown"] and maxItemsLimit -> 15.
     const pub2 = await service.api("configuration/base", {
       method: "POST",
-      session: ana2.session,
+      session: ana1.session,
       body: {
         expectedRevision: 1,
         summary: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.summary,
@@ -311,20 +303,10 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
     assert.equal(pub2.status, 201);
     assert.equal(pub2.body.published.revision, 2);
 
-    // Timing check: Ben's existing session stays on base rev 1 until next sign-in and shows pending update + pending conflicts.
-    const benExisting = await service.api("configuration", { session: ben1.session });
-    assert.equal(benExisting.body.session.activeBaseRevision, 1);
-    assert.equal(benExisting.body.session.latestBaseRevision, 2);
-    assert.equal(benExisting.body.session.updatePending, true);
-    assert.equal(benExisting.body.session.rolledBack, false);
-    assert.equal(benExisting.body.conflicts.length, 0);
-    assert.equal(benExisting.body.pendingConflicts.length, 2);
-
-    // Next sign-in for Ben: new session targets rev 2, detects conflict with Ben's personal layer,
-    // rolls back Ben's active effective config to last valid rev 1, and shows visible conflict details.
-    const ben2 = await signInAs(service, BEN);
-    const benNext = await service.api("configuration", { session: ben2.session });
-    assert.equal(benNext.body.session.pinnedBaseRevision, 2);
+    // It reaches Ben's open session at once. It conflicts with his personal layer, so he keeps the
+    // last valid revision and sees why, and Ana uses the new one.
+    const benNext = await service.api("configuration", { session: ben1.session });
+    assert.equal((await service.api("configuration", { session: ana1.session })).body.session.activeBaseRevision, 2);
     assert.equal(benNext.body.session.targetBaseRevision, 2);
     assert.equal(benNext.body.session.activeBaseRevision, 1);
     assert.equal(benNext.body.session.rolledBack, true);
@@ -336,7 +318,7 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
     // Ben resolves the conflict in his personal layer -> immediately applies and advances to base revision 2!
     const benFixed = await service.api("configuration/personal", {
       method: "PUT",
-      session: ben2.session,
+      session: ben1.session,
       body: {
         expectedRevision: 1,
         layers: [
@@ -369,7 +351,7 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
   }
 });
 
-test("base revisions, personal layers, and session base-revision pins survive a Controller restart", async () => {
+test("base revisions and personal layers survive a Controller restart, also a conflict between them", async () => {
   const first = await startController();
   const { state, port } = first;
   let anaSession;
@@ -401,7 +383,6 @@ test("base revisions, personal layers, and session base-revision pins survive a 
     });
     assert.equal(benSave.status, 200);
 
-    // Publish rev 2 after Ben signed in so Ben's session pin (rev 1) must survive restart.
     const pub2 = await first.api("configuration/base", {
       method: "POST",
       session: anaSession,
@@ -420,10 +401,9 @@ test("base revisions, personal layers, and session base-revision pins survive a 
   try {
     const benAfter = await second.api("configuration", { session: benSession });
     assert.equal(benAfter.status, 200);
-    assert.equal(benAfter.body.session.pinnedBaseRevision, 1, "session base pin survives restart");
-    assert.equal(benAfter.body.session.activeBaseRevision, 1);
-    assert.equal(benAfter.body.session.latestBaseRevision, 2);
-    assert.equal(benAfter.body.session.updatePending, true);
+    assert.equal(benAfter.body.session.targetBaseRevision, 2);
+    assert.equal(benAfter.body.session.activeBaseRevision, 1, "revision 2 conflicts with Ben's layer, so he keeps revision 1");
+    assert.equal(benAfter.body.session.rolledBack, true);
     assert.equal(benAfter.body.personal.revision, 1);
     assert.equal(benAfter.body.effective.plugins["example.notes"].settings.defaultFormat, "plain");
 
@@ -489,191 +469,54 @@ test("Controller configuration web UI serves strict CSP assets on /controller wi
   }
 });
 
-test("overlapping sessions for one account preserve newer rollback revision on old-session reads and never advance an old session past its pinned base", async () => {
+test("every session of an account shares one evaluation, which falls back to the latest revision that was valid", async () => {
   const first = await startController();
   const { state } = first;
-  let benS1;
-  let benS2;
-  let benS3Relaxed;
+  const { baseV1, baseV2Tightened, personalLayers, schemas } = SYNTHETIC_CONFIGURATION_EXAMPLES;
+  let sessions;
+  /** What both of Ben's sessions read, which has to be the same. */
+  const read = async (service) => {
+    const [one, two] = await Promise.all(sessions.map((session) => service.api("configuration", { session })));
+    assert.deepEqual(one.body, two.body);
+    const { session, effective, conflicts } = one.body;
+    return { target: session.targetBaseRevision, active: session.activeBaseRevision, rolledBack: session.rolledBack, maxItems: effective.plugins["example.notes"].settings.maxItems, conflicts: conflicts.map(({ setting }) => setting) };
+  };
   try {
     const ana = await signInAs(first, ANA);
+    let revision = 0;
+    const publish = async (layer, limit) => {
+      const notes = layer.plugins["example.notes"];
+      const limited = limit === undefined ? notes : { ...notes, settings: { ...notes.settings, maxItems: 5, maxItemsLimit: limit } };
+      const published = await first.api("configuration/base", { method: "POST", session: ana.session, body: { expectedRevision: revision, summary: "test", layer: { ...layer, plugins: { ...layer.plugins, "example.notes": limited } }, schemas } });
+      assert.equal(published.status, 201);
+      revision += 1;
+    };
+    const save = async (session, expectedRevision, layers) => assert.equal((await first.api("configuration/personal", { method: "PUT", session, body: { expectedRevision, layers } })).status, 200);
+    const maxItems = (value) => [{ id: "workstation", name: "Workstation defaults", plugins: { "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: value } } } }];
 
-    // Base rev 1: allowedFormats ["markdown", "plain", "summary"], maxItemsLimit 50.
-    const pub1 = await first.api("configuration/base", {
-      method: "POST",
-      session: ana.session,
-      body: {
-        expectedRevision: 0,
-        summary: "v1 defaults",
-        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV1.layer,
-        schemas: SYNTHETIC_CONFIGURATION_EXAMPLES.schemas,
-      },
-    });
-    assert.equal(pub1.status, 201);
+    await publish(baseV1.layer);
+    const before = (await signInAs(first, BEN)).session;
+    await save(before, 0, personalLayers);
+    await publish(baseV2Tightened.layer);
+    sessions = [before, (await signInAs(first, BEN)).session];
+    await save(sessions[1], 1, maxItems(12));
+    assert.deepEqual(await read(first), { target: 2, active: 2, rolledBack: false, maxItems: 12, conflicts: [] });
 
-    // Ben signs in at rev 1 (S1) and saves personal layers valid under rev 1.
-    benS1 = await signInAs(first, BEN);
-    const benP1 = await first.api("configuration/personal", {
-      method: "PUT",
-      session: benS1.session,
-      body: { expectedRevision: 0, layers: SYNTHETIC_CONFIGURATION_EXAMPLES.personalLayers },
-    });
-    assert.equal(benP1.status, 200);
+    await publish(baseV2Tightened.layer, 5);
+    assert.deepEqual(await read(first), { target: 3, active: 2, rolledBack: true, maxItems: 12, conflicts: ["maxItems"] });
 
-    // Base rev 2 tightens allowedFormats -> ["markdown"], maxItemsLimit -> 15.
-    const pub2 = await first.api("configuration/base", {
-      method: "POST",
-      session: ana.session,
-      body: {
-        expectedRevision: 1,
-        summary: "v2 tightened",
-        layer: SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
-      },
-    });
-    assert.equal(pub2.status, 201);
-
-    // Ben signs in at rev 2 (S2), fixes personal layers (maxItems: 12), and adopts rev 2.
-    benS2 = await signInAs(first, BEN);
-    const benP2 = await first.api("configuration/personal", {
-      method: "PUT",
-      session: benS2.session,
-      body: {
-        expectedRevision: 1,
-        layers: [
-          {
-            id: "workstation",
-            name: "Workstation defaults",
-            plugins: {
-              "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 12 } },
-            },
-          },
-        ],
-      },
-    });
-    assert.equal(benP2.status, 200);
-    assert.equal(benP2.body.configuration.session.activeBaseRevision, 2);
-
-    // Path 2A: refreshing still-open S1 (pinned to rev 1) validates on rev 1,
-    // but must NOT overwrite Ben's newer known-good rollback revision (rev 2).
-    const s1Refresh = await first.api("configuration", { session: benS1.session });
-    assert.equal(s1Refresh.status, 200);
-    assert.equal(s1Refresh.body.session.activeBaseRevision, 1);
-    assert.equal(s1Refresh.body.session.rolledBack, false);
-
-    // Base rev 3 tightens maxItemsLimit -> 5 (conflicts with Ben's maxItems: 12).
-    const pub3Tight = await first.api("configuration/base", {
-      method: "POST",
-      session: ana.session,
-      body: {
-        expectedRevision: 2,
-        summary: "v3 stricter limit 5",
-        layer: {
-          ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
-          plugins: {
-            ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins,
-            "example.notes": {
-              enabled: true,
-              settings: {
-                ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins["example.notes"].settings,
-                maxItems: 5,
-                maxItemsLimit: 5,
-              },
-            },
-          },
-        },
-      },
-    });
-    assert.equal(pub3Tight.status, 201);
-
-    // Ben signs in at rev 3 -> conflicts with rev 3 -> must fall back to rev 2 (NOT rev 1!).
-    const benS3Tight = await signInAs(first, BEN);
-    const s3TightView = await first.api("configuration", { session: benS3Tight.session });
-    assert.equal(s3TightView.status, 200);
-    assert.equal(s3TightView.body.session.targetBaseRevision, 3);
-    assert.equal(s3TightView.body.session.rolledBack, true);
-    assert.equal(s3TightView.body.session.activeBaseRevision, 2, "older rev 1 refresh must not regress rollback base from rev 2 to rev 1");
-    assert.equal(s3TightView.body.effective.baseRevision, 2);
-    assert.ok(s3TightView.body.conflicts.some((c) => c.setting === "maxItems" && c.relatedSetting === "maxItemsLimit"));
-
-    // Path 2B: Base rev 4 relaxes maxItemsLimit -> 100.
-    const pub4Relaxed = await first.api("configuration/base", {
-      method: "POST",
-      session: ana.session,
-      body: {
-        expectedRevision: 3,
-        summary: "v4 relaxed limit 100",
-        layer: {
-          ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer,
-          plugins: {
-            ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins,
-            "example.notes": {
-              enabled: true,
-              settings: {
-                ...SYNTHETIC_CONFIGURATION_EXAMPLES.baseV2Tightened.layer.plugins["example.notes"].settings,
-                maxItems: 20,
-                maxItemsLimit: 100,
-              },
-            },
-          },
-        },
-      },
-    });
-    assert.equal(pub4Relaxed.status, 201);
-
-    // Ben signs in at rev 4 (S3Relaxed) and saves maxItems: 40 (valid under rev 4, conflicts with rev 2's limit of 15).
-    benS3Relaxed = await signInAs(first, BEN);
-    const benP3 = await first.api("configuration/personal", {
-      method: "PUT",
-      session: benS3Relaxed.session,
-      body: {
-        expectedRevision: 2,
-        layers: [
-          {
-            id: "workstation",
-            name: "Workstation defaults",
-            plugins: {
-              "example.notes": { enabled: true, settings: { defaultFormat: "markdown", maxItems: 40 } },
-            },
-          },
-        ],
-      },
-    });
-    assert.equal(benP3.status, 200);
-    assert.equal(benP3.body.configuration.session.activeBaseRevision, 4);
-    assert.equal(benP3.body.configuration.effective.plugins["example.notes"].settings.maxItems, 40);
-
-    // Refreshing still-open S2 (pinned to rev 2): (base rev 2 + personal maxItems: 40) conflicts.
-    // Fallback MUST stay at rev 2 (its last valid snapshot with maxItems: 12) and NEVER move S2 forward to rev 4!
-    const s2AfterRelaxed = await first.api("configuration", { session: benS2.session });
-    assert.equal(s2AfterRelaxed.status, 200);
-    assert.equal(s2AfterRelaxed.body.session.pinnedBaseRevision, 2);
-    assert.equal(s2AfterRelaxed.body.session.targetBaseRevision, 2);
-    assert.equal(s2AfterRelaxed.body.session.latestBaseRevision, 4);
-    assert.equal(s2AfterRelaxed.body.session.updatePending, true);
-    assert.equal(s2AfterRelaxed.body.session.rolledBack, true);
-    assert.equal(s2AfterRelaxed.body.session.activeBaseRevision, 2, "fallback must never advance an old rev 2 session to rev 4");
-    assert.equal(s2AfterRelaxed.body.effective.baseRevision, 2);
-    assert.equal(s2AfterRelaxed.body.effective.plugins["example.notes"].settings.maxItems, 12);
-    assert.equal(s2AfterRelaxed.body.pendingConflicts.length, 0);
-    assert.ok(s2AfterRelaxed.body.conflicts.some((c) => c.setting === "maxItems" && c.relatedSetting === "maxItemsLimit"));
+    await publish(baseV2Tightened.layer, 100);
+    await save(sessions[0], 2, maxItems(40));
+    assert.deepEqual(await read(first), { target: 4, active: 4, rolledBack: false, maxItems: 40, conflicts: [] });
+    await publish(baseV2Tightened.layer, 15);
+    assert.deepEqual(await read(first), { target: 5, active: 4, rolledBack: true, maxItems: 40, conflicts: ["maxItems"] });
   } finally {
     await first.stop();
   }
 
-  // Verify the saved validSnapshots and overlapping-session isolation survive a Controller restart.
   const second = await startController({ state });
   try {
-    const s2AfterRestart = await second.api("configuration", { session: benS2.session });
-    assert.equal(s2AfterRestart.status, 200);
-    assert.equal(s2AfterRestart.body.session.activeBaseRevision, 2);
-    assert.equal(s2AfterRestart.body.session.rolledBack, true);
-    assert.equal(s2AfterRestart.body.effective.plugins["example.notes"].settings.maxItems, 12);
-
-    const s3AfterRestart = await second.api("configuration", { session: benS3Relaxed.session });
-    assert.equal(s3AfterRestart.status, 200);
-    assert.equal(s3AfterRestart.body.session.activeBaseRevision, 4);
-    assert.equal(s3AfterRestart.body.session.rolledBack, false);
-    assert.equal(s3AfterRestart.body.effective.plugins["example.notes"].settings.maxItems, 40);
+    assert.deepEqual(await read(second), { target: 5, active: 4, rolledBack: true, maxItems: 40, conflicts: ["maxItems"] });
   } finally {
     await second.stop();
   }

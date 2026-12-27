@@ -434,9 +434,6 @@ function renderHistory() {
     } else if (session.rolledBack && item.revision === session.targetBaseRevision) {
       statusBadge.className = "badge badge-error";
       statusBadge.textContent = "Rolled back (conflict)";
-    } else if (item.revision > session.pinnedBaseRevision) {
-      statusBadge.className = "badge badge-info";
-      statusBadge.textContent = "Pending next sign-in";
     } else {
       statusBadge.className = "badge badge-neutral";
       statusBadge.textContent = "Historical";
@@ -469,7 +466,7 @@ function renderHistory() {
 }
 
 function renderWorkspace({ populatePersonal = false, populateBase = false, keepPersonalDraft = false } = {}) {
-  const { user, session, personal, conflicts, pendingConflicts } = state.data;
+  const { user, session, personal, conflicts } = state.data;
   $("signin-view").hidden = true;
   $("workspace-view").hidden = false;
   $("account-bar").hidden = false;
@@ -481,26 +478,6 @@ function renderWorkspace({ populatePersonal = false, populateBase = false, keepP
   $("stat-latest-base").textContent = `rev ${session.latestBaseRevision}`;
   $("stat-personal-rev").textContent = `rev ${personal.revision}`;
   $("stat-conflicts").textContent = String(conflicts.length);
-
-  // Timing banner: published revisions apply at next sign-in.
-  const pendingBanner = $("pending-update-banner");
-  const pendingList = $("pending-conflicts-list");
-  if (session.updatePending) {
-    pendingBanner.hidden = false;
-    $("pending-update-text").textContent =
-      `Your current session is pinned to base revision ${session.pinnedBaseRevision}. Published team base revision ${session.latestBaseRevision} will apply at your next sign-in.` +
-      (pendingConflicts.length > 0
-        ? ` Preview detected ${pendingConflicts.length} conflict(s) with your current personal layers.`
-        : "");
-    pendingList.hidden = pendingConflicts.length === 0;
-    if (pendingConflicts.length > 0) renderConflictList(pendingList, pendingConflicts);
-    else pendingList.replaceChildren();
-  } else {
-    pendingBanner.hidden = true;
-    $("pending-update-text").textContent = "";
-    pendingList.hidden = true;
-    pendingList.replaceChildren();
-  }
 
   // Rollback banner: target base revision failed combined validation with personal layers.
   const rollbackBanner = $("rollback-banner");
@@ -688,10 +665,6 @@ function wireEvents() {
   $("toast-dismiss").addEventListener("click", clearToast);
   $("start-signin-btn").addEventListener("click", signIn);
   $("sign-out-btn").addEventListener("click", signOut);
-  $("reauth-apply-btn").addEventListener("click", async () => {
-    await signOut();
-    await signIn();
-  });
   $("goto-personal-btn").addEventListener("click", () => selectTab("tab-personal", true));
   $("refresh-btn").addEventListener("click", async () => {
     const ok = await loadConfiguration(true);
@@ -762,7 +735,7 @@ function wireEvents() {
     }
     if (res.body.valid) {
       $("personal-error-box").hidden = true;
-      showToast("Personal layer draft is valid against your session's target base revision.");
+      showToast("Personal layer draft is valid with the latest base revision.");
     } else {
       $("personal-error-box").hidden = false;
       $("personal-error-title").textContent = "Draft has validation conflicts";
@@ -948,7 +921,7 @@ function wireEvents() {
       if (baseChanged) {
         showToast(`Published team base revision ${res.body.published.revision}. Newer edits in the Team Base editor were kept.`);
       } else {
-        showToast(`Published team base revision ${res.body.published.revision}. Applies to users at next sign-in.`);
+        showToast(`Published team base revision ${res.body.published.revision}. It applies to everyone now.`);
       }
     } finally {
       btn.disabled = false;

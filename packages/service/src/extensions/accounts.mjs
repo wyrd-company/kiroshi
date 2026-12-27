@@ -26,8 +26,9 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
  * - `issuer` is the configured OpenID Connect issuer; owner grants apply only to accounts at this issuer.
  * - `owners` lists the OpenID Connect subjects, at the configured issuer, who are service owners.
  * - `ttlMs` is how long a session lasts from sign-in. One of the Controller's page and a thread session last `SHORT_SESSION_MS` at most.
+ * - `latestBaseRevision` gives the team base revision that a request reads from its start to its end.
  */
-export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, onSessionCreate = () => ({}) }) {
+export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, latestBaseRevision = () => 0 }) {
   const shortTtlMs = Math.min(SHORT_SESSION_MS, ttlMs);
   const usersFile = join(dir, "users.json");
   const sessionsFile = join(dir, "sessions.json");
@@ -92,13 +93,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
       const expiresAt = now + (client === "page" ? shortTtlMs : ttlMs);
-      const extra = onSessionCreate({ user: publicUser(user), createdAt: now }) ?? {};
-      sessions[digest(token)] = {
-        userId: user.userId,
-        createdAt: now,
-        expiresAt,
-        ...(typeof extra.baseRevision === "number" ? { baseRevision: extra.baseRevision } : {}),
-      };
+      sessions[digest(token)] = { userId: user.userId, createdAt: now, expiresAt };
       saveSessions();
       return { token, expiresAt: new Date(expiresAt).toISOString(), user: publicUser(user) };
     },
@@ -107,7 +102,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
      * Issues an approved thread-session credential scoped to one user, one thread context and an
      * explicit list of approved tools. Only the user themselves may approve a session for their account.
      */
-    issueThreadSession(actor, { environmentId, threadId, tools, ttlMs: sessionTtlMs = 15 * 60 * 1000, expiresAtMs = null, baseRevision } = {}) {
+    issueThreadSession(actor, { environmentId, threadId, tools, ttlMs: sessionTtlMs = 15 * 60 * 1000, expiresAtMs = null } = {}) {
       if (!actor || !users[actor.userId]) {
         throw Object.assign(new Error("Sign in to Kiroshi first."), { status: 401, code: "unauthenticated", reason: "invalid" });
       }
@@ -145,7 +140,6 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         createdAt: now,
         expiresAt: approvedExpiresAt,
         approvedExpiresAt,
-        ...(typeof baseRevision === "number" ? { baseRevision } : {}),
       };
       saveThreadSessions();
       return {
@@ -226,7 +220,6 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         createdAt: now,
         expiresAt: nextExpiresAt,
         approvedExpiresAt,
-        ...(typeof session.baseRevision === "number" ? { baseRevision: session.baseRevision } : {}),
       };
       saveThreadSessions();
       return {
@@ -395,7 +388,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
     },
 
     /** Approves a pending thread-session request for its exact paired environment, thread, tools and expiry. */
-    approveThreadSessionRequest(actor, requestId, { tools, ttlMs: overrideTtlMs, baseRevision } = {}) {
+    approveThreadSessionRequest(actor, requestId, { tools, ttlMs: overrideTtlMs } = {}) {
       const record = pendingRequests.get(requestId);
       if (!record) {
         throw Object.assign(new Error("Unknown thread session request."), { status: 404, code: "unknown_operation" });
@@ -425,7 +418,6 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         threadId: record.threadId,
         tools: approvedTools,
         ...(overrideTtlMs !== undefined ? { ttlMs: overrideTtlMs } : { expiresAtMs: record.proposedExpiresAtMs }),
-        baseRevision,
       });
       record.status = "approved";
       record.issued = issued;
@@ -576,7 +568,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
           tools: session.tools.map((t) => ({ ...t })),
           expiresAt: new Date(session.expiresAt).toISOString(),
           expiresAtMs: session.expiresAt,
-          baseRevision: typeof session.baseRevision === "number" ? session.baseRevision : 0,
+          baseRevision: latestBaseRevision(),
         };
       }
       const session = sessions[key];
@@ -591,7 +583,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         user: publicUser(users[session.userId]),
         expiresAt: new Date(session.expiresAt).toISOString(),
         expiresAtMs: session.expiresAt,
-        baseRevision: typeof session.baseRevision === "number" ? session.baseRevision : 0,
+        baseRevision: latestBaseRevision(),
       };
     },
 
