@@ -70,7 +70,7 @@ async function waitFor(fn, description, timeoutMs = 15_000, intervalMs = 150) {
  */
 async function uiSignIn(session, serviceOrigin, provider, user, { afterSignOut = false } = {}) {
   provider.state.user = user;
-  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller/advanced#asked`]);
+  await ab(session, afterSignOut ? ["click", "#start-signin-btn"] : ["open", `${serviceOrigin}/controller/advanced/effective#asked`]);
   await waitFor(
     () =>
       abJson(
@@ -164,7 +164,7 @@ async function main() {
     await uiSignIn(anaSession, service.origin, provider, ANA);
     await ab(anaSession, ["set", "viewport", "1280", "900"]);
     const arrived = await abJson(anaSession, `JSON.stringify({ address: location.href, entries: history.length, kept: Object.keys(sessionStorage) })`);
-    record("page_signs_in_by_itself", arrived.address === `${service.origin}/controller/advanced#asked` && arrived.kept.join() === "kiroshi.controller.session", arrived);
+    record("page_signs_in_by_itself", arrived.address === `${service.origin}/controller/advanced/effective#asked` && arrived.kept.join() === "kiroshi.controller.session", arrived);
     const anaRole = await ab(anaSession, ["get", "text", "#account-role"]);
     record("owner_signin_ui", anaRole === "Service owner", `Ana signed in via browser OIDC with role "${anaRole}".`);
 

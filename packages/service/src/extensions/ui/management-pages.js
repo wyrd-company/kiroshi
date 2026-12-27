@@ -11,7 +11,7 @@ const empty = (title, text) => h("div", { class: "panel empty" }, h("h2", {}, ti
 const list = (items) => h("ul", { class: "list" }, items);
 
 const advanced = [
-  ["base", "Team settings as a file", "Review or edit the settings that apply to everyone."],
+  ["base", "Team settings as a file", "Review the settings that apply to everyone."],
   ["agents", "Groups of servers", "Tag servers and manage their connections, including ended sessions."],
   ["personal", "My layers", "Keep several sets of your own settings and choose their order."],
   ["effective", "Why a setting has its value", "See where each of your settings comes from."],
@@ -20,7 +20,7 @@ const advanced = [
   ["policies", "Policies and bindings", "Choose which plugins run on each group of servers."],
   ["assignment", "Where plugins are assigned", "See what runs on each server and why."],
 ];
-export const ownerSections = new Set(["base", "history", "plugins", "policies"]);
+export const ownerSections = new Set(["plugins", "policies"]);
 
 const actionLabels = {
   "plugin.add": "Added",

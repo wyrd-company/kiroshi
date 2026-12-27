@@ -26,7 +26,8 @@ const configuration = (revision, layers = [], { owner = false, baseRevision = 1,
 
 const settle = () => new Promise((done) => setImmediate(done));
 
-async function mountControllerPage(session = "session-1") {
+async function mountControllerPage(section = "personal") {
+  const pathname = `/controller/advanced/${section}`;
   const elements = new Map();
   const element = (id) => elements.get(id) ?? elements.set(id, new FakeElement()).get(id);
   const sockets = [];
@@ -48,7 +49,7 @@ async function mountControllerPage(session = "session-1") {
     }
   }
 
-  const stored = new Map(session ? [["kiroshi.controller.session", session]] : []);
+  const stored = new Map([["kiroshi.controller.session", "session-1"]]);
   Object.assign(globalThis, {
     document: fakeDocument(element),
     window: fakeWindow(),
@@ -58,7 +59,7 @@ async function mountControllerPage(session = "session-1") {
       setItem: (key, value) => stored.set(key, value),
       removeItem: (key) => stored.delete(key),
     },
-    location: { href: "http://127.0.0.1:1/controller/advanced", pathname: "/controller/advanced" },
+    location: { href: `http://127.0.0.1:1${pathname}`, pathname },
     WebSocket: FakeSocket,
     fetch: (path, { method, body }) =>
       path.startsWith("/api/configuration") || path.startsWith("/api/auth")
@@ -353,7 +354,7 @@ test("an open personal-layer editor with unapplied text stays open when an in-fl
 });
 
 test("Team Base publish preserves mid-publish editor edits and does not wipe an unsaved personal draft", async () => {
-  const { element, sockets, waiting, answer, reads, postBase, shown, layersShown, cleanup } = await mountControllerPage();
+  const { element, sockets, waiting, answer, reads, postBase, shown, layersShown, cleanup } = await mountControllerPage("base");
   const baseV1 = { id: "base", plugins: { "example.notes": { enabled: true, settings: { mode: "v1" } } } };
   await answer(reads()[0], configuration(1, [], { owner: true, baseRevision: 1, baseLayer: baseV1 }));
   assert.equal(element("base-expected-rev").value, "1");
@@ -462,7 +463,7 @@ test("discarding and rebuilding a personal draft during a pending save keeps the
 });
 
 test("Team Base Reload latest revision refills only Team Base and preserves unsaved personal drafts and open editors", async () => {
-  const { element, waiting, answer, reads, postBase, shown, layersShown, cleanup } = await mountControllerPage();
+  const { element, waiting, answer, reads, postBase, shown, layersShown, cleanup } = await mountControllerPage("base");
   const baseV1 = { id: "base", plugins: { "example.notes": { enabled: true, settings: { mode: "v1" } } } };
   await answer(reads()[0], configuration(1, [], { owner: true, baseRevision: 1, baseLayer: baseV1 }));
 
