@@ -7,6 +7,16 @@ import { resolve } from "node:path";
 import { packDirectoryToTarball, sha512Integrity, verifyIntegrity } from "./tarball.mjs";
 
 const DEFAULT_MAX_TARBALL_BYTES = 16 * 1024 * 1024;
+export const NPM_REGISTRY = "https://registry.npmjs.org";
+const NPM_REQUEST_TIMEOUT_MS = 10_000;
+
+export function isNpmPackageName(name) {
+  return typeof name === "string" && name.length <= 214 && /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/iu.test(name);
+}
+
+export function npmSha512(integrity) {
+  if (typeof integrity === "string" && /^sha512-[A-Za-z0-9+/]{86}==$/u.test(integrity)) return integrity;
+}
 
 export class PackageSourceError extends Error {
   constructor(code, message, status = 400) {
@@ -14,6 +24,57 @@ export class PackageSourceError extends Error {
     this.name = "PackageSourceError";
     this.code = code;
     this.status = status;
+  }
+}
+
+// npm catalog requests carry no credentials. Only tarballs may redirect, and only within npm.
+async function fetchNpmBytes(url, { maxBytes, tarball = false, oversized = "source_unreachable" }) {
+  const signal = AbortSignal.timeout(NPM_REQUEST_TIMEOUT_MS);
+  let target = URL.parse(url);
+  for (let redirects = 0; ; redirects += 1) {
+    if (tarball && (target?.origin !== NPM_REGISTRY || target.username || target.password)) {
+      throw new PackageSourceError("invalid_package", "The tarball address is outside the npm registry.");
+    }
+    try {
+      const response = await fetch(target, { redirect: "manual", signal });
+      if (response.ok) {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of response.body) {
+          size += chunk.byteLength;
+          if (size > maxBytes) throw new PackageSourceError(oversized, "The npm response is too large.");
+          chunks.push(chunk);
+        }
+        return Buffer.concat(chunks, size);
+      }
+      await response.body?.cancel();
+      if (tarball && [301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get("location");
+        if (redirects === 3 || !location) throw new PackageSourceError("invalid_package", "npm tarball redirect refused.");
+        target = URL.parse(location, target);
+        continue;
+      }
+      if (response.status === 404) {
+        if (!tarball) return null;
+        throw new PackageSourceError("invalid_package", "The npm tarball could not be found.");
+      }
+    } catch (error) {
+      if (error instanceof PackageSourceError) throw error;
+    }
+    throw new PackageSourceError("source_unreachable", "The npm registry could not answer.");
+  }
+}
+
+export async function readNpmJson(url, { packageMetadata = false } = {}) {
+  const bytes = await fetchNpmBytes(url, {
+    maxBytes: (packageMetadata ? 16 : 4) * 1024 * 1024,
+    oversized: packageMetadata ? "invalid_package" : "source_unreachable",
+  });
+  if (bytes === null) return null;
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new PackageSourceError("source_unreachable", "The npm registry returned invalid JSON.");
   }
 }
 
@@ -73,6 +134,13 @@ async function downloadAndHashTarball({ url, expectedIntegrity, headers, registr
   return { bytes, integrity: expectedIntegrity ?? computed };
 }
 
+async function downloadNpmTarball(url, integrity, maxBytes) {
+  if (!npmSha512(integrity)) throw new PackageSourceError("invalid_package", "The npm tarball has no SHA-512 integrity hash.");
+  const bytes = await fetchNpmBytes(url, { maxBytes, tarball: true, oversized: "invalid_package" });
+  if (!verifyIntegrity(bytes, integrity)) throw new PackageSourceError("invalid_package", "The npm tarball does not match its integrity hash.");
+  return { bytes, integrity };
+}
+
 /**
  * Fetches or packs a plugin package and any locked dependencies from:
  * - `public-registry`: `{ kind: "public-registry", registryUrl, packageName, version }`
@@ -81,7 +149,7 @@ async function downloadAndHashTarball({ url, expectedIntegrity, headers, registr
  *
  * Lifecycle scripts are never executed on any source.
  */
-export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX_TARBALL_BYTES } = {}) {
+export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX_TARBALL_BYTES, npmMetadata } = {}) {
   if (!source || typeof source !== "object") {
     throw new PackageSourceError("invalid_source", "Package source must be an object.");
   }
@@ -140,32 +208,24 @@ export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX
       headers.Authorization = `Bearer ${source.authToken.trim()}`;
     }
 
-    const meta = await fetchRegistryVersionMeta(registryOrigin, source.registryUrl, source.packageName, source.version, headers);
+    const meta = npmMetadata ?? await fetchRegistryVersionMeta(registryOrigin, source.registryUrl, source.packageName, source.version, headers);
+    const download = npmMetadata === undefined ? (url, integrity) => downloadAndHashTarball({
+      url, expectedIntegrity: typeof integrity === "string" ? integrity : null, headers, registryOrigin, maxTarballBytes,
+    }) : (url, integrity) => downloadNpmTarball(url, integrity, maxTarballBytes);
+
     const tarballUrl = meta?.dist?.tarball;
     if (typeof tarballUrl !== "string" || tarballUrl.length === 0) {
-      throw new PackageSourceError("registry_error", `Registry metadata for ${source.packageName}@${source.version} lacks dist.tarball.`, 502);
+      throw new PackageSourceError(npmMetadata === undefined ? "registry_error" : "invalid_package", `Registry metadata for ${source.packageName}@${source.version} lacks dist.tarball.`, 502);
     }
-    const primary = await downloadAndHashTarball({
-      url: tarballUrl,
-      expectedIntegrity: typeof meta.dist.integrity === "string" ? meta.dist.integrity : null,
-      headers,
-      registryOrigin,
-      maxTarballBytes,
-    });
+    const primary = await download(tarballUrl, meta.dist.integrity);
 
     const dependencies = [];
     const lockedList = Array.isArray(meta.lockedDependencies) ? meta.lockedDependencies : [];
     for (const dep of lockedList) {
       if (!dep || typeof dep.name !== "string" || typeof dep.version !== "string" || typeof dep.tarball !== "string") {
-        throw new PackageSourceError("registry_error", "Malformed locked dependency entry in registry metadata.", 502);
+        throw new PackageSourceError(npmMetadata === undefined ? "registry_error" : "invalid_package", "Malformed locked dependency entry in registry metadata.", 502);
       }
-      const downloaded = await downloadAndHashTarball({
-        url: dep.tarball,
-        expectedIntegrity: typeof dep.integrity === "string" ? dep.integrity : null,
-        headers,
-        registryOrigin,
-        maxTarballBytes,
-      });
+      const downloaded = await download(dep.tarball, dep.integrity);
       dependencies.push({
         name: dep.name,
         version: dep.version,

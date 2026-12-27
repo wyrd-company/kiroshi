@@ -37,7 +37,7 @@ import {
 
 import { privateDirectory, readRecord, writeRecord } from "../extensions/store.mjs";
 import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
-import { fetchPackageSource } from "./sources.mjs";
+import { fetchPackageSource, PackageSourceError } from "./sources.mjs";
 import {
   extractTarball,
   integrityFileKey,
@@ -359,9 +359,9 @@ export function createPluginManager({
      * ANY JavaScript or WebAssembly code, and returns the trust inspection report.
      * Nothing is executed, installed, trusted or activated yet.
      */
-    async stagePackage(actor, source, { controllerModel = null } = {}) {
+    async stagePackage(actor, source, { controllerModel = null, npmMetadata } = {}) {
       assertOwner(actor, "stage a plugin package");
-      const fetched = await fetchPackageSource(source);
+      const fetched = await fetchPackageSource(source, { npmMetadata });
       const stagedId = `stage-${randomUUID()}`;
       const stageDir = join(stagingRoot, stagedId);
 
@@ -381,6 +381,9 @@ export function createPluginManager({
         }
 
         const { manifest } = validated;
+        if (npmMetadata && (manifest.packageName !== npmMetadata.name || manifest.version !== npmMetadata.version || manifest.pluginId !== npmMetadata.kiroshi.pluginId)) {
+          throw new PackageSourceError("invalid_package", "The npm tarball does not contain the listed plugin release.");
+        }
         if (!satisfiesRange(controllerRuntime.hostApi, manifest.hostApi)) {
           throw new PluginLifecycleError(
             409,
@@ -468,6 +471,9 @@ export function createPluginManager({
         };
       } catch (error) {
         rmSync(stageDir, { recursive: true, force: true });
+        if (npmMetadata && (error.code === undefined || error.code.startsWith("Z_") || error.code === "ERR_BUFFER_TOO_LARGE")) {
+          throw new PackageSourceError("invalid_package", "The npm tarball could not be unpacked as a plugin.");
+        }
         throw error;
       }
     },

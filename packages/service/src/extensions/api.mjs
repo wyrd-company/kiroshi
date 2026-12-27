@@ -188,7 +188,7 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       return [200, recordedSession(marking.session)];
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
-    ...createPluginRoutes({ accounts, pairings, agents, plugins, dispatcher, hostOperations, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
+    ...createPluginRoutes({ accounts, pairings, agents, configuration, plugins, dispatcher, hostOperations, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
     ...(frontendActivation ? frontendActivation.createRoutes({ authenticate, RequestError }) : []),
   ];
 

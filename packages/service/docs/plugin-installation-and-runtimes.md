@@ -12,6 +12,12 @@ The Controller package manager (`@wyrd-company/kiroshi-service/plugins`) install
 
 Kiroshi disables every npm lifecycle script (`preinstall`, `install`, `postinstall`, `prepare`, `prepack`, `postpack`, `prepublish`, `prepublishOnly`, `publish`, `postpublish`, `preuninstall`, `uninstall`, `postuninstall`) during staging, packing, Controller installation and registry-free Agent installation. Detected script names are surfaced in the staging report (`lifecycleScriptsDetected`) for owner inspection and never executed.
 
+## Find published plugins on npm
+
+With the owner session and `Kiroshi-Api-Version: 1.2` header, call `GET /api/plugin-catalog` to list plugins whose latest release has a valid Kiroshi manifest and the `kiroshi-plugin` keyword. Add `?query=` to search by words or enter an exact package name to find a package without the keyword. Each result shows its npm scope or maintainers. A repository link appears when npm has provenance that matches the published release and its SHA-512 digest. If npm is unreachable, its source state is `unreachable` and installed plugins continue working.
+
+Send the result's `source`, `packageName` and `version` to `POST /api/plugins/stage` with the same header. The Controller checks that release without running its code and returns the permissions, target choices and exposure for review. For these npm packages, metadata requests take no redirects and tarball requests can take up to three HTTPS redirects within `registry.npmjs.org`.
+
 ## Two-phase installation, single pins and upgrades
 
 1. **Stage (`stagePackage`, owner-only):** Strictly static inspection. Fetches or packs the primary package and any locked dependencies, verifies SHA-512 Subresource Integrity (`sha512-...`) digests, extracts safely without symbolic links or path traversal, validates the `package.json` `kiroshi` manifest, `hostApi`/`backendContract` compatibility and package-relative module containment without executing any JavaScript or WebAssembly code, and returns an inspection report. Staging executes and activates nothing.
