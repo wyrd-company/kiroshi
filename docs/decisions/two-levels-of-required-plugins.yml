@@ -1,0 +1,36 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Remind people to set up a required plugin, or put its setup before everything else
+relationships:
+  related-to:
+    - plugin-settings
+    - layered-configuration-engine
+    - plugin-host
+    - frontend-transitions
+description: >-
+  A service owner can require a plugin for everyone and choose what each person must fill in. This decision settles what happens until a person has done so. Kiroshi otherwise leaves every stock T3 Code feature working without a Kiroshi sign-in, whatever state the service or a plugin is in.
+considered-options:
+  "1": >-
+    **Remind only:** Kiroshi asks once and keeps a reminder in view. Nothing stops.
+  "2": >-
+    **Hold messages:** A person can use T3 Code, but a message they send stays in the composer until they have finished.
+  "3": >-
+    **Take over the view:** T3 Code shows only the sign-in and the setup until the person has finished.
+  "4": >-
+    **Let the owner choose per plugin:** Reminding is the default, and an owner can choose option 3 for a plugin that nobody may work without.
+decision-outcome:
+  chosen-option: 4
+  justification: >-
+    The operator chose the reminder as the default and named Git Identity as a plugin that their team must not work without. For that level they chose to take over the view, at once and also in the middle of work, because an approval can wait. One screen is easier to understand than a message that does not go, and it needs no rules about what counts as a message. It needs no rules for outages either: Desktop opens its bundled frontend when the [Controller](../terms/kiroshi-controller.yml) does not answer at start, an open window goes on without it, and the screen offers **Restore Bundled Frontend** for the rest.
+expected-outcomes:
+  positive:
+    - >-
+        A team can rely on each person having set up a plugin before they work.
+    - >-
+        Running turns, drafts and terminals go on beneath the screen and are there when it closes.
+  negative:
+    - >-
+        With a plugin of this level, T3 Code with Kiroshi needs a Kiroshi sign-in before everything else.
+    - >-
+        A running turn that asks for an approval waits until the person has finished.
+    - >-
+        A person who uses the bundled frontend, the mobile app or another client is not stopped.

@@ -1,0 +1,4 @@
+$schema: https://refinery.systems/ontology/term
+title: Plugin source
+description: >-
+  A place where the [Kiroshi Controller](kiroshi-controller.yml) finds [plugin packages](plugin-package.yml) to list and install: npm, or a GitHub organization that a service owner adds.

@@ -1,0 +1,28 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: List plugins from npm by keyword, and from GitHub organizations an owner adds
+relationships:
+  related-to:
+    - plugin-package-lifecycle
+    - plugin-packages
+description: >-
+  A service owner typed a registry address, a package name and an exact version to install a published plugin. This decision settles where the list of plugins comes from, so that an owner picks one instead.
+considered-options:
+  "1": >-
+    **npm by keyword, and GitHub's npm registry by organization:** npm is always there, and its search finds packages with the keyword `kiroshi-plugin`. An owner adds a GitHub organization with a token.
+  "2": >-
+    **An index that Kiroshi publishes:** A file in a repository lists the plugins, and authors ask to be added.
+  "3": >-
+    **GitHub's container registry for organizations:** Plugins are published as container artifacts, which can be read without a login.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Authors publish and are found without asking anyone, and a package keeps one format whichever registry serves it. The operator chose GitHub's package registry for organizations. GitHub lists an organization's packages of either kind only to a caller with a token, so option 3 would not have avoided one. Option 2 makes Kiroshi's maintainers the gate for every plugin.
+expected-outcomes:
+  positive:
+    - >-
+        An owner finds and adds a published plugin without typing an address, a package name or a version.
+  negative:
+    - >-
+        Anyone can publish a package with the keyword, so the list shows who owns each package and where it was built, and adding one stays an informed act of trust.
+    - >-
+        A GitHub organization needs a token, even for public packages.
