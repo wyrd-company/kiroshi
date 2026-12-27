@@ -4,7 +4,7 @@
 // where it does not run at the current revision commits only once the owner confirms the exposure
 // the Controller lists for it, and a change that would leave a working target broken or an
 // explanation dangling is refused with the names involved.
-import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, meetsRequirements, pinnedRelease, targetKey, targetsOf } from "./assignment.ts";
+import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, isEverywhereBinding, meetsRequirements, pinnedRelease, targetKey, targetsOf } from "./assignment.ts";
 import { comparePackageVersions } from "./ranges.ts";
 import { acceptsVersion, API_VERSION } from "./versions.ts";
 import type { AgentModel, ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
@@ -99,7 +99,7 @@ function unseenBinding(state: ControllerModel, name: string, apiVersion: string)
 export function definesChange(apiVersion: string, change: AssignmentChange): boolean {
   if (acceptsVersion(apiVersion, "1.2")) return true;
   if (change.kind === "binding.create") return change.selector.kind !== "everywhere";
-  if (change.kind === "binding.remove") return !change.id.endsWith(":everywhere");
+  if (change.kind === "binding.remove") return !isEverywhereBinding(change.id);
   return change.kind !== "plugin.place" && change.kind !== "placement.confirm";
 }
 

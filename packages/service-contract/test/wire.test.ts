@@ -31,7 +31,6 @@ import {
   addContext,
   catalogs,
   earlierCases,
-  earlierState,
   everywhereSteps,
   finishCases,
   malformedSignIn,
@@ -50,6 +49,7 @@ import {
   applyChange,
   assignmentIn,
   finishSignIn,
+  isEverywhereBinding,
   policyList,
   signOutPerson,
   availability,
@@ -197,12 +197,12 @@ describe("values from API 1.2", () => {
   });
 
   it("give a caller of API 1.1 nothing that version does not define", () => {
-    const since = /"everywhere"|:everywhere|managedFor/;
     for (const entry of earlierCases) {
-      const values = [policyList(earlierState, entry.apiVersion), assignmentIn(computeAssignment(earlierState), entry.apiVersion)] as const;
-      apiValue("PolicyList", values[0]);
-      apiValue("AssignmentView", values[1]);
-      assert.equal(since.test(JSON.stringify(values)), entry.apiVersion !== "1.1", entry.name);
+      const [list, view] = [policyList(entry.state, entry.apiVersion), assignmentIn(computeAssignment(entry.state), entry.apiVersion)];
+      apiValue("PolicyList", list);
+      apiValue("AssignmentView", view);
+      const later = [list.policies.some((policy) => "managedFor" in policy), list.bindings.some(({ selector }) => selector.kind === "everywhere"), view.targets.some(({ plugins }) => plugins.some(({ bindings }) => bindings.some(isEverywhereBinding)))];
+      assert.deepEqual(later, later.map(() => entry.apiVersion !== "1.1"), entry.name);
     }
     for (const entry of placementCases.filter(({ apiVersion }) => apiVersion === "1.1")) {
       const outcome = applyChange(entry.state, { userId: entry.actor }, entry.request, { apiVersion: "1.1" });

@@ -40,6 +40,9 @@ const shared = change(managed, { kind: "policy.put", policy: "server-tools", plu
 export const theme: InstalledPlugin = { pluginId: "example.theme", version: "1.0.0", releases: [{ version: "1.0.0", runtime: null, requirements: { hostApi: "^1.0.0", backendContract: "1.0" }, places: ["controller"], operations: [] }] };
 const themed: ControllerModel = { ...installed, plugins: [...installed.plugins, theme] };
 
+/** A tag can be named `everywhere`: its binding is one that every API version knows. */
+const tagged = change(installed, { kind: "policy.put", policy: "team", plugins: ["example.probe"] }, { kind: "agent.tags", agentId: "agent-b", tags: ["everywhere"] }, { kind: "binding.create", policy: "team", selector: { kind: "tag", tag: "everywhere" } });
+
 export const placementCases: readonly ChangeCase[] = [
   of("binding a policy everywhere lists each plugin on the kinds of target it is meant to run on", grouped, everywhere, asked(grouped, [notesOnController, probeOn("agent-a", "env-a"), probeOn("agent-b", "env-b")])),
   of("an everywhere binding leaves out a target that has never met a plugin's requirements", { ...grouped, plugins: macOnly.plugins }, everywhere, applied(grouped), {
@@ -84,6 +87,7 @@ export const placementCases: readonly ChangeCase[] = [
   of("a caller of API 1.1 cannot change a policy with an everywhere binding", boundEverywhere, { kind: "policy.put", policy: "all", plugins: [] }, refused("policy_in_use", ["all"]), { apiVersion: "1.1" }),
   of("a caller of API 1.1 cannot delete a policy with an everywhere binding", boundEverywhere, { kind: "policy.delete", policy: "all" }, refused("policy_in_use", ["all"]), { apiVersion: "1.1" }),
   of("a caller of API 1.1 reads a managed policy's refusal as one it knows", managed, { kind: "policy.delete", policy: "managed-1" }, refused("policy_in_use", ["managed-1"]), { apiVersion: "1.1" }),
+  of("a caller of API 1.1 removes the binding of a tag named everywhere", tagged, { kind: "binding.remove", id: "team:tag:everywhere" }, applied(tagged), { apiVersion: "1.1", after: { controller: {}, "agent-a": {}, "agent-b": {} } }),
   of("a caller of API 1.1 changes other policies as before", boundEverywhere, { kind: "policy.put", policy: "team", plugins: ["example.notes"] }, applied(boundEverywhere), { apiVersion: "1.1" }),
 ];
 
@@ -122,22 +126,24 @@ const mixed = change(shared, { kind: "binding.create", policy: "server-tools", s
 
 export interface EarlierCase {
   readonly name: string;
+  readonly state: ControllerModel;
   readonly apiVersion: string;
   readonly policies: PolicyList;
   readonly assignment: Table;
 }
 
 /** What each API version reads of the same placement. */
-export const earlierState: ControllerModel = mixed;
 export const earlierCases: readonly EarlierCase[] = [
   {
     name: "API 1.2 reads the everywhere binding and which policy is managed",
+    state: mixed,
     apiVersion: "1.2",
     policies: { revision: mixed.revision, policies: mixed.policies, bindings: mixed.bindings },
     assignment: { controller: {}, "agent-a": { "example.probe": "active (managed-1:everywhere)" }, "agent-b": { "example.probe": "active (managed-1:everywhere; server-tools:agent:agent-b)" } },
   },
   {
     name: "API 1.1 reads the same placement without either",
+    state: mixed,
     apiVersion: "1.1",
     policies: {
       revision: mixed.revision,
@@ -145,6 +151,13 @@ export const earlierCases: readonly EarlierCase[] = [
       bindings: [{ id: "server-tools:agent:agent-b", policy: "server-tools", selector: { kind: "agent", agentId: "agent-b" } }],
     },
     assignment: { controller: {}, "agent-a": { "example.probe": "active (managed-1:agent:agent-a)" }, "agent-b": { "example.probe": "active (server-tools:agent:agent-b)" } },
+  },
+  {
+    name: "API 1.1 reads the binding of a tag named everywhere as it is",
+    state: tagged,
+    apiVersion: "1.1",
+    policies: { revision: tagged.revision, policies: tagged.policies, bindings: tagged.bindings },
+    assignment: { controller: {}, "agent-a": {}, "agent-b": { "example.probe": "active (team:tag:everywhere)" } },
   },
 ];
 
