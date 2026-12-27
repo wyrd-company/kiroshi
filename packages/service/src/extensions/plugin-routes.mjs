@@ -336,8 +336,9 @@ export function createPluginRoutes({
       "POST",
       /^thread-sessions$/u,
       async (request) => {
-        const { user, baseRevision } = authenticate(request);
+        // Checked after the body arrives, so a session that ends meanwhile starts no thread session.
         const body = await readJson(request);
+        const { user, baseRevision } = authenticate(request);
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send { environmentId, threadId, tools, ttlMs? }.");
         }

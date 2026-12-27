@@ -1,4 +1,4 @@
-// The extension API's HTTP side: sign-in, sign-out, pairings and the recorded sessions of ended
+// The extension API's HTTP side: sign-in, sign-out, people, pairings and the recorded sessions of ended
 // pairings, below the API endpoint the signed configuration asset names, and the browser's return
 // from the identity provider at /oauth/callback. Desktop never forwards /api or /oauth as
 // frontend assets, so none of this meets the signed asset path.
@@ -7,9 +7,10 @@
 // own origin or no browser page at all. The app origin gets CORS headers, because the extension
 // runtime calls the API from `t3code://app`. Each route that acts for a user checks the Kiroshi
 // session in `Authorization: Bearer`; stock T3 Code credentials are never read here.
-import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, authorizeRead, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
+import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { HostOperationConfigError, PackageSourceError, PluginLifecycleError } from "../plugins/index.mjs";
 import { createAgentRoutes } from "./agent-routes.mjs";
 import { AgentApiError } from "./agents.mjs";
@@ -109,11 +110,16 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
     return verified;
   };
 
-  const contractCaller = (request) => {
+  /** Refuses a request that declares no API version this service speaks, or one from before `since`, which defined the request. */
+  const requireVersion = (request, since) => {
     const declared = request.headers[VERSION_HEADER];
-    if (typeof declared !== "string" || !acceptsVersion(API_VERSION, declared)) {
+    if (typeof declared !== "string" || !acceptsVersion(API_VERSION, declared) || !acceptsVersion(declared, since)) {
       throw new RequestError(400, { code: "unsupported_version", message: `This service speaks Kiroshi API ${API_VERSION}.`, reason: "api", supported: [API_VERSION] });
     }
+  };
+
+  const contractCaller = (request, since = "1.0") => {
+    requireVersion(request, since);
     return verifyBearer(request);
   };
 
@@ -133,6 +139,20 @@ export function createApi({ origin, callbackOrigin = origin.origin, callbackHost
       accounts.signOut(key);
       log("signed-out", { user: user.userId });
       return [200, { signedOut: true }];
+    }],
+    ["GET", /^people$/u, (request) => {
+      const { kind, user } = contractCaller(request, "1.2");
+      const decision = authorizeRead({ owners: user.owner ? [user.userId] : [] }, { authentication: "ok", kind, userId: user.userId }, "people");
+      if (decision.outcome === "error") throw new RequestError(apiErrorHttpStatus(decision.error), decision.error);
+      return [200, { people: accounts.people() }];
+    }],
+    ["POST", /^people\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\/sign-out$/u, async (request, [userId]) => {
+      const { kind, user } = contractCaller(request, "1.2");
+      await readJson(request);
+      const outcome = accounts.signOutPerson({ kind, userId: user.userId }, userId);
+      if (outcome.outcome === "error") throw new RequestError(apiErrorHttpStatus(outcome.error), outcome.error);
+      log("person-signed-out", { user: userId, by: user.userId, ended: outcome.result.ended });
+      return [200, outcome.result];
     }],
     ["GET", /^pairings$/u, (request) => [200, { pairings: pairings.list(authenticate(request).user) }]],
     ["POST", /^pairings$/u, async (request) => {

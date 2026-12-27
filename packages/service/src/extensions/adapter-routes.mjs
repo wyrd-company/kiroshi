@@ -150,8 +150,9 @@ export function createAdapterRoutes({ accounts, pairings, plugins = null, authen
       "POST",
       /^thread-sessions\/requests\/([A-Za-z0-9._:-]{1,128})\/approve$/u,
       async (request, [requestId]) => {
-        const { user, baseRevision } = authenticate(request);
+        // Checked after the body arrives, so a session that ends meanwhile approves no thread session.
         const body = (await readJson(request)) ?? {};
+        const { user, baseRevision } = authenticate(request);
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send an optional { tools?, ttlMs? } object.");
         }
