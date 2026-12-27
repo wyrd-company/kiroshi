@@ -65,7 +65,7 @@ Add `configuration` to the `kiroshi` manifest. The backend below reads the setti
 }
 ```
 
-A plugin with no `frontend` gets the same settings card. The settings stay editable while the plugin is off, lacks a permission or has no target online.
+A plugin with no `frontend` gets the same page. The settings stay editable while the plugin is off, lacks a permission or has no target online.
 
 ### Setting types
 
@@ -200,7 +200,7 @@ Add `manages: ["defaultIdentity"]` to a `settings-section` declaration to tell K
 
 ### Read settings and open Settings from other widgets
 
-Non-`settings-section` contributions (`sidebar-widget`, `sidebar-page`, `thread-details-widget`, `right-panel-tab`, and `thread-field`) can read your plugin's own effective settings with `host.getSettings()` and subscribe to live updates with `host.onSettingsChange(listener)`. Any view contribution can also jump directly to its card in **Settings → Plugins** by calling `host.openSettings()`.
+Non-`settings-section` contributions (`sidebar-widget`, `sidebar-page`, `thread-details-widget`, `right-panel-tab`, and `thread-field`) can read your plugin's own effective settings with `host.getSettings()` and subscribe to live updates with `host.onSettingsChange(listener)`. Any view contribution can also open its plugin's page in **Settings → Plugins** by calling `host.openSettings()`.
 
 ### Save from the panel
 

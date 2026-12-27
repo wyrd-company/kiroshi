@@ -102,25 +102,28 @@ Retention keeps the loaded document working. A new document request, such as Rel
 
 ### Settings → Plugins
 
-[`settings-changes.mjs`](settings-changes.mjs) attaches `/settings/plugins` to the stock Settings layout, places its entry after the stock ones, and lists it with the pages that no machine or project scope applies to. It edits no generated route file and none of the stock section lists. The entry renders nothing unless `/kiroshi-config.json` names a Kiroshi service, so Settings is stock without one.
+[`settings-changes.mjs`](settings-changes.mjs) attaches `/settings/plugins`, and `/settings/plugins/<pluginId>` for each plugin's page, to the stock Settings layout. It places the entry after the stock ones, names a plugin's page in the breadcrumb after the way back to the list, and counts both with the pages that no machine or project scope applies to. It edits no generated route file and none of the stock section lists. The entry renders nothing unless `/kiroshi-config.json` names a Kiroshi service, so Settings is stock without one.
 
 | File | Holds |
 | --- | --- |
-| [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The page and its entry: the account, banners and a card for each plugin |
+| [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The entry, the breadcrumb, the list of plugins and the account |
+| [`web/kiroshi/plugin-page.tsx`](web/kiroshi/plugin-page.tsx) | A plugin's page: its switch, what it waits for, its settings, what it can do and where it runs |
+| [`web/kiroshi/settings-parts.tsx`](web/kiroshi/settings-parts.tsx) | What the list and a plugin's page share |
+| [`web/kiroshi/plugin-status.ts`](web/kiroshi/plugin-status.ts) | The state of each plugin and of each place it runs, in words, without React |
 | [`web/kiroshi/settings-fields.tsx`](web/kiroshi/settings-fields.tsx) | The control for each setting type a schema can declare |
 | [`web/kiroshi/plugin-settings.ts`](web/kiroshi/plugin-settings.ts) | Loading, the queue of configuration writes, drafts, grants and the `settings-section` host calls, without React |
 | [`web/kiroshi/personal-layers.ts`](web/kiroshi/personal-layers.ts) | Where an edit lands in a user's ordered personal layers |
 
-`scripts/plugin-settings.test.mjs` covers the last two. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules.
+`scripts/plugin-status.test.mjs` covers every state, and `scripts/plugin-settings.test.mjs` the last two files. [`web/kiroshi/settings-page.browser.test.tsx`](web/kiroshi/settings-page.browser.test.tsx) walks the list and the pages against a made-up Controller, and runs with upstream's `browser` suite. The states have the words that the Controller's page gives them in [`words.js`](../packages/service/src/extensions/ui/words.js), so change both together. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules.
 
-When the page's look changes, capture its documentation media again, `docs/user/assets/settings-plugins.png` and `docs/user/assets/settings-plugins.gif`, from a finished build:
+When the look of the list or of a plugin's page changes, capture the documentation media again, `settings-plugins.png`, `settings-plugins.gif` and `settings-plugin.png` in `docs/user/assets/`, from a finished build:
 
 ```sh
 node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <out>
 node scripts/capture-docs/capture.mjs --build <out>
 ```
 
-[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with the example package of [Add settings to a plugin](../docs/user/plugin-settings.md) installed, and turns the plugin on, approves its permission and saves a setting.
+[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and saves a setting of another one. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
 
 ### Signing in to Kiroshi
 
