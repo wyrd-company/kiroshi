@@ -173,6 +173,15 @@ async function main(world, ana, ben) {
   await ana.press("button", "Change where it runs", "Only where I choose");
   await ana.ab("click", "#places-chosen");
   await ana.shoot("plugin-change-places");
+  for (const place of await ana.evaluate(`[...document.querySelectorAll(".nested input:checked")].map(({ id }) => id)`)) await ana.ab("click", `#${place}`);
+  await ana.settled("The plugin stays installed and runs nowhere.");
+  await ana.press("button", "Save", "It runs nowhere.");
+  await ana.shoot("plugin-runs-nowhere");
+  await ana.press("button", "Change where it runs", "The plugin stays installed and runs nowhere.");
+  await ana.ab("click", "#places-everywhere");
+  await ana.settled("What its code can read in the added places");
+  await ana.shoot("plugin-add-places");
+  await ana.press("button", "Save", "Change where it runs");
   await go("/controller/advanced", "Effective Configuration");
   await ana.shoot("advanced", { advanced: true });
 
