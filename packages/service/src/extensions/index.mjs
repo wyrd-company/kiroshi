@@ -64,7 +64,7 @@ export function createExtensions({
     owners: settings.owners,
     ttlMs: settings.sessionTtlMs,
     clock,
-    onSessionCreate: () => ({ baseRevision: configuration.latestBaseRevision() }),
+    latestBaseRevision: () => configuration.latestBaseRevision(),
   });
   const signIn = createSignIn({
     oidc: { ...settings.oidc, clientSecretProvider: resolvedSecretProvider },
@@ -141,7 +141,10 @@ export function createExtensions({
     events.notifyAvailabilityChanged(userId);
     events.notifyConfigurationChanged(userId);
   });
-  const unsubBasePublish = configuration.onBasePublish(() => events.notifyConfigurationChanged());
+  const unsubBasePublish = configuration.onBasePublish(() => {
+    events.notifyConfigurationChanged();
+    events.notifyAvailabilityChanged();
+  });
   const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
     events.notifyAvailabilityChanged(userId, { force: true });
   });
@@ -155,14 +158,14 @@ export function createExtensions({
     configuration,
     dispatcher,
   });
-  events.attachAvailabilityProvider((user, baseRevision) => {
+  events.attachAvailabilityProvider((user) => {
     const model = agents.getControllerModel(user.userId);
-    const enabled = dispatcher.getUserEnabled(user.userId, baseRevision);
+    const enabled = dispatcher.getUserEnabled(user.userId);
     const userPairings = pairings.contractPairingsForUser(user.userId);
     return availability(model, enabled, userPairings);
   });
-  events.attachConfigurationProvider((user, baseRevision) => {
-    const { effective, session, personal } = configuration.get(user, baseRevision);
+  events.attachConfigurationProvider((user) => {
+    const { effective, session, personal } = configuration.get(user, configuration.latestBaseRevision());
     return { baseRevision: effective.baseRevision, latestBaseRevision: session.latestBaseRevision, personalRevision: personal.revision };
   });
   const api = createApi({

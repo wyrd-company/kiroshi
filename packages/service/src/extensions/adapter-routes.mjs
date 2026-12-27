@@ -152,7 +152,7 @@ export function createAdapterRoutes({ accounts, pairings, plugins = null, authen
       async (request, [requestId]) => {
         // Checked after the body arrives, so a session that ends meanwhile approves no thread session.
         const body = (await readJson(request)) ?? {};
-        const { user, baseRevision } = authenticate(request);
+        const { user } = authenticate(request);
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send an optional { tools?, ttlMs? } object.");
         }
@@ -173,7 +173,6 @@ export function createAdapterRoutes({ accounts, pairings, plugins = null, authen
             accounts.approveThreadSessionRequest(user, requestId, {
               tools: body.tools,
               ttlMs: body.ttlMs,
-              baseRevision,
             }),
           ];
         } catch (error) {

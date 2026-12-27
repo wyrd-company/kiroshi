@@ -330,7 +330,7 @@ export function createPluginRoutes({
       async (request) => {
         // Checked after the body arrives, so a session that ends meanwhile starts no thread session.
         const body = await readJson(request);
-        const { user, baseRevision } = authenticate(request);
+        const { user } = authenticate(request);
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send { environmentId, threadId, tools, ttlMs? }.");
         }
@@ -347,7 +347,6 @@ export function createPluginRoutes({
               threadId: body.threadId,
               tools: body.tools,
               ttlMs: body.ttlMs,
-              baseRevision,
             }),
           ];
         } catch (error) {

@@ -53,7 +53,7 @@ Change a value on the card and it saves at once. Under each setting, the page sh
 
 A stricter team base or an updated plugin can refuse a value you saved earlier. The page then says **Some of your personal settings are not in use** and keeps your last valid settings active. Each setting shows the value you saved, and **In use** beside it when another one applies for now. Change or reset each marked setting, then choose **Save changes**. Settings of several plugins save together. When none of your earlier settings were valid, the plugin can be off: repairing a setting leaves it off, so turn **Enabled** on again to use it.
 
-A new team base applies at your next sign-in. When one is waiting, choose **Sign in again** at the top of the page.
+A new team base applies at once, without signing in again. When it conflicts with your own settings, you keep your last valid ones until you repair them.
 
 ## Show hidden widgets
 

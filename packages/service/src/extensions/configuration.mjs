@@ -1,8 +1,9 @@
 // Layered configuration store and operations for the Kiroshi Controller.
 // Keeps versioned team base revisions and strictly isolated per-user personal layer stacks in
-// `<state>/controller/configuration.json` (mode 600). Published base revisions apply at a user's
-// next sign-in; personal changes validate and apply immediately. Enabling a plugin never grants
-// permissions and never assigns a plugin to any target.
+// `<state>/controller/configuration.json` (mode 600). A published base revision applies to every
+// signed-in user's next request, and personal changes validate and apply immediately. An
+// invocation reads the base revision it started with until it ends. Enabling a plugin never
+// grants permissions and never assigns a plugin to any target.
 import { join } from "node:path";
 
 import {
@@ -170,7 +171,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
   }
 
   return {
-    /** Latest published team base revision number (pinned onto new sessions at sign-in). */
+    /** Latest published team base revision number. */
     latestBaseRevision() {
       return latestBase().revision;
     },

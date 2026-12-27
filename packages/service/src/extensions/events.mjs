@@ -231,11 +231,10 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       const sub = { abort: new AbortController(), seq: 0 };
       subscriptions.set(message.subscriptionId, sub);
       if (message.topic === "availability") {
-        const currentView = availabilityProvider ? availabilityProvider(entry.user, entry.baseRevision) : null;
+        const currentView = availabilityProvider ? availabilityProvider(entry.user) : null;
         const availSub = {
           id: message.subscriptionId,
           user: entry.user,
-          baseRevision: entry.baseRevision,
           lastSerialized: currentView ? JSON.stringify(currentView.plugins) : null,
           push(view, force = false) {
             if (!subscriptions.has(message.subscriptionId)) return;
@@ -260,7 +259,6 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (message.topic === "configuration") {
         const configSub = {
           user: entry.user,
-          baseRevision: entry.baseRevision,
           push(revisions) {
             const outbound = { type: "event", subscriptionId: message.subscriptionId, seq: sub.seq + 1, event: { topic: "configuration", ...revisions } };
             if (!isApiValue("EventMessage", outbound)) return;
@@ -294,7 +292,6 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           sessionId: verified.sessionId ?? null,
           thread: verified.thread ?? null,
           tools: verified.tools ?? null,
-          baseRevision: verified.baseRevision ?? 0,
           expiry: scheduleExpiry(verified.expiresAtMs, () => fail(socket, { code: "unauthenticated", message: "This Kiroshi session expired.", reason: "expired" })),
         };
         sessions.set(socket, entry);
@@ -326,7 +323,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       availabilityProvider = provider;
     },
 
-    /** Registers a callback returning the revisions a `configuration` event carries for a user's session. */
+    /** Registers a callback returning the revisions a `configuration` event carries for a user. */
     attachConfigurationProvider(provider) {
       configurationProvider = provider;
     },
@@ -336,7 +333,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (!configurationProvider) return;
       for (const sub of [...configurationSubs]) {
         if (userId !== null && sub.user.userId !== userId) continue;
-        sub.push(configurationProvider(sub.user, sub.baseRevision));
+        sub.push(configurationProvider(sub.user));
       }
     },
 
@@ -345,7 +342,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (!availabilityProvider) return;
       for (const sub of [...availabilitySubs]) {
         if (userId !== null && sub.user.userId !== userId) continue;
-        const view = availabilityProvider(sub.user, sub.baseRevision);
+        const view = availabilityProvider(sub.user);
         if (view) sub.push(view, force);
       }
     },

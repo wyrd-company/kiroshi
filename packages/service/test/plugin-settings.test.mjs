@@ -142,10 +142,7 @@ test("a published base tightens the manifest schema and cannot widen it", async 
 
   const published = await publish({ [PLUGIN]: { enabled: true, settings: { limit: 10 } } }, { [PLUGIN]: { settings: { limit: { type: "integer", maximum: 80 } } } });
   assert.equal(published.status, 201);
-  // The revision applies at the next sign-in, so this session still validates against the manifest alone.
-  assert.equal((await configuration(member)).schemas[PLUGIN].settings.limit.maximum, 100);
-  provider.setUser({ sub: "member-1", name: "Ben Member", email: "ben@example.com" });
-  member = (await signIn(controller, provider)).done.body.session;
+  // The member signed in before it, and has it at once.
   const view = await configuration(member);
   assert.deepEqual(view.schemas[PLUGIN].settings.limit, { type: "integer", title: "Limit", minimum: 1, maximum: 80 });
   assert.equal(view.base.target.revision, view.session.targetBaseRevision);
