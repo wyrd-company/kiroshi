@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, isApiValue, placeOptions, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, isApiValue, placeOptions, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
@@ -32,6 +32,7 @@ export function createPluginRoutes({
   agents,
   plugins,
   adding,
+  configuration,
   dispatcher,
   hostOperations,
   jobs = null,
@@ -168,6 +169,9 @@ export function createPluginRoutes({
         // A service owner sees every Agent, including those whose server they have not paired and cannot call.
         const paired = (target) =>
           target.kind === "controller" || userPairings.some((pairing) => pairing.holder === target.agentId && pairing.environmentId === target.environmentId);
+        // A person uses a plugin that is on for them once they allow what it requires.
+        const people = user.owner ? accounts.people().map(({ user: { userId } }) => ({ isOn: configuration.isEnabledFor(userId), grants: plugins.getUserGrantMap(userId) })) : [];
+        const uses = ({ pluginId, pinned }) => ({ isOn, grants }) => isOn(pluginId) && pinned.manifest.access.required.every((access) => grants[pluginId]?.includes(access));
         const installed = plugins.listInstalledPlugins().map((entry) => {
           const manifest = entry.pinned.manifest;
           const assignedTargets = assignment.targets.flatMap(({ target, plugins: placed }) => {
@@ -191,8 +195,16 @@ export function createPluginRoutes({
             trust: entry.pinned.trust,
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
             assignedTargets,
-            // Where an owner can place it with `plugin.place`.
-            ...(user.owner ? { placeKinds: manifest.release.places, places: placeOptions(model, entry.pluginId, manifest.release) } : {}),
+            // The kept versions it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
+            ...(user.owner
+              ? {
+                  newerVersions: entry.retainedVersions.filter((version) => comparePackageVersions(version, entry.version) > 0),
+                  placeKinds: manifest.release.places,
+                  places: placeOptions(model, entry.pluginId, manifest.release),
+                  source: entry.pinned.source,
+                  people: { using: people.filter(uses(entry)).length, total: people.length },
+                }
+              : {}),
           };
         });
         const targetReach = assignment.targets.map((entry) => {

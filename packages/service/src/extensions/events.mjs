@@ -239,7 +239,8 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           push(view, force = false) {
             if (!subscriptions.has(message.subscriptionId)) return;
             const serialized = JSON.stringify(view.plugins);
-            if (!force && serialized === availSub.lastSerialized) return;
+            // A service owner's page shows every Agent, also those whose plugins the owner cannot use.
+            if (!force && !entry.user.owner && serialized === availSub.lastSerialized) return;
             availSub.lastSerialized = serialized;
             const outbound = {
               type: "event",
