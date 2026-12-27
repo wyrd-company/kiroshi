@@ -49,9 +49,9 @@ const ACCESS = {
 };
 
 export function accessText(access, pluginId) {
-  const [name, scope] = access.split(/:(.*)/su);
-  if (name === "plugin.invoke" && scope === pluginId) return "Run another part of this plugin";
-  return `${ACCESS[name] ?? name}${scope ? ` (${scope})` : ""}`;
+  if (access === `plugin.invoke:${pluginId}`) return "Run another part of this plugin";
+  const [name, ...scope] = access.split(":");
+  return `${ACCESS[name] ?? name}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
 }
 
 export const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);
