@@ -1180,6 +1180,10 @@ legend {
   font-size: 1.125rem;
 }
 
+.panel fieldset + div {
+  margin-block-start: var(--space-4);
+}
+
 .panel h3 {
   margin-block-start: var(--space-4);
   font-size: 1rem;

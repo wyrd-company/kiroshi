@@ -157,12 +157,16 @@ function placesChoice({ places, placeKinds, start, changed }) {
 }
 
 /** What a plugin's code can read in the places its exposure names. */
-function codeLines(plugin, exposure, places) {
+function codeWords(plugin, exposure, places) {
   const label = new Map(places.map(({ target }) => [targetKey(target), target]));
   return codeCanRead(plugin, exposure.map(({ target, reach }) => ({ target: label.get(targetKey(target)) ?? target, reach })));
 }
 
-const readList = (lines) => (lines.length > 0 ? h("ul", { class: "plain" }, lines.map((line) => h("li", {}, line))) : h("p", {}, "Nothing beyond what is listed above."));
+/** Shows what `codeCanRead` answers, or `nothing` when the code can read nothing by itself. */
+function readable({ sentences, details }, nothing = "Nothing beyond what is listed above.") {
+  if (sentences.length === 0) return [h("p", {}, nothing)];
+  return [sentences.map((sentence) => h("p", {}, sentence)), h("p", {}, "That includes:"), h("ul", { class: "plain" }, details.map((line) => h("li", {}, line)))].flat();
+}
 
 // ---- Pages ---------------------------------------------------------------------------------------
 
@@ -422,7 +426,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       function update() {
         chosen.places = places.value();
         button.disabled = places.none();
-        code.replaceChildren(readList(codeLines(staged, places.exposure(), staged.places)));
+        code.replaceChildren(...readable(codeWords(staged, places.exposure(), staged.places)));
       }
       update();
 
@@ -539,12 +543,12 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const others = wider ? installed.plugins.filter((other) => other !== plugin && waits(other)) : [];
     const place = placeName(target);
     const canonical = target.kind === "controller" ? { kind: "controller" } : { kind: "agent", agentId: target.agentId, environmentId: target.environmentId };
-    const lines = codeCanRead({ hasFrontend: false, ...(target.kind === "controller" && { controllerReach: reachOf(plugin, reach) }) }, [{ target, reach: reachOf(plugin, reach) }]);
+    const words = codeCanRead({ hasFrontend: false, ...(target.kind === "controller" && { controllerReach: reachOf(plugin, reach) }) }, [{ target, reach: reachOf(plugin, reach) }]);
     ask({
       title: `Run ${nameOf(plugin)} on ${place}?`,
       content: [
-        h("p", {}, wider ? "Its code can read more there than an owner has allowed. It can read:" : "This place can run it now. Its code can read there:"),
-        lines.length > 0 ? readList(lines) : h("p", {}, "Only what each person allows it."),
+        h("p", {}, wider ? "Its code can read more there than an owner has allowed." : "This place can run it now."),
+        ...readable(words, "Its code can read only what each person allows it."),
         others.length > 0 && h("p", {}, `This also starts ${listed(others.map(nameOf))}, which ${others.length === 1 ? "waits" : "wait"} for the same.`),
       ].filter(Boolean),
       label: `Run it on ${place}`,
@@ -581,8 +585,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       function update() {
         save.disabled = places.none();
         const more = places.exposure();
-        const lines = codeLines({}, more, plugin.places);
-        code.replaceChildren(...(more.length > 0 ? [h("h3", {}, "What its code can read in the added places"), readList(lines)] : []));
+        code.replaceChildren(
+          ...(more.length > 0 ? [h("h2", {}, "What its code can read in the added places"), ...readable(codeWords({}, more, plugin.places), "Only what each person allows it.")] : []),
+        );
       }
       update();
       const close = () => {

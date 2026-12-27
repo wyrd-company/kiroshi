@@ -106,19 +106,26 @@ export function pluginState({ trust, assignedTargets }) {
 }
 
 /**
- * What a plugin's code can read, one line for each kind of place. `reaches` are the places its backend runs
- * on, with what the Controller lists for each. The Controller also loads every backend once to check it.
+ * What a plugin's code can read: a sentence for its backend and one for its part in T3 Code, and what that
+ * includes. `reaches` are the places its backend runs on, with what the Controller lists for each. The
+ * Controller also loads every backend once to check it.
  */
 export function codeCanRead({ controllerReach, hasFrontend }, reaches) {
   const accounts = [{ target: { kind: "controller" }, reach: controllerReach }, ...reaches].filter(({ reach }) => reach?.kind === "account");
   const reads = (store) => accounts.some(({ reach }) => reach.stores.includes(store));
   const servers = [...new Set(accounts.filter(({ target }) => target.kind === "agent").map(({ target }) => placeName(target)))];
-  return [
-    ...(reads("controller") ? ["Everything Kiroshi stores: sign-ins, settings and the data of every plugin"] : []),
-    ...(servers.length > 0 ? [`On ${listed(servers)}: the files and programs of Kiroshi's account, and the T3 Code sign-ins of everyone who paired it`] : []),
-    ...(servers.length === 0 && reads("agent") ? ["The files and programs of Kiroshi's account, and the T3 Code sign-ins of everyone who paired the server beside it"] : []),
-    ...(hasFrontend ? ["What T3 Code shows in its window"] : []),
+  const machines = [...(accounts.some(({ target }) => target.kind === "controller") ? ["the Kiroshi Controller's machine"] : []), ...servers];
+  const sentences = [
+    ...(machines.length > 0 ? [`On ${listed(machines)}, its code can read everything that the account Kiroshi runs under can read there.`] : []),
+    ...(hasFrontend ? ["In T3 Code, it can do everything that T3 Code's own window can do."] : []),
   ];
+  const details = [
+    ...(reads("controller") ? ["Everything Kiroshi stores: sign-ins, settings and the data of every plugin"] : []),
+    ...(servers.length > 0 ? [`On ${listed(servers)}: the T3 Code sign-ins of everyone who paired it`] : []),
+    ...(servers.length === 0 && reads("agent") ? ["The T3 Code sign-ins of everyone who paired the server beside it"] : []),
+    ...(hasFrontend ? ["What T3 Code shows and keeps, its connections to servers included"] : []),
+  ];
+  return { sentences, details };
 }
 
 /** What the exposure of each chosen place says, for the request that confirms it. A place an owner's policy keeps is always one of them. */
