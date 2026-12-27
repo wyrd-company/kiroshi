@@ -5,8 +5,8 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.1",
-  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "title": "Kiroshi service API 1.2",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins and adding one, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
       "$ref": "#/$defs/CallRequest"
@@ -58,6 +58,39 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/JobHistory"
+    },
+    {
+      "$ref": "#/$defs/SignInStart"
+    },
+    {
+      "$ref": "#/$defs/SignInStarted"
+    },
+    {
+      "$ref": "#/$defs/SignInFinish"
+    },
+    {
+      "$ref": "#/$defs/SignInResult"
+    },
+    {
+      "$ref": "#/$defs/PersonList"
+    },
+    {
+      "$ref": "#/$defs/SignedOutPerson"
+    },
+    {
+      "$ref": "#/$defs/PluginCatalog"
+    },
+    {
+      "$ref": "#/$defs/PluginStageRequest"
+    },
+    {
+      "$ref": "#/$defs/StagedPlugin"
+    },
+    {
+      "$ref": "#/$defs/PluginAddRequest"
+    },
+    {
+      "$ref": "#/$defs/PluginAddResult"
     }
   ],
   "$defs": {
@@ -433,7 +466,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "UnavailableReason": {
-      "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears.",
+      "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package. Each names the Controller as the target.",
       "enum": [
         "not_assigned",
         "incompatible",
@@ -445,7 +478,10 @@ export const API_SCHEMA: unknown = {
         "server_unavailable",
         "server_unconfirmed",
         "server_changed",
-        "reconciling"
+        "reconciling",
+        "identity_provider_unreachable",
+        "too_many_sign_ins",
+        "source_unreachable"
       ]
     },
     "InterruptionReason": {
@@ -460,7 +496,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "RefusalReason": {
-      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved.",
+      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds.",
       "enum": [
         "policy_in_use",
         "plugin_in_policy",
@@ -475,7 +511,12 @@ export const API_SCHEMA: unknown = {
         "stale_confirmation",
         "identity_unreported",
         "identity_in_use",
-        "unknown_session"
+        "unknown_session",
+        "exposure_unconfirmed",
+        "revision_conflict",
+        "managed_policy",
+        "invalid_package",
+        "unknown_user"
       ]
     },
     "InvalidInputError": {
@@ -713,6 +754,17 @@ export const API_SCHEMA: unknown = {
             "maxLength": 128
           },
           "description": "The policies, bindings, targets or Agents the refusal concerns."
+        },
+        "exposure": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExposureItem"
+          },
+          "description": "API 1.2. Present exactly when the reason is `exposure_unconfirmed`: what the change exposes now, to confirm instead."
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision",
+          "description": "API 1.2. The assignment revision `exposure` was listed at."
         }
       },
       "required": [
@@ -1254,6 +1306,19 @@ export const API_SCHEMA: unknown = {
         }
       ]
     },
+    "EverywhereSelector": {
+      "description": "API 1.2. Applies to the Controller and every approved Agent, including those approved later, and assigns each plugin only where its `places` allow and its runtime requirements are met.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "everywhere"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
     "ControllerSelector": {
       "type": "object",
       "properties": {
@@ -1299,8 +1364,11 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "Selector": {
-      "description": "What a binding applies to: the Controller, one Agent or every Agent carrying a tag.",
+      "description": "What a binding applies to: every target (API 1.2), the Controller, one Agent or every Agent carrying a tag.",
       "oneOf": [
+        {
+          "$ref": "#/$defs/EverywhereSelector"
+        },
         {
           "$ref": "#/$defs/ControllerSelector"
         },
@@ -1313,10 +1381,10 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "BindingId": {
-      "description": "`<policy>:controller`, `<policy>:agent:<agent ID>` or `<policy>:tag:<tag>`. The policy and selector identify a binding.",
+      "description": "`<policy>:everywhere` (API 1.2), `<policy>:controller`, `<policy>:agent:<agent ID>` or `<policy>:tag:<tag>`. The policy and selector identify a binding.",
       "type": "string",
       "maxLength": 160,
-      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:controller|(?:agent|tag):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)$"
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:everywhere|controller|(?:agent|tag):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)$"
     },
     "Binding": {
       "type": "object",
@@ -1351,6 +1419,10 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/PluginId"
           }
+        },
+        "managedFor": {
+          "$ref": "#/$defs/PluginId",
+          "description": "API 1.2. Present on a policy the Controller manages: the one plugin it places. Only `plugin.place` and adding or removing that plugin change it."
         }
       },
       "required": [
@@ -1692,7 +1764,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PlacementReason": {
-      "description": "Why an assigned plugin is inactive on a target.",
+      "description": "Why an assigned plugin is inactive on a target. `exposure_unconfirmed` waits for an owner: with `reach.confirm` when the target's account can read more than was confirmed for it, otherwise with `placement.confirm`, because the target began to meet the plugin's requirements by itself.",
       "enum": [
         "incompatible",
         "exposure_unconfirmed",
@@ -1944,6 +2016,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginRemove": {
+      "description": "Removes an installed plugin, and with it the policy the Controller manages for it and that policy's bindings.",
       "type": "object",
       "properties": {
         "kind": {
@@ -2038,6 +2111,56 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "PluginPlace": {
+      "description": "API 1.2. Runs an installed plugin in exactly these places, through the policy the Controller manages for it. An empty list withdraws that policy. Policies an owner made stay as they are.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "plugin.place"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "places": {
+          "$ref": "#/$defs/Places"
+        }
+      },
+      "required": [
+        "kind",
+        "pluginId",
+        "places"
+      ],
+      "additionalProperties": false
+    },
+    "PlacementConfirm": {
+      "description": "API 1.2. Confirms an assigned plugin on a target that began to meet its requirements by itself, with the version and the reach the caller saw. Refused with `exposure_unconfirmed` and the current list when any of them changed.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "placement.confirm"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "target": {
+          "$ref": "#/$defs/ResolvedTarget"
+        },
+        "reach": {
+          "$ref": "#/$defs/Reach"
+        }
+      },
+      "required": [
+        "kind",
+        "pluginId",
+        "version",
+        "target",
+        "reach"
+      ],
+      "additionalProperties": false
+    },
     "AssignmentChange": {
       "description": "A change only a service owner can make. Every applied change is a new revision.",
       "oneOf": [
@@ -2073,6 +2196,12 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/ReachConfirm"
+        },
+        {
+          "$ref": "#/$defs/PluginPlace"
+        },
+        {
+          "$ref": "#/$defs/PlacementConfirm"
         }
       ]
     },
@@ -2480,6 +2609,730 @@ export const API_SCHEMA: unknown = {
       },
       "required": [
         "records"
+      ],
+      "additionalProperties": false
+    },
+    "SignInAttemptId": {
+      "description": "API 1.2. A sign-in attempt: letters, digits and `-`, at most 64 characters. It holds no `.`, which separates it from the return value in the link that opens Desktop.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{1,64}$"
+    },
+    "SignInValue": {
+      "description": "API 1.2. 32 random bytes in unpadded base64url: an attempt's secret, or the return value the browser brings back for it.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "SignInStart": {
+      "description": "API 1.2. `POST /auth/sign-in`: starts a sign-in. It carries no credential. Refused with `unavailable` when the identity provider cannot be reached or too many sign-ins are in progress.",
+      "type": "object",
+      "properties": {
+        "client": {
+          "enum": [
+            "desktop",
+            "page"
+          ],
+          "description": "Who starts it, which decides how the browser returns: with a link that opens Desktop and a code to type, or to the Controller's page."
+        }
+      },
+      "required": [
+        "client"
+      ],
+      "additionalProperties": false
+    },
+    "SignInStarted": {
+      "description": "API 1.2. A started sign-in. The client keeps the secret and sends the browser to `authorizationUrl`.",
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "$ref": "#/$defs/SignInAttemptId"
+        },
+        "secret": {
+          "$ref": "#/$defs/SignInValue"
+        },
+        "authorizationUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "attemptId",
+        "secret",
+        "authorizationUrl",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "SignInFinish": {
+      "description": "API 1.2. `POST /auth/sign-in/{attemptId}`: presents the attempt's secret with the value the browser brought back or the code a person typed, or alone to ask how the attempt stands. An unknown attempt and a wrong secret are answered alike, with `unauthenticated`, reason `invalid`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "secret": {
+              "$ref": "#/$defs/SignInValue"
+            }
+          },
+          "required": [
+            "secret"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "secret": {
+              "$ref": "#/$defs/SignInValue"
+            },
+            "returnValue": {
+              "$ref": "#/$defs/SignInValue"
+            }
+          },
+          "required": [
+            "secret",
+            "returnValue"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "secret": {
+              "$ref": "#/$defs/SignInValue"
+            },
+            "typedCode": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The code as the person typed it. Case, spaces and `-` do not count."
+            }
+          },
+          "required": [
+            "secret",
+            "typedCode"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SignInFailure": {
+      "description": "API 1.2. Why a sign-in ended without a session: the person cancelled at the identity provider, the provider signed nobody in or its answer could not be verified, or the attempt or its values expired.",
+      "enum": [
+        "cancelled",
+        "provider_refused",
+        "expired"
+      ]
+    },
+    "SignInResult": {
+      "description": "API 1.2. How a sign-in stands. `signed_in`, `failed` and a `wrong_value` with no tries left end the attempt.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "signed_in"
+            },
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "The Kiroshi session credential, given once."
+            },
+            "expiresAt": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "user": {
+              "$ref": "#/$defs/Account"
+            }
+          },
+          "required": [
+            "status",
+            "session",
+            "expiresAt",
+            "user"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The browser has not returned, or its value waits to be used.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "pending"
+            },
+            "expiresAt": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "status",
+            "expiresAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "failed"
+            },
+            "reason": {
+              "$ref": "#/$defs/SignInFailure"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The secret is right, and the return value or typed code is not this attempt's.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "wrong_value"
+            },
+            "triesLeft": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4
+            }
+          },
+          "required": [
+            "status",
+            "triesLeft"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Account": {
+      "description": "API 1.2. A person's Kiroshi account: one subject at one identity provider, with the name and email the provider last gave.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "name": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "boolean",
+          "description": "Whether the person is a service owner."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "email",
+        "issuer",
+        "subject",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "PersonList": {
+      "description": "API 1.2. `GET /people`: everyone who has an account, for a service owner.",
+      "type": "object",
+      "properties": {
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/Account"
+              },
+              "signedIn": {
+                "type": "boolean",
+                "description": "Whether the person has a Kiroshi session that has not ended."
+              },
+              "lastSeenAt": {
+                "$ref": "#/$defs/Timestamp",
+                "description": "When a session of the person last made a request. Absent when none was recorded."
+              }
+            },
+            "required": [
+              "user",
+              "signedIn"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "people"
+      ],
+      "additionalProperties": false
+    },
+    "SignedOutPerson": {
+      "description": "API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session and thread session of the person ended at once, and their running work was interrupted with `access_revoked`.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "ended": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many sessions ended."
+        }
+      },
+      "required": [
+        "userId",
+        "ended"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSource": {
+      "description": "API 1.2. Where a listed package comes from.",
+      "enum": [
+        "npm"
+      ]
+    },
+    "PackageName": {
+      "description": "An npm package name.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 214
+    },
+    "PackageOwner": {
+      "description": "API 1.2. Who stands behind a package: its scope, or its maintainers when it has none.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "scope"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 214,
+              "description": "Without the `@`."
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "maintainers"
+            },
+            "names": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 214
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "names"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PublishedPlugin": {
+      "description": "API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/PluginSource"
+        },
+        "packageName": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "publishedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When this version was published."
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The title of the plugin's settings schema, when it has one."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What the plugin does: the description of its settings schema, or else of its package, cut to this length."
+        },
+        "owner": {
+          "$ref": "#/$defs/PackageOwner"
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The address of the source repository that the provenance of this version proves it was built from. Absent when nothing proves where its code comes from."
+        },
+        "weeklyDownloads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Absent when the source counts none."
+        }
+      },
+      "required": [
+        "source",
+        "packageName",
+        "version",
+        "publishedAt",
+        "pluginId",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "PluginCatalog": {
+      "description": "API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed.",
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "$ref": "#/$defs/PluginSource"
+              },
+              "state": {
+                "enum": [
+                  "listed",
+                  "unreachable"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PublishedPlugin"
+          }
+        }
+      },
+      "required": [
+        "sources",
+        "plugins"
+      ],
+      "additionalProperties": false
+    },
+    "PluginStageRequest": {
+      "description": "API 1.2. `POST /plugins/stage` for a listed package, for a service owner: fetches and checks it, and runs nothing. Refused with `unavailable`, reason `source_unreachable`, when the source does not answer, and with `refused` when the version is not there (`unknown_version`), holds no valid plugin (`invalid_package`) or needs another Kiroshi (`incompatible_upgrade`).",
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/PluginSource"
+        },
+        "packageName": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        }
+      },
+      "required": [
+        "source",
+        "packageName",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "PlaceKind": {
+      "description": "A kind of target a plugin is meant to run on: the Controller, or the Agents of T3 Code servers.",
+      "enum": [
+        "controller",
+        "server"
+      ]
+    },
+    "Places": {
+      "description": "API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed.",
+      "oneOf": [
+        {
+          "const": "everywhere"
+        },
+        {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ControllerSelector"
+              },
+              {
+                "$ref": "#/$defs/AgentSelector"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "PlaceOption": {
+      "description": "API 1.2. Whether a plugin can run on one target, and what its code can reach there.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/LabeledTarget"
+            },
+            "state": {
+              "const": "available"
+            },
+            "exposure": {
+              "$ref": "#/$defs/ExposureItem",
+              "description": "Absent for a plugin without a backend, which runs no code there."
+            }
+          },
+          "required": [
+            "target",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The target is of a kind the plugin is not meant to run on.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/LabeledTarget"
+            },
+            "state": {
+              "const": "not_meant"
+            }
+          },
+          "required": [
+            "target",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/LabeledTarget"
+            },
+            "state": {
+              "const": "incompatible"
+            },
+            "requirement": {
+              "$ref": "#/$defs/Requirement",
+              "description": "Absent when the Agent never reported a runtime."
+            }
+          },
+          "required": [
+            "target",
+            "state"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "StagedPlugin": {
+      "description": "API 1.2. A staged package from the list: everything an owner reads before adding it. Restarting the Controller drops it.",
+      "type": "object",
+      "properties": {
+        "stagedId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PublishedPlugin"
+        },
+        "access": {
+          "type": "object",
+          "description": "The permissions each person is asked for.",
+          "properties": {
+            "required": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/AccessName"
+              }
+            },
+            "optional": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/AccessName"
+              }
+            }
+          },
+          "required": [
+            "required",
+            "optional"
+          ],
+          "additionalProperties": false
+        },
+        "hasFrontend": {
+          "type": "boolean",
+          "description": "Whether it has a browser bundle, whose code can read what the T3 Code window shows."
+        },
+        "controllerReach": {
+          "$ref": "#/$defs/Reach",
+          "description": "What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend."
+        },
+        "placeKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/PlaceKind"
+          },
+          "description": "The kinds of target `everywhere` reaches, also for a server that joins later."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceOption"
+          },
+          "description": "The Controller and every approved Agent."
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The assignment revision `places` was read at."
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The latest team base revision."
+        }
+      },
+      "required": [
+        "stagedId",
+        "plugin",
+        "access",
+        "hasFrontend",
+        "placeKinds",
+        "places",
+        "revision",
+        "baseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "PluginAddRequest": {
+      "description": "API 1.2. `POST /plugins/add`, for a service owner: trusts and pins a staged package, places it, sets who uses it and approves its required permissions for this owner, as one change. A request with a known `requestId` is answered with the first result and changes nothing.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Identifier",
+          "description": "Chosen by the caller, unique among its requests to add."
+        },
+        "stagedId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "places": {
+          "$ref": "#/$defs/Places"
+        },
+        "use": {
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "`on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`."
+        },
+        "confirm": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExposureItem"
+          },
+          "description": "The `exposure` of each chosen place, in the order of the staged plugin's `places`; for `everywhere`, of each available one."
+        },
+        "expectedRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The assignment revision `confirm` was listed at."
+        },
+        "expectedBaseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The team base revision the caller read."
+        }
+      },
+      "required": [
+        "requestId",
+        "stagedId",
+        "places",
+        "use",
+        "confirm",
+        "expectedRevision",
+        "expectedBaseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "PluginAddResult": {
+      "description": "API 1.2. The plugin is added. Its targets install it afterwards, as `GET /v1/assignment` shows.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The new assignment revision."
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The new team base revision."
+        }
+      },
+      "required": [
+        "requestId",
+        "pluginId",
+        "version",
+        "revision",
+        "baseRevision"
       ],
       "additionalProperties": false
     }

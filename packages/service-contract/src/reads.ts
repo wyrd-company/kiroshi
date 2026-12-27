@@ -1,8 +1,9 @@
 // Who may read what. Every read is answered from the caller's own scope: a service owner sees
 // everything; a user sees the Controller, the Agents whose servers they paired through them,
 // the operations of plugins enabled for them and their own sessions and job records; a thread
-// session reads only the operations of its approved tools. Policies and bindings are owner
-// configuration, and a user sees their effect on the targets they can use through **Assignment**.
+// session reads only the operations of its approved tools. Published plugins and accounts are for
+// service owners. Policies and bindings are owner configuration, and a user sees their effect on
+// the targets they can use through **Assignment**.
 import type { AgentModel, CallerModel, ControllerModel } from "./model.ts";
 import { pinnedRelease } from "./assignment.ts";
 import { decideCall } from "./decide.ts";
@@ -10,11 +11,18 @@ import type { ApiError, Identifier, OperationDescriptor, RecordedSession } from 
 import { API_VERSION } from "./versions.ts";
 
 /** A read endpoint of the API. */
-export type ReadResource = "operations" | "availability" | "assignment" | "policies" | "agents" | "sessions" | "job-records";
+export type ReadResource = "operations" | "availability" | "assignment" | "policies" | "agents" | "sessions" | "job-records" | "plugin-catalog" | "people";
 
 export type ReadDecision = { readonly outcome: "allowed"; readonly scope: "all" | "caller" } | { readonly outcome: "error"; readonly error: ApiError };
 
 const denied = (reason: "not_owner" | "outside_session_scope", message: string): ReadDecision => ({ outcome: "error", error: { code: "denied", message, reason } });
+
+/** What only a service owner reads. */
+const OWNER_ONLY: Readonly<Partial<Record<ReadResource, string>>> = {
+  policies: "Only a service owner reads policies and bindings.",
+  "plugin-catalog": "Only a service owner reads the published plugins.",
+  people: "Only a service owner reads who has an account.",
+};
 
 /** Whether a caller may read a resource, and whether it sees all of it or only its own part. */
 export function authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision {
@@ -23,7 +31,8 @@ export function authorizeRead(state: ControllerModel, caller: CallerModel, resou
     return resource === "operations" ? { outcome: "allowed", scope: "caller" } : denied("outside_session_scope", "A thread session reads only its approved tools.");
   }
   if (state.owners.includes(caller.userId)) return { outcome: "allowed", scope: "all" };
-  if (resource === "policies") return denied("not_owner", "Only a service owner reads policies and bindings.");
+  const ownerOnly = OWNER_ONLY[resource];
+  if (ownerOnly !== undefined) return denied("not_owner", ownerOnly);
   return { outcome: "allowed", scope: "caller" };
 }
 
