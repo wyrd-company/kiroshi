@@ -52,17 +52,21 @@ function pluginHeading(plugin, ...rest) {
   return h("div", { class: "page-head plugin-head" }, mark(plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, nameOf(plugin)), description && h("p", {}, description), ...rest));
 }
 
-/** Who published a package, what proves where its code comes from, and how old and how used it is. */
-function by({ version, publishedAt, repository, weeklyDownloads, ...published }) {
+/**
+ * Who published a package, what proves where its code comes from, and how old and how used it is. Nothing is
+ * known of the proof when the package was not added from the list.
+ */
+function by({ version, publishedAt, repository, weeklyDownloads, ...published }, { source = "npm", isListed = true } = {}) {
+  const publisher = publisherOf(published);
   return h(
     "p",
     { class: "by" },
-    h("b", {}, publisherOf(published)),
+    publisher && h("b", {}, publisher),
     repository
       ? h("span", {}, icon("success"), "Built from ", h("a", { href: repository, target: "_blank", rel: "noopener noreferrer" }, repository.replace(/^https:\/\/|\/$/gu, "")))
-      : h("span", { class: "tone-warning" }, icon("warning"), "Nothing proves where its code comes from"),
-    h("span", {}, "npm"),
-    h("span", {}, `${version}, `, h("time", { datetime: publishedAt }, ago(publishedAt))),
+      : isListed && h("span", { class: "tone-warning" }, icon("warning"), "Nothing proves where its code comes from"),
+    h("span", {}, source),
+    h("span", {}, version, publishedAt && [", ", h("time", { datetime: publishedAt }, ago(publishedAt))]),
     weeklyDownloads !== undefined && h("span", {}, `${counted(weeklyDownloads, "download", "downloads")} a week`),
   );
 }
@@ -236,7 +240,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const plugins = [...(installed?.plugins ?? [])].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
     const row = (plugin) => {
       const { tone: kind, label, detail } = pluginState(plugin);
-      const publisher = publisherOf(plugin);
+      const publisher = publisherOf({ ...plugin, owner: plugin.source?.owner });
       const name = nameOf(plugin);
       const about = h("div", {}, h("h2", {}, owner ? h("a", { href: pluginAddress(plugin.pluginId), id: `open-${plugin.pluginId}` }, name) : name), h("p", {}, owner ? `${plugin.version}${publisher ? `, by ${publisher}` : ""}` : descriptionOf(plugin)));
       if (!owner) return h("li", { class: "item" }, mark(plugin), about, h("div", { class: "item-end muted" }, plugin.version));
@@ -654,10 +658,6 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   }
 
   function versionsPage(pluginId) {
-    /** What npm says of the package, asked for once and shown when it answers. */
-    let published = null;
-    let asked = false;
-
     function remove(plugin) {
       const name = nameOf(plugin);
       const { total } = plugin.people;
@@ -681,10 +681,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       });
     }
 
-    const page = pluginPage(pluginId, "/versions", (plugin) => {
+    return pluginPage(pluginId, "/versions", (plugin) => {
       const name = nameOf(plugin);
-      const source = sourceName(plugin.source);
-      const publisher = publisherOf({ ...plugin, owner: published?.owner });
+      const { owner, repository } = plugin.source;
       return [
         h(
           "section",
@@ -698,24 +697,11 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           { class: "panel" },
           h("h2", {}, "Where it comes from"),
           h("p", {}, plugin.packageName),
-          published?.version === plugin.version ? by(published) : h("p", { class: "by" }, publisher && h("b", {}, publisher), h("span", {}, source), h("span", {}, plugin.version)),
+          by({ packageName: plugin.packageName, version: plugin.version, owner, repository }, { source: sourceName(plugin.source), isListed: owner !== undefined }),
         ),
         h("section", { class: "panel" }, h("h2", {}, "Remove it"), h("p", {}, `${name} stops for everyone at once.`), h("button", { type: "button", id: "remove", class: "btn btn-danger", onclick: () => remove(plugin) }, `Remove ${name}`)),
       ];
     });
-    async function askNpm({ packageName }) {
-      asked = true;
-      const answer = await request(`plugin-catalog?query=${encodeURIComponent(packageName)}`);
-      published = answer.body?.plugins?.find((plugin) => plugin.packageName === packageName) ?? null;
-      if (shown === page) page.draw();
-    }
-    const { read } = page;
-    page.read = async () => {
-      await read();
-      const plugin = installed?.plugins.find((entry) => entry.pluginId === pluginId);
-      if (!asked && plugin && sourceName(plugin.source) === "npm") void askNpm(plugin);
-    };
-    return page;
   }
 
   const PAGES = [

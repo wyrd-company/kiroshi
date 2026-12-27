@@ -45,7 +45,7 @@ export function createCatalogApi({ adding, plugins, authenticate, malformed, Req
       try {
         const release = await npm.get(packageName, version);
         plugin = release.plugin;
-        staged = await plugins.stagePackage(user, { kind: "public-registry", registryUrl: NPM_REGISTRY, packageName, version }, { npmMetadata: release.metadata });
+        staged = await plugins.stagePackage(user, { kind: "public-registry", registryUrl: NPM_REGISTRY, packageName, version }, { npmMetadata: release.metadata, published: { owner: plugin.owner, ...(plugin.repository && { repository: plugin.repository }) } });
       } catch (error) {
         if (error instanceof PackageSourceError && error.code === "source_unreachable") {
           throw failure({ code: "unavailable", reason: "source_unreachable", message: "npm could not be reached. Try again.", target: { kind: "controller" } });
