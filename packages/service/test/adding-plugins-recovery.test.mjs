@@ -54,18 +54,27 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
   }
   assert.deepEqual(["plugins.json", "grants.json", "configuration.json", "agents.json", "removal of adding.json"].filter((write) => !adding.some(({ stopped }) => stopped === write)), [], "it was stopped before each part");
 
-  // Without a restart, the same request completes what a failed write left.
-  const controller = await here.again({ state: join(here.scratch, "failing"), port: first.port, from: empty });
-  const request = requestFor(await stage(controller, owner, { kind: "local", directory }), "add-1");
-  const writes = stopWritesAfter(4);
-  try {
-    assert.equal((await add(controller, owner, request)).status, 500);
-    assert.equal(writes.stopped(), "grants.json");
-  } finally {
-    writes.restore();
+  // A full disk fails one save, and the same request completes the change without a restart, on the disk as well.
+  const pinned = async (controller) => (await controller.api("plugins", { session: owner })).body.plugins.map(({ version, userGrants }) => [version, userGrants]);
+  const saved = { "plugins.json": [], "grants.json": [["1.0.0", []]], "configuration.json": [["1.0.0", ["config.read"]]], "agents.json": [["1.0.0", ["config.read"]]] };
+  for (const file of Object.keys(saved)) {
+    const controller = await here.again({ state: join(here.scratch, `failing-${file}`), port: first.port, from: empty });
+    const request = requestFor(await stage(controller, owner, { kind: "local", directory }), "add-1");
+    const writes = stopWritesAfter(adding.findIndex(({ stopped }) => stopped === file));
+    try {
+      assert.equal((await add(controller, owner, request)).status, 500);
+      assert.equal(writes.stopped(), file);
+    } finally {
+      writes.restore();
+    }
+    assert.deepEqual(await pinned(controller), saved[file], `memory is as the disk after ${file} was not saved`);
+    // No settings are read before the restart, because reading a person's settings can save them.
+    assert.deepEqual((await add(controller, owner, request)).body, result, `retried after ${file} was not saved`);
+    await here.stop(controller);
+    const next = await here.again(controller);
+    assert.deepEqual([await records(next, owner), (await add(next, owner, request)).body], [complete, result], `started again after ${file} was not saved at first`);
+    await here.stop(next);
   }
-  assert.deepEqual([(await add(controller, owner, request)).body, await records(controller, owner)], [result, complete]);
-  await here.stop(controller);
 
   const { outcomes: removing } = await atEveryStop(added, async () => (running) => running.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner }));
   const gone = ({ pins, bindings }) => [pins, bindings];
