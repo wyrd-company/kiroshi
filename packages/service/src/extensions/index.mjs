@@ -3,7 +3,7 @@
 // frontend assets, so the signed frontend and its watch stream are served exactly as without it.
 import { join } from "node:path";
 
-import { availability } from "@wyrd-company/kiroshi-service-contract";
+import { assignedPlugins, availability } from "@wyrd-company/kiroshi-service-contract";
 
 import { localRuntime } from "../agent/crypto.mjs";
 import { createSecretProvider } from "../config/index.mjs";
@@ -145,7 +145,13 @@ export function createExtensions({
   agents.attach({ pairings, events, plugins, dispatcher });
   adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
   adding.recover();
-  const unsubConfigAvailability = configuration.onPersonalChange((userId) => {
+  const unsubConfigAvailability = configuration.onPersonalChange((userId, { plugins: now }, { plugins: before }) => {
+    const turnedOn = Object.keys(now).filter((pluginId) => now[pluginId].enabled && before[pluginId]?.enabled !== true);
+    const model = agents.getControllerModel();
+    for (const agent of model.agents) {
+      const placed = assignedPlugins(model, agent);
+      if (turnedOn.some((pluginId) => placed.has(pluginId))) pairings.allowAgain(userId, agent.server.environmentId);
+    }
     events.notifyAvailabilityChanged(userId);
     events.notifyConfigurationChanged(userId);
   });

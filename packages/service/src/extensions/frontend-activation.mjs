@@ -13,9 +13,14 @@
 import { extname } from "node:path";
 
 import {
+  agentReadiness,
+  agentTarget,
+  assignedPlugins,
   availability,
   computeAssignment,
   hasHostOperationAccess,
+  pinnedRelease,
+  placementStatus,
   visibleAssignment,
   visibleOperations,
 } from "@wyrd-company/kiroshi-service-contract";
@@ -141,7 +146,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
    * enablement, trust, required grants, usable active targets, and transitive required plugin
    * dependencies per user.
    */
-  function getActivation(user, baseRevision) {
+  function getActivation(user, baseRevision, servers = []) {
     const model = agents.getControllerModel(user.userId);
     const configView = configuration.get(user, baseRevision);
     const enabledList = dispatcher.getUserEnabled(user.userId, baseRevision);
@@ -315,7 +320,34 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       },
       plugins: activePlugins,
       suspended,
+      waitingServers: waitingServers(model, user, enabledList, userPairings, servers),
     };
+  }
+
+  /**
+   * The servers among `named`, those of the caller's T3 Code window, that wait to be connected for this person:
+   * a plugin that is on for them runs beside the server, or will once an owner approves its Agent. A server
+   * that the request does not name is never mentioned, and one that no such plugin uses is left out like one
+   * that Kiroshi does not know.
+   */
+  function waitingServers(model, user, enabled, userPairings, named) {
+    return [...new Set(named)].flatMap((environmentId) => {
+      const agents = model.agents.filter(({ server, state }) => server.environmentId === environmentId && state !== "revoked");
+      const agent = agents.find(({ state }) => state === "approved") ?? agents[0];
+      if (agent === undefined || userPairings.some((pairing) => pairing.holder === agent.agentId && pairing.environmentId === environmentId)) return [];
+      const approved = { ...agent, state: "approved" };
+      const placed = assignedPlugins(model, approved);
+      const waiting = model.plugins.filter((plugin) => {
+        if (!enabled.includes(plugin.pluginId) || !placed.has(plugin.pluginId) || pinnedRelease(plugin).revoked) return false;
+        const { reason } = placementStatus(model, plugin, agentTarget(agent), approved);
+        // Approving an Agent also confirms what runs beside its server.
+        return reason !== "incompatible" && (reason !== "exposure_unconfirmed" || agent.state === "pending");
+      });
+      if (waiting.length === 0) return [];
+      const readiness = agentReadiness(agent);
+      const reason = pairings.staysEnded(user.userId, environmentId) ? "ended" : readiness === "server_unconfirmed" ? undefined : readiness;
+      return [{ environmentId, plugins: waiting.map(({ pluginId }) => pluginId), ...(reason && { reason }) }];
+    });
   }
 
   function createRoutes({ authenticate, RequestError }) {
@@ -325,7 +357,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         /^frontend\/activation$/u,
         (request) => {
           const { user, baseRevision } = authenticate(request);
-          return [200, getActivation(user, baseRevision)];
+          return [200, getActivation(user, baseRevision, new URL(request.url, "http://service").searchParams.getAll("server"))];
         },
       ],
       [

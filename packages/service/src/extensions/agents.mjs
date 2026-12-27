@@ -492,7 +492,8 @@ export function createAgents({
       }
       if (observation.state === "confirmed" && observation.environmentId === agent.server.environmentId) {
         for (const waiter of [...conn.confirmWaiters]) waiter();
-        if (!wasConfirmed) eventsBridge?.notifyAvailabilityChanged?.();
+        // Forced for the people whose windows wait to connect this server.
+        if (!wasConfirmed) eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
       }
     };
 

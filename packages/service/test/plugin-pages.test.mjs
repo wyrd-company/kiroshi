@@ -315,7 +315,7 @@ test("a place that waits for the owner is shown with what the code can read ther
   window = await openWindow(t, controller, owner);
   await window.go(`/controller/plugins/${PLUGIN}`);
   window.byId("allow-controller").press();
-  await window.says("Run Link Titles on Kiroshi Controller?", "Its code can read more there than an owner has allowed.", "On the Kiroshi Controller's machine, its code can read everything", "The T3 Code sign-ins of everyone who paired the server beside it", "This also starts Other Things, which waits for the same.");
+  await window.says("Run Link Titles on Kiroshi Controller?", "Its code can read more there than an owner has allowed.", "On the Kiroshi Controller's machine, its code can read everything", "The T3 Code sign-ins of everyone who uses a plugin on the server beside it", "This also starts Other Things, which waits for the same.");
   window.press("Run it on Kiroshi Controller");
   const onController = async () => (await controller.v1("assignment", { session: owner })).body.targets[0].plugins.map(({ status }) => status);
   await waitFor(async () => (await onController()).every((status) => status === "active"), { label: "both run on the Controller again" });

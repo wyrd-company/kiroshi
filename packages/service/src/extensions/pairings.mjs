@@ -51,6 +51,9 @@ export function parsePairingLink(link) {
   return { serverUrl: base.href.replace(/\/$/u, ""), token };
 }
 
+/** Whether a pairing ended because its person, or somebody at the server, wanted that. */
+const endedOnPurpose = ({ cause }) => cause === "removed" || (cause.startsWith("session_rejected") && !cause.endsWith(":session_expired"));
+
 /** What a failed request or connection to a server means for the session that made it. */
 export function classify(error) {
   if (error && typeof error.status === "number" && error.status > 0) return classifyServerFailure({ kind: "response", status: error.status, body: error.body });
@@ -340,6 +343,9 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     }
   };
 
+  /** A person's windows ask again after their own pairings change, also when no plugin runs in more or fewer places. */
+  const tellWindows = (userId) => eventsRef?.notifyAvailabilityChanged?.(userId, { force: true });
+
   const authorizeDestination = (serverUrl, user) => {
     if (!policy) return;
     try {
@@ -454,7 +460,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     delete records[record.pairingId];
     writeRecord(recordsFile, records);
     notifyEndedListeners(record);
-    eventsRef?.notifyAvailabilityChanged?.(record.userId);
+    tellWindows(record.userId);
   };
 
   // Pairs the user with the server at `serverUrl` once it proves to be the environment they named.
@@ -507,7 +513,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     live.set(pairingId, holder);
     log("paired", { pairing: pairingId, user: user.userId, environmentId, holder: "controller", sessionId: session.sessionId });
     notifyCreatedListeners(record);
-    eventsRef?.notifyAvailabilityChanged?.(user.userId);
+    tellWindows(user.userId);
     return view(record);
   };
 
@@ -533,7 +539,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${failure.observed}, not ${environmentId}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported: failure.observed, session: recorded });
       }
       log("pairing-failed", { user: user.userId, agent: agent.agentId, reason: failure.reason });
-      throw new PairingError(409, "exchange_rejected", "The Agent could not exchange the pairing link with its T3 Code server. Pairing links work once and expire; create a new one.");
+      throw new PairingError(409, "exchange_rejected", "The Kiroshi Agent could not use the pairing link at its T3 Code server. A link works once and expires.");
     }
 
     if (existingDirect) {
@@ -556,7 +562,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     writeRecord(recordsFile, records);
     log("paired", { pairing: pairingId, user: user.userId, environmentId, holder: agent.agentId, sessionId: record.sessionId });
     notifyCreatedListeners(record);
-    eventsRef?.notifyAvailabilityChanged?.(user.userId);
+    tellWindows(user.userId);
     return view(record);
   };
 
@@ -664,6 +670,18 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
           sessionId: record.sessionId,
           holder: holderOf(record),
         })),
+    /** Whether the user's last pairing with a server was ended on purpose, and they turned no plugin on there since. T3 Code then leaves the server alone. */
+    staysEnded(userId, environmentId) {
+      const last = ended.findLast((entry) => entry.userId === userId && entry.environmentId === environmentId);
+      return last !== undefined && endedOnPurpose(last) && last.turnedOn !== true;
+    },
+    /** The user turned on a plugin that runs beside the server, so T3 Code may connect it again. */
+    allowAgain(userId, environmentId) {
+      if (!this.staysEnded(userId, environmentId)) return;
+      const last = ended.findLastIndex((entry) => entry.userId === userId && entry.environmentId === environmentId);
+      ended = ended.with(last, { ...ended[last], turnedOn: true });
+      writeRecord(endedFile, ended);
+    },
     grantsForAgent: (agentId) =>
       Object.values(records)
         .filter((record) => holderOf(record) === agentId)
@@ -702,7 +720,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         delete records[record.pairingId];
         notifyEndedListeners(record);
         eventsRef?.notifyPairingEnded(record.pairingId);
-        eventsRef?.notifyAvailabilityChanged?.(record.userId);
+        tellWindows(record.userId);
         appendEnded({
           pairingId: record.pairingId,
           userId: record.userId,
