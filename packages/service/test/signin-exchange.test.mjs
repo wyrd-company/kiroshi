@@ -29,8 +29,9 @@ after(async () => {
 });
 
 /** A service whose callback is registered, with requests in API 1.2 from the Controller's own page. */
-async function start(options = {}) {
+async function start(choose = {}) {
   const port = await freePort();
+  const options = typeof choose === "function" ? choose(port) : choose;
   provider.clients["kiroshi-personal"].redirectUris.push(options["oidc-redirect-uri"] ?? `http://127.0.0.1:${port}/oauth/callback`);
   const service = await startSignedIn({ scratch, provider, port, options });
   const call = (path, options = {}) => service.api(path, { origin: service.origin, ...options, headers: { ...CONTRACT_HEADERS, ...options.headers } });
@@ -132,6 +133,19 @@ test("a shorter session-ttl also ends the page's sessions", async () => {
     const { returnValue } = await service.browse(started);
     const done = await service.finish(started.attemptId, { secret: started.secret, returnValue });
     assert.ok(Date.parse(done.body.expiresAt) - Date.now() <= 60 * MINUTE);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("a callback at another address, such as a forwarded port, brings the page back to the Controller's own origin", async () => {
+  const service = await start((port) => ({ listen: `0.0.0.0:${port}`, "oidc-redirect-uri": `http://127.0.0.2:${port}/oauth/callback` }));
+  try {
+    const started = await service.begin("page");
+    const { callback, location, returnValue } = await service.browse(started);
+    assert.equal(new URL(callback).hostname, "127.0.0.2");
+    assert.equal(location, `${service.origin}/controller/signed-in#${started.attemptId}.${returnValue}`);
+    assert.equal((await service.finish(started.attemptId, { secret: started.secret, returnValue })).body.status, "signed_in");
   } finally {
     await service.stop();
   }
