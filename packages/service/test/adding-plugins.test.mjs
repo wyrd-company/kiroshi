@@ -265,6 +265,59 @@ test("a plugin with only a browser part is added like any other, off until a per
   assert.deepEqual((await controller.v1("assignment", { session: owner })).body.targets[0].plugins.map(({ pluginId, version, status }) => [pluginId, version, status]), [["example.theme", "1.0.0", "active"], [PLUGIN, "2.0.0", "active"]]);
 });
 
+test("in combined mode one confirmation is enough, and a plugin that a change of roles holds is not released with another", async (t) => {
+  const here = await world(t);
+  let calls = 0;
+  /** What the plugin answers in each place, or why it does not run there. */
+  const answers = async (controller, session, pluginId) => {
+    await controller.api(`plugins/${pluginId}/grants`, { method: "POST", session, body: { access: ["config.read"] } });
+    const answer = async (target) => {
+      const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `combined-${(calls += 1)}`, operation: `${pluginId}/v1/where`, target, input: {} } });
+      return body.result?.version ?? body.error.reason;
+    };
+    return [await answer({ kind: "controller" }), await answer({ kind: "server", environmentId: "env-a" })];
+  };
+  /** Approves the Agent of a combined Controller and pairs its server. */
+  const join = async (controller, session) => {
+    const agent = controller.localAgent();
+    const { agentId } = await waitFor(() => agent.enrollment(), { label: "the local Agent asks to join" });
+    await applyOwnerChange(controller, session, { kind: "agent.approve", agentId });
+    await waitFor(() => agent.status().reconciled, { label: "the local Agent is ready" });
+    assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+    return { agent, target: { kind: "agent", agentId, environmentId: "env-a" } };
+  };
+  const runsOn = (agent, pluginId) => waitFor(() => agent.status().activePlugins.some((active) => active.pluginId === pluginId), { label: `${pluginId} on the Agent` });
+
+  // A new installation: the list names both stores for each place, and after Add the plugin answers in both.
+  const fresh = await here.start({ combinedServer: SERVERS.a });
+  const ana = await here.session(fresh, "owner-1", "Ana");
+  const { agent } = await join(fresh, ana);
+  const staged = await stage(fresh, ana, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
+  assert.deepEqual(staged.places.map(({ exposure }) => exposure.reach.stores), [["controller", "agent"], ["controller", "agent"]]);
+  assert.equal((await add(fresh, ana, requestFor(staged, "add-1"))).status, 201);
+  await runsOn(agent, PLUGIN);
+  assert.deepEqual(await answers(fresh, ana, PLUGIN), ["1.0.0", "1.0.0"]);
+  await here.stop(fresh);
+
+  // An installation that becomes combined while a plugin runs on its Controller still asks about that plugin.
+  const alone = await here.start();
+  const owner = await here.session(alone, "owner-1", "Ana");
+  assert.equal((await add(alone, owner, requestFor(await stage(alone, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-1", [{ kind: "controller" }]))).status, 201);
+  assert.deepEqual((await answers(alone, owner, PLUGIN))[0], "1.0.0");
+  await here.stop(alone);
+  const combined = await here.again({ ...alone, combinedServer: SERVERS.a });
+  const joined = await join(combined, owner);
+  assert.deepEqual((await answers(combined, owner, PLUGIN))[0], "exposure_unconfirmed");
+
+  // The list for a second plugin does not show the first, so confirming it releases neither where the first is held.
+  const second = await stage(combined, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { pluginId: "example.second" }) });
+  assert.equal((await add(combined, owner, requestFor(second, "add-2"))).status, 201);
+  await runsOn(joined.agent, "example.second");
+  assert.deepEqual([(await answers(combined, owner, PLUGIN))[0], await answers(combined, owner, "example.second")], ["exposure_unconfirmed", ["exposure_unconfirmed", "1.0.0"]]);
+  await applyOwnerChange(combined, owner, { kind: "reach.confirm", target: { kind: "controller" }, stores: ["controller", "agent"] });
+  assert.deepEqual([(await answers(combined, owner, PLUGIN))[0], await answers(combined, owner, "example.second")], ["1.0.0", ["1.0.0", "1.0.0"]]);
+});
+
 test("a version that an offline server cannot run is refused with that server, which runs the working one when it returns", async (t) => {
   // The Agents of this process report the platform that `reported` names, and nothing else reads it.
   const platform = Object.getOwnPropertyDescriptor(process, "platform");

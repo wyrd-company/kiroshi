@@ -1104,13 +1104,8 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
 
   // Part 1 (Finding 9): Two Agents where adding a tag to Agent A bumps global revision while Agent B is unaffected.
   const controller = await startController({ scratch, provider, connector: fakeServers.connector });
-  // Part 2 (Finding 10): Combined-mode Controller with held JS plugin (`exposure_unconfirmed`).
-  const combinedController = await startController({
-    scratch,
-    provider,
-    connector: fakeServers.connector,
-    combinedServer: serverC,
-  });
+  // Part 2 (Finding 10): a Controller that becomes combined while a JS plugin runs on it, which holds the plugin (`exposure_unconfirmed`).
+  let combinedController = await startController({ scratch, provider, connector: fakeServers.connector });
   let agentA;
   let agentB;
   const dom = createFakeDom();
@@ -1162,6 +1157,10 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     await installLocalPlugin(combinedController, combOwnerSession, jsDir);
     await applyOwnerChange(combinedController, combOwnerSession, { kind: "policy.put", policy: "p-comb", plugins: ["rem.comb"] });
     await applyOwnerChange(combinedController, combOwnerSession, { kind: "binding.create", policy: "p-comb", selector: { kind: "controller" } });
+    const { state: stateDir, port: listenPort } = combinedController;
+    await combinedController.stop();
+    combinedController = await startController({ scratch, provider, connector: fakeServers.connector, combinedServer: serverC, stateDir, listenPort });
+    await waitFor(() => combinedController.api("auth/session").then(() => true, () => false), { label: "the combined Controller answers" });
     await setPersonalPluginEnabled(combinedController, combAliceSession, { "rem.comb": true });
 
     // Before reach.confirm: held on exposure_unconfirmed.

@@ -90,6 +90,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
         policies: state.policies,
         bindings: state.bindings,
         confirmedPlaces: state.confirmedPlaces,
+        confirmedReach: state.confirmedReach,
         entry: {
           revision: result.revision,
           kind: "plugin.add",

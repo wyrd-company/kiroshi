@@ -4,7 +4,7 @@
 // where it does not run at the current revision commits only once the owner confirms the exposure
 // the Controller lists for it, and a change that would leave a working target broken or an
 // explanation dangling is refused with the names involved.
-import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, isEverywhereBinding, meetsRequirements, pinnedRelease, targetKey, targetsOf } from "./assignment.ts";
+import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, isEverywhereBinding, meetsRequirements, pinnedRelease, reachConfirmed, targetKey, targetsOf } from "./assignment.ts";
 import { comparePackageVersions } from "./ranges.ts";
 import { acceptsVersion, API_VERSION } from "./versions.ts";
 import type { AgentModel, ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
@@ -60,19 +60,26 @@ export function exposure(before: ControllerModel, after: ControllerModel): reado
 export const sameExposure = (a: readonly ExposureItem[], b: readonly ExposureItem[]): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * The records after an applied change, with every place an owner has confirmed: those confirmed
- * before that still hold their plugin, and those this change placed and the owner confirmed.
+ * The records after an applied change, with what an owner has confirmed. Places are those
+ * confirmed before that still hold their plugin, and those the owner was shown with this change.
+ * What was shown also confirms a target's reach, when it names every JavaScript plugin confirmed
+ * there: a plugin that a change of roles holds stays held, and keeps the shown ones with it.
  */
-export function withConfirmedPlaces(before: ControllerModel, after: ControllerModel, placed: readonly ExposureItem[]): ControllerModel {
+export function withConfirmed(before: ControllerModel, after: ControllerModel, shown: readonly Pick<ExposureItem, "pluginId" | "target" | "reach">[]): ControllerModel {
   const kept = after.confirmedPlaces ?? Object.fromEntries(computeAssignment(before).targets.map(({ target, plugins }) => [targetKey(target), plugins.filter(runnable).map(({ pluginId }) => pluginId)]));
-  const confirmed = Object.fromEntries(
-    targetsOf(after).map(({ target, agent }) => {
-      const key = targetKey(target);
-      const holds = (pluginId: string): boolean => (kept[key] ?? []).includes(pluginId) || placed.some((item) => item.pluginId === pluginId && targetKey(item.target) === key);
-      return [key, [...assignedPlugins(after, agent).keys()].filter(holds)];
-    }),
-  );
-  return { ...after, confirmedPlaces: confirmed };
+  const confirmedPlaces: Record<string, readonly string[]> = {};
+  const confirmedReach: Record<string, readonly Store[]> = { ...after.confirmedReach };
+  const runsJavaScript = (pluginId: string): boolean => after.plugins.some((plugin) => plugin.pluginId === pluginId && pinnedRelease(plugin).runtime === "javascript");
+  for (const { target, agent } of targetsOf(after)) {
+    const key = targetKey(target);
+    const here = new Map(shown.filter((item) => targetKey(item.target) === key).map(({ pluginId, reach }) => [pluginId, reach]));
+    const confirmed = [...assignedPlugins(after, agent).keys()].filter((pluginId) => (kept[key] ?? []).includes(pluginId) || here.has(pluginId));
+    confirmedPlaces[key] = confirmed;
+    for (const reach of here.values()) {
+      if (reach.kind === "account" && !reachConfirmed(after, target, reach.stores) && confirmed.every((pluginId) => here.has(pluginId) || !runsJavaScript(pluginId))) confirmedReach[key] = reach.stores;
+    }
+  }
+  return { ...after, confirmedPlaces, confirmedReach };
 }
 
 function agentOf(state: ControllerModel, agentId: string): AgentModel | undefined {
@@ -209,7 +216,7 @@ export function place(state: ControllerModel, pluginId: string, places: Places):
   return { ...state, policies, bindings: [...kept, ...added] };
 }
 
-/** Confirms a plugin on a target that began to meet its requirements by itself, when it is still what the owner saw. */
+/** Checks that a plugin still waits on a target that began to meet its requirements by itself, as the owner saw it. `applyChange` records the confirmation. */
 function confirmPlacement(state: ControllerModel, change: PlacementConfirm): ControllerModel | ChangeOutcome | "unchanged" {
   const plugin = state.plugins.find((candidate) => candidate.pluginId === change.pluginId);
   if (plugin === undefined) return refuse("unknown_plugin", [change.pluginId], "No such plugin.");
@@ -220,14 +227,12 @@ function confirmPlacement(state: ControllerModel, change: PlacementConfirm): Con
     const item = exposureItem(state, plugin.pluginId, release, target);
     return item === undefined ? [] : [{ item, waiting: awaitsPlacement(state, release, target, plugin.pluginId) }];
   });
-  const key = targetKey(change.target);
   const seen = placed.find(({ item }) => item.version === change.version && sameTarget(item.target, change.target) && JSON.stringify(item.reach) === JSON.stringify(change.reach));
   if (seen === undefined) {
     const exposure = placed.filter(({ waiting }) => waiting).map(({ item }) => item);
     return refuse("exposure_unconfirmed", [change.pluginId], "This place is no longer what you saw. Review it again.", { exposure, revision: state.revision });
   }
-  if (!seen.waiting) return "unchanged";
-  return { ...state, confirmedPlaces: { ...state.confirmedPlaces, [key]: [...(state.confirmedPlaces?.[key] ?? []), plugin.pluginId] } };
+  return seen.waiting ? state : "unchanged";
 }
 
 const sameTarget = (a: ResolvedTarget, b: ResolvedTarget): boolean => targetKey(a) === targetKey(b) && (a.kind === "controller" || (b.kind === "agent" && a.environmentId === b.environmentId));
@@ -334,5 +339,7 @@ export function applyChange(state: ControllerModel, actor: ChangeActor, request:
     return refuse("stale_confirmation", [], "What this change exposes differs from what was confirmed. Review it again.");
   }
   const revision = state.revision + 1;
-  return { outcome: "result", result: { outcome: "applied", revision }, state: withConfirmedPlaces(state, { ...edited, revision }, placed) };
+  // A `placement.confirm` names itself what the owner was shown.
+  const shown = request.change.kind === "placement.confirm" ? [request.change] : placed;
+  return { outcome: "result", result: { outcome: "applied", revision }, state: withConfirmed(state, { ...edited, revision }, shown) };
 }

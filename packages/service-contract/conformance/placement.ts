@@ -1,6 +1,6 @@
 // Placement from API 1.2: `everywhere` bindings, the policies the Controller manages, places an
 // owner confirms later, pins that only go forward, and what a caller of an earlier version meets.
-import type { AssignmentChange, ChangeRequest, ControllerModel, ExposureItem, InstalledPlugin, PolicyList } from "../src/index.ts";
+import type { AssignmentChange, ChangeRequest, ControllerModel, ExposureItem, InstalledPlugin, PolicyList, Store } from "../src/index.ts";
 import type { ChangeCase, Table } from "./assignment.ts";
 import { agent, bound, change, installed, runtime, settle, withAgent } from "./world.ts";
 
@@ -40,6 +40,19 @@ const shared = change(managed, { kind: "policy.put", policy: "server-tools", plu
 export const theme: InstalledPlugin = { pluginId: "example.theme", version: "1.0.0", releases: [{ version: "1.0.0", runtime: null, requirements: { hostApi: "^1.0.0", backendContract: "1.0" }, places: ["controller"], operations: [] }] };
 const themed: ControllerModel = { ...installed, plugins: [...installed.plugins, theme] };
 
+/** The Controller and an Agent under one account (combined mode), so JavaScript on the Controller can read both stores. */
+const combined = (state: ControllerModel): ControllerModel => settle({ ...state, controller: { ...state.controller, reach: ["controller", "agent"] } });
+/** A second plugin with a JavaScript backend for the Controller. */
+const digest: InstalledPlugin = { ...installed.plugins[0]!, pluginId: "example.digest", releases: [{ ...installed.plugins[0]!.releases[0]!, operations: [] }] };
+const digestReading = (...stores: readonly Store[]): ExposureItem => ({ ...notesOnController, pluginId: "example.digest", reach: { kind: "account", stores } });
+const notesReading = (...stores: readonly Store[]): ExposureItem => ({ ...notesOnController, reach: { kind: "account", stores } });
+const both: ControllerModel = { ...installed, plugins: [...installed.plugins, digest], policies: [{ name: "two", plugins: ["example.notes", "example.digest"] }] };
+/** `example.notes` ran on the Controller before a change of roles let it read the Agent's store. */
+const roleChanged = combined({ ...bound, plugins: [...bound.plugins, digest] });
+/** `example.notes` waits on the combined Controller, which has begun to meet its requirements. */
+const unfit = change(combined({ ...installed, controller: { ...installed.controller, runtime: runtime("linux", "x64", "22.0.0") } }), place("example.notes", [{ kind: "controller" }]));
+const fits = settle({ ...unfit, controller: { ...unfit.controller, runtime: installed.controller.runtime } });
+
 /** A tag can be named `everywhere`: its binding is one that every API version knows. */
 const tagged = change(installed, { kind: "policy.put", policy: "team", plugins: ["example.probe"] }, { kind: "agent.tags", agentId: "agent-b", tags: ["everywhere"] }, { kind: "binding.create", policy: "team", selector: { kind: "tag", tag: "everywhere" } });
 
@@ -70,6 +83,22 @@ export const placementCases: readonly ChangeCase[] = [
   }),
   of("an unknown plugin cannot be placed", installed, place("example.absent", "everywhere"), refused("unknown_plugin", ["example.absent"])),
   of("a plugin cannot be placed on an unknown Agent", installed, place("example.probe", [{ kind: "agent", agentId: "agent-z" }]), refused("unknown_agent", ["agent-z"])),
+
+  of("one confirmed list that names both stores runs a plugin in combined mode", combined(installed), place("example.notes", "everywhere"), applied(installed), {
+    confirm: [notesReading("controller", "agent")],
+    after: { controller: { "example.notes": "active (managed-1:everywhere)" }, "agent-a": {}, "agent-b": {} },
+  }),
+  of("a list that shows every JavaScript plugin of the target confirms its reach for all of them", combined(both), { kind: "binding.create", policy: "two", selector: { kind: "controller" } }, applied(both), {
+    confirm: [notesReading("controller", "agent"), digestReading("controller", "agent")],
+    after: { controller: { "example.notes": "active (two:controller)", "example.digest": "active (two:controller)" }, "agent-a": {}, "agent-b": {} },
+  }),
+  of("a list that leaves out a plugin which a change of roles holds releases neither", roleChanged, place("example.digest", "everywhere"), applied(roleChanged), {
+    confirm: [digestReading("controller", "agent")],
+    after: { controller: { "example.notes": "inactive exposure_unconfirmed (team:controller)", "example.digest": "inactive exposure_unconfirmed (managed-1:everywhere)" }, "agent-a": { "example.probe": "active (server-tools:tag:build; server-tools:agent:agent-a)" }, "agent-b": { "example.probe": "active (server-tools:tag:build)" } },
+  }),
+  of("confirming a place with both stores runs the plugin there", fits, { kind: "placement.confirm", pluginId: "example.notes", version: "1.0.0", target: { kind: "controller" }, reach: { kind: "account", stores: ["controller", "agent"] } }, applied(fits), {
+    after: { controller: { "example.notes": "active (managed-1:controller)" }, "agent-a": {}, "agent-b": {} },
+  }),
 
   of("a managed policy's plugins cannot be replaced", managed, { kind: "policy.put", policy: "managed-1", plugins: [] }, refused("managed_policy", ["managed-1"])),
   of("a managed policy cannot be deleted", managed, { kind: "policy.delete", policy: "managed-1" }, refused("managed_policy", ["managed-1"])),
@@ -113,6 +142,11 @@ export const everywhereSteps: readonly PlacementStep[] = [
     name: "an Agent an owner bound directly before it met the requirements waits too",
     state: settle(withAgent(change({ ...installed, plugins: macOnly.plugins }, { kind: "policy.put", policy: "mac", plugins: ["example.probe"] }, { kind: "binding.create", policy: "mac", selector: { kind: "agent", agentId: "agent-a" } }), "agent-a", { runtime: runtime("darwin", "x64") })),
     expect: { controller: {}, "agent-a": { "example.probe": "inactive exposure_unconfirmed (mac:agent:agent-a)" }, "agent-b": {} },
+  },
+  {
+    name: "a change of roles after a confirmed list asks again",
+    state: combined(bound),
+    expect: { controller: { "example.notes": "inactive exposure_unconfirmed (team:controller)" }, "agent-a": { "example.probe": "active (server-tools:tag:build; server-tools:agent:agent-a)" }, "agent-b": { "example.probe": "active (server-tools:tag:build)" } },
   },
   {
     name: "records from before places were confirmed one by one keep running their plugins",

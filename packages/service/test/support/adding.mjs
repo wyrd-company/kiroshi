@@ -44,9 +44,9 @@ export async function world(t) {
     stop,
     start,
     /** The same Controller on the store it left, once this process has let go of its connections to the one before. */
-    async again({ state, port, from = null }) {
+    async again({ state, port, from = null, combinedServer = null }) {
       if (from) cpSync(from, state, { recursive: true });
-      const controller = await start({ stateDir: state, listenPort: port });
+      const controller = await start({ stateDir: state, listenPort: port, combinedServer });
       await waitFor(() => controller.api("auth/session").then(() => true, () => false), { label: "the Controller answers" });
       return controller;
     },
@@ -69,8 +69,8 @@ export async function world(t) {
   };
 }
 
-/** A plugin whose operation answers where it runs. `load` is code that runs when its module is loaded. */
-export function writePlugin(scratch, version, { load = "", manifest = {}, backend = {}, ...pkg } = {}) {
+/** A plugin whose operation answers which version runs. `load` is code that runs when its module is loaded. */
+export function writePlugin(scratch, version, { pluginId = PLUGIN, load = "", manifest = {}, backend = {}, ...pkg } = {}) {
   return writePluginPackage(
     join(scratch, `links-${version}-${Math.random().toString(36).slice(2, 8)}`),
     {
@@ -79,12 +79,12 @@ export function writePlugin(scratch, version, { load = "", manifest = {}, backen
       type: "module",
       ...pkg,
       kiroshi: {
-        pluginId: PLUGIN,
+        pluginId,
         hostApi: "^1.0.0",
         places: ["controller", "server"],
         access: { required: ["config.read"] },
         configuration: { settings: { label: { type: "string" } } },
-        backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.3", operations: [{ name: OPERATION, input: { type: "object" }, result: { type: "object" }, access: ["config.read"], thread: "none" }], ...backend },
+        backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.3", operations: [{ name: `${pluginId}/v1/where`, input: { type: "object" }, result: { type: "object" }, access: ["config.read"], thread: "none" }], ...backend },
         ...manifest,
       },
     },
