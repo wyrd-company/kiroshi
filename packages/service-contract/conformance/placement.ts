@@ -144,6 +144,11 @@ export const everywhereSteps: readonly PlacementStep[] = [
     expect: { controller: {}, "agent-a": { "example.probe": "inactive exposure_unconfirmed (mac:agent:agent-a)" }, "agent-b": {} },
   },
   {
+    name: "a plugin without a backend is not active while its trust is revoked",
+    state: change({ ...themed, plugins: [...installed.plugins, { ...theme, releases: [{ ...theme.releases[0]!, revoked: true }] }] }, place("example.theme", "everywhere")),
+    expect: { controller: { "example.theme": "inactive reconciling (managed-1:everywhere)" }, "agent-a": {}, "agent-b": {} },
+  },
+  {
     name: "a change of roles after a confirmed list asks again",
     state: combined(bound),
     expect: { controller: { "example.notes": "inactive exposure_unconfirmed (team:controller)" }, "agent-a": { "example.probe": "active (server-tools:tag:build; server-tools:agent:agent-a)" }, "agent-b": { "example.probe": "active (server-tools:tag:build)" } },

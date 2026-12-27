@@ -36,6 +36,8 @@ export interface PluginRelease {
   /** The kinds of target the plugin is meant to run on, which an `everywhere` binding keeps to. */
   readonly places: readonly PlaceKind[];
   readonly operations: readonly OperationDescriptor[];
+  /** Set while an owner's revocation of trust in it stands: no target runs it, and no window loads it. */
+  readonly revoked?: true;
 }
 
 /** An installed, trusted plugin. `version` is its pin; `releases` holds every trusted version kept, including the pin. */
