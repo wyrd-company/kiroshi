@@ -452,6 +452,18 @@ describe("plugin package schema and rules", () => {
     assert.equal(pin.error.code, "refused");
   });
 
+  it("refuses a candidate older than the pinned version before it checks anything else", () => {
+    const candidate = validatePluginManifest({ ...validPkg({ version: "1.4.0" }), kiroshi: { ...validPkg().kiroshi, hostApi: "^9.0.0" } });
+    assert.ok(candidate.ok);
+    const check = (version: string) => checkPinCompatibility({ controllerRuntime, installed: [{ pluginId: "example.notes", version, dependencies: {} }], candidate: candidate.manifest });
+    const older = check("1.5.0");
+    assert.ok(!older.ok && older.error.code === "refused" && "names" in older.error);
+    assert.deepEqual([older.error.reason, older.error.names], ["incompatible_upgrade", ["example.notes@1.5.0"]]);
+    const same = check("1.4.0");
+    assert.ok(!same.ok && "names" in same.error);
+    assert.deepEqual(same.error.names, ["example.notes"], "the pinned version again meets the other checks");
+  });
+
   it("validates optional backend job declarations against schema and operation references", () => {
     const withJobs = validPkg();
     const backendWithJobs = {

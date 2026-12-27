@@ -3,12 +3,12 @@
 // Enforces:
 // - Owner-only staging (strictly static, executing zero plugin code before explicit owner trust),
 //   trust/pinning (validating backend exports inside a disposable worker before replacing the
-//   working pin), upgrade, offline rollback, removal and trust revocation.
+//   working pin), upgrade, refusal of older versions, removal and trust revocation.
 // - Public registry, private registry (credentials kept on Controller only) and local directory
 //   sources with lifecycle scripts permanently disabled and credential files excluded.
 // - Single version pin across all targets, checked against every assigned target (connected,
 //   offline or never-reported) plus dependency & cycle checks before replacing the working pin.
-// - Retention of hashed backend and locked dependency tarballs (SHA-512 SRI) for offline rollback
+// - Retention of hashed backend and locked dependency tarballs (SHA-512 SRI) for offline pinning
 //   and registry-free Agent installation, with full executable-tree verification/reconstruction
 //   before loading any module on startup or pin switch.
 // - Distinct owner trust vs per-user permission grants (strictly self-consented) & revocation,
@@ -27,6 +27,7 @@ import {
   checkPluginRemoval,
   describeBackendExposure,
   exposure as computeModelExposure,
+  olderVersion,
   satisfiesRange,
   toInstalledPluginsModel,
   validateInstalledSet,
@@ -142,7 +143,7 @@ function buildExpectedFilesFromTarballs(primaryBytes, depEntries) {
 }
 
 /**
- * Creates the Controller's plugin package lifecycle, trust, rollback and user-grant manager.
+ * Creates the Controller's plugin package lifecycle, trust and user-grant manager.
  */
 export function createPluginManager({
   storeDir,
@@ -297,6 +298,13 @@ export function createPluginManager({
 
     return [...computeModelExposure(beforeModel, { ...beforeModel, plugins: afterPlugins })];
   };
+
+  /** Keeps the working pin when a request brings an older version, before anything else about it is checked. */
+  function assertNotOlder(pluginId, version) {
+    const pinned = pluginStore.plugins[pluginId]?.version;
+    const error = pinned === undefined ? undefined : olderVersion(pluginId, pinned, version);
+    if (error !== undefined) throw new PluginLifecycleError(409, error.code, error.message, error);
+  }
 
   /** Keeps the working pin when a release's settings schema contradicts the latest team base. */
   function assertConfigurationCompatible(manifest) {
@@ -479,6 +487,7 @@ export function createPluginManager({
       }
 
       const { manifest } = entry;
+      assertNotOlder(manifest.pluginId, manifest.version);
       // Compare against the LIVE pin at commit (never stale staging state) and snapshot pin state
       // so any overlapping pin or placement mutation while worker validation awaits is detected before writing.
       const snapshotEpoch = pinEpoch;
@@ -566,7 +575,7 @@ export function createPluginManager({
       }
 
       // Re-check live pin, target exposure, and compatibility synchronously after the async worker
-      // await so an overlapping rollback, re-pin, removal, stage discard, or newly added target can
+      // await so an overlapping re-pin, removal, stage discard, or newly added target can
       // never commit without matching confirmation.
       if (staged.get(stagedId) !== entry) {
         throw new PluginLifecycleError(409, "refused", "Staged plugin package is no longer active.", {
@@ -624,7 +633,7 @@ export function createPluginManager({
       // A team base revision can be published while the worker validates.
       assertConfigurationCompatible(manifest);
 
-      // Persist hashed primary + locked dependency tarballs (retaining prior versions for rollback).
+      // Persist hashed primary + locked dependency tarballs beside those of earlier versions.
       persistTarball(entry.integrity, entry.primaryBytes);
       for (const dep of entry.dependencies) {
         persistTarball(dep.integrity, dep.tarballBytes);
@@ -690,8 +699,8 @@ export function createPluginManager({
     },
 
     /**
-     * Switches a plugin's single pin to a previously trusted retained release (offline rollback or
-     * re-pin without registry access). Verifies retained SHA-512 tarballs, trust state, fresh
+     * Switches a plugin's single pin to a retained trusted release that is not older, without
+     * registry access. Verifies retained SHA-512 tarballs, trust state, fresh
      * runtime confirmation if runtime differs, exact target exposure confirmation, dependencies,
      * cycles, and assigned targets, then ALWAYS reconstructs the executable tree from the verified
      * tarballs so unchecked on-disk edits are never reused.
@@ -702,6 +711,7 @@ export function createPluginManager({
       if (!record) {
         throw new PluginLifecycleError(404, "refused", `Plugin \`${pluginId}\` is not installed.`, { reason: "unknown_plugin", names: [pluginId] });
       }
+      assertNotOlder(pluginId, version);
       const targetRelease = record.releases[version];
       if (!targetRelease) {
         throw new PluginLifecycleError(404, "refused", `Trusted release \`${pluginId}@${version}\` is not retained.`, {
@@ -783,7 +793,6 @@ export function createPluginManager({
         version,
         integrity: targetRelease.integrity,
         packages: targetRelease.packages,
-        offlineRollback: true,
         confirmedExposure: pinExposure,
         activatedTargets: pinExposure.map((item) => item.target),
       };

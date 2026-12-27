@@ -6,7 +6,7 @@
 | --- | --- |
 | [`src/schema.generated.ts`](src/schema.generated.ts) | Types, enumerations and patterns generated from both schemas. Do not edit it or `src/schemas.generated.ts`: change a schema and run `pnpm generate`. |
 | [`src/schemas.generated.ts`](src/schemas.generated.ts), [`src/validate.ts`](src/validate.ts) | Both published schemas, embedded by the generator, and `isApiValue` and `isAgentValue`, which check a value against them with no dependency. The checker implements the keywords the schemas use and refuses to load a schema that uses any other; the wire test compares it with Ajv on every fixture value and on broken and extended copies of each. |
-| [`src/versions.ts`](src/versions.ts), [`src/names.ts`](src/names.ts), [`src/ranges.ts`](src/ranges.ts) | Contract versions and the rule that accepts one, qualified operation names, and the range grammar runtime requirements use. |
+| [`src/versions.ts`](src/versions.ts), [`src/names.ts`](src/names.ts), [`src/ranges.ts`](src/ranges.ts) | Contract versions and the rule that accepts one, qualified operation names, the order of package versions, and the range grammar runtime requirements use. |
 | [`src/model.ts`](src/model.ts) | The form in which an implementation presents its records to the rules. |
 | [`src/decide.ts`](src/decide.ts) | `decideCall` and `decideSubscription`: the access decision, in its order, before anything is dispatched. |
 | [`src/configuration.ts`](src/configuration.ts), [`src/packages.ts`](src/packages.ts) | Layered configuration: plugin settings schemas, how a team base tightens them, resolution, provenance and rollback; and plugin manifests, trust, pins and host operation inputs. |

@@ -908,7 +908,7 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   assert.equal((await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity)).status, 404);
 });
 
-test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgrade/rollback pushes live invalidation, mid-import revocation reconciles on subscribed, and required dependency suspension propagates", async (t) => {
+test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgrade and an approved permission push live invalidation, mid-import revocation reconciles on subscribed, and required dependency suspension propagates", async (t) => {
   const scratch = makeScratch();
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -1095,26 +1095,19 @@ test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgr
   );
   assert.equal(alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"), undefined);
 
-  // Roll back pin 1.1.0 -> 1.0.0 -> live WS automatically restores 1.0.0 without manual refresh!
-  const pinAttempt = await controller.api("plugins/pin", {
+  // There is no way back to 1.0.0. Approving the added permission restores the UI live, without manual refresh.
+  const back = await controller.api("plugins/pin", {
     method: "POST",
     session: aliceAuth.session,
     body: { pluginId: "example.notes", version: "1.0.0" },
   });
-  const pinConfirmed =
-    pinAttempt.status === 409 && pinAttempt.body?.error?.exposure
-      ? await controller.api("plugins/pin", {
-          method: "POST",
-          session: aliceAuth.session,
-          body: { pluginId: "example.notes", version: "1.0.0", confirm: pinAttempt.body.error.exposure },
-        })
-      : pinAttempt;
-  assert.equal(pinConfirmed.status, 200);
+  assert.deepEqual([back.status, back.body.error.reason, back.body.error.names], [409, "incompatible_upgrade", ["example.notes@1.1.0"]]);
+  assert.equal((await controller.api("plugins/example.notes/grants", { method: "POST", session: aliceAuth.session, body: { access: ["state.write"] } })).status, 200);
   await waitFor(
     () =>
       alice.activation.suspensionReason("example.notes") === null &&
       alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget") !== undefined,
-    { label: "pin rollback to 1.0.0 restores UI live via WebSocket" },
+    { label: "the approved permission restores the UI live via WebSocket" },
   );
 
   // Finding 5: Revoking `state.read` mid-import BEFORE `subscribed` reconciles automatically once `subscribed` arrives!

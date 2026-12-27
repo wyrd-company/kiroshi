@@ -12,7 +12,7 @@
 // - revocation (mid-flight `interrupted`/`access_revoked` and post-revoke `denied`/`grant_missing`)
 // - stuck worker (`timeout` with service remaining responsive)
 // - unassigned (`not_assigned`) before dispatch & `withdrawn` during execution without redirection
-// - rejected incompatible upgrade (`3.0.0`) keeping working pin + offline rollback (`2.0.0` -> `1.0.0`).
+// - rejected incompatible upgrade (`3.0.0`) and older version (`1.0.0`) keeping the working pin.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -299,7 +299,7 @@ export function resume(outcome) {
   return { jsDir, wasmDir, badUpgradeDir };
 }
 
-test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical results across HTTP, MCP, Codex thread session, and jobs, plus upgrade rejection and rollback", async () => {
+test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical results across HTTP, MCP, Codex thread session, and jobs, plus rejection of an incompatible upgrade and of an older version", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -693,32 +693,20 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     });
     assert.equal(stillWorking.status, 200);
 
-    // 10. Offline rollback from `2.0.0` (Wasm) back to retained `1.0.0` (JS) without source directory!
-    rmSync(jsDir, { recursive: true, force: true });
-    const pinProbe = await controller.api("plugins/pin", {
+    // 10. The kept `1.0.0` is older, so pinning it is refused and `2.0.0` goes on working.
+    const back = await controller.api("plugins/pin", {
       method: "POST",
       session: anaSession,
       body: { pluginId: "example.parity", version: "1.0.0", confirmRuntimeChange: true },
     });
-    let rollbackRes = pinProbe;
-    if (pinProbe.status === 409 && Array.isArray(pinProbe.body?.error?.exposure)) {
-      rollbackRes = await controller.api("plugins/pin", {
-        method: "POST",
-        session: anaSession,
-        body: { pluginId: "example.parity", version: "1.0.0", confirmRuntimeChange: true, confirm: pinProbe.body.error.exposure },
-      });
-    }
-    assert.equal(rollbackRes.status, 200);
-    assert.equal(rollbackRes.body.version, "1.0.0");
-    await waitAgentActive("1.0.0");
-
-    const afterRollback = await controller.v1("calls", {
+    assert.deepEqual([back.status, back.body.error.reason, back.body.error.names], [409, "incompatible_upgrade", ["example.parity@2.0.0"]]);
+    const afterRefusal = await controller.v1("calls", {
       method: "POST",
       session: anaSession,
-      body: { callId: "after-rollback", operation: "example.parity/v1/work", target: { kind: "controller" }, input: { mode: "ok" } },
+      body: { callId: "after-refusal", operation: "example.parity/v1/work", target: { kind: "controller" }, input: { mode: "ok" } },
     });
-    assert.equal(afterRollback.status, 200);
-    assert.deepEqual(afterRollback.body.result, { result: { key: "parity", exists: false, value: null } });
+    assert.equal(afterRefusal.status, 200);
+    assert.deepEqual(afterRefusal.body.result, { result: { key: "parity", exists: false, value: null } });
   } finally {
     await agentA?.agent?.stop().catch(() => {});
     await controller.stop();

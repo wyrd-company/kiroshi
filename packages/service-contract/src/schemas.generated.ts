@@ -1923,7 +1923,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginPin": {
-      "description": "Pins an installed, trusted version of a plugin: an upgrade, or a return to a kept earlier version.",
+      "description": "Pins an installed, trusted version of a plugin that is newer than the pinned one. An older version is refused with `incompatible_upgrade`, naming the pinned version, which stays.",
       "type": "object",
       "properties": {
         "kind": {

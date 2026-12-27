@@ -115,6 +115,32 @@ export function parseRange(range: string): readonly (readonly Interval[])[] | un
   return sets;
 }
 
+/**
+ * Orders two package versions by semantic version precedence: negative when `a` is older, 0 when
+ * neither is. A prerelease is older than its release, and build metadata does not count.
+ */
+export function comparePackageVersions(a: string, b: string): number {
+  const [left, right] = [a, b].map((version) => {
+    const [, release = "", prerelease] = /^([^-+]*)(?:-([^+]*))?/.exec(version) ?? [];
+    const [major = 0, minor = 0, patch = 0] = release.split(".").map(Number);
+    return { release: [major, minor, patch] as const, prerelease: prerelease?.split(".") };
+  }) as [{ release: Version; prerelease?: string[] }, { release: Version; prerelease?: string[] }];
+  const released = compare(left.release, right.release);
+  if (released !== 0) return released;
+  if (left.prerelease === undefined || right.prerelease === undefined) return Number(left.prerelease === undefined) - Number(right.prerelease === undefined);
+  for (let index = 0; index < Math.max(left.prerelease.length, right.prerelease.length); index += 1) {
+    const [mine, theirs] = [left.prerelease[index], right.prerelease[index]];
+    if (mine === theirs) continue;
+    // Fewer identifiers are older, numbers compare as numbers, and a number is older than a word.
+    if (mine === undefined || theirs === undefined) return mine === undefined ? -1 : 1;
+    const [mineIsNumber, theirsIsNumber] = [/^[0-9]+$/.test(mine), /^[0-9]+$/.test(theirs)];
+    if (mineIsNumber && theirsIsNumber) return Number(mine) - Number(theirs);
+    if (mineIsNumber !== theirsIsNumber) return mineIsNumber ? -1 : 1;
+    return mine < theirs ? -1 : 1;
+  }
+  return 0;
+}
+
 /** Whether a release version satisfies a range. Throws when either is outside the grammar. */
 export function satisfiesRange(version: string, range: string): boolean {
   const parsed = parseVersion(version);
