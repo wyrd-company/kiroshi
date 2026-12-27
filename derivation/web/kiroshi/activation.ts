@@ -428,8 +428,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     return Object.freeze(notices);
   }
 
-  function recordActiveContributionMetadata(entries: readonly DefinitionEntry[]): void {
-    if (entries.length === 0) return;
+  /** Answers why the registry refuses a bundle, by plugin ID. It takes a definition whole or not at all. */
+  function recordActiveContributionMetadata(entries: readonly DefinitionEntry[]): ReadonlyMap<string, string> {
+    if (entries.length === 0) return new Map();
     const validated = createRegistry(entries);
     const byPlugin = new Map<string, ContributionDisplayMetadata[]>();
     for (const point of EXTENSION_POINTS) {
@@ -453,6 +454,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       list.sort(compareContributionMeta);
       knownContributionsByPlugin.set(pluginId, Object.freeze(list));
     }
+    return new Map(validated.diagnostics.flatMap(({ pluginId, message }) => (pluginId === undefined ? [] : [[pluginId, message] as const])));
   }
 
   function notifyTargets(pluginId: string, nextTargets: readonly ActiveTarget[]): void {
@@ -947,7 +949,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       if (!desiredKeys.has(key)) loadedModules.delete(key);
     }
 
-    recordActiveContributionMetadata(activeEntries);
+    const refused = recordActiveContributionMetadata(activeEntries);
+    for (const { pluginId, version } of manifest.plugins) {
+      const message = refused.get(pluginId);
+      if (message !== undefined) diagnostics.push({ pluginId, version, message });
+    }
 
     const suspendedMap: Record<string, SuspendedPluginDescriptor> = {};
     for (const item of manifest.suspended) {

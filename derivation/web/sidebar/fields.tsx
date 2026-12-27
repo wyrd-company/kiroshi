@@ -14,6 +14,7 @@ import {
 } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation } from "../host/activation.ts";
 import { useKiroshiActivationState } from "../host/activation-react.ts";
+import { reportFailure } from "../host/contribution-failures.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { contributionMessage } from "./views.tsx";
 
@@ -138,11 +139,17 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
     }
   }, [suspendedByPlugin]);
 
+  // A field that failed leaves nothing here. The plugin's page in Settings says why and tries again.
+  const working = registered.filter((field) => hosts.get(field)?.state.status !== "failed");
+  useEffect(() => {
+    const reports = [...hosts].flatMap(([field, host]) => (host.state.status === "failed" ? [reportFailure(field, contributionMessage(host.state)!, () => host.retry())] : []));
+    return () => reports.forEach((withdraw) => withdraw());
+  }, [hosts]);
   const [hiddenIds, setHiddenIds] = useState<readonly string[]>([]);
   const [groupId, setGroupId] = useState("");
   const [draft, setDraft] = useState<FilterDraft>({ id: "", op: "has-value", value: "", choices: [] });
-  const group = registered.find((field) => field.qualifiedId === groupId && field.capabilities.includes("group"));
-  const filter = registered.find((field) => field.qualifiedId === draft.id && field.capabilities.includes("filter"));
+  const group = working.find((field) => field.qualifiedId === groupId && field.capabilities.includes("group"));
+  const filter = working.find((field) => field.qualifiedId === draft.id && field.capabilities.includes("filter"));
   const groupHost = group && hosts.get(group);
   const filterHost = filter && hosts.get(filter);
   const query = filter && readFilter(filter, draft);
@@ -158,7 +165,7 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
   const shown = grouped ? grouped.flatMap((result) => result.rows) : rowsByKey
     ? matching.map((ref) => rowsByKey.get(threadKey(ref))!) : rows;
   const matchingKeys = filtering ? new Set(matching.map(threadKey)) : null;
-  const displays = registered.flatMap((field) => {
+  const displays = working.flatMap((field) => {
     const host = hosts.get(field);
     return field.capabilities.includes("display") && !hiddenIds.includes(field.qualifiedId) && host?.state.status === "mounted" ? [host] : [];
   });
@@ -167,14 +174,14 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
     return value === null ? [] : [{ id: host.field.qualifiedId, title: host.field.title, value }];
   });
 
-  const controls = registered.length > 0 ? (
+  const controls = working.length > 0 ? (
     <details className="px-2 text-sm" data-kiroshi-field-controls="">
       <summary className="min-h-6 cursor-pointer">Thread fields</summary>
       <div className="space-y-2 pb-2">
-        {registered.some((field) => field.capabilities.includes("display")) ? (
+        {working.some((field) => field.capabilities.includes("display")) ? (
           <fieldset>
             <legend>Display</legend>
-            {registered.filter((field) => field.capabilities.includes("display")).map((field) => (
+            {working.filter((field) => field.capabilities.includes("display")).map((field) => (
               <label key={field.qualifiedId} className="flex min-h-6 items-center gap-2">
                 <input
                   type="checkbox"
@@ -189,25 +196,25 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
             ))}
           </fieldset>
         ) : null}
-        {registered.some((field) => field.capabilities.includes("group")) ? (
+        {working.some((field) => field.capabilities.includes("group")) ? (
           <label className="block">
             Group by field
             <select className="block min-h-6 w-full rounded border border-border bg-background"
               value={group?.qualifiedId ?? ""} onChange={(event) => setGroupId(event.currentTarget.value)}>
               <option value="">Stock grouping</option>
-              {registered.filter((field) => field.capabilities.includes("group")).map((field) => (
+              {working.filter((field) => field.capabilities.includes("group")).map((field) => (
                 <option key={field.qualifiedId} value={field.qualifiedId}>{field.title}</option>
               ))}
             </select>
           </label>
         ) : null}
-        {registered.some((field) => field.capabilities.includes("filter")) ? (
+        {working.some((field) => field.capabilities.includes("filter")) ? (
           <label className="block">
             Filter by field
             <select className="block min-h-6 w-full rounded border border-border bg-background"
               value={filter?.qualifiedId ?? ""} onChange={(event) => setDraft({ id: event.currentTarget.value, op: "has-value", value: "", choices: [] })}>
               <option value="">No field filter</option>
-              {registered.filter((field) => field.capabilities.includes("filter")).map((field) => (
+              {working.filter((field) => field.capabilities.includes("filter")).map((field) => (
                 <option key={field.qualifiedId} value={field.qualifiedId}>{field.title}</option>
               ))}
             </select>
@@ -228,19 +235,13 @@ export function useSidebarFields<RowType extends Row>(getRows: () => readonly Ro
             <FilterValue field={filter} draft={draft} change={setDraft} />
           </>
         ) : null}
-        {registered.map((field) => {
-          const host = hosts.get(field);
-          if (!host) return null;
-          const message = contributionMessage(host.state);
-          return message ? (
+        {working.map((field) =>
+          hosts.get(field)?.state.status === "mounting" ? (
             <div key={field.qualifiedId} role="status">
-              {field.title} · {message}
-              {host.state.status === "failed" ? (
-                <button className="ml-2 min-h-6 underline" type="button" onClick={() => host.retry()}>Retry</button>
-              ) : null}
+              {field.title} · Loading…
             </div>
-          ) : null;
-        })}
+          ) : null,
+        )}
       </div>
     </details>
   ) : null;

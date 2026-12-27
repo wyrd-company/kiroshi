@@ -25,10 +25,12 @@ import {
   useKiroshiActivationState,
   usePluginSuspensionReason,
 } from "../host/activation-react.ts";
+import { HIDDEN_WHEN_EMPTY, useFailureReport } from "../host/contribution-failures.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { SidebarInset, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
+import { cn } from "../../lib/utils";
 import { readThreadShell, useQuietThreadShell } from "../../state/entities";
 
 type Point = "sidebar-widget" | "sidebar-page";
@@ -75,12 +77,15 @@ function useContributionNavigation(pluginId: string, closeMobile?: () => void) {
   return { openThread, openPage, openSettings };
 }
 
-function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, restoreFocus }: {
+function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, restoreFocus, quiet = false, onStateChange }: {
   readonly contribution: RegisteredContribution<P>;
   readonly scope: ScopeByPoint[P];
   readonly host: HostByPoint[P];
   readonly focusOnOpen?: boolean;
   readonly restoreFocus: () => void;
+  /** Leaves a failure to the plugin's page in Settings, for what shows without the person opening it. */
+  readonly quiet?: boolean;
+  readonly onStateChange?: (state: ContributionState) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
@@ -106,7 +111,9 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
         },
       }),
       onStateChange: (next) => {
-        if (!disposing) setState(next);
+        if (disposing) return;
+        setState(next);
+        onStateChange?.(next);
       },
       onFocusLeave: () => {
         if (disposing) latest.current.restoreFocus();
@@ -139,13 +146,15 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
     if (state.status === "mounting") return;
     if (focusNotice.current || shouldFocus.current) {
       if (state.status === "mounted") instance.current?.focus();
-      else notice.current?.focus();
+      else if (notice.current) notice.current.focus();
+      else latest.current.restoreFocus();
     }
     focusNotice.current = false;
     shouldFocus.current = false;
   }, [state]);
 
-  const message = contributionMessage(state);
+  const message = quiet && state.status !== "mounting" ? null : contributionMessage(state);
+  useFailureReport(contribution, quiet && state.status === "failed" ? contributionMessage(state) : null, () => instance.current?.retry());
   return (
     <div data-kiroshi-contribution={contribution.qualifiedId}>
       <div ref={container} />
@@ -175,9 +184,12 @@ function SidebarWidget({ contribution, scope, restoreFocus, closeMobile, onHide 
 }) {
   const navigation = useContributionNavigation(contribution.pluginId, closeMobile);
   const hostBridge = useContributionHostBridge(contribution.pluginId, closeMobile);
+  const [status, setStatus] = useState<ContributionState["status"]>("mounting");
   return (
-    <section aria-label={contribution.title} data-kiroshi-sidebar-widget={contribution.qualifiedId}>
+    <section aria-label={contribution.title} hidden={status === "failed"} data-kiroshi-sidebar-widget={contribution.qualifiedId}>
       <MountedView<"sidebar-widget">
+        quiet
+        onStateChange={(next) => setStatus(next.status)}
         contribution={contribution}
         scope={scope}
         host={{ ...navigation, ...hostBridge, reportError: () => {} }}
@@ -233,7 +245,7 @@ function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages
     activeProject: projectEnvironmentId && projectId ? { environmentId: projectEnvironmentId, projectId } : null,
   }), [threadEnvironmentId, threadId, projectEnvironmentId, projectId]);
   return (
-    <SidebarGroup ref={group} className="max-h-48 shrink-0 overflow-auto" role="region" aria-label="Kiroshi extensions" data-kiroshi-sidebar="">
+    <SidebarGroup ref={group} className={cn("max-h-48 shrink-0 overflow-auto", HIDDEN_WHEN_EMPTY)} role="region" aria-label="Kiroshi extensions" data-kiroshi-sidebar="">
       {pages.length > 0 ? (
         <SidebarMenu>
           {pages.map((page) => {
