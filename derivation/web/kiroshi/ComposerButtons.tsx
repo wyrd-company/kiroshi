@@ -1,6 +1,6 @@
 // The `composer-button` extension point: plugin buttons beside the stock attach button, a Kiroshi
 // menu for those that do not fit, and the one popup they open.
-import type { ProjectId, ThreadId, EnvironmentId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
 import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
