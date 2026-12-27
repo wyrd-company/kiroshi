@@ -17,7 +17,7 @@
 // - Agent-side JS exposure hold (`reachConfirmed: false` -> `exposure_unconfirmed` without loading
 //   or reusing JS, while Wasm remains usable) and full-hash cache identity checks.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 import {
@@ -35,7 +35,7 @@ import {
   validatePluginManifest,
 } from "@wyrd-company/kiroshi-service-contract";
 
-import { privateDirectory, readRecord, writeRecord } from "../extensions/store.mjs";
+import { privateDirectory, readRecord, writePrivateFile, writeRecord } from "../extensions/store.mjs";
 import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
 import { fetchPackageSource, PackageSourceError } from "./sources.mjs";
 import {
@@ -196,10 +196,7 @@ export function createPluginManager({
   const releaseDir = (pluginId, version) => join(installedRoot, pluginId, version);
 
   const persistTarball = (integrity, bytes) => {
-    const file = tarballPath(integrity);
-    if (!existsSync(file)) {
-      writeFileSync(file, bytes, { mode: 0o600 });
-    }
+    if (verifyStoredTarball({ integrity }) !== "ok") writePrivateFile(tarballPath(integrity), bytes);
   };
 
   const verifyStoredTarball = (ref) => {
@@ -241,6 +238,17 @@ export function createPluginManager({
 
   const sameExposure = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b);
 
+  /**
+   * The records as they are before a release is trusted. While trust in the pinned version is
+   * revoked it runs nowhere, so trusting even the same version again lists each of its places.
+   */
+  const beforeTrust = (model, { pluginId, release }) => {
+    const record = pluginStore.plugins[pluginId];
+    if (!record || record.releases[record.version].trust.revokedAt === null) return model;
+    const version = "0.0.0-revoked";
+    return { ...model, plugins: model.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version, releases: [...plugin.releases, { ...release, version, operations: [] }] } : plugin)) };
+  };
+
   /** Computes the exact contract `ExposureItem[]` that pinning `manifest` would activate on bound targets. */
   const computeCandidatePinExposure = (controllerModel, manifest) => {
     if (!controllerModel) return [];
@@ -266,28 +274,7 @@ export function createPluginManager({
         ...agent,
       })),
     };
-    const existingRecord = pluginStore.plugins[manifest.pluginId];
-    const existingPinned = existingRecord?.releases?.[existingRecord.version];
-    const existingRevoked = Boolean(existingPinned && existingPinned.trust.revokedAt !== null);
-
-    // If the currently pinned release has had trust revoked, treat it as non-runnable prior state
-    // so re-trusting even the same version still lists every bound target for fresh confirmation.
-    const beforePlugins = existingRevoked
-      ? normalizedModel.plugins.map((plugin) =>
-          plugin.pluginId === manifest.pluginId
-            ? {
-                ...plugin,
-                version: "0.0.0-revoked",
-                releases: [
-                  ...plugin.releases,
-                  { ...manifest.release, version: "0.0.0-revoked", operations: [] },
-                ],
-              }
-            : plugin,
-        )
-      : normalizedModel.plugins;
-    const beforeModel = existingRevoked ? { ...normalizedModel, plugins: beforePlugins } : normalizedModel;
-
+    const beforeModel = beforeTrust(normalizedModel, manifest);
     const existingModelPlugin = beforeModel.plugins.find((candidate) => candidate.pluginId === manifest.pluginId);
     const nextPluginModel = {
       pluginId: manifest.pluginId,
@@ -327,6 +314,70 @@ export function createPluginManager({
       `The settings schema of \`${manifest.pluginId}@${manifest.version}\` conflicts with the latest team base configuration: ${conflicts[0].message} The working pin is kept.`,
       { reason: "incompatible_upgrade", names: [manifest.pluginId], conflicts },
     );
+  }
+
+  /** Keeps the working pin when a release does not fit what is installed, assigned and configured now. */
+  function assertPinnable(manifest, controllerModel) {
+    const compat = checkPinCompatibility({
+      controllerRuntime,
+      installed: installedSummaryList(),
+      candidate: manifest,
+      ...(controllerModel ? { controllerModel } : {}),
+    });
+    if (!compat.ok) throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
+    assertConfigurationCompatible(manifest);
+  }
+
+  /** Loads a staged backend in a disposable worker and checks its exports. Its code runs here for the first time, so an owner has to have trusted it. */
+  async function loadStagedBackend({ manifest, stageDir }, deadlineMs) {
+    if (!manifest.backend) return null;
+    if (!workerHost) {
+      throw new Error("workerHost is required to validate backend plugin packages.");
+    }
+    const check = await workerHost.validateBackend({
+      pluginId: manifest.pluginId,
+      backend: manifest.backend,
+      packageDir: stageDir,
+      ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+    });
+    if (!check.ok) {
+      throw new PluginLifecycleError(422, check.error?.code ?? "invalid_reply", check.error?.message ?? "Backend module failed validation.", {
+        reason: check.reason,
+        backendError: check.error,
+      });
+    }
+    return check;
+  }
+
+  /** Keeps a staged release's packages and returns its plugin's record with the release trusted and pinned, for `installRecord` to write. */
+  function trustedRecord({ manifest, integrity, source, primaryBytes, dependencies, packages }, actor) {
+    persistTarball(integrity, primaryBytes);
+    for (const dep of dependencies) persistTarball(dep.integrity, dep.tarballBytes);
+    const { pluginId, version } = manifest;
+    const existing = pluginStore.plugins[pluginId];
+    const trust = {
+      pluginId,
+      version,
+      integrity,
+      runtime: manifest.backend?.runtime ?? null,
+      hasFrontend: Boolean(manifest.frontend),
+      trustedBy: actor.userId,
+      trustedAt: nowIso(),
+      runtimeChanged: assessTrustChange(existing?.releases[existing.version].manifest ?? null, manifest).runtimeChanged,
+      revokedAt: null,
+      revokedBy: null,
+    };
+    return { pluginId, version, releases: { ...existing?.releases, [version]: { version, integrity, source, manifest, packages, trust } } };
+  }
+
+  /** Writes a plugin's record with the executable tree of its pinned release, from the kept packages and with lifecycle scripts disabled. Writing the same record again changes nothing. */
+  function installRecord(record) {
+    const loaded = loadVerifiedReleaseTarballs(record.releases[record.version]);
+    if (!loaded.ok) throw new Error(`The kept package ${loaded.ref.name}@${loaded.ref.version} failed verification (${loaded.status}).`);
+    extractPackageWithDependencies(releaseDir(record.pluginId, record.version), loaded.primaryBytes, loaded.depEntries);
+    pluginStore.plugins[record.pluginId] = record;
+    pinEpoch += 1;
+    savePlugins();
   }
 
   function clearStagedEntry(stagedId) {
@@ -488,6 +539,14 @@ export function createPluginManager({
       clearStagedEntry(stagedId);
     },
 
+    /** A staged package with its manifest, or undefined when there is none. */
+    staged: (stagedId) => staged.get(stagedId),
+    beforeTrust,
+    assertPinnable,
+    loadStagedBackend,
+    trustedRecord,
+    installRecord,
+
     /**
      * Phase 2 (owner-only): trusts and pins a staged package release. Recomputes runtime transitions
      * against the live pin at commit, enforces fresh trust on runtime changes, checks dependencies,
@@ -531,17 +590,7 @@ export function createPluginManager({
         );
       }
 
-      const compat = checkPinCompatibility({
-        controllerRuntime,
-        installed: installedSummaryList(),
-        candidate: manifest,
-        ...(initialModel ? { controllerModel: initialModel } : {}),
-      });
-      if (!compat.ok) {
-        throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
-      }
-
-      assertConfigurationCompatible(manifest);
+      assertPinnable(manifest, initialModel);
 
       const initialExposure = computeCandidatePinExposure(initialModel, manifest);
       if (initialExposure.length > 0 && !sameExposure(confirm, initialExposure)) {
@@ -571,25 +620,7 @@ export function createPluginManager({
 
       // Now that the owner explicitly trusted this package (and confirmed any runtime transition),
       // validate backend exports inside the disposable worker BEFORE replacing the working pin.
-      let backendValidation = null;
-      if (manifest.backend) {
-        if (!workerHost) {
-          throw new Error("workerHost is required to validate backend plugin packages.");
-        }
-        const check = await workerHost.validateBackend({
-          pluginId: manifest.pluginId,
-          backend: manifest.backend,
-          packageDir: entry.stageDir,
-          ...(deadlineMs !== undefined ? { deadlineMs } : {}),
-        });
-        if (!check.ok) {
-          throw new PluginLifecycleError(422, check.error?.code ?? "invalid_reply", check.error?.message ?? "Backend module failed validation.", {
-            reason: check.reason,
-            backendError: check.error,
-          });
-        }
-        backendValidation = check;
-      }
+      const backendValidation = await loadStagedBackend(entry, deadlineMs);
 
       // Re-check live pin, target exposure, and compatibility synchronously after the async worker
       // await so an overlapping re-pin, removal, stage discard, or newly added target can
@@ -650,48 +681,9 @@ export function createPluginManager({
       // A team base revision can be published while the worker validates.
       assertConfigurationCompatible(manifest);
 
-      // Persist hashed primary + locked dependency tarballs beside those of earlier versions.
-      persistTarball(entry.integrity, entry.primaryBytes);
-      for (const dep of entry.dependencies) {
-        persistTarball(dep.integrity, dep.tarballBytes);
-      }
-
-      // Extract immutable versioned release directory with lifecycle scripts disabled.
-      const destDir = releaseDir(manifest.pluginId, manifest.version);
-      extractPackageWithDependencies(destDir, entry.primaryBytes, entry.dependencies);
-
-      const trust = {
-        pluginId: manifest.pluginId,
-        version: manifest.version,
-        integrity: entry.integrity,
-        runtime: manifest.backend?.runtime ?? null,
-        hasFrontend: Boolean(manifest.frontend),
-        trustedBy: actor.userId,
-        trustedAt: nowIso(),
-        runtimeChanged: afterTrustChange.runtimeChanged,
-        revokedAt: null,
-        revokedBy: null,
-      };
-
-      const nextReleases = {
-        ...(afterExisting?.releases ?? {}),
-        [manifest.version]: {
-          version: manifest.version,
-          integrity: entry.integrity,
-          source: entry.source,
-          manifest,
-          packages: entry.packages,
-          trust,
-        },
-      };
-
-      pluginStore.plugins[manifest.pluginId] = {
-        pluginId: manifest.pluginId,
-        version: manifest.version,
-        releases: nextReleases,
-      };
-      pinEpoch += 1;
-      savePlugins();
+      const record = trustedRecord(entry, actor);
+      const { trust } = record.releases[manifest.version];
+      installRecord(record);
       clearStagedEntry(stagedId);
 
       log("plugin-trusted-and-pinned", {
@@ -709,7 +701,7 @@ export function createPluginManager({
         trust,
         packages: entry.packages,
         backendValidation,
-        retainedVersions: Object.keys(nextReleases).sort(),
+        retainedVersions: Object.keys(record.releases).sort(),
         confirmedExposure: postExposure,
         activatedTargets: postExposure.map((item) => item.target),
       };
@@ -771,17 +763,7 @@ export function createPluginManager({
         );
       }
 
-      const compat = checkPinCompatibility({
-        controllerRuntime,
-        installed: installedSummaryList(),
-        candidate: targetRelease.manifest,
-        ...(controllerModel ? { controllerModel } : {}),
-      });
-      if (!compat.ok) {
-        throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
-      }
-
-      assertConfigurationCompatible(targetRelease.manifest);
+      assertPinnable(targetRelease.manifest, controllerModel);
 
       const pinExposure = computeCandidatePinExposure(controllerModel, targetRelease.manifest);
       if ((pinExposure.length > 0 && !sameExposure(confirm, pinExposure)) || (confirm !== undefined && !sameExposure(confirm, pinExposure))) {

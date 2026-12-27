@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availability, isApiValue, placeOptions, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
@@ -32,6 +32,7 @@ export function createPluginRoutes({
   agents,
   configuration,
   plugins,
+  adding,
   dispatcher,
   hostOperations,
   jobs = null,
@@ -191,6 +192,8 @@ export function createPluginRoutes({
             trust: entry.pinned.trust,
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
             assignedTargets,
+            // Where an owner can place it with `plugin.place`.
+            ...(user.owner ? { placeKinds: manifest.release.places, places: placeOptions(model, entry.pluginId, manifest.release) } : {}),
           };
         });
         const targetReach = assignment.targets.map((entry) => {
@@ -225,7 +228,20 @@ export function createPluginRoutes({
           throw malformed("Send a plugin source object, such as { kind: 'local', directory } or { kind: 'public-registry', packageName, version, registryUrl }.");
         }
         if (Object.hasOwn(body, "source")) return catalog.stage(request, user, body);
-        return [201, await plugins.stagePackage(user, body, { controllerModel: agents.getControllerModel(user.userId) })];
+        const report = await plugins.stagePackage(user, body, { controllerModel: agents.getControllerModel(user.userId) });
+        return [201, { ...report, ...adding.review(user, report.stagedId) }];
+      },
+    ],
+    [
+      "POST",
+      /^plugins\/add$/u,
+      async (request) => {
+        const { user, kind } = contractCaller(request);
+        const body = await readJson(request);
+        if (!acceptsVersion(request.headers[VERSION_HEADER], "1.2") || !isApiValue("PluginAddRequest", body)) {
+          throw malformed("Send a PluginAddRequest of API 1.2: { requestId, stagedId, places, use, confirm, expectedRevision, expectedBaseRevision }.");
+        }
+        return [201, await adding.add(user, body, kind)];
       },
     ],
     [

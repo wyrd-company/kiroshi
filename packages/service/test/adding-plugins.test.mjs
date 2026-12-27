@@ -1,0 +1,272 @@
+// Adding a plugin in one request on a running Controller: from a registry to calls on the Controller
+// and a server, for someone who signed in before, and every refusal, which leaves the records and
+// the working version as they were.
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+
+import { startAgent } from "../src/agent/runtime.mjs";
+import { packDirectoryToTarball, sha512Integrity } from "../src/plugins/index.mjs";
+import { add, OPERATION, PLUGIN, records, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
+import { openEvents } from "./support/extensions.mjs";
+import { applyOwnerChange, installLocalPlugin, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
+
+async function startRegistry(t) {
+  const files = new Map();
+  const server = createServer((request, response) => {
+    const file = files.get(decodeURIComponent(request.url));
+    response.writeHead(file ? 200 : 404).end(file);
+  });
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return {
+    url,
+    publish(directory) {
+      const { name, version } = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+      const tarball = packDirectoryToTarball(directory);
+      files.set(`/tarballs/${version}.tgz`, tarball);
+      files.set(`/${name}/${version}`, JSON.stringify({ name, version, dist: { tarball: `${url}/tarballs/${version}.tgz`, integrity: sha512Integrity(tarball) } }));
+      return { kind: "public-registry", registryUrl: url, packageName: name, version };
+    },
+  };
+}
+
+test("one request adds a plugin everywhere, for people who are signed in already and servers that join later", async (t) => {
+  const here = await world(t);
+  const registry = await startRegistry(t);
+  let controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const member = await here.session(controller, "member-1", "Ben");
+  const a = await here.agent(controller, owner, "a");
+  assert.equal((await controller.api("pairings", { method: "POST", session: member, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+
+  const window = await openEvents(controller);
+  window.send({ type: "hello", apiVersion: "1.2", session: member });
+  await window.next(({ type }) => type === "welcome");
+  for (const topic of ["availability", "configuration"]) window.send({ type: "subscribe", subscriptionId: topic, topic });
+  await window.next(({ type, subscriptionId }) => type === "subscribed" && subscriptionId === "configuration");
+
+  const staged = await stage(controller, owner, registry.publish(writePlugin(here.scratch, "1.0.0")));
+  assert.deepEqual([staged.placeKinds, staged.places.map(({ target, state }) => [target.label ?? target.kind, state])], [["controller", "server"], [["controller", "available"], ["server-a", "available"]]]);
+  assert.ok(staged.places.every((place) => isApiValue("PlaceOption", place)));
+  const request = requestFor(staged, "add-1");
+  const added = await add(controller, owner, request);
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.ok(isApiValue("PluginAddResult", added.body));
+  const after = await records(controller, owner);
+  assert.deepEqual(after, { pins: [[PLUGIN, "1.0.0", ["config.read"]]], bindings: ["managed-1:everywhere"], revision: staged.revision + 1, base: [1, { [PLUGIN]: true }], added: 1 });
+  assert.deepEqual([added.body.revision, added.body.baseRevision], [after.revision, 1]);
+
+  // Ben signed in before it. It is on for him, his open window learned of it, and he approves its permission himself.
+  assert.equal((await controller.api("configuration", { session: member })).body.effective.plugins[PLUGIN].enabled, true);
+  assert.ok(await window.next(({ event }) => event?.topic === "configuration" && event.baseRevision === 1));
+  await waitFor(() => a.agent.status().activePlugins.length === 1, { label: "the plugin on the Agent" });
+  assert.ok(await window.next(({ event }) => event?.topic === "availability" && event.plugins.some(({ pluginId, targets }) => pluginId === PLUGIN && targets.length === 2)));
+  window.socket.close();
+  let calls = 0;
+  const call = async (target) => (await controller.v1("calls", { method: "POST", session: member, body: { callId: `call-${(calls += 1)}`, operation: OPERATION, target, input: {} } })).body;
+  assert.equal((await call({ kind: "controller" })).error.reason, "grant_missing");
+  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: member, body: { access: ["config.read"] } })).status, 200);
+  assert.deepEqual([(await call({ kind: "controller" })).result, (await call({ kind: "server", environmentId: "env-a" })).result], [{ version: "1.0.0" }, { version: "1.0.0" }]);
+
+  // The same request adds nothing more, also after a restart, when its staged package is gone.
+  assert.deepEqual((await add(controller, owner, request)).body, added.body);
+  await here.stop(controller);
+  controller = await here.again(controller);
+  const repeated = await add(controller, owner, request);
+  assert.deepEqual([repeated.status, repeated.body], [201, added.body]);
+  assert.deepEqual(await records(controller, owner), after);
+
+  // `everywhere` reaches a server that is approved later, and its approval lists what the plugin reads there.
+  const b = await here.agent(controller, owner, "b");
+  await waitFor(() => b.agent.status().activePlugins.length === 1, { label: "the plugin on the server that joined" });
+  const [approval] = (await controller.api("controller/history", { session: owner })).body.history;
+  assert.deepEqual([approval.kind, approval.exposure.map(({ pluginId, target }) => [pluginId, target.environmentId])], ["agent.approve", [[PLUGIN, "env-b"]]]);
+
+  // The owner narrows it down, and removes it with its policy.
+  const [{ placeKinds, places }] = (await controller.api("plugins", { session: owner })).body.plugins;
+  assert.deepEqual([placeKinds, places.map(({ target, state, exposure }) => [target.label ?? target.kind, state, exposure])], [["controller", "server"], [["controller", "available", undefined], ["server-a", "available", undefined], ["server-b", "available", undefined]]]);
+  assert.equal((await controller.api("plugins", { session: member })).body.plugins[0].places, undefined, "where it could run is for owners");
+  await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [{ kind: "agent", agentId: b.agentId }] });
+  await waitFor(() => a.agent.status().activePlugins.length === 0, { label: "the plugin is withdrawn from the first server" });
+  assert.deepEqual((await records(controller, owner)).bindings, [`managed-1:agent:${b.agentId}`]);
+  assert.deepEqual((await controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner })).body, { removed: PLUGIN });
+  assert.deepEqual((await controller.v1("policies", { session: owner })).body.policies, []);
+  await waitFor(() => b.agent.status().activePlugins.length === 0, { label: "the plugin is withdrawn from the second server" });
+});
+
+test("a request that no longer fits what the owner saw changes nothing and says what is true now", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const member = await here.session(controller, "member-1", "Ben");
+  const local = (directory) => ({ kind: "local", directory });
+  const staged = await stage(controller, owner, local(writePlugin(here.scratch, "1.0.0")));
+  const request = requestFor(staged, "add-1");
+  let before = await records(controller, owner);
+  /** Refuses a request, with an error of the contract, and leaves everything as it was. */
+  const refused = async (body, { session = owner, headers } = {}) => {
+    const answer = await add(controller, session, body, headers);
+    assert.ok(answer.status >= 400 && isApiValue("ApiError", answer.body.error), JSON.stringify(answer.body));
+    assert.deepEqual(await records(controller, owner), before);
+    return answer;
+  };
+
+  assert.deepEqual(refusalOf(await refused(request, { session: member })), [403, "not_owner", undefined]);
+  assert.deepEqual(refusalOf(await refused(request, { headers: { [API_VERSION_HEADER]: "1.1" } })), [400, "malformed_request", undefined]);
+  const broken = await stage(controller, owner, local(writePlugin(here.scratch, "1.0.0", { load: "throw new Error('no');" })));
+  assert.deepEqual(refusalOf(await refused(requestFor(broken, "add-2"))), [409, "invalid_package", [PLUGIN]]);
+  const alone = await stage(controller, owner, local(writePlugin(here.scratch, "1.0.0", { manifest: { dependencies: { "example.core": "^1.0.0" } } })));
+  assert.deepEqual(refusalOf(await refused(requestFor(alone, "add-3"))), [409, "incompatible_upgrade", [PLUGIN, "example.core"]]);
+
+  // A server joined since the screen loaded.
+  await here.agent(controller, owner, "a");
+  before = await records(controller, owner);
+  const joined = await refused(request);
+  assert.deepEqual(refusalOf(joined), [409, "exposure_unconfirmed", [PLUGIN]]);
+  assert.deepEqual([joined.body.error.exposure.map(({ target }) => target.environmentId ?? target.kind), joined.body.error.revision], [["controller", "env-a"], before.revision]);
+
+  // Another one joins while the Controller checks the plugin's code.
+  const loading = join(here.scratch, "loading");
+  const slow = await stage(controller, owner, local(writePlugin(here.scratch, "1.0.0", { load: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(loading)}, "");\nfor (const until = Date.now() + 1_500; Date.now() < until; );` })));
+  const b = await here.waiting(controller, "b");
+  const answer = add(controller, owner, requestFor(slow, "add-4"));
+  await waitFor(() => existsSync(loading), { label: "the Controller loads the plugin" });
+  assert.equal((await applyOwnerChange(controller, owner, { kind: "agent.approve", agentId: b.agentId })).body.outcome, "applied");
+  before = await records(controller, owner);
+  const late = await answer;
+  assert.deepEqual([...refusalOf(late), late.body.error.exposure.map(({ target }) => target.environmentId ?? target.kind)], [409, "exposure_unconfirmed", [PLUGIN], ["controller", "env-a", "env-b"]]);
+  assert.deepEqual(await records(controller, owner), before);
+
+  // The team settings, or only the assignment's revision, changed since.
+  const current = { ...request, confirm: late.body.error.exposure, expectedRevision: late.body.error.revision };
+  assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 0, layer: { id: "base", name: "Team base", plugins: {} } } })).status, 201);
+  before = await records(controller, owner);
+  assert.deepEqual(refusalOf(await refused(current)), [409, "revision_conflict", ["team-base"]]);
+  await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "empty", plugins: [] });
+  before = await records(controller, owner);
+  assert.deepEqual(refusalOf(await refused({ ...current, expectedBaseRevision: 1 })), [409, "revision_conflict", ["assignment"]]);
+
+  // Two windows send the request for what is true now at once, and it is added once.
+  const now = { ...current, expectedBaseRevision: 1, expectedRevision: before.revision };
+  const [one, two] = await Promise.all([add(controller, owner, now), add(controller, owner, now)]);
+  assert.deepEqual([one.status, one.body], [201, two.body]);
+  assert.deepEqual([(await records(controller, owner)).revision, (await records(controller, owner)).added], [before.revision + 1, 1]);
+});
+
+test("every request that brings an older version is refused before any of its code is loaded", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const loaded = join(here.scratch, "loaded");
+  const older = writePlugin(here.scratch, "1.0.0", { load: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(loaded)}, "");` });
+  await installLocalPlugin(controller, owner, older);
+  rmSync(loaded);
+  const newer = { kind: "local", directory: writePlugin(here.scratch, "2.0.0") };
+  assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, newer), "add-2"))).status, 201);
+  const before = await records(controller, owner);
+  assert.deepEqual(before.pins, [[PLUGIN, "2.0.0", ["config.read"]]]);
+
+  const refusedEverywhere = async () => {
+    const staged = await stage(controller, owner, { kind: "local", directory: older });
+    const answers = [
+      await add(controller, owner, requestFor(staged, "add-1")),
+      await controller.api("plugins/trust", { method: "POST", session: owner, body: { stagedId: staged.stagedId, confirm: staged.targetExposure } }),
+      await controller.api("plugins/pin", { method: "POST", session: owner, body: { pluginId: PLUGIN, version: "1.0.0" } }),
+      await controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "plugin.pin", pluginId: PLUGIN, version: "1.0.0" } } }),
+    ];
+    assert.deepEqual(answers.map(refusalOf), answers.map(() => [409, "incompatible_upgrade", [`${PLUGIN}@2.0.0`]]));
+    assert.equal(existsSync(loaded), false);
+  };
+  await refusedEverywhere();
+  assert.deepEqual(await records(controller, owner), before);
+  assert.equal((await controller.v1("assignment", { session: owner })).body.targets[0].plugins[0].status, "active");
+
+  // While its trust is revoked the plugin runs nowhere, and adding it again lists its places again.
+  assert.equal((await controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session: owner, body: {} })).status, 200);
+  await refusedEverywhere();
+  const again = await stage(controller, owner, newer);
+  assert.deepEqual(again.places.map(({ target, exposure }) => [target.kind, exposure?.version]), [["controller", "2.0.0"]]);
+  assert.equal((await add(controller, owner, requestFor(again, "add-3"))).status, 201);
+  assert.equal((await controller.v1("assignment", { session: owner })).body.targets[0].plugins[0].status, "active");
+});
+
+test("an owner's own policy stays beside the added plugin, also on a server that waits for approval", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const a = await here.agent(controller, owner, "a");
+  const b = await here.waiting(controller, "b");
+  await installLocalPlugin(controller, owner, writePlugin(here.scratch, "1.0.0"));
+  await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "team", plugins: [PLUGIN] });
+  for (const { agentId } of [a, b]) await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "team", selector: { kind: "agent", agentId } });
+
+  const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.1.0") });
+  assert.deepEqual(staged.places.map(({ target, byPolicy, exposure }) => [target.environmentId ?? target.kind, byPolicy, exposure?.version]), [["controller", undefined, "1.1.0"], ["env-a", true, "1.1.0"], ["env-b", true, "1.1.0"]]);
+  const added = await add(controller, owner, requestFor(staged, "add-1", [{ kind: "controller" }]));
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.deepEqual((await records(controller, owner)).bindings, [`team:agent:${a.agentId}`, `team:agent:${b.agentId}`, "managed-1:controller"]);
+  assert.equal((await controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "agent.approve", agentId: b.agentId } } })).body.outcome, "applied", "the owner confirmed that place already");
+  for (const { agent } of [a, b]) await waitFor(() => agent.status().activePlugins[0]?.version === "1.1.0", { label: "the new version on both servers" });
+
+  assert.deepEqual(refusalOf(await controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner })), [409, "plugin_in_policy", ["team"]]);
+});
+
+test("a plugin with only a browser part is added like any other, off until a person turns it on", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const member = await here.session(controller, "member-1", "Ben");
+  const directory = writePluginPackage(join(here.scratch, "theme"), { name: "@example/theme", version: "1.0.0", kiroshi: { pluginId: "example.theme", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } }, { "ui.mjs": "export default {};\n" });
+  const request = requestFor(await stage(controller, owner, { kind: "local", directory }), "add-1", "everywhere", "off");
+  assert.deepEqual(request.confirm, [], "it runs no code on a target");
+  assert.equal((await add(controller, owner, request)).status, 201);
+  const active = async () => (await controller.api("frontend/activation", { session: member })).body.plugins.map(({ pluginId, activeTargets }) => [pluginId, activeTargets.map(({ kind }) => kind)]);
+  assert.deepEqual([(await records(controller, owner)).base, await active()], [[1, { "example.theme": false }], []]);
+  assert.equal((await controller.api("configuration/personal", { method: "PUT", session: member, body: { expectedRevision: 0, layers: [{ id: "mine", name: "Mine", plugins: { "example.theme": { enabled: true } } }] } })).status, 200);
+  assert.deepEqual(await active(), [["example.theme", ["controller"]]]);
+});
+
+test("a version that an offline server cannot run is refused with that server, which runs the working one when it returns", async (t) => {
+  // The Agents of this process report the platform that `reported` names, and nothing else reads it.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  let reported = platform.value;
+  Object.defineProperty(process, "platform", { configurable: true, get: () => (new Error().stack.includes("/src/agent/runtime.mjs") ? reported : platform.value) });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const a = await here.agent(controller, owner, "a");
+  reported = platform.value === "darwin" ? "linux" : "darwin";
+  const b = await here.agent(controller, owner, "b");
+  assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-1"))).status, 201);
+  const runs = (agent, version) => waitFor(() => agent.status().activePlugins[0]?.version === version, { label: `${version} on an Agent` });
+  await runs(b.agent, "1.0.0");
+
+  const upgrade = async (requestId, places) => {
+    const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "2.0.0", { os: [platform.value] }) });
+    return add(controller, owner, requestFor(staged, requestId, places));
+  };
+  const before = await records(controller, owner);
+  assert.deepEqual(refusalOf(await upgrade("add-2", "everywhere")), [409, "incompatible_upgrade", [b.agentId]], "while it is connected");
+  await here.stop(b.agent);
+  assert.deepEqual(refusalOf(await upgrade("add-3", "everywhere")), [409, "incompatible_upgrade", [b.agentId]], "while it is not");
+  assert.deepEqual(await records(controller, owner), before);
+  const back = await startAgent(b.config, { connector: here.servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  here.running.add(back);
+  await runs(back, "1.0.0");
+
+  const places = [{ kind: "controller" }, { kind: "agent", agentId: a.agentId }];
+  assert.equal((await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places })).body.outcome, "applied");
+  const upgraded = await upgrade("add-4", places);
+  assert.equal(upgraded.status, 201, JSON.stringify(upgraded.body));
+  await runs(a.agent, "2.0.0");
+  await waitFor(() => back.status().activePlugins.length === 0, { label: "the plugin is withdrawn from the other server" });
+  assert.deepEqual(refusalOf(await controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "plugin.pin", pluginId: PLUGIN, version: "1.0.0" } } })), [409, "incompatible_upgrade", [`${PLUGIN}@2.0.0`]]);
+  assert.deepEqual((await records(controller, owner)).pins, [[PLUGIN, "2.0.0", ["config.read"]]]);
+});

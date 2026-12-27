@@ -2,7 +2,7 @@
 // written whole and durably so a crash leaves either the old or the new record.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -419,12 +419,17 @@ export function readRecord(file, fallback) {
   return JSON.parse(text);
 }
 
-/** Replaces a private JSON record: writes a new file with mode 600, syncs it, then renames it over the old one. */
+/** Replaces a private JSON record. */
 export function writeRecord(file, value) {
+  writePrivateFile(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+/** Replaces a private file: writes a new one with mode 600, syncs it, then renames it over the old one. */
+export function writePrivateFile(file, data) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   const fd = openSync(temporary, "wx", 0o600);
   try {
-    writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+    writeFileSync(fd, data);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
