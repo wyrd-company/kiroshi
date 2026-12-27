@@ -170,11 +170,15 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     };
   }
 
-  /** Makes a validated revision the latest one. Publishing it again changes nothing. */
+  /**
+   * Makes a validated revision the latest one. Publishing it again changes nothing, and a save that
+   * fails leaves the store in memory as it is on the disk.
+   */
   function publish(base) {
     if (latestBase().revision >= base.revision) return;
-    store.baseHistory.push(base);
-    save();
+    const next = { baseHistory: [...store.baseHistory, base] };
+    writeRecord(file, next);
+    Object.assign(store, next);
     log("configuration-base-published", { user: base.publishedBy.userId, revision: base.revision, plugins: Object.keys(base.layer.plugins).length });
     notify(basePublishListeners, base.revision);
   }

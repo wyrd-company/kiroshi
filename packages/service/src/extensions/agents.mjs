@@ -1089,11 +1089,11 @@ export function createAgents({
       return stored.changeHistory.find(({ kind, owner, result }) => kind === "plugin.add" && owner.userId === userId && result.requestId === requestId)?.result;
     },
 
-    /** Writes where an added plugin runs, with the change's entry in the history, and tells every target. */
+    /** Writes where an added plugin runs, with the change's entry in the history, and tells every target. A save that fails leaves the records in memory as they are on the disk. */
     commitAdded({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
-      Object.assign(stored, { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach });
-      stored.changeHistory.push(entry);
-      saveAgents();
+      const next = { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach, changeHistory: [...stored.changeHistory, entry] };
+      writeRecord(agentsFile, { ...stored, ...next });
+      Object.assign(stored, next);
       this.syncAfterPluginMutation(entry.owner, entry.kind, entry.pluginId);
     },
 

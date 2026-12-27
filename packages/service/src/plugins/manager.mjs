@@ -370,14 +370,19 @@ export function createPluginManager({
     return { pluginId, version, releases: { ...existing?.releases, [version]: { version, integrity, source, manifest, packages, trust } } };
   }
 
-  /** Writes a plugin's record with the executable tree of its pinned release, from the kept packages and with lifecycle scripts disabled. Writing the same record again changes nothing. */
+  /**
+   * Writes a plugin's record with the executable tree of its pinned release, from the kept packages
+   * and with lifecycle scripts disabled. Writing the same record again changes nothing. Memory
+   * follows the disk, so a save that fails leaves both as they were.
+   */
   function installRecord(record) {
     const loaded = loadVerifiedReleaseTarballs(record.releases[record.version]);
     if (!loaded.ok) throw new Error(`The kept package ${loaded.ref.name}@${loaded.ref.version} failed verification (${loaded.status}).`);
     extractPackageWithDependencies(releaseDir(record.pluginId, record.version), loaded.primaryBytes, loaded.depEntries);
-    pluginStore.plugins[record.pluginId] = record;
+    const plugins = { ...pluginStore.plugins, [record.pluginId]: record };
+    writeRecord(pluginsFile, { plugins });
+    pluginStore.plugins = plugins;
     pinEpoch += 1;
-    savePlugins();
   }
 
   function clearStagedEntry(stagedId) {
@@ -886,8 +891,9 @@ export function createPluginManager({
         granted: [...current].sort(),
         updatedAt: nowIso(),
       };
-      grantStore.users[userId] = { ...userBucket, [pluginId]: updated };
-      saveGrants();
+      const users = { ...grantStore.users, [userId]: { ...userBucket, [pluginId]: updated } };
+      writeRecord(grantsFile, { users });
+      grantStore.users = users;
       for (const listener of [...grantChangedListeners]) {
         try {
           listener(userId, pluginId, updated.granted);
