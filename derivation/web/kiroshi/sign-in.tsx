@@ -162,7 +162,8 @@ export function KiroshiSidebarLine() {
   const navigate = useNavigate();
   if (status !== "signed-out" && status !== "signing-in") return null;
   return (
-    <Alert variant="sidebar" role="status" data-kiroshi-sidebar-line={status}>
+    // The stock description colour falls below 4.5:1 on this surface.
+    <Alert variant="sidebar" role="status" className="[&_[data-slot=alert-description]]:text-sidebar-foreground" data-kiroshi-sidebar-line={status}>
       <AlertTitle>{pendingSignIn ? "Finish signing in in your browser" : "Sign in to Kiroshi"}</AlertTitle>
       {pendingSignIn ? null : <AlertDescription>{lastError ?? "Your team's plugins load after you sign in."}</AlertDescription>}
       <AlertAction>
