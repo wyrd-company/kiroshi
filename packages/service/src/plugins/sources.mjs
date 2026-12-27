@@ -59,11 +59,10 @@ async function fetchNpmBytes(url, { maxBytes, tarball = false, oversized = "sour
         if (!tarball) return null;
         throw new PackageSourceError("invalid_package", "The npm tarball could not be found.");
       }
-      if (response.status === 400) throw new PackageSourceError("registry_error", "npm refused the request.", response.status);
     } catch (error) {
       if (error instanceof PackageSourceError) throw error;
     }
-    throw new PackageSourceError("source_unreachable", "The npm registry could not answer.");
+    throw new PackageSourceError("source_unreachable", "npm is not available right now.");
   }
 }
 

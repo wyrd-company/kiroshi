@@ -267,14 +267,18 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     assert.equal(registry.requests.some(({ path }) => path === "/unfollowed-metadata"), false);
   });
 
-  await t.test("a request npm refuses is distinct from an outage", async () => {
-    registry.handlers.set("/-/v1/search", (response) => response.writeHead(400).end());
-    const refused = await list("refused search");
-    assert.deepEqual(refused.body, { sources: [{ source: "npm", state: "listed" }], plugins: [] });
+  await t.test("falls back to keyword search when the exact package metadata is too large", async () => {
+    registry.handlers.set("/next", (response) => response.end(" ".repeat(16 * 1024 * 1024 + 1)));
+    registry.handlers.set("/-/v1/search", (response, params) => {
+      assert.equal(params.get("text"), "keywords:kiroshi-plugin next");
+      response.end(JSON.stringify({ objects: [row(NAME, 17)], total: 1 }));
+    });
 
-    registry.handlers.set("/refused-package", (response) => response.writeHead(400).end());
-    const staged = await stage("refused-package");
-    assert.equal(staged.body.error.reason, "invalid_package");
+    const start = registry.requests.length;
+    const { body } = await list("next");
+    assert.deepEqual(body.sources, [{ source: "npm", state: "listed" }]);
+    assert.deepEqual(body.plugins.map(({ packageName }) => packageName), [NAME]);
+    assert.deepEqual(registry.requests.slice(start).map(({ path }) => path), ["/next", "/-/v1/search"]);
   });
 
   await t.test("an npm outage leaves a running plugin assigned and the Controller answers with the source state", async () => {

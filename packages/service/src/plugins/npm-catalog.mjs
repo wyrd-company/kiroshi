@@ -136,7 +136,10 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
 
   async function list(query) {
     if (isNpmPackageName(query)) {
-      const release = await latestRelease(query, true);
+      const release = await latestRelease(query, true).catch((error) => {
+        // A large packument can prevent exact lookup while the keyword search is still available.
+        if (!(error instanceof PackageSourceError) || error.code !== "invalid_package") throw error;
+      });
       if (release) return [release.plugin];
     }
 
@@ -181,8 +184,7 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
         return { sources: [{ source: "npm", state: "listed" }], plugins };
       } catch (error) {
         if (!(error instanceof PackageSourceError)) throw error;
-        const state = error.code === "registry_error" || error.code === "invalid_package" ? "listed" : "unreachable";
-        return { sources: [{ source: "npm", state }], plugins: [] };
+        return { sources: [{ source: "npm", state: "unreachable" }], plugins: [] };
       }
     },
 

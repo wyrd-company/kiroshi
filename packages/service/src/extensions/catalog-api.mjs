@@ -48,7 +48,7 @@ export function createCatalogApi({ adding, plugins, authenticate, malformed, Req
         staged = await plugins.stagePackage(user, { kind: "public-registry", registryUrl: NPM_REGISTRY, packageName, version }, { npmMetadata: release.metadata, published: { owner: plugin.owner, ...(plugin.repository && { repository: plugin.repository }) } });
       } catch (error) {
         if (error instanceof PackageSourceError && error.code === "source_unreachable") {
-          throw failure({ code: "unavailable", reason: "source_unreachable", message: "npm could not be reached. Try again.", target: { kind: "controller" } });
+          throw failure({ code: "unavailable", reason: "source_unreachable", message: "npm is not available right now. Try again.", target: { kind: "controller" } });
         }
         if (error instanceof PackageSourceError && error.code === "unknown_version") {
           throw failure({ code: "refused", reason: "unknown_version", message: error.message, names: [`${packageName}@${version}`] });
@@ -56,7 +56,7 @@ export function createCatalogApi({ adding, plugins, authenticate, malformed, Req
         if (error instanceof PluginLifecycleError && error.details.reason === "incompatible_upgrade") {
           throw failure({ code: "refused", reason: "incompatible_upgrade", message: error.message, names: error.details.names });
         }
-        if ((error instanceof PackageSourceError && ["invalid_package", "registry_error"].includes(error.code)) || (error instanceof PluginLifecycleError && error.code === "invalid_input")) {
+        if ((error instanceof PackageSourceError && error.code === "invalid_package") || (error instanceof PluginLifecycleError && error.code === "invalid_input")) {
           throw failure({ code: "refused", reason: "invalid_package", message: "The npm package could not be staged as a Kiroshi plugin.", names: [packageName] });
         }
         throw error;

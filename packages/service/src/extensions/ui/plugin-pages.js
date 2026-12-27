@@ -281,7 +281,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const retry = h("button", { type: "button", id: "retry", class: "btn", onclick: () => { catalog = null; drawResults(); void refresh(); } }, "Try again");
       put(
         results,
-        !reached && box("warning", "npm cannot be reached", "Its plugins show here once it answers. Installed plugins keep working.", retry),
+        !reached && box("warning", "npm is not available right now", "Installed plugins keep working.", retry),
         found.length > 0 ? h("ul", { class: "list" }, found.map(row)) : reached && nothing(),
       );
     }
@@ -332,7 +332,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const retry = () => h("button", { type: "button", id: "retry", class: "btn", onclick: () => void again() }, "Try again");
     const REFUSED = {
       unreachable: () => unreachable(again),
-      source_unreachable: () => box("warning", "npm cannot be reached", "Nothing was added. Installed plugins keep working.", retry()),
+      source_unreachable: () => box("warning", "npm is not available right now", "Nothing was added. Installed plugins keep working.", retry()),
       unknown_version: () => box("warning", "This version is no longer on npm", "Nothing was added. A newer one may be there.", retry()),
       invalid_package: () => box("error", "This plugin cannot be added", "Its package is damaged, or its code does not start. Nothing was added."),
       incompatible_upgrade: ({ names }) => {

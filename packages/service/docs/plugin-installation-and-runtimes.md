@@ -14,7 +14,7 @@ Kiroshi disables every npm lifecycle script (`preinstall`, `install`, `postinsta
 
 ## Find published plugins on npm
 
-With the owner session and `Kiroshi-Api-Version: 1.2` header, call `GET /api/plugin-catalog` to list plugins whose latest release has a valid Kiroshi manifest and the `kiroshi-plugin` keyword. Add `?query=` to search by words or enter an exact package name to find a package without the keyword. Each result shows its npm scope or maintainers. A repository link appears when npm has provenance that matches the published release and its SHA-512 digest. If npm is unreachable, its source state is `unreachable` and installed plugins continue working.
+With the owner session and `Kiroshi-Api-Version: 1.2` header, call `GET /api/plugin-catalog` to list plugins whose latest release has a valid Kiroshi manifest and the `kiroshi-plugin` keyword. Add `?query=` to search by words or enter an exact package name to find a package without the keyword. Each result shows its npm scope or maintainers. A repository link appears when npm has provenance that matches the published release and its SHA-512 digest. If npm refuses the request or the Controller cannot reach it, the source state is `unreachable`. The Controller page says “npm is not available right now” and offers **Try again**. Installed plugins continue working.
 
 Send the result's `source`, `packageName` and `version` to `POST /api/plugins/stage` with the same header. The Controller checks that release without running its code and returns the permissions, target choices and exposure for review. For these npm packages, metadata requests take no redirects and tarball requests can take up to three HTTPS redirects within `registry.npmjs.org`.
 

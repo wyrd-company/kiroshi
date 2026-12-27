@@ -199,7 +199,7 @@ test("npm that does not answer, a name it does not know and a package it cannot 
   await window.says("npm has no such plugin");
   npm.setDown(true);
   await window.go(LISTED);
-  await window.says("npm cannot be reached", "Installed plugins keep working");
+  await window.says("npm is not available right now", "Installed plugins keep working");
   npm.setDown(false);
   publish(npm, here, { load: "throw new Error('no');" });
   window.press("Try again");

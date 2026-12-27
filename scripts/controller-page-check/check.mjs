@@ -312,7 +312,7 @@ async function main(world, ana, ben) {
   await waitFor(() => ana.evaluate(`document.querySelector(".place").innerText.includes("Running")`), { label: "the allowed place runs" });
   record("a place that waited runs once the owner allows it", true);
   world.npm.setDown(true);
-  await go("/controller/plugins/add", "npm cannot be reached");
+  await go("/controller/plugins/add", "npm is not available right now");
   await ana.shoot("add-list-no-npm");
 }
 
