@@ -77,7 +77,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         "Its code can read only what each person allows it."));
   }
 
-  async function review(agent, plugins) {
+  async function review(agent) {
     const current = shown;
     const endpoint = `controller/agent-approval/${agent.agentId}`;
     pendingReview = agent.agentId;
@@ -94,7 +94,8 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       opener.textContent = `Approve ${agent.name}`;
     }
     if (!answer.ok) return showToast("Kiroshi could not open the approval. Try again.", true);
-    const { revision, fingerprint, replaces, exposure } = answer.body;
+    const { revision, fingerprint, replaces, exposure, plugins } = answer.body;
+    const target = { kind: "agent", label: agent.name };
     ask({
       title: `Approve ${agent.name}?`,
       content: [
@@ -102,8 +103,10 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         h("p", {}, h("code", {}, fingerprint)),
         replaces && h("p", {}, `This replaces ${replaces} and ends its existing pairings.`),
         h("h3", {}, "What will run here"),
-        exposure.length
-          ? h("ul", { class: "plain exposure-list" }, exposure.map((entry) => describeExposure(entry, plugins, { ...entry.target, label: agent.name })))
+        plugins.length
+          ? h("ul", { class: "plain exposure-list" }, plugins.map((plugin) =>
+            h("li", {}, h("strong", {}, nameOf(plugin), " ", plugin.version),
+              readable(codeCanRead(plugin, [{ target, reach: plugin.reach }]), "Its code can read only what each person allows it."))))
           : h("p", {}, "No plugin code will run here after approval."),
       ].filter(Boolean),
       label: "Approve server",
@@ -134,7 +137,6 @@ export function createManagementPages({ page, api, configuration, showToast, sho
   }
 
   function servers(agents, installed) {
-    const plugins = pluginDetails(installed);
     const pending = agents.filter(({ state }) => state === "pending");
     const approved = agents.filter(({ state }) => state === "approved").sort((a, b) => a.name.localeCompare(b.name));
     const pendingBoxes = pending.map((agent) => box("warning", "A server asks to join", [
@@ -142,7 +144,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     ], h("div", { class: "actions" },
       h("button", { type: "button", class: "btn btn-primary", id: `approve-${agent.agentId}`,
         "aria-disabled": pendingReview === agent.agentId ? "true" : undefined,
-        onclick: () => { if (pendingReview === null) void review(agent, plugins); } }, pendingReview === agent.agentId ? "Opening review…" : `Approve ${agent.name}`),
+        onclick: () => { if (pendingReview === null) void review(agent); } }, pendingReview === agent.agentId ? "Opening review…" : `Approve ${agent.name}`),
       h("button", { type: "button", class: "btn", id: `reject-${agent.agentId}`, "aria-label": `Reject ${agent.name}`, onclick: () => reject(agent) }, "Reject"),
     )));
     const serverRow = (agent) => {
