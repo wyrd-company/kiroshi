@@ -1,0 +1,35 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Connect a person's T3 Code servers when they turn a plugin on
+relationships:
+  related-to:
+    - service-roles
+    - plugin-host
+    - plugin-settings
+description: >-
+  A plugin that runs beside a T3 Code server works for a person only after Kiroshi has a pairing with that server for them. Each person had to make a pairing link by hand, read the server's environment ID and send both to the Controller's API. No page offered it, so a plugin that an owner had added worked for nobody until someone did that.
+considered-options:
+  "1": >-
+    **Connect automatically:** Turning on a plugin that needs a server connects it in the background. The T3 Code window makes the pairing link with the person's own access. A plugin that is on for everyone connects the servers of each person when they sign in.
+  "2": >-
+    **A button on the plugin's page:** The same step, after the person presses **Connect** for each server.
+  "3": >-
+    **A box for a link:** The person makes a pairing link in T3 Code and pastes it into Kiroshi.
+  "4": >-
+    **Leave it out:** The request to the API stays the only way.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Turning the plugin on already says that the person wants it to work, so a second question adds a step and no choice. A button would be pressed once for each server by everyone who reads the page, and by nobody who does not. A pasted link asks a person to know what a pairing is, and a link made by hand allows more than Kiroshi uses. In an unmodified Desktop 0.1.18, T3 Code's own function makes the link for the derived front end, and the plugin answered without anything being asked. The window names its servers in a request that it already sends, and sends the link in the request that programs already use, so no new endpoint was needed.
+expected-outcomes:
+  positive:
+    - >-
+        A person who turns a plugin on, or signs in when one is on for them, can use it at once.
+    - >-
+        The session that Kiroshi gets has two of T3 Code's permissions, to read projects and threads and to act in them. A link made by hand with T3 Code's defaults has 16, among them files, terminals, settings and access for other clients.
+  negative:
+    - >-
+        A service owner who turns a plugin on for everyone also causes Kiroshi to be connected to the servers of everyone who uses it, without asking them. T3 Code lists the connection on each server, each person can end it there or turn the plugin off, and a connection that was ended stays ended.
+    - >-
+        The front end uses the person's own access to a T3 Code server for one step. A Controller that is taken over could say that every server of a window waits, and receive a link for each. It already supplies the code that runs in that window.
+    - >-
+        Somebody who is signed in to Kiroshi and knows the environment ID of a server they cannot open can learn whether a plugin that is on for them runs there. The ID is random, and T3 Code gives it to whoever can reach the server's address.
