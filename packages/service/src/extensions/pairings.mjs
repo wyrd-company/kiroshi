@@ -320,7 +320,8 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
   const records = readRecord(recordsFile, {});
   let ended = readRecord(endedFile, []);
   const live = new Map();
-  const making = new Set();
+  /** The pairing each user is making with a server, by both. */
+  const making = new Map();
   const pairingCreatedListeners = new Set();
   const pairingEndedListeners = new Set();
   const now = () => new Date(clock()).toISOString();
@@ -566,6 +567,18 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     return view(record);
   };
 
+  // Pairs the user with a server through its approved Agent when it has one, or directly otherwise.
+  const pairNow = async (user, environmentId, serverUrl, token) => {
+    const existing = find(user, environmentId);
+    const agent = agents?.approvedForServer(environmentId) ?? null;
+    if (!agent) authorizeDestination(serverUrl, user);
+    if (existing && (!agent || holderOf(existing) === agent.agentId)) {
+      throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
+    }
+    if (!agent) return pairWith(user, environmentId, serverUrl, token);
+    return pairThroughAgent(user, environmentId, token, agent, existing && holderOf(existing) === "controller" ? existing : null);
+  };
+
   return {
     /** Attaches the events component once constructed. */
     attachEvents(nextEvents) {
@@ -768,27 +781,12 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         throw new PairingError(400, "invalid_input", "Name the environment ID of the server you mean to pair.", { reason: "malformed_request" });
       }
       const key = `${user.userId}\n${environmentId}`;
-      const existing = find(user, environmentId);
-      const approvedAgent = agents?.approvedForServer(environmentId) ?? null;
-
-      if (approvedAgent) {
-        if ((existing && holderOf(existing) === approvedAgent.agentId) || making.has(key)) {
-          throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
-        }
-        making.add(key);
-        try {
-          return await pairThroughAgent(user, environmentId, token, approvedAgent, existing && holderOf(existing) === "controller" ? existing : null);
-        } finally {
-          making.delete(key);
-        }
-      }
-
-      authorizeDestination(serverUrl, user);
-      // A pairing in the making counts too, so two requests at once cannot both pair.
-      if (existing || making.has(key)) throw new PairingError(409, "already_paired", "You have already paired this environment. Remove that pairing first.", { environmentId });
-      making.add(key);
+      // A request that arrives while another one pairs waits for it, and then finds its pairing or tries its own link.
+      while (making.has(key)) await making.get(key).catch(() => {});
+      const pairing = pairNow(user, environmentId, serverUrl, token);
+      making.set(key, pairing);
       try {
-        return await pairWith(user, environmentId, serverUrl, token);
+        return await pairing;
       } finally {
         making.delete(key);
       }
