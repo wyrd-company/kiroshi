@@ -118,7 +118,7 @@ test("a request that no longer fits what the owner saw changes nothing and says 
   };
 
   assert.deepEqual(refusalOf(await refused(request, { session: member })), [403, "not_owner", undefined]);
-  assert.deepEqual(refusalOf(await refused(request, { headers: { [API_VERSION_HEADER]: "1.1" } })), [400, "malformed_request", undefined]);
+  assert.deepEqual(refusalOf(await refused(request, { headers: { [API_VERSION_HEADER]: "1.1" } })), [400, "api", undefined]);
   const broken = await stage(controller, owner, local(writePlugin(here.scratch, "1.0.0", { load: "throw new Error('no');" })));
   assert.deepEqual(refusalOf(await refused(requestFor(broken, "add-2"))), [409, "invalid_package", [PLUGIN]]);
   const alone = await stage(controller, owner, local(writePlugin(here.scratch, "1.0.0", { manifest: { dependencies: { "example.core": "^1.0.0" } } })));

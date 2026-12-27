@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availability, isApiValue, placeOptions, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, isApiValue, placeOptions, policyList, visibleAssignment, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
@@ -236,10 +236,10 @@ export function createPluginRoutes({
       "POST",
       /^plugins\/add$/u,
       async (request) => {
-        const { user, kind } = contractCaller(request);
+        const { user, kind } = contractCaller(request, "1.2");
         const body = await readJson(request);
-        if (!acceptsVersion(request.headers[VERSION_HEADER], "1.2") || !isApiValue("PluginAddRequest", body)) {
-          throw malformed("Send a PluginAddRequest of API 1.2: { requestId, stagedId, places, use, confirm, expectedRevision, expectedBaseRevision }.");
+        if (!isApiValue("PluginAddRequest", body)) {
+          throw malformed("Send a PluginAddRequest: { requestId, stagedId, places, use, confirm, expectedRevision, expectedBaseRevision }.");
         }
         return [201, await adding.add(user, body, kind)];
       },
