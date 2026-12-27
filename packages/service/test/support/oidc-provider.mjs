@@ -12,7 +12,7 @@ export async function startProvider({ clients }) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "synthetic", alg: "ES256", use: "sig" };
   const codes = new Map();
-  const state = { user: { sub: "alice-subject", name: "Alice Example", email: "alice@example.invalid" }, deny: false, tamper: null, tokenRequests: [], authorizations: [] };
+  const state = { user: { sub: "alice-subject", name: "Alice Example", email: "alice@example.invalid" }, deny: false, outage: null, tamper: null, tokenRequests: [], authorizations: [] };
   let issuer;
 
   const sign = (claims) => {
@@ -23,6 +23,9 @@ export async function startProvider({ clients }) {
   };
 
   const server = createServer((request, response) => {
+    // While the provider is away, it drops the connection ("down") or never answers ("silent").
+    if (state.outage === "down") return request.socket.destroy();
+    if (state.outage === "silent") return undefined;
     const url = new URL(request.url, issuer);
     const json = (status, body) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
     if (url.pathname === "/.well-known/openid-configuration") {

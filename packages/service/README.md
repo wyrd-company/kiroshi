@@ -104,7 +104,7 @@ node packages/service/bin/kiroshi-service.mjs serve --state ~/.kiroshi/service -
   --oidc-issuer https://idp.example.com/realms/team --oidc-client-id kiroshi
 ```
 
-The `ready` line names the issuer and callback, or `"signIn": "off"`. The service reads the provider's discovery document at the first sign-in, not at startup, so a provider that is down costs only sign-in: Desktop still loads the frontend, and a sign-in answers `unavailable` (`identity_provider_unreachable`) until the provider is back.
+The `ready` line names the issuer and callback, or `"signIn": "off"`. The service reads the provider's discovery document whenever a sign-in starts, for five seconds at most, and not at startup. A provider that is down therefore costs only sign-in: Desktop still loads the frontend, and a sign-in answers `unavailable` (`identity_provider_unreachable`) until the provider is back.
 
 ### Sign in
 

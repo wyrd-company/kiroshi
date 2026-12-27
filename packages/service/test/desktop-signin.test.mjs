@@ -35,7 +35,7 @@ after(async () => {
 async function startController(t, options) {
   const port = await freePort();
   provider.clients["kiroshi-personal"].redirectUris.push(`http://127.0.0.1:${port}/oauth/callback`);
-  provider.state.user = ALICE;
+  Object.assign(provider.state, { user: ALICE, outage: null });
   const service = await startSignedIn({ scratch, provider, port, options });
   t.after(() => service.stop());
   return service;
@@ -300,6 +300,22 @@ test("an expired sign-in, one the Controller forgot and an unreachable provider 
   await waiting.activation.beginSignIn();
   assert.deepEqual([waiting.state().status, waiting.state().pendingSignIn, waiting.opened], ["signed-out", null, []]);
   assert.match(waiting.state().lastError, /identity provider cannot be reached/u);
+});
+
+test("a provider that goes away after a sign-in is noticed before the browser is sent there", async (t) => {
+  const service = await startController(t);
+  const window = await installDesktop(t).open(service);
+  await signIn(window);
+  await window.activation.confirmAccount(true);
+  await window.activation.signOut();
+
+  provider.state.outage = "down";
+  await window.activation.beginSignIn();
+  assert.deepEqual([window.state().status, window.state().pendingSignIn, window.opened.length], ["signed-out", null, 1]);
+  assert.match(window.state().lastError, /identity provider cannot be reached/u);
+  provider.state.outage = null;
+  assert.equal(await signIn(window), true);
+  assert.equal(window.state().status, "signed-in", "and signing in works again once it is back");
 });
 
 test("the session and a pending sign-in outlive the window, for their own Controller only", async (t) => {

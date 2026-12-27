@@ -99,18 +99,16 @@ export function createSignIn({
     return settings.clientSecret;
   };
 
-  // Discovery waits for the first sign-in, so a provider that is down at startup costs the service
-  // nothing but sign-in; a failed discovery is retried on the next attempt. Re-fetches the client
-  // secret automatically when its Vault lease expires or when `forceRefresh` is requested after an
-  // authentication failure.
-  const configuration = async ({ forceRefresh = false } = {}) => {
+  // Each sign-in asks the provider `again` when it starts, so a provider that is down costs the service
+  // nothing but sign-in, and the person hears of it before the browser goes there. The kept copy serves
+  // the callback, and only an answer replaces it: a start that fails takes nothing from a sign-in that is
+  // finishing. Re-fetches the client secret automatically when its Vault lease expires or when
+  // `forceRefresh` is requested after an authentication failure.
+  const configuration = async ({ forceRefresh = false, again = forceRefresh } = {}) => {
     const currentSecret = await resolveSecret({ forceRefresh });
-    if (forceRefresh || !provider || currentSecret !== providerSecret) {
+    if (again || !provider || currentSecret !== providerSecret) {
+      provider = await discover({ ...settings, clientSecret: currentSecret });
       providerSecret = currentSecret;
-      provider = discover({ ...settings, clientSecret: currentSecret }).catch((error) => {
-        provider = null;
-        throw error;
-      });
     }
     return provider;
   };
@@ -201,7 +199,7 @@ export function createSignIn({
       try {
         let config;
         try {
-          config = await configuration();
+          config = await configuration({ again: true });
         } catch (error) {
           log("sign-in-provider-unavailable", { issuer: settings.issuer, message: error.message });
           throw unavailable("The identity provider cannot be reached. Try again in a few minutes. T3 Code works without signing in to Kiroshi.", "identity_provider_unreachable");
@@ -330,9 +328,12 @@ export function createSignIn({
   };
 }
 
-/** Reads the provider's discovery document. Plain HTTP is allowed only for a loopback issuer. */
+/** Reads the provider's discovery document, within five seconds. Plain HTTP is allowed only for a loopback issuer. */
 export async function discoverProvider({ issuer, clientId, clientSecret, insecure }) {
   const execute = insecure ? [oidc.allowInsecureRequests] : [];
   const auth = clientSecret ? oidc.ClientSecretBasic(clientSecret) : oidc.None();
-  return oidc.discovery(new URL(issuer), clientId, undefined, auth, { execute, timeout: 10 });
+  const found = await oidc.discovery(new URL(issuer), clientId, undefined, auth, { execute, timeout: 5 });
+  // Exchanging a code gets longer, because the person has signed in already.
+  found.timeout = 10;
+  return found;
 }

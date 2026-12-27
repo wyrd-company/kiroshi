@@ -600,7 +600,7 @@ test("concurrent sign-in starts reserve per-peer and global capacity atomically 
   const peerRejected = peerBurst.filter((r) => r.status === "rejected").map((r) => r.reason);
   assert.equal(peerRejected.length, 6);
   assert.ok(peerRejected.every((e) => e instanceof SignInError && e.status === 503 && e.reason === "too_many_sign_ins" && e.retryAfter >= 1));
-  assert.equal(discoverCalls, 1, "shared discovery promise ran once while reservations blocked excess starts");
+  assert.equal(discoverCalls, 4, "the provider is asked once for each start that has a place, and not for the excess ones");
 
   // 2. Multi-peer concurrent burst never exceeds global maxAttempts.
   const globalModel = createSignIn({
