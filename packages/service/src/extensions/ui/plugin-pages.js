@@ -586,9 +586,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const cancel = h("button", { type: "button", class: "btn", onclick: () => close() }, "Cancel");
       const places = placesChoice({ ...plugin, start: own(), changed: update });
       function update() {
-        save.disabled = places.none();
         const more = places.exposure();
         code.replaceChildren(
+          ...(places.none() ? [h("p", {}, "The plugin stays installed and runs nowhere.")] : []),
           ...(more.length > 0 ? [h("h2", {}, "What its code can read in the added places"), ...readable(codeWords({}, more, plugin.places), "Only what each person allows it.")] : []),
         );
       }
@@ -651,7 +651,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         "section",
         { class: "panel" },
         h("h2", {}, "Where it runs"),
-        plugin.assignedTargets.length > 0 ? h("ul", { class: "plain places" }, plugin.assignedTargets.map(row)) : h("p", {}, "It runs nowhere yet."),
+        plugin.assignedTargets.length > 0 ? h("ul", { class: "plain places" }, plugin.assignedTargets.map(row)) : h("p", {}, "It runs nowhere."),
         h("button", { type: "button", id: "change-places", class: "btn", onclick: () => edit(plugin) }, "Change where it runs"),
       );
     }
