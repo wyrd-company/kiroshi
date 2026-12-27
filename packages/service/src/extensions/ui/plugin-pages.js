@@ -1,0 +1,748 @@
+// The pages about plugins: the installed ones, the list of published ones, adding one, and a page for each.
+// Every page reads what it shows from the Controller and draws it again when that changed.
+import { h, icon } from "./dom.js";
+import {
+  accessText,
+  ago,
+  codeCanRead,
+  counted,
+  descriptionOf,
+  exposureOf,
+  listed,
+  nameOf,
+  placeKind,
+  placeName,
+  placeState,
+  pluginState,
+  publisherOf,
+  sourceName,
+  targetKey,
+  whyNot,
+} from "./words.js";
+
+const HOME = "/controller";
+const ADD = "/controller/plugins/add";
+const pluginAddress = (pluginId) => `/controller/plugins/${pluginId}`;
+const listedAddress = (packageName) => `${ADD}/npm/${packageName}`;
+const advanced = (section) => `/controller/advanced/${section}`;
+
+/** An ID the Controller accepts for a request. `crypto.randomUUID` is missing on a page served without TLS. */
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+const USES = {
+  on: ["On for everyone", "It starts working for each person once they allow it. They can turn it off."],
+  off: ["People turn it on", "It shows in everyone's list, turned off."],
+};
+
+// ---- Pieces --------------------------------------------------------------------------------------
+
+const mark = (plugin, large = false) => h("span", { class: `mark${large ? " mark-large" : ""}`, "aria-hidden": true }, [...nameOf(plugin)][0].toUpperCase());
+const back = (href, label) => h("a", { class: "back", href }, icon("back"), label);
+const tone = (kind, label, symbol = kind) => h("span", { class: `tone tone-${kind}` }, icon(symbol), label);
+
+function box(kind, title, text, action = null) {
+  return h("div", { class: `box box-${kind}`, role: kind === "error" ? "alert" : "status" }, icon(kind), h("div", { class: "box-words" }, h("strong", {}, title), h("p", {}, text)), action);
+}
+
+/** The top of a page. Its heading takes the focus when the page opens. */
+const heading = (title, ...rest) => h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, title), ...rest));
+
+function pluginHeading(plugin, ...rest) {
+  const description = descriptionOf(plugin);
+  return h("div", { class: "page-head plugin-head" }, mark(plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, nameOf(plugin)), description && h("p", {}, description), ...rest));
+}
+
+/** Who published a package, what proves where its code comes from, and how old and how used it is. */
+function by({ version, publishedAt, repository, weeklyDownloads, ...published }) {
+  return h(
+    "p",
+    { class: "by" },
+    h("b", {}, publisherOf(published)),
+    repository
+      ? h("span", {}, icon("success"), "Built from ", h("a", { href: repository, target: "_blank", rel: "noopener noreferrer" }, repository.replace(/^https:\/\/|\/$/gu, "")))
+      : h("span", { class: "tone-warning" }, icon("warning"), "Nothing proves where its code comes from"),
+    h("span", {}, "npm"),
+    h("span", {}, `${version}, `, h("time", { datetime: publishedAt }, ago(publishedAt))),
+    weeklyDownloads !== undefined && h("span", {}, `${counted(weeklyDownloads, "download", "downloads")} a week`),
+  );
+}
+
+function choice(type, attributes, label, text) {
+  return h("label", { class: "choice" }, h("input", { type, ...attributes }), h("span", {}, h("b", {}, label), text));
+}
+
+/** Asks before something happens. `act` answers why it could not, or undefined when it is done and the page moved on. */
+function ask({ title, content, label, danger = false, act }) {
+  const problem = h("p", { class: "tone-error", role: "alert" });
+  const cancel = h("button", { type: "button", class: "btn", autofocus: true, onclick: () => dialog.close() }, "Cancel");
+  const confirm = h("button", { type: "submit", class: danger ? "btn btn-danger" : "btn btn-primary" }, label);
+  const form = h("form", {
+    async onsubmit(event) {
+      event.preventDefault();
+      if (confirm.disabled) return;
+      confirm.disabled = true;
+      problem.replaceChildren();
+      const why = await act();
+      if (why === undefined) return dialog.close();
+      confirm.disabled = false;
+      problem.replaceChildren(...[why].flat());
+    },
+  }, h("h2", { id: "dialog-title" }, title), ...content, problem, h("div", { class: "dialog-actions" }, cancel, confirm));
+  const opener = document.activeElement?.id;
+  const dialog = h("dialog", { class: "dialog", "aria-labelledby": "dialog-title", onclose }, form);
+  function onclose() {
+    dialog.remove();
+    // The page may have drawn itself again meanwhile, without what opened this.
+    (document.getElementById(opener) ?? document.getElementById("page-title"))?.focus();
+  }
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/**
+ * Where a plugin runs: everywhere it can, or the places chosen. Answers the form's part and what is chosen,
+ * and calls `changed` when that changes.
+ */
+function placesChoice({ places, placeKinds, start, changed }) {
+  let everywhere = start === "everywhere";
+  const available = places.filter(({ state }) => state === "available");
+  const chosen = new Set((everywhere ? available.map(({ target }) => target) : start).map(targetKey));
+  const later = placeKinds.includes("server");
+  const names = available.map(({ target }) => placeName(target));
+  const reaches = [...(names.length > 0 ? [listed(names)] : []), ...(later ? [names.length > 0 ? "and servers you add later" : "Servers you add later"] : [])].join(", ");
+  const nested = h(
+    "div",
+    { class: "nested" },
+    places.map((place) => {
+      const { target, byPolicy } = place;
+      const key = targetKey(target);
+      const why = whyNot(place);
+      const attributes = {
+        id: `place-${key}`,
+        disabled: why !== undefined || byPolicy,
+        checked: why === undefined && (byPolicy || chosen.has(key)),
+        onchange({ currentTarget }) {
+          if (currentTarget.checked) chosen.add(key);
+          else chosen.delete(key);
+          changed();
+        },
+      };
+      return choice("checkbox", attributes, placeName(target), why ?? (byPolicy ? "Your own choices under Advanced also run it here" : placeKind(target)));
+    }),
+  );
+  nested.hidden = everywhere;
+  const pick = (all) => () => {
+    everywhere = all;
+    nested.hidden = all;
+    changed();
+  };
+  return {
+    element: h(
+      "fieldset",
+      {},
+      h("legend", {}, "Where it runs"),
+      choice("radio", { id: "places-everywhere", name: "places", checked: everywhere, onchange: pick(true) }, "Everywhere it can run", reaches || whyNot(places[0])),
+      choice("radio", { id: "places-chosen", name: "places", checked: !everywhere, onchange: pick(false) }, "Only where I choose", ""),
+      nested,
+    ),
+    /** The places as the Controller takes them. */
+    value: () => (everywhere ? "everywhere" : available.filter(({ target }) => chosen.has(targetKey(target))).map(({ target }) => (target.kind === "controller" ? { kind: "controller" } : { kind: "agent", agentId: target.agentId }))),
+    exposure: () => exposureOf(places, ({ target }) => everywhere || chosen.has(targetKey(target))),
+    none: () => (everywhere ? available.length === 0 && !later : !available.some(({ target, byPolicy }) => byPolicy || chosen.has(targetKey(target)))),
+  };
+}
+
+/** What a plugin's code can read in the places its exposure names. */
+function codeLines(plugin, exposure, places) {
+  const label = new Map(places.map(({ target }) => [targetKey(target), target]));
+  return codeCanRead(plugin, exposure.map(({ target, reach }) => ({ target: label.get(targetKey(target)) ?? target, reach })));
+}
+
+const readList = (lines) => (lines.length > 0 ? h("ul", { class: "plain" }, lines.map((line) => h("li", {}, line))) : h("p", {}, "Nothing beyond what is listed above."));
+
+// ---- Pages ---------------------------------------------------------------------------------------
+
+/**
+ * - `page` is the element the pages fill.
+ * - `api` sends a request to the Controller and `configuration` gives the newest configuration it answered.
+ * - `navigate` goes to another address of the page.
+ */
+export function createPluginPages({ page, api, configuration, navigate, showToast }) {
+  /** What the Controller says of the installed plugins, or null before the first answer. */
+  let installed = null;
+  /** The page shown: how it draws itself, and how it reads what it shows. */
+  let shown = { draw() {}, async read() {} };
+
+  /** A request, with an answer also when the Controller cannot be reached. */
+  async function request(path, options = {}) {
+    try {
+      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.2" } });
+    } catch {
+      return { ok: false, body: null };
+    }
+  }
+
+  const change = (body) => request("v1/changes", { method: "POST", body });
+  const errorOf = (answer) => answer.body?.error ?? { reason: "unreachable" };
+  const isOwner = () => configuration().user.owner;
+
+  /** Fills an element. What had the focus keeps it when it is still there. */
+  function put(element, ...content) {
+    const focused = document.activeElement?.id;
+    element.replaceChildren(...content.flat(Infinity).filter(Boolean));
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+  }
+
+  function fill(title, ...content) {
+    document.title = `${title} — Kiroshi`;
+    put(page, content);
+  }
+
+  const unreachable = (again = refresh) => box("error", "Kiroshi does not answer", "What you see may be out of date, and changes cannot be saved.", h("button", { type: "button", id: "retry", class: "btn", onclick: () => void again() }, "Try again"));
+
+  /** Shows a page at once with what is known, then reads and shows it again. */
+  async function open(next) {
+    shown = next;
+    next.draw();
+    await refresh();
+  }
+
+  async function refresh() {
+    const current = shown;
+    await current.read();
+    if (shown === current) current.draw();
+  }
+
+  /** Whether the last read of the installed plugins failed. */
+  let lost = false;
+  let reads = 0;
+  async function readInstalled() {
+    const read = (reads += 1);
+    const [plugins, policies] = await Promise.all([request("plugins"), isOwner() ? request("v1/policies") : { ok: true, body: { policies: [], bindings: [] } }]);
+    // A later read knows more, whatever order the answers arrive in.
+    if (read !== reads) return;
+    lost = !plugins.ok || !policies.ok;
+    if (!lost) installed = { ...plugins.body, ...policies.body };
+  }
+
+  const useOf = ({ pluginId }) => (configuration().base.latest.layer.plugins?.[pluginId]?.enabled === true ? "on" : "off");
+  const peopleOf = ({ people: { using, total } }) => `${using} of ${counted(total, "person uses", "people use")} it`;
+
+  // ---- The installed plugins ----
+
+  function drawHome() {
+    const owner = isOwner();
+    const add = () => h("a", { class: "btn btn-primary", href: ADD }, icon("add"), "Add plugin");
+    const plugins = [...(installed?.plugins ?? [])].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+    const row = (plugin) => {
+      const { tone: kind, label, detail } = pluginState(plugin);
+      const publisher = publisherOf(plugin);
+      const name = nameOf(plugin);
+      const about = h("div", {}, h("h2", {}, owner ? h("a", { href: pluginAddress(plugin.pluginId), id: `open-${plugin.pluginId}` }, name) : name), h("p", {}, owner ? `${plugin.version}${publisher ? `, by ${publisher}` : ""}` : descriptionOf(plugin)));
+      if (!owner) return h("li", { class: "item" }, mark(plugin), about, h("div", { class: "item-end muted" }, plugin.version));
+      return h(
+        "li",
+        { class: "item item-installed" },
+        mark(plugin),
+        about,
+        h("div", {}, USES[useOf(plugin)][0], h("span", { class: "muted" }, peopleOf(plugin))),
+        h("div", {}, tone(kind, label), detail && h("span", { class: "muted" }, detail)),
+        h("div", { class: "item-end" }, h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open", h("span", { class: "visually-hidden" }, ` ${name}`))),
+      );
+    };
+    const content = () => {
+      if (installed === null) return lost ? [] : h("p", { class: "muted", role: "status" }, "Loading the plugins…");
+      if (plugins.length > 0) return h("ul", { class: "list" }, plugins.map(row));
+      const what = "A plugin adds something to T3 Code for everyone who signs in here, such as a panel, an action or a tool for agents.";
+      return h("div", { class: "panel empty" }, h("h2", {}, "No plugins yet"), h("p", {}, owner ? what : `${what} A service owner adds them.`), owner && add());
+    };
+    fill(
+      "Plugins",
+      h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, "Plugins"), !owner && h("p", {}, "Service owners manage the plugins here. Your own settings are in T3 Code, under Settings, Plugins.")), owner && plugins.length > 0 && add()),
+      h("div", { class: "stack" }, lost && unreachable(), content()),
+    );
+  }
+
+  // ---- The published plugins ----
+
+  function listPage() {
+    let catalog = null;
+    let query = new URLSearchParams(location.search).get("search") ?? "";
+    const status = h("p", { class: "visually-hidden", role: "status" });
+    const results = h("div", { class: "stack" });
+    const search = h("input", {
+      type: "search",
+      id: "search",
+      "aria-label": "Search plugins",
+      placeholder: "Search by name or what it does",
+      autocomplete: "off",
+      spellcheck: "false",
+      value: query,
+      oninput({ currentTarget }) {
+        query = currentTarget.value;
+        history.replaceState(history.state, "", query ? `?${new URLSearchParams({ search: query })}` : location.pathname);
+        drawResults();
+      },
+    });
+
+    const row = (plugin) => {
+      const name = nameOf(plugin);
+      const added = installed.plugins.some(({ pluginId, packageName }) => pluginId === plugin.pluginId && packageName === plugin.packageName);
+      return h(
+        "li",
+        { class: "item" },
+        mark(plugin),
+        h("div", {}, h("h2", {}, name), plugin.description && h("p", {}, plugin.description), by(plugin)),
+        h("div", { class: "item-end" }, added ? tone("neutral", "Added", "added") : h("a", { class: "btn", id: `view-${plugin.packageName}`, href: listedAddress(plugin.packageName) }, "View", h("span", { class: "visually-hidden" }, ` ${name}`))),
+      );
+    };
+
+    function nothing() {
+      const words = query.trim();
+      if (!words) return h("div", { class: "panel empty" }, h("h2", {}, "Nothing is published yet"), h("p", {}, "Plugins on npm show here once their authors publish them for Kiroshi."));
+      const isPackage = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/u.test(words);
+      const clear = h("button", { type: "button", class: "btn", onclick: () => { search.value = query = ""; history.replaceState(history.state, "", location.pathname); drawResults(); search.focus(); } }, "Clear search");
+      return h(
+        "div",
+        { class: "panel empty" },
+        h("h2", {}, `Nothing matches “${words}”`),
+        h("p", {}, isPackage ? "If that is the exact name of a package on npm, Kiroshi can look at it directly." : "Try fewer words."),
+        h("div", { class: "actions" }, isPackage && h("a", { class: "btn", href: listedAddress(words) }, `Look at “${words}” on npm`), clear),
+      );
+    }
+
+    function drawResults() {
+      if (catalog === null || installed === null) return put(results, lost ? unreachable() : h("p", { class: "muted" }, "Asking npm for its plugins…"));
+      const reached = catalog.sources.every(({ state }) => state === "listed");
+      const words = query.trim().toLowerCase();
+      const found = catalog.plugins.filter((plugin) => [nameOf(plugin), plugin.packageName, publisherOf(plugin), plugin.description].join(" ").toLowerCase().includes(words));
+      status.textContent = reached ? counted(found.length, "plugin", "plugins") : "";
+      const retry = h("button", { type: "button", id: "retry", class: "btn", onclick: () => { catalog = null; drawResults(); void refresh(); } }, "Try again");
+      put(
+        results,
+        !reached && box("warning", "npm cannot be reached", "Its plugins show here once it answers. Installed plugins keep working.", retry),
+        found.length > 0 ? h("ul", { class: "list" }, found.map(row)) : reached && nothing(),
+      );
+    }
+
+    const content = [
+      back(HOME, "Plugins"),
+      heading("Add a plugin"),
+      h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search"), search), h("span", { class: "source" }, icon("npm"), "From npm")),
+      status,
+      results,
+      h("p", { class: "muted" }, "Writing your own plugin? ", h("a", { href: advanced("plugins") }, "Add it from a folder on the server"), "."),
+    ];
+    let drawn = false;
+    return {
+      draw() {
+        // Drawn once, so that typing goes on while the list changes.
+        if (!drawn) fill("Add a plugin", content);
+        drawn = true;
+        drawResults();
+      },
+      async read() {
+        const [answer] = await Promise.all([catalog ?? request("plugin-catalog"), readInstalled()]);
+        if (answer !== catalog) {
+          lost ||= !answer.ok;
+          if (answer.ok) catalog = answer.body;
+        }
+      },
+    };
+  }
+
+  // ---- Adding one ----
+
+  function addPage(packageName) {
+    /** The listed plugin, what the Controller found in its package, and what the owner chose. */
+    let plugin = null;
+    let staged = null;
+    const chosen = { places: "everywhere", use: "on" };
+    let notice = null;
+    let sent = {};
+    /** The form for the staged package. It stays as it is while the page draws itself again. */
+    let form = null;
+
+    function again() {
+      notice = null;
+      draw();
+      return refresh();
+    }
+    const retry = () => h("button", { type: "button", id: "retry", class: "btn", onclick: () => void again() }, "Try again");
+    const REFUSED = {
+      unreachable: () => unreachable(again),
+      source_unreachable: () => box("warning", "npm cannot be reached", "Nothing was added. Installed plugins keep working.", retry()),
+      unknown_version: () => box("warning", "This version is no longer on npm", "Nothing was added. A newer one may be there.", retry()),
+      invalid_package: () => box("error", "This plugin cannot be added", "Its package is damaged, or its code does not start. Nothing was added."),
+      incompatible_upgrade: ({ names }) => {
+        const others = names.filter((name) => name !== plugin.pluginId);
+        return box("error", "This plugin does not fit here", others.length > 0 ? `It needs ${listed(others)} in a version that suits it. Add that first.` : "It needs another version of Kiroshi, or your team settings do not suit it. Nothing was added.");
+      },
+    };
+    const refused = (error) => (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
+
+    async function stage() {
+      const { source, version } = plugin;
+      const answer = await request("plugins/stage", { method: "POST", body: { source, packageName, version } });
+      staged = answer.ok ? answer.body : null;
+      form = null;
+      if (staged === null) notice = refused(errorOf(answer));
+    }
+
+    async function readOnce() {
+      if (staged !== null || notice !== null) return;
+      if (plugin === null) {
+        const [answer] = await Promise.all([request(`plugin-catalog?query=${encodeURIComponent(packageName)}`), readInstalled()]);
+        if (lost || !answer.ok) return void (notice = unreachable(again));
+        plugin = answer.body.plugins.find((entry) => entry.packageName === packageName) ?? null;
+        if (plugin === null) {
+          const reached = answer.body.sources.every(({ state }) => state === "listed");
+          return void (notice = reached ? box("warning", "npm has no such plugin", `No package named “${packageName}” there is a Kiroshi plugin.`) : refused({ reason: "source_unreachable" }));
+        }
+      }
+      if (existing() === undefined) await stage();
+    }
+
+    /** One read at a time: another one would fetch the package again and replace the form somebody is filling in. */
+    let reading = null;
+    const read = () => (reading ??= readOnce().finally(() => (reading = null)));
+
+    const existing = () => installed?.plugins.find(({ pluginId }) => pluginId === plugin?.pluginId);
+
+    function makeForm() {
+      const code = h("div", {});
+      const button = h("button", { type: "submit", id: "add", class: "btn btn-primary btn-wide" }, `Add ${nameOf(plugin)}`);
+      // Beside the button, where the person who pressed it looks.
+      const problem = h("div", {}, notice);
+      const places = placesChoice({ ...staged, start: chosen.places, changed: update });
+      function update() {
+        chosen.places = places.value();
+        button.disabled = places.none();
+        code.replaceChildren(readList(codeLines(staged, places.exposure(), staged.places)));
+      }
+      update();
+
+      async function add() {
+        const { stagedId, revision, baseRevision } = staged;
+        const body = { stagedId, places: chosen.places, use: chosen.use, confirm: places.exposure(), expectedRevision: revision, expectedBaseRevision: baseRevision };
+        // Sending the same form again after a lost answer finds what the first one did.
+        if (JSON.stringify(sent.body) !== JSON.stringify(body)) sent = { requestId: newId(), body };
+        button.disabled = true;
+        button.replaceChildren("Adding…");
+        problem.replaceChildren();
+        notice = null;
+        const answer = await request("plugins/add", { method: "POST", body: { requestId: sent.requestId, ...body } });
+        if (answer.ok) {
+          await readInstalled();
+          return navigate(pluginAddress(plugin.pluginId), { state: { added: chosen.use } });
+        }
+        const error = errorOf(answer);
+        // Something else changed since this page was read, or the Controller started again and dropped the package.
+        if (["exposure_unconfirmed", "revision_conflict", "unknown_version"].includes(error.reason)) {
+          await stage();
+          notice ??= box("warning", "Look at this once more", "Something changed since you opened this page. What it shows is up to date now, and nothing was added yet.");
+        } else {
+          notice = error.reason === "unreachable" ? box("error", "Kiroshi does not answer", "Press the button again. The plugin is not added twice.") : refused(error);
+          form = null;
+        }
+        draw();
+        document.getElementById("add")?.focus();
+      }
+
+      const { required, optional } = staged.access;
+      const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access))));
+      return h(
+        "form",
+        { class: "columns", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void add(); } },
+        h(
+          "div",
+          { class: "stack" },
+          h("section", { class: "panel" }, places.element),
+          h("section", { class: "panel" }, h("fieldset", {}, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => choice("radio", { id: `use-${use}`, name: "use", checked: chosen.use === use, onchange: () => (chosen.use = use) }, label, text)))),
+        ),
+        h(
+          "section",
+          { class: "panel" },
+          h("h2", {}, "What it can do"),
+          h("h3", {}, "For each person who allows it"),
+          required.length > 0 ? permissions(required) : h("p", {}, "It asks for nothing."),
+          optional.length > 0 && [h("h3", {}, "Only if they also allow it"), permissions(optional)],
+          h("h3", {}, "What its code can read"),
+          code,
+          h("p", {}, `Add it only if you trust ${publisherOf(plugin)}.`),
+          !plugin.repository && box("warning", "Look before you add it", "npm cannot show which source this package was built from. Anyone can publish there."),
+          problem,
+          button,
+          required.length > 0 && h("p", { class: "muted" }, "This also allows it for you."),
+        ),
+      );
+    }
+
+    function draw() {
+      const same = existing();
+      const installedHere = () => {
+        const open = h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open it");
+        if (same.packageName === packageName) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, open);
+        return box("warning", `Another package is installed as ${plugin.pluginId}`, `${same.packageName} has the same ID, so this one cannot be added beside it.`, open);
+      };
+      fill(
+        plugin ? nameOf(plugin) : "Add a plugin",
+        back(ADD, "Add a plugin"),
+        plugin ? pluginHeading(plugin, by(plugin)) : heading(packageName),
+        h("div", { class: "stack" }, plugin && same ? installedHere() : staged ? (form ??= makeForm()) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the package and checking it…"))),
+      );
+    }
+
+    return { draw, read };
+  }
+
+  // ---- One plugin ----
+
+  /** The frame of a plugin's pages, with what `content` draws for the installed plugin. */
+  function pluginPage(pluginId, tab, content) {
+    /** Whether the page has read since it opened, so that a plugin it does not know is not there. */
+    let hasRead = false;
+    return {
+      async read() {
+        await readInstalled();
+        hasRead = true;
+      },
+      draw() {
+        const plugin = installed?.plugins.find((entry) => entry.pluginId === pluginId);
+        if (!plugin) {
+          const missing = !hasRead || installed === null ? (lost ? unreachable() : h("p", { class: "muted", role: "status" }, "Loading the plugin…")) : box("warning", "This plugin is not installed", "It may have been removed.", h("a", { class: "btn", href: ADD }, "Add plugin"));
+          return fill("Plugin", back(HOME, "Plugins"), heading(pluginId), missing);
+        }
+        const address = pluginAddress(pluginId);
+        const tabs = [["", "Overview"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
+        fill(nameOf(plugin), back(HOME, "Plugins"), pluginHeading(plugin), h("nav", { class: "tabs-line", "aria-label": nameOf(plugin) }, tabs), h("div", { class: "stack" }, lost && unreachable(), content(plugin)));
+      },
+    };
+  }
+
+  const reachOf = ({ runtime }, stores) => (runtime === "wasm" ? { kind: "host-operations" } : { kind: "account", stores });
+
+  /**
+   * Lets a plugin run in a place where it waits for the owner: the place began to suit it by itself, or
+   * the code there can read more than an owner allowed since Kiroshi's roles there changed.
+   */
+  function allow(plugin, target) {
+    const key = targetKey(target);
+    const { reach, confirmedStores, ownStore } = installed.targetReach.find((entry) => entry.key === key);
+    const wider = plugin.runtime === "javascript" && reach.some((store) => store !== ownStore && !confirmedStores.includes(store));
+    // Allowing what the code there can read lets every plugin run that waits for it.
+    const waits = ({ runtime, assignedTargets }) => runtime === "javascript" && assignedTargets.some((place) => targetKey(place.target) === key && place.reason === "exposure_unconfirmed");
+    const others = wider ? installed.plugins.filter((other) => other !== plugin && waits(other)) : [];
+    const place = placeName(target);
+    const canonical = target.kind === "controller" ? { kind: "controller" } : { kind: "agent", agentId: target.agentId, environmentId: target.environmentId };
+    const lines = codeCanRead({ hasFrontend: false, ...(target.kind === "controller" && { controllerReach: reachOf(plugin, reach) }) }, [{ target, reach: reachOf(plugin, reach) }]);
+    ask({
+      title: `Run ${nameOf(plugin)} on ${place}?`,
+      content: [
+        h("p", {}, wider ? "Its code can read more there than an owner has allowed. It can read:" : "This place can run it now. Its code can read there:"),
+        lines.length > 0 ? readList(lines) : h("p", {}, "Only what each person allows it."),
+        others.length > 0 && h("p", {}, `This also starts ${listed(others.map(nameOf))}, which ${others.length === 1 ? "waits" : "wait"} for the same.`),
+      ].filter(Boolean),
+      label: `Run it on ${place}`,
+      async act() {
+        const steps = [{ kind: "placement.confirm", pluginId: plugin.pluginId, version: plugin.version, target: canonical, reach: reachOf(plugin, reach) }, ...(wider ? [{ kind: "reach.confirm", target: canonical, stores: reach }] : [])];
+        for (const step of steps) {
+          const answer = await change({ change: step });
+          if (!answer.ok) {
+            await refresh();
+            return errorOf(answer).reason === "exposure_unconfirmed" ? "Something changed since you opened this. Close it and look again." : "Kiroshi did not take this. Try again.";
+          }
+        }
+        await refresh();
+      },
+    });
+  }
+
+  function overviewPage(pluginId) {
+    /** The open form that changes where it runs. It stays as it is while the page reads. */
+    let editing = null;
+    const added = history.state?.added;
+
+    const own = () => {
+      const policy = installed.policies.find(({ managedFor }) => managedFor === pluginId);
+      const selectors = installed.bindings.filter((binding) => policy && binding.policy === policy.name).map(({ selector }) => selector);
+      return selectors.some(({ kind }) => kind === "everywhere") ? "everywhere" : selectors;
+    };
+
+    function edit(plugin) {
+      const code = h("div", {});
+      const problem = h("div", {});
+      const save = h("button", { type: "submit", class: "btn btn-primary" }, "Save");
+      const places = placesChoice({ ...plugin, start: own(), changed: update });
+      function update() {
+        save.disabled = places.none();
+        const more = places.exposure();
+        const lines = codeLines({}, more, plugin.places);
+        code.replaceChildren(...(more.length > 0 ? [h("h3", {}, "What its code can read in the added places"), readList(lines)] : []));
+      }
+      update();
+      const close = () => {
+        editing = null;
+        shown.draw();
+        document.getElementById("change-places")?.focus();
+      };
+      async function submit() {
+        save.disabled = true;
+        const confirm = places.exposure();
+        const answer = await change({ change: { kind: "plugin.place", pluginId, places: places.value() }, ...(confirm.length > 0 && { confirm }) });
+        if (answer.ok && answer.body.outcome !== "confirmation_required") {
+          await readInstalled();
+          close();
+          return showToast("Saved where it runs.");
+        }
+        const { reason } = errorOf(answer);
+        if (answer.ok || ["stale_confirmation", "unknown_agent"].includes(reason)) {
+          await readInstalled();
+          edit(installed.plugins.find((entry) => entry.pluginId === pluginId));
+          return editing.problem.replaceChildren(box("warning", "Look at this once more", "The places changed since you opened this. Nothing was saved."));
+        }
+        save.disabled = false;
+        problem.replaceChildren(reason === "unreachable" ? box("error", "Kiroshi does not answer", "Nothing was saved. Try again.") : box("error", "Nothing was saved", errorOf(answer).message));
+      }
+      const element = h(
+        "form",
+        { onsubmit: (event) => { event.preventDefault(); if (!save.disabled) void submit(); } },
+        problem,
+        places.element,
+        code,
+        h("div", { class: "actions form-actions" }, save, h("button", { type: "button", class: "btn", onclick: close }, "Cancel")),
+      );
+      editing = { element, problem };
+      shown.draw();
+      document.getElementById(own() === "everywhere" ? "places-everywhere" : "places-chosen")?.focus();
+    }
+
+    function where(plugin) {
+      if (editing) return h("section", { class: "panel" }, editing.element);
+      const requirement = new Map(plugin.places.map(({ target, requirement: needs }) => [targetKey(target), needs]));
+      const row = (place) => {
+        const { target } = place;
+        const { tone: kind, label, detail } = plugin.trust.revokedAt ? { tone: "error", label: "Stopped" } : placeState(place, requirement.get(targetKey(target)));
+        return h(
+          "li",
+          { class: "place" },
+          icon(target.kind === "controller" ? "controller" : "server"),
+          h("span", {}, placeName(target), h("span", { class: "muted" }, detail ?? placeKind(target))),
+          h("span", { class: "place-state" }, tone(kind, label), place.reason === "exposure_unconfirmed" && h("button", { type: "button", class: "btn", id: `allow-${targetKey(target)}`, onclick: () => allow(plugin, target) }, "Review", h("span", { class: "visually-hidden" }, ` ${placeName(target)}`))),
+        );
+      };
+      return h(
+        "section",
+        { class: "panel" },
+        h("h2", {}, "Where it runs"),
+        plugin.assignedTargets.length > 0 ? h("ul", { class: "plain places" }, plugin.assignedTargets.map(row)) : h("p", {}, "It runs nowhere yet."),
+        h("button", { type: "button", id: "change-places", class: "btn", onclick: () => edit(plugin) }, "Change where it runs"),
+      );
+    }
+
+    return pluginPage(pluginId, "", (plugin) => {
+      const [title, text] = USES[useOf(plugin)];
+      const busy = plugin.assignedTargets.some(({ reason }) => reason === "reconciling");
+      const next = added === "on" ? "It is on for everyone who is signed in to T3 Code, and starts for each person once they allow it." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
+      return [
+        added && !busy && box("success", `${nameOf(plugin)} is added`, next),
+        plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, "An owner no longer trusts this version. Remove it, or install a newer version under Advanced."),
+        where(plugin),
+        h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text} `, h("a", { href: advanced("base") }, "Change it in the team settings"), ".")),
+      ];
+    });
+  }
+
+  function versionsPage(pluginId) {
+    /** What npm says of the package, asked for once and shown when it answers. */
+    let published = null;
+    let asked = false;
+
+    function remove(plugin) {
+      const name = nameOf(plugin);
+      const { total } = plugin.people;
+      ask({
+        title: `Remove ${name}?`,
+        content: [h("p", {}, `It stops for ${total === 1 ? "you, the only person here" : `all ${counted(total, "person", "people")}`}. Their settings are kept, in case you add it again.`)],
+        label: `Remove ${name}`,
+        danger: true,
+        async act() {
+          const answer = await request(`plugins/${pluginId}`, { method: "DELETE" });
+          if (answer.ok || errorOf(answer).reason === "unknown_plugin") {
+            navigate(HOME);
+            showToast(`${name} is removed.`);
+            return undefined;
+          }
+          const { reason, names, message } = errorOf(answer);
+          if (reason === "plugin_in_policy") return [`Your own choices under Advanced also run it: ${listed(names)}. `, h("a", { href: advanced("policies") }, "Take it out there first"), "."];
+          if (reason === "incompatible_upgrade") return `${listed(names.map((id) => nameOf(installed.plugins.find((other) => other.pluginId === id) ?? { pluginId: id })))} ${names.length === 1 ? "needs" : "need"} it. Remove that first.`;
+          return reason === "unreachable" ? "Kiroshi does not answer. Nothing was removed." : message;
+        },
+      });
+    }
+
+    const page = pluginPage(pluginId, "/versions", (plugin) => {
+      const name = nameOf(plugin);
+      const source = sourceName(plugin.source);
+      const publisher = publisherOf({ ...plugin, owner: published?.owner });
+      return [
+        h(
+          "section",
+          { class: "panel" },
+          h("h2", {}, "Versions"),
+          h("table", { class: "versions" }, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Version"), h("th", { scope: "col" }, "State"))), h("tbody", {}, h("tr", {}, h("td", {}, plugin.version), h("td", {}, tone("success", "Installed"))))),
+          h("p", { class: "muted" }, "You install a newer version ", h("a", { href: advanced("plugins") }, "under Advanced"), "."),
+        ),
+        h(
+          "section",
+          { class: "panel" },
+          h("h2", {}, "Where it comes from"),
+          h("p", {}, plugin.packageName),
+          published?.version === plugin.version ? by(published) : h("p", { class: "by" }, publisher && h("b", {}, publisher), h("span", {}, source), h("span", {}, plugin.version)),
+        ),
+        h("section", { class: "panel" }, h("h2", {}, "Remove it"), h("p", {}, `${name} stops for everyone at once.`), h("button", { type: "button", id: "remove", class: "btn btn-danger", onclick: () => remove(plugin) }, `Remove ${name}`)),
+      ];
+    });
+    async function askNpm({ packageName }) {
+      asked = true;
+      const answer = await request(`plugin-catalog?query=${encodeURIComponent(packageName)}`);
+      published = answer.body?.plugins?.find((plugin) => plugin.packageName === packageName) ?? null;
+      if (shown === page) page.draw();
+    }
+    const { read } = page;
+    page.read = async () => {
+      await read();
+      const plugin = installed?.plugins.find((entry) => entry.pluginId === pluginId);
+      if (!asked && plugin && sourceName(plugin.source) === "npm") void askNpm(plugin);
+    };
+    return page;
+  }
+
+  const PAGES = [
+    [/^\/controller\/plugins\/add$/u, listPage],
+    [/^\/controller\/plugins\/add\/npm\/(.+)$/u, addPage],
+    [/^\/controller\/plugins\/([^/]+)$/u, overviewPage],
+    [/^\/controller\/plugins\/([^/]+)\/versions$/u, versionsPage],
+  ];
+
+  return {
+    /** Shows the page an address names. Only a service owner has more than the list of installed plugins. */
+    open(address) {
+      if (isOwner()) {
+        for (const [pattern, make] of PAGES) {
+          const match = pattern.exec(address);
+          if (match) return open(make(...match.slice(1).map(decodeURIComponent)));
+        }
+      }
+      return open({ draw: drawHome, read: readInstalled });
+    },
+    /** Reads what the page shows again, after a change somewhere. */
+    refresh,
+    /** Forgets everything, for the next person who signs in. */
+    reset() {
+      installed = null;
+      shown = { draw() {}, async read() {} };
+      page.replaceChildren();
+    },
+  };
+}

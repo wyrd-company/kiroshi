@@ -10,17 +10,22 @@ export const CONTROLLER_UI_PREFIX = "/controller";
 /** Where the browser comes back to from the identity provider, with the attempt and its value in the fragment. */
 export const SIGNED_IN_PATH = "/controller/signed-in";
 
+/** The addresses of the Controller's page. Its script shows what belongs to each. */
+const PAGES = /^\/controller(?:\/|\/plugins(?:\/.+)?|\/advanced(?:\/[a-z]+)?)?$/u;
+
 const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "ui");
 
 const ASSETS = new Map([
-  ["/controller", { file: "index.html", type: "text/html; charset=utf-8" }],
-  ["/controller/", { file: "index.html", type: "text/html; charset=utf-8" }],
+  [CONTROLLER_UI_PREFIX, { file: "index.html", type: "text/html; charset=utf-8" }],
   [SIGNED_IN_PATH, { file: "signed-in.html", type: "text/html; charset=utf-8" }],
   ["/controller/signed-in.js", { file: "signed-in.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/sign-in.js", { file: "sign-in.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
   ["/controller/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/policy-ui.js", { file: "policy-ui.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/plugin-pages.js", { file: "plugin-pages.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/words.js", { file: "words.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/dom.js", { file: "dom.js", type: "text/javascript; charset=utf-8" }],
 ]);
 
 const SECURITY_HEADERS = {
@@ -56,7 +61,7 @@ export function createControllerUi({ origin, log = () => {} }) {
         response.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Allow: "GET, HEAD" }).end("Method not allowed\n");
         return;
       }
-      const asset = loaded.get(pathname);
+      const asset = loaded.get(PAGES.test(pathname) ? CONTROLLER_UI_PREFIX : pathname);
       if (!asset) {
         response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", ...SECURITY_HEADERS }).end("Not found\n");
         return;

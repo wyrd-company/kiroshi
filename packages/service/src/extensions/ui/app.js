@@ -1,5 +1,7 @@
-// Kiroshi Controller configuration web UI client.
+// The Controller's page: its session, which part of it an address shows, and the **Advanced** sections about
+// configuration. `plugin-pages.js` holds the pages about plugins and `policy-ui.js` the other sections.
 // Uses bearer sessions stored in sessionStorage (never cookies) and same-origin /api/* routes.
+import { createPluginPages } from "./plugin-pages.js";
 import { createPolicyUi } from "./policy-ui.js";
 import { SESSION_KEY, startSignIn } from "./sign-in.js";
 
@@ -14,6 +16,8 @@ const state = {
   personalDraftResetVersion: 0,
   editingLayer: null,
   busy: false,
+  /** The path whose page shows, or null when none does. */
+  shown: null,
   events: null,
   eventsTimer: null,
 };
@@ -69,6 +73,72 @@ const policyUi = createPolicyUi({
   getUser: () => state.data?.user ?? null,
 });
 
+const pluginPages = createPluginPages({
+  page: $("plugins-view"),
+  async api(path, options) {
+    const { session } = state;
+    const answer = await api(path, options);
+    // Reading the configuration finds out that the session ended, and shows it. An answer to a session
+    // that the person signed out of meanwhile says nothing: the page would sign them in again.
+    if (answer.status === 401 && state.session === session) reloadConfiguration();
+    return answer;
+  },
+  configuration: () => state.latest,
+  navigate,
+  showToast,
+});
+
+const ADVANCED = /^\/controller\/advanced(?:\/([a-z]+))?$/u;
+
+/** A question on the page that is left behind needs no answer. */
+const closeDialog = () => document.querySelector("dialog[open]")?.close();
+
+/** Goes to another address of this page. `state` stays with that entry of the history. */
+function navigate(address, { state: entry = null } = {}) {
+  history.pushState(entry, "", address);
+  showPage();
+  window.scrollTo(0, 0);
+}
+
+/** Shows what the address names, and puts the focus on its heading. */
+function showPage() {
+  const { pathname } = location;
+  const section = ADVANCED.exec(pathname);
+  const isFirst = state.shown === null;
+  state.shown = pathname;
+  clearToast();
+  closeDialog();
+  $("plugins-view").hidden = section !== null;
+  $("workspace-view").hidden = section === null;
+  for (const link of document.querySelectorAll("#site-nav a")) {
+    if (link.pathname === "/controller/advanced" ? section !== null : section === null) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (section === null) {
+    void pluginPages.open(pathname);
+    // The page that opens first leaves the focus where the browser puts it.
+    if (!isFirst) $("page-title")?.focus({ preventScroll: true });
+    return;
+  }
+  selectTab(document.getElementById(`tab-${section[1]}`) ? `tab-${section[1]}` : "tab-effective");
+  if (isFirst) return;
+  void policyUi.loadAll();
+  $("workspace-heading").focus({ preventScroll: true });
+}
+
+function wireNavigation() {
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.('a[href^="/controller"]');
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(link.href);
+  });
+  window.addEventListener("popstate", () => {
+    // Following a link within a page also ends here.
+    if (state.shown !== null && state.shown !== location.pathname) showPage();
+  });
+}
+
 function formatSource(source) {
   if (!source) return "—";
   const kindLabel = source.layerKind === "base" ? `Team base · rev ${source.revision}` : `${source.layerName} · personal rev ${source.revision}`;
@@ -107,8 +177,15 @@ function selectTab(tabId, moveFocus = false) {
   }
   const activeTab = $(tabId);
   if (activeTab) {
-    document.title = `${activeTab.textContent.trim()} — Kiroshi Controller`;
+    document.title = `${activeTab.textContent.trim()} — Kiroshi`;
   }
+}
+
+/** Selects a section because the person did, and keeps it in the address. */
+function chooseTab(tab, moveFocus) {
+  selectTab(tab.id, moveFocus);
+  state.shown = `/controller/advanced/${tab.id.slice("tab-".length)}`;
+  history.replaceState(null, "", state.shown);
 }
 
 function wireTabs() {
@@ -116,7 +193,7 @@ function wireTabs() {
   const tabs = [...tablist.querySelectorAll("[role='tab']")];
   tablist.addEventListener("click", (event) => {
     const tab = event.target.closest("[role='tab']");
-    if (tab) selectTab(tab.id, false);
+    if (tab) chooseTab(tab, false);
   });
   tablist.addEventListener("keydown", (event) => {
     const current = document.activeElement?.closest?.("[role='tab']");
@@ -130,7 +207,7 @@ function wireTabs() {
     else if (event.key === "End") nextIndex = tabs.length - 1;
     if (nextIndex !== null) {
       event.preventDefault();
-      selectTab(tabs[nextIndex].id, true);
+      chooseTab(tabs[nextIndex], true);
     }
   });
 }
@@ -138,14 +215,19 @@ function wireTabs() {
 /** Shows the **Sign in** button, with why the person has to press it when there is something to say. */
 function renderSignedOut(problem = "") {
   closeEvents();
+  state.shown = null;
+  closeDialog();
+  pluginPages.reset();
+  $("site-nav").hidden = true;
   $("account-bar").hidden = true;
+  $("plugins-view").hidden = true;
   $("workspace-view").hidden = true;
   $("signin-view").hidden = false;
   $("signin-progress").hidden = true;
   $("start-signin-btn").hidden = false;
   $("signin-error").textContent = problem;
   $("signin-error").hidden = problem === "";
-  document.title = "Sign in — Kiroshi Controller";
+  document.title = "Sign in — Kiroshi";
 }
 
 /** Sends the tab to the identity provider, or shows why it cannot go there. */
@@ -468,7 +550,7 @@ function renderHistory() {
 function renderWorkspace({ populatePersonal = false, populateBase = false, keepPersonalDraft = false } = {}) {
   const { user, session, personal, conflicts } = state.data;
   $("signin-view").hidden = true;
-  $("workspace-view").hidden = false;
+  $("site-nav").hidden = false;
   $("account-bar").hidden = false;
   $("account-name").textContent = user.name || user.email || user.subject;
   $("account-role").textContent = user.owner ? "Service owner" : "Member";
@@ -528,14 +610,19 @@ function followEvents() {
       send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
       send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
     }
-    // Agents that ask to enroll, connect or leave announce themselves as availability events.
-    else if (message.subscriptionId === "agents") policyUi.refreshAgents().catch(() => {});
+    // Agents that ask to enroll, connect, leave or install a plugin announce themselves as availability events.
+    else if (message.subscriptionId === "agents") {
+      policyUi.refreshAgents().catch(() => {});
+      void pluginPages.refresh();
+    }
     // A change can land before the subscription starts, so each start reads again too. An error means the
     // session ended: the read answers 401, which signs this page out.
     else if (message.type === "event" || message.type === "subscribed" || message.type === "error") reloadConfiguration();
   });
   socket.addEventListener("close", () => {
     if (state.events !== socket || !state.session) return;
+    // The page says when the Controller does not answer, and reads again once it does.
+    void pluginPages.refresh();
     state.eventsTimer = setTimeout(followEvents, 5000);
   });
 }
@@ -603,6 +690,8 @@ async function readConfiguration(count) {
   state.data = editing ? { ...res.body, personal: state.data.personal } : res.body;
   renderWorkspace({ populatePersonal, populateBase, keepPersonalDraft: editing });
   if (state.events === null) followEvents();
+  if (state.shown === null) showPage();
+  else void pluginPages.refresh();
   if (populatePersonal) await policyUi.loadAll();
   return true;
 }
@@ -654,18 +743,19 @@ async function signOut() {
     policyUi.reset();
     sessionStorage.removeItem(SESSION_KEY);
     renderSignedOut();
-    showToast("Signed out of Kiroshi Controller.");
+    showToast("Signed out of Kiroshi.");
     $("signin-heading").focus();
   }
 }
 
 function wireEvents() {
+  wireNavigation();
   wireTabs();
   policyUi.wire();
   $("toast-dismiss").addEventListener("click", clearToast);
   $("start-signin-btn").addEventListener("click", signIn);
   $("sign-out-btn").addEventListener("click", signOut);
-  $("goto-personal-btn").addEventListener("click", () => selectTab("tab-personal", true));
+  $("goto-personal-btn").addEventListener("click", () => chooseTab($("tab-personal"), true));
   $("refresh-btn").addEventListener("click", async () => {
     const ok = await loadConfiguration(true);
     if (ok) showToast("Reloaded latest configuration.");

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { freePort, startSignedIn } from "./support/extensions.mjs";
-import { FakeElement } from "./support/fake-dom.mjs";
+import { fakeDocument, FakeElement, fakeWindow } from "./support/fake-dom.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-service-page-signin-"));
@@ -63,7 +63,8 @@ function openTab() {
       const page = { address: new URL(address), elements: new Map(), requests: [], running: 0, goesTo: null, socket: null };
       tab.page = page;
       Object.assign(globalThis, {
-        document: { getElementById: tab.element, createElement: () => new FakeElement(), createTextNode: (text) => ({ textContent: text }), querySelectorAll: () => [] },
+        document: fakeDocument(tab.element),
+        window: fakeWindow(),
         sessionStorage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: (key) => stored.delete(key) },
         history: { replaceState: (_state, _title, path) => (page.address = new URL(path, page.address)) },
         location: { get href() { return page.address.href; }, get hash() { return page.address.hash; }, get pathname() { return page.address.pathname; }, replace: (to) => (page.goesTo = new URL(to, page.address)) },
@@ -137,6 +138,13 @@ test("after signing out, and when a session ends in an open page, the page waits
   const tab = openTab();
   const address = await tab.visit(`${service.origin}/controller`);
   const before = signInCount();
+  // The Controller closes the page's event socket with the session, before the page has its answer.
+  const { fetch } = globalThis;
+  globalThis.fetch = async (path, options) => {
+    const answer = await fetch(path, options);
+    if (path === "/api/auth/sign-out") tab.page.socket.listeners.get("close")();
+    return answer;
+  };
   assert.equal(await tab.press("sign-out-btn"), address);
   assert.deepEqual([tab.element("start-signin-btn").hidden, tab.element("signin-progress").hidden, tab.element("signin-error").hidden, tab.stored.size], [false, true, true, 0]);
   assert.equal(signInCount(), before, "the page did not sign in again by itself");
