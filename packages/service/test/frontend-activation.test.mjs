@@ -554,13 +554,11 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   assert.equal((await controller.api("frontend/activation")).status, 401);
   assert.equal((await controller.api("frontend/bundles/example.notes/1.0.0/frontend.mjs")).status, 401);
 
-  // Sign in Alice (owner) and Bob (member) through full OIDC PKCE + code-in-browser confirmation.
+  // Sign in Alice (owner) and Bob (member).
   provider.setUser({ sub: "alice", name: "Alice Owner", email: "alice@example.test" });
   const aliceSignIn = await signIn(controller, provider);
   assert.equal(aliceSignIn.done.status, 200);
   assert.match(aliceSignIn.landed.page, /Alice Owner/);
-  assert.match(aliceSignIn.landed.page, new RegExp(controller.origin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")));
-  assert.match(aliceSignIn.landed.page, /only the code shown in your own Desktop window/i);
   const aliceAuth = aliceSignIn.done.body;
 
   provider.setUser({ sub: "bob", name: "Bob Member", email: "bob@example.test" });

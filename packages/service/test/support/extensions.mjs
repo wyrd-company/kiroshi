@@ -3,6 +3,7 @@
 import { createServer } from "node:http";
 import { join } from "node:path";
 
+import { API_VERSION, API_VERSION_HEADER } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
 import { resolveConfiguration, startService } from "../../src/main.mjs";
@@ -39,35 +40,23 @@ export async function startSignedIn({ scratch, provider, options = {}, connector
   return { ...running, events, state, port, origin: all.origin, api };
 }
 
-export const extractConfirmToken = (html) => /name="token" value="([^"]+)"/u.exec(html)?.[1] ?? null;
+/** What the callback page hands Desktop: the link's return value and the code to type. */
+export const readCallbackPage = (html) => ({
+  returnValue: /kiroshi-signin:[\w-]+\.([\w-]+)"/u.exec(html)?.[1],
+  typedCode: /<code>([^<]+)<\/code>/u.exec(html)?.[1],
+});
 
 /**
- * Signs in as the provider's current user the way the extension runtime and the system browser do:
- * start an attempt, follow the authorization URL, land on the protected confirmation page, submit
- * the confirmation code over same-origin POST, then poll with the secret.
+ * Signs in as the provider's current user the way Desktop and the system browser do: start an attempt,
+ * follow the authorization URL to the callback page, and finish with the value of its link.
  */
-export async function signIn(service, provider, { code, action = "confirm" } = {}) {
-  const started = await service.api("auth/sign-in", { method: "POST" });
-  const callback = await provider.authorize(started.body.authorizationUrl);
-  const landed = await fetch(callback);
+export async function signIn(service, provider) {
+  const call = (path, body) => service.api(path, { method: "POST", body, headers: { [API_VERSION_HEADER]: API_VERSION } });
+  const { body: started } = await call("auth/sign-in", { client: "desktop" });
+  const landed = await fetch(await provider.authorize(started.authorizationUrl));
   const page = await landed.text();
-  const confirmToken = extractConfirmToken(page);
-  let confirmed = null;
-  if (landed.status === 200 && confirmToken) {
-    const callbackUrl = new URL(callback);
-    const response = await fetch(`${callbackUrl.origin}${callbackUrl.pathname}`, {
-      method: "POST",
-      headers: {
-        Origin: callbackUrl.origin,
-        "Sec-Fetch-Site": "same-origin",
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams({ token: confirmToken, code: code ?? started.body.confirmation.code, action }).toString(),
-    });
-    confirmed = { status: response.status, headers: response.headers, page: await response.text() };
-  }
-  const done = await service.api(`auth/sign-in/${started.body.attemptId}`, { method: "POST", body: { secret: started.body.secret } });
-  return { started: started.body, callback, landed: { status: landed.status, headers: landed.headers, page }, confirmToken, confirmed, done };
+  const done = await call(`auth/sign-in/${started.attemptId}`, { secret: started.secret, returnValue: readCallbackPage(page).returnValue });
+  return { landed: { status: landed.status, page }, done };
 }
 
 /** Opens the event WebSocket and collects its messages. */

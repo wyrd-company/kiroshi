@@ -1,34 +1,10 @@
 #!/usr/bin/env node
-// Submits the OIDC provider login form and Kiroshi confirmation POST without a browser:
+// Signs in at the identity provider's login form without a browser:
 //
-//   node form-sign-in.mjs <authorization URL> <email> <password> [confirmationCode]
-//     Follows the provider's redirects with a cookie jar, submits its login form, lands on the
-//     Kiroshi confirmation page and returns its details (and token). When confirmationCode is
-//     omitted, stops before POST so the caller can verify GET never mints a session.
-//
-//   node form-sign-in.mjs --confirm <callback URL> <token> <confirmationCode> [action]
-//     Submits the same-origin POST confirmation form and returns its status and heading.
-const args = process.argv.slice(2);
-
-if (args[0] === "--confirm") {
-  const [, callbackUrl, token, confirmationCode, action = "confirm"] = args;
-  const where = new URL(callbackUrl);
-  const response = await fetch(`${where.origin}${where.pathname}`, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
-      Origin: where.origin,
-      "Sec-Fetch-Site": "same-origin",
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ token, code: confirmationCode, action }).toString(),
-  });
-  const text = await response.text();
-  process.stdout.write(`${JSON.stringify({ status: response.status, heading: /<h1>([^<]*)<\/h1>/u.exec(text)?.[1] ?? null })}\n`);
-  process.exit(0);
-}
-
-const [authorizationUrl, login, password, confirmationCode] = args;
+//   node form-sign-in.mjs <authorization URL> <email> <password>
+//     Follows the provider's redirects with a cookie jar, submits its login form, lands on Kiroshi's
+//     callback page and prints where it landed and the return value the page's link holds.
+const [authorizationUrl, login, password] = process.argv.slice(2);
 const jar = new Map();
 
 async function go(start, init = {}) {
@@ -55,34 +31,13 @@ const form = await go(authorizationUrl);
 const action = /<form[^>]*action="([^"]*)"/u.exec(form.text)?.[1]?.replaceAll("&amp;", "&") || form.url;
 const landed = await go(new URL(action, form.url).href, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ login, password }).toString() });
 const where = new URL(landed.url);
-const token = /name="token" value="([^"]+)"/u.exec(landed.text)?.[1] ?? null;
-const result = {
-  landed: `${where.origin}${where.pathname}`,
-  getStatus: landed.status,
-  getHeading: /<h1>([^<]*)<\/h1>/u.exec(landed.text)?.[1] ?? null,
-  sawLoginForm: /name="password"/u.test(form.text),
-  sawConfirmationForm: Boolean(token && /name="code"/u.test(landed.text)),
-  hasAccount: landed.text.includes(login),
-  hasService: landed.text.includes(where.origin),
-  hasWarning: /your own Desktop window/iu.test(landed.text) && /unsolicited/iu.test(landed.text),
-  ...(confirmationCode ? {} : { token }),
-};
 
-if (confirmationCode && token) {
-  const confirmed = await go(`${where.origin}${where.pathname}`, {
-    method: "POST",
-    headers: {
-      Origin: where.origin,
-      "Sec-Fetch-Site": "same-origin",
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ token, code: confirmationCode, action: "confirm" }).toString(),
-  });
-  result.status = confirmed.status;
-  result.heading = /<h1>([^<]*)<\/h1>/u.exec(confirmed.text)?.[1] ?? null;
-} else {
-  result.status = landed.status;
-  result.heading = result.getHeading;
-}
-
-process.stdout.write(`${JSON.stringify(result)}\n`);
+process.stdout.write(
+  `${JSON.stringify({
+    landed: `${where.origin}${where.pathname}`,
+    status: landed.status,
+    heading: /<h1>([^<]*)<\/h1>/u.exec(landed.text)?.[1] ?? null,
+    hasAccount: landed.text.includes(login),
+    returnValue: /kiroshi-signin:[\w-]+\.([\w-]+)"/u.exec(landed.text)?.[1] ?? null,
+  })}\n`,
+);

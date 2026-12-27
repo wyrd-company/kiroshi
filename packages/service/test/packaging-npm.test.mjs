@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { auditNpmTarball, packKiroshiNpm } from "../../../scripts/packaging/pack-npm.mjs";
 import { startSyntheticT3Server, writeSyntheticMemoPlugin } from "../../../scripts/packaging/synthetic-t3-server.mjs";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
+import { readCallbackPage } from "./support/extensions.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -76,48 +77,23 @@ async function startSyntheticT3DescriptorServer({ environmentId, label }) {
   };
 }
 
-/** Completes browser PKCE + POST confirmation OIDC sign-in against a running Kiroshi Controller. */
+/** Signs in through the browser's callback page, as Desktop does. */
 async function signInBrowser(origin) {
-  const startRes = await fetch(`${origin}/api/auth/sign-in`, {
-    method: "POST",
-    headers: { Origin: "t3code://app" },
-  });
-  assert.equal(startRes.status, 201, `sign-in start failed: ${await startRes.clone().text()}`);
-  const startBody = await startRes.json();
-  const authRes = await fetch(startBody.authorizationUrl, { redirect: "manual" });
-  assert.equal(authRes.status, 302);
-  const callbackUrl = authRes.headers.get("location");
-  const cbRes = await fetch(callbackUrl, { redirect: "manual" });
-  assert.equal(cbRes.status, 200);
-  const html = await cbRes.text();
-  const tokenMatch = /name="token" value="([^"]+)"/u.exec(html);
-  assert.ok(tokenMatch, "confirmation form token must be present");
-
-  const form = new URLSearchParams({
-    token: tokenMatch[1],
-    code: startBody.confirmation.code,
-    action: "confirm",
-  });
-  const confirmRes = await fetch(new URL("/oauth/callback", origin), {
-    method: "POST",
-    headers: {
-      Origin: origin,
-      "Content-Type": "application/x-www-form-urlencoded",
-      "Sec-Fetch-Site": "same-origin",
-    },
-    body: form.toString(),
-  });
-  assert.equal(confirmRes.status, 200);
-
-  const pollRes = await fetch(`${origin}/api/auth/sign-in/${startBody.attemptId}`, {
-    method: "POST",
-    headers: { Origin: "t3code://app", "Content-Type": "application/json" },
-    body: JSON.stringify({ secret: startBody.secret }),
-  });
-  assert.equal(pollRes.status, 200);
-  const pollBody = await pollRes.json();
-  assert.equal(pollBody.status, "signed_in");
-  return pollBody;
+  const post = async (path, body) => {
+    const response = await fetch(`${origin}/api/${path}`, {
+      method: "POST",
+      headers: { Origin: "t3code://app", "Kiroshi-Api-Version": "1.2", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.ok(response.ok, `${path} failed: ${await response.clone().text()}`);
+    return response.json();
+  };
+  const { attemptId, secret, authorizationUrl } = await post("auth/sign-in", { client: "desktop" });
+  const callback = (await fetch(authorizationUrl, { redirect: "manual" })).headers.get("location");
+  const { returnValue } = readCallbackPage(await (await fetch(callback)).text());
+  const done = await post(`auth/sign-in/${attemptId}`, { secret, returnValue });
+  assert.equal(done.status, "signed_in");
+  return done;
 }
 
 function spawnBin(binPath, args, { env = {} } = {}) {

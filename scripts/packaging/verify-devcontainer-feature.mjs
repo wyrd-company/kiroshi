@@ -129,24 +129,17 @@ async function applyChange(origin, session, change) {
   return first;
 }
 async function oidcSignIn(origin) {
-  const s1 = await (await fetch(origin + "/api/auth/sign-in", { method: "POST", headers: { Origin: "t3code://app" } })).json();
-  const aRes = await fetch(s1.authorizationUrl, { redirect: "manual" });
-  const cbHtml = await (await fetch(aRes.headers.get("location"), { redirect: "manual" })).text();
-  const token = /name="token" value="([^"]+)"/.exec(cbHtml)[1];
-  const body = new URLSearchParams({ token, code: s1.confirmation.code, action: "confirm" }).toString();
-  const cRes = await fetch(origin + "/oauth/callback", {
+  const post = async (path, body) => (await fetch(origin + "/api/" + path, {
     method: "POST",
-    headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin" },
-    body,
-  });
-  if (cRes.status !== 200) throw new Error("OIDC confirm failed: " + cRes.status);
-  const poll = await (await fetch(origin + "/api/auth/sign-in/" + s1.attemptId, {
-    method: "POST",
-    headers: { Origin: "t3code://app", "Content-Type": "application/json" },
-    body: JSON.stringify({ secret: s1.secret }),
+    headers: { Origin: "t3code://app", "Kiroshi-Api-Version": "1.2", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   })).json();
-  if (!poll.session) throw new Error("OIDC poll missing session: " + JSON.stringify(poll));
-  return poll.session;
+  const { attemptId, secret, authorizationUrl } = await post("auth/sign-in", { client: "desktop" });
+  const back = (await fetch(authorizationUrl, { redirect: "manual" })).headers.get("location");
+  const returnValue = /kiroshi-signin:[^.]+[.]([^"]+)"/.exec(await (await fetch(back)).text())[1];
+  const done = await post("auth/sign-in/" + attemptId, { secret, returnValue });
+  if (!done.session) throw new Error("OIDC sign-in gave no session: " + JSON.stringify(done));
+  return done.session;
 }
 `;
 
