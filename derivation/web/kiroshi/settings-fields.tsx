@@ -2,8 +2,8 @@
 import { PlusIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { SettingResetButton, SettingsRow } from "../../components/settings/settingsLayout";
-import { Button } from "../../components/ui/button";
+import { SettingsRow } from "../../components/settings/settingsLayout";
+import { Button, InlineButton } from "../../components/ui/button";
 import { DraftInput } from "../../components/ui/draft-input";
 import { Input } from "../../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
@@ -25,9 +25,10 @@ interface FieldProps {
 const show = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-export function sourceLabel(source: LayerSource | null | undefined): string {
-  if (!source) return "Not set";
-  return source.layerKind === "base" ? `Team base · rev ${source.revision}` : `${source.layerName} · rev ${source.revision}`;
+/** Who chose a value. The layer's name helps only people who keep several. */
+function sourceLabel(source: LayerSource, severalLayers: boolean): string {
+  if (source.layerKind === "base") return "Your team's choice";
+  return severalLayers ? `Changed by you in “${source.layerName}”` : "Changed by you";
 }
 
 /** Parses what a person typed as the schema's scalar type, or says what it must be. */
@@ -204,11 +205,13 @@ function fieldFor(schema: SettingSchema): { readonly Field: (props: FieldProps) 
 export function ConflictList({ conflicts }: { conflicts: readonly Conflict[] }) {
   if (conflicts.length === 0) return null;
   return (
-    <ul role="alert" className="space-y-1 text-xs text-destructive-foreground" data-kiroshi-conflicts="">
-      {conflicts.map((conflict) => (
-        <li key={`${conflict.code}:${conflict.setting ?? ""}:${conflict.message}`}>{conflict.message}</li>
-      ))}
-    </ul>
+    <div role="alert" data-kiroshi-conflicts="">
+      <ul className="space-y-1 text-xs text-destructive-foreground">
+        {conflicts.map((conflict) => (
+          <li key={`${conflict.code}:${conflict.setting ?? ""}:${conflict.message}`}>{conflict.message}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -217,6 +220,7 @@ export function SettingFieldRow({
   schema,
   value,
   source,
+  severalLayers,
   inUse,
   unsaved,
   conflicts,
@@ -226,6 +230,7 @@ export function SettingFieldRow({
 }: Pick<FieldProps, "schema" | "value" | "disabled" | "onChange"> & {
   readonly settingKey: string;
   readonly source: LayerSource | undefined;
+  readonly severalLayers: boolean;
   /** What applies instead of the saved value while layers need repair, or null when the saved value does. */
   readonly inUse: { readonly value: unknown } | null;
   readonly unsaved: boolean;
@@ -236,6 +241,7 @@ export function SettingFieldRow({
   const label = schema.title ?? settingKey;
   const { Field, below } = fieldFor(schema);
   const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={conflicts.length > 0} onChange={onChange} />;
+  const from = unsaved ? "Not saved yet" : source ? sourceLabel(source, severalLayers) : null;
   const description = [schema.description, limits(schema)].filter(Boolean).join(" ");
   return (
     <SettingsRow
@@ -243,13 +249,31 @@ export function SettingFieldRow({
       description={description || undefined}
       data-kiroshi-setting={settingKey}
       status={
-        <>
-          <span data-kiroshi-setting-source="">{unsaved ? "Not saved yet" : sourceLabel(source)}</span>
-          {inUse ? <span data-kiroshi-setting-in-use="">{inUse.value === undefined ? " · Not in use" : ` · In use: ${show(inUse.value)}`}</span> : null}
-          <ConflictList conflicts={conflicts} />
-        </>
+        from || inUse || conflicts.length > 0 ? (
+          <>
+            {from ? <span data-kiroshi-setting-source="">{from}</span> : null}
+            {inUse ? <span data-kiroshi-setting-in-use="">{`${from ? " · " : ""}${inUse.value === undefined ? "Not in use" : `In use: ${show(inUse.value)}`}`}</span> : null}
+            {onReset ? (
+              <>
+                {" · "}
+                <InlineButton
+                  className="underline"
+                  aria-label={`Undo my change: ${label}`}
+                  disabled={disabled}
+                  onClick={(event) => {
+                    // Undoing removes this button, so the focus stays on the setting.
+                    event.currentTarget.closest<HTMLElement>("[data-kiroshi-setting]")?.focus({ preventScroll: true });
+                    onReset();
+                  }}
+                >
+                  Undo my change
+                </InlineButton>
+              </>
+            ) : null}
+            <ConflictList conflicts={conflicts} />
+          </>
+        ) : null
       }
-      resetAction={onReset ? <SettingResetButton ariaLabel={`Reset ${label} to team default`} tooltip="Reset to team default" disabled={disabled} onClick={onReset} /> : null}
       control={below ? undefined : field}
     >
       {below ? <div className="pt-2">{field}</div> : undefined}

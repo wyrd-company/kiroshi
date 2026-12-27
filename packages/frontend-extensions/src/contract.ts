@@ -146,7 +146,7 @@ export interface ContributionHost {
   openThread(thread: ThreadRef): void;
   /** Opens one of the same plugin's sidebar pages. */
   openPage(pageId: string, location?: Partial<PageLocation>): void;
-  /** Opens `Settings → Plugins`, focused on this plugin's card when available. */
+  /** Opens this plugin's page in `Settings → Plugins`. */
   openSettings?(): void;
   /** Calls a published Kiroshi plugin operation through the host runtime. */
   callOperation?<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>>;

@@ -718,7 +718,7 @@ test("host retains suspended contribution display metadata on revocation and act
 
 test("pluginSettings caches strictly scoped per-plugin settings, updates on configuration events and syncConfiguration, and clears on sign-out", async (t) => {
   const { createLiveActivation, pluginSettingsHref, kiroshiMemoryKey } = await loadActivationHarness(t);
-  assert.equal(pluginSettingsHref("example.git-identity"), "/settings/plugins#plugin=example.git-identity");
+  assert.equal(pluginSettingsHref("example.git-identity"), "/settings/plugins/example.git-identity");
   assert.equal(pluginSettingsHref(), "/settings/plugins");
 
   const origin = "http://127.0.0.1:3780";

@@ -16,7 +16,7 @@ for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", 
 }
 const load = (file) => import(pathToFileURL(join(scratch, file)).href);
 const { applyEdit, declaredEnabled, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
-const { configuredPlugins, createPluginSettings, missingAccess, savedSettings, settingsSnapshot, shownConflicts, shownValues, targetAvailability } = await load("host/plugin-settings.ts");
+const { configuredPlugins, createPluginSettings, grantedRequired, missingAccess, savedSettings, settingsSnapshot, shownConflicts, shownValues, targetAvailability } = await load("host/plugin-settings.ts");
 const { KiroshiOperationError } = await load("host/activation.ts");
 const { createSettingsSectionScope } = await load("frontend-extensions/index.ts");
 
@@ -497,6 +497,7 @@ describe("the settings controller", () => {
     const access = { required: ["config.read", "connection.call:issues"], optional: ["state.read"] };
     assert.deepEqual(missingAccess({ access, userGrants: [] }), access.required);
     assert.deepEqual(missingAccess({ access, userGrants: ["config.read", "connection.call"] }), []);
+    assert.deepEqual(grantedRequired({ access, userGrants: ["config.read", "connection.call", "state.read"] }), ["config.read", "connection.call"], "an optional permission stays approved");
   });
 
   test("a plugin is offline only when reaching a target is all it lacks", () => {
@@ -510,16 +511,16 @@ describe("the settings controller", () => {
 
   test("a permission changes only the user's grants", async () => {
     const { settings, server } = await start();
-    await settings.setGrant(P, "config.read", true);
-    assert.deepEqual(settings.getState().plugins[0].userGrants, ["config.read"]);
-    await settings.setGrant(P, "config.read", false);
+    await settings.setGrants(P, ["config.read", "state.write"], true);
+    assert.deepEqual(settings.getState().plugins[0].userGrants, ["config.read", "state.write"]);
+    await settings.setGrants(P, ["config.read"], false);
     assert.deepEqual(settings.getState().plugins[0].userGrants, []);
     assert.deepEqual(server.requests.slice(-2).map(([method, path, body]) => [method, path, body]), [
-      ["POST", `plugins/${P}/grants`, { access: ["config.read"] }],
+      ["POST", `plugins/${P}/grants`, { access: ["config.read", "state.write"] }],
       ["DELETE", `plugins/${P}/grants`, { access: ["config.read"] }],
     ]);
     server.respond = () => ({ status: 409, body: { error: { message: "not trusted" } } });
-    await settings.setGrant(P, "config.read", true);
+    await settings.setGrants(P, ["config.read"], true);
     assert.equal(settings.getState().grantErrors[P], "not trusted");
   });
 });

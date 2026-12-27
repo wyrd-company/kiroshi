@@ -107,7 +107,7 @@ export function SignInCard({ state }: { state: LiveActivationState }) {
   ) : null;
   if (!pending) {
     return (
-      <SettingsSection title="Kiroshi account" data-kiroshi-account-panel="signed-out">
+      <SettingsSection title="Plugins" data-kiroshi-account-panel="signed-out">
         <SettingsRow
           title="Sign in to use plugins"
           description="Your plugins and your settings for them load after you sign in. Everything else in T3 Code works without it."
@@ -123,7 +123,7 @@ export function SignInCard({ state }: { state: LiveActivationState }) {
   }
   const typing = typingFor === pending.attemptId;
   return (
-    <SettingsSection title="Kiroshi account" data-kiroshi-account-panel="signing-in">
+    <SettingsSection title="Plugins" data-kiroshi-account-panel="signing-in">
       <SettingsRow
         title={
           <span className="inline-flex items-center gap-2">
