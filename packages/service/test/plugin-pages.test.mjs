@@ -215,9 +215,9 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
   const window = await openWindow(t, controller, owner);
   await window.says("Runs nowhere", "Choose where it runs");
   await window.follow("Open");
-  await window.says("It runs nowhere yet.");
+  await window.says("It runs nowhere.");
   window.press("Change where it runs");
-  assert.equal(window.find("button", "Save").disabled, true, "nothing is chosen yet");
+  await window.says("The plugin stays installed and runs nowhere.");
   window.byId(`place-${agentId}`).choose();
   await window.says("What its code can read in the added places", "On server-a, its code can read everything that the account Kiroshi runs under can read there.", "On server-a:");
   const release = window.hold("v1/changes");
@@ -240,6 +240,18 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
   window.press("Save");
   await window.says("Change where it runs", "Kiroshi Controller");
   assert.deepEqual((await records(controller, owner)).bindings, ["managed-1:controller"]);
+
+  // With no place left it stays installed and runs nowhere.
+  window.press("Change where it runs");
+  window.byId("place-controller").choose(false);
+  window.press("Save");
+  await window.says("Change where it runs", "It runs nowhere.");
+  const { pins, bindings } = await records(controller, owner);
+  assert.deepEqual([pins.map(([pluginId]) => pluginId), bindings], [[PLUGIN], []]);
+  window.press("Change where it runs");
+  window.byId("place-controller").choose();
+  window.press("Save");
+  await window.says("Change where it runs", "Kiroshi Controller");
 
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "team", plugins: [PLUGIN] });
   await window.follow("Versions");
