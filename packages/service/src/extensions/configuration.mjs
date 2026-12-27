@@ -104,10 +104,11 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       .sort(([a], [b]) => Number(b) - Number(a))
       .map(([, effective]) => ({ effective, base: baseAt(effective.baseRevision) }));
 
-  function getForSession(user, sessionBaseRevision) {
+  /** What a person's own layers make of a team base revision. It stores nothing. */
+  function evaluate(userId, sessionBaseRevision) {
     const latest = latestBase();
     const targetBase = baseAt(sessionBaseRevision);
-    const entry = personalEntry(user.userId);
+    const entry = personalEntry(userId);
     // Never supply a rollback base newer than the session's pinned base revision.
     const lastValidBase = entry.lastValidBaseRevision <= targetBase.revision ? baseAt(entry.lastValidBaseRevision) : undefined;
     const manifests = manifestSchemas();
@@ -122,6 +123,11 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       grantsByPlugin: {},
       assignedTargetsByPlugin: {},
     });
+    return { latest, targetBase, entry, manifests, evaluated };
+  }
+
+  function getForSession(user, sessionBaseRevision) {
+    const { latest, targetBase, entry, manifests, evaluated } = evaluate(user.userId, sessionBaseRevision);
 
     // When targetBase evaluates cleanly for this user, advance their known-good rollback base
     // monotonically (an older session read must never overwrite a newer adopted base revision)
@@ -256,6 +262,12 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     /** Returns the caller's configuration view, effective values, provenance, timing and conflicts. */
     get(user, sessionBaseRevision) {
       return getForSession(user, sessionBaseRevision);
+    },
+
+    /** Whether a plugin is on for a person now, read without storing anything for them. */
+    isEnabledFor(userId) {
+      const { effective } = evaluate(userId, latestBase().revision).evaluated;
+      return (pluginId) => effective.plugins[pluginId]?.enabled === true;
     },
 
     /** Publishes a new versioned team base layer. Owner-only; rejects invalid or stale revisions. */
