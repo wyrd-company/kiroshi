@@ -3,47 +3,16 @@
 // the working version as they were.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { startAgent } from "../src/agent/runtime.mjs";
-import { packDirectoryToTarball, sha512Integrity } from "../src/plugins/index.mjs";
 import { add, OPERATION, PLUGIN, records, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
+import { startNpm } from "./support/npm.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
-
-/** npm with the packages that `publish` receives, on a local port in place of its own address. */
-async function startNpm(t) {
-  const answers = new Map();
-  const packages = [];
-  const server = createServer((request, response) => {
-    const answer = answers.get(decodeURIComponent(request.url.split("?")[0]));
-    response.writeHead(answer ? 200 : 404, { "Content-Type": "application/json" }).end(answer);
-  });
-  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
-  t.after(() => server.close());
-  const { fetch } = globalThis;
-  t.mock.method(globalThis, "fetch", (input, options) => {
-    const { origin, hostname, pathname, search } = new URL(input);
-    if (origin === "https://registry.npmjs.org" || origin === "https://api.npmjs.org") return fetch(`http://127.0.0.1:${server.address().port}${pathname}${search}`, options);
-    assert.equal(hostname, "127.0.0.1", "this test reaches no other host");
-    return fetch(input, options);
-  });
-  return {
-    publish(directory) {
-      const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-      const { name, version } = manifest;
-      const tarball = packDirectoryToTarball(directory);
-      answers.set(`/${name}/-/${version}.tgz`, tarball);
-      answers.set(`/${name}`, JSON.stringify({ name, "dist-tags": { latest: version }, time: { [version]: "2026-12-20T09:30:00.000Z" }, versions: { [version]: { ...manifest, dist: { tarball: `https://registry.npmjs.org/${name}/-/${version}.tgz`, integrity: sha512Integrity(tarball) } } } }));
-      packages.push({ package: { name } });
-      answers.set("/-/v1/search", JSON.stringify({ total: packages.length, objects: packages }));
-    },
-  };
-}
 
 test("a published plugin is picked from the list and added everywhere in one request, for people who are signed in already and servers that join later", async (t) => {
   const here = await world(t);
