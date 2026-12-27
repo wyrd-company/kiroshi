@@ -96,6 +96,17 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
           <Permissions access={required} allowed={(name) => !missing.includes(name)} />
         </div>
       ) : null}
+      {missing.length > asked.length ? (
+        <SettingsRow
+          title={granted.length > 0 ? "You have not allowed all of this yet" : "You have not allowed this yet"}
+          description="Allow it now, and the plugin works as soon as you turn it on."
+          control={
+            <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} onClick={change(missing, true)}>
+              Allow
+            </Button>
+          }
+        />
+      ) : null}
       {granted.length > 0 ? (
         <SettingsRow
           title="You allowed this"
