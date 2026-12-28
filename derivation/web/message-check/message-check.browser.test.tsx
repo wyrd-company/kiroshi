@@ -143,6 +143,13 @@ const handover = (instance = CODEX): Partial<FakeThread> => {
   const driver = ProviderDriverKind.make(instance);
   return { providerThreads: [{ id: ProviderThreadId.make("provider-thread"), driver, providerInstanceId: instance, providerSessionId: null, appThreadId: ThreadId.make("shipping"), ownerNodeId: null, nativeThreadRef: { driver, nativeId: "native", strength: "strong" }, nativeConversationHeadRef: null, status: "idle", firstRunOrdinal: 1, lastRunOrdinal: 3, handoffIds: [], forkedFrom: null, pendingBackgroundTasks: [], contextUsage: { usedTokens: 250_000, maxTokens: 1_000_000 }, nativeMetadata: null, goal: null, createdAt: AT, updatedAt: AT }] };
 };
+/** Puts the focus on a control. A row takes none until it is drawn. */
+const focusOn = (control: { element(): Element }) =>
+  vi.waitFor(() => {
+    const element = control.element() as HTMLElement;
+    element.focus();
+    expect(document.activeElement).toBe(element);
+  });
 const inMessage = () => editor().element().contains(document.activeElement);
 const limitNotice = () => page.getByText("Usage limit reached", { exact: true });
 
@@ -303,7 +310,7 @@ describe("a message the plugin keeps", () => {
     await using app = await open();
     await send("Not yet");
     await expect.element(choice("Send and wait")).toBeVisible();
-    if (where === "in the choices") (choice("+5").element() as HTMLElement).focus();
+    if (where === "in the choices") await focusOn(choice("+5"));
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(drawn()).toBe(0));
     expect(draftOf()?.prompt).toBe("Not yet");
@@ -500,7 +507,7 @@ describe("a choice", () => {
     const control = app.inside.getByText(name, { exact: true });
     if (how === "a click") await control.click();
     else {
-      (control.element() as HTMLElement).focus();
+      await focusOn(control);
       await userEvent.keyboard(how === "Enter" ? "{Enter}" : " ");
     }
     expect(await app.go()).toEqual({ ok: true });
@@ -886,7 +893,7 @@ describe("a check that is slow or broken", () => {
   it("goes back to the message with Escape in the row that Kiroshi draws", async () => {
     await using _app = await openTeamApp({ plugins: [plugin("silent", () => ({ action: "ask" }))], granted: GRANTED, server: { acceptCommands: true } });
     await send("Say something");
-    (choices("silent").getByRole("button", { name: "Send" }).element() as HTMLElement).focus();
+    await focusOn(choices("silent").getByRole("button", { name: "Send" }));
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to the message");
     await userEvent.keyboard("{Escape}");
@@ -1091,10 +1098,41 @@ describe("a thread that is held already", () => {
     await using app = await open(limited());
     app.example.change(({ held }) => void held.set("shipping", "allowance"));
     await expect.element(choice("Wait")).toBeVisible();
-    (choice("Wait").element() as HTMLElement).focus();
+    await focusOn(choice("Wait"));
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(inMessage()).toBe(true));
     await expect.element(choice("Wait")).toBeVisible();
+  });
+
+  it.each([
+    ["with Escape in a choice that the thread's own choices have too", "+5", "{Escape}"],
+    ["with Escape in the button that puts it back", "Back to the message", "{Escape}"],
+    ["with that button", "Back to the message", "{Enter}"],
+  ])("goes back to the message %s, when its own choices stay in the row", async (_, name, key) => {
+    await using app = await open(limited());
+    app.example.change(({ held }) => void held.set("shipping", "allowance"));
+    await send("One more thing");
+    await expect.element(choices().getByText("Not sent. Opens tomorrow 9:00 AM")).toBeVisible();
+    await focusOn(choice(name));
+    await userEvent.keyboard(key);
+    await expect.element(choices().getByText("Opens tomorrow 9:00 AM", { exact: true })).toBeVisible();
+    await vi.waitFor(() => expect(inMessage()).toBe(true));
+    await settle();
+    expect(inMessage()).toBe(true);
+    await expect.element(choice("Wait")).toBeVisible();
+    expect(draftOf()?.prompt).toBe("One more thing");
+    expect(messages()).toEqual([]);
+  });
+
+  it("goes back to the message after a send, when the thread's own choices stay in the row", async () => {
+    await using app = await open(limited());
+    app.example.change(({ held }) => void held.set("shipping", "allowance"));
+    await send("One more thing");
+    await focusOn(choice("Send and wait"));
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: true }]));
+    await expect.element(choice("Wait")).toBeVisible();
+    await vi.waitFor(() => expect(inMessage()).toBe(true));
   });
 
   it("brings T3 Code's notice back when the plugin fails", async () => {
