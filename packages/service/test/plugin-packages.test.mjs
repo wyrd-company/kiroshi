@@ -2,7 +2,7 @@
 // refusal of older versions, registry-free Agent sync, and startup validation before activation.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -203,6 +203,33 @@ async function startSyntheticRegistry({ authToken = null } = {}) {
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
+
+test("a package that calls itself something else than it was asked for is refused, from every registry", async (t) => {
+  const dir = scratch();
+  const [open, closed] = [await startSyntheticRegistry(), await startSyntheticRegistry({ authToken: "a-token" })];
+  t.after(() => Promise.all([open.close(), closed.close()]));
+  const manager = createPluginManager({ storeDir: join(dir, "controller-plugins"), controllerRuntime: CONTROLLER_RUNTIME });
+  const [asked, version] = ["@ex/links", "1.0.0"];
+  const other = packTarball(makeJsPluginFiles({ name: "@ex/other", version, pluginId: "ex.links" }));
+  for (const registry of [open, closed]) registry.publish(asked, version, other);
+  const integrity = sha512Integrity(other);
+  t.mock.method(globalThis, "fetch", ((real) => (url, options) => (new URL(url).hostname === "127.0.0.1" ? real(url, options) : Promise.resolve(new Response(other))))(globalThis.fetch));
+  const listed = (tarball) => ({ metadata: { name: asked, version, kiroshi: { pluginId: "ex.links" }, dist: { tarball, integrity } } });
+  const cases = [
+    [{ kind: "public-registry", registryUrl: open.registryUrl }],
+    [{ kind: "private-registry", registryUrl: closed.registryUrl, authToken: "a-token" }],
+    [{ kind: "public-registry", registryUrl: "https://registry.npmjs.org" }, listed("https://registry.npmjs.org/links.tgz")],
+    [{ kind: "github-organization", organization: "ex" }, listed("https://npm.pkg.github.com/links.tgz")],
+  ];
+  for (const [source, more] of cases) {
+    await assert.rejects(manager.stagePackage(OWNER, { ...source, packageName: asked, version }, more), (error) => {
+      assert.deepEqual([error.code, error.details.reason, error.details.names], ["refused", "invalid_package", [asked]], error.message);
+      assert.match(error.message, /`@ex\/links` calls itself `@ex\/other`/u);
+      return true;
+    });
+  }
+  assert.deepEqual(readdirSync(join(dir, "controller-plugins", "staging")), [], "nothing of it stays");
+});
 
 test("installs from public registry, private registry and local directory with lifecycle scripts permanently disabled and zero automatic activation", async () => {
   const dir = scratch();

@@ -529,7 +529,12 @@ export function createPluginManager({
         }
 
         const { manifest } = validated;
-        if (metadata && (manifest.packageName !== metadata.name || manifest.version !== metadata.version || manifest.pluginId !== metadata.kiroshi.pluginId)) {
+        // A folder is asked for no name. A registry that gives another package than it was asked for would put it into this one's place.
+        const { name: asked } = fetched.primary;
+        if (asked !== null && manifest.packageName !== asked) {
+          throw new PluginLifecycleError(409, "refused", `The package that came for \`${asked}\` calls itself \`${manifest.packageName}\`, so it is not the one that was asked for.`, { reason: "invalid_package", names: [asked] });
+        }
+        if (metadata && (manifest.version !== metadata.version || manifest.pluginId !== metadata.kiroshi.pluginId)) {
           throw new PackageSourceError("invalid_package", "The package does not hold the listed plugin release.");
         }
         if (!satisfiesRange(controllerRuntime.hostApi, manifest.hostApi)) {
