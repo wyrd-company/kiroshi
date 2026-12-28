@@ -230,7 +230,21 @@ Validate your `package.json`, frontend contribution declarations, and API payloa
 
 ## 5. Publish it, and tell owners what is new
 
-Add the keyword `kiroshi-plugin` to your `package.json`, so service owners find the plugin under **Add plugin**, and publish it on npm. When you publish a newer version under the `latest` tag, Kiroshi offers it to the owners who installed the plugin from npm.
+Add the keyword `kiroshi-plugin` to your `package.json`, so service owners find the plugin under **Add plugin**, and publish it on npm. When you publish a newer version under the `latest` tag, Kiroshi offers it to the owners who installed the plugin from there.
+
+To keep a plugin inside your GitHub organization, publish it in GitHub's npm registry instead. Name the package after the organization, in lowercase, and point it there:
+
+```json
+{
+  "name": "@acme-robotics/kiroshi-robot-logs",
+  "keywords": ["kiroshi-plugin"],
+  "publishConfig": { "registry": "https://npm.pkg.github.com" }
+}
+```
+
+The keyword is needed there too, because GitHub leaves the `kiroshi` manifest out of what it says of a package, and Kiroshi downloads only the packages that have the keyword. An owner sees the plugin once they [add the organization](manage-plugins-and-policies.md#list-the-plugins-of-a-github-organization). GitHub's [guide to its npm registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry) says how to log in, and how a workflow publishes with its own token.
+
+A package can be 16 MB large, on npm and on GitHub.
 
 Pack a `CHANGELOG.md` with a heading for each version. Before an update, an owner reads the sections between their version and yours:
 

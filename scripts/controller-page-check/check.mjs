@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks] [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks|sources|source-failures] [--docs]
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,7 +13,7 @@ import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs"
 import { PEOPLE, startWorld } from "./world.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks] [--docs]");
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks|sources|source-failures] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -860,6 +860,7 @@ async function sourceFailures(world, ana) {
   world.later();
   await open("GitHub needs another token for acme-robotics");
   await ana.shoot("sources-token-refused");
+  await ana.ab("screenshot", join(out, "sources-token-refused-closer.png"));
   await ana.press("button", "Enter another token for acme-robotics", "It stays in use until the other one works.");
   await ana.shoot("source-token", { full: false });
   await ana.ab("fill", "#source-token", "another-made-up-token");
@@ -894,6 +895,8 @@ try {
       ["settings.gif", "controller-plugin-settings.gif"],
       ["step-computer-light.png", "controller-plugin-step.png"],
       ["step.gif", "controller-plugin-step.gif"],
+      ["sources.gif", "controller-add-organization.gif"],
+      ["sources-token-refused-closer.png", "controller-organization-token.png"],
       ["servers-computer-light.png", "controller-servers.png"],
       ["people-computer-light.png", "controller-people.png"],
       ["plugin-people-computer-light.png", "controller-plugin-people.png"],

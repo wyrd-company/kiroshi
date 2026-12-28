@@ -5,7 +5,7 @@ product: kiroshi
 
 # Keep credentials in OpenBao
 
-A plugin can call an outside service with a credential that a service owner enters for everyone. Connect the Controller to OpenBao, and Kiroshi keeps each credential there. You can then replace or withdraw one in OpenBao, and OpenBao's audit log can show each use. HashiCorp Vault works the same way.
+A plugin can call an outside service with a credential that a service owner enters for everyone, and Kiroshi lists the plugins of a GitHub organization with a token. Connect the Controller to OpenBao, and Kiroshi keeps each credential and token there. You can then replace or withdraw one in OpenBao, and OpenBao's audit log can show each use. HashiCorp Vault works the same way.
 
 Without OpenBao, the Controller keeps each credential in a file in its state folder that only its own account can read.
 
@@ -72,6 +72,8 @@ bao kv metadata get -mount=kv kiroshi/connections/<connection>
 ```
 
 The credential has the key `credential`. The key `kiroshi-write` beside it holds a random ID, by which Kiroshi recognizes what it wrote itself. Kiroshi never shows a credential after it was entered.
+
+The [token of a GitHub organization](manage-plugins-and-policies.md#list-the-plugins-of-a-github-organization) is kept the same way, at `kiroshi/github/<organization>` with the key `token`. Everything below holds for it as well. Its dialogs are on **Add a plugin**.
 
 ## Use a secret that is already in OpenBao
 

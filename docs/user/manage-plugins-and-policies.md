@@ -22,7 +22,7 @@ To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.
 
 The recording chooses **Add plugin** on an empty start page, **View** beside Issue Links in the list, and **Add Issue Links**. The plugin's page then shows it running on the Kiroshi Controller and on the server studio.
 
-1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm, with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
+1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm and those of the [GitHub organizations you added](#list-the-plugins-of-a-github-organization), with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
 2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
 3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
@@ -32,6 +32,35 @@ The recording chooses **Add plugin** on an empty start page, **View** beside Iss
 ![The Add plugin screen with Required selected, showing which settings people will be asked for](assets/controller-add-plugin.png)
 
 When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
+
+### List the plugins of a GitHub organization
+
+![Adding the GitHub organization acme-robotics with a token, then its plugin Robot Logs, until it runs on the Controller and one server](assets/controller-add-organization.gif)
+
+The recording chooses **Add GitHub organization** on **Add a plugin**, enters the name acme-robotics and a token, and chooses **Add organization**. The list then shows the organization's plugins before those from npm. **View** beside Robot Logs and **Add Robot Logs** add it as any other plugin.
+
+An organization can keep plugins for itself in GitHub's npm registry. GitHub gives them only to someone with a token, also when they are public.
+
+1. On GitHub, create a [classic token](https://github.com/settings/tokens/new?scopes=read:packages&description=Kiroshi) with the scope `read:packages` and nothing else. Its owner has to be able to read the organization's packages. When your organization uses single sign-on, authorize the token for it.
+2. On **Plugins**, choose **Add plugin**, then **Add GitHub organization**.
+3. Enter the organization's name as it is in its address on GitHub, and the token. With OpenBao, choose **Use one that is in OpenBao already** to name where the token is instead.
+4. Choose **Add organization**. Kiroshi lists the packages with the token first, and keeps it only when that works.
+
+The list shows each npm package of the organization whose `package.json` has `kiroshi-plugin` among its `keywords`. To find one without the keyword, type its full name, such as `@acme-robotics/kiroshi-robot-logs`. Nothing proves which repository a package on GitHub was built from, so its publisher is all you have to go by.
+
+A plugin gets newer versions only from where it came from. A package with the same name on npm is another plugin to Kiroshi, and the list shows both.
+
+Kiroshi sends the token to `api.github.com` and `npm.pkg.github.com` and to no other address. It keeps the token in OpenBao when the Controller is connected to one, as [Keep credentials in OpenBao](keep-secrets-in-openbao.md) describes, and otherwise in a file that only its own account can read.
+
+![The page saying that GitHub needs another token for acme-robotics, with a button to enter one, above the plugins from npm](assets/controller-organization-token.png)
+
+| What the page says | What to do |
+| --- | --- |
+| **GitHub needs another token** | GitHub no longer accepts the token, or it is gone from OpenBao. Create another one and choose **Enter another token**. To replace a token before it expires, choose **Token** beside the organization's name. The one in use stays until the other one works |
+| The organization **is not available right now** | GitHub does not answer, or wants no more requests for a while. Choose **Try again** later. The other sources stay listed |
+| The organization **has no plugin to list** | None of its packages has the keyword. Add it and publish the package again, or type the package's full name |
+
+To remove an organization, choose the cross beside its name. Its plugins leave the list, and the ones you installed keep working without updates. Kiroshi deletes the token that it kept. Delete the token on GitHub too when nothing else uses it.
 
 ### See whether a plugin works and change where it runs
 
@@ -129,7 +158,7 @@ To change the credential, choose **Replace it**. **Remove** ends the connection 
 
 The recording chooses **Update to 1.3.0** beside Issue Links on the start page, reads what is new and what the new version can do, and chooses **Update to 1.3.0** below it. The plugin's page then shows the new version running on the Kiroshi Controller and on two servers.
 
-Kiroshi looks for a newer version of each plugin that came from npm when it starts, every six hours, and when a service owner opens the start page. When npm asks Kiroshi to wait, it waits for as long as npm says. Only service owners are told.
+Kiroshi looks for a newer version of each plugin that came from npm or from one of your GitHub organizations when it starts, every six hours, and when a service owner opens the start page. When npm or GitHub asks Kiroshi to wait, it waits for as long as they say. Only service owners are told.
 
 ![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
 
@@ -143,7 +172,7 @@ When the new version does not fit your setup, the page says so and nothing chang
 
 - **A server cannot run it.** The page names the server and what it lacks. Update that server, or choose **Stop on** the server **and update** to stop the plugin there and update it everywhere else. A plugin that ran everywhere then runs only in the places that are left, and you choose servers you add later on its page. When one of your own [policies](#2-bind-plugins-to-targets-with-policies) runs the plugin there, change that policy first.
 - **It does not accept some of your team settings.** Under **Your team settings**, remove each one or set another value. They are published with the update.
-- **npm does not answer, or the new version's code does not start.** The installed version keeps working.
+- **npm or GitHub does not answer, or the new version's code does not start.** The installed version keeps working.
 
 ![The page for an update that the server build box cannot run, because its Node.js is too old](assets/controller-update-unfit.png)
 
@@ -153,7 +182,7 @@ To install a package from a local folder or another registry, or a newer version
 
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
 
-1. **Find a published plugin (`GET /api/plugin-catalog`):** lists the npm packages with the keyword `kiroshi-plugin`, with who published each. Add `?query=<words>` to search, or give an exact package name.
+1. **Find a published plugin (`GET /api/plugin-catalog`):** lists the npm packages with the keyword `kiroshi-plugin`, with who published each. Add `?query=<words>` to search, or give an exact package name. With `Kiroshi-Api-Version: 1.3` it also lists the plugins of the GitHub organizations you added, and `&source=github:<organization>` or `&source=npm` asks one source alone. Each source has a state: `listed`, `unreachable`, or `refused` when GitHub does not accept its token.
 2. **Stage the package (`POST /api/plugins/stage`):** send the `source`, `packageName` and `version` of a listed plugin. For a package that is not listed, name a public registry, private registry (with in-memory Bearer auth and redirects refused), or local directory. Kiroshi fetches or packs the package, checks SHA-512 integrity, validates the `kiroshi` manifest, and executes none of its code. The answer's `places` say whether the plugin can run on the Controller and on each approved Agent, and `exposure` says what its code can read there.
 3. **Add it (`POST /api/plugins/add`):** trusts and pins the version, runs it in the places you choose, sets who uses it, and approves its required permissions for you, as one change. Before anything changes, Kiroshi checks dependencies and target compatibility and loads the backend once in a disposable worker on the Controller.
 
@@ -195,6 +224,19 @@ To install a newer version of a plugin, [update it](#update-a-plugin-through-the
 To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
 
 A plugin that begins to fit an Agent later waits there as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
+
+### Manage GitHub organizations through the API
+
+These requests need a service owner and `Kiroshi-Api-Version: 1.3`. No answer holds a token.
+
+| Request | What it does |
+| --- | --- |
+| `GET /api/plugin-sources` | Lists the sources, how each token is kept, and where the next one goes (`keepsTokens`) |
+| `POST /api/plugin-sources` | Adds an organization with `{"organization":"<name>","token":{"value":"<token>"}}`. For a token that OpenBao holds, send `{"path":"<path>","key":"<key>"}` as the `token`, with a `mount` when it is another than Kiroshi's |
+| `PUT /api/plugin-sources/<organization>` | Gives it another token, as `{"token":{"value":"<token>"}}` |
+| `DELETE /api/plugin-sources/<organization>` | Removes it and the token that Kiroshi wrote |
+
+Kiroshi refuses with `source_refused` when GitHub knows no such organization or the token cannot read its packages, with `source_exists` or `unknown_source` when the organization is among the sources already or is none of them, and with the [reasons for a secret](keep-secrets-in-openbao.md#when-kiroshi-refuses-a-credential) when it cannot keep or read the token. When GitHub does not answer, the reason is `source_unreachable`. Nothing changes in each case, and the token in use stays.
 
 ### Update a plugin through the API
 
