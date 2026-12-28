@@ -27,6 +27,14 @@ export default {
       to: "apps/web/src/kiroshi/frontend-extensions",
     },
     {
+      id: "runtime/setting-text",
+      purpose: "runtime",
+      reason: "Plugin settings use the Controller's string formats and whole-value pattern rule.",
+      kind: "add",
+      from: "packages/service-contract/src/setting-text.ts",
+      to: "apps/web/src/kiroshi/setting-text.ts",
+    },
+    {
       id: "runtime/host",
       purpose: "runtime",
       reason: "Kiroshi's host entry point, retention, name, notice and mark.",

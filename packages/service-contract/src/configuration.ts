@@ -3,7 +3,10 @@
 // invalid revision rollback and visible conflict details. Pure and dependency-free.
 import { PLUGIN_ID_PATTERN } from "./schema.generated.ts";
 import type { AccessName, ApiVersion, ConfigReadResult, PluginId } from "./schema.generated.ts";
+import { FORMAT_RULES, wholeValue, type StringFormat } from "./setting-text.ts";
 import { acceptsVersion } from "./versions.ts";
+
+export type { StringFormat } from "./setting-text.ts";
 
 export const BASE_LAYER_ID = "base" as const;
 export const LAYER_ID_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/u;
@@ -15,8 +18,6 @@ export const MAX_PERSONAL_LAYERS = 32;
 export type SettingType = "string" | "number" | "integer" | "boolean" | "array" | "object";
 export type LayerKind = "base" | "personal";
 
-/** What a string holds. `email` and `uri` are checked, and `multiline` only gives a taller input. */
-export type StringFormat = "email" | "uri" | "multiline";
 /** The value of a person's sign-in that an empty form starts with. */
 export type SettingSuggestion = "account.name" | "account.email";
 
@@ -1123,15 +1124,6 @@ function validateLayerStructure(
   };
 }
 
-/** The checked string formats. */
-const FORMATS: Readonly<Partial<Record<StringFormat, { readonly pattern: RegExp; readonly name: string }>>> = {
-  email: { pattern: /^[^\s@]+@[^\s@]+$/u, name: "an email address" },
-  uri: { pattern: /^[A-Za-z][A-Za-z0-9+.-]*:\S+$/u, name: "an address with its scheme, such as https://example.com" },
-};
-
-/** The expression a whole value has to match. Throws when `pattern` is no regular expression. */
-const wholeValue = (pattern: string): RegExp => new RegExp(`^(?:${pattern})$`, "u");
-
 /** A value that has to match a setting's pattern. Every cheaper rule accepts it already. */
 export interface PatternCheck {
   readonly expression: RegExp;
@@ -1173,7 +1165,7 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
   if (typeof value === "string") {
     if (schema.minLength !== undefined && value.length < schema.minLength) refuse(`${subject()} must be at least ${schema.minLength} characters.`);
     if (schema.maxLength !== undefined && value.length > schema.maxLength) refuse(`${subject()} must be at most ${schema.maxLength} characters.`);
-    const format = schema.format === undefined ? undefined : FORMATS[schema.format];
+    const format = schema.format === undefined ? undefined : FORMAT_RULES[schema.format];
     if (format !== undefined && !format.pattern.test(value)) refuse(`${subject()} must be ${format.name}.`);
     if (schema.pattern !== undefined && problems.length === 0) {
       const mismatch = `${subject()} does not have the form it needs.${schema.patternHint === undefined ? "" : ` ${schema.patternHint}`}`;

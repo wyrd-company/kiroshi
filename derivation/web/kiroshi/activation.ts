@@ -23,7 +23,7 @@ import { setKiroshiDefinitions } from "./registry-store.ts";
 export const KIROSHI_CONFIG_PATH = "/kiroshi-config.json";
 export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
-export const KIROSHI_API_VERSION = "1.2";
+export const KIROSHI_API_VERSION = "1.3";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
 
 /** Where the window keeps its session, its last account and its pending sign-in with one Controller. */
