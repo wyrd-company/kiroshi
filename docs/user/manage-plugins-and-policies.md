@@ -147,12 +147,14 @@ Kiroshi keeps these values as plain text. A password or a token belongs in a con
 A plugin that calls an outside service, such as an issue tracker, shows it in **Settings** under **Connections**. Only service owners see it, and only this plugin can use it.
 
 1. Enter the **Address** of the service, with `https://` or `http://`. Every machine that runs the plugin calls the service from there and has to reach the address. `http://localhost:<port>` means the machine that makes the call, which for a plugin on a server is that server's own.
-2. When the service needs a credential, such as an access token, choose **Enter it here** and paste it. Kiroshi sends it as a bearer token with each call and never shows it again. When Kiroshi is [connected to OpenBao](keep-secrets-in-openbao.md), it keeps the credential there, or you choose **Use one that is in OpenBao already** and enter its path and key.
+2. When the service needs a credential, such as an access token, choose **Enter it here** and paste it. Kiroshi sends it as a bearer token with each call of a version that asks for one, and never shows it again. When Kiroshi is [connected to OpenBao](keep-secrets-in-openbao.md), it keeps the credential there, or you choose **Use one that is in OpenBao already** and enter its path and key.
 3. Choose **Save connection**. The plugin can call the service at once.
 
 You need no other setting for the address: saving it allows Kiroshi to call it for this connection. Kiroshi still refuses its own address and addresses that it never calls, such as `http://169.254.169.254`, and it follows no redirect, so enter the address that the service answers at. When a name leads to such an address later, the plugin's calls fail. Prefer `https://`: with `http://`, whoever controls the name can send the calls and the credential to another machine.
 
 To change the credential, choose **Replace it**. **Remove** ends the connection and deletes the credential that Kiroshi keeps.
+
+An update of a plugin can stop asking for a credential, for example when Kiroshi signs its calls instead. The form then asks for none, and Kiroshi neither reads nor sends the one that it has stored. That one stays, so a version that asks for a credential again gets it, at the address that is saved by then. To delete it and keep the address, send `"credential": null` with the address to `PUT /api/plugins/<plugin-id>/connections/<name>`.
 
 A plugin can have Kiroshi sign the calls of a connection. The service then learns who uses the plugin, by their name and by how your sign-in provider identifies them, and whether a person, an agent, a job or a trigger began each call. The form does not say which connections are signed, so ask the plugin's author or read `kiroshi.connections` in its `package.json`. [Check who began a call to your service](signed-calls.md) says what is sent.
 
