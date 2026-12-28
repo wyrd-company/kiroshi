@@ -237,6 +237,8 @@ test("turning a plugin off for one person leaves another person's views, tools a
     assert.equal(enabled.status, 201, JSON.stringify(enabled.body));
     jobs.set(session, enabled.body.instanceId);
   }
+  const { plugin, publish, save } = requests(controller, ana);
+  assert.deepEqual((await plugin(ana, "example.digest")).people, { using: 3, total: 3 }, "a broad grant covers the required scoped permission in the count");
   /** Whether each person has the plugin's view and its tool, and how its latest background run ended for them. */
   const has = async () => {
     time += 5_000;
@@ -248,7 +250,6 @@ test("turning a plugin off for one person leaves another person's views, tools a
       return [views.length, (await listed.json()).result.tools.length, records.toSorted((a, b) => a.dueAt.localeCompare(b.dueAt)).at(-1).state];
     }));
   };
-  const { plugin, publish, save } = requests(controller, ana);
   const [works, off] = [[1, 1, "completed"], [0, 0, "denied"]];
   assert.deepEqual(await has(), [works, works]);
   assert.equal((await save(ben, { "example.digest": { enabled: false } })).status, 200);

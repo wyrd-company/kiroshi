@@ -50,7 +50,10 @@ export function createPluginRoutes({
   /** Everyone who has an account, with whether a plugin is on for them and what they approved. */
   const people = () => accounts.people().map(({ user: { userId } }) => ({ userId, isOn: configuration.isEnabledFor(userId), grants: plugins.getUserGrantMap(userId) }));
   // A person uses a plugin that is on for them once they allow what it requires.
-  const uses = ({ pluginId, pinned }) => ({ isOn, grants }) => isOn(pluginId) && pinned.manifest.access.required.every((access) => grants[pluginId]?.includes(access));
+  const uses = ({ pluginId, pinned }) => ({ isOn, grants }) => {
+    const granted = grants[pluginId] ?? [];
+    return isOn(pluginId) && pinned.manifest.access.required.every((access) => hasHostOperationAccess(access, granted));
+  };
   const catalog = createCatalogApi({ npm, adding, plugins, peopleUsing: (entry) => people().filter(uses(entry)), authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
