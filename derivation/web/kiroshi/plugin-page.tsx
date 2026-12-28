@@ -17,6 +17,7 @@ import { useContributionFailures, type ContributionFailure } from "./contributio
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
 import { accountSuggestions, grantedRequired, lockedSettingKeys, missingAccess, needsRepair, needsSetup, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { PluginUpdateLink, useShowPluginUpdates } from "./plugin-updates.tsx";
 import { useKiroshiRegistry } from "./registry.ts";
 import { SetupForm } from "./required-setup.tsx";
 import { ConflictList } from "./settings-fields.tsx";
@@ -131,14 +132,22 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
 }
 
 /** The version in use and every place it runs, with what stops it there. */
-function AboutSection({ plugin, places, owner }: { plugin: InstalledPlugin; places: readonly Placement[]; owner: boolean }) {
+function AboutSection({ plugin, places, owner, showUpdates }: { plugin: InstalledPlugin; places: readonly Placement[]; owner: boolean; showUpdates: boolean }) {
   const publisher = publisherOf(plugin);
   return (
     <SettingsSection title="About" data-kiroshi-about="">
-      <ul className="space-y-2.5 px-3 py-3 text-sm sm:px-4 [&>li]:flex [&>li]:items-start [&>li]:gap-2 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+      <ul className="space-y-2.5 px-3 py-3 text-sm sm:px-4 [&>li]:flex [&>li]:items-start [&>li]:gap-2 [&>li>svg]:mt-0.5 [&>li>svg]:size-4 [&>li>svg]:shrink-0 [&>li>svg]:text-muted-foreground">
         <li>
           <PackageIcon aria-hidden="true" />
-          <span className="min-w-0 wrap-anywhere">{`Version ${plugin.version}${publisher ? `, by ${publisher}` : ""}`}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="wrap-anywhere">{`Version ${plugin.version}${publisher ? `, by ${publisher}` : ""}`}</span>
+            {showUpdates && plugin.update ? (
+              <>
+                <span className="wrap-anywhere text-muted-foreground">{`${plugin.update.version} is available.`}</span>
+                <PluginUpdateLink pluginId={plugin.pluginId} />
+              </>
+            ) : null}
+          </div>
         </li>
         {places.map((place) => {
           // A place reports a plugin that nobody trusts any more as one it is still installing.
@@ -307,6 +316,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
     if (focused.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
   });
 
+  const showUpdates = useShowPluginUpdates(activation, settings);
   if (!row) {
     return (
       <Banner
@@ -370,7 +380,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
         </>
       )}
       {plugin ? <AccessSection plugin={plugin} asked={settingUp ? missingAccess(plugin) : asked} disabled={disabled} error={waiting || settingUp ? undefined : problem} /> : null}
-      {plugin ? <AboutSection plugin={plugin} places={placesOf(plugin, activation.serverConnections)} owner={activation.user?.owner === true} /> : null}
+      {plugin ? <AboutSection plugin={plugin} places={placesOf(plugin, activation.serverConnections)} owner={activation.user?.owner === true} showUpdates={showUpdates} /> : null}
     </div>
   );
 }

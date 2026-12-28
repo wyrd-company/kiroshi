@@ -19,6 +19,7 @@ import { pluginSettings } from "./settings-parts.tsx";
 import validation from "./settings-validation.fixture.json";
 import { KiroshiPluginsNavItem, KiroshiPluginsSettingsPage } from "./settings-page.tsx";
 import { KiroshiSidebarLine } from "./sign-in.tsx";
+import { KiroshiSetup } from "./setup-first.tsx";
 import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
 import { useSidebarFields } from "../sidebar/fields.tsx";
 import { KiroshiSidebarRegion } from "../sidebar/views.tsx";
@@ -31,6 +32,7 @@ const onController = { target: { kind: "controller" }, status: "active", paired:
 interface Installed {
   readonly pluginId: string;
   userGrants: string[];
+  update?: { readonly version: string } | null;
   readonly [key: string]: unknown;
 }
 
@@ -48,7 +50,7 @@ function team() {
   ];
 }
 
-function fakeController({ owner = false, plugins = team() as Installed[] } = {}) {
+function fakeController({ owner = false, userId = "ana", plugins = team() as Installed[] } = {}) {
   const world = {
     plugins,
     off: new Set(["deploy-status"]),
@@ -64,6 +66,9 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     down: false,
     revision: 1,
     requests: [] as string[],
+    pluginAnswers: [] as string[],
+    pluginError: false,
+    holdPluginAnswer: undefined as (() => Promise<void>) | undefined,
   };
   const configuration = () => {
     const effective = Object.fromEntries(world.plugins.map(({ pluginId }) => [pluginId, { enabled: !world.off.has(pluginId), settings: {} as Record<string, unknown>, provenance: { enabled: null, settings: {} } }]));
@@ -85,7 +90,7 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
       conflicts: world.conflicts,
     };
   };
-  const user = { userId: "ana", name: "Ana Lee", email: "ana@example.com", owner };
+  const user = { userId, name: "Ana Lee", email: "ana@example.com", owner };
   const answer = async (input: unknown, init?: RequestInit) => {
     const { pathname } = new URL(String(input), CONTROLLER);
     const method = init?.method ?? "GET";
@@ -95,7 +100,14 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     if (pathname === "/api/auth/session") return json({ user });
     if (pathname === "/api/auth/sign-out") return json({});
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [], waitingServers: world.waiting });
-    if (pathname === "/api/plugins") return json({ plugins: world.plugins });
+    if (pathname === "/api/plugins") {
+      if (world.pluginError) return json({ error: { message: "Cannot read plugins" } }, 500);
+      const plugins = owner ? world.plugins : world.plugins.map(({ update: _, ...plugin }) => plugin);
+      world.pluginAnswers.push(JSON.stringify(plugins));
+      const response = json({ plugins });
+      await world.holdPluginAnswer?.();
+      return response;
+    }
     if (pathname === "/api/configuration/preview" || pathname === "/api/configuration/personal") {
       const { expectedRevision, layers } = JSON.parse(String(init?.body)) as { expectedRevision?: number; layers: typeof world.layers };
       const conflicts = world.validate(layers);
@@ -148,11 +160,28 @@ function openSettings(path = "/settings/plugins", { beside = null, bare = false,
 }
 
 let controller = fakeController();
+let receive: ((message: object) => void) | undefined;
+let sent: { type: string; topic: string; subscriptionId: string }[] = [];
 const globals = [
   stubGlobal("fetch", (input: unknown, init?: RequestInit) => controller.answer(input, init)),
-  // No events: the page has to be right from what it loads.
-  stubGlobal("WebSocket", class { addEventListener() {} send() {} close() {} }),
+  stubGlobal("WebSocket", class {
+    constructor() { sent = []; }
+    addEventListener(type: string, listener: (event: { data: string }) => void) {
+      if (type === "message") receive = (message) => listener({ data: JSON.stringify(message) });
+    }
+    send(message: string) { sent.push(JSON.parse(message)); }
+    close() {}
+  }),
 ];
+
+function connectPluginsTopic() {
+  receive!({ type: "welcome", apiVersion: "1.3" });
+  const subscription = sent.find(({ type, topic }) => type === "subscribe" && topic === "plugins");
+  expect(subscription).toBeDefined();
+  const { subscriptionId } = subscription!;
+  receive!({ type: "subscribed", subscriptionId });
+  return (change: string, pluginId: string) => receive!({ type: "event", subscriptionId, event: { topic: "plugins", change, pluginId } });
+}
 afterAll(() => globals.forEach((stubbed) => stubbed[Symbol.dispose]()));
 // The runtime takes the window's fetch when it is made. It is one for the window, so each test signs in to it again.
 const activation = getKiroshiActivation();
@@ -532,6 +561,139 @@ it("shows the line in the sidebar only while there is a sign-in to start", async
   await signIn();
   await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
   expect(line()).toBeNull();
+});
+
+it("shows owners new versions in the sidebar, list and plugin page, and clears them on a plugins event", async () => {
+  const plugins: Installed[] = team();
+  await signIn({ owner: true, plugins });
+  await using screen = await openSettings();
+  const line = () => screen.container.querySelector("[data-kiroshi-sidebar-line]");
+  const notice = () => screen.container.querySelector("[data-kiroshi-update-notice]");
+  await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
+
+  // The Controller found a version between the first GET and the subscription acknowledgement.
+  const branchNames = plugins.find(({ pluginId }) => pluginId === "branch-names")!;
+  branchNames.update = { version: "1.3.0" };
+  const change = connectPluginsTopic();
+  const title = "<b>Branch</b> Names 1.3.0 is available";
+  await vi.waitFor(() => expect(line()?.textContent).toContain(title));
+  expect(notice()?.textContent).toContain(title);
+  expect(notice()?.querySelector("b")).toBeNull();
+  expect(line()?.querySelector("b")).toBeNull();
+  for (const link of screen.getByRole("link", { name: "Review update", exact: true }).elements()) {
+    expect(link).toHaveAttribute("href", `${CONTROLLER}/controller/plugins/branch-names/update`);
+    expect(link).toHaveAttribute("target", "_blank");
+  }
+  expect(screen.getByRole("link", { name: "Review update", exact: true }).elements()).toHaveLength(2);
+  expect(screen.container.querySelector('[data-kiroshi-plugin="branch-names"] [data-slot="badge"]')?.textContent).toBe("Update");
+
+  const issueLinks = plugins[0]!;
+  issueLinks.update = { version: "1.3.0" };
+  change("update_changed", issueLinks.pluginId);
+  await vi.waitFor(() => expect(line()?.textContent).toContain("2 plugin updates"));
+  expect(notice()?.textContent).toContain("2 plugin updates are available");
+  expect(notice()?.textContent).toContain("Issue Links and <b>Branch</b> Names");
+  expect(screen.getByRole("link", { name: "Review updates", exact: true }).elements().map((link) => link.getAttribute("href"))).toEqual([
+    `${CONTROLLER}/controller`, `${CONTROLLER}/controller`,
+  ]);
+
+  await screen.getByRole("link", { name: "Settings: Issue Links" }).click();
+  await expect.element(screen.getByText("1.3.0 is available.", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Review update", exact: true })).toHaveAttribute("href", `${CONTROLLER}/controller/plugins/issue-links/update`);
+  Object.assign(issueLinks, { version: "1.3.0", update: null });
+  branchNames.update = null;
+  change("updated", issueLinks.pluginId);
+  await expect.element(screen.getByText("Version 1.3.0, by northwind")).toBeVisible();
+  expect(line()).toBeNull();
+  expect(notice()).toBeNull();
+  await expect.element(screen.getByRole("link", { name: /Review updates?/ })).not.toBeInTheDocument();
+});
+
+it("gives setup priority in the sidebar, and removes update notices during setup first or sign-out", async () => {
+  const plugins: Installed[] = team();
+  plugins[0]!.update = { version: "1.3.0" };
+  const incomplete = { finished: false, missing: { settings: [], access: ["thread.read"] } };
+  const required = plugins[1]!;
+  Object.assign(required, { setup: { ...incomplete, first: false } });
+  await signIn({ owner: true, plugins });
+  await using screen = await openSettings("/settings/plugins", { beside: <KiroshiSetup /> });
+  const line = () => screen.container.querySelector("[data-kiroshi-sidebar-line]");
+  const notice = () => screen.container.querySelector("[data-kiroshi-update-notice]");
+  await expect.element(screen.getByText("Issue Links 1.3.0 is available")).toBeVisible();
+  expect(line()?.textContent).toContain("Set up Deploy Status");
+
+  Object.assign(required, { setup: { ...incomplete, first: true } });
+  receive!({ type: "event", event: { topic: "configuration" } });
+  await expect.element(screen.getByRole("heading", { name: "Set up Deploy Status", level: 1 })).toBeVisible();
+  expect(notice()).toBeNull();
+  expect(screen.container.querySelector("[data-kiroshi-sidebar-line=update]")).toBeNull();
+  expect(screen.container.querySelector('a[href$="/update"]')).toBeNull();
+
+  await activation.signOut();
+  await expect.element(screen.getByText("Sign in to use plugins")).toBeVisible();
+  expect(line()?.textContent).toContain("Sign in to Kiroshi");
+  expect(notice()).toBeNull();
+
+  // The same window then signs in with a session that gets no update field from the Controller.
+  await signIn({ plugins });
+  await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
+  expect(controller.world.pluginAnswers.length).toBeGreaterThan(0);
+  expect(controller.world.pluginAnswers.every((answer) => !answer.includes('"update"'))).toBe(true);
+  expect(notice()).toBeNull();
+  expect(screen.container.querySelector('a[href$="/update"]')).toBeNull();
+});
+
+it("drops an update notice if the plugin list cannot be read and shows new results when it answers again", async () => {
+  const plugins: Installed[] = team();
+  plugins[0]!.update = { version: "1.3.0" };
+  await signIn({ owner: true, plugins });
+  await using screen = await openSettings("/settings/general");
+  const title = screen.getByText("Issue Links 1.3.0 is available");
+  await expect.element(title).toBeVisible();
+  const change = connectPluginsTopic();
+
+  controller.world.pluginError = true;
+  change("updated", plugins[0]!.pluginId);
+  await expect.element(title).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Cannot read plugins")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: "Review update" })).not.toBeInTheDocument();
+
+  controller.world.pluginError = false;
+  plugins[0]!.update = { version: "1.4.0" };
+  change("update_changed", plugins[0]!.pluginId);
+  await expect.element(screen.getByText("Issue Links 1.4.0 is available")).toBeVisible();
+});
+
+it("discards a late update answer from the owner's session after the window changes account", async () => {
+  const plugins: Installed[] = team();
+  plugins[0]!.update = { version: "1.3.0" };
+  await signIn({ owner: true, plugins });
+  await using screen = await openSettings();
+  await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
+  expect(screen.container.querySelector("[data-kiroshi-update-notice]")?.textContent).toContain("1.3.0");
+
+  const held = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  controller.world.holdPluginAnswer = () => {
+    requested.resolve();
+    return held.promise;
+  };
+  plugins[0]!.update = { version: "1.4.0" };
+  const reload = pluginSettings().reload();
+  await requested.promise;
+
+  await activation.signOut();
+  await expect.element(screen.getByText("Sign in to use plugins")).toBeVisible();
+  expect(screen.container.querySelector("[data-kiroshi-update-notice]")).toBeNull();
+  await signIn({ userId: "ben", plugins });
+  await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
+  held.resolve();
+  await reload;
+
+  expect(pluginSettings().getState().plugins.map(({ update }) => update)).toEqual(plugins.map(() => undefined));
+  expect(screen.container.querySelector("[data-kiroshi-sidebar-line=update]")).toBeNull();
+  expect(screen.container.querySelector("[data-kiroshi-update-notice]")).toBeNull();
+  await expect.element(screen.getByRole("link", { name: "Review update" })).not.toBeInTheDocument();
 });
 
 const IDENTITY = "commit-identity";

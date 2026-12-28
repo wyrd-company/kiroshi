@@ -23,8 +23,9 @@ import { Spinner } from "../../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
-import { SetupLine } from "./required-setup.tsx";
-import { BUSY, useBusy } from "./settings-parts.tsx";
+import { PluginUpdateNotice } from "./plugin-updates.tsx";
+import { waitingSetups } from "./required-setup.tsx";
+import { BUSY, pluginRoute, useBusy, usePluginSettings } from "./settings-parts.tsx";
 
 const LINK_PREFIX = "kiroshi-signin:";
 
@@ -163,12 +164,31 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
   );
 }
 
-/** The line above the sidebar's footer, for the most important thing the person has to do: a sign-in to start or to finish, then a required plugin to set up. */
+function SignedInSidebarLine({ activation }: { activation: LiveActivationState }) {
+  const settings = usePluginSettings();
+  const navigate = useNavigate();
+  const [next] = waitingSetups(settings, activation);
+  if (!next) return <PluginUpdateNotice activation={activation} settings={settings} sidebar />;
+  return (
+    // The stock description colour falls below 4.5:1 on this surface.
+    <Alert variant="sidebar" role="status" className="[&_[data-slot=alert-description]]:text-sidebar-foreground" data-kiroshi-sidebar-line="setup">
+      <AlertTitle>{`Set up ${next.title}`}</AlertTitle>
+      <AlertDescription>Your team requires it.</AlertDescription>
+      <AlertAction>
+        <Button size="xs" variant="outline" onClick={() => void navigate({ to: pluginRoute(next.pluginId) })}>
+          Set it up
+        </Button>
+      </AlertAction>
+    </Alert>
+  );
+}
+
+/** The sidebar has one line: sign-in first, required setup next, then plugin updates. */
 export function KiroshiSidebarLine() {
   const activation = useKiroshiActivationState();
   const { status, pendingSignIn, lastError } = activation;
   const navigate = useNavigate();
-  if (status === "signed-in") return <SetupLine activation={activation} />;
+  if (status === "signed-in") return <SignedInSidebarLine activation={activation} />;
   if (status !== "signed-out" && status !== "signing-in") return null;
   return (
     // The stock description colour falls below 4.5:1 on this surface.

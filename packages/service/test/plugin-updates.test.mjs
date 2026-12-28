@@ -228,6 +228,7 @@ test("an owner reads what a newer version changes and installs it as one change,
   });
   writeFileSync(join(directory, "CHANGELOG.md"), CHANGELOG);
   writeFileSync(join(directory, "ui.mjs"), "export default {};\n");
+  const windows = await Promise.all([owner, owner, ben].map((session) => watching(t, controller, session)));
   npm.publish(directory, { repository: "https://github.com/example/links" });
   const answered = await stageUpdate(controller, owner, "2.0.0");
   assert.equal(answered.status, 201, JSON.stringify(answered.body));
@@ -241,7 +242,10 @@ test("an owner reads what a newer version changes and installs it as one change,
   assert.deepEqual([settings, configuration.settings.handle.own, conflicts, hasFrontend, grows, blocked], [[{ key: "handle", title: "Your handle" }], true, [], true, ["browser-bundle"], []]);
   assert.deepEqual(places.map(({ target, exposure }) => [target.label ?? target.kind, exposure.version]), [["controller", "2.0.0"], ["server-a", "2.0.0"]]);
 
-  const window = await watching(t, controller, ben);
+  await waitFor(async () => (await installed(controller, owner))[0].update?.version === "2.0.0", { label: "the owner sees the version before installing it" });
+  await waitFor(() => windows.slice(0, 2).every(({ heard }) => heard().length === 1), { label: "both owner windows hear about the update" });
+  assert.deepEqual(windows.map(({ heard }) => heard()), [[[1, PLUGIN, "update_changed"]], [[1, PLUGIN, "update_changed"]], []]);
+  assert.equal("update" in (await installed(controller, ben))[0], false);
   const before = await records(controller, owner);
   const request = updateFor(staged, "update-1");
   const updated = await update(controller, owner, request);
@@ -250,7 +254,9 @@ test("an owner reads what a newer version changes and installs it as one change,
   const after = { ...before, pins: [[PLUGIN, "2.0.0", ["config.read", "state.read"]]], revision: revision + 1 };
   assert.deepEqual(await records(controller, owner), after);
   assert.deepEqual([await answer(owner), await answer(ben)], ["2.0.0", "grant_missing"], "the plugin waits for Ben until he approves what it adds");
-  assert.deepEqual(window.heard(), [[1, PLUGIN, "updated"]]);
+  await waitFor(() => windows.every(({ heard }) => heard().at(-1)?.[2] === "updated"), { label: "all open windows hear that the new version is installed" });
+  assert.equal((await installed(controller, owner))[0].update, null);
+  assert.equal("update" in (await installed(controller, ben))[0], false);
   await waitFor(() => a.agent.status().activePlugins[0]?.version === "2.0.0", { label: "the new version on the server" });
   const [entry] = (await controller.api("controller/history", { session: owner })).body.history;
   assert.deepEqual([entry.kind, entry.from, entry.version, entry.exposure], ["plugin.update", "1.0.0", "2.0.0", request.confirm]);

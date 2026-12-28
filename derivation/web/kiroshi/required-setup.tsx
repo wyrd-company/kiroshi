@@ -1,13 +1,11 @@
-// Setting up a plugin that the person's team requires: the question when it is not set up yet, the line
-// above the sidebar's footer, and the form that saves the person's details and approves what the plugin
-// requires. The plugin settings design (docs/technical-designs/plugin-settings.yml) gives the rules.
+// Setting up a plugin that the person's team requires: the question when it is not set up yet and the
+// form that saves the person's details and approves what the plugin requires. The plugin settings design (docs/technical-designs/plugin-settings.yml) gives the rules.
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { DialogWindow } from "../../components/DialogWindow";
 import { SettingsSection } from "../../components/settings/settingsLayout";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -210,7 +208,7 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
 }
 
 /** The plugins that the person still has to set up, by title. While the Controller does not answer, nothing can be. */
-const waitingSetups = (settings: PluginSettingsState, activation: LiveActivationState) => (activation.status === "signed-in" ? pluginRows(settings, activation).filter(({ plugin }) => needsSetup(plugin)) : []);
+export const waitingSetups = (settings: PluginSettingsState, activation: LiveActivationState) => (activation.status === "signed-in" ? pluginRows(settings, activation).filter(({ plugin }) => needsSetup(plugin)) : []);
 
 /** What a plugin waits for from the person, in one or two sentences. */
 function needsOf({ configuration }: PluginSettingsState, { pluginId, setup }: InstalledPlugin): string {
@@ -277,25 +275,5 @@ export function KiroshiSetupDialog() {
         ) : null}
       </AlertDialog>
     </DialogWindow>
-  );
-}
-
-/** The line above the sidebar's footer while a required plugin is not set up. */
-export function SetupLine({ activation }: { activation: LiveActivationState }) {
-  const settings = usePluginSettings();
-  const navigate = useNavigate();
-  const [next] = waitingSetups(settings, activation);
-  if (!next) return null;
-  return (
-    // The stock description colour falls below 4.5:1 on this surface.
-    <Alert variant="sidebar" role="status" className="[&_[data-slot=alert-description]]:text-sidebar-foreground" data-kiroshi-sidebar-line="setup">
-      <AlertTitle>{`Set up ${next.title}`}</AlertTitle>
-      <AlertDescription>Your team requires it.</AlertDescription>
-      <AlertAction>
-        <Button size="xs" variant="outline" onClick={() => void navigate({ to: pluginRoute(next.pluginId) })}>
-          Set it up
-        </Button>
-      </AlertAction>
-    </Alert>
   );
 }

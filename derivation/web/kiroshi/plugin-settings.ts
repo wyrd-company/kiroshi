@@ -92,6 +92,8 @@ export type PlacementReason = "incompatible" | "exposure_unconfirmed" | "agent_p
 export interface InstalledPlugin {
   readonly pluginId: string;
   readonly version: string;
+  /** The newest version from its source, sent only to service owners. */
+  readonly update?: { readonly version: string } | null;
   readonly packageName: string;
   readonly hasFrontend: boolean;
   readonly access: { readonly required: readonly string[]; readonly optional: readonly string[] };

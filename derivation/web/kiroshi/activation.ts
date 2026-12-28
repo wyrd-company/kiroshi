@@ -917,6 +917,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       : `avail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     wsSubscriptionId = subId;
     const configurationSubId = `${subId}-configuration`;
+    const pluginsSubId = `${subId}-plugins`;
 
     socket.addEventListener("open", () => {
       if (ws !== socket || expectedGen !== authGeneration) return;
@@ -936,6 +937,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         reconnectAttempt = 0;
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: subId, topic: "availability" }));
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: configurationSubId, topic: "configuration" }));
+        socket.send(JSON.stringify({ type: "subscribe", subscriptionId: pluginsSubId, topic: "plugins" }));
         return;
       }
       if (msg.type === "subscribed" && msg.subscriptionId === configurationSubId) {
@@ -943,6 +945,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         if (state.activePlugins.length > 0 || pluginSettingsListeners.size > 0 || configurationLoaded) {
           void refreshConfiguration(expectedGen);
         }
+        notifyServiceChange();
+        return;
+      }
+      if (msg.type === "subscribed" && msg.subscriptionId === pluginsSubId) {
+        // Read what changed before this subscription, including while the socket was disconnected.
         notifyServiceChange();
         return;
       }
@@ -958,7 +965,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         if (event?.topic === "configuration" && (state.activePlugins.length > 0 || pluginSettingsListeners.size > 0 || configurationLoaded)) {
           void refreshConfiguration(expectedGen);
         }
-        if (event?.topic === "availability" || event?.topic === "configuration") notifyServiceChange();
+        const pluginsChanged = msg.subscriptionId === pluginsSubId && event?.topic === "plugins"
+          && (event.change === "update_changed" || event.change === "updated" || event.change === "installed" || event.change === "removed");
+        if (event?.topic === "availability" || event?.topic === "configuration" || pluginsChanged) notifyServiceChange();
         return;
       }
       if (msg.type === "error") {

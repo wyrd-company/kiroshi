@@ -17,6 +17,7 @@ import { useContributionFailures } from "./contribution-failures.ts";
 import { PluginPage } from "./plugin-page.tsx";
 import { pluginRows, pluginTitle, type PluginRow } from "./plugin-status.ts";
 import type { PluginSettingsState } from "./plugin-settings.ts";
+import { PluginUpdateNotice, useShowPluginUpdates } from "./plugin-updates.tsx";
 import { Banner, controllerPage, PluginMark, pluginRoute, pluginSettings, RepairBanner, takeReturningPlugin, usePluginSettings } from "./settings-parts.tsx";
 import { SignInCard } from "./sign-in.tsx";
 
@@ -126,7 +127,7 @@ function AccountCard({ activation, settings }: { activation: LiveActivationState
   );
 }
 
-function ListedPlugin({ row: { pluginId, title, description, status } }: { row: PluginRow }) {
+function ListedPlugin({ row: { pluginId, title, description, status, plugin }, showUpdates }: { row: PluginRow; showUpdates: boolean }) {
   const { action = "Settings" } = status;
   return (
     <div className="@container/plugin-row" data-kiroshi-plugin={pluginId}>
@@ -136,9 +137,10 @@ function ListedPlugin({ row: { pluginId, title, description, status } }: { row: 
           <h3 dir="auto" className="truncate text-sm font-medium">{title}</h3>
           <p className={cn("text-pretty text-[13px] leading-normal", status.needsPerson ? "text-foreground" : "text-muted-foreground")}>{status.problem ?? description}</p>
         </div>
-        <Badge variant={status.tone} className="col-start-2 row-start-2 justify-self-start @min-[32rem]/plugin-row:col-start-3 @min-[32rem]/plugin-row:row-start-1">
-          {status.label}
-        </Badge>
+        <div className="col-start-2 row-start-2 flex flex-wrap gap-1.5 @min-[32rem]/plugin-row:col-start-3 @min-[32rem]/plugin-row:row-start-1">
+          {showUpdates && plugin?.update ? <Badge variant="info">Update</Badge> : null}
+          <Badge variant={status.tone}>{status.label}</Badge>
+        </div>
         <div className="col-start-3 row-start-1 flex justify-end @min-[32rem]/plugin-row:col-start-4">
           <Button size="sm" variant={status.needsPerson ? "default" : "outline"} render={<Link to={pluginRoute(pluginId)} aria-label={`${action}: ${title}`} data-kiroshi-open-plugin={pluginId} />}>
             {action}
@@ -151,6 +153,7 @@ function ListedPlugin({ row: { pluginId, title, description, status } }: { row: 
 
 function PluginList({ activation, settings }: { activation: LiveActivationState; settings: PluginSettingsState }) {
   const owner = activation.user?.owner === true;
+  const showUpdates = useShowPluginUpdates(activation, settings);
   const rows = pluginRows(settings, activation, useContributionFailures());
   // Coming back from a plugin's page, the focus is on that plugin again.
   useEffect(() => {
@@ -160,6 +163,7 @@ function PluginList({ activation, settings }: { activation: LiveActivationState;
   return (
     <>
       <RepairBanner settings={settings} />
+      <PluginUpdateNotice activation={activation} settings={settings} />
       {settings.configuration !== null ? (
         <SettingsSection
           title="Plugins"
@@ -185,7 +189,7 @@ function PluginList({ activation, settings }: { activation: LiveActivationState;
               }
             />
           ) : (
-            rows.map((row) => <ListedPlugin key={row.pluginId} row={row} />)
+            rows.map((row) => <ListedPlugin key={row.pluginId} row={row} showUpdates={showUpdates} />)
           )}
         </SettingsSection>
       ) : null}
