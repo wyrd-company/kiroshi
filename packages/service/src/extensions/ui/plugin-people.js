@@ -39,7 +39,8 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     h("span", { class: "muted" }, "Only T3 Code with Kiroshi shows this screen. The bundled frontend, the mobile app and other clients never show it."),
   ));
   const level = h("fieldset", { class: "people-choices" }, h("legend", {}, "Until someone has finished"), reminder, first);
-  const status = h("span", { class: "muted", role: "status" });
+  const status = h("span", { id: "people-save-status", class: "muted", role: "status", tabindex: "-1" });
+  const newerChoices = h("div", {});
   const problem = h("div", {});
   const save = h("button", { type: "submit", id: "save-people", class: "btn btn-primary" }, "Save");
   const controls = h("fieldset", { "aria-label": "Plugin use and setup" }, use.element, settings, level);
@@ -49,7 +50,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       event.preventDefault();
       if (!save.disabled) void submit();
     },
-  }, controls, problem, h("div", { class: "actions form-actions" }, save, status));
+  }, controls, newerChoices, problem, h("div", { class: "actions form-actions" }, save, status));
   const roster = h("div", {});
   const element = h("div", { class: "stack" }, form, h("section", { class: "panel" }, h("h2", {}, "People"), roster));
 
@@ -62,6 +63,8 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   function take({ base: { latest }, schemas } = configuration()) {
     if (saving || latest.revision < team?.revision) return;
     const before = saved;
+    const previousRequirement = team?.required?.[pluginId];
+    const hadEdits = draft && changed();
     team = latest;
     const nextSchema = schemas[pluginId];
     if (JSON.stringify(schema) !== JSON.stringify(nextSchema)) {
@@ -74,16 +77,21 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       first: requirement?.first ?? false,
       keys: new Set(requirement?.settings ?? schema?.suggestedRequired),
     };
-    if (!draft) {
+    if (!hadEdits) {
       draft = { ...saved, keys: new Set(saved.keys) };
-      return;
+    } else if (before.use === saved.use) {
+      if (draft.first === before.first) draft.first = saved.first;
+      for (const key of checks.keys()) {
+        if (draft.keys.has(key) !== before.keys.has(key)) continue;
+        if (saved.keys.has(key)) draft.keys.add(key);
+        else draft.keys.delete(key);
+      }
     }
-    if (draft.use === before.use) draft.use = saved.use;
-    if (draft.first === before.first) draft.first = saved.first;
-    for (const key of checks.keys()) {
-      if (draft.keys.has(key) !== before.keys.has(key)) continue;
-      if (saved.keys.has(key)) draft.keys.add(key);
-      else draft.keys.delete(key);
+    // Changing use also changes which choices the form can show. Keep the draft together across that change.
+    if (before && (before.use !== saved.use || !sameRequirement(previousRequirement, requirement))) {
+      message = "";
+      if (changed()) showNewerChoices();
+      else if (hadEdits) message = "These choices already apply to everyone.";
     }
   }
 
@@ -106,6 +114,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
 
   function edited() {
     message = "";
+    problem.replaceChildren();
     drawForm();
   }
 
@@ -117,9 +126,11 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     reminder.children[0].checked = !draft.first;
     first.children[0].checked = draft.first;
     for (const [key, input] of checks) input.checked = draft.keys.has(key);
-    save.disabled = saving || !changed();
-    if (!changed() || !next || !people || failed) {
-      status.textContent = message || (changed() ? "Not saved yet." : "");
+    const unsaved = changed();
+    if (!unsaved) newerChoices.replaceChildren();
+    save.disabled = saving || !unsaved;
+    if (!unsaved || !next || !people || failed) {
+      status.textContent = message || (unsaved ? "Not saved yet." : "");
       return;
     }
     const askedFor = required(draft).settings;
@@ -130,18 +141,22 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     else status.textContent = `${asked} of ${counted(total, "person", "people")} will be asked to set it up.`;
   }
 
+  const nameOf = ({ name, email, subject }) => name || email || subject;
+
   function drawPeople() {
     const waiting = saved.use === "required";
     const row = ({ user, enabled, finished, missing }) => {
-      const name = user.name || user.email || user.subject;
-      const details = [...missing.settings.map(titleOf), ...missing.access.map((access) => accessText(access, pluginId))];
+      const name = nameOf(user);
       let state;
       if (waiting) state = finished ? tone("success", "Finished") : tone("warning", "Needs setup");
       else if (!enabled) state = tone("neutral", "Turned off");
       else state = missing.access.length > 0 ? tone("warning", "Hasn't allowed it yet") : tone("success", "Using it");
       return h("tr", {},
         h("td", {}, name, user.userId === configuration().user.userId && " (you)", user.email && user.email !== name && h("span", { class: "muted" }, user.email)),
-        h("td", {}, state, (waiting || enabled) && details.length > 0 && h("span", { class: "muted" }, listed(details))),
+        h("td", {}, state,
+          waiting && missing.settings.length > 0 && h("span", { class: "muted" }, `Still needs to fill in ${listed(missing.settings.map(titleOf))}.`),
+          (waiting || enabled) && missing.access.length > 0 && h("span", { class: "muted" }, `Still needs to allow ${listed(missing.access.map((access) => accessText(access, pluginId)))}.`),
+        ),
       );
     };
 
@@ -159,9 +174,12 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   async function read() {
     const number = ++readNumber;
     const answer = await request(`plugins/${encodeURIComponent(pluginId)}/people`);
-    if (number !== readNumber) return;
-    failed = !answer.ok;
-    if (answer.ok) people = answer.body.people;
+    const fresh = answer.ok ? answer.body.people : null;
+    if (number === readNumber) {
+      failed = !answer.ok;
+      if (fresh) people = fresh;
+    }
+    return fresh;
   }
 
   async function refreshPeople() {
@@ -174,6 +192,21 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     if (use !== "required") return `${USES[use][0]}.`;
     const names = [...keys].map(titleOf);
     return `Required. ${names.length > 0 ? `Asks for ${listed(names)}. ` : "No settings required. "}${first ? "Setup comes first." : "People are reminded."}`;
+  }
+
+  function showNewerChoices() {
+    newerChoices.replaceChildren(box("warning", "Another owner saved first", [
+      h("p", {}, "Your changes are still here and not saved yet. Look at the current choices, then save again."),
+      h("p", {}, describe(saved)),
+    ]));
+  }
+
+  function afterSaving(fresh) {
+    const waiting = saved.use === "required" ? (fresh ?? []).filter(({ finished }) => !finished) : [];
+    if (waiting.length === 0) return "Saved. It applies to everyone now.";
+    const names = listed(waiting.map(({ user }) => nameOf(user)));
+    if (saved.first) return `Saved. ${names} ${waiting.length === 1 ? "sees" : "see"} the setup now, or when they open T3 Code.`;
+    return `Saved. ${names} will be asked when they open T3 Code.`;
   }
 
   async function submit() {
@@ -189,6 +222,8 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       else delete body.required[pluginId];
     }
 
+    const focused = document.activeElement;
+    const restoreFocus = form.isConnected && form.contains(focused);
     saving = controls.disabled = true;
     save.disabled = true;
     save.textContent = "Saving…";
@@ -196,23 +231,37 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     const answer = await request("configuration/base", { method: "POST", body });
     const error = answer.ok ? null : errorOf(answer);
     const conflict = error?.code === "revision_conflict";
-    const newest = conflict ? await request("configuration") : answer;
+    const lost = error?.reason === "unreachable" || answer.status >= 500;
+    const newest = conflict || lost ? await request("configuration") : null;
     saving = controls.disabled = false;
     save.textContent = "Save";
     if (answer.ok) {
       draft = undefined;
       take(answer.body.configuration);
-      message = "Saved. It applies to everyone now.";
-    } else if (conflict && newest.ok) {
-      take(newest.body);
-      problem.replaceChildren(box("warning", "Another owner saved first", `Latest saved choices: ${describe(saved)} Your changes are still here. Review the choices and save again if needed.`));
-    } else {
-      problem.replaceChildren(box("error", "Could not save your choices", "Your changes are still here. Try saving again."));
-    }
+    } else if (newest?.ok) take(newest.body);
     take();
+
+    // The answer can be lost after the Controller has already saved these choices.
+    const confirmed = answer.ok || (!changed() && (newest?.ok || team.revision > revision));
+    if (confirmed) message = afterSaving(null);
+    else if (conflict && newest?.ok) showNewerChoices();
+    else problem.replaceChildren(box("error", lost && !newest?.ok ? "Could not confirm your save" : "Could not save your choices", "Your changes are still here. Try saving again."));
     drawForm();
-    if (answer.ok || (conflict && newest.ok)) await refreshPeople();
-    if (!save.disabled && element.isConnected) save.focus();
+
+    if (restoreFocus && form.isConnected && (document.activeElement === document.body || document.activeElement === focused)) {
+      const target = (focused === save && save.disabled) || !focused.isConnected ? status : focused;
+      target.focus({ preventScroll: true });
+    }
+    if (confirmed || newest?.ok) {
+      const savedUse = saved.use;
+      const savedRequirement = team.required?.[pluginId];
+      const fresh = await read();
+      if (confirmed && !changed() && savedUse === saved.use && sameRequirement(savedRequirement, team.required?.[pluginId])) {
+        message = afterSaving(fresh);
+      }
+      drawForm();
+      drawPeople();
+    }
   }
 
   return {

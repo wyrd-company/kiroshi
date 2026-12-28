@@ -26,7 +26,17 @@ test("the People form keeps concurrent edits and sends a required map only when 
   const ben = await here.session(controller, "ben", "Ben");
   await installLocalPlugin(controller, ana, writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } }));
   const base = async () => (await controller.api("configuration", { session: ana })).body.base.latest;
-  const window = await openWindow(t, controller, ana);
+  let lost = false;
+  const window = await openWindow(t, {
+    async api(path, options) {
+      const answer = await controller.api(path, options);
+      if (lost && path === "configuration/base") {
+        lost = false;
+        throw new TypeError("The save succeeded but its answer was lost.");
+      }
+      return answer;
+    },
+  }, ana);
   await window.go(`${ADDRESS}/settings`);
   await window.follow("Choose which ones are required");
   const at = (id) => window.byId(id);
@@ -61,18 +71,22 @@ test("the People form keeps concurrent edits and sends a required map only when 
   });
   assert.equal(other.status, 201);
   at("save-people").press();
-  await window.says("Another owner saved first", "Latest saved choices: On for everyone.");
+  await window.says("Another owner saved first", "Look at the current choices, then save again.", "On for everyone.");
   assert.ok(at("use-required").checked && at("require-email").checked && at("setup-first").checked);
   assert.equal((await base()).required?.[PLUGIN], undefined);
 
-  await save();
+  at("save-people").press();
+  await window.says("see the setup now, or when they open T3 Code.");
   const required = { settings: ["name", "email"], first: true };
   assert.deepEqual((await base()).required[PLUGIN], required);
   assert.deepEqual((await base()).layer.plugins[PLUGIN].settings, { greeting: "Welcome" });
-  await window.says("Needs setup", "Display name, Work email and Read your settings for this plugin");
+  await window.says("Needs setup", "Still needs to fill in Display name and Work email.", "Still needs to allow Read your settings for this plugin.");
 
   at("use-off").choose();
+  lost = true;
   await save();
+  assert.equal(lost, false);
+  assert.doesNotMatch(window.text(), /Could not (?:confirm|save)/u);
   assert.deepEqual(published().required, {});
   assert.equal((await base()).required?.[PLUGIN], undefined);
   assert.equal((await base()).layer.plugins[PLUGIN].enabled, false);
