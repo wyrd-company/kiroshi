@@ -1,0 +1,352 @@
+// The Controller's page where an owner sets a plugin's values for everyone, walked by its own script in a
+// small fake DOM against a running Controller: what it asks for, what it sends, what it says is wrong, and
+// what becomes of two owners who save at once.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { emptyBaseRevision, publishBaseRevision } from "@wyrd-company/kiroshi-service-contract";
+
+import { hintOf, linesOf, problemWith, UNREADABLE } from "../src/extensions/ui/setting-controls.js";
+import { world, writePlugin } from "./support/adding.mjs";
+import { OPENBAO_TOKEN, startOpenBao } from "./support/openbao.mjs";
+import { openWindow } from "./support/pages.mjs";
+import { CONTRACT_HEADERS, installLocalPlugin } from "./support/policy-helpers.mjs";
+
+const PLUGIN = "example.links";
+const SETTINGS = `/controller/plugins/${PLUGIN}/settings`;
+const configuration = {
+  title: "Link Titles",
+  settings: {
+    place: { type: "string", title: "Where it shows", enum: ["header", "sidebar"] },
+    preview: { type: "boolean", title: "Show a preview" },
+    greeting: { type: "string", title: "Greeting" },
+    contact: { type: "string", title: "Who to ask", format: "email" },
+    limit: { type: "integer", title: "Titles in a message", minimum: 1, maximum: 9 },
+    most: { type: "integer", title: "Titles in a thread" },
+    labels: { type: "array", title: "Labels", items: { type: "string" }, maxItems: 2 },
+    days: { type: "array", title: "Days", items: { type: "string", enum: ["Monday", "Friday"] } },
+    owners: { type: "object", title: "Owners", entries: { key: { title: "Folder" }, value: { title: "Email", format: "email" } } },
+    queues: { type: "array", title: "Queues", items: { type: "object", properties: { name: { type: "string", title: "Name" }, hours: { type: "integer", title: "Hours", minimum: 1 }, loud: { type: "boolean", title: "Loud" } } } },
+    rules: { type: "object", title: "Rules" },
+    handle: { type: "string", title: "Your handle", own: true },
+  },
+  constraints: [{ kind: "lte", setting: "limit", limitSetting: "most" }],
+  ownerSettings: { project: { type: "string", title: "Project key", pattern: "[A-Z]{2,5}", patternHint: "Two to five capital letters." } },
+};
+const connections = [{ name: "tracker", title: "Issue tracker", actions: ["read"], credential: true }];
+
+/** A Controller with an owner and the plugin. `options` are more of the Controller's own. */
+async function start(t, { manifest = { configuration, connections }, options } = {}) {
+  const here = await world(t);
+  const controller = await here.start({ owners: ["owner-1", "owner-2"], extraOptions: options });
+  const owner = await here.session(controller, "owner-1", "Ana");
+  await installLocalPlugin(controller, owner, writePlugin(here.scratch, "1.0.0", { manifest, backend: { backendContract: "1.4" } }));
+  return { here, controller, owner, base: async () => (await controller.api("configuration", { session: owner })).body.base.latest };
+}
+
+async function openSettings(t, controller, session) {
+  const window = await openWindow(t, controller, session);
+  await window.go(SETTINGS);
+  await window.says("For everyone");
+  const at = (id) => window.byId(id) ?? assert.fail(`There is no ${id}. The page says: ${window.text()}`);
+  const buttonIn = (id, label) => {
+    let around = at(id);
+    while (!String(around.attributes.class).split(" ").includes("setting")) around = around.parent;
+    return [...around.all()].find((element) => element.tagName === "button" && element.textContent.startsWith(label));
+  };
+  return Object.assign(window, {
+    at,
+    buttonIn,
+    shown: () => window.byId("page-title").parent.parent.parent.visibleText,
+    /** The inputs of an editor's rows, by what their IDs end with. */
+    inputs: (id, end) => [...at(`${id}`).parent.all()].filter(({ tagName, id: own }) => tagName === "input" && own.startsWith(`${id}-`) && own.endsWith(end)),
+    problem: (id) => window.byId(`${id}-problem`).textContent,
+    async save(...says) {
+      at("save-settings").press();
+      await window.says(...says);
+    },
+    published: () => window.sent.filter(({ path }) => path === "configuration/base").map(({ body }) => body),
+  });
+}
+
+test("an owner sets every kind of setting in the form, and only what changed is sent", async (t) => {
+  const { controller, owner, base } = await start(t);
+  const window = await openSettings(t, controller, owner);
+  await window.says("Only for owners", "People never see these.", "Each person's own", "Your handle. Each person fills these in for themselves");
+  assert.equal(window.at("save-settings").disabled, true);
+  assert.equal(window.byId("team-handle"), null, "nobody sets what belongs to each person");
+
+  window.at("owner-project").type("KIR");
+  window.at("team-place").pick("sidebar");
+  window.at("team-preview").choose(false);
+  window.at("team-greeting").type("Hello");
+  window.at("team-contact").type("  ana@example.com ");
+  window.at("team-limit").type("3");
+  window.at("team-limit-lock").pick("No, same for all");
+  for (const label of ["new", "old"]) {
+    window.at("team-labels").type(label);
+    window.buttonIn("team-labels", "Add").press();
+  }
+  window.at("team-days").pick("Friday");
+  window.buttonIn("team-days", "Add").press();
+  window.at("team-owners").press();
+  window.inputs("team-owners", "-key")[0].type("docs/");
+  window.inputs("team-owners", "-value")[0].type("ben@example.com");
+  window.at("team-queues").press();
+  window.inputs("team-queues", "-name")[0].type("Security");
+  window.inputs("team-queues", "-hours")[0].type("4");
+  window.at("team-rules").type('{ "deep": [1] }');
+  await window.save("Saved. It applies to everyone now.");
+  assert.equal(window.at("save-settings").disabled, true);
+
+  const settings = { place: "sidebar", preview: false, greeting: "Hello", contact: "ana@example.com", limit: 3, labels: ["new", "old"], days: ["Friday"], owners: { "docs/": "ben@example.com" }, queues: [{ name: "Security", hours: 4 }], rules: { deep: [1] } };
+  const { revision, layer, locked, owner: owned, summary } = await base();
+  assert.deepEqual([layer.plugins[PLUGIN].settings, locked, owned, summary], [settings, { [PLUGIN]: ["limit"] }, { [PLUGIN]: { project: "KIR" } }, `Changed the settings of ${PLUGIN}`]);
+
+  // The same entry once more would change nothing, and is still not dropped without a word.
+  window.at("team-owners").press();
+  window.inputs("team-owners", "-key")[1].type("docs/");
+  window.inputs("team-owners", "-value")[1].type("ben@example.com");
+  assert.equal(window.at("save-settings").disabled, false);
+  window.at("save-settings").press();
+  assert.equal(window.problem(window.inputs("team-owners", "-key")[1].id), "Use a different name. This one is already in the list.");
+  window.at("discard-settings").press();
+
+  // Emptied and cleared values are nobody's, a list can be empty for everyone, and the rest stays.
+  window.at("team-contact").type("");
+  window.at("team-place").pick("Not set");
+  window.buttonIn("team-preview", "Clear").press();
+  window.buttonIn("team-owners", "Clear").press();
+  window.buttonIn("team-days", "").press();
+  await window.save("Saved. It applies to everyone now.");
+  const { place, preview, contact, owners, ...left } = settings;
+  const after = await base();
+  assert.deepEqual([after.revision, after.layer.plugins[PLUGIN].settings], [revision + 1, { ...left, days: [] }]);
+  assert.deepEqual(Object.keys(window.published()[1]).sort(), ["expectedRevision", "layer", "locked", "summary"], "the owner settings did not change");
+  assert.match(window.shown(), /Not set.*Empty/u);
+
+  window.at("team-greeting").type("Bye");
+  await window.says("Not saved yet");
+  window.at("discard-settings").press();
+  assert.equal(window.at("team-greeting").value, "Hello");
+  assert.doesNotMatch(window.shown(), /Not saved yet/u);
+});
+
+test("the form says beside each input what is wrong, and sends nothing until it is right", async (t) => {
+  const { controller, owner, base } = await start(t);
+  const window = await openSettings(t, controller, owner);
+  const { revision } = await base();
+  const refused = async (id, says, at = id) => {
+    window.at("save-settings").press();
+    assert.equal(window.problem(at), says);
+    assert.equal(document.activeElement, window.at(id));
+  };
+
+  window.at("team-contact").type("ana");
+  assert.equal(window.problem("team-contact"), "Enter an email address, such as name@example.com.", "said once the input is left");
+  await refused("team-contact", "Enter an email address, such as name@example.com.");
+  window.at("team-contact").type("");
+  assert.equal(window.problem("team-contact"), "", "an empty one is right again");
+  window.at("team-limit").type("many");
+  await refused("team-limit", "Enter a whole number.");
+  window.at("team-limit").type("12");
+  await refused("team-limit", "Enter 9 or less.");
+  window.at("team-limit").type("");
+  window.at("owner-project").type("kiroshi");
+  await refused("owner-project", "Two to five capital letters.");
+  window.at("owner-project").type("");
+  window.at("team-rules").type("{");
+  await refused("team-rules", 'Enter a JSON object, such as { "name": "value" }.');
+  window.at("team-rules").type("");
+
+  // What is typed and not added, a half entry, one name twice and an empty item are not dropped without a word.
+  window.at("team-labels").type("waiting");
+  await refused("team-labels", "Choose Add, or leave this empty.");
+  window.at("team-labels").type("");
+  window.at("team-owners").press();
+  await refused(window.inputs("team-owners", "-key")[0].id, "Enter a value for “Folder”.");
+  window.inputs("team-owners", "-key")[0].type("docs/");
+  await refused(window.inputs("team-owners", "-value")[0].id, "Enter an email address, such as name@example.com.");
+  window.inputs("team-owners", "-value")[0].type("ben@example.com");
+  window.at("team-owners").press();
+  window.inputs("team-owners", "-key")[1].type("docs/");
+  await refused(window.inputs("team-owners", "-key")[0].id, "Use a different name. This one is already in the list.");
+  window.at("discard-settings").press();
+  window.at("team-queues").press();
+  await refused(window.inputs("team-queues", "-name")[0].id, "Fill in this item, or remove it.");
+  window.inputs("team-queues", "-hours")[0].type("0");
+  await refused(window.inputs("team-queues", "-hours")[0].id, "Enter 1 or more.");
+  window.at("discard-settings").press();
+  for (const label of ["a", "b", "c"]) {
+    window.at("team-labels").type(label);
+    window.buttonIn("team-labels", "Add").press();
+  }
+  await refused("team-labels", "Remove items until there are at most 2.", "team-labels-list");
+  window.at("discard-settings").press();
+
+  // A value that is the same for all has to be there.
+  window.at("team-place-lock").pick("No, same for all");
+  assert.equal(window.problem("team-place-lock"), "Set a value too. Without one, nobody has any.");
+  await refused("team-place-lock", "Set a value too. Without one, nobody has any.");
+  window.at("team-place").pick("header");
+  assert.equal(window.problem("team-place-lock"), "");
+  assert.deepEqual(window.published(), []);
+
+  // What only the Controller checks comes back to the same place, in words of this page.
+  window.at("team-limit").type("5");
+  window.at("team-most").type("4");
+  await window.save("Correct what is marked above, then save again.");
+  assert.equal(window.problem("team-limit"), "Enter no more than “Titles in a thread”.");
+  assert.equal((await base()).revision, revision);
+  window.at("team-most").type("5");
+  await window.save("Saved. It applies to everyone now.");
+  assert.deepEqual((await base()).locked, { [PLUGIN]: ["place"] });
+});
+
+test("the second of two owners who save at once keeps their edits, sees the newer values and saves again", async (t) => {
+  const { here, controller, owner, base } = await start(t);
+  const other = await here.session(controller, "owner-2", "Ben");
+  const first = await openSettings(t, controller, owner);
+  const set = async (settings, more = {}) => {
+    const { revision, layer } = await base();
+    const answer = await controller.api("configuration/base", { method: "POST", session: other, body: { expectedRevision: revision, layer: { ...layer, plugins: { [PLUGIN]: { enabled: true, settings } } }, ...more } });
+    assert.equal(answer.status, 201, JSON.stringify(answer.body));
+  };
+
+  first.at("team-greeting").type("From Ana");
+  first.at("team-labels").type("mine");
+  first.buttonIn("team-labels", "Add").press();
+  await set({ greeting: "From Ben", labels: ["his", "too"], limit: 4 }, { locked: { [PLUGIN]: ["limit"] } });
+  await first.save("Another owner saved first", "Your changes are still here and not saved yet.");
+  await first.says("Another owner changed this to “From Ben” meanwhile.", "Another owner changed this meanwhile to:histoo");
+  assert.deepEqual([first.at("team-greeting").value, first.at("team-limit").value, first.at("team-limit-lock").value], ["From Ana", "4", "no"]);
+  first.buttonIn("team-labels", "Use it").press();
+  await first.save("Saved. It applies to everyone now.");
+  const merged = await base();
+  assert.deepEqual([merged.layer.plugins[PLUGIN], merged.locked, merged.publishedBy.name], [{ enabled: true, settings: { greeting: "From Ana", labels: ["his", "too"], limit: 4 } }, { [PLUGIN]: ["limit"] }, "Ana"]);
+  assert.doesNotMatch(first.shown(), /meanwhile|Another owner/u);
+
+  // An open page hears of a change by itself. What the owner changed stays there too, also while they look at another view.
+  first.at("team-greeting").type("Ana again");
+  await first.follow("Overview");
+  await set({ greeting: "Ben again", limit: 5 });
+  await first.go(SETTINGS);
+  await first.says("Another owner changed this to “Ben again” meanwhile.");
+  assert.deepEqual([first.at("team-greeting").value, first.at("team-limit").value], ["Ana again", "5"]);
+  await first.save("Saved. It applies to everyone now.");
+  assert.equal((await base()).layer.plugins[PLUGIN].settings.greeting, "Ana again");
+
+  // An answer that got lost is no other owner.
+  first.at("team-greeting").type("Sent twice");
+  await set({ greeting: "Sent twice", limit: 5 });
+  await first.save("Saved. It applies to everyone now.");
+  first.at("team-greeting").type("Offline");
+  first.offline = true;
+  await first.save("Kiroshi does not answer", "Your changes are still here. Save again.");
+});
+
+test("an owner enters where a plugin's service is and its credential, and the page never shows it again", async (t) => {
+  const bao = await startOpenBao();
+  t.after(() => bao.close());
+  const folder = mkdtempSync(join(tmpdir(), "kiroshi-settings-page-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, "token"), OPENBAO_TOKEN, { mode: 0o600 });
+  const { here, controller, owner } = await start(t, { options: { "vault-address": bao.address, "vault-mount": "kv", "vault-auth-mode": "token", "vault-auth-token-file": join(folder, "token") } });
+  const window = await openSettings(t, controller, owner);
+  const at = (part) => window.at(`connection-tracker-${part}`);
+  const save = async (...says) => (window.press("Save connection"), window.says(...says));
+  const sent = () => window.sent.filter(({ method, path }) => method === "PUT" && path.endsWith("/connections/tracker")).map(({ body }) => body);
+  const PLACE = `kv/kiroshi/connections/${PLUGIN}.tracker`;
+  await window.says("Connections", "Issue tracker", `Kiroshi keeps it in OpenBao at ${PLACE}.`);
+
+  at("address").type("issues.example.com");
+  await save("Enter the address of the service", "Enter the credential.");
+  assert.equal(document.activeElement, at("address"));
+  at("address").type("http://169.254.169.254/");
+  at("credential").type("planted-credential-5e21 ");
+  await save("Kiroshi never connects to this kind of address");
+  at("address").type("https://issues.example.com/rpc");
+  bao.allows = (method) => method === "GET";
+  await save("Nothing was saved", `Kiroshi may only read ${PLACE} in OpenBao.`);
+  bao.allows = () => true;
+  await save("Saved. Link Titles can call it now.", `Kept in OpenBao at ${PLACE} with the key credential.`);
+  assert.deepEqual(bao.latest(PLACE), { credential: "planted-credential-5e21" });
+
+  // Another address leaves the credential alone, and nothing on the page holds it.
+  at("address").type("https://issues.example.com/v2");
+  await save("Saved. Link Titles can call it now.");
+  assert.deepEqual(sent().at(-1), { url: "https://issues.example.com/v2" });
+  const held = [...document.body.all(), ...window.at("page-title").parent.parent.parent.all()].flatMap(({ value, attributes, textContent }) => [value, ...Object.values(attributes), textContent]).join(" ");
+  assert.doesNotMatch(held, /planted-credential/u);
+
+  // Replaced by one that an owner keeps in OpenBao.
+  bao.write("kv/team/tracker", { token: "theirs" });
+  at("replace").press();
+  at("named").choose();
+  await save("Enter the path of the secret.", "Enter the key that has the credential.");
+  at("path").type("team/gone");
+  at("key").type("token");
+  await save("Kiroshi can read no secret at kv/team/gone with the key token.");
+  at("path").type("team/tracker");
+  await save("Kept in OpenBao at kv/team/tracker with the key token.");
+  assert.deepEqual(sent().at(-1).credential, { path: "team/tracker", key: "token" });
+
+  at("remove").press();
+  await window.says("Remove the connection to Issue tracker?", "One that you saved there yourself stays.");
+  window.press("Remove connection");
+  await window.says("Removed.", "Enter it here");
+  assert.equal(at("address").value, "");
+  assert.deepEqual(bao.latest("kv/team/tracker"), { token: "theirs" });
+
+  // The name belongs to a connection for every plugin.
+  const shared = await controller.api("connections", { method: "POST", session: owner, headers: CONTRACT_HEADERS, body: { name: `${PLUGIN}.tracker`, url: "https://shared.example.com/", allowedActions: ["read"] } });
+  assert.equal(shared.status, 201);
+  at("address").type("https://issues.example.com/rpc");
+  at("credential").type("another");
+  await save("belongs to a connection that every plugin can call");
+
+  const others = await openWindow(t, controller, await here.session(controller, "member-1", "Chloe"));
+  await others.go(SETTINGS);
+  await others.says("Service owners manage the plugins here");
+  assert.deepEqual(others.sent.filter(({ path }) => path !== "plugins"), []);
+});
+
+test("a plugin without settings says so, and one with only a person's own has nothing to save", async (t) => {
+  const { controller, owner } = await start(t, { manifest: { configuration: { title: "Quick Prompts", settings: {} } } });
+  const window = await openWindow(t, controller, owner);
+  await window.go(SETTINGS);
+  await window.says("Quick Prompts has no settings.");
+  assert.equal(window.byId("save-settings").parent.parent.hidden, true);
+});
+
+test("the form accepts exactly what the Controller accepts", () => {
+  const manifest = {
+    "a.b": {
+      settings: {
+        email: { type: "string", format: "email" },
+        uri: { type: "string", format: "uri" },
+        text: { type: "string", minLength: 2, maxLength: 4 },
+        code: { type: "string", pattern: "a|b+", patternHint: "One a, or some b." },
+        whole: { type: "integer", minimum: -1, maximum: 3 },
+        share: { type: "number", maximum: 0.5 },
+        some: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 2 },
+      },
+    },
+  };
+  const values = { email: ["a@b", "a@b@c", "a b@c", "@b"], uri: ["https://x", "x:y", "https:", "1x:y", "x: y"], text: ["a", "ab", "abcd", "abcde"], code: ["a", "bbb", "ab", ""], whole: [-2, -1, 3, 4], share: [0.5, 0.51, -8], some: [[], ["a"], ["a", "b", "c"]] };
+  for (const [setting, tried] of Object.entries(values)) {
+    const schema = manifest["a.b"].settings[setting];
+    for (const value of tried) {
+      const request = { expectedRevision: 0, layer: { id: "base", name: "Team base", plugins: { "a.b": { enabled: true, settings: { [setting]: value } } } } };
+      const { outcome } = publishBaseRevision({ current: emptyBaseRevision(), request, publisher: {}, now: "2026-01-01T00:00:00.000Z", manifestSchemas: manifest, installed: ["a.b"] });
+      assert.equal(problemWith(schema, value) === null, outcome === "published", `${setting}: ${JSON.stringify(value)}`);
+    }
+  }
+  assert.equal(problemWith({ type: "number" }, UNREADABLE), "Enter a number.");
+  assert.equal(hintOf({ description: "How many.", minimum: 1, maximum: 5 }), "How many. 1 to 5.");
+  assert.equal(hintOf({ minLength: 1 }), "At least 1 character.");
+  assert.deepEqual(linesOf({ type: "array", items: { type: "object", properties: { name: { type: "string", title: "Name" }, loud: { type: "boolean" } } } }, [{ name: "Security", loud: true }]), ["Name: Security, loud: On"]);
+});

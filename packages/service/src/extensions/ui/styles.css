@@ -721,6 +721,7 @@ input[type="text"],
 input[type="email"],
 input[type="url"],
 input[type="number"],
+input[type="password"],
 select,
 textarea {
   font: inherit;
@@ -766,7 +767,7 @@ textarea {
   resize: vertical;
 }
 
-:is(input, textarea):user-invalid {
+:is(input, textarea):user-invalid, [aria-invalid="true"] {
   border-color: var(--error-border);
 }
 
@@ -883,6 +884,24 @@ textarea {
 
 .btn:where(:not(.btn-primary, .btn-danger)):hover:not(:disabled) {
   background: var(--surface-subtle);
+}
+
+.btn-small {
+  min-block-size: 32px;
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.875rem;
+}
+
+.btn-quiet {
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .btn-wide {
@@ -1423,6 +1442,274 @@ legend {
   font-weight: 700;
 }
 
+.setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(17rem, 30%) min(12rem, 25%);
+  align-items: baseline;
+  gap: var(--space-2) var(--space-5);
+  padding-block: var(--space-4);
+}
+
+.setting-owner {
+  grid-template-columns: minmax(0, 1fr) min(30rem, 50%);
+}
+
+.setting + .setting, .connection + .connection {
+  border-block-start: 1px solid var(--border);
+}
+
+.setting-head {
+  padding-block: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.panel > .setting:last-child {
+  padding-block-end: 0;
+}
+
+.setting-wide .setting-value {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.setting-wide .setting-lock {
+  grid-column: 3;
+}
+
+.setting :is(label:not(.choice, .toggle), .label) {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.setting .hint {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.setting .choice span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.setting :is(input[type="text"], input[type="password"], select, textarea) {
+  inline-size: 100%;
+}
+
+.setting-value, .members, .setting-rows {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.setting-value > :empty, .connection > :empty, .problem:empty {
+  display: none;
+}
+
+.setting p {
+  margin: 0;
+}
+
+.problem {
+  margin-block-start: var(--space-1);
+  font-size: 0.875rem;
+}
+
+.setting-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: 0.875rem;
+}
+
+.setting-toggle .setting-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+}
+
+.setting-note {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.setting-note .plain {
+  margin: 0;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-block-size: 1.75rem;
+}
+
+.setting .toggle {
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.toggle input {
+  align-self: center;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.setting-value [role="group"] {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.setting-value [role="group"] > :where(.setting-rows, .chips) {
+  inline-size: 100%;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chips li {
+  display: flex;
+  align-items: center;
+  max-inline-size: 100%;
+  padding-inline-start: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.chips span {
+  overflow-wrap: anywhere;
+}
+
+.chip-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chip-remove:hover {
+  color: var(--text);
+}
+
+.adder {
+  display: grid;
+  grid-template-columns: minmax(0, 22rem) auto;
+  align-items: start;
+  gap: var(--space-2);
+  max-inline-size: 100%;
+}
+
+.adder .btn {
+  min-block-size: 42px;
+}
+
+.setting-rows {
+  gap: var(--space-3);
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+}
+
+.entry > .btn {
+  align-self: start;
+  min-block-size: 42px;
+  margin-block-start: 1.40625rem;
+}
+
+.setting :is(.entry, .members, [role="group"]) label:not(.toggle) {
+  font-size: 0.875rem;
+}
+
+.group {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.group legend {
+  margin: 0;
+  padding-inline: var(--space-1);
+  font-size: 0.875rem;
+}
+
+.members {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+  gap: var(--space-3) var(--space-5);
+  inline-size: 100%;
+}
+
+.connection {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+
+.connection + .connection {
+  padding-block-start: var(--space-5);
+}
+
+.panel .connection h3 {
+  margin: 0;
+}
+
+.connection .setting {
+  padding-block: var(--space-3);
+}
+
+.connection .nested {
+  margin-block-end: var(--space-2);
+}
+
+.connection .choice {
+  padding-block-start: 0;
+}
+
+.setting .kept {
+  display: flex;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.kept .icon {
+  margin-block-start: 0.2em;
+  color: var(--success-text);
+}
+
 .versions {
   inline-size: 100%;
   margin-block-end: var(--space-3);
@@ -1497,6 +1784,18 @@ legend {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .setting, .setting-owner {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setting-wide :is(.setting-value, .setting-lock) {
+    grid-area: auto;
+  }
+
+  .setting-head {
+    display: none;
+  }
+
   .item, .item-installed {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
@@ -1522,7 +1821,28 @@ legend {
   }
 }
 
+/* On a computer the head of the columns asks the question for all of them. */
+@media (width >= 52rem) {
+  .setting-lock label {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
+
 @media (width < 30rem) {
+  .entry {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block-end: var(--space-3);
+    border-block-end: 1px solid var(--border);
+  }
+
+  .entry > .btn {
+    justify-self: start;
+    min-block-size: 32px;
+    margin: 0;
+  }
+
   .place-state {
     grid-column: 2;
     justify-content: flex-start;

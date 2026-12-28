@@ -40,8 +40,11 @@ export class FakeElement {
   }
   setAttribute(name, value) {
     this.attributes[name] = String(value);
-    if (name === "disabled" || name === "checked") this[name] = true;
+    if (name === "disabled" || name === "checked" || name === "hidden") this[name] = true;
     if (name === "value" || name === "id") this[name] = value;
+  }
+  getAttribute(name) {
+    return this.attributes[name] ?? null;
   }
   removeAttribute(name) {
     delete this.attributes[name];
@@ -73,6 +76,23 @@ export class FakeElement {
     let form = this.parent;
     while (form.tagName !== "form") form = form.parent;
     form.listeners.get("submit")(event);
+  }
+  /** What a person sees of it: the text of what is not hidden. */
+  get visibleText() {
+    return this.hidden ? "" : this.children.map((child) => (child instanceof FakeElement ? child.visibleText : child.textContent)).join("");
+  }
+  /** Types into an input in place of what it holds, and leaves it. */
+  type(text) {
+    if (this.isDisabled()) return;
+    this.value = text;
+    this.listeners.get("input")?.({ currentTarget: this });
+    this.listeners.get("blur")?.({ currentTarget: this });
+  }
+  /** Chooses an option of a select by what it says. */
+  pick(label) {
+    if (this.isDisabled()) return;
+    this.value = this.children.find(({ textContent }) => textContent === label).attributes.value;
+    this.listeners.get("change")({ currentTarget: this });
   }
   /** Chooses a radio button, or gives a checkbox a value. */
   choose(checked = true) {

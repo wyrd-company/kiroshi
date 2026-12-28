@@ -2,6 +2,7 @@
 // Every page reads what it shows from the Controller and draws it again when that changed.
 import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
 import { ADD, advanced, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { createSettings } from "./plugin-settings.js";
 import { createUpdatePage } from "./update-page.js";
 import {
   accessText,
@@ -459,7 +460,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         const plugin = installedPlugin(pluginId);
         if (!plugin) return fill("Plugin", back(HOME, "Plugins"), heading(pluginId), absent(hasRead));
         const address = pluginAddress(pluginId);
-        const tabs = [["", "Overview"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
+        const tabs = [["", "Overview"], ["/settings", "Settings"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
         fill(nameOf(plugin), back(HOME, "Plugins"), pluginHeading(plugin), h("nav", { class: "tabs-line", "aria-label": nameOf(plugin) }, tabs), h("div", { class: "stack" }, lost && unreachable(), content(plugin)));
       },
     };
@@ -657,6 +658,29 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     });
   }
 
+  /** The settings of each plugin that was opened. What an owner has not saved is still there when they come back. */
+  const settingsViews = new Map();
+  function settingsPage(pluginId) {
+    if (!settingsViews.has(pluginId)) settingsViews.set(pluginId, createSettings({ pluginId, installed: () => installedPlugin(pluginId), configuration, request, errorOf }));
+    const view = settingsViews.get(pluginId);
+    const frame = pluginPage(pluginId, "/settings", () => view.element);
+    let around = null;
+    return {
+      async read() {
+        await frame.read();
+        if (installedPlugin(pluginId)) await view.read();
+      },
+      draw() {
+        const plugin = installedPlugin(pluginId);
+        if (plugin) view.draw();
+        // The page around the form is drawn again only when it changed, so that typing goes on.
+        const now = JSON.stringify([lost, plugin?.pluginId, plugin?.configuration]);
+        if (!plugin || now !== around) frame.draw();
+        around = now;
+      },
+    };
+  }
+
   const updatePage = (pluginId) =>
     createUpdatePage({ installed: installedPlugin, absent, placesOf, configuration, request, errorOf, readInstalled, isLost: () => lost, unreachable, refresh, fill, navigate }, pluginId);
 
@@ -664,6 +688,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     [/^\/controller\/plugins\/add$/u, listPage],
     [/^\/controller\/plugins\/add\/npm\/(.+)$/u, addPage],
     [/^\/controller\/plugins\/([^/]+)$/u, overviewPage],
+    [/^\/controller\/plugins\/([^/]+)\/settings$/u, settingsPage],
     [/^\/controller\/plugins\/([^/]+)\/versions$/u, versionsPage],
     [/^\/controller\/plugins\/([^/]+)\/update$/u, updatePage],
   ];
@@ -686,6 +711,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       reads += 1;
       installed = null;
       lost = false;
+      settingsViews.clear();
       shown = { draw() {}, async read() {} };
       page.replaceChildren();
     },
