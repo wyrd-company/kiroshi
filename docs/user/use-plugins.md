@@ -74,7 +74,7 @@ When something is missing or not accepted, the plugin is not allowed anything ye
 
 Kiroshi keeps your details for you, not for one computer. On another computer, sign in, and the plugin is already set up. You change your details later on the plugin's page.
 
-T3 Code asks once on each computer. It asks again when your team requires something more, and then the form has what you entered before. A plugin that your team requires has no switch. When you choose **Stop allowing** on its page, it stops for you, and T3 Code offers to set it up again.
+T3 Code asks once on each computer, however many windows you have open. It asks again when your team requires something more, and then the form has what you entered before. A plugin that your team requires has no switch. When you choose **Stop allowing** on its page, it stops for you, and T3 Code offers to set it up again.
 
 **Settings to repair** in the form lists settings of yours that do not suit your team's, also of another plugin. Change each one or choose **Undo my change**. **Allow and finish** saves them together with your details.
 

@@ -365,6 +365,22 @@ it("allows nothing when it cannot check what is missing", async () => {
   await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
 });
 
+it("closes the question in every window of this computer once one of them has the answer", async () => {
+  await using screen = await openWindow();
+  await expect.element(question()).toBeVisible();
+  // Another document of the same origin, as a second window is. The browser itself tells this one what it stored.
+  const other = document.body.appendChild(document.createElement("iframe"));
+  const asked = JSON.stringify({ [JSON.stringify([CONTROLLER, "ana", ID])]: ["name", "defaultEmail", "sshPublicKey", "config.read"] });
+  other.contentWindow!.localStorage.setItem(ASKED_SETUPS_STORAGE_KEY, asked);
+  await expect.element(question()).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Set up Git Identity")).toBeVisible();
+  // It asks again for more, as in one window.
+  controller.world.required[ID] = { settings: ["name", "defaultEmail", "sshPublicKey", "signCommits"], first: false };
+  announce("configuration");
+  await expect.element(question()).toBeVisible();
+  other.remove();
+});
+
 it("repairs settings that conflict with the team's, also of another plugin, in the same revision", async () => {
   await using screen = await openWindow((world) => {
     world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { sshPublicKey: "old key" } }, "branch-names": { enabled: true, settings: { prefix: "a much too long prefix" } } } }];

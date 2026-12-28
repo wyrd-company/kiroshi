@@ -22,7 +22,7 @@ import { Button } from "../../components/ui/button";
 import { isEmptyValue } from "../setting-text.ts";
 import { KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
-import { askedKey, isUnasked, readAskedSetups, rememberAsked } from "./asked-setups.ts";
+import { ASKED_SETUPS_STORAGE_KEY, askedKey, isUnasked, readAskedSetups, rememberAsked } from "./asked-setups.ts";
 import { listed, pluginRows, pluginTitle } from "./plugin-status.ts";
 import { accountSuggestions, lockedSettingKeys, missingAccess, needsSetup, requiredSettingKeys, shownConflicts, shownValues, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { ConflictList } from "./settings-fields.tsx";
@@ -224,6 +224,14 @@ export function KiroshiSetupDialog() {
   // The list and the pages of the plugins say the same.
   const inPlugins = useLocation({ select: ({ pathname }) => pathname.startsWith(KIROSHI_PLUGINS_PATH) });
   const [asked, setAsked] = useState(readAskedSetups);
+  // Another window on this computer can ask the same. What it was answered closes the question here too.
+  useEffect(() => {
+    const read = ({ key }: StorageEvent) => {
+      if (key === ASKED_SETUPS_STORAGE_KEY) setAsked(readAskedSetups());
+    };
+    window.addEventListener("storage", read);
+    return () => window.removeEventListener("storage", read);
+  }, []);
   const keyOf = (pluginId: string) => askedKey(activation.config?.origin ?? "", activation.user?.userId ?? "", pluginId);
   const next = inPlugins ? undefined : waitingSetups(settings, activation).find(({ pluginId, plugin }) => !plugin!.setup!.first && isUnasked(asked, keyOf(pluginId), plugin!.setup!));
   // The question keeps its words while it closes.
