@@ -34,7 +34,7 @@ export function createPluginRoutes({
   adding,
   configuration,
   dispatcher,
-  hostOperations,
+  connections,
   jobs = null,
   authenticate,
   contractCaller,
@@ -399,7 +399,7 @@ export function createPluginRoutes({
       /^connections$/u,
       (request) => {
         authenticate(request);
-        return [200, { connections: hostOperations.listConnections() }];
+        return [200, { connections: connections.list() }];
       },
     ],
     [
@@ -411,7 +411,7 @@ export function createPluginRoutes({
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send { name, url, allowedActions, bearerToken?, headers? }.");
         }
-        return [201, hostOperations.registerConnection(user, body)];
+        return [201, connections.register(user, body)];
       },
     ],
     [
@@ -419,7 +419,7 @@ export function createPluginRoutes({
       /^connections\/([a-z0-9][a-z0-9._-]{0,63})$/u,
       (request, [name]) => {
         const { user } = authenticate(request);
-        return [200, hostOperations.removeConnection(user, name)];
+        return [200, connections.remove(user, name)];
       },
     ],
     ...(jobs

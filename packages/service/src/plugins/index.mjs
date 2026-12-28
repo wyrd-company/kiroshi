@@ -2,7 +2,8 @@
 // registry-free Agent package store, host operations, unified authenticated dispatcher,
 // and unified JS/Wasm backend runner.
 export { apiErrorHttpStatus, createOperationDispatcher } from "./dispatcher.mjs";
-export { CONNECTIONS_FILE, createHostOperations, HostOperationConfigError, PLUGIN_STATE_FILE } from "./host-operations.mjs";
+export { CONNECTIONS_FILE, createConnections, HostOperationConfigError } from "./connections.mjs";
+export { createHostOperations, PLUGIN_STATE_FILE } from "./host-operations.mjs";
 export {
   createAgentPackageStore,
   createPluginManager,

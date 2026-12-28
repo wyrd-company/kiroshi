@@ -93,7 +93,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, adding = null, dispatcher = null, hostOperations = null, jobs = null, frontendActivation = null, log = () => {} }) {
+export function createApi({ origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, adding = null, dispatcher = null, connections = null, jobs = null, frontendActivation = null, log = () => {} }) {
   const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -228,7 +228,7 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, ag
       return [200, recordedSession(marking.session)];
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
-    ...createPluginRoutes({ accounts, pairings, agents, plugins, adding, configuration, dispatcher, hostOperations, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
+    ...createPluginRoutes({ accounts, pairings, agents, plugins, adding, configuration, dispatcher, connections, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
     ...(frontendActivation ? frontendActivation.createRoutes({ authenticate, RequestError }) : []),
   ];
 

@@ -13,32 +13,18 @@
 import { join } from "node:path";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
-import { createSafeFetch, DestinationError } from "../extensions/transport.mjs";
+import { createSafeFetch } from "../extensions/transport.mjs";
 import { createSharedStore } from "./shared-store.mjs";
 
 export const PLUGIN_STATE_FILE = "plugin-state.json";
-export const CONNECTIONS_FILE = "connections.json";
 const MAX_STATE_VALUE_BYTES = 64 * 1024;
 const MAX_NESTING_DEPTH = 8;
-const CONNECTION_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 
-export class HostOperationConfigError extends Error {
-  constructor(status, code, message, details = {}) {
-    super(message);
-    this.name = "HostOperationConfigError";
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
-}
-
-/**
- * Creates the Controller's durable plugin state store, external connection registry, and unified
- * host-operation executor.
- */
+/** Creates the Controller's durable plugin state store and unified host-operation executor. */
 export function createHostOperations({
   dir,
   pairings,
+  connections,
   pairingPolicy = null,
   connectionExecutor = null,
   readSettings = null,
@@ -48,20 +34,14 @@ export function createHostOperations({
   log = () => {},
 }) {
   const stateFile = join(dir, PLUGIN_STATE_FILE);
-  const connectionsFile = join(dir, CONNECTIONS_FILE);
 
   const sharedStore = createSharedStore({ dir, clock });
   const stateStore = readRecord(stateFile, { users: {} });
   if (!stateStore.users || typeof stateStore.users !== "object" || Array.isArray(stateStore.users)) {
     stateStore.users = {};
   }
-  const connectionStore = readRecord(connectionsFile, { connections: {} });
-  if (!connectionStore.connections || typeof connectionStore.connections !== "object" || Array.isArray(connectionStore.connections)) {
-    connectionStore.connections = {};
-  }
 
   const saveState = () => writeRecord(stateFile, stateStore);
-  const saveConnections = () => writeRecord(connectionsFile, connectionStore);
   const safeFetch = pairingPolicy ? createSafeFetch(pairingPolicy, { defaultTimeoutMs: 10_000 }) : null;
 
   const sanitizeError = (code, message, extra = {}) => ({
@@ -77,58 +57,6 @@ export function createHostOperations({
     if (entry === null) return null;
     const { userId, ...rest } = entry;
     return { ...rest, updatedBy: { name: sharedUserName(userId) } };
-  };
-
-  /**
-   * Validates destination URL against `pairingPolicy` when present.
-   */
-  const checkDestination = (url) => {
-    const parsed = URL.parse(String(url ?? ""));
-    if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
-      throw new HostOperationConfigError(400, "invalid_input", "Connection destination must be a valid http or https URL without embedded credentials.", { reason: "malformed_request" });
-    }
-    if (pairingPolicy) {
-      try {
-        pairingPolicy.authorizeUrl(parsed.href);
-      } catch (error) {
-        if (error instanceof DestinationError) {
-          throw new HostOperationConfigError(403, "denied", error.message, { reason: error.reason });
-        }
-        throw error;
-      }
-    }
-    return parsed.href;
-  };
-
-  /**
-   * Authorizes a `connection.call` request and returns its one-shot execution authorization
-   * (containing destination URL, action, payload, and credentials) or a caller-safe error.
-   */
-  const authorizeConnectionCall = (input) => {
-    const conn = connectionStore.connections[input.connection];
-    if (!conn) {
-      return { ok: false, outcome: sanitizeError("denied", `External connection \`${input.connection}\` is not configured.`, { reason: "grant_missing" }) };
-    }
-    if (!Array.isArray(conn.allowedActions) || !conn.allowedActions.includes(input.action)) {
-      return { ok: false, outcome: sanitizeError("denied", `Action \`${input.action}\` is not allowed on connection \`${input.connection}\`.`, { reason: "grant_missing" }) };
-    }
-    try {
-      checkDestination(conn.url);
-    } catch {
-      return { ok: false, outcome: sanitizeError("denied", `Destination for connection \`${input.connection}\` is not permitted by service policy.`, { reason: "grant_missing" }) };
-    }
-    return {
-      ok: true,
-      authorization: {
-        kind: "connection.call",
-        connection: conn.name,
-        url: conn.url,
-        action: input.action,
-        payload: input.payload ?? null,
-        headers: { ...(conn.headers ?? {}) },
-        ...(conn.bearerToken ? { bearerToken: conn.bearerToken } : {}),
-      },
-    };
   };
 
   /**
@@ -213,69 +141,6 @@ export function createHostOperations({
   }
 
   return {
-    /** Registers or replaces a named external connection (owner-only). Credentials stay private on disk. */
-    registerConnection(actor, { name, url, allowedActions, bearerToken, headers = {} } = {}) {
-      if (!actor || actor.owner !== true) {
-        throw new HostOperationConfigError(403, "denied", "Only a service owner can configure external connections.", { reason: "not_owner" });
-      }
-      if (typeof name !== "string" || !CONNECTION_NAME_PATTERN.test(name)) {
-        throw new HostOperationConfigError(400, "invalid_input", "Connection `name` must be lowercase alphanumeric with . _ - (1..64 chars).", { reason: "malformed_request" });
-      }
-      const normalizedUrl = checkDestination(url);
-      if (!Array.isArray(allowedActions) || allowedActions.length === 0 || allowedActions.some((a) => typeof a !== "string" || a.length === 0 || a.length > 128)) {
-        throw new HostOperationConfigError(400, "invalid_input", "Provide a non-empty list of allowed action names.", { reason: "malformed_request" });
-      }
-      if (bearerToken !== undefined && typeof bearerToken !== "string") {
-        throw new HostOperationConfigError(400, "invalid_input", "bearerToken must be a string when provided.", { reason: "malformed_request" });
-      }
-      const safeHeaders = {};
-      if (headers && typeof headers === "object" && !Array.isArray(headers)) {
-        for (const [k, v] of Object.entries(headers)) {
-          if (typeof v === "string") safeHeaders[k] = v;
-        }
-      }
-      connectionStore.connections[name] = {
-        name,
-        url: normalizedUrl,
-        allowedActions: [...new Set(allowedActions)],
-        ...(bearerToken !== undefined ? { bearerToken } : {}),
-        headers: safeHeaders,
-      };
-      saveConnections();
-      log("connection-configured", { owner: actor.userId, name, url: normalizedUrl, actions: connectionStore.connections[name].allowedActions.length });
-      return {
-        name,
-        url: normalizedUrl,
-        allowedActions: [...connectionStore.connections[name].allowedActions],
-        hasCredentials: Boolean(bearerToken || Object.keys(safeHeaders).length > 0),
-      };
-    },
-
-    /** Lists configured connections WITHOUT credentials or secret headers. */
-    listConnections() {
-      return Object.values(connectionStore.connections)
-        .map((conn) => ({
-          name: conn.name,
-          url: conn.url,
-          allowedActions: [...conn.allowedActions],
-          hasCredentials: Boolean(conn.bearerToken || Object.keys(conn.headers ?? {}).length > 0),
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-    },
-
-    /** Removes a configured connection (owner-only). */
-    removeConnection(actor, name) {
-      if (!actor || actor.owner !== true) {
-        throw new HostOperationConfigError(403, "denied", "Only a service owner can remove external connections.", { reason: "not_owner" });
-      }
-      if (!Object.hasOwn(connectionStore.connections, name)) {
-        throw new HostOperationConfigError(404, "refused", `External connection \`${name}\` does not exist.`, { reason: "unknown_plugin", names: [name] });
-      }
-      delete connectionStore.connections[name];
-      saveConnections();
-      return { removed: name };
-    },
-
     /**
      * Authorizes a host operation that an Agent will perform locally (`thread.read`, `thread.command`,
      * or `connection.call`). Returns `{ perform: true, authorization }` when the Agent should execute
@@ -312,7 +177,7 @@ export function createHostOperations({
         };
       }
       if (operation === "connection.call") {
-        const check = authorizeConnectionCall(input);
+        const check = connections.authorize(input);
         if (!check.ok) return { perform: false, outcome: check.outcome };
         return { perform: true, authorization: check.authorization };
       }
@@ -420,7 +285,7 @@ export function createHostOperations({
         },
 
         async "connection.call"({ input, signal, deadlineAt }) {
-          const check = authorizeConnectionCall(input);
+          const check = connections.authorize(input);
           if (!check.ok) return check.outcome;
           return executeConnectionCall(check.authorization, { signal, deadlineAt });
         },

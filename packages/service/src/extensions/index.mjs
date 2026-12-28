@@ -7,7 +7,7 @@ import { availability } from "@wyrd-company/kiroshi-service-contract";
 
 import { localRuntime } from "../agent/crypto.mjs";
 import { createSecretProvider } from "../config/index.mjs";
-import { createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
+import { createConnections, createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
 import { createPluginAdding } from "./adding.mjs";
@@ -98,9 +98,11 @@ export function createExtensions({
     completeAdding,
     log,
   });
+  const connections = createConnections({ dir, pairingPolicy, log });
   const hostOperations = createHostOperations({
     dir,
     pairings,
+    connections,
     pairingPolicy,
     connectionExecutor,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(accounts.user(userId), baseRevision, pluginId),
@@ -193,7 +195,7 @@ export function createExtensions({
     plugins,
     adding,
     dispatcher,
-    hostOperations,
+    connections,
     jobs,
     frontendActivation,
     log,
