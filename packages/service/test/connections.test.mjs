@@ -39,16 +39,16 @@ const folder = () => {
 
 const manifest = { connections: [{ name: "issues", title: "Issue tracker", actions: ["list"], credential: true }] };
 
-/** The connections of a Controller with a made-up OpenBao, without the Controller. `again` opens them as one that starts anew. */
+/** The connections of a Controller with a made-up OpenBao, without the Controller. `again` opens them as one that starts anew, with other `vault` settings. */
 async function open(t) {
   const bao = await startOpenBao();
   t.after(() => bao.close());
   const dir = folder();
   const installed = { "example.tracker": manifest, "example.other": {} };
-  const again = () =>
+  const again = (vault = {}) =>
     createConnections({
       dir,
-      secrets: createStoredSecrets({ vault: { address: bao.address, mount: "kv", "write-path": "kiroshi", auth: { mode: "token", token: OPENBAO_TOKEN } } }),
+      secrets: createStoredSecrets({ vault: { address: bao.address, mount: "kv", "write-path": "kiroshi", auth: { mode: "token", token: OPENBAO_TOKEN }, ...vault } }),
       manifestOf: (pluginId) => installed[pluginId] ?? null,
     });
   return { bao, installed, again, connections: again(), saved: () => JSON.parse(readFileSync(join(dir, CONNECTIONS_FILE), "utf8")).connections[NAME] };
@@ -115,6 +115,31 @@ test("a credential is deleted only once the connection is saved with another one
   await later.removeOfPlugin(OWNER, "example.tracker", "issues");
   assert.equal(bao.latest(PLACE), null, "Kiroshi remembers what it still has to delete");
   assert.deepEqual(bao.latest("kv/team/tracker"), { token: "saved by hand" });
+});
+
+test("a connection stays usable when OpenBao refuses a part of its removal", async (t) => {
+  const { bao, connections, again } = await open(t);
+  await enter(connections, "first");
+  // The path to write to moves, and OpenBao keeps what Kiroshi wrote at the old one.
+  bao.allows = (_method, url) => !url.includes("/delete/kiroshi/");
+  const moved = again({ "write-path": "moved" });
+  await enter(moved, "second");
+  for (const remove of [() => moved.removeOfPlugin(OWNER, "example.tracker", "issues"), () => enter(moved, "third", null)]) {
+    await assert.rejects(remove(), { code: "refused" });
+    assert.deepEqual(await reached(moved), ["https://second.example/", "second"]);
+  }
+
+  // At its own place, a change that stopped is the latest version, and the one in use is before it.
+  bao.loseWrites = "after";
+  await assert.rejects(enter(moved, "third"), { code: "unavailable" });
+  bao.loseWrites = null;
+  bao.allows = (_method, url) => !url.includes("/delete/moved/");
+  await assert.rejects(moved.removeOfPlugin(OWNER, "example.tracker", "issues"), { code: "refused" });
+  assert.deepEqual(await reached(moved), ["https://second.example/", "second"]);
+
+  bao.allows = () => true;
+  await moved.removeOfPlugin(OWNER, "example.tracker", "issues");
+  assert.deepEqual([bao.latest(PLACE), bao.latest(`kv/moved/connections/${NAME}`)], [null, null]);
 });
 
 test("two owners who enter a credential at once are served one after the other", async (t) => {

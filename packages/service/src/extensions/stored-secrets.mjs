@@ -150,9 +150,14 @@ export function createStoredSecrets({ vault = null, log = () => {} } = {}) {
       return withUnused(record, left);
     },
 
-    /** Deletes what Kiroshi wrote for a record. A secret that an owner named or someone replaced stays. */
+    /**
+     * Deletes what Kiroshi wrote for a record. A secret that an owner named or someone replaced stays. What
+     * is in use goes last, so that one OpenBao refuses to delete before it leaves the record usable.
+     */
     async remove(kind, name, record) {
-      for (const written of writtenFor(record)) await withdraw(written, [KINDS[kind].called(name)]);
+      const written = writtenFor(record);
+      const inPlace = written.filter((at) => samePlace(at, record));
+      for (const at of [...written.filter((other) => !inPlace.includes(other)), ...inPlace]) await withdraw(at, [KINDS[kind].called(name)]);
     },
   };
 }
