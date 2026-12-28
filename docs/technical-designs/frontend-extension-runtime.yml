@@ -239,6 +239,7 @@ proposed-design:
 
     - **Room.** Kiroshi measures what the stock items leave, less the width of the icon the stock undo notice shrinks to, and shows as many pages as fit, in contribution order. The others move into one Kiroshi menu at the end, whose own width counts. It measures again when the sidebar's width or a stock item changes. No number of pages is fixed.
     - **The limit.** One icon always stays: the page's own when there is one page, and otherwise the menu. In the narrowest sidebar that icon does not fit beside every stock icon, and then all of them narrow a little together, as the stock row does with its own icons. Before that, every other page gives way.
+    - **Focus.** The keyboard's focus goes along: from an icon that moves into the menu to the menu's button, and back to the icon when there is room for it again. From the menu's own button, or an item in it, it goes to the icon that takes its place.
   no-plugins: >-
     When an extension point has no contributions, the frontend renders no Kiroshi region, icon, tab, block, section of the filter menu or custom settings panel for it, adds no listeners and writes no storage for it. When no Kiroshi service configuration asset (`/kiroshi-config.json`) is present, the `Settings → Plugins` navigation entry is also absent. Each stock view therefore renders as the clean reference build does, which the release routine's `<point>/empty` checks compare.
   dependencies: >-

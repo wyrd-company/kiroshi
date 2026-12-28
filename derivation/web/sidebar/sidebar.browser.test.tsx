@@ -170,6 +170,39 @@ describe("a plugin's page", () => {
     await shown(420, ["Page 1", "Page 2", "Page 3", "Page 4"]);
   });
 
+  it("takes the keyboard's focus along into the menu's button, and back", async () => {
+    await using _app = await openTeamApp({ plugins: [plugin("many", Array.from({ length: 4 }, (_, index) => pageOf(`p-${index}`, `Page ${index + 1}`)))] });
+    setSidebarWidth(420);
+    await expect.element(icon("Page 4")).toBeVisible();
+    (icon("Page 4").element() as HTMLElement).focus();
+    setSidebarWidth(208);
+    await expect.element(icon("Kiroshi plugins")).toHaveFocus();
+    setSidebarWidth(420);
+    await expect.element(icon("Page 4")).toHaveFocus();
+
+    setSidebarWidth(208);
+    await expect.element(icon("Kiroshi plugins")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Page 1" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("menuitem", { name: "Page 2" })).toHaveFocus();
+    setSidebarWidth(420);
+    await expect.element(icon("Page 2")).toHaveFocus();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+
+    // The menu's own button stands for the first page in it. Focus that is elsewhere stays there.
+    setSidebarWidth(300);
+    await expect.element(icon("Kiroshi plugins")).toBeVisible();
+    (icon("Kiroshi plugins").element() as HTMLElement).focus();
+    setSidebarWidth(420);
+    await expect.element(icon("Page 3")).toHaveFocus();
+    (icon("Settings").element() as HTMLElement).focus();
+    setSidebarWidth(208);
+    await expect.element(icon("Kiroshi plugins")).toBeVisible();
+    await expect.element(icon("Settings")).toHaveFocus();
+  });
+
   it("makes room for what T3 Code adds to the row, and keeps its undo button in reach", async () => {
     await using _app = await openTeamApp({ plugins: [plugin("two", [pageOf("one", "One"), pageOf("two", "Two")])] });
     await vi.waitFor(() => expect(names()).toEqual([...STOCK_ICONS, "One", "Two"]));

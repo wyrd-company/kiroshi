@@ -2,7 +2,7 @@
 // ones in the footer's row, and one menu for the pages that do not fit.
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { BlocksIcon, CheckIcon } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { pageHref, parsePageHref, type RegisteredContribution } from "../frontend-extensions/index.ts";
 import { visibleIcons } from "../host/composer-buttons.ts";
 import { KiroshiMark } from "../host/identity.tsx";
@@ -15,6 +15,9 @@ import { observeResize } from "../../lib/observeResize";
 import { ContributionIcon } from "./ContributionIcon.tsx";
 
 type Page = RegisteredContribution<"sidebar-page">;
+
+/** What stands for the focus on the menu's own button. No page has this name. */
+const MENU = "menu";
 
 type PageIconsProps = {
   readonly closeMobile: () => void;
@@ -60,6 +63,40 @@ function useVisiblePages(row: HTMLElement | null, count: number): number {
   return count === 1 ? 1 : Math.min(count, visible);
 }
 
+/**
+ * Takes the keyboard's focus along when the room changes: a page that moves into the menu leaves it on the
+ * menu's button, and one that comes back takes it back. The page that had it is remembered meanwhile.
+ */
+function useFocusAlong(row: HTMLElement | null, pages: readonly Page[], visible: number) {
+  const holder = useRef<string | null>(null);
+  const shownBefore = useRef(visible);
+  useLayoutEffect(() => {
+    const firstInMenu = pages[shownBefore.current]?.qualifiedId;
+    shownBefore.current = visible;
+    if (!row || holder.current === null) return;
+    const entry = (id: string | undefined) => row.querySelector<HTMLElement>(`[data-kiroshi-page-entry="${id}"]`);
+    const menu = row.querySelector<HTMLElement>("[data-kiroshi-page-menu]");
+    const active = row.ownerDocument.activeElement;
+    // Its control is gone, or it waits on the menu's button. Focus the user moved elsewhere stays there.
+    if (active !== row.ownerDocument.body && active !== menu) return;
+    const page = holder.current;
+    const next = page === MENU ? (menu ?? entry(firstInMenu)) : (entry(page) ?? menu);
+    if (!next || next === active) return;
+    next.focus();
+    holder.current = page;
+  }, [row, pages, visible]);
+  return {
+    // The menu's items are in here too: React carries their events along its own tree.
+    onFocus({ target }: FocusEvent<HTMLElement>) {
+      holder.current = target.closest<HTMLElement>("[data-kiroshi-page-entry]")?.dataset.kiroshiPageEntry ?? MENU;
+    },
+    onBlur({ target }: FocusEvent<HTMLElement>) {
+      // The window losing its focus leaves the control the active one.
+      if (target.ownerDocument.activeElement !== target) holder.current = null;
+    },
+  };
+}
+
 export function KiroshiPageIcons(props: PageIconsProps) {
   const pages = useKiroshiRegistry().contributions("sidebar-page");
   return pages.length === 0 ? null : <PageIcons {...props} pages={pages} />;
@@ -75,6 +112,7 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
   });
   const [row, setRow] = useState<HTMLElement | null>(null);
   const visible = useVisiblePages(row, pages.length);
+  const focus = useFocusAlong(row, pages, visible);
   // Any item finds the row. Which items there are changes with the room, and the row stays.
   const findRow = (item: HTMLElement | null) => {
     if (item) setRow(item.parentElement);
@@ -96,7 +134,7 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
       {shown.map((page) => {
         const isOpen = page.qualifiedId === openId;
         return (
-          <SidebarMenuItem key={page.qualifiedId} ref={findRow} className={item} data-kiroshi-page-item="">
+          <SidebarMenuItem key={page.qualifiedId} ref={findRow} className={item} data-kiroshi-page-item="" {...focus}>
             <SharedTooltipTrigger
               render={
                 <SidebarMenuButton
@@ -116,7 +154,7 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
         );
       })}
       {rest.length > 0 ? (
-        <SidebarMenuItem key="menu" ref={findRow} className={item} data-kiroshi-page-item="">
+        <SidebarMenuItem key="menu" ref={findRow} className={item} data-kiroshi-page-item="" {...focus}>
           <Menu>
             <SharedTooltipTrigger
               render={
