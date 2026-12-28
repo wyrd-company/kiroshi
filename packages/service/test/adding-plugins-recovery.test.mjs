@@ -85,11 +85,12 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
   await here.stop(controller);
   const remove = (running) => running.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner });
   const read = async (running) => {
-    const { pins, bindings } = await records(running, owner);
+    const { pins, bindings, revision } = await records(running, owner);
+    const { history } = (await running.api("controller/history", { session: owner })).body;
     const { required, locked, owner: values } = (await running.api("configuration", { session: owner })).body.base.latest;
-    return { pins, bindings, decided: { required, locked, owner: values } };
+    return { pins, bindings, revision, removals: history.filter(({ kind }) => kind === "plugin.remove").length, decided: { required, locked, owner: values } };
   };
-  const [everything, nothing] = [{ pins: complete.pins, bindings: complete.bindings, decided }, { pins: [], bindings: [], decided: { required: {}, locked: {}, owner: {} } }];
+  const [everything, nothing] = [{ pins: complete.pins, bindings: complete.bindings, revision: complete.revision, removals: 0, decided }, { pins: [], bindings: [], revision: complete.revision + 1, removals: 1, decided: { required: {}, locked: {}, owner: {} } }];
   const { outcomes: removing } = await atEveryStop(controller.state, async () => remove, read);
   for (const { stopped, passed, status, records: left, once } of removing) {
     assert.equal(status, stopped === null ? 200 : 500, stopped);
