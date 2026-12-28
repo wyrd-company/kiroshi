@@ -2,6 +2,7 @@
 // Every page reads what it shows from the Controller and draws it again when that changed.
 import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
 import { ADD, advanced, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { createPeople, USES, useChoices } from "./plugin-people.js";
 import { createSettings } from "./plugin-settings.js";
 import { createUpdatePage } from "./update-page.js";
 import {
@@ -21,11 +22,6 @@ import {
   targetKey,
   whyNot,
 } from "./words.js";
-
-const USES = {
-  on: ["On for everyone", "It starts working for each person once they allow it. They can turn it off."],
-  off: ["People turn it on", "It shows in everyone's list, turned off."],
-};
 
 /**
  * Where a plugin runs: everywhere it can, or the places chosen. Answers the form's part and what is chosen,
@@ -146,7 +142,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     if (!lost) installed = { ...plugins.body, ...policies.body };
   }
 
-  const useOf = ({ pluginId }) => (configuration().base.latest.layer.plugins?.[pluginId]?.enabled === true ? "on" : "off");
+  const useOf = ({ pluginId, setup }) => (setup ? "required" : configuration().base.latest.layer.plugins[pluginId]?.enabled === true ? "on" : "off");
   const installedPlugin = (pluginId) => installed?.plugins.find((plugin) => plugin.pluginId === pluginId);
   /** Where an owner runs a plugin: everywhere it can, or the places chosen. */
   function placesOf(pluginId) {
@@ -392,7 +388,15 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         document.getElementById("add")?.focus();
       }
 
-      const users = h("fieldset", {}, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => choice("radio", { id: `use-${use}`, name: "use", checked: chosen.use === use, onchange: () => (chosen.use = use) }, label, text)));
+      const suggested = staged.suggestedRequired ?? [];
+      const requiredNote = h("p", { class: "muted" }, suggested.length > 0
+        ? `People are asked for ${listed(suggested.map(({ key, title }) => title ?? key))}. You can change that afterwards in People.`
+        : "You can choose what people are asked for afterwards in People.");
+      requiredNote.hidden = chosen.use !== "required";
+      const { element: users } = useChoices(chosen.use, (use) => {
+        chosen.use = use;
+        requiredNote.hidden = use !== "required";
+      });
       const { required, optional } = staged.access;
       const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access, plugin.pluginId))));
       return h(
@@ -402,7 +406,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           "div",
           { class: "stack" },
           h("section", { class: "panel" }, places.element),
-          h("section", { class: "panel" }, users),
+          h("section", { class: "panel" }, users, requiredNote),
         ),
         h(
           "section",
@@ -461,7 +465,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         const plugin = installedPlugin(pluginId);
         if (!plugin) return fill("Plugin", back(HOME, "Plugins"), heading(pluginId), absent(hasRead));
         const address = pluginAddress(pluginId);
-        const tabs = [["", "Overview"], ["/settings", "Settings"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
+        const tabs = [["", "Overview"], ["/people", "People"], ["/settings", "Settings"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
         fill(nameOf(plugin), back(HOME, "Plugins"), pluginHeading(plugin), h("nav", { class: "tabs-line", "aria-label": nameOf(plugin) }, tabs), h("div", { class: "stack" }, lost && unreachable(), content(plugin)));
       },
     };
@@ -590,14 +594,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     return pluginPage(pluginId, "", (plugin) => {
       const [title, text] = USES[useOf(plugin)];
       const busy = plugin.assignedTargets.some(({ reason }) => reason === "reconciling");
-      const next = added === "on" ? "It is on for everyone who is signed in to T3 Code, and starts for each person once they allow it." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
+      const next = added === "required" ? "People are asked to set it up when they open T3 Code." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and starts for each person once they allow it." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
       return [
-        added && !busy && box("success", `${nameOf(plugin)} is added`, next),
+        added && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Review setup")),
         updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),
-        h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text} `, h("a", { href: advanced("base") }, "Change it in the team settings"), ".")),
+        h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text} `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Change who uses it"), ".")),
       ];
     });
   }
@@ -659,6 +663,30 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     });
   }
 
+  const peopleViews = new Map();
+  function peoplePage(pluginId) {
+    if (!peopleViews.has(pluginId)) peopleViews.set(pluginId, createPeople({ pluginId, configuration, request, errorOf }));
+    const view = peopleViews.get(pluginId);
+    const frame = pluginPage(pluginId, "/people", () => view.element);
+    let around = null;
+    return {
+      async read() {
+        await frame.read();
+        if (installedPlugin(pluginId)) await view.read();
+      },
+      draw() {
+        const plugin = installedPlugin(pluginId);
+        if (plugin) view.draw();
+        const now = JSON.stringify([lost, plugin?.pluginId, plugin?.configuration]);
+        if (!plugin || now !== around) frame.draw();
+        around = now;
+      },
+      focus() {
+        if (installedPlugin(pluginId)) void view.refreshPeople();
+      },
+    };
+  }
+
   /** The settings of each plugin that was opened. What an owner has not saved is still there when they come back. */
   const settingsViews = new Map();
   function settingsPage(pluginId) {
@@ -690,6 +718,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     [/^\/controller\/plugins\/add$/u, listPage],
     [/^\/controller\/plugins\/add\/npm\/(.+)$/u, addPage],
     [/^\/controller\/plugins\/([^/]+)$/u, overviewPage],
+    [/^\/controller\/plugins\/([^/]+)\/people$/u, peoplePage],
     [/^\/controller\/plugins\/([^/]+)\/settings$/u, settingsPage],
     [/^\/controller\/plugins\/([^/]+)\/versions$/u, versionsPage],
     [/^\/controller\/plugins\/([^/]+)\/update$/u, updatePage],
@@ -708,12 +737,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     },
     /** Reads what the page shows again, after a change somewhere. */
     refresh,
+    focus: () => shown.focus?.(),
     /** Forgets everything, for the next person who signs in. */
     reset() {
       reads += 1;
       installed = null;
       lost = false;
       settingsViews.clear();
+      peopleViews.clear();
       shown = { draw() {}, async read() {} };
       page.replaceChildren();
     },

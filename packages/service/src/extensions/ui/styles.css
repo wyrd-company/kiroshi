@@ -1853,3 +1853,40 @@ legend {
     inline-size: 100%;
   }
 }
+
+fieldset.people-choices {
+  border-block-start: 1px solid var(--border);
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3);
+}
+
+.people-choices legend {
+  float: inline-start;
+}
+
+.people-choices legend + * {
+  clear: inline-start;
+}
+
+.plugin-people th:first-child {
+  inline-size: 36%;
+}
+
+.plugin-people td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.plugin-people :is(th, td):last-child {
+  padding-inline-start: var(--space-3);
+  text-align: start;
+}
+
+.plugin-people .muted,
+.people-choices .muted {
+  display: block;
+}
+
+.people-choices .choice .muted {
+  margin-block-start: var(--space-1);
+}

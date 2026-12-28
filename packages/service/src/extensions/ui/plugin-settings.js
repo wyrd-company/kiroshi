@@ -2,7 +2,7 @@
 // whether they can change it. It saves everything that changed as one new version of the team settings.
 import { createConnections } from "./plugin-connections.js";
 import { box, h } from "./dom.js";
-import { advanced } from "./pieces.js";
+import { advanced, pluginAddress } from "./pieces.js";
 import { hintOf, isMany, isWide, linesOf, same, settingControl, small, UNREADABLE } from "./setting-controls.js";
 import { listed, nameOf } from "./words.js";
 
@@ -200,7 +200,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
     // A row that stays had to be put in again, which takes the focus from its input.
     if (document.activeElement !== focused) focused?.focus({ preventScroll: true });
     const personal = Object.entries(schema.settings).filter(([, rules]) => rules.own);
-    own.replaceChildren(h("h2", {}, "Each person's own"), h("p", {}, `${listed(personal.map(([key, { title }]) => title ?? key))}. Each person fills these in for themselves, in T3 Code under Settings, Plugins.`));
+    own.replaceChildren(h("h2", {}, "Each person's own"), h("p", {}, `${listed(personal.map(([key, { title }]) => title ?? key))}. Each person fills these in for themselves, in T3 Code under Settings, Plugins. `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Choose which ones are required"), "."));
     own.hidden = personal.length === 0;
     bar.hidden = fields.hidden = rows.size === 0;
     form.hidden = rows.size === 0 && personal.length === 0;

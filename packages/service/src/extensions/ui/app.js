@@ -90,6 +90,12 @@ const pluginPages = createPluginPages({
   showToast,
 });
 
+const refreshPluginProgress = () => {
+  if (!document.hidden && !$("plugins-view").hidden) pluginPages.focus();
+};
+window.addEventListener("focus", refreshPluginProgress);
+document.addEventListener("visibilitychange", refreshPluginProgress);
+
 const ADVANCED = /^\/controller\/advanced(?:\/([a-z]+))?$/u;
 const MANAGEMENT = new Set(["/controller/servers", "/controller/people", "/controller/activity", "/controller/advanced"]);
 const OWNER_PAGES = new Set(["/controller/people", "/controller/activity"]);
