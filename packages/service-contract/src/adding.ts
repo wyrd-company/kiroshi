@@ -98,19 +98,23 @@ export function addPlugin(state: ControllerModel, actor: ChangeActor, request: P
 }
 
 /**
- * Each target where an installed plugin runs and a newer release cannot, with the owner's own
- * policies that place it there. An update has to stop running it on every one of them.
+ * Each target where an installed plugin runs and a newer release would not, with the owner's own
+ * policies that keep it there. A release that is not meant to run on a kind of target any more
+ * leaves those that an `everywhere` binding reaches. An update has to give up every one of them.
  */
 export function blockedTargets(state: ControllerModel, pluginId: PluginId, release: PluginRelease): readonly BlockedTarget[] {
+  const known = trusted(state, pluginId, release);
+  const after: ControllerModel = { ...known, plugins: known.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version: release.version } : plugin)) };
   return targetsOf(state).flatMap(({ agent }): readonly BlockedTarget[] => {
     const bindings = assignedPlugins(state, agent).get(pluginId);
     if (bindings === undefined) return [];
+    const target: BlockedTarget["target"] = agent === undefined ? { kind: "controller" } : labeledAgentTarget(agent);
     const { runtime } = agent ?? state.controller;
     const requirement = runtime === undefined ? undefined : failedRequirement(release, runtime, agent !== undefined);
-    if (runtime !== undefined && requirement === undefined) return [];
+    if (runtime !== undefined && requirement === undefined) return assignedPlugins(after, agent).has(pluginId) ? [] : [{ target, reason: "not_meant", policies: [] }];
     const placing = new Set(state.bindings.filter(({ id }) => bindings.includes(id)).map(({ policy }) => policy));
     const policies = state.policies.filter(({ name, managedFor }) => placing.has(name) && managedFor !== pluginId).map(({ name }) => name);
-    return [{ target: agent === undefined ? { kind: "controller" } : labeledAgentTarget(agent), ...(requirement !== undefined && { requirement }), policies }];
+    return [{ target, ...(requirement === undefined ? { reason: "runtime_unknown" } : { reason: "incompatible", requirement }), policies }];
   });
 }
 
@@ -142,6 +146,9 @@ export function updatePlugin(state: ControllerModel, actor: ChangeActor, request
   const base = placed === "unchanged" ? known : placed;
   const pinned = pin(base, pluginId, version);
   if (pinned !== "unchanged" && "outcome" in pinned) return pinned as AddOutcome;
+  // Without a choice of places the plugin runs where it did, and this version would leave some of them.
+  const left = request.places === undefined ? blockedTargets(state, pluginId, release).map(({ target }) => targetKey(target)) : [];
+  if (left.length > 0) return fail(refusal("incompatible_upgrade", left, "The new version is not meant to run on these targets. Choose where the plugin runs from now on."));
   if (context.conflicts !== undefined && context.conflicts.length > 0) {
     return fail(refusal("incompatible_upgrade", [pluginId], "The new version does not accept some of the team settings. Correct them with the update.", { conflicts: context.conflicts }));
   }

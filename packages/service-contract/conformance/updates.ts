@@ -18,9 +18,15 @@ const { runtime: _never, ...unreported } = agent("agent-c", "env-c", "linux");
 /** An owner's own policy placed it on an Agent that never reported a runtime. */
 const neverReported = change({ ...installed, agents: [...installed.agents, unreported] }, { kind: "policy.put", policy: "links", plugins: ["example.links"] }, { kind: "binding.create", policy: "links", selector: { kind: "agent", agentId: "agent-c" } });
 
-const controller = { target: { kind: "controller" }, requirement: { kind: "os", required: "darwin", actual: "linux" } } as const;
+/** A newer version that is meant for the Controller alone. */
+const withdrawn: PluginRelease = { ...newer, places: ["controller"] };
+/** An owner's own policy runs it everywhere, and the Controller's policy for it nowhere. */
+const ownEverywhere = change(installed, { kind: "policy.put", policy: "links", plugins: ["example.links"] }, { kind: "binding.create", policy: "links", selector: { kind: "everywhere" } });
+
+const controller = { target: { kind: "controller" }, reason: "incompatible", requirement: { kind: "os", required: "darwin", actual: "linux" } } as const;
 const labeled = (agentId: string, environmentId: string) => ({ kind: "agent", agentId, environmentId, label: `Server ${environmentId}` }) as const;
-const agentA = { target: labeled("agent-a", "env-a"), requirement: controller.requirement } as const;
+const agentA = { ...controller, target: labeled("agent-a", "env-a") } as const;
+const notMeant = (agentId: string, environmentId: string): BlockedTarget => ({ target: labeled(agentId, environmentId), reason: "not_meant", policies: [] });
 
 export interface BlockedCase {
   readonly name: string;
@@ -33,7 +39,10 @@ export const blockedCases: readonly BlockedCase[] = [
   { name: "a version that runs wherever the installed one does blocks no target", state: everywhere, release: newer, expect: [] },
   { name: "each target that runs the plugin and cannot run the new version is named with what it lacks", state: everywhere, release: narrower, expect: [{ ...controller, policies: [] }, { ...agentA, policies: [] }] },
   { name: "a target where an owner's own policy places the plugin names that policy", state: alsoOwned, release: narrower, expect: [{ ...controller, policies: [] }, { ...agentA, policies: ["links"] }] },
-  { name: "an Agent that never reported a runtime cannot be checked", state: neverReported, release: newer, expect: [{ target: labeled("agent-c", "env-c"), policies: ["links"] }] },
+  { name: "an Agent that never reported a runtime cannot be checked", state: neverReported, release: newer, expect: [{ target: labeled("agent-c", "env-c"), reason: "runtime_unknown", policies: ["links"] }] },
+  { name: "a version that is not meant for servers any more leaves each one it runs on", state: everywhere, release: withdrawn, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
+  { name: "it stays on a server where an owner's own policy places it by name", state: alsoOwned, release: withdrawn, expect: [notMeant("agent-b", "env-b")] },
+  { name: "it leaves them too when an owner's own policy runs it everywhere", state: ownEverywhere, release: withdrawn, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
   { name: "a target that does not run the plugin is none", state: installed, release: narrower, expect: [] },
 ];
 
@@ -137,6 +146,15 @@ export const updateCases: readonly UpdateCase[] = [
     context: staged(narrower),
     expect: { result },
     after: { controller: { "example.notes": others.notes }, "agent-a": { "example.probe": others.a }, "agent-b": { "example.probe": others.b, "example.links": "active (managed-1:agent:agent-b)" } },
+  },
+  { name: "a version that would leave servers is refused with their names while the owner chooses no places", state: everywhere, request: { ...request, confirm: [onController] }, context: staged(withdrawn), expect: refused("incompatible_upgrade", ["agent-a", "agent-b"]) },
+  {
+    name: "it is installed once the owner chooses, also everywhere it can run, which is the Controller now",
+    state: everywhere,
+    request: { ...request, places: "everywhere", confirm: [onController] },
+    context: staged(withdrawn),
+    expect: { result },
+    after: { controller: { "example.notes": others.notes, "example.links": "active (managed-1:everywhere)" }, "agent-a": { "example.probe": others.a }, "agent-b": { "example.probe": others.b } },
   },
   { name: "an owner's own policy still places it on one, and is changed first", state: alsoOwned, request: { ...onlyB, expectedRevision: alsoOwned.revision }, context: staged(narrower), expect: refused("incompatible_upgrade", ["agent-a"]) },
   { name: "an Agent that never reported a runtime is refused with its name", state: neverReported, request: { ...request, expectedRevision: neverReported.revision }, expect: refused("runtime_unknown", ["agent-c"]) },

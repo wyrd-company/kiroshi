@@ -3529,15 +3529,22 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "BlockedTarget": {
-      "description": "API 1.3. A target where an installed plugin runs and a newer version of it cannot.",
+      "description": "API 1.3. A target where an installed plugin runs and a newer version of it would not: it cannot (`incompatible`), nobody knows whether it can, because the Agent never reported a runtime (`runtime_unknown`), or it is not meant to run on that kind of target any more (`not_meant`).",
       "type": "object",
       "properties": {
         "target": {
           "$ref": "#/$defs/LabeledTarget"
         },
+        "reason": {
+          "enum": [
+            "incompatible",
+            "runtime_unknown",
+            "not_meant"
+          ]
+        },
         "requirement": {
           "$ref": "#/$defs/Requirement",
-          "description": "What the target lacks. Absent when the Agent never reported a runtime."
+          "description": "What the target lacks. Present exactly when the reason is `incompatible`."
         },
         "policies": {
           "type": "array",
@@ -3545,11 +3552,12 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/Name"
           },
-          "description": "The owner's own policies that place the plugin there, which the owner changes first. Without any, the update can stop running the plugin there."
+          "description": "The owner's own policies that keep the plugin there, which the owner changes first. Without any, the update can stop running the plugin there."
         }
       },
       "required": [
         "target",
+        "reason",
         "policies"
       ],
       "additionalProperties": false
@@ -3671,7 +3679,8 @@ export const API_SCHEMA: unknown = {
           "type": "array",
           "items": {
             "$ref": "#/$defs/BlockedTarget"
-          }
+          },
+          "description": "Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on."
         },
         "placeKinds": {
           "type": "array",
@@ -3718,7 +3727,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginUpdateRequest": {
-      "description": "API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that cannot run on a target where the plugin stays, or that does not accept the team settings is refused with `incompatible_upgrade`, and the installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing.",
+      "description": "API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that would not run on a target where the plugin does, unless `places` gives that target up, or that does not accept the team settings is refused with `incompatible_upgrade`, and the installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing.",
       "type": "object",
       "properties": {
         "requestId": {
@@ -3730,7 +3739,7 @@ export const API_SCHEMA: unknown = {
         },
         "places": {
           "$ref": "#/$defs/Places",
-          "description": "Where the plugin runs from now on, to stop running it where the new version cannot run. Without it, the plugin runs where it did."
+          "description": "Where the plugin runs from now on, which the owner chooses when the staged update has a `blocked` target. Without it, the plugin runs where it did."
         },
         "base": {
           "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/TeamBaseCorrection",
