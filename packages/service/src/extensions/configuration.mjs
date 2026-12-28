@@ -246,6 +246,25 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return result.base;
     },
 
+    /**
+     * Publishes a revision without what an owner decided for a plugin that is being removed. Only an
+     * installed plugin is required or locked or has owner settings, so the next publish would be refused.
+     */
+    forgetPlugin(user, pluginId) {
+      const current = latestBase();
+      const decided = ["required", "locked", "owner"].filter((decision) => Object.hasOwn(current[decision] ?? {}, pluginId));
+      if (decided.length === 0) return;
+      const without = ({ [pluginId]: _removed, ...others }) => others;
+      publish({
+        ...current,
+        ...Object.fromEntries(decided.map((decision) => [decision, without(current[decision])])),
+        revision: current.revision + 1,
+        publishedAt: new Date(clock()).toISOString(),
+        publishedBy: publisherOf(user),
+        summary: `Removed ${pluginId}`,
+      });
+    },
+
     /** Latest published team base revision number. */
     latestBaseRevision() {
       return latestBase().revision;

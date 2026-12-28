@@ -156,6 +156,7 @@ export function createPluginManager({
   onAccessRevoked = null,
   onTrustRevoked = null,
   configurationConflicts = () => [],
+  forgetConfiguration = () => {},
   completeAdding = () => {},
 }) {
   if (!controllerRuntime || typeof controllerRuntime.hostApi !== "string") {
@@ -816,6 +817,8 @@ export function createPluginManager({
     removePlugin(actor, { pluginId, policies = [] } = {}) {
       assertOwner(actor, "remove an installed plugin");
       assertRemovable({ pluginId, policies });
+      // First, because the team settings can require only what is installed.
+      forgetConfiguration(actor, pluginId);
       delete pluginStore.plugins[pluginId];
       pinEpoch += 1;
       savePlugins();

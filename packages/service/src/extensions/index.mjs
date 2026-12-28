@@ -98,6 +98,7 @@ export function createExtensions({
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
+    forgetConfiguration: (owner, pluginId) => configuration.forgetPlugin(owner, pluginId),
     completeAdding,
     log,
   });
