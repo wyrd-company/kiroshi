@@ -378,6 +378,12 @@ test("an installed plugin takes no version from another source, whichever reques
   assert.equal((await send(`plugins/${PLUGIN}`, { method: "DELETE" })).status, 200);
   assert.equal((await add(controller(), owner, requestFor(await stage(controller(), owner, brought["`@acme-robotics/kiroshi-links` from npm"]), "add-npm"))).status, 201);
   assert.deepEqual(await pinned(), ["2.0.0", "public-registry"]);
+
+  // Under **Advanced** an owner names npm by its address, and it is the same place.
+  publishOnNpm("2.1.0");
+  const { stagedId, places } = await stage(controller(), owner, { kind: "public-registry", registryUrl: "https://registry.npmjs.org/", packageName: NAME, version: "2.1.0" });
+  assert.equal((await send("plugins/trust", { method: "POST", body: { stagedId, confirm: places.map(({ exposure }) => exposure) } })).status, 201);
+  assert.deepEqual(await pinned(), ["2.1.0", "public-registry"]);
 });
 
 test("a source that wants no more requests for now does not stop the look at another", async (t) => {
