@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { KIROSHI_BACKEND_CONTRACTS } from "../src/agent/crypto.mjs";
 import { checkState, pluginState } from "../src/extensions/ui/words.js";
 import { add, PLUGIN, requestFor, stage, world } from "./support/adding.mjs";
 import { helperOn, STEP, writeChecked } from "./support/checks.mjs";
 import { openWindow } from "./support/pages.mjs";
-import { waitFor } from "./support/policy-helpers.mjs";
+import { applyOwnerChange, waitFor } from "./support/policy-helpers.mjs";
 
 const TITLES = { configuration: { title: "Link Titles", description: "Shows what a link leads to.", settings: {} } };
 
@@ -73,6 +74,25 @@ test("a check that says nothing leaves the plugin running, with the reason and a
   assert.equal(window.sent.filter(({ path }) => path.endsWith("/check")).length, 1, "one press, one check");
   await window.go("/controller");
   await window.says("Working");
+});
+
+test("a server whose Kiroshi is too old for the plugin is named with what helps, also when the plugin runs everywhere it can", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  // Its Agent speaks of the backend contract that the last Kiroshi without checks has.
+  const contracts = KIROSHI_BACKEND_CONTRACTS.splice(0, 1, "1.3");
+  await here.agent(controller, owner, "a").finally(() => KIROSHI_BACKEND_CONTRACTS.splice(0, 1, ...contracts));
+  const staged = await stage(controller, owner, { kind: "local", directory: writeChecked(here.scratch, PLUGIN, { manifest: TITLES }) });
+  assert.equal((await add(controller, owner, requestFor(staged, "add"))).status, 201);
+  const window = await openWindow(t, controller, owner);
+  await window.go(`/controller/plugins/${PLUGIN}`);
+  await window.says("server-a", "Cannot run here", "The plugin needs another version of Kiroshi than this place has. Update Kiroshi on server-a.");
+
+  await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [{ kind: "controller" }] });
+  await window.go(`/controller/plugins/${PLUGIN}`);
+  await window.says("Kiroshi Controller");
+  assert.doesNotMatch(window.text(), /server-a/u, "an owner who chose other places is not told");
 });
 
 test("each answer has its words, and what a plugin says stays text", () => {

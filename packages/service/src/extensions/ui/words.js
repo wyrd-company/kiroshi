@@ -68,6 +68,12 @@ export function lacks(requirement) {
   return "The plugin needs another version of Kiroshi than this place has";
 }
 
+/** What an owner can do so that a place can run a plugin, or undefined when nothing helps. */
+export function remedy(target, requirement) {
+  const what = { node: "Node.js", "host-api": "Kiroshi", "backend-contract": "Kiroshi" }[requirement?.kind];
+  return what && `Update ${what} on ${placeName(target)}`;
+}
+
 /** Why an owner cannot choose a place, or undefined when they can. */
 export function whyNot({ target, state, requirement }) {
   if (state === "available") return undefined;
@@ -88,9 +94,10 @@ const STATES = {
   incompatible: { tone: "warning", label: "Cannot run here", sum: (names) => `${listed(names)} cannot run it` },
 };
 
-export function placeState({ status, reason }, requirement) {
+export function placeState({ target, status, reason }, requirement) {
   const { tone, label, detail } = STATES[status === "active" ? "active" : reason];
-  return { tone, label, detail: reason === "incompatible" ? `${lacks(requirement)}.` : detail };
+  const why = () => [lacks(requirement), remedy(target, requirement)].filter(Boolean).map((words) => `${words}.`).join(" ");
+  return { tone, label, detail: reason === "incompatible" ? why() : detail };
 }
 
 /** Why Kiroshi does not know what is left to do on a place. The last one is for the Agent of an earlier Kiroshi. */

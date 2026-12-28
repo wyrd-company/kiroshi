@@ -4,7 +4,7 @@ import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
 import { advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { accessText, counted, lacks, listed, nameOf, placeName, targetKey, whyNot } from "./words.js";
+import { accessText, counted, lacks, listed, nameOf, placeName, remedy, targetKey, whyNot } from "./words.js";
 
 /**
  * - `installed` gives the plugin as the Controller last said, and `absent` what the page shows without one.
@@ -92,8 +92,8 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     const names = listed(blocked.map(({ target }) => placeName(target)));
     const why = ({ target, reason, requirement }) => (reason === "not_meant" ? whyNot({ target, state: reason }) : lacks(requirement));
     const fixes = blocked.flatMap(({ target, requirement }) => {
-      const what = { node: "Node.js", "host-api": "Kiroshi", "backend-contract": "Kiroshi" }[requirement?.kind];
-      return what ? [`Update ${what} on ${placeName(target)}, then come back here.`] : [];
+      const fix = remedy(target, requirement);
+      return fix ? [`${fix}, then come back here.`] : [];
     });
     const policies = [...new Set(blocked.flatMap(({ policies: kept }) => kept))];
     const leave = policies.length > 0

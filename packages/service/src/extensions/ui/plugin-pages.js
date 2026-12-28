@@ -574,6 +574,10 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
     function where(plugin) {
       if (editing) return h("section", { class: "panel" }, editing.element);
+      const isPlaced = ({ target }) => plugin.assignedTargets.some((place) => targetKey(place.target) === targetKey(target));
+      // Everywhere it can run leaves out a place that cannot run it, which an owner has to know of.
+      const unfit = placesOf(pluginId) === "everywhere" ? plugin.places.filter((place) => place.state === "incompatible" && !isPlaced(place)).map(({ target }) => ({ target, reason: "incompatible" })) : [];
+      const shownPlaces = [...plugin.assignedTargets, ...unfit];
       const requirement = new Map(plugin.places.map(({ target, requirement: needs }) => [targetKey(target), needs]));
       const row = (place) => {
         const { target } = place;
@@ -590,7 +594,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         "section",
         { class: "panel" },
         h("h2", {}, "Where it runs"),
-        plugin.assignedTargets.length > 0 ? h("ul", { class: "plain places" }, plugin.assignedTargets.map(row)) : h("p", {}, "It runs nowhere."),
+        shownPlaces.length > 0 ? h("ul", { class: "plain places" }, shownPlaces.map(row)) : h("p", {}, "It runs nowhere."),
         h("button", { type: "button", id: "change-places", class: "btn", onclick: () => edit(plugin) }, "Change where it runs"),
       );
     }

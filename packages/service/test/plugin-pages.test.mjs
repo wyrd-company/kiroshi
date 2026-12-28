@@ -316,7 +316,7 @@ test("each state of a place has its words, for its row and for the list", () => 
   assert.deepEqual(state(at("studio", "reconciling"), at("lab", "agent_disconnected")), ["neutral", "Installing"]);
   assert.equal(pluginState({ trust: { revokedAt: "2026-12-27T00:00:00.000Z" }, assignedTargets: [at("studio", "reconciling")] }).label, "Stopped");
   for (const reason of ["reconciling", "exposure_unconfirmed", "agent_disconnected", "agent_pending", "server_unavailable", "server_unconfirmed", "server_changed"]) assert.ok(placeState(at("studio", reason)).label, reason);
-  assert.equal(placeState(at("studio", "incompatible"), { kind: "node", required: ">=26", actual: "22.0.0" }).detail, "The plugin needs Node.js >=26, and this place has 22.0.0.");
+  assert.equal(placeState(at("studio", "incompatible"), { kind: "node", required: ">=26", actual: "22.0.0" }).detail, "The plugin needs Node.js >=26, and this place has 22.0.0. Update Node.js on studio.");
   const now = Date.parse("2026-12-27T12:00:00Z");
   assert.deepEqual(["2026-12-27T11:00:00Z", "2026-12-26T12:00:00Z", "2026-12-06T12:00:00Z", "2026-08-27T12:00:00Z", "2023-12-27T12:00:00Z"].map((time) => ago(time, now)), ["today", "yesterday", "3 weeks ago", "4 months ago", "3 years ago"]);
 });
