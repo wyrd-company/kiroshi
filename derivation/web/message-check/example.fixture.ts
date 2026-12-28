@@ -141,7 +141,7 @@ export function createExample(): Example {
                 const agent = instance === undefined ? undefined : state.agents[instance];
                 const result = await host.send({ messageId: message.messageId, ...(agent && instance ? { model: { providerInstanceId: instance, model: agent.model } } : {}) });
                 example.results.push(result);
-                if (!result.ok && result.reason !== "no-message") error = "Not sent";
+                if (!result.ok && result.reason !== "no-message" && result.reason !== "kept") error = "Not sent";
               } else if (given) {
                 state.held.delete(thread.threadId);
                 if (instance !== undefined) example.moved.push(thread.threadId);
@@ -189,7 +189,7 @@ export function createExample(): Example {
               }
               const choices = box("al-choices");
               const next = elsewhere(instance);
-              if (next && !inTurn) choices.append(button(`Continue with ${next[1].name}`, `${next[1].left} left`, () => void go(`Continue with ${next[1].name}`, async () => true, next[0]), "al-go"));
+              if (next && !inTurn) choices.append(button(`Continue with ${next[1].name}`, `${host.modelName({ providerInstanceId: next[0], model: next[1].model }) ?? next[1].model} · ${next[1].left} left`, () => void go(`Continue with ${next[1].name}`, async () => true, next[0]), "al-go"));
               if (!own) {
                 const more = (amount: number) => async () => {
                   if (!(await example.give(amount))) return false;

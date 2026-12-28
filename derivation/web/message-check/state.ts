@@ -11,6 +11,8 @@ export interface AskedMessage {
   readonly message: CheckedMessage;
   /** The thread of the composer the message was written in. */
   readonly writtenIn: ThreadRef;
+  /** The turn of that thread the message was sent into or in place of, or null when none ran. */
+  readonly turn: string | null;
   /** How the kept message is sent. Null for one that has gone already, into the turn in progress. */
   readonly plan: SendPlan | null;
 }
@@ -67,13 +69,6 @@ export function endAskedMessage(composer: string): boolean {
   if (askedMessage(composer) === null) return false;
   clearComposerState(composer);
   return true;
-}
-
-/** Forgets a message that did not reach the turn in progress after all. */
-export function forgetSentMessage(messageId: string): void {
-  for (const [composer, { asked }] of Object.entries(useStates.getState().composers)) {
-    if (asked?.plan === null && asked.message.messageId === messageId) clearComposerState(composer);
-  }
 }
 
 /** Takes the stock notice of a reached limit away for a composer, until the returned function is called. */
