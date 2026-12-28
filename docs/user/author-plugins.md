@@ -221,8 +221,9 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | `thread-field` | Value for each listed thread, on its row and in T3 Code's filter menu | `threads`, `sink`, `signal`, operation hooks |
 | `settings-section` | Panel on the plugin's page in **Settings → Plugins**, below its declared settings | `pluginId`, `settings`, `targets` |
 | `composer-button` | Button beside the message box, or an entry in the Kiroshi menu there, that opens a popup | `thread`, `project`, `isServerThread` |
+| `message-check` | An answer for each message the user sends, and choices above the message box | `thread`, `project`, `isServerThread`, `limitReached`, `message` |
 
-`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or later. The other points accept `1.0` to `1.3`.
+`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or later. `message-check` needs `1.3` and the access `message.check`, as [Check a message before it is sent](check-messages.md) describes. The other points accept `1.0` to `1.3`.
 
 From `contractVersion` `1.3` on, a `sidebar-page` declares an `icon` too, and a `thread-field` an `icon`, a `singular` and a `plural`, such as `release` and `releases`. A field's choices can change while the window is open, with `sink.setChoices(choices)`. Pages and fields written for an earlier version keep working, with a general icon. [Opening a page from the sidebar](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#opening-a-page-from-the-sidebar) and [Adding a field to the threads](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#adding-a-field-to-the-threads) have examples.
 

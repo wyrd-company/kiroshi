@@ -21,6 +21,7 @@ assets:
   - assets/controller-update-unfit.png
   - assets/controller-updates.png
   - assets/demo.gif
+  - assets/message-check.png
   - assets/plugin-on-your-server.gif
   - assets/required-plugin.gif
   - assets/required-plugin.png
@@ -99,6 +100,7 @@ products:
             pages:
               - author-plugins
               - plugin-settings
+              - check-messages
               - signed-calls
           - group: References
             pages:

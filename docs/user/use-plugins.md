@@ -107,6 +107,8 @@ A plugin that is on also needs your permission before it runs. Its page asks for
 
 **What it can do** lists what you allowed. **Stop allowing** takes it back and stops the plugin's running work. While a plugin is off, you find **Allow** there too, so you can allow it before you turn it on. A permission marked **Optional** has a button of its own, and the plugin works without it.
 
+**See when you send a message, and hold it back** lets a plugin [ask about a message](#when-a-plugin-asks-about-your-message) before it goes.
+
 **Run another plugin** lets a plugin use another one as you do, with everything you allowed that one, and what it does there counts as done by you. With a name in brackets, such as **Run another plugin (example.votes)**, it is that plugin alone. Without a name it is every plugin you use, also those that you turn on later.
 
 **About** names the version, who published it and every place it runs. A place where it does not run says why.
@@ -150,6 +152,19 @@ T3 Code does not repeat a failed attempt by itself while nothing has changed.
 **Group.** Open **Not grouped** in the same menu and choose what to group by. Snoozed and settled threads stay below the groups.
 
 **On each thread.** A thread's row has room for one of these. **Show the release on each thread**, at the end of its section, puts it there in place of another.
+
+## When a plugin asks about your message
+
+![A message that was not sent. Above it, a plugin says that Codex has had its 40 messages of today, and offers to continue with Claude, a few more messages, or to send it and wait](assets/message-check.png)
+
+A plugin that you allowed to **See when you send a message, and hold it back** can ask what to do before a message goes. Your message then stays in the message box, and the plugin's choices stand above it. The plugin does not see what you wrote.
+
+- **Choose** when you like. The message waits, also while you are in another thread.
+- **Edit the message, press Escape or close the choices** to go on writing. Nothing is sent.
+- **A message for the turn in progress** goes at once. The choices beside it are about what comes next.
+- **When the plugin does not answer** within two seconds, your message goes.
+
+In a thread that was stopped at a limit, a plugin's choices can stand where T3 Code says **Usage limit reached**.
 
 ## Change a setting
 
