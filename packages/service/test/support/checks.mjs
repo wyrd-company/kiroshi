@@ -12,7 +12,7 @@ export const STEP = { state: "action-needed", title: "Install the link helper", 
  */
 export function writeChecked(scratch, pluginId, { body = `return [0, existsSync(helper) ? { state: "ready" } : ${JSON.stringify(STEP)}];`, resume = "return [0, outcome];", result = { type: "object" }, backend = {}, version = "1.0.0", ...more } = {}) {
   const operation = (name) => ({ name: `${pluginId}/v1/${name}`, input: { type: "object" }, result, access: [], thread: "none" });
-  const code = `import { appendFileSync, existsSync } from "node:fs";
+  const code = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const wrote = (at, message) => appendFileSync(${JSON.stringify(join(scratch, "checks.jsonl"))}, JSON.stringify({ plugin: ${JSON.stringify(pluginId)}, on: message.target.agentId ?? "controller", at, time: Date.now() }) + "\\n");
 const check = (message, helper) => { ${body} };
 export function invoke(message) {

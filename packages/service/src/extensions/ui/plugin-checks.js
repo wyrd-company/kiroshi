@@ -28,7 +28,7 @@ export function createChecks({ request, refresh, redraw, showToast }) {
     const place = placeName(target);
     ask({
       title: step.title,
-      content: [h("p", {}, step.text), h("p", {}, `Run this yourself on ${place}. Kiroshi does not run it:`), ...command(step.command)],
+      content: [h("p", {}, step.text), h("p", {}, `Run this yourself on ${place}. Kiroshi does not run it:`), ...command(step.command.trimEnd())],
       label: "Check again",
       busy: "Checking…",
       dismiss: "Close",

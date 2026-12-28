@@ -29,15 +29,21 @@ async function open(t, options) {
 }
 
 test("an owner sees the step that is left on a server, runs it there and sees that nothing is left", async (t) => {
-  const { window, scratch, agentId, found } = await open(t);
+  // The author ended the command with a line break, which nobody sees.
+  const { window, scratch, agentId, found } = await open(t, { body: `return [0, existsSync(helper) ? { state: "ready" } : ${JSON.stringify({ ...STEP, command: `${STEP.command}\n` })}];` });
   await window.go("/controller");
   await window.says("One step left", "On server-a");
   await window.go(`/controller/plugins/${PLUGIN}`);
   await window.says("server-a", "One step left", STEP.title);
 
+  const copied = [];
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => void copied.push(text) } });
+  t.after(() => delete navigator.clipboard);
   window.press("Show it");
   await window.says(STEP.title, STEP.text, "Run this yourself on server-a. Kiroshi does not run it:");
-  assert.equal(window.find("code", STEP.command).textContent, STEP.command);
+  window.press("Copy command");
+  await window.says("Copied.");
+  assert.deepEqual([copied, window.find("code", STEP.command).textContent], [[STEP.command], STEP.command], "what is copied is what is shown");
   const checksSent = () => window.sent.filter(({ path }) => path === `plugins/${PLUGIN}/check`);
   window.press("Check again");
   window.press("Checking…");

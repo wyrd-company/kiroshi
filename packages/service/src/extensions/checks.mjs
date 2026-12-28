@@ -11,9 +11,12 @@ const unknown = (reason) => ({ state: "unknown", reason });
 /** Errors of a check that did not run to its end, because the target went away. They say nothing about its host. */
 const NOT_ASKED = new Set(["unavailable", "interrupted", "cancelled"]);
 
+/** What nobody sees in a text, or takes for a space. An owner sees all that they copy from an answer, line breaks and tabs included. */
+const UNSEEN = /[[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]--[\n\t ]]/v;
+
 /** What a check found, from what its operation returned or ended with. */
 function resultOf({ result, error }) {
-  if (error === undefined) return isApiValue("CheckAnswer", result) ? result : unknown("invalid_answer");
+  if (error === undefined) return isApiValue("CheckAnswer", result) && !Object.values(result).some((text) => UNSEEN.test(text)) ? result : unknown("invalid_answer");
   return unknown({ timeout: "timeout", invalid_reply: "invalid_answer" }[error.code] ?? "failed");
 }
 
@@ -63,10 +66,10 @@ export function createPluginChecks({ plugins, agents, workerHost, changed, log =
   }
 
   async function run(target, pluginId) {
+    if (!checkOf(pluginId)) return { error: { code: "unknown_operation", message: "This plugin declares no check." } };
     const inactive = whyInactive(target, pluginId);
     if (inactive) return { error: inactive };
     const plugin = plugins.getInstalledPlugin(pluginId);
-    if (!checkOf(pluginId)) return { error: { code: "unknown_operation", message: "This plugin declares no check." } };
     const { version } = plugin;
     const source = sourceOf(target, version);
     const outcome = await outcomeOn(target, plugin);

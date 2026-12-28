@@ -317,6 +317,22 @@ test("an answer belongs to the server and to the version that gave it", async (t
   await settled(left, everywhere(READY), "every place answers for the new version");
 });
 
+test("an answer with a character that nobody sees is not shown", async (t) => {
+  const { scratch, install, check, left } = await start(t);
+  await install(writeChecked(scratch, PLUGIN, { manifest: { places: ["controller"] }, body: `return [0, existsSync(helper) ? JSON.parse(readFileSync(helper, "utf8")) : { state: "ready" }];` }));
+  await settled(left, [["controller", READY]], "the plugin was checked");
+  const answered = async (answer) => {
+    writeFileSync(helperOn(scratch, "controller"), JSON.stringify({ ...STEP, ...answer }));
+    return (await check({ kind: "controller" })).body.result;
+  };
+  const seen = { text: "Größe, 设置 and “quotes” — all seen.", command: "example-links \\\n\tinstall --all" };
+  assert.deepEqual(await answered(seen), { ...STEP, ...seen });
+  for (const unseen of ["\u200b", "\u202e", "\u2066", "\u00a0", "\u2003", "\u2028", "\u0007", "\r", "\u00ad", "\u3164", "\u2800", "\ufe0f", "\u{e0041}"]) {
+    assert.deepEqual(await answered({ command: `example-links${unseen}install` }), unknown("invalid_answer"), JSON.stringify(unseen));
+  }
+  for (const member of ["title", "text"]) assert.deepEqual(await answered({ [member]: "Install\u200b it" }), unknown("invalid_answer"), member);
+});
+
 test("a check ends after ten seconds on the Controller, and an Agent that never answers holds up no other plugin", async (t) => {
   const { controller, server, scratch, install, left } = await start(t);
   const { workerHost } = server.agent;
