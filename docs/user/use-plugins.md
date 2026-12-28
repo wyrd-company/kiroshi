@@ -115,10 +115,11 @@ T3 Code does not repeat a failed attempt by itself while nothing has changed.
 
 ![A message that was not sent. Above it, a plugin says that Codex has had its 40 messages of today, and offers to continue with Claude, a few more messages, or to send it and wait](assets/message-check.png)
 
-A plugin that you allowed to **See when you send a message, and hold it back** can ask what to do before a message goes. Your message then stays in the message box, and the plugin's choices stand above it. The plugin does not see what you wrote.
+A plugin that you allowed to **See when you send a message, and hold it back** can ask what to do before a message goes. Your message then stays in the message box, and the plugin's choices stand above it. Kiroshi does not give the plugin what you wrote. Like every plugin, it runs in T3 Code's window, so allow only plugins that you trust.
 
 - **Choose** when you like. The message waits, also while you are in another thread.
 - **Edit the message, press Escape or close the choices** to go on writing. Nothing is sent.
+- **When a turn has begun meanwhile,** your message goes into the queue behind it.
 - **A message for the turn in progress** goes at once. The choices beside it are about what comes next.
 - **When the plugin does not answer** within two seconds, your message goes.
 
