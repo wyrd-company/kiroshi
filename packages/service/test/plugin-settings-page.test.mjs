@@ -265,6 +265,38 @@ test("the second of two owners who save at once keeps their edits, sees the newe
   await first.save("Kiroshi does not answer", "Your changes are still here. Save again.");
 });
 
+test("a save sends back what nobody touched exactly as it was: entries, locks and what is required", async (t) => {
+  const { controller, owner, base } = await start(t);
+  const { revision, layer } = await base();
+  const settings = { names: { "docs/ ": " two spaces ", lines: "one\ntwo" }, owners: { "old-org": "old@x.y", "my-org": "my@x.y", contoso: "contoso@x.y" }, queues: [{}] };
+  const decided = { required: { [PLUGIN]: { settings: ["handle"], first: true } }, locked: { [PLUGIN]: ["project", "labels"] }, owner: { [PLUGIN]: { project: "KIR" } } };
+  const seeded = await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: revision, layer: { ...layer, plugins: { [PLUGIN]: { enabled: true, settings } } }, ...decided } });
+  assert.equal(seeded.status, 201, JSON.stringify(seeded.body));
+  const window = await openSettings(t, controller, owner);
+  window.at("owner-project").type("ABC");
+  window.at("team-names").press();
+  window.inputs("team-names", "-key")[2].type(" new ");
+  window.inputs("team-names", "-value")[2].type("entry");
+  window.at("team-queues").press();
+  window.inputs("team-queues", "-name")[1].type("Security");
+  await window.save("Saved. It applies to everyone now.");
+  const after = await base();
+  assert.deepEqual(after.layer.plugins[PLUGIN].settings, { ...settings, names: { ...settings.names, new: "entry" }, queues: [{}, { name: "Security" }] });
+  assert.deepEqual([after.locked, after.required, after.owner], [decided.locked, decided.required, { [PLUGIN]: { project: "ABC" } }]);
+
+  // Each row stays itself when another one goes, with what is typed in it.
+  const [first, second] = window.inputs("team-owners", "-key");
+  second.type("old-org");
+  assert.equal(window.problem(second.id), "Use a different name. This one is already in the list.");
+  window.at("team-owners").press();
+  window.inputs("team-owners", "-key")[3].type("half");
+  [...first.parent.parent.parent.all()].find(({ tagName }) => tagName === "button").press();
+  assert.deepEqual([window.inputs("team-owners", "-key"), window.inputs("team-owners", "-value")].map((inputs) => inputs.map(({ value }) => value)), [["old-org", "contoso", "half"], ["my@x.y", "contoso@x.y", ""]]);
+  window.inputs("team-owners", "-value")[2].type("half@x.y");
+  await window.save("Saved. It applies to everyone now.");
+  assert.deepEqual((await base()).layer.plugins[PLUGIN].settings.owners, { "old-org": "my@x.y", contoso: "contoso@x.y", half: "half@x.y" });
+});
+
 test("an owner enters where a plugin's service is and its credential, and the page never shows it again", async (t) => {
   const bao = await startOpenBao();
   t.after(() => bao.close());

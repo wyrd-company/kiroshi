@@ -234,7 +234,6 @@ function rowsControl({ id, label, by, add: [adds, one], makeRow, start, read, ch
 /** Text that belongs to a name, as rows of two inputs. */
 function entriesControl({ id, label, by, schema: { entries }, value, changed }) {
   const text = { type: "string", format: entries.value.format };
-  const keyOf = (row) => row.key.read()?.trim() ?? "";
   return rowsControl({
     id,
     label,
@@ -243,25 +242,28 @@ function entriesControl({ id, label, by, schema: { entries }, value, changed }) 
     start: isRecord(value) ? Object.entries(value) : [],
     changed,
     read(rows) {
-      const names = rows.map(keyOf);
+      const names = rows.map(({ entry }) => entry[0]);
       if (names.includes("") || new Set(names).size < names.length) return UNREADABLE;
-      return Object.fromEntries(rows.map((row) => [keyOf(row), row.text.read()?.trim() ?? ""]));
+      return Object.fromEntries(rows.map(({ entry }) => entry));
     },
-    makeRow([key, start] = [], rowId, update, rows) {
+    makeRow(start = ["", ""], rowId, update, rows) {
+      /** What the row holds. An input changes it only once somebody types, so that the rest is sent back as it was. */
+      const entry = [...start];
       const name = h("span", {});
-      const isTaken = (mine) => rows.some((other) => other !== row && keyOf(other) === mine);
-      const rename = () => name.replaceChildren(`${keyOf(row) || "new entry"} from ${label}`);
+      const isTaken = () => rows.some((other) => other !== row && other.entry[0] === entry[0]);
+      const rename = () => name.replaceChildren(`${entry[0] || "new entry"} from ${label}`);
       const row = {
+        entry,
         name,
         key: textControl({
           id: `${rowId}-key`,
           schema: { type: "string" },
-          value: key,
-          whyNot: () => (keyOf(row) === "" ? `Enter a value for “${entries.key.title}”.` : isTaken(keyOf(row)) ? "Use a different name. This one is already in the list." : null),
-          changed: () => (rename(), update()),
+          value: start[0],
+          whyNot: () => (entry[0] === "" ? `Enter a value for “${entries.key.title}”.` : isTaken() ? "Use a different name. This one is already in the list." : null),
+          changed: (now = "") => ((entry[0] = now.trim()), rename(), update()),
         }),
         // Text without a form may be empty. Any other needs what the Controller accepts.
-        text: textControl({ id: `${rowId}-value`, schema: text, value: start, whyNot: (now = "") => problemWith(text, now), changed: update }),
+        text: textControl({ id: `${rowId}-value`, schema: text, value: start[1], whyNot: (now = "") => problemWith(text, now), changed: (now = "") => ((entry[1] = now), update()) }),
         check: () => row.key.check() ?? row.text.check(),
       };
       rename();
@@ -285,7 +287,7 @@ function groupsControl({ id, label, by, schema, value, changed }) {
     changed,
     read: (rows) => (rows.some(({ item }) => Object.values(item).includes(UNREADABLE)) ? UNREADABLE : rows.map(({ item }) => ({ ...item }))),
     whyNot: (items) => problemWith(schema, items),
-    makeRow(start = {}, rowId, update) {
+    makeRow(start, rowId, update) {
       const item = { ...start };
       const title = h("legend", {});
       const controls = members.map(([member, rules]) => {
@@ -311,7 +313,7 @@ function groupsControl({ id, label, by, schema, value, changed }) {
         element: h("fieldset", { class: "group" }, title, h("div", { class: "members" }, controls.map(({ element }) => element))),
         name: `from ${label}`,
         number: (number) => title.replaceChildren(`Item ${number}`),
-        check: () => (isEmpty(item) ? controls[0].say("Fill in this item, or remove it.") : controls.map((control) => control.check()).find(Boolean)),
+        check: () => (isEmpty(item) && !(start && isEmpty(start)) ? controls[0].say("Fill in this item, or remove it.") : controls.map((control) => control.check()).find(Boolean)),
       };
     },
   });

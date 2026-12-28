@@ -197,6 +197,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
       const holder = part === "owner" ? owned : values;
       if (value === undefined) delete holder[key];
       else holder[key] = value;
+      if (part === "owner") continue;
       if (isKept) locked.add(key);
       else locked.delete(key);
     }
