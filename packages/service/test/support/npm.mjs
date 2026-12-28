@@ -53,6 +53,8 @@ export async function startNpm(t) {
     return fetch(input, options);
   });
   return {
+    /** Where the npm program finds it, as its registry. */
+    address: `http://127.0.0.1:${server.address().port}/`,
     /** Whether npm answers. */
     setDown(value) {
       down = value;

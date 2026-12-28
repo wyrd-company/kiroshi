@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings|people] [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks] [--docs]
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs"
 import { PEOPLE, startWorld } from "./world.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings|people] [--docs]");
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -96,6 +96,7 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 /** Records what `run` does with the pointer from one page on, as a GIF. */
 async function recordWalk({ ab, evaluate, settled }, name, [address, text], run) {
   const press = async (selector, text) => {
+    await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null`), { timeoutMs: 15_000, label: `${selector} on the page` });
     const [x, y] = await evaluate(`(({ x, y, width, height }) => [x + width / 2, y + height / 2])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
     await ab("mouse", "move", String(Math.round(x)), String(Math.round(y)));
     await pause(700);
@@ -114,6 +115,31 @@ async function recordWalk({ ab, evaluate, settled }, name, [address, text], run)
   await ab("record", "stop");
   await evaluate(`(document.getElementById("pointer").remove(), true)`);
   gifFrom(video, name);
+}
+
+/** Types a command into a terminal in front of the page, runs it with `run` and shows what it really answered. */
+async function inTerminal({ evaluate }, title, command, run) {
+  const write = (text) => evaluate(`(document.getElementById("terminal").lastChild.append(${JSON.stringify(text)}), true)`);
+  await evaluate(`(() => {
+    const terminal = Object.assign(document.createElement("div"), { id: "terminal", popover: "manual" });
+    terminal.style.cssText = "position:fixed;inset:auto 24px 24px auto;width:660px;margin:0;padding:0;border:1px solid #475569;border-radius:8px;background:#0f172a;color:#e2e8f0;font:14px/1.6 monospace;box-shadow:0 12px 32px rgb(0 0 0/.4)";
+    const bar = Object.assign(document.createElement("div"), { textContent: ${JSON.stringify(title)} });
+    bar.style.cssText = "padding:6px 14px;border-bottom:1px solid #475569;color:#94a3b8";
+    const lines = Object.assign(document.createElement("pre"), { textContent: "$ " });
+    lines.style.cssText = "margin:0;padding:12px 14px 16px;min-height:104px;background:none;color:inherit;font:inherit;white-space:pre-wrap";
+    terminal.append(bar, lines);
+    document.body.append(terminal);
+    terminal.showPopover();
+    return true;
+  })()`);
+  await pause(700);
+  for (const part of command.match(/.{1,6}/gu)) await write(part);
+  await pause(500);
+  await write("\n");
+  const { stdout } = await run(command);
+  await write(`${stdout.trim()}\n$ `);
+  await pause(2200);
+  await evaluate(`(document.getElementById("terminal").remove(), true)`);
 }
 
 function gifFrom(video, name) {
@@ -660,8 +686,73 @@ async function people(world, ana) {
   record("focus stays beside Save on its result after saving by keyboard", (await ana.evaluate("document.activeElement.id")) === "people-save-status");
 }
 
+/** Does what a plugin needs on a server, with the server's own `kiroshi agent`, and shows every other answer of a check. */
+async function checks(world, ana) {
+  const { origin } = world;
+  const page = "/controller/plugins/northwind.commit-identity";
+  const go = async (path, text) => {
+    await ana.ab("open", `${origin}${path}`);
+    await ana.settled(text);
+  };
+  const places = () => ana.evaluate(`document.querySelector(".places").innerText`);
+  const studio = await world.addMachine("studio");
+  await world.install("northwind.commit-identity", ["ana"]);
+
+  await go(page, "One step left");
+  record("a server without the program has one step left, and the Controller nothing", /Nothing is left to do here[^]*studio[^]*Install the Git helper[^]*One step left/u.test(await places()), await places());
+  await ana.shoot("step-left");
+  await go("/controller", "On studio");
+  await ana.shoot("start-step-left");
+  await go(page, "One step left");
+  await ana.press("button", "Show it studio", "Run this yourself on studio");
+  await ana.shoot("step", { full: false });
+  await ana.evaluate(`(() => { const own = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = (text) => ((window.copied = text), own(text)); return true; })()`);
+  await ana.press("button", "Copy command", "Copied.");
+  record("the command is copied as the page shows it", await ana.evaluate(`window.copied === document.querySelector("dialog .command").textContent`));
+  await ana.press("button", "Check again", "This step is still left.");
+  await ana.shoot("step-still-left", { full: false });
+  await ana.press("button", "Close", "Who uses it");
+  record("closing the step returns to its button", (await ana.evaluate("document.activeElement.textContent")) === "Show it studio");
+
+  let ran = "";
+  await recordWalk(ana, "step", [`${origin}${page}`, "One step left"], async (press) => {
+    await press('[id^="step-"]', "Run this yourself on studio");
+    await pause(1500);
+    await press("#copy-command", "Copied.");
+    await pause(700);
+    await inTerminal(ana, "studio", await ana.evaluate(`document.querySelector("dialog .command").textContent`), async (command) => studio.run((ran = command)));
+    await press('dialog [type="submit"]', "Nothing is left to do on studio.");
+  });
+  record("the command of the step ran on the server, and nothing is left there", ran.startsWith("npm install --global") && !(await places()).includes("One step left"), await places());
+  await ana.shoot("step-done");
+
+  // The other answers, each on a server of its own. One Agent speaks the protocol from before checks.
+  for (const name of ["build box", "render farm"]) await world.addServer(name);
+  await world.addServer("lab-pc", { agentRuntimeOptions: { protocolVersion: "1.3" } });
+  await world.addServer("test rig");
+  await world.install("acme.tool-shelf", ["ana"]);
+  await go("/controller/plugins/acme.tool-shelf", "has not checked yet");
+  for (const [scheme, size] of [["light", "computer"], ["dark", "phone"]]) {
+    await ana.look(scheme, size);
+    await ana.ab("screenshot", join(out, `step-not-checked-${size}-${scheme}.png`), "--full");
+  }
+  await ana.look("light", "computer");
+  await ana.settled("gave no answer in 10 seconds");
+  const answers = await places();
+  record("each place says why it is not known", ["The plugin's check failed.", "gave no answer in 10 seconds", "does not understand the answer of the plugin's check", "too old for it"].every((why) => answers.includes(why)) && answers.match(/Running/gu).length === 6, answers);
+  await ana.shoot("step-not-known");
+  await ana.evaluate(`(() => { const own = window.fetch; window.fetch = (path, options) => (path.endsWith("/check") ? new Promise(() => {}) : own(path, options)); return true; })()`);
+  await ana.press("button", "Check again test rig", "Checking…");
+  await ana.shoot("step-checking");
+  await go("/controller/plugins/acme.tool-shelf", "gave no answer in 10 seconds");
+  await byKeyboard(ana, "Check again build box");
+  await ana.settled("Kiroshi cannot tell what is left to do here. The plugin's check failed.");
+  await waitFor(() => ana.evaluate(`document.activeElement.textContent === "Check again build box"`), { label: "the button keeps the focus" });
+  record("a place is checked again with the keyboard, and the focus stays", true);
+}
+
 /** Each walk with the world that it starts in. */
-const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }] };
+const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
@@ -685,6 +776,8 @@ try {
       ["settings-computer-light.png", "controller-plugin-settings.png"],
       ["settings-two-owners-closer.png", "controller-plugin-settings-two-owners.png"],
       ["settings.gif", "controller-plugin-settings.gif"],
+      ["step-computer-light.png", "controller-plugin-step.png"],
+      ["step.gif", "controller-plugin-step.gif"],
       ["servers-computer-light.png", "controller-servers.png"],
       ["people-computer-light.png", "controller-people.png"],
       ["plugin-people-computer-light.png", "controller-plugin-people.png"],

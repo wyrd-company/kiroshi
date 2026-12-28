@@ -2,10 +2,12 @@
 // Run it alone to keep one running and open the address it prints:
 //
 //   node scripts/controller-page-check/world.mjs
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { exec, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { resolveAgentConfiguration } from "../../packages/service/src/agent/config.mjs";
 import { startAgent } from "../../packages/service/src/agent/runtime.mjs";
@@ -14,7 +16,8 @@ import { createFakeServers } from "../../packages/service/test/support/fake-t3.m
 import { startNpm } from "../../packages/service/test/support/npm.mjs";
 import { add, requestFor, stage } from "../../packages/service/test/support/adding.mjs";
 import { OPENBAO_TOKEN, startOpenBao } from "../../packages/service/test/support/openbao.mjs";
-import { enrollAndApproveAgent, startController, startOidcProvider, waitFor, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
+import { applyOwnerChange, enrollAndApproveAgent, startController, startOidcProvider, waitFor, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
+import { startSyntheticT3Server } from "../packaging/synthetic-t3-server.mjs";
 
 export const PEOPLE = {
   ana: { sub: "owner-1", name: "Ana Lee", email: "ana@example.com" },
@@ -23,7 +26,16 @@ export const PEOPLE = {
   dev: { sub: "dev", name: "Dev Rao", email: "dev@example.com" },
 };
 const environment = (name) => `env-${name.replace(" ", "-")}`;
-const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203" };
+const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203", "test rig": "http://127.0.0.1:46204", "render farm": "http://127.0.0.1:46205" };
+const KIROSHI = fileURLToPath(new URL("../../packages/service/bin/kiroshi-service.mjs", import.meta.url));
+
+/** The program that Commit Identity needs on each server, and the check that looks for it there. */
+const HELPER = "@northwind/commit-identity-helper";
+const HELPER_CHECK = `target.kind === "controller" || (process.env.PATH ?? "").split(delimiter).some((folder) => existsSync(join(folder, "commit-identity")))
+    ? { state: "ready" }
+    : { state: "action-needed", title: "Install the Git helper", text: "Commit Identity works through a small helper that runs in front of git.", command: "npm install --global ${HELPER}" }`;
+/** A check that does something else on each server: it fails, gives no answer, and answers nonsense. */
+const MOODY_CHECK = `target.environmentId === "env-build-box" ? null.nothing : target.environmentId === "env-test-rig" ? (() => { for (;;); })() : target.environmentId === "env-render-farm" ? { ready: true } : { state: "ready" }`;
 
 /** A plugin with every kind of setting, each kind that only owners see, and a service with a credential beside one without. */
 const REVIEW_DESK = {
@@ -83,6 +95,8 @@ const PLUGINS = [
     title: "Commit Identity",
     version: "1.4.0",
     contract: "1.4",
+    where: "both",
+    check: HELPER_CHECK,
     access: ["config.read"],
     description: "Commits and pushes from your threads use your own name, email and SSH key.",
     settings: {
@@ -97,13 +111,15 @@ const PLUGINS = [
     weekly: 1870,
   },
   { name: "@northwind/kiroshi-prompts", id: "northwind.prompts", title: "Quick Prompts", version: "0.4.0", access: ["state.read"], description: "Keeps the prompts you use often.", settings: { shown: undefined }, daysAgo: 40, weekly: 930 },
+  { name: "@acme-robotics/kiroshi-tool-shelf", id: "acme.tool-shelf", title: "Tool Shelf", version: "0.2.0", contract: "1.4", where: "both", check: MOODY_CHECK, access: ["state.read"], description: "Shows the tools that each server has.", settings: { shown: undefined }, daysAgo: 60, weekly: 31 },
   { name: "kiroshi-standup-notes", id: "mira.standup-notes", title: "Standup Notes", version: "0.0.9", access: ["thread.read", "state.write"], description: "Writes a short summary of what your threads did yesterday.", daysAgo: 120, weekly: 12, maintainers: ["mira-k"] },
 ];
 
 const REPOSITORIES = { "@northwind": "https://github.com/northwind", "@acme-robotics": "https://github.com/acme-robotics" };
 
-/** `settings` adds to the plugin's settings, `node` is the Node.js that it needs, and `notes` its changelog. */
-function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", node, notes }) {
+/** `settings` adds to the plugin's settings, `check` answers what is left to do on a `target`, `node` is the Node.js that it needs, and `notes` its changelog. */
+function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", check, node, notes }) {
+  const operation = (own) => ({ name: `${id}/v1/${own}`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" });
   const kiroshi = {
     pluginId: id,
     hostApi: "^1.0.0",
@@ -112,9 +128,9 @@ function writePackage(scratch, { name, id, title, version, where = "controller",
     configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(suggestedRequired && { suggestedRequired }), ...(ownerSettings && { ownerSettings }) },
     ...(connections && { connections }),
     frontend: { module: "frontend.mjs" },
-    backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, ...(where === "servers" && { requires: ["server-host"] }), operations: [{ name: `${id}/v1/read`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" }] },
+    backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, ...(where === "servers" && { requires: ["server-host"] }), operations: [operation("read"), ...(check ? [operation("left-to-do")] : [])], ...(check && { check: `${id}/v1/left-to-do` }) },
   };
-  const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords: ["kiroshi-plugin"], ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": "export const invoke = () => [0, {}];\nexport const resume = (outcome) => [0, outcome];\n", "frontend.mjs": "export default { register() {} };\n" });
+  const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords: ["kiroshi-plugin"], ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": `import { existsSync } from "node:fs";\nimport { delimiter, join } from "node:path";\nexport const invoke = ({ operation, target }) => [0, operation.endsWith("/left-to-do") ? (${check ?? "{}"}) : {}];\nexport const resume = (outcome) => [0, outcome];\n`, "frontend.mjs": "export default { register() {} };\n" });
   if (notes) writeFileSync(join(directory, "CHANGELOG.md"), notes);
   return directory;
 }
@@ -140,6 +156,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       npm.publish(writePackage(scratch, plugin), { ...plugin, ...(scope && { repository: `${scope}/kiroshi-plugins` }) });
     };
     for (const plugin of PLUGINS) publish(plugin);
+    npm.publish(writePluginPackage(join(scratch, "helper"), { name: HELPER, version: "1.4.0", bin: { "commit-identity": "helper.mjs" } }, { "helper.mjs": "#!/usr/bin/env node\n" }));
     /** How far the Controller's clock is ahead. It asks npm again only after a while. */
     let ahead = 0;
     const fake = createFakeServers();
@@ -168,16 +185,35 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
 
     const pair = (name, who) => controller.api("pairings", { method: "POST", session: sessions[who], body: { link: fake.link(SERVERS[name]), environmentId: environment(name) } });
 
-    /** A T3 Code server joins: an owner approves it, and somebody pairs it. `node` is the Node.js that it says it has. */
-    async function addServer(name, { paired = true, node = process.versions.node } = {}) {
+    /** A T3 Code server joins: an owner approves it, and somebody pairs it. `node` is the Node.js that it says it has, and `agentRuntimeOptions` are of its Agent. */
+    async function addServer(name, { paired = true, node = process.versions.node, agentRuntimeOptions } = {}) {
       const own = Object.getOwnPropertyDescriptor(process.versions, "node");
       Object.defineProperty(process.versions, "node", { ...own, value: node });
-      const { agent } = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVERS[name], connector: fake.connector, name }).finally(() => Object.defineProperty(process.versions, "node", own));
+      const { agent } = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVERS[name], connector: fake.connector, name, agentRuntimeOptions }).finally(() => Object.defineProperty(process.versions, "node", own));
       t.after(() => agent.stop());
       if (!paired) return agent;
       await pair(name, "ana");
       await waitFor(() => agent.status().server.state === "confirmed", { label: `${name} is ready` });
       return agent;
+    }
+
+    /**
+     * A T3 Code server joins that has a home folder and programs of its own, with the `kiroshi agent` program
+     * running beside it. `run` runs a command there, as somebody at its terminal does.
+     */
+    async function addMachine(name) {
+      const home = join(scratch, name);
+      const programs = join(home, "programs");
+      mkdirSync(join(programs, "bin"), { recursive: true });
+      const server = await startSyntheticT3Server({ environmentId: environment(name), label: name });
+      t.after(() => server.close());
+      const env = { HOME: home, PATH: [join(programs, "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), npm_config_prefix: programs, npm_config_registry: npm.address, npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
+      const agent = spawn(process.execPath, [KIROSHI, "agent", "--state", join(home, "agent"), "--agent-controller", controller.origin, "--agent-server", server.url], { env, stdio: "ignore" });
+      t.after(() => agent.kill());
+      const joined = await waitFor(async () => (await controller.v1("agents", { session: sessions.ana })).body.agents?.find(({ server: { environmentId } }) => environmentId === server.environmentId), { label: `${name} asks to join`, timeoutMs: 20_000 });
+      await applyOwnerChange(controller, sessions.ana, { kind: "agent.approve", agentId: joined.agentId });
+      await waitFor(async () => (await controller.api("pairings", { method: "POST", session: sessions.ana, body: { link: server.mintPairingLink(), environmentId: server.environmentId } })).status === 201, { label: `${name} is paired`, timeoutMs: 20_000, intervalMs: 300 });
+      return { pid: agent.pid, run: (command) => promisify(exec)(command, { env, cwd: home }) };
     }
     for (const name of servers) await addServer(name);
     return {
@@ -187,6 +223,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       npm,
       sessions,
       addServer,
+      addMachine,
       pair,
       stop,
       /** Adds a published plugin everywhere, on for everyone, and lets each of `people` use it. */
