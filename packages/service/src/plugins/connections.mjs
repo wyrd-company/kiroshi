@@ -1,15 +1,20 @@
 // The outside services that plugins call with `connection.call`: where each one is, what it may be
-// asked and with which credential. A service owner configures them, for every plugin or for the one
-// that declares the connection, and no answer holds a credential.
+// asked, by whom and with which credential. A service owner configures them, for every plugin or for the
+// one that declares the connection, and no answer holds a credential.
 import { join } from "node:path";
 
-import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { isApiValue, PLUGIN_ID_PATTERN } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { DestinationError } from "../extensions/transport.mjs";
 
 export const CONNECTIONS_FILE = "connections.json";
 const CONNECTION_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
+
+/** Whether a connection signs its calls, and whose calls it serves. */
+const RULES = ["signed", "personOnly", "controllerOnly"];
+/** Those that hold for a connection, from the manifest that declares it or from the record of a shared one. */
+const rulesIn = (connection) => Object.fromEntries(RULES.filter((rule) => connection[rule] === true).map((rule) => [rule, true]));
 
 export class HostOperationConfigError extends Error {
   constructor(status, code, message, details = {}) {
@@ -114,13 +119,26 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
   }
 
   /** A plugin's connection as the contract's `PluginConnection`. A shared one of the same name is none of it. */
-  function shown(pluginId, fullName, { name, title, actions, credential: needsCredential }) {
+  function shown(pluginId, fullName, declared) {
+    const { name, title, actions, credential: needsCredential } = declared;
     const kept = connections.get(fullName);
     const connection = kept?.pluginId === pluginId ? kept : undefined;
-    return { name, title, actions, needsCredential, url: connection?.url ?? null, credential: secrets.describe(connection?.credential), keepsCredential: secrets.destination("connections", fullName) };
+    return { name, title, actions, needsCredential, url: connection?.url ?? null, credential: secrets.describe(connection?.credential), keepsCredential: secrets.destination("connections", fullName), ...rulesIn(declared) };
   }
 
   const actionsOf = ({ name, pluginId, allowedActions }) => (pluginId === undefined ? allowedActions : (declaredBy(pluginId).get(name)?.actions ?? []));
+  const rulesOf = (connection) => rulesIn(connection.pluginId === undefined ? connection : (declaredBy(connection.pluginId).get(connection.name) ?? {}));
+
+  /** Why a connection does not serve a call, or undefined when it does. */
+  function unserved(connection, pluginId, { origin, place }) {
+    const { signed, personOnly, controllerOnly } = rulesOf(connection);
+    const named = `External connection \`${connection.name}\``;
+    if (connection.onlyPlugin !== undefined && connection.onlyPlugin !== pluginId) return `${named} serves only the plugin \`${connection.onlyPlugin}\`.`;
+    if ((signed || personOnly) && origin() === null) return `${named} has to know who began this call. Kiroshi says so only when each plugin on the way asked for the next one by its name, as \`plugin.invoke:<plugin ID>\`, and the person allowed it.`;
+    if (personOnly && origin() !== "person") return `${named} serves only calls that a person began.`;
+    if (controllerOnly && place !== "controller") return `${named} serves only calls that run on the Controller all the way.`;
+    return undefined;
+  }
 
   /**
    * Checks a connection's address and returns it as it is saved. An owner's own choice allows any that
@@ -146,9 +164,10 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
 
   /**
    * Authorizes a `connection.call` of a plugin and returns its one-shot execution authorization
-   * (containing destination URL, action, payload, and credentials) or a caller-safe error.
+   * (containing destination URL, action, payload, and credentials) or a caller-safe error. `begun` says
+   * who began the call, as `origin()` finds it at this moment, and the `place` where it runs.
    */
-  async function authorize(pluginId, input) {
+  async function authorize(pluginId, input, begun = { origin: () => null, place: "server" }) {
     const conn = connections.get(input.connection);
     if (!conn || conn.url === null) {
       return refusal(`External connection \`${input.connection}\` is not configured.`);
@@ -168,13 +187,16 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     if (secrets.describe(conn.credential) !== null) {
       const read = await secrets.read("connections", conn.name, conn.credential).then((value) => ({ value }), (error) => ({ error }));
       // While OpenBao answered, an owner may have changed the address along with the credential.
-      if (connections.get(input.connection) !== conn) return authorize(pluginId, input);
+      if (connections.get(input.connection) !== conn) return authorize(pluginId, input, begun);
       if (read.error) {
         log("connection-credential-unreadable", { name: conn.name, message: read.error.message });
         return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
       }
       bearerToken = read.value;
     }
+    // Last, because a person can take a permission back while the credential is read.
+    const reason = unserved(conn, pluginId, begun);
+    if (reason !== undefined) return refusal(reason);
     return {
       ok: true,
       authorization: {
@@ -185,6 +207,7 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
         payload: input.payload ?? null,
         headers: { ...(conn.headers ?? {}) },
         ...(bearerToken !== undefined ? { bearerToken } : {}),
+        ...(rulesOf(conn).signed && { signed: true }),
       },
     };
   }
@@ -199,14 +222,18 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     url: connection.url,
     allowedActions: [...actionsOf(connection)],
     hasCredentials: secrets.describe(connection.credential) !== null || Object.keys(connection.headers ?? {}).length > 0,
+    ...rulesOf(connection),
+    ...(connection.onlyPlugin !== undefined && { onlyPlugin: connection.onlyPlugin }),
   });
 
   return {
     /**
      * Registers or replaces a named external connection that every plugin can call (owner-only). Its
-     * credential is a `bearerToken`, or a `credential` as the contract's `SecretEntry`.
+     * credential is a `bearerToken`, or a `credential` as the contract's `SecretEntry`. `onlyPlugin`
+     * limits it to one plugin, `personOnly` to calls that a person began and `controllerOnly` to calls
+     * that run on the Controller, and with `signed` the Controller states in each call who began it.
      */
-    async register(actor, { name, url, allowedActions, bearerToken, credential = bearerToken ? { value: bearerToken } : null, headers = {} } = {}) {
+    async register(actor, { name, url, allowedActions, bearerToken, credential = bearerToken ? { value: bearerToken } : null, headers = {}, onlyPlugin, ...more } = {}) {
       if (!actor || actor.owner !== true) {
         throw new HostOperationConfigError(403, "denied", "Only a service owner can configure external connections.", { reason: "not_owner" });
       }
@@ -223,13 +250,15 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       if (credential !== null && !isApiValue("SecretEntry", credential)) {
         throw malformed("credential must be { value }, or { path, key } with an optional mount.");
       }
+      for (const rule of RULES) if (more[rule] !== undefined && typeof more[rule] !== "boolean") throw malformed(`${rule} must be true or false when provided.`);
+      if (onlyPlugin !== undefined && (typeof onlyPlugin !== "string" || onlyPlugin.length > 64 || !PLUGIN_ID_PATTERN.test(onlyPlugin))) throw malformed("onlyPlugin must be a plugin ID when provided.");
       const safeHeaders = {};
       if (headers && typeof headers === "object" && !Array.isArray(headers)) {
         for (const [k, v] of Object.entries(headers)) {
           if (typeof v === "string") safeHeaders[k] = v;
         }
       }
-      await put({ name, url: normalizedUrl, allowedActions: [...new Set(allowedActions)], headers: safeHeaders }, credential);
+      await put({ name, url: normalizedUrl, allowedActions: [...new Set(allowedActions)], headers: safeHeaders, ...rulesIn(more), ...(onlyPlugin !== undefined && { onlyPlugin }) }, credential);
       log("connection-configured", { owner: actor.userId, name, url: normalizedUrl, actions: connections.get(name).allowedActions.length });
       return listed(connections.get(name));
     },
@@ -280,5 +309,8 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     },
 
     authorize,
+
+    /** Whether the Controller signs the calls of a connection. */
+    signs: (name) => connections.has(name) && rulesOf(connections.get(name)).signed === true,
   };
 }

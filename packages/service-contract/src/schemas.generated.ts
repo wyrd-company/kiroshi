@@ -4084,16 +4084,16 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/SecretDestination"
         },
         "signed": {
-          "type": "boolean",
-          "description": "API 1.4. Whether the Controller states in each call who began it, and signs the call. The service then learns the person's issuer, subject and name."
+          "const": true,
+          "description": "API 1.4. The Controller states in each call who began it, and signs the call. The service learns the person's issuer, subject and name. Absent when it does not."
         },
         "personOnly": {
-          "type": "boolean",
-          "description": "API 1.4. Whether every call that no person began is `denied`."
+          "const": true,
+          "description": "API 1.4. Every call that no person began is `denied`. Absent when the connection has no such limit."
         },
         "controllerOnly": {
-          "type": "boolean",
-          "description": "API 1.4. Whether every call that did not run on the Controller all the way is `denied`."
+          "const": true,
+          "description": "API 1.4. Every call that did not run on the Controller all the way is `denied`. Absent when the connection has no such limit."
         }
       },
       "required": [
