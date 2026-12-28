@@ -101,7 +101,7 @@ function fakeController({ owner = false, userId = "ana", plugins = team() as Ins
     if (pathname === "/api/auth/sign-out") return json({});
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [], waitingServers: world.waiting });
     if (pathname === "/api/plugins") {
-      if (world.pluginError) return json({ error: { message: "Cannot read plugins" } }, 500);
+      if (world.pluginError) return json({ error: { code: "internal", message: "Cannot read plugins" } }, 500);
       const plugins = owner ? world.plugins : world.plugins.map(({ update: _, ...plugin }) => plugin);
       world.pluginAnswers.push(JSON.stringify(plugins));
       const response = json({ plugins });
