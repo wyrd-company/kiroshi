@@ -314,6 +314,14 @@ test("what an owner is changing stays when the plugin asks for something else me
   assert.doesNotMatch(window.shown(), /meanwhile/u);
   const { layer } = await base();
   assert.deepEqual(layer.plugins[PLUGIN].settings, { greeting: "From Ana", limit: 2 });
+
+  // Nor does the form go on refusing by a limit that is lifted since.
+  window.at("team-limit").type("7");
+  assert.equal(window.problem("team-limit"), "Enter 3 or less.");
+  await describe({});
+  await window.refresh();
+  await window.save("Saved. It applies to everyone now.", "1 to 9.");
+  assert.equal((await base()).layer.plugins[PLUGIN].settings.limit, 7);
 });
 
 test("a save sends back what nobody touched exactly as it was: entries, locks and what is required", async (t) => {
