@@ -114,7 +114,7 @@ The recording adds Commit Identity as **Required** using the suggested settings.
 3. Leave **Remind them** selected if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen. The guide for users shows [the screen and what helps when they cannot finish](use-plugins.md#when-the-setup-comes-before-everything-else).
 4. Choose **Save**. Kiroshi tells you who is asked and when. The **People** table shows who has finished and which settings or permissions are still missing. Return to the page to see updated progress.
 
-When you put a setup before everything else by mistake, open this page in a browser, choose **Remind them** and then **Save**. The windows that it covers are free at once.
+When you put a setup before everything else by mistake, open this page in a browser, choose **Remind them** and then **Save**. The windows of people who are signed in are free at once. One that waits for somebody to sign in follows when it comes to the front, and after a minute at the latest.
 
 ![The People view for Commit Identity, showing what the owner requires and each person's setup progress](assets/controller-plugin-people.png)
 

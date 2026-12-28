@@ -94,7 +94,7 @@ A thread in its own window is covered as well and says that the setup is open in
 
 | When you cannot finish | What to do |
 | --- | --- |
-| Kiroshi does not answer | Choose **Go on without it**. T3 Code works without your plugins, and the screen comes back when Kiroshi answers. What you typed is still there |
+| Kiroshi does not answer | Choose **Go on without it**. T3 Code works without your plugins, and the screen comes back when Kiroshi answers. What you typed is still there then, unless Kiroshi was started again: Desktop loads the window anew after that |
 | Your identity provider cannot be reached, or something else is in the way | Choose **Restore Bundled Frontend**, in Desktop. T3 Code opens without Kiroshi, on the same thread. To return, choose **View → Use Custom Frontend…** and enter the address of your team's Kiroshi |
 | It is somebody else's account | Choose **Sign out**, then sign in as yourself |
 | You are a service owner and want to change this | Choose **Change who uses it**. Your browser opens the plugin's **People** page |
