@@ -1191,7 +1191,7 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
     if (schema.maxItems !== undefined && value.length > schema.maxItems) refuse(`${subject()} must contain at most ${schema.maxItems} item(s).`);
     if (schema.items !== undefined) {
       for (const [index, item] of value.entries()) {
-        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`, patterns));
+        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index + 1}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`, patterns));
       }
     }
   }

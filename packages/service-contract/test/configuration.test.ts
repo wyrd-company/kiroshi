@@ -807,11 +807,11 @@ describe("plugin manifest schemas", () => {
       ["example.identity", "emailOverrides", { "": "ana@work.invalid" }, "invalid_setting_value", /no empty key/u],
       ["example.identity", "sshPublicKey", "-----BEGIN OPENSSH PRIVATE KEY-----", "invalid_setting_value", /Paste the public key/u],
       ["example.identity", "sshPublicKey", `${key}\n${key}`, "invalid_setting_value", /does not have the form it needs/u],
-      ["example.trackers", "trackers", [{ address: "issues.example.invalid" }], "invalid_setting_value", /^"address" of item 0 of setting "trackers" .* must be an address with its scheme/u],
-      ["example.trackers", "trackers", [{ prefix: "ABC-" }, { prefix: "abc-" }], "invalid_setting_value", /^"prefix" of item 1 .* Capital letters and a dash\.$/u],
-      ["example.trackers", "trackers", [{ pages: 21 }], "invalid_setting_value", /^"pages" \(21\) of item 0 .* at most 20/u],
+      ["example.trackers", "trackers", [{ address: "issues.example.invalid" }], "invalid_setting_value", /^"address" of item 1 of setting "trackers" .* must be an address with its scheme/u],
+      ["example.trackers", "trackers", [{ prefix: "ABC-" }, { prefix: "abc-" }], "invalid_setting_value", /^"prefix" of item 2 .* Capital letters and a dash\.$/u],
+      ["example.trackers", "trackers", [{ pages: 21 }], "invalid_setting_value", /^"pages" \(21\) of item 1 .* at most 20/u],
       ["example.trackers", "trackers", [{ state: "closed" }], "invalid_setting_value", /must be one of/u],
-      ["example.trackers", "trackers", ["ABC-"], "invalid_setting_type", /^Item 0 of setting "trackers" .* must be of type object/u],
+      ["example.trackers", "trackers", ["ABC-"], "invalid_setting_type", /^Item 1 of setting "trackers" .* must be of type object/u],
     ] as const) {
       const refused = save(pluginId, { [setting]: value });
       assert.ok(refused.outcome === "invalid", JSON.stringify(value));
@@ -838,7 +838,7 @@ describe("plugin manifest schemas", () => {
     const late = save({ short: "toolong", code: "ABC", list: [{ name: "abc" }] });
     assert.ok(late.outcome === "invalid");
     assert.deepEqual(late.conflicts.map(({ code, setting, layerKind }) => [code, setting, layerKind]), [["invalid_setting_value", "short", "personal"], ["invalid_setting_value", "code", "personal"], ["invalid_setting_value", "list", "personal"]]);
-    for (const [index, message] of [/at most 3/u, /does not have the form/u, /^"name" of item 0 of setting "list" .* could not be checked in time\. Use a shorter value\.$/u].entries()) assert.match(late.conflicts[index]!.message, message);
+    for (const [index, message] of [/at most 3/u, /does not have the form/u, /^"name" of item 1 of setting "list" .* could not be checked in time\. Use a shorter value\.$/u].entries()) assert.match(late.conflicts[index]!.message, message);
     assert.deepEqual(asked, [["abc"], ["ABC", "abc"]], "a value that a cheaper rule refuses is not matched");
     // Two plugins, and no time for the value of the first one.
     const refused = publishBase({
