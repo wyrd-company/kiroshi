@@ -26,3 +26,5 @@ expected-outcomes:
         Anyone can publish a package with the keyword, so the list shows who owns each package and where it was built, and adding one stays an informed act of trust.
     - >-
         A GitHub organization needs a token, even for public packages.
+    - >-
+        GitHub's metadata leaves out the manifest that says what a plugin is, so an organization's plugin needs the keyword too, and the Controller downloads each one to list it.

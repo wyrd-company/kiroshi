@@ -1,9 +1,13 @@
 $schema: https://refinery.systems/ontology/assumption
 description: >-
-  With a classic personal access token that can read packages, GitHub lists an organization's npm packages and serves each package's metadata, its `kiroshi` manifest and its tarball with a SHA-512 integrity hash.
+  With a classic personal access token that can read packages, GitHub lists an organization's npm packages and serves each package's metadata with its keywords and a SHA-512 integrity hash, and its tarball.
 end-descendant-type: behavior
 evidence:
   - >-
       On 2026-12-26 UTC `GET https://api.github.com/orgs/<organization>/packages?package_type=npm` answered 401 without a login and listed the organization's packages to a GitHub App with access. `https://npm.pkg.github.com` answered 401 without a login for a public package, and 403 to the App.
   - >-
-      Confirm with a token that has `read:packages`: list an organization's packages, read one package's metadata, and download its tarball. Record whether the download redirects to another origin and whether the metadata has `dist.integrity`. A missing integrity hash disproves the assumption for that package.
+      On 2026-12-28 UTC, with a classic token that has `read:packages` alone, the same request listed an organization's private packages, and `https://npm.pkg.github.com/@<organization>%2F<package>` answered 200 for each. The metadata of a plugin published there from GitHub Actions had a `dist.integrity` with SHA-512. Its `dist.tarball`, at `https://npm.pkg.github.com/download/`, answered 302 to `https://pkg-npm.githubusercontent.com`, which served the bytes without the token, and they matched the hash. Without the token, `dist.tarball` answered 401.
+  - >-
+      The same metadata held the `keywords` of the `package.json` and neither its `kiroshi` manifest nor its `type`, in the full and the short form that npm asks for. One version of a package has no address of its own there (405), and the API's description of the package and of its versions had no manifest either. The manifest is in the tarball alone.
+  - >-
+      `https://api.github.com` answered 404 for an organization that does not exist and for the name of a user, and 401 for a made-up token. The registry answered 401 for a made-up token and an existing package, and 404 for a package that does not exist.

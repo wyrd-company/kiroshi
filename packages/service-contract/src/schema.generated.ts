@@ -892,7 +892,7 @@ export interface PublishedPlugin {
   readonly weeklyDownloads?: number;
 }
 
-/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. So does one that is `refused`, which API 1.3 adds: GitHub does not accept the token any more, and an owner gives it another. */
+/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. So does one that is `refused`, which API 1.3 adds: GitHub does not accept the token any more, and an owner gives it another. API 1.3 also adds `&source=<source>`, which asks one source alone, so that the name of an organization's package goes nowhere else. */
 export interface PluginCatalog {
   readonly sources: readonly ({
     readonly source: PluginSource;
@@ -901,7 +901,7 @@ export interface PluginCatalog {
   readonly plugins: readonly PublishedPlugin[];
 }
 
-/** API 1.2. `POST /plugins/stage` for a listed package, for a service owner: fetches and checks it, and runs nothing. Refused with `unavailable`, reason `source_unreachable`, when the source does not answer, and with `refused` when the version is not there (`unknown_version`), holds no valid plugin (`invalid_package`) or needs another Kiroshi (`incompatible_upgrade`). */
+/** API 1.2. `POST /plugins/stage` for a listed package, for a service owner: fetches and checks it, and runs nothing. Refused with `unavailable`, reason `source_unreachable`, when the source does not answer, and with `refused` when the version is not there (`unknown_version`), holds no valid plugin (`invalid_package`) or needs another Kiroshi (`incompatible_upgrade`). A package of an organization is also refused when that is no source any more (`unknown_source`) or GitHub does not accept its token (`source_refused`). */
 export interface PluginStageRequest {
   readonly source: PluginSource;
   readonly packageName: PackageName;

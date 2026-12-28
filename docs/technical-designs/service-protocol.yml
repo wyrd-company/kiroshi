@@ -44,7 +44,7 @@ proposed-design:
     | `POST auth/sign-in/{attemptId}` | `SignInFinish` | `SignInResult`: the session, or how the attempt stands |
     | `GET people` | | `PersonList`: everyone who has an account |
     | `POST people/{userId}/sign-out` | `{}` | `SignedOutPerson`: how many sessions ended |
-    | `GET plugin-catalog?query={words}` | | `PluginCatalog`: the published plugins that match, with a state for each source |
+    | `GET plugin-catalog?query={words}`, with `&source={source}` since `1.3` | | `PluginCatalog`: the published plugins that match, with a state for each source |
     | `POST plugins/stage` | `PluginStageRequest` | `StagedPlugin`: a listed package, checked, with the places it can run |
     | `POST plugins/add` | `PluginAddRequest` | `PluginAddResult` |
     | `POST plugins/stage`, since `1.3` | `PluginUpdateStageRequest` | `StagedUpdate`: a newer version of an installed plugin, checked, with what it changes |
