@@ -18,15 +18,19 @@ const NOT_GROUPED = "";
 const oneOf = (field: RegisteredField) => field.singular ?? field.title;
 const allOf = (field: RegisteredField) => (field.plural === undefined ? "All" : `All ${field.plural}`);
 
-function countOf({ field, choices, kept }: ShownField): string {
-  if (field.plural === undefined) return `${field.title}: ${kept.length} of ${choices.length}`;
-  return `${kept.length === 0 ? "No" : kept.length} ${field.plural}`;
+/** What a filter leaves, in words. `most` is the number of choices it names, instead of counting them. */
+function filterText({ field, leftOut, choices, kept, unlisted }: ShownField, most: number): string {
+  // The field does not run, or has not said yet what its choices are.
+  if (choices.filter(({ value }) => leftOut.has(value)).length < leftOut.size) return field.title;
+  if (kept.length > 0 && kept.length + unlisted <= most) return kept.map(({ label }) => label).join(", ");
+  const count = kept.length + unlisted;
+  if (field.plural === undefined) return `${field.title}: ${count} of ${choices.length + unlisted}`;
+  return `${count === 0 ? "No" : count} ${field.plural}`;
 }
 
 function sectionLabel(shown: ShownField): string {
-  const { field, choices, kept } = shown;
-  if (kept.length === choices.length) return field.plural === undefined ? field.title : allOf(field);
-  return kept.length === 1 ? kept[0]!.label : countOf(shown);
+  if (shown.leftOut.size === 0) return shown.field.plural === undefined ? shown.field.title : allOf(shown.field);
+  return filterText(shown, 1);
 }
 
 /** The filters in words, for the filter button's name. */
@@ -92,9 +96,8 @@ function OnRowTick({ shown: { id, field }, onRow }: { readonly shown: ShownField
 }
 
 function FieldSection({ shown, onRow, onFilterChange }: { readonly shown: ShownField; readonly onRow: string | null; readonly onFilterChange: () => void }) {
-  const { id, field, choices, kept } = shown;
-  const isWhole = kept.length === choices.length;
-  const leftOut = choices.filter((choice) => !kept.includes(choice)).map(({ value }) => value);
+  const { id, field, leftOut, choices, kept, unlisted } = shown;
+  const isWhole = leftOut.size === 0;
   const change = (keys: readonly string[]) => {
     leaveOut(id, keys);
     onFilterChange();
@@ -106,14 +109,14 @@ function FieldSection({ shown, onRow, onFilterChange }: { readonly shown: ShownF
       name={field.title}
       startsOpen={!isWhole}
     >
-      <Tick checked={isWhole} indeterminate={!isWhole && kept.length > 0} onChange={(checked) => change(checked ? [] : choices.map(({ value }) => value))}>
+      <Tick checked={isWhole} indeterminate={!isWhole && kept.length + unlisted > 0} onChange={(checked) => change(checked ? [] : choices.map(({ value }) => value))}>
         {allOf(field)}
       </Tick>
       {choices.map((choice) => (
         <Tick
           key={choice.value}
           checked={kept.includes(choice)}
-          onChange={(checked) => change(checked ? leftOut.filter((value) => value !== choice.value) : [...leftOut, choice.value])}
+          onChange={(checked) => change(checked ? [...leftOut].filter((value) => value !== choice.value) : [...leftOut, choice.value])}
         >
           {choice.label}
         </Tick>
@@ -186,7 +189,7 @@ export function FieldFilterChips({ fields: { filters }, onFilterChange, triggerR
   return (
     <div className="mt-1 flex flex-wrap gap-1 px-2" data-kiroshi-field-filters="">
       {filters.map((shown) => {
-        const { id, field, kept } = shown;
+        const { id, field } = shown;
         const clear = field.plural === undefined ? `Show all: ${field.title}` : `Show all ${field.plural}`;
         return (
           <SharedTooltipTrigger
@@ -209,7 +212,7 @@ export function FieldFilterChips({ fields: { filters }, onFilterChange, triggerR
             <span className="sr-only">{clear}</span>
             <ListFilterIcon aria-hidden />
             <span className="truncate" dir="auto">
-              {kept.length > 0 && kept.length < 3 ? kept.map(({ label }) => label).join(", ") : countOf(shown)}
+              {filterText(shown, 2)}
             </span>
             <XIcon aria-hidden />
           </SharedTooltipTrigger>

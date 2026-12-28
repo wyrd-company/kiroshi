@@ -7,6 +7,7 @@ import {
   FIELD_CHOICES_MAX,
   fieldDisplayText,
   fieldFilterChoices,
+  fieldFilterKey,
   fieldKeepsThread,
   groupHostedField,
   hostThreadField,
@@ -26,14 +27,23 @@ import { contributionMessage } from "./views.tsx";
 
 type Row = { readonly environmentId: string; readonly id: string };
 const asRef = ({ environmentId, id }: Row): ThreadRef => ({ environmentId, threadId: id });
-const noFields: ReadonlyMap<RegisteredField, FieldReading> = new Map();
+const noFields: ReadonlyMap<RegisteredField, Reading> = new Map();
+interface Reading extends FieldReading {
+  /** How many different values a text field has, and which they were when there were last few enough to list. */
+  readonly textCount: number;
+  readonly texts: ReadonlySet<string>;
+}
+const noTexts: ReadonlySet<string> = new Set();
+
 /**
  * A field changes in place, and React compares what it renders from by identity. So this copies what a
  * field says, and keeps the last copy while it says the same, for the rows not to draw again.
  */
-function read({ field, current, state, threads, values }: HostedField, last: FieldReading | undefined): FieldReading {
-  const isSame = last !== undefined && last.current === current && last.state === state && last.threads === threads && last.values === values;
-  return isSame ? last : { field, current, state, threads, values };
+function read({ field, current, state, threads, values }: HostedField, last: Reading | undefined): Reading {
+  if (last !== undefined && last.current === current && last.state === state && last.threads === threads && last.values === values) return last;
+  const found = field.valueType === "text" ? new Set([...values.values()].map(fieldFilterKey).filter((key) => key !== "")) : noTexts;
+  const isList = found.size > 0 && found.size <= FIELD_CHOICES_MAX;
+  return { field, current, state, threads, values, textCount: found.size, texts: isList ? found : (last?.texts ?? noTexts) };
 }
 
 /** What the user chose. It outlives the window, as the stock sidebar's own filters do. */
@@ -64,24 +74,50 @@ export const useFieldView = create<FieldView>()(
   }),
 );
 
-/** A field that runs, with what the filter menu needs of it. */
+/** A field with what the filter menu and the chips need of it. */
 export interface ShownField {
   readonly id: string;
   readonly field: RegisteredField;
-  readonly reading: FieldReading;
+  /** What it says, once it runs. */
+  readonly reading: Reading | undefined;
+  /** The filter keys the user left out. While there are any, the filter is on. */
+  readonly leftOut: ReadonlySet<string>;
   /** What its section lists. A field without a section has none. */
   readonly choices: readonly FieldChoice[];
   /** The ones that show. */
   readonly kept: readonly FieldChoice[];
+  /** Values that show and are not listed, because there are too many. */
+  readonly unlisted: number;
 }
 
-function show(reading: FieldReading, view: FieldView): ShownField {
-  const { field } = reading;
-  const leftOut = view.leftOut[field.qualifiedId] ?? [];
-  const all = fieldFilterChoices(reading);
-  // A text can have any number of values. A filter the user set keeps its section, and so its way back.
-  const choices = field.valueType === "text" && all.length > FIELD_CHOICES_MAX && leftOut.length === 0 ? [] : all;
-  return { id: field.qualifiedId, field, reading, choices, kept: choices.filter(({ value }) => !leftOut.includes(value)) };
+function show(field: RegisteredField, reading: Reading | undefined, view: FieldView): ShownField {
+  const leftOut = new Set(view.leftOut[field.qualifiedId]);
+  const all = reading === undefined ? [] : fieldFilterChoices(reading, leftOut);
+  // A text can have any number of values. With too many it has no section. A filter that is on keeps the
+  // section as it was, and so the way back.
+  const isList = reading === undefined || reading.textCount <= FIELD_CHOICES_MAX;
+  const choices = isList ? all : leftOut.size === 0 ? [] : all.filter(({ value }) => value === "" || leftOut.has(value) || reading.texts.has(value));
+  return {
+    id: field.qualifiedId,
+    field,
+    reading,
+    leftOut,
+    choices,
+    kept: choices.filter(({ value }) => !leftOut.has(value)),
+    unlisted: all.length - choices.length,
+  };
+}
+
+const canFilter = ({ valueType, capabilities }: RegisteredField) => valueType !== "number" && capabilities.includes("filter");
+
+/** A plugin that sets the choices takes away the ones it leaves out, and what the user chose about them. */
+function forgetTakenChoices({ field, current }: HostedField): void {
+  const { leftOut } = useFieldView.getState();
+  const keys = leftOut[field.qualifiedId];
+  // Until it sets them, the field has the choices it declares, which can lack those of the last visit.
+  if (keys === undefined || current === field) return;
+  const left = keys.filter((key) => key === "" || current.choices?.some(({ value }) => value === key));
+  if (left.length < keys.length) useFieldView.setState({ leftOut: { ...leftOut, [field.qualifiedId]: left } });
 }
 
 export type SidebarFieldValue = { readonly title: string; readonly value: string };
@@ -95,11 +131,11 @@ export function useSidebarFields() {
   const mounted = useRef(new Map<RegisteredField, HostedField>());
   const [readings, setReadings] = useState(noFields);
 
-  const shown = registered.flatMap((field) => {
-    const reading = readings.get(field);
-    return reading?.state.status === "mounted" ? [show(reading, view)] : [];
-  });
-  const filters = shown.filter(({ choices, kept }) => kept.length < choices.length);
+  const all = registered.map((field) => show(field, readings.get(field), view));
+  const shown = all.filter(({ reading }) => reading?.state.status === "mounted");
+  // A filter is on until the user clears it, also while the field does not run or no thread has what it
+  // leaves out. It would come back by itself otherwise.
+  const filters = all.filter(({ field, leftOut }) => leftOut.size > 0 && canFilter(field));
   const groupBy = shown.find(({ id, field }) => id === view.groupBy && field.capabilities.includes("group")) ?? null;
   const displayable = registered.filter((field) => field.capabilities.includes("display"));
   const onRow = view.onRow === null ? null : (displayable.find((field) => field.qualifiedId === view.onRow) ?? displayable[0] ?? null);
@@ -116,7 +152,7 @@ export function useSidebarFields() {
   }, [onRows]);
 
   const keeps = (row: Row) =>
-    filters.every(({ id, reading }) => fieldKeepsThread(reading, asRef(row), new Set(view.leftOut[id])));
+    filters.every(({ reading, leftOut }) => reading === undefined || fieldKeepsThread(reading, asRef(row), leftOut));
   return {
     registered,
     mounted,
@@ -142,7 +178,7 @@ export function useSidebarFields() {
     },
     /** The rows by the chosen field, or null for the stock list. */
     group<RowType extends Row>(rows: readonly RowType[]) {
-      const groups = groupBy && groupHostedField(groupBy.reading, rows.map(asRef));
+      const groups = groupBy && groupHostedField(groupBy.reading!, rows.map(asRef));
       if (!groups) return null;
       const byKey = new Map(rows.map((row) => [threadKey(asRef(row)), row]));
       return groups.map(({ key, label, threads }) => ({ key, label, rows: threads.map((thread) => byKey.get(threadKey(thread))!) }));
@@ -171,7 +207,10 @@ export function useObservedThreads({ registered, mounted: { current: mounted }, 
     for (const field of old) field.dispose();
   }, [mounted]);
   useEffect(() => {
-    const publish = () => setReadings((last) => new Map([...mounted].map(([registration, host]) => [registration, read(host, last.get(registration))])));
+    const publish = () => {
+      for (const host of mounted.values()) forgetTakenChoices(host);
+      setReadings((last) => new Map([...mounted].map(([registration, host]) => [registration, read(host, last.get(registration))])));
+    };
     const threadsFor = (field: RegisteredField): readonly ThreadRef[] => (view.leftOut[field.qualifiedId]?.length ? inScope : listed) ?? [];
     let changed = false;
     for (const [registration, field] of mounted) {
