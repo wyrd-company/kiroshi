@@ -151,7 +151,13 @@ Your backend then gets `{ error: { code: "backend_failed", message } }`. The use
 
 Settings, `state.*` and `shared.*` are for data that is not secret. The Controller stores the values as they are, and shows settings in a form and gives them to your code as plain JSON. Never ask for a password, a token or a private key in a setting, and never save one with `state.write` or `shared.write`. Names, email addresses and SSH public keys are not secret.
 
-When your backend calls a service that needs a credential, use `connection.call`. A service owner registers the connection with the service's address and credential, and your backend names it. Kiroshi adds the credential to the request and does not give it to your plugin.
+When your backend calls a service that needs a credential, declare the service in `kiroshi.connections` of your `package.json` and call it with `connection.call`:
+
+```json
+"connections": [{ "name": "issues", "title": "Issue tracker", "actions": ["list"], "credential": true }]
+```
+
+The connection's full name is your plugin's ID, a dot and this name, such as `example.tracker.issues`. Ask for the access `connection.call:example.tracker.issues`, and name the connection the same way in the call. A service owner enters the service's address and credential, which only your plugin can use. Kiroshi adds the credential to the request and does not give it to your plugin. A call answers `denied` until there is an address, and `backend_failed` when Kiroshi cannot read the credential. Declaring connections needs `backendContract` 1.4.
 
 ## 3. Implement frontend contributions (optional)
 
