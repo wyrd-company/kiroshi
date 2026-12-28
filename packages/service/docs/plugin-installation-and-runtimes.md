@@ -68,7 +68,7 @@ A backend declares the contract version it needs as `backendContract`, and runs 
 | `1.1` | The `config.read` host operation and `kiroshi.backend.triggers` |
 | `1.2` | The `shared.list`, `shared.read`, `shared.write` and `shared.delete` host operations |
 | `1.3` | `kiroshi.places` in the manifest of a package with a backend, where the plugin is meant to run |
-| `1.4` | The settings of each person and of owners alone in `kiroshi.configuration`, with `owner` in the result of `config.read` |
+| `1.4` | The settings of each person and of owners alone in `kiroshi.configuration`, with `owner` in the result of `config.read`, and the plugin's own connections in `kiroshi.connections` |
 
 ## Backend runtimes
 

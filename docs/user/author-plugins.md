@@ -79,7 +79,7 @@ A plugin with only a frontend bundle runs no code in these places. They decide w
 
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs), and version `1.4` adds [settings of each user and of service owners alone](plugin-settings.md#ask-each-user-or-only-service-owners). A package must declare a version that has everything it uses.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs), and version `1.4` adds [settings of each user and of service owners alone](plugin-settings.md#ask-each-user-or-only-service-owners) and [connections of your plugin's own](#keep-secrets-out-of-settings-and-stored-data). A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
