@@ -197,6 +197,18 @@ export default {
     ...settingsChanges,
     ...signInChanges,
 
+    // Remove when upstream stops focusing the adjacent tooltip in this test.
+    {
+      id: "tests/provider-variable-reseed",
+      purpose: "runtime",
+      reason: "On Ubuntu 26.04, Tab focuses a tooltip trigger whose tooltip covers Add variable. Enter commits the draft through the same blur handler.",
+      kind: "edit",
+      file: "apps/web/src/components/settings/ProviderEnvironmentSection.browser.test.tsx",
+      anchor: '    await userEvent.fill(screen.getByLabelText("Environment variable value 1"), "fake-secret");\n    await userEvent.tab();\n',
+      mode: "replace",
+      text: '    await userEvent.fill(screen.getByLabelText("Environment variable value 1"), "fake-secret");\n    await userEvent.keyboard("{Enter}");\n',
+    },
+
     // Identity: Kiroshi's name, mark and icons in place of T3 Code's. Factual references to the
     // T3 Code Desktop app and servers Kiroshi works with stay as they are.
     {

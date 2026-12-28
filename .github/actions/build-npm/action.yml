@@ -29,7 +29,8 @@ runs:
         node scripts/kiroshi-build.mjs build \
           --input "$input_file" \
           --out "$build_out" \
-          --checks boot,unit,browser
+          --checks boot,unit,browser \
+          --workers 2
         node --input-type=module - "$build_out/report.json" <<'JS'
         import { readFileSync } from "node:fs";
         const report = JSON.parse(readFileSync(process.argv[2], "utf8"));

@@ -49,6 +49,8 @@ A release without `kiroshi`, such as a Feature-only release, contains nothing fr
 
 The rest of this section up to the last paragraph applies to a release that carries `kiroshi`. Before clicking **Re-run failed jobs** on its `release.yml` run after `approve` has already succeeded (because GitHub skips already-succeeded `smoke` and `approve` jobs on a retry), run `node scripts/packaging/check-upstream-freshness.mjs --input release-inputs/v0.1.18.json` immediately before triggering the retry. If upstream has moved past the pinned stable release, do **not** click **Re-run failed jobs**: when no public target has published yet, run `abandon.yml`, refresh `release-inputs/`, repeat acceptance, and cut a new release; when an earlier public target (such as npm or the GitHub Release) already published that version before a downstream GHCR or `wyrd.foo` failure, stop and escalate to the release operator so the remaining targets are not silently published against a stale upstream without refreshing `release-inputs/` and cutting a superseding release.
 
+If the npm build fails a frontend check, read the last 80 lines of the check's log in the failed build step. To reproduce the checks with the release's worker limit, run `node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <empty-directory> --checks boot,unit,browser --workers 2`.
+
 When `check-upstream-freshness.mjs` confirms upstream has not moved, **Re-run failed jobs** safely resumes from the failed step because every publisher is idempotent: npm skips an already-published version whose integrity matches, and GHCR/Feature publishers verify and finish tagging the exact staged digests without rebuilding.
 
 To cancel any release that should not publish, run `abandon.yml`.
