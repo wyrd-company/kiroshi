@@ -937,6 +937,37 @@ function validateLayerStructure(
   };
 }
 
+interface ValueProblem {
+  readonly code: "invalid_setting_type" | "invalid_setting_value";
+  readonly message: string;
+}
+
+/** Every rule of a setting's schema that a value breaks. `subject` names the value in the message, with what it is when that helps. */
+function valueProblems(value: unknown, schema: SettingSchema, subject: (shown?: unknown) => string): readonly ValueProblem[] {
+  if (!matchesType(schema.type, value)) return [{ code: "invalid_setting_type", message: `${subject()} must be of type ${schema.type}.` }];
+  const problems: ValueProblem[] = [];
+  const refuse = (message: string): void => void problems.push({ code: "invalid_setting_value", message });
+  if (schema.enum !== undefined && !schema.enum.some((allowed) => deepEqual(allowed, value))) refuse(`${subject(value)} must be one of ${JSON.stringify(schema.enum)}.`);
+  if (typeof value === "number") {
+    if (schema.minimum !== undefined && value < schema.minimum) refuse(`${subject(value)} must be at least ${schema.minimum}.`);
+    if (schema.maximum !== undefined && value > schema.maximum) refuse(`${subject(value)} must be at most ${schema.maximum}.`);
+  }
+  if (typeof value === "string") {
+    if (schema.minLength !== undefined && value.length < schema.minLength) refuse(`${subject()} must be at least ${schema.minLength} characters.`);
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) refuse(`${subject()} must be at most ${schema.maxLength} characters.`);
+  }
+  if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems) refuse(`${subject()} must contain at least ${schema.minItems} item(s).`);
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) refuse(`${subject()} must contain at most ${schema.maxItems} item(s).`);
+    if (schema.items !== undefined) {
+      for (const [index, item] of value.entries()) {
+        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${subject().replace(/^S/u, "s")}`));
+      }
+    }
+  }
+  return problems;
+}
+
 function validateSettingValue(
   pluginId: string,
   settingKey: string,
@@ -945,126 +976,9 @@ function validateSettingValue(
   source: LayerSource,
   conflicts: ConfigurationConflict[],
 ): void {
-  if (!matchesType(schema.type, value)) {
-    conflicts.push({
-      code: "invalid_setting_type",
-      layerId: source.layerId,
-      layerName: source.layerName,
-      layerKind: source.layerKind,
-      pluginId,
-      setting: settingKey,
-      message: `Setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must be of type ${schema.type}.`,
-    });
-    return;
-  }
-  if (schema.enum !== undefined && !schema.enum.some((allowed) => deepEqual(allowed, value))) {
-    conflicts.push({
-      code: "invalid_setting_value",
-      layerId: source.layerId,
-      layerName: source.layerName,
-      layerKind: source.layerKind,
-      pluginId,
-      setting: settingKey,
-      message: `Setting "${settingKey}" (${JSON.stringify(value)}) on "${pluginId}" from layer "${source.layerName}" must be one of ${JSON.stringify(schema.enum)}.`,
-    });
-  }
-  if (typeof value === "number") {
-    if (schema.minimum !== undefined && value < schema.minimum) {
-      conflicts.push({
-        code: "invalid_setting_value",
-        layerId: source.layerId,
-        layerName: source.layerName,
-        layerKind: source.layerKind,
-        pluginId,
-        setting: settingKey,
-        message: `Setting "${settingKey}" (${value}) on "${pluginId}" from layer "${source.layerName}" must be at least ${schema.minimum}.`,
-      });
-    }
-    if (schema.maximum !== undefined && value > schema.maximum) {
-      conflicts.push({
-        code: "invalid_setting_value",
-        layerId: source.layerId,
-        layerName: source.layerName,
-        layerKind: source.layerKind,
-        pluginId,
-        setting: settingKey,
-        message: `Setting "${settingKey}" (${value}) on "${pluginId}" from layer "${source.layerName}" must be at most ${schema.maximum}.`,
-      });
-    }
-  }
-  if (typeof value === "string") {
-    if (schema.minLength !== undefined && value.length < schema.minLength) {
-      conflicts.push({
-        code: "invalid_setting_value",
-        layerId: source.layerId,
-        layerName: source.layerName,
-        layerKind: source.layerKind,
-        pluginId,
-        setting: settingKey,
-        message: `Setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must be at least ${schema.minLength} characters.`,
-      });
-    }
-    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
-      conflicts.push({
-        code: "invalid_setting_value",
-        layerId: source.layerId,
-        layerName: source.layerName,
-        layerKind: source.layerKind,
-        pluginId,
-        setting: settingKey,
-        message: `Setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must be at most ${schema.maxLength} characters.`,
-      });
-    }
-  }
-  if (Array.isArray(value)) {
-    if (schema.minItems !== undefined && value.length < schema.minItems) {
-      conflicts.push({
-        code: "invalid_setting_value",
-        layerId: source.layerId,
-        layerName: source.layerName,
-        layerKind: source.layerKind,
-        pluginId,
-        setting: settingKey,
-        message: `Setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must contain at least ${schema.minItems} item(s).`,
-      });
-    }
-    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
-      conflicts.push({
-        code: "invalid_setting_value",
-        layerId: source.layerId,
-        layerName: source.layerName,
-        layerKind: source.layerKind,
-        pluginId,
-        setting: settingKey,
-        message: `Setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must contain at most ${schema.maxItems} item(s).`,
-      });
-    }
-    if (schema.items !== undefined) {
-      for (const [index, item] of value.entries()) {
-        if (!matchesType(schema.items.type, item)) {
-          conflicts.push({
-            code: "invalid_setting_type",
-            layerId: source.layerId,
-            layerName: source.layerName,
-            layerKind: source.layerKind,
-            pluginId,
-            setting: settingKey,
-            message: `Item ${index} of setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must be of type ${schema.items.type}.`,
-          });
-        } else if (schema.items.enum !== undefined && !schema.items.enum.some((allowed) => deepEqual(allowed, item))) {
-          conflicts.push({
-            code: "invalid_setting_value",
-            layerId: source.layerId,
-            layerName: source.layerName,
-            layerKind: source.layerKind,
-            pluginId,
-            setting: settingKey,
-            message: `Item ${index} (${JSON.stringify(item)}) of setting "${settingKey}" on "${pluginId}" from layer "${source.layerName}" must be one of ${JSON.stringify(schema.items.enum)}.`,
-          });
-        }
-      }
-    }
-  }
+  const { layerId, layerName, layerKind } = source;
+  const subject = (shown?: unknown): string => `Setting "${settingKey}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}" from layer "${layerName}"`;
+  for (const { code, message } of valueProblems(value, schema, subject)) conflicts.push({ code, layerId, layerName, layerKind, pluginId, setting: settingKey, message });
 }
 
 function validateConstraints(
