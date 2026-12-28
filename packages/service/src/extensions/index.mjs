@@ -227,6 +227,8 @@ export function createExtensions({
     jobs,
     triggers,
     frontendActivation,
+    /** Whether the signed configuration tells a window that people have to sign in before everything else. */
+    signInRequired: configuration.signInRequired,
     resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
     /** Recovers the Controller worker journal, resolves configured secrets, validates installed plugins, and recovers background jobs before accepting calls. */
     initialize() {

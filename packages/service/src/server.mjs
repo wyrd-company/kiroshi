@@ -66,9 +66,10 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 /**
  * The configuration asset: where the extension runtime reaches the service. It holds no
  * credential. `apiUrl` and `eventsUrl` are the Kiroshi client's options of the same names, the API
- * base that the service contract's paths are relative to and the event WebSocket.
+ * base that the service contract's paths are relative to and the event WebSocket. `signInRequired`
+ * says whether people have to sign in before everything else, and is left out without sign-in.
  */
-export function configurationAsset(origin) {
+export function configurationAsset(origin, signInRequired) {
   const events = new URL(origin.href);
   events.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
   return {
@@ -77,6 +78,7 @@ export function configurationAsset(origin) {
     origin: origin.origin,
     apiUrl: new URL("/api/", origin).href,
     eventsUrl: new URL("/ws", events).href,
+    ...(signInRequired !== undefined && { signInRequired }),
   };
 }
 
@@ -103,7 +105,8 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   const instance = randomUUID();
   const root = resolve(folder);
   const bundles = pluginBundles ? resolve(pluginBundles) : null;
-  const configuration = Buffer.from(`${JSON.stringify(configurationAsset(origin), null, 2)}\n`);
+  // Made for each request, because an owner's change is in the next one.
+  const configuration = () => Buffer.from(`${JSON.stringify(configurationAsset(origin, extensions?.signInRequired()), null, 2)}\n`);
   const watches = new Set();
   const held = new Set();
   const staging = { holdWatches: false, stalled: false };
@@ -131,7 +134,7 @@ export function createFrontendServer({ folder, build, knownGood = null, identity
   };
 
   async function asset(request, pathname) {
-    if (pathname === CONFIG_PATH) return { status: 200, type: "application/json; charset=utf-8", body: configuration, source: "configuration" };
+    if (pathname === CONFIG_PATH) return { status: 200, type: "application/json; charset=utf-8", body: configuration(), source: "configuration" };
     if (pathname.startsWith(MANAGED_PLUGIN_PREFIX)) {
       const resolved = extensions?.resolveFrontendAsset?.(pathname) ?? null;
       if (resolved) return resolved;

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { add, PLUGIN, READS_SETTINGS, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
+import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { startNpm } from "./support/npm.mjs";
 import { CONTRACT_HEADERS } from "./support/policy-helpers.mjs";
@@ -158,4 +159,38 @@ test("a lock, a requirement and owner values reach a person whose configuration 
   await publish({ required: null, locked: null });
   const { enabled, settings } = (await read(ben)).effective.plugins[IDENTITY];
   assert.deepEqual([enabled, settings], [false, { style: "rich" }]);
+});
+
+test("the signed configuration says whether signing in comes first, and a removed plugin leaves nothing that the team decided", async (t) => {
+  const here = await world(t);
+  let controller = await here.start();
+  const ana = await here.session(controller, "owner-1", "Ana");
+  const watch = await openWatch(controller.origin);
+  t.after(() => watch.close?.());
+  const asset = async () => JSON.parse((await fetchAsset(controller.origin, "/kiroshi-config.json", watch.identity)).body);
+  assert.equal((await asset()).signInRequired, false);
+  const staged = await stage(controller, ana, { kind: "local", directory: identity(here.scratch) });
+  await add(controller, ana, requestFor(staged, "add-1", "everywhere", "required"));
+  const { read, publish } = requests(controller, ana);
+  assert.equal((await asset()).signInRequired, false, "people are reminded");
+  await publish({ required: { [IDENTITY]: { settings: ["name"], first: true } }, locked: { [IDENTITY]: ["style"] }, owner: { [IDENTITY]: { project: "KIR" } }, layer: { id: "base", name: "Team base", plugins: { [IDENTITY]: { enabled: true, settings: { style: "plain" } } } } });
+  const required = await asset();
+  assert.ok(isApiValue("ServiceConfiguration", required), JSON.stringify(required));
+  assert.deepEqual([required.signInRequired, JSON.stringify(required).includes("identity")], [true, false]);
+
+  assert.equal((await controller.api(`plugins/${IDENTITY}`, { method: "DELETE", session: ana })).status, 200);
+  const { base } = await read(ana);
+  assert.deepEqual([base.latest.revision, base.latest.required, base.latest.locked, base.latest.owner, base.latest.summary], [3, {}, {}, {}, `Removed ${IDENTITY}`]);
+  assert.deepEqual(base.latest.layer.plugins[IDENTITY], { enabled: true, settings: { style: "plain" } }, "the team's values are there when it is added again");
+  assert.equal((await asset()).signInRequired, false);
+  assert.equal((await publish({})).revision, 4, "the next publish is accepted");
+
+  const again = await stage(controller, ana, { kind: "local", directory: identity(here.scratch) });
+  assert.equal((await add(controller, ana, requestFor(again, "add-2", "everywhere", "required"))).status, 201);
+  await publish({ required: { [IDENTITY]: { settings: [], first: true } } });
+  await here.stop(controller);
+  controller = await here.again(controller);
+  const next = await openWatch(controller.origin);
+  t.after(() => next.close?.());
+  assert.equal(JSON.parse((await fetchAsset(controller.origin, "/kiroshi-config.json", next.identity)).body).signInRequired, true);
 });
