@@ -97,6 +97,18 @@ The plugin's page says so:
 
 T3 Code does not repeat a failed attempt by itself while nothing has changed.
 
+## Find plugins in the sidebar
+
+![T3 Code's sidebar with an icon for the Releases page at the end of the row at the bottom, and the filter menu open with a section for releases](assets/sidebar-plugins.png)
+
+**Pages.** A plugin's page has an icon in the row at the bottom of the sidebar, after T3 Code's own. Press it to open the page, and again to return to your last thread. When there are more pages than fit, the last icon opens a menu with the rest.
+
+**Filter.** A plugin can say something about each thread, such as the release it belongs to. The filter button beside the thread search has a section for it. Untick what you do not want to see. A project filter applies as well. The chip below the search names the filter, and pressing it clears it.
+
+**Group.** Open **Not grouped** in the same menu and choose what to group by. Snoozed and settled threads stay below the groups.
+
+**On each thread.** A thread's row has room for one of these. **Show the release on each thread**, at the end of its section, puts it there in place of another.
+
 ## Change a setting
 
 ![The page of the Git identity plugin, with its switch, its settings, the identities it found on your machines and what it can do](assets/settings-plugin.png)
