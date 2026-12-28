@@ -45,16 +45,21 @@ import type {
   BaseConfigurationRevision,
   BlockedTarget,
   PluginUpdateRequest,
+  PluginCatalog,
+  PluginStageRequest,
+  PluginUpdateStageRequest,
+  StagedPlugin,
   UpdateContext,
   SetupInput,
   SetupProgress,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
-import { addCases, addContext, confirmationStates, placeOptionCases } from "./adding.ts";
+import { addCases, addContext, confirmationStates, placeOptionCases, stagedRequirable } from "./adding.ts";
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { configRead, configReadCases, setupCases, signInCases } from "./team.ts";
+import { earlierPluginsCases, earlierRequests, teamCatalog } from "./sources.ts";
 import { blockedCases, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
@@ -78,6 +83,9 @@ export interface DecisionRules {
   applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest, options?: { readonly apiVersion: string }): ChangeOutcome;
   policyList(state: ControllerModel, apiVersion: string): PolicyList;
   assignmentIn(view: AssignmentView, apiVersion: string): AssignmentView;
+  catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCatalog;
+  stagedPluginIn(staged: StagedPlugin, apiVersion: string): StagedPlugin;
+  definesPluginRequest(apiVersion: string, request: PluginStageRequest | PluginUpdateStageRequest | PluginAddRequest): boolean;
   placeOptions(state: ControllerModel, pluginId: string, release: PluginRelease): readonly PlaceOption[];
   addPlugin(state: ControllerModel, actor: ChangeActor, request: PluginAddRequest, context: AddContext): AddOutcome;
   blockedTargets(state: ControllerModel, pluginId: string, release: PluginRelease): readonly BlockedTarget[];
@@ -138,6 +146,15 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
       assert.deepEqual(implementation.policyList(entry.state, entry.apiVersion), entry.policies);
       assert.deepEqual(table(implementation.assignmentIn(implementation.computeAssignment(entry.state), entry.apiVersion)), entry.assignment);
     });
+  }
+  for (const entry of earlierPluginsCases) {
+    register(`earlier version: ${entry.name}`, () => {
+      assert.deepEqual(implementation.catalogIn(teamCatalog, entry.apiVersion), entry.catalog);
+      assert.deepEqual(implementation.stagedPluginIn(stagedRequirable, entry.apiVersion), entry.staged);
+    });
+  }
+  for (const [name, request, defined] of earlierRequests) {
+    register(`earlier version: API 1.2 ${defined ? "defines" : "does not define"} ${name}`, () => assert.deepEqual(["1.2", "1.3"].map((apiVersion) => implementation.definesPluginRequest(apiVersion, request)), [defined, true]));
   }
   for (const entry of placeOptionCases) {
     register(`place options: ${entry.name}`, () => assert.deepEqual(implementation.placeOptions(entry.state, entry.pluginId, entry.release), entry.expect));

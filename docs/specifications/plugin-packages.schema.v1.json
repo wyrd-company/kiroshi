@@ -378,6 +378,17 @@
         {
           "type": "object",
           "properties": {
+            "kind": { "const": "github-organization" },
+            "organization": { "type": "string", "pattern": "^[a-z0-9](?:-?[a-z0-9]){0,38}$" },
+            "packageName": { "type": "string", "minLength": 1, "maxLength": 214 },
+            "version": { "$ref": "#/$defs/PackageVersion" }
+          },
+          "required": ["kind", "organization", "packageName", "version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "kind": { "const": "local" },
             "directory": { "type": "string", "minLength": 1, "maxLength": 512 }
           },

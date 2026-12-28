@@ -84,6 +84,7 @@ describe("plugin package schema and rules", () => {
       packageName: "@example/notes",
       version: "1.0.0",
     });
+    assertSchema("PackageSourceDescriptor", { kind: "github-organization", organization: "acme-robotics", packageName: "@acme-robotics/notes", version: "1.0.0" });
     assertSchema("TrustRecord", {
       pluginId: "example.notes",
       version: "1.0.0",

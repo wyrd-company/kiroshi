@@ -42,6 +42,11 @@ import {
   updateContext,
   updateStageRefusals,
   updateStageRequest,
+  earlierPluginsCases,
+  earlierRequests,
+  malformedSources,
+  sourceExamples,
+  sourceRefusals,
   addCases,
   addContext,
   catalogs,
@@ -254,6 +259,17 @@ describe("values from API 1.3", () => {
       if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
       else apiValue("PluginAddResult", outcome.result);
     }
+  });
+
+  it("validate the plugin sources, the connections and the secrets entered for them", () => {
+    for (const [, definition, value] of sourceExamples) apiValue(definition, value);
+    for (const [name, definition, value] of malformedSources) assert.equal(isApiValue(definition, value), false, name);
+    for (const [, error] of sourceRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
+    for (const { catalog, staged } of earlierPluginsCases) {
+      apiValue("PluginCatalog", catalog);
+      apiValue("StagedPlugin", staged);
+    }
+    for (const [, request] of earlierRequests) apiValue("stagedId" in request ? "PluginAddRequest" : "source" in request ? "PluginStageRequest" : "PluginUpdateStageRequest", request);
   });
 
   it("validate each subscription and each change of a plugin", () => {

@@ -140,16 +140,16 @@ export type VersionReason = (typeof VERSION_REASONS)[number];
 export const DENIAL_REASONS = ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"] as const;
 export type DenialReason = (typeof DENIAL_REASONS)[number];
 
-/** Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package. Each names the Controller as the target. */
-export const UNAVAILABLE_REASONS = ["not_assigned", "incompatible", "exposure_unconfirmed", "no_agent", "agent_pending", "agent_disconnected", "agent_revoked", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling", "identity_provider_unreachable", "too_many_sign_ins", "source_unreachable"] as const;
+/** Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package and, since API 1.3, a newer version and adding a source. API 1.3 adds `secrets_unreachable`, which answers only entering a secret, when OpenBao or Vault does not answer. Each names the Controller as the target. */
+export const UNAVAILABLE_REASONS = ["not_assigned", "incompatible", "exposure_unconfirmed", "no_agent", "agent_pending", "agent_disconnected", "agent_revoked", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling", "identity_provider_unreachable", "too_many_sign_ins", "source_unreachable", "secrets_unreachable"] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
 
 /** Why a running invocation stopped before its result. */
 export const INTERRUPTION_REASONS = ["access_revoked", "withdrawn", "agent_revoked", "server_lost", "connection_lost", "controller_restart"] as const;
 export type InterruptionReason = (typeof INTERRUPTION_REASONS)[number];
 
-/** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. */
-export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session", "exposure_unconfirmed", "revision_conflict", "managed_policy", "invalid_package", "unknown_user"] as const;
+/** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds reasons that answer only requests it adds: `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path. */
+export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session", "exposure_unconfirmed", "revision_conflict", "managed_policy", "invalid_package", "unknown_user", "source_exists", "unknown_source", "source_refused", "unknown_connection", "secret_refused", "secret_changed", "secret_unreadable"] as const;
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 export interface InvalidInputError {
@@ -856,8 +856,8 @@ export interface SignedOutPerson {
   readonly ended: number;
 }
 
-/** API 1.2. Where a listed package comes from. */
-export type PluginSource = "npm";
+/** API 1.2. Where a listed package comes from: `npm`. API 1.3 adds a GitHub organization, as `github:` and its name in lowercase. A caller of an earlier version is given the packages of npm alone. */
+export type PluginSource = "npm" | string;
 
 /** An npm package name. */
 export type PackageName = string;
@@ -891,11 +891,11 @@ export interface PublishedPlugin {
   readonly weeklyDownloads?: number;
 }
 
-/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. */
+/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. So does one that is `refused`, which API 1.3 adds: GitHub does not accept the token any more, and an owner gives it another. */
 export interface PluginCatalog {
   readonly sources: readonly ({
     readonly source: PluginSource;
-    readonly state: "listed" | "unreachable";
+    readonly state: "listed" | "unreachable" | "refused";
   })[];
   readonly plugins: readonly PublishedPlugin[];
 }
@@ -1084,6 +1084,91 @@ export interface PluginUpdateRequest {
   readonly expectedRevision: Revision;
   /** The team base revision the caller read. */
   readonly expectedBaseRevision: Revision;
+}
+
+/** API 1.3. A secret as a service owner gives it: the secret itself, which the Controller keeps and never shows again, or where OpenBao or Vault already holds it. */
+export type SecretEntry = {
+  readonly value: string;
+} | {
+  /** The KV mount, when it is another than `vault.mount`. */
+  readonly mount?: string;
+  /** The path inside the mount. */
+  readonly path: string;
+  readonly key: string;
+};
+
+/** API 1.3. Where the Controller keeps a secret that an owner enters next: in OpenBao or Vault at this path, or in its own store when it has no `vault` connection. Only with `vault` can an owner name a secret instead. */
+export type SecretDestination = {
+  readonly kept: "vault";
+  readonly mount: string;
+  readonly path: string;
+} | {
+  readonly kept: "controller";
+};
+
+/** API 1.3. How a secret is kept. No answer holds the secret itself. */
+export type StoredSecret = {
+  readonly kept: "vault";
+  readonly mount: string;
+  readonly path: string;
+  readonly key: string;
+  /** False when an owner named a secret that was there. Kiroshi replaces and deletes only what it wrote. */
+  readonly writtenByKiroshi: boolean;
+} | {
+  readonly kept: "controller";
+};
+
+/** API 1.3. A place where the Controller finds plugins: npm, which is always there, or a GitHub organization with its token. */
+export type PluginSourceRecord = {
+  readonly source: "npm";
+} | {
+  readonly source: string;
+  readonly token: StoredSecret;
+};
+
+/** API 1.3. `GET /plugin-sources`, for a service owner, and the answer to `DELETE /plugin-sources/{organization}`, which leaves installed plugins running without updates. */
+export interface PluginSourceList {
+  readonly sources: readonly PluginSourceRecord[];
+  /** Where a token goes. The organization's name in lowercase is added to the path. */
+  readonly keepsTokens: SecretDestination;
+}
+
+/** API 1.3. `POST /plugin-sources`, for a service owner: lists the organization's packages with the token, and adds it as a source when that works. It is answered with its `PluginSourceRecord`. */
+export interface PluginSourceAdd {
+  readonly organization: string;
+  readonly token: SecretEntry;
+}
+
+/** API 1.3. `PUT /plugin-sources/{organization}`, for a service owner: gives a source another token, once listing with it works. Until then the old one stays in use. It is answered with the source's `PluginSourceRecord`. */
+export interface PluginSourceToken {
+  readonly token: SecretEntry;
+}
+
+/** API 1.3. An outside service that a plugin declares in its manifest, with what an owner entered for it. */
+export interface PluginConnection {
+  /** The plugin's own name for it. The connection is `<plugin ID>.<name>`. */
+  readonly name: OperationName;
+  readonly title: string;
+  /** The actions the plugin uses. The connection allows no other. */
+  readonly actions: readonly string[];
+  readonly needsCredential: boolean;
+  /** The service's address, or null until an owner enters it. Until then every call on it is `denied`. */
+  readonly url: string | null;
+  readonly credential: StoredSecret | null;
+  readonly keepsCredential: SecretDestination;
+}
+
+/** API 1.3. `GET /plugins/{pluginId}/connections`, for a service owner: each connection the pinned version declares. */
+export interface PluginConnectionList {
+  readonly pluginId: PluginId;
+  readonly connections: readonly PluginConnection[];
+}
+
+/** API 1.3. `PUT /plugins/{pluginId}/connections/{name}`, for a service owner: enters the service's address and its credential. It is answered with the `PluginConnection`. `DELETE` on the same path removes both and is answered the same way. */
+export interface PluginConnectionSet {
+  readonly url: string;
+  /** Without it, the credential stays as it is. Null removes it. */
+  readonly credential?: SecretEntry | null;
 }
 
 /** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */

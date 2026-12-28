@@ -11,7 +11,7 @@ import type { ApiError, Identifier, OperationDescriptor, RecordedSession } from 
 import { API_VERSION } from "./versions.ts";
 
 /** A read endpoint of the API. */
-export type ReadResource = "operations" | "availability" | "assignment" | "policies" | "agents" | "sessions" | "job-records" | "plugin-catalog" | "people" | "plugin-people";
+export type ReadResource = "operations" | "availability" | "assignment" | "policies" | "agents" | "sessions" | "job-records" | "plugin-catalog" | "people" | "plugin-people" | "plugin-sources" | "plugin-connections";
 
 export type ReadDecision = { readonly outcome: "allowed"; readonly scope: "all" | "caller" } | { readonly outcome: "error"; readonly error: ApiError };
 
@@ -23,6 +23,8 @@ const OWNER_ONLY: Readonly<Partial<Record<ReadResource, string>>> = {
   "plugin-catalog": "Only a service owner reads the published plugins.",
   people: "Only a service owner reads who has an account.",
   "plugin-people": "Only a service owner reads who has set up a plugin.",
+  "plugin-sources": "Only a service owner reads where plugins are listed from.",
+  "plugin-connections": "Only a service owner reads a plugin's connections.",
 };
 
 /** Whether a caller may read a resource, and whether it sees all of it or only its own part. */

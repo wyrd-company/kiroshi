@@ -6,7 +6,7 @@ export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
   "title": "Kiroshi service API 1.3",
-  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins, adding one and updating it, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one and updating it, the connections of a plugin, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
       "$ref": "#/$defs/CallRequest"
@@ -100,6 +100,27 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/PluginUpdateRequest"
+    },
+    {
+      "$ref": "#/$defs/PluginSourceList"
+    },
+    {
+      "$ref": "#/$defs/PluginSourceRecord"
+    },
+    {
+      "$ref": "#/$defs/PluginSourceAdd"
+    },
+    {
+      "$ref": "#/$defs/PluginSourceToken"
+    },
+    {
+      "$ref": "#/$defs/PluginConnectionList"
+    },
+    {
+      "$ref": "#/$defs/PluginConnection"
+    },
+    {
+      "$ref": "#/$defs/PluginConnectionSet"
     },
     {
       "$ref": "#/$defs/PluginPeople"
@@ -484,7 +505,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "UnavailableReason": {
-      "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package. Each names the Controller as the target.",
+      "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package and, since API 1.3, a newer version and adding a source. API 1.3 adds `secrets_unreachable`, which answers only entering a secret, when OpenBao or Vault does not answer. Each names the Controller as the target.",
       "enum": [
         "not_assigned",
         "incompatible",
@@ -499,7 +520,8 @@ export const API_SCHEMA: unknown = {
         "reconciling",
         "identity_provider_unreachable",
         "too_many_sign_ins",
-        "source_unreachable"
+        "source_unreachable",
+        "secrets_unreachable"
       ]
     },
     "InterruptionReason": {
@@ -514,7 +536,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "RefusalReason": {
-      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds.",
+      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds reasons that answer only requests it adds: `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path.",
       "enum": [
         "policy_in_use",
         "plugin_in_policy",
@@ -534,7 +556,14 @@ export const API_SCHEMA: unknown = {
         "revision_conflict",
         "managed_policy",
         "invalid_package",
-        "unknown_user"
+        "unknown_user",
+        "source_exists",
+        "unknown_source",
+        "source_refused",
+        "unknown_connection",
+        "secret_refused",
+        "secret_changed",
+        "secret_unreadable"
       ]
     },
     "InvalidInputError": {
@@ -2996,9 +3025,15 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginSource": {
-      "description": "API 1.2. Where a listed package comes from.",
-      "enum": [
-        "npm"
+      "description": "API 1.2. Where a listed package comes from: `npm`. API 1.3 adds a GitHub organization, as `github:` and its name in lowercase. A caller of an earlier version is given the packages of npm alone.",
+      "oneOf": [
+        {
+          "const": "npm"
+        },
+        {
+          "type": "string",
+          "pattern": "^github:[a-z0-9](?:-?[a-z0-9]){0,38}$"
+        }
       ]
     },
     "PackageName": {
@@ -3111,7 +3146,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginCatalog": {
-      "description": "API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed.",
+      "description": "API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. So does one that is `refused`, which API 1.3 adds: GitHub does not accept the token any more, and an owner gives it another.",
       "type": "object",
       "properties": {
         "sources": {
@@ -3125,7 +3160,8 @@ export const API_SCHEMA: unknown = {
               "state": {
                 "enum": [
                   "listed",
-                  "unreachable"
+                  "unreachable",
+                  "refused"
                 ]
               }
             },
@@ -3748,6 +3784,342 @@ export const API_SCHEMA: unknown = {
         "confirm",
         "expectedRevision",
         "expectedBaseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "SecretEntry": {
+      "description": "API 1.3. A secret as a service owner gives it: the secret itself, which the Controller keeps and never shows again, or where OpenBao or Vault already holds it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "The KV mount, when it is another than `vault.mount`."
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "description": "The path inside the mount."
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "path",
+            "key"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SecretDestination": {
+      "description": "API 1.3. Where the Controller keeps a secret that an owner enters next: in OpenBao or Vault at this path, or in its own store when it has no `vault` connection. Only with `vault` can an owner name a secret instead.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kept": {
+              "const": "vault"
+            },
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "kept",
+            "mount",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kept": {
+              "const": "controller"
+            }
+          },
+          "required": [
+            "kept"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "StoredSecret": {
+      "description": "API 1.3. How a secret is kept. No answer holds the secret itself.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kept": {
+              "const": "vault"
+            },
+            "mount": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "writtenByKiroshi": {
+              "type": "boolean",
+              "description": "False when an owner named a secret that was there. Kiroshi replaces and deletes only what it wrote."
+            }
+          },
+          "required": [
+            "kept",
+            "mount",
+            "path",
+            "key",
+            "writtenByKiroshi"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kept": {
+              "const": "controller"
+            }
+          },
+          "required": [
+            "kept"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PluginSourceRecord": {
+      "description": "API 1.3. A place where the Controller finds plugins: npm, which is always there, or a GitHub organization with its token.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "const": "npm"
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "pattern": "^github:"
+            },
+            "token": {
+              "$ref": "#/$defs/StoredSecret"
+            }
+          },
+          "required": [
+            "source",
+            "token"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PluginSourceList": {
+      "description": "API 1.3. `GET /plugin-sources`, for a service owner, and the answer to `DELETE /plugin-sources/{organization}`, which leaves installed plugins running without updates.",
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSourceRecord"
+          }
+        },
+        "keepsTokens": {
+          "$ref": "#/$defs/SecretDestination",
+          "description": "Where a token goes. The organization's name in lowercase is added to the path."
+        }
+      },
+      "required": [
+        "sources",
+        "keepsTokens"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSourceAdd": {
+      "description": "API 1.3. `POST /plugin-sources`, for a service owner: lists the organization's packages with the token, and adds it as a source when that works. It is answered with its `PluginSourceRecord`.",
+      "type": "object",
+      "properties": {
+        "organization": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$"
+        },
+        "token": {
+          "$ref": "#/$defs/SecretEntry"
+        }
+      },
+      "required": [
+        "organization",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSourceToken": {
+      "description": "API 1.3. `PUT /plugin-sources/{organization}`, for a service owner: gives a source another token, once listing with it works. Until then the old one stays in use. It is answered with the source's `PluginSourceRecord`.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/SecretEntry"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "PluginConnection": {
+      "description": "API 1.3. An outside service that a plugin declares in its manifest, with what an owner entered for it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/OperationName",
+          "description": "The plugin's own name for it. The connection is `<plugin ID>.<name>`."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": "The actions the plugin uses. The connection allows no other."
+        },
+        "needsCredential": {
+          "type": "boolean"
+        },
+        "url": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The service's address, or null until an owner enters it. Until then every call on it is `denied`."
+        },
+        "credential": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/StoredSecret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keepsCredential": {
+          "$ref": "#/$defs/SecretDestination"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "actions",
+        "needsCredential",
+        "url",
+        "credential",
+        "keepsCredential"
+      ],
+      "additionalProperties": false
+    },
+    "PluginConnectionList": {
+      "description": "API 1.3. `GET /plugins/{pluginId}/connections`, for a service owner: each connection the pinned version declares.",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginConnection"
+          }
+        }
+      },
+      "required": [
+        "pluginId",
+        "connections"
+      ],
+      "additionalProperties": false
+    },
+    "PluginConnectionSet": {
+      "description": "API 1.3. `PUT /plugins/{pluginId}/connections/{name}`, for a service owner: enters the service's address and its credential. It is answered with the `PluginConnection`. `DELETE` on the same path removes both and is answered the same way.",
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "credential": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SecretEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Without it, the credential stays as it is. Null removes it."
+        }
+      },
+      "required": [
+        "url"
       ],
       "additionalProperties": false
     },
