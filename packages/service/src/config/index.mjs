@@ -26,4 +26,4 @@ export {
   validateDraft202012,
 } from "./schema.mjs";
 export { createSecretProvider, resolveSecretSource } from "./secrets.mjs";
-export { createVaultClient } from "./vault.mjs";
+export { createVaultClient, VaultRefusedError } from "./vault.mjs";

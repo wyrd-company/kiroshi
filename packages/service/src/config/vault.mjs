@@ -20,6 +20,16 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_K8S_JWT_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
+/** OpenBao or Vault answered a request about a secret, and neither gave nor changed one. */
+export class VaultRefusedError extends Error {
+  /** `changed` says that someone wrote the secret since its version was read. */
+  constructor(message, { changed = false } = {}) {
+    super(message);
+    this.name = "VaultRefusedError";
+    this.changed = changed;
+  }
+}
+
 function trimTrailingNewline(text) {
   return text.replace(/\r?\n$/u, "");
 }
@@ -328,6 +338,14 @@ function parseVaultJson(response, context) {
   return parsed;
 }
 
+/** As `parseVaultJson`, for a request about a secret: it tells a refusal from a server that cannot answer. */
+function parseSecretAnswer(response, context) {
+  if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    throw new VaultRefusedError(`Vault ${context} failed with HTTP ${response.status}.`, { changed: response.text.includes("check-and-set") });
+  }
+  return parseVaultJson(response, context);
+}
+
 /**
  * Creates an isolated OpenBao/Vault client strictly from an effective Vault configuration object.
  * Never reads `process.env`.
@@ -433,35 +451,80 @@ export function createVaultClient(rawConfig, { baseDir = process.cwd(), homeDir 
     }
   }
 
+  // OpenBao keeps the token and the lease of every login until they expire, so one login serves for half
+  // its life. A token from the configuration or a file has no life known here and is taken anew.
+  let login = null;
+  async function request(method, apiPath, body = null) {
+    const reused = login !== null && login.until > Date.now();
+    if (!reused) {
+      const made = await authenticate();
+      login = { ...made, until: Date.now() + made.leaseDurationSeconds * 500 };
+    }
+    const { token, leaseDurationSeconds: authLease } = login;
+    const headers = { ...baseHeaders(), ...(token ? { "X-Vault-Token": token } : {}) };
+    const response = await sendVaultRequest(server, config, { method, apiPath, headers, body });
+    if (response.status === 403 && reused) {
+      // Someone may have ended the login before its time.
+      login = null;
+      return request(method, apiPath, body);
+    }
+    return { response, authLease };
+  }
+
+  const secretPath = (mount, area, path) => ["/v1", encodeSegmentPath(mount), ...(area ? [area] : []), encodeSegmentPath(path)].join("/");
+
   return {
     server,
-    /** Reads `{ mount, path, key }` and returns `{ value, leaseDurationSeconds }`. */
+    /** Reads `{ mount, path, key }` and returns `{ value, leaseDurationSeconds }`, with the `version` in KV version 2. */
     async readSecret({ mount = config.mount, kvVersion = config.kvVersion, path, key }) {
       if (!path || !key) {
         throw new Error("Vault secret read requires both path and key.");
       }
-      const { token, leaseDurationSeconds: authLease } = await authenticate();
-      const encodedMount = encodeSegmentPath(mount);
-      const encodedPath = encodeSegmentPath(path);
-      const apiPath = kvVersion === 1 ? `/v1/${encodedMount}/${encodedPath}` : `/v1/${encodedMount}/data/${encodedPath}`;
-      const headers = {
-        ...baseHeaders(),
-        ...(token ? { "X-Vault-Token": token } : {}),
-      };
-      const res = await sendVaultRequest(server, config, { method: "GET", apiPath, headers });
-      const parsed = parseVaultJson(res, `secret read (${mount}/${path})`);
+      const { response, authLease } = await request("GET", secretPath(mount, kvVersion === 1 ? null : "data", path));
+      const parsed = parseSecretAnswer(response, `secret read (${mount}/${path})`);
       const dataMap = kvVersion === 1 ? parsed.data : parsed.data?.data;
       if (!dataMap || typeof dataMap !== "object" || !Object.hasOwn(dataMap, key)) {
-        throw new Error(`Vault secret at ${mount}/${path} does not contain key ${JSON.stringify(key)}.`);
+        throw new VaultRefusedError(`Vault secret at ${mount}/${path} does not contain key ${JSON.stringify(key)}.`);
       }
       const secretValue = dataMap[key];
       if (typeof secretValue !== "string" || secretValue.length === 0) {
-        throw new Error(`Vault secret key ${JSON.stringify(key)} at ${mount}/${path} must be a non-empty string (got ${REDACTED}).`);
+        throw new VaultRefusedError(`Vault secret key ${JSON.stringify(key)} at ${mount}/${path} must be a non-empty string (got ${REDACTED}).`);
       }
       const secretLease = Number(parsed.lease_duration) || 0;
       const effectiveLease =
         authLease > 0 && secretLease > 0 ? Math.min(authLease, secretLease) : Math.max(authLease, secretLease);
-      return { value: secretValue, leaseDurationSeconds: effectiveLease };
+      return { value: secretValue, leaseDurationSeconds: effectiveLease, version: parsed.data.metadata?.version };
+    },
+
+    /**
+     * Whether the mount keeps versions. A KV version 1 mount takes a version 2 write for a secret of its
+     * own and keeps it below `data/`, so this asks as the `bao kv` command does. Where OpenBao does not
+     * say, the configured version counts.
+     */
+    async keepsVersions(mount) {
+      if (config.kvVersion !== 2) return false;
+      const { response } = await request("GET", `/v1/sys/internal/ui/mounts/${encodeSegmentPath(mount)}`);
+      return response.status !== 200 || parseVaultJson(response, `version of ${mount}`).data?.options?.version === "2";
+    },
+
+    /** The latest version at a path of KV version 2: its number, 0 where there has never been one, and its data, null where it is deleted. */
+    async readVersion({ mount, path }) {
+      const { response } = await request("GET", secretPath(mount, "data", path));
+      const context = `secret read (${mount}/${path})`;
+      const { data } = response.status === 404 ? parseVaultJson({ ...response, status: 200 }, context) : parseSecretAnswer(response, context);
+      return { version: data?.metadata.version ?? 0, data: data?.data ?? null };
+    },
+
+    /** Writes the version after `version`, which has to be the latest, and returns its number. */
+    async writeVersion({ mount, path, version, data }) {
+      const { response } = await request("POST", secretPath(mount, "data", path), { options: { cas: version }, data });
+      return parseSecretAnswer(response, `secret write (${mount}/${path})`).data.version;
+    },
+
+    /** Deletes one version. OpenBao can bring it back until it is destroyed there. */
+    async deleteVersion({ mount, path, version }) {
+      const { response } = await request("POST", secretPath(mount, "delete", path), { versions: [version] });
+      if (response.status !== 204) parseSecretAnswer(response, `secret deletion (${mount}/${path})`);
     },
   };
 }
