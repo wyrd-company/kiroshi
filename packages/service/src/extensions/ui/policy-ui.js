@@ -91,14 +91,21 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
     return null;
   }
 
+  /** Why a change was refused, with what it concerns. A server is named as an owner knows it. */
+  function refusalText(error, fallback) {
+    const names = (error?.names ?? []).map((name) => {
+      const agent = pState.agents.find(({ agentId }) => agentId === name);
+      return agent ? `${agent.name} (${name})` : name;
+    });
+    return `${error?.message || fallback}${names.length > 0 ? ` (${names.join(", ")})` : ""}`;
+  }
+
   async function submitChange(change, confirm, errorPrefix = "policies") {
     clearSectionError(errorPrefix);
     const body = confirm === undefined ? { change } : { change, confirm };
     const res = await contractApi("v1/changes", { method: "POST", body });
     if (!res.ok) {
-      const err = res.body?.error ?? {};
-      const names = Array.isArray(err.names) && err.names.length > 0 ? ` (${err.names.join(", ")})` : "";
-      showSectionError(errorPrefix, "Placement change refused", `${err.message || "Change failed."}${names}`);
+      showSectionError(errorPrefix, "Placement change refused", refusalText(res.body?.error, "Change failed."));
       showToast("Placement change was refused.", true);
       return false;
     }
@@ -264,9 +271,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
           clearSectionError("plugins");
           const res = await api(`plugins/${encodeURIComponent(plugin.pluginId)}`, { method: "DELETE" });
           if (!res.ok) {
-            const err = res.body?.error ?? {};
-            const names = Array.isArray(err.names) && err.names.length > 0 ? ` (${err.names.join(", ")})` : "";
-            showSectionError("plugins", "Plugin removal refused", `${err.message || "Removal failed."}${names}`);
+            showSectionError("plugins", "Plugin removal refused", refusalText(res.body?.error, "Removal failed."));
             return;
           }
           await loadAll();
@@ -858,7 +863,7 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
           $("plugin-exposure-confirm-wrap").hidden = false;
           $("plugin-exposure-confirm").checked = false;
         }
-        showSectionError("plugins", "Trust & pin refused", err.message || "Could not trust package.");
+        showSectionError("plugins", "Trust & pin refused", refusalText(err, "Could not trust package."));
         return;
       }
       const pinned = res.body;

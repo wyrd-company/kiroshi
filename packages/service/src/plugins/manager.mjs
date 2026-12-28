@@ -23,10 +23,12 @@ import { join, resolve, sep } from "node:path";
 import {
   acceptsVersion,
   assessTrustChange,
+  blockedTargets,
   checkPinCompatibility,
   checkPluginRemoval,
   describeBackendExposure,
   exposure as computeModelExposure,
+  leavesTargets,
   olderVersion,
   pluginRelease,
   satisfiesRange,
@@ -185,7 +187,6 @@ export function createPluginManager({
   const accessRevokedListeners = new Set();
   const grantChangedListeners = new Set();
   const trustRevokedListeners = new Set();
-  let pinEpoch = 0;
   // A fresh empty store has no pre-existing installed packages to validate; any restarted store
   // with existing packages keeps the startup gate closed until `validateStartup()` succeeds.
   let startupValidated = Object.keys(pluginStore.plugins).length === 0;
@@ -317,8 +318,8 @@ export function createPluginManager({
     );
   }
 
-  /** Keeps the working pin when a release does not fit what is installed, assigned and configured now. */
-  function assertPinnable(manifest, controllerModel) {
+  /** Keeps the working pin when a release does not fit the other plugins and the targets where this one is assigned. */
+  function assertCompatible(manifest, controllerModel) {
     const compat = checkPinCompatibility({
       controllerRuntime,
       installed: installedSummaryList(),
@@ -326,6 +327,16 @@ export function createPluginManager({
       ...(controllerModel ? { controllerModel } : {}),
     });
     if (!compat.ok) throw new PluginLifecycleError(409, compat.error.code, compat.error.message, compat.error);
+  }
+
+  /** Keeps the working pin when a release does not fit what is installed, assigned and configured now, for a request that says nothing about where the plugin runs. */
+  function assertPinnable(manifest, controllerModel) {
+    assertCompatible(manifest, controllerModel);
+    const left = controllerModel && pluginStore.plugins[manifest.pluginId] ? blockedTargets(controllerModel, manifest.pluginId, manifest.release) : [];
+    if (left.length > 0) {
+      const error = leavesTargets(left);
+      throw new PluginLifecycleError(409, error.code, error.message, error);
+    }
     assertConfigurationCompatible(manifest);
   }
 
@@ -383,7 +394,6 @@ export function createPluginManager({
     const plugins = { ...pluginStore.plugins, [record.pluginId]: record };
     writeRecord(pluginsFile, { plugins });
     pluginStore.plugins = plugins;
-    pinEpoch += 1;
   }
 
   /**
@@ -394,7 +404,6 @@ export function createPluginManager({
     const { [pluginId]: _removed, ...plugins } = pluginStore.plugins;
     writeRecord(pluginsFile, { plugins });
     pluginStore.plugins = plugins;
-    pinEpoch += 1;
     rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
   }
 
@@ -561,7 +570,8 @@ export function createPluginManager({
     /** A staged package with its manifest, or undefined when there is none. */
     staged: (stagedId) => staged.get(stagedId),
     beforeTrust,
-    assertPinnable,
+    assertCompatible,
+    assertConfigurationCompatible,
     loadStagedBackend,
     trustedRecord,
     installRecord,
@@ -585,8 +595,7 @@ export function createPluginManager({
       const { manifest } = entry;
       assertNotOlder(manifest.pluginId, manifest.version);
       // Compare against the LIVE pin at commit (never stale staging state) and snapshot pin state
-      // so any overlapping pin or placement mutation while worker validation awaits is detected before writing.
-      const snapshotEpoch = pinEpoch;
+      // so any overlapping pin mutation while worker validation awaits is detected before writing.
       const initialModel = typeof getControllerModel === "function" ? getControllerModel() : controllerModel;
       const liveExisting = pluginStore.plugins[manifest.pluginId];
       const snapshotVersion = liveExisting?.version ?? null;
@@ -686,21 +695,8 @@ export function createPluginManager({
           },
         );
       }
-      const placementMoved = Boolean(liveModel && initialModel && liveModel.revision !== initialModel.revision);
-      if (pinEpoch !== snapshotEpoch || placementMoved) {
-        const postCompat = checkPinCompatibility({
-          controllerRuntime,
-          installed: installedSummaryList(),
-          candidate: manifest,
-          ...(liveModel ? { controllerModel: liveModel } : {}),
-        });
-        if (!postCompat.ok) {
-          throw new PluginLifecycleError(409, postCompat.error.code, postCompat.error.message, postCompat.error);
-        }
-      }
-
-      // A team base revision can be published while the worker validates.
-      assertConfigurationCompatible(manifest);
+      // Another plugin, a placement or the team base can change while the worker validates.
+      assertPinnable(manifest, liveModel);
 
       const record = trustedRecord(entry, actor);
       const { trust } = record.releases[manifest.version];
@@ -807,7 +803,6 @@ export function createPluginManager({
       extractPackageWithDependencies(destDir, loaded.primaryBytes, loaded.depEntries);
 
       record.version = version;
-      pinEpoch += 1;
       savePlugins();
       log("plugin-pin-changed", { owner: actor.userId, pluginId, version });
       return {
@@ -858,7 +853,6 @@ export function createPluginManager({
         revokedAt: nowIso(),
         revokedBy: actor.userId,
       };
-      pinEpoch += 1;
       savePlugins();
       onTrustRevoked?.(pluginId, targetVersion);
       for (const listener of [...trustRevokedListeners]) {

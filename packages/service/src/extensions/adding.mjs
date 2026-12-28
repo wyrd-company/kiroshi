@@ -80,7 +80,8 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     if (outcome.outcome === "error") refuse(outcome.error);
     if (earlier !== undefined) return { earlier };
     try {
-      plugins.assertPinnable(staged.manifest, model);
+      plugins.assertCompatible(staged.manifest, model);
+      plugins.assertConfigurationCompatible(staged.manifest);
     } catch (error) {
       if (!(error instanceof PluginLifecycleError)) throw error;
       refuse(refusal(error.details.reason, error.details.names, error.message));

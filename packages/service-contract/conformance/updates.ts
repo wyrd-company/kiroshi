@@ -20,6 +20,8 @@ const neverReported = change({ ...installed, agents: [...installed.agents, unrep
 
 /** A newer version that is meant for the Controller alone. */
 const withdrawn: PluginRelease = { ...newer, places: ["controller"] };
+/** The Controller's policy for it names each place where it runs. */
+const chosen = change(installed, { kind: "plugin.place", pluginId: "example.links", places: [{ kind: "controller" }, { kind: "agent", agentId: "agent-a" }] });
 /** An owner's own policy runs it everywhere, and the Controller's policy for it nowhere. */
 const ownEverywhere = change(installed, { kind: "policy.put", policy: "links", plugins: ["example.links"] }, { kind: "binding.create", policy: "links", selector: { kind: "everywhere" } });
 
@@ -41,6 +43,7 @@ export const blockedCases: readonly BlockedCase[] = [
   { name: "a target where an owner's own policy places the plugin names that policy", state: alsoOwned, release: narrower, expect: [{ ...controller, policies: [] }, { ...agentA, policies: ["links"] }] },
   { name: "an Agent that never reported a runtime cannot be checked", state: neverReported, release: newer, expect: [{ target: labeled("agent-c", "env-c"), reason: "runtime_unknown", policies: ["links"] }] },
   { name: "a version that is not meant for servers any more leaves each one it runs on", state: everywhere, release: withdrawn, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
+  { name: "it leaves a server too that an owner chose for it", state: chosen, release: withdrawn, expect: [notMeant("agent-a", "env-a")] },
   { name: "it stays on a server where an owner's own policy places it by name", state: alsoOwned, release: withdrawn, expect: [notMeant("agent-b", "env-b")] },
   { name: "it leaves them too when an owner's own policy runs it everywhere", state: ownEverywhere, release: withdrawn, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
   { name: "a target that does not run the plugin is none", state: installed, release: narrower, expect: [] },

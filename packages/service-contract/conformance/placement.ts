@@ -47,6 +47,9 @@ const digest: InstalledPlugin = { ...installed.plugins[0]!, pluginId: "example.d
 const digestReading = (...stores: readonly Store[]): ExposureItem => ({ ...notesOnController, pluginId: "example.digest", reach: { kind: "account", stores } });
 const notesReading = (...stores: readonly Store[]): ExposureItem => ({ ...notesOnController, reach: { kind: "account", stores } });
 const both: ControllerModel = { ...installed, plugins: [...installed.plugins, digest], policies: [{ name: "two", plugins: ["example.notes", "example.digest"] }] };
+/** The same plugin runs everywhere, and a version is kept beside it that is meant for the Controller alone. */
+const [release] = digest.releases;
+const withdrawing = change({ ...installed, plugins: [...installed.plugins, { ...digest, releases: [{ ...release!, places: ["controller", "server"] }, { ...release!, version: "1.1.0", places: ["controller"] }] }] }, place("example.digest", "everywhere"));
 /** `example.notes` ran on the Controller before a change of roles let it read the Agent's store. */
 const roleChanged = combined({ ...bound, plugins: [...bound.plugins, digest] });
 /** `example.notes` waits on the combined Controller, which has begun to meet its requirements. */
@@ -107,6 +110,12 @@ export const placementCases: readonly ChangeCase[] = [
   of("removing a plugin removes its managed policy and that policy's bindings", managed, { kind: "plugin.remove", pluginId: "example.probe" }, applied(managed), { after: { controller: {}, "agent-a": {}, "agent-b": {} } }),
   of("removing a plugin that an owner's policy includes names only that policy", shared, { kind: "plugin.remove", pluginId: "example.probe" }, refused("plugin_in_policy", ["server-tools"])),
 
+  of("a version that is not meant for servers any more is refused with each one it would leave", withdrawing, { kind: "plugin.pin", pluginId: "example.digest", version: "1.1.0" }, refused("incompatible_upgrade", ["agent-a", "agent-b"])),
+  of("it is refused with a server that an owner chose too", change(withdrawing, place("example.digest", [{ kind: "agent", agentId: "agent-b" }])), { kind: "plugin.pin", pluginId: "example.digest", version: "1.1.0" }, refused("incompatible_upgrade", ["agent-b"])),
+  of("it is pinned once an owner runs the plugin on the Controller alone", change(withdrawing, place("example.digest", [{ kind: "controller" }])), { kind: "plugin.pin", pluginId: "example.digest", version: "1.1.0" }, { result: { outcome: "applied", revision: withdrawing.revision + 2 } }, {
+    confirm: [{ ...digestReading("controller"), version: "1.1.0" }],
+    after: { controller: { "example.digest": "active (managed-1:controller)" }, "agent-a": {}, "agent-b": {} },
+  }),
   of("a version that a target of an everywhere binding cannot run is refused with that target", managed, { kind: "plugin.pin", pluginId: "example.probe", version: "2.0.0" }, refused("incompatible_upgrade", ["agent-a"])),
 
   of("a caller of API 1.1 cannot name an everywhere binding", grouped, everywhere, malformed, { apiVersion: "1.1" }),
