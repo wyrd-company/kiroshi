@@ -14,9 +14,37 @@ export const MAX_PERSONAL_LAYERS = 32;
 export type SettingType = "string" | "number" | "integer" | "boolean" | "array" | "object";
 export type LayerKind = "base" | "personal";
 
+/** What a string holds. `email` and `uri` are checked, and `multiline` only gives a taller input. */
+export type StringFormat = "email" | "uri" | "multiline";
+/** The value of a person's sign-in that an empty form starts with. */
+export type SettingSuggestion = "account.name" | "account.email";
+
+/** One member of each item of a list: a single value. */
+export interface ItemMemberSchema {
+  readonly type: Exclude<SettingType, "array" | "object">;
+  readonly title?: string;
+  readonly description?: string;
+  readonly enum?: readonly unknown[];
+  readonly minimum?: number;
+  readonly maximum?: number;
+  readonly minLength?: number;
+  readonly maxLength?: number;
+  readonly format?: StringFormat;
+  readonly pattern?: string;
+  readonly patternHint?: string;
+}
+
 export interface SettingItemSchema {
   readonly type: SettingType;
   readonly enum?: readonly unknown[];
+  /** The members of each item of type `object`. */
+  readonly properties?: Readonly<Record<string, ItemMemberSchema>>;
+}
+
+/** An object that maps text to text, shown as rows of two inputs. */
+export interface SettingEntries {
+  readonly key: { readonly title: string };
+  readonly value: { readonly title: string; readonly format?: StringFormat };
 }
 
 export interface SettingSchema {
@@ -32,6 +60,14 @@ export interface SettingSchema {
   readonly minItems?: number;
   readonly maxItems?: number;
   readonly items?: SettingItemSchema;
+  /** Whether the setting belongs to each person. A service owner can require it and cannot set it. */
+  readonly own?: boolean;
+  readonly suggest?: SettingSuggestion;
+  readonly format?: StringFormat;
+  /** A JavaScript regular expression, read with the `u` flag, that the whole value matches. */
+  readonly pattern?: string;
+  readonly patternHint?: string;
+  readonly entries?: SettingEntries;
 }
 
 export type SettingConstraint =
@@ -61,6 +97,10 @@ export interface PluginConfigurationSchema {
   readonly description?: string;
   readonly settings: Readonly<Record<string, SettingSchema>>;
   readonly constraints?: readonly SettingConstraint[];
+  /** The settings of a person's own that a service owner is offered to require. */
+  readonly suggestedRequired?: readonly string[];
+  /** The settings only service owners see and set. */
+  readonly ownerSettings?: Readonly<Record<string, Omit<SettingSchema, "own" | "suggest">>>;
 }
 
 export interface PluginLayerEntry {
@@ -471,15 +511,30 @@ export interface ConfigurationSchemaProblem {
 
 const MAX_SCHEMA_TITLE_LENGTH = 100;
 const MAX_SCHEMA_DESCRIPTION_LENGTH = 300;
+const MAX_PATTERN_LENGTH = 500;
 const LOWER_BOUNDS = ["minimum", "minLength", "minItems"] as const;
 const UPPER_BOUNDS = ["maximum", "maxLength", "maxItems"] as const;
-const SCHEMA_MEMBERS = ["title", "description", "settings", "constraints"];
-const SETTING_MEMBERS = ["type", "title", "description", "enum", ...LOWER_BOUNDS, ...UPPER_BOUNDS, "items"];
+const SCHEMA_MEMBERS = ["title", "description", "settings", "constraints", "suggestedRequired", "ownerSettings"];
+const STRING_FORMATS: readonly StringFormat[] = ["email", "uri", "multiline"];
+const SUGGESTIONS: readonly SettingSuggestion[] = ["account.name", "account.email"];
+const VALUE_MEMBERS = ["type", "title", "description", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "pattern", "patternHint"];
+/** What the schema of a setting, of an owner setting and of a member of a list's items can hold. */
+const SETTING_KINDS = {
+  setting: { members: [...VALUE_MEMBERS, "minItems", "maxItems", "items", "entries", "own", "suggest"], types: [...SETTING_TYPES] },
+  owner: { members: [...VALUE_MEMBERS, "minItems", "maxItems", "items", "entries"], types: [...SETTING_TYPES] },
+  member: { members: VALUE_MEMBERS, types: ["string", "number", "integer", "boolean"] },
+} as const satisfies Readonly<Record<string, { readonly members: readonly string[]; readonly types: readonly SettingType[] }>>;
 const CONSTRAINT_MEMBERS: Readonly<Record<SettingConstraint["kind"], { readonly required: readonly string[]; readonly settings: readonly string[] }>> = {
   in_list: { required: ["setting", "listSetting"], settings: ["setting", "listSetting"] },
   lte: { required: ["setting", "limitSetting"], settings: ["setting", "limitSetting"] },
   forbid_when: { required: ["setting", "forbiddenValue", "whenSetting", "equals"], settings: ["setting", "whenSetting"] },
 };
+
+/** Whether a map of setting schemas has a setting that belongs to each person. */
+function isOwn(settings: Readonly<Record<string, unknown>>, key: string): boolean {
+  const schema = own(settings, key) ? settings[key] : undefined;
+  return isRecord(schema) && schema.own === true;
+}
 
 /** The `enum` values a setting schema's own limits and `items` accept. */
 function allowedChoices(schema: SettingSchema): readonly unknown[] {
@@ -524,38 +579,50 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
       add(path, `"${path.slice(path.lastIndexOf(".") + 1)}" must be a string of ${min} to ${max} characters.`, setting);
     }
   };
-  const valueSchema = (value: Readonly<Record<string, unknown>>, path: string, setting: string): void => {
-    const known = typeof value.type === "string" && SETTING_TYPES.has(value.type as SettingType);
-    if (!known) add(`${path}.type`, `"type" must be one of ${[...SETTING_TYPES].join(", ")}.`, setting);
+  const valueSchema = (value: Readonly<Record<string, unknown>>, types: readonly SettingType[], path: string, setting: string): void => {
+    const known = types.includes(value.type as SettingType);
+    if (!known) add(`${path}.type`, `"type" must be one of ${types.join(", ")}.`, setting);
     if (value.enum === undefined) return;
     if (!Array.isArray(value.enum) || value.enum.length === 0) add(`${path}.enum`, `"enum" must be a non-empty array.`, setting);
     else if (known && !value.enum.every((item) => matchesType(value.type as SettingType, item))) {
       add(`${path}.enum`, `Every "enum" value must be of type ${String(value.type)}.`, setting);
     }
   };
-
-  if (!isRecord(schema)) return [{ path: "", message: "A configuration schema must be an object with a settings map." }];
-  unknownMembers(schema, SCHEMA_MEMBERS, "");
-  text(schema.title, ".title", 1, MAX_SCHEMA_TITLE_LENGTH);
-  text(schema.description, ".description", 0, MAX_SCHEMA_DESCRIPTION_LENGTH);
-
-  if (!isRecord(schema.settings)) add(".settings", `"settings" must be an object keyed by setting name.`);
-  else {
-    for (const [key, value] of Object.entries(schema.settings)) {
-      const path = `.settings.${key}`;
-      if (!SETTING_KEY_PATTERN.test(key)) {
-        add(path, `Setting key "${key}" is invalid.`);
+  const oneOf = (value: unknown, choices: readonly string[], path: string, setting: string): void => {
+    if (value !== undefined && !choices.includes(value as string)) add(path, `"${path.slice(path.lastIndexOf(".") + 1)}" must be one of ${choices.join(", ")}.`, setting);
+  };
+  const onlyFor = (type: SettingType, value: Readonly<Record<string, unknown>>, members: readonly string[], path: string, setting: string): void => {
+    for (const member of members) if (value[member] !== undefined && value.type !== type) add(`${path}.${member}`, `"${member}" applies to type ${type} alone.`, setting);
+  };
+  const title = (value: unknown, others: readonly string[], path: string, setting: string): value is Readonly<Record<string, unknown>> => {
+    if (!isRecord(value)) {
+      add(path, `"${path.slice(path.lastIndexOf(".") + 1)}" must be an object with a title.`, setting);
+      return false;
+    }
+    unknownMembers(value, ["title", ...others], path, setting);
+    if (value.title === undefined) add(`${path}.title`, `"title" is missing.`, setting);
+    text(value.title, `${path}.title`, 1, MAX_SCHEMA_TITLE_LENGTH, setting);
+    return true;
+  };
+  /** The schemas of a map of settings, or of the members of a list's items, which belong to `list`. */
+  const settingSchemas = (schemas: unknown, kind: keyof typeof SETTING_KINDS, parent: string, list?: string): void => {
+    const { members, types } = SETTING_KINDS[kind];
+    if (!isRecord(schemas)) return add(parent, `"${parent.slice(parent.lastIndexOf(".") + 1)}" must be an object keyed by setting name.`, list);
+    for (const [name, value] of Object.entries(schemas)) {
+      const [path, key] = [`${parent}.${name}`, list ?? name];
+      if (!SETTING_KEY_PATTERN.test(name)) {
+        add(path, `Setting key "${name}" is invalid.`, list);
         continue;
       }
       if (!isRecord(value)) {
-        add(path, `The schema for setting "${key}" must be an object.`, key);
+        add(path, `The schema for setting "${name}" must be an object.`, key);
         continue;
       }
       const before = problems.length;
-      unknownMembers(value, SETTING_MEMBERS, path, key);
+      unknownMembers(value, members, path, key);
       text(value.title, `${path}.title`, 1, MAX_SCHEMA_TITLE_LENGTH, key);
       text(value.description, `${path}.description`, 0, MAX_SCHEMA_DESCRIPTION_LENGTH, key);
-      valueSchema(value, path, key);
+      valueSchema(value, types, path, key);
       for (const [index, lower] of LOWER_BOUNDS.entries()) {
         const upper = UPPER_BOUNDS[index]!;
         for (const bound of [lower, upper]) {
@@ -568,13 +635,61 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
       if (value.items !== undefined) {
         if (!isRecord(value.items)) add(`${path}.items`, `"items" must be an object with a type.`, key);
         else {
-          unknownMembers(value.items, ["type", "enum"], `${path}.items`, key);
-          valueSchema(value.items, `${path}.items`, key);
+          unknownMembers(value.items, ["type", "enum", "properties"], `${path}.items`, key);
+          valueSchema(value.items, [...SETTING_TYPES], `${path}.items`, key);
+          onlyFor("object", value.items, ["properties"], `${path}.items`, key);
+          if (value.items.properties !== undefined) {
+            settingSchemas(value.items.properties, "member", `${path}.items.properties`, key);
+            // Its choices would be held to the patterns of its members, as below.
+            if (value.enum !== undefined) add(`${path}.items.properties`, `A list has an "enum" or items with "properties", not both.`, key);
+          }
+        }
+      }
+      onlyFor("string", value, ["format", "pattern", "suggest"], path, key);
+      onlyFor("object", value, ["entries"], path, key);
+      oneOf(value.format, STRING_FORMATS, `${path}.format`, key);
+      text(value.pattern, `${path}.pattern`, 1, MAX_PATTERN_LENGTH, key);
+      text(value.patternHint, `${path}.patternHint`, 1, MAX_SCHEMA_DESCRIPTION_LENGTH, key);
+      if (value.patternHint !== undefined && value.pattern === undefined) add(`${path}.patternHint`, `"patternHint" needs a "pattern".`, key);
+      if (typeof value.pattern === "string") {
+        // A package is checked before anyone trusts it, so its pattern is read here and never run.
+        if (value.enum !== undefined) add(`${path}.pattern`, `A setting has an "enum" or a "pattern", not both.`, key);
+        try {
+          wholeValue(value.pattern);
+        } catch {
+          add(`${path}.pattern`, `"pattern" must be a regular expression that JavaScript reads with the u flag.`, key);
+        }
+      }
+      if (value.own !== undefined && typeof value.own !== "boolean") add(`${path}.own`, `"own" must be true or false.`, key);
+      oneOf(value.suggest, SUGGESTIONS, `${path}.suggest`, key);
+      if (value.suggest !== undefined && value.own !== true) add(`${path}.suggest`, `"suggest" needs a setting of the person's own.`, key);
+      if (value.entries !== undefined) {
+        if (!isRecord(value.entries)) add(`${path}.entries`, `"entries" must be an object with a key and a value.`, key);
+        else {
+          unknownMembers(value.entries, ["key", "value"], `${path}.entries`, key);
+          title(value.entries.key, [], `${path}.entries.key`, key);
+          if (title(value.entries.value, ["format"], `${path}.entries.value`, key)) oneOf(value.entries.value.format, STRING_FORMATS, `${path}.entries.value.format`, key);
         }
       }
       const reason = problems.length === before ? unsatisfiable(value as unknown as SettingSchema) : undefined;
-      if (reason !== undefined) add(path, `No value of setting "${key}" is possible: ${reason}`, key);
+      if (reason !== undefined) add(path, `No value of setting "${name}" is possible: ${reason}`, key);
     }
+  };
+
+  if (!isRecord(schema)) return [{ path: "", message: "A configuration schema must be an object with a settings map." }];
+  unknownMembers(schema, SCHEMA_MEMBERS, "");
+  text(schema.title, ".title", 1, MAX_SCHEMA_TITLE_LENGTH);
+  text(schema.description, ".description", 0, MAX_SCHEMA_DESCRIPTION_LENGTH);
+  settingSchemas(schema.settings, "setting", ".settings");
+  const settings = isRecord(schema.settings) ? schema.settings : {};
+  if (schema.ownerSettings !== undefined) {
+    settingSchemas(schema.ownerSettings, "owner", ".ownerSettings");
+    for (const key of Object.keys(isRecord(schema.ownerSettings) ? schema.ownerSettings : {})) if (own(settings, key)) add(`.ownerSettings.${key}`, `"${key}" is the name of a setting already.`, key);
+  }
+  if (schema.suggestedRequired !== undefined) {
+    const { suggestedRequired } = schema;
+    if (!Array.isArray(suggestedRequired) || new Set(suggestedRequired).size !== suggestedRequired.length) add(".suggestedRequired", `"suggestedRequired" must be a list of setting names, each once.`);
+    else for (const [index, key] of suggestedRequired.entries()) if (typeof key !== "string" || !isOwn(settings, key)) add(`.suggestedRequired[${index}]`, `"suggestedRequired" names ${JSON.stringify(key)}, which is no setting of the person's own.`);
   }
 
   if (schema.constraints !== undefined) {
@@ -616,6 +731,67 @@ function mergeEnum(manifest: readonly unknown[] | undefined, base: readonly unkn
   return { values: manifest.filter((value) => has(base, value)), widened: !base.every((value) => has(manifest, value)) };
 }
 
+/** What a team base schema contradicts in the schema it tightens, and where it is looser. */
+interface TighteningReport {
+  contradict(message: string): void;
+  widen(message: string): void;
+}
+
+/** One setting's schema tightened by the team base, or undefined when no value could satisfy both. `name` names the setting in messages. */
+function tightenSetting(name: string, declared: SettingSchema, tightening: SettingSchema, { contradict, widen }: TighteningReport): SettingSchema | undefined {
+  if (declared.type !== tightening.type) return void contradict(`The team base schema gives setting "${name}" type ${tightening.type}, but the plugin declares ${declared.type}.`);
+  if (declared.items !== undefined && tightening.items !== undefined && declared.items.type !== tightening.items.type) {
+    return void contradict(`The team base schema gives items of setting "${name}" type ${tightening.items.type}, but the plugin declares ${declared.items.type}.`);
+  }
+  if (tightening.own !== undefined && tightening.own !== (declared.own ?? false)) return void contradict(`The team base schema changes whether setting "${name}" is each person's own.`);
+  let possible = true;
+  const refuse = (message: string): void => {
+    possible = false;
+    contradict(message);
+  };
+  // Which of two forms is the stricter one cannot be told, so the team base can add one and not change it.
+  const same = (what: string, of: string | undefined, other: string | undefined): void => {
+    if (of !== undefined && other !== undefined && of !== other) refuse(`The team base schema gives setting "${name}" another "${what}" than the plugin.`);
+  };
+  same("format", declared.format, tightening.format);
+  same("pattern", declared.pattern, tightening.pattern);
+  same("format", declared.entries?.value.format, tightening.entries?.value.format);
+  const merged: Record<string, unknown> = { ...declared, ...tightening };
+  if (declared.entries !== undefined && tightening.entries !== undefined) merged.entries = { key: tightening.entries.key, value: { ...declared.entries.value, ...tightening.entries.value } };
+  for (const bound of LOWER_BOUNDS) {
+    const [declaredLimit, other] = [declared[bound], tightening[bound]];
+    if (declaredLimit === undefined || other === undefined) continue;
+    merged[bound] = Math.max(declaredLimit, other);
+    if (other < declaredLimit) widen(`The team base schema lowers "${bound}" of setting "${name}" to ${other}, below the plugin's ${declaredLimit}.`);
+  }
+  for (const bound of UPPER_BOUNDS) {
+    const [declaredLimit, other] = [declared[bound], tightening[bound]];
+    if (declaredLimit === undefined || other === undefined) continue;
+    merged[bound] = Math.min(declaredLimit, other);
+    if (other > declaredLimit) widen(`The team base schema raises "${bound}" of setting "${name}" to ${other}, above the plugin's ${declaredLimit}.`);
+  }
+  const values = mergeEnum(declared.enum, tightening.enum);
+  if (values.values !== undefined) merged.enum = values.values;
+  if (values.values?.length === 0) refuse(`The team base schema allows no "enum" value of setting "${name}" that the plugin accepts.`);
+  else if (values.widened) widen(`The team base schema adds "enum" values to setting "${name}" that the plugin does not accept.`);
+  if (declared.items !== undefined && tightening.items !== undefined) {
+    const items = mergeEnum(declared.items.enum, tightening.items.enum);
+    const properties: Record<string, SettingSchema> = { ...declared.items.properties };
+    for (const [member, rules] of Object.entries(tightening.items.properties ?? {})) {
+      const both = own(properties, member) ? tightenSetting(`${name}.${member}`, properties[member]!, rules, { contradict: refuse, widen }) : rules;
+      if (both !== undefined) properties[member] = both;
+    }
+    merged.items = { type: declared.items.type, ...(items.values !== undefined ? { enum: items.values } : {}), ...(Object.keys(properties).length > 0 ? { properties } : {}) };
+    if (items.values?.length === 0) refuse(`The team base schema allows no item of setting "${name}" that the plugin accepts.`);
+    else if (items.widened) widen(`The team base schema adds item values to setting "${name}" that the plugin does not accept.`);
+  }
+  if (!possible) return undefined;
+  const combined = merged as unknown as SettingSchema;
+  const reason = unsatisfiable(combined);
+  if (reason !== undefined) return void contradict(`No value of setting "${name}" satisfies both the plugin and the team base schema: ${reason}`);
+  return combined;
+}
+
 /** Tightens a plugin manifest's schema with the team base schema for the same plugin. */
 function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConfigurationSchema): SchemaMerge {
   const contradictions: { setting: string; message: string }[] = [];
@@ -624,48 +800,7 @@ function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConf
 
   for (const [key, tightening] of Object.entries(base.settings)) {
     const declared = own(manifest.settings, key) ? manifest.settings[key]! : undefined;
-    if (declared === undefined) {
-      settings[key] = tightening;
-      continue;
-    }
-    const contradict = (message: string): void => void contradictions.push({ setting: key, message });
-    if (declared.type !== tightening.type) {
-      contradict(`The team base schema gives setting "${key}" type ${tightening.type}, but the plugin declares ${declared.type}.`);
-      continue;
-    }
-    if (declared.items !== undefined && tightening.items !== undefined && declared.items.type !== tightening.items.type) {
-      contradict(`The team base schema gives items of setting "${key}" type ${tightening.items.type}, but the plugin declares ${declared.items.type}.`);
-      continue;
-    }
-    const before = contradictions.length;
-    const merged: Record<string, unknown> = { ...declared, ...tightening };
-    for (const bound of LOWER_BOUNDS) {
-      const [declaredLimit, other] = [declared[bound], tightening[bound]];
-      if (declaredLimit === undefined || other === undefined) continue;
-      merged[bound] = Math.max(declaredLimit, other);
-      if (other < declaredLimit) widenings.push({ setting: key, message: `The team base schema lowers "${bound}" of setting "${key}" to ${other}, below the plugin's ${declaredLimit}.` });
-    }
-    for (const bound of UPPER_BOUNDS) {
-      const [declaredLimit, other] = [declared[bound], tightening[bound]];
-      if (declaredLimit === undefined || other === undefined) continue;
-      merged[bound] = Math.min(declaredLimit, other);
-      if (other > declaredLimit) widenings.push({ setting: key, message: `The team base schema raises "${bound}" of setting "${key}" to ${other}, above the plugin's ${declaredLimit}.` });
-    }
-    const values = mergeEnum(declared.enum, tightening.enum);
-    if (values.values !== undefined) merged.enum = values.values;
-    if (values.values?.length === 0) contradict(`The team base schema allows no "enum" value of setting "${key}" that the plugin accepts.`);
-    else if (values.widened) widenings.push({ setting: key, message: `The team base schema adds "enum" values to setting "${key}" that the plugin does not accept.` });
-    if (declared.items !== undefined && tightening.items !== undefined) {
-      const items = mergeEnum(declared.items.enum, tightening.items.enum);
-      merged.items = { type: declared.items.type, ...(items.values !== undefined ? { enum: items.values } : {}) };
-      if (items.values?.length === 0) contradict(`The team base schema allows no item of setting "${key}" that the plugin accepts.`);
-      else if (items.widened) widenings.push({ setting: key, message: `The team base schema adds item values to setting "${key}" that the plugin does not accept.` });
-    }
-    if (contradictions.length > before) continue;
-    const combined = merged as unknown as SettingSchema;
-    const reason = unsatisfiable(combined);
-    if (reason !== undefined) contradict(`No value of setting "${key}" satisfies both the plugin and the team base schema: ${reason}`);
-    else settings[key] = combined;
+    settings[key] = declared === undefined ? tightening : (tightenSetting(key, declared, tightening, { contradict: (message) => void contradictions.push({ setting: key, message }), widen: (message) => void widenings.push({ setting: key, message }) }) ?? declared);
   }
 
   const constraints = [...(manifest.constraints ?? [])];
@@ -678,6 +813,9 @@ function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConf
       ...(description !== undefined ? { description } : {}),
       settings,
       ...(constraints.length > 0 ? { constraints } : {}),
+      // What only the plugin itself declares.
+      ...(manifest.suggestedRequired !== undefined ? { suggestedRequired: manifest.suggestedRequired } : {}),
+      ...(manifest.ownerSettings !== undefined ? { ownerSettings: manifest.ownerSettings } : {}),
     },
     contradictions,
     widenings,
@@ -748,6 +886,11 @@ export function validateProposedSchemas(schemas: unknown, manifestSchemas: Confi
         ...(problem.setting !== undefined ? { setting: problem.setting } : {}),
         message: `Schema for plugin "${pluginId}" at "${problem.path}": ${problem.message}`,
       });
+    }
+  }
+  for (const [pluginId, schema] of Object.entries(schemas as unknown as ConfigurationSchemas)) {
+    for (const member of ["suggestedRequired", "ownerSettings"] as const) {
+      if (schema[member] !== undefined) conflicts.push({ code: "invalid_schema", layerId: BASE_LAYER_ID, layerName: "Team base", layerKind: "base", pluginId, message: `Schema for plugin "${pluginId}" has "${member}", which only the plugin's own manifest declares.` });
     }
   }
   if (conflicts.length > 0) return conflicts;
@@ -937,13 +1080,22 @@ function validateLayerStructure(
   };
 }
 
+/** The checked string formats. */
+const FORMATS: Readonly<Partial<Record<StringFormat, { readonly pattern: RegExp; readonly name: string }>>> = {
+  email: { pattern: /^[^\s@]+@[^\s@]+$/u, name: "an email address" },
+  uri: { pattern: /^[A-Za-z][A-Za-z0-9+.-]*:\S+$/u, name: "an address with its scheme, such as https://example.com" },
+};
+
+/** The expression a whole value has to match. Throws when `pattern` is no regular expression. */
+const wholeValue = (pattern: string): RegExp => new RegExp(`^(?:${pattern})$`, "u");
+
 interface ValueProblem {
   readonly code: "invalid_setting_type" | "invalid_setting_value";
   readonly message: string;
 }
 
 /** Every rule of a setting's schema that a value breaks. `subject` names the value in the message, with what it is when that helps. */
-function valueProblems(value: unknown, schema: SettingSchema, subject: (shown?: unknown) => string): readonly ValueProblem[] {
+function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemSchema, "properties">, subject: (shown?: unknown) => string): readonly ValueProblem[] {
   if (!matchesType(schema.type, value)) return [{ code: "invalid_setting_type", message: `${subject()} must be of type ${schema.type}.` }];
   const problems: ValueProblem[] = [];
   const refuse = (message: string): void => void problems.push({ code: "invalid_setting_value", message });
@@ -955,13 +1107,30 @@ function valueProblems(value: unknown, schema: SettingSchema, subject: (shown?: 
   if (typeof value === "string") {
     if (schema.minLength !== undefined && value.length < schema.minLength) refuse(`${subject()} must be at least ${schema.minLength} characters.`);
     if (schema.maxLength !== undefined && value.length > schema.maxLength) refuse(`${subject()} must be at most ${schema.maxLength} characters.`);
+    const format = schema.format === undefined ? undefined : FORMATS[schema.format];
+    if (format !== undefined && !format.pattern.test(value)) refuse(`${subject()} must be ${format.name}.`);
+    if (schema.pattern !== undefined && !wholeValue(schema.pattern).test(value)) refuse(`${subject()} does not have the form it needs.${schema.patternHint === undefined ? "" : ` ${schema.patternHint}`}`);
+  }
+  // `subject` starts a sentence, and stands inside one after what it holds.
+  const of = subject().replace(/^[SI]/u, (letter) => letter.toLowerCase());
+  if (isRecord(value)) {
+    if (schema.entries !== undefined) {
+      const text: SettingSchema = { type: "string", ...(schema.entries.value.format !== undefined && { format: schema.entries.value.format }) };
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === "") refuse(`${subject()} must have no empty key.`);
+        problems.push(...valueProblems(entry, text, () => `The value of ${JSON.stringify(key)} in ${of}`));
+      }
+    }
+    for (const [member, rules] of Object.entries(schema.properties ?? {})) {
+      if (own(value, member)) problems.push(...valueProblems(value[member], rules, (shown) => `"${member}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`));
+    }
   }
   if (Array.isArray(value)) {
     if (schema.minItems !== undefined && value.length < schema.minItems) refuse(`${subject()} must contain at least ${schema.minItems} item(s).`);
     if (schema.maxItems !== undefined && value.length > schema.maxItems) refuse(`${subject()} must contain at most ${schema.maxItems} item(s).`);
     if (schema.items !== undefined) {
       for (const [index, item] of value.entries()) {
-        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${subject().replace(/^S/u, "s")}`));
+        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`));
       }
     }
   }

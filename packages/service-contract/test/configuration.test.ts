@@ -621,6 +621,45 @@ describe("layered configuration schema and rules", () => {
   });
 });
 
+/** What the plugin settings design shows for a plugin that asks each person for their Git identity. */
+const identity: PluginConfigurationSchema = {
+  title: "Git Identity",
+  suggestedRequired: ["name", "defaultEmail", "sshPublicKey"],
+  settings: {
+    name: { type: "string", title: "Name", own: true, suggest: "account.name", minLength: 1 },
+    defaultEmail: { type: "string", title: "Default email", own: true, suggest: "account.email", format: "email" },
+    emailOverrides: { type: "object", title: "Email for specific owners or hosts", own: true, entries: { key: { title: "Owner or host" }, value: { title: "Email", format: "email" } } },
+    sshPublicKey: {
+      type: "string",
+      title: "SSH public key",
+      own: true,
+      format: "multiline",
+      pattern: "(ssh-(ed25519|rsa)|ecdsa-\\S+|sk-\\S+) \\S+( .*)?",
+      patternHint: "Paste the public key: the line in the file whose name ends in .pub.",
+    },
+  },
+};
+/** A made-up plugin with the kinds of settings that `identity` leaves out. */
+const trackers: PluginConfigurationSchema = {
+  title: "Trackers",
+  settings: {
+    trackers: {
+      type: "array",
+      maxItems: 3,
+      items: {
+        type: "object",
+        properties: {
+          address: { type: "string", title: "Address", format: "uri" },
+          prefix: { type: "string", title: "Prefix", pattern: "[A-Z]+-", patternHint: "Capital letters and a dash." },
+          pages: { type: "integer", minimum: 1, maximum: 20 },
+          state: { type: "string", enum: ["open", "all"] },
+        },
+      },
+    },
+  },
+  ownerSettings: { project: { type: "string", title: "Project", minLength: 2 }, retries: { type: "integer", maximum: 5 } },
+};
+
 describe("plugin manifest schemas", () => {
   const notes: PluginConfigurationSchema = {
     title: "Notes",
@@ -672,6 +711,40 @@ describe("plugin manifest schemas", () => {
       { settings: {}, constraints: [{ kind: "lte", setting: "a" }] },
       { settings: {}, constraints: [{ kind: "in_list", setting: "a", listSetting: "b", equals: 1 }] },
       { settings: {}, constraints: [{ kind: "forbid_when", setting: "a", forbiddenValue: true, whenSetting: "b", equals: false, message: "" }] },
+      identity,
+      trackers,
+      one({ type: "boolean", own: true }),
+      one({ type: "string", own: "yes" }),
+      one({ type: "string", suggest: "account.name" }),
+      one({ type: "string", own: false, suggest: "account.name" }),
+      one({ type: "string", own: true, suggest: "account.phone" }),
+      one({ type: "array", own: true, suggest: "account.name" }),
+      one({ type: "string", format: "date" }),
+      one({ type: "integer", format: "email" }),
+      one({ type: "string", pattern: "" }),
+      one({ type: "string", pattern: "x".repeat(501) }),
+      one({ type: "integer", pattern: "[0-9]" }),
+      one({ type: "string", enum: ["a"], pattern: "a" }),
+      one({ type: "string", patternHint: "Letters." }),
+      one({ type: "string", pattern: "a", patternHint: "" }),
+      one({ type: "string", entries: { key: { title: "Host" }, value: { title: "Email" } } }),
+      one({ type: "object", entries: { key: { title: "Host" } } }),
+      one({ type: "object", entries: { key: {}, value: { title: "Email" } } }),
+      one({ type: "object", entries: { key: { title: "Host", format: "uri" }, value: { title: "Email" } } }),
+      one({ type: "object", entries: { key: { title: "Host" }, value: { title: "Email", format: "phone" } } }),
+      one({ type: "array", items: { type: "string", properties: {} } }),
+      one({ type: "array", enum: [[{ name: "a" }]], items: { type: "object", properties: { name: { type: "string" } } } }),
+      one({ type: "array", items: { type: "object", properties: { nested: { type: "object" } } } }),
+      one({ type: "array", items: { type: "object", properties: { "1bad": { type: "string" } } } }),
+      one({ type: "array", items: { type: "object", properties: { name: { type: "string", own: true } } } }),
+      one({ type: "array", items: { type: "object", properties: { name: { type: "string", format: "email", title: "" } } } }),
+      { settings: {}, ownerSettings: [] },
+      { settings: {}, ownerSettings: { "1bad": { type: "string" } } },
+      { settings: {}, ownerSettings: { project: { type: "string", own: true } } },
+      { settings: {}, ownerSettings: { project: { type: "string", suggest: "account.name" } } },
+      { settings: {}, suggestedRequired: [] },
+      { settings: {}, suggestedRequired: "name" },
+      { settings: { name: { type: "string", own: true } }, suggestedRequired: ["name", "name"] },
     ];
     for (const value of cases) {
       assert.equal(pluginConfigurationSchemaProblems(value).length === 0, validate(value), JSON.stringify(value));
@@ -685,6 +758,103 @@ describe("plugin manifest schemas", () => {
     impossible({ type: "array", enum: [["a"]], items: { type: "string", enum: ["b"] } }, /every "enum" value/u);
     assert.deepEqual(pluginConfigurationSchemaProblems(one({ type: "integer", enum: [7, 14], minimum: 10 })), []);
     assert.match(pluginConfigurationSchemaProblems(one({ type: "integer", enum: [1, "2"] }))[0]!.message, /must be of type integer/u);
+    // Rules between members, which JSON Schema accepts too.
+    for (const [value, path] of [
+      [one({ type: "string", pattern: "(" }), ".settings.one.pattern"],
+      [{ settings: { team: { type: "string" } }, suggestedRequired: ["team"] }, ".suggestedRequired[0]"],
+      [{ settings: {}, suggestedRequired: ["gone"] }, ".suggestedRequired[0]"],
+      [{ settings: { project: { type: "string" } }, ownerSettings: { project: { type: "string" } } }, ".ownerSettings.project"],
+    ] as const) {
+      assert.deepEqual([validate(value), pluginConfigurationSchemaProblems(value).map((problem) => problem.path)], [true, [path]], JSON.stringify(value));
+    }
+  });
+
+  it("never runs a pattern of a schema that nobody has trusted yet", () => {
+    // Each of these takes a second to match, and twice as long with each further letter.
+    const [pattern, text] = ["(a+)+", `${"a".repeat(26)}!`];
+    const started = performance.now();
+    for (const settings of [
+      { one: { type: "string", enum: [text], pattern } },
+      { one: { type: "array", enum: [[{ name: text }]], items: { type: "object", properties: { name: { type: "string", pattern } } } } },
+      { one: { type: "array", items: { type: "object", enum: [{ name: text }], properties: { name: { type: "string", pattern, enum: [text] } } } } },
+    ]) assert.ok(pluginConfigurationSchemaProblems({ settings }).length > 0);
+    assert.ok(performance.now() - started < 500);
+  });
+
+  it("refuses what a form refuses, for each kind of setting", () => {
+    const save = (pluginId: string, settings: Record<string, unknown>) =>
+      updatePersonalConfiguration({
+        targetBase: emptyBaseRevision(),
+        currentPersonal: emptyPersonalState(),
+        request: { expectedRevision: 0, layers: personal({ [pluginId]: { enabled: true, settings } }).layers },
+        now: "2026-12-22T10:00:00Z",
+        manifestSchemas: { "example.identity": identity, "example.trackers": trackers },
+      });
+    const key = "ssh-ed25519 AAAAC3Nz ana@example.invalid";
+    assert.equal(save("example.identity", { name: "Ana", defaultEmail: "ana@example.invalid", emailOverrides: { "github.com": "ana@work.invalid" }, sshPublicKey: key }).outcome, "updated");
+    assert.equal(save("example.trackers", { trackers: [{ address: "https://issues.example.invalid", prefix: "ABC-", pages: 3, state: "open" }, { note: "not in the form" }] }).outcome, "updated");
+    for (const [pluginId, setting, value, code, message] of [
+      ["example.identity", "defaultEmail", "ana", "invalid_setting_value", /must be an email address\.$/u],
+      ["example.identity", "defaultEmail", "ana @example.invalid", "invalid_setting_value", /must be an email address\.$/u],
+      ["example.identity", "emailOverrides", { "github.com": "nobody" }, "invalid_setting_value", /^The value of "github\.com" in setting "emailOverrides" .* must be an email address\.$/u],
+      ["example.identity", "emailOverrides", { "github.com": 1 }, "invalid_setting_type", /^The value of "github\.com" in setting/u],
+      ["example.identity", "emailOverrides", { "": "ana@work.invalid" }, "invalid_setting_value", /no empty key/u],
+      ["example.identity", "sshPublicKey", "-----BEGIN OPENSSH PRIVATE KEY-----", "invalid_setting_value", /Paste the public key/u],
+      ["example.identity", "sshPublicKey", `${key}\n${key}`, "invalid_setting_value", /does not have the form it needs/u],
+      ["example.trackers", "trackers", [{ address: "issues.example.invalid" }], "invalid_setting_value", /^"address" of item 0 of setting "trackers" .* must be an address with its scheme/u],
+      ["example.trackers", "trackers", [{ prefix: "ABC-" }, { prefix: "abc-" }], "invalid_setting_value", /^"prefix" of item 1 .* Capital letters and a dash\.$/u],
+      ["example.trackers", "trackers", [{ pages: 21 }], "invalid_setting_value", /^"pages" \(21\) of item 0 .* at most 20/u],
+      ["example.trackers", "trackers", [{ state: "closed" }], "invalid_setting_value", /must be one of/u],
+      ["example.trackers", "trackers", ["ABC-"], "invalid_setting_type", /^Item 0 of setting "trackers" .* must be of type object/u],
+    ] as const) {
+      const refused = save(pluginId, { [setting]: value });
+      assert.ok(refused.outcome === "invalid", JSON.stringify(value));
+      assert.deepEqual([refused.conflicts.length, refused.conflicts[0]!.code, refused.conflicts[0]!.setting], [1, code, setting], JSON.stringify(value));
+      assert.match(refused.conflicts[0]!.message, message);
+      assertSchema("ConfigurationConflict", refused.conflicts[0]);
+    }
+  });
+
+  it("tightens how a setting is asked for, and never whose it is", () => {
+    const merge = (plugin: PluginConfigurationSchema, settings: PluginConfigurationSchema["settings"]) => mergeConfigurationSchemas({ "example.plugin": plugin }, { "example.plugin": { settings } });
+    const stricter = merge(identity, {
+      name: { type: "string", pattern: "\\S+ \\S+", patternHint: "First and last name." },
+      defaultEmail: { type: "string", pattern: ".+@example\\.invalid" },
+      emailOverrides: { type: "object", entries: { key: { title: "Host" }, value: { title: "Address" } } },
+    });
+    assert.deepEqual([stricter.contradictions, stricter.widenings], [[], []]);
+    assert.deepEqual(stricter.schemas["example.plugin"], {
+      ...identity,
+      settings: {
+        ...identity.settings,
+        name: { ...identity.settings.name, pattern: "\\S+ \\S+", patternHint: "First and last name." },
+        defaultEmail: { ...identity.settings.defaultEmail, pattern: ".+@example\\.invalid" },
+        emailOverrides: { ...identity.settings.emailOverrides, entries: { key: { title: "Host" }, value: { title: "Address", format: "email" } } },
+      },
+    });
+    const items = (properties: Record<string, unknown>) => ({ trackers: { type: "array", items: { type: "object", properties } } }) as unknown as PluginConfigurationSchema["settings"];
+    const members = merge(trackers, items({ pages: { type: "integer", maximum: 5 }, note: { type: "string" } }));
+    assert.deepEqual(members.schemas["example.plugin"]!.settings.trackers!.items!.properties, { ...trackers.settings.trackers!.items!.properties, pages: { type: "integer", minimum: 1, maximum: 5 }, note: { type: "string" } });
+    assert.deepEqual(members.schemas["example.plugin"]!.ownerSettings, trackers.ownerSettings);
+    for (const [plugin, settings, message] of [
+      [identity, { name: { type: "string", own: false } }, /each person's own/u],
+      [trackers, { trackers: { type: "array", own: true } }, /each person's own/u],
+      [identity, { defaultEmail: { type: "string", format: "uri" } }, /another "format"/u],
+      [identity, { sshPublicKey: { type: "string", pattern: "ssh-ed25519 .*" } }, /another "pattern"/u],
+      [identity, { emailOverrides: { type: "object", entries: { key: { title: "Host" }, value: { title: "Page", format: "uri" } } } }, /another "format"/u],
+      [trackers, items({ pages: { type: "string" } }), /"trackers\.pages" type string/u],
+    ] as const) {
+      const { contradictions, schemas } = merge(plugin, settings as PluginConfigurationSchema["settings"]);
+      assert.equal(contradictions.length, 1, JSON.stringify(settings));
+      assert.match(contradictions[0]!.message, message);
+      assert.deepEqual(schemas["example.plugin"], plugin, "the plugin's own rule stands");
+    }
+    assert.match(merge(trackers, items({ pages: { type: "integer", maximum: 50 } })).widenings[0]!.message, /"trackers\.pages" to 50/u);
+    for (const member of ["suggestedRequired", "ownerSettings"] as const) {
+      const refused = publish({ "acme.notes": { settings: {}, [member]: member === "ownerSettings" ? {} : [] } });
+      assert.ok(refused.outcome === "invalid");
+      assert.match(refused.conflicts[0]!.message, /only the plugin's own manifest declares/u);
+    }
   });
 
   it("tightens a manifest schema with the team base schema", () => {
