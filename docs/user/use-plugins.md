@@ -39,10 +39,11 @@ Type the code only in a T3 Code window where you started signing in yourself. If
 
 The recording starts at the list, where Standup Notes says **Needs permission**. Choosing **Review** opens its page, which names what it wants to do. After **Allow**, the page says **You allowed this**. **Plugins** at the top leads back to the list, where the plugin is **On**.
 
-The list shows every installed plugin. Those that wait for something from you come first and have a **Review** button, and the others follow by name. The sentence under a name says what is wrong, or what the plugin does when nothing is. A dot beside **Plugins** in the navigation of Settings says that a plugin waits for you.
+The list shows every installed plugin. Those that wait for something from you come first and have a **Set up** or **Review** button, and the others follow by name. The sentence under a name says what is wrong, or what the plugin does when nothing is. A dot beside **Plugins** in the navigation of Settings says that a plugin waits for you.
 
 | State | Meaning | What to do |
 | --- | --- | --- |
+| Set up needed | Your team requires it, and it lacks details or a permission from you | Choose **Set up**. See [Set up a plugin that your team requires](#set-up-a-plugin-that-your-team-requires) |
 | On | The plugin works for you. The sentence names a server where it does not, because the server is offline or not connected, or a widget or thread field that failed in this window | For a failed widget or field, choose **Try again** on the plugin's page. For a server, its page says what helps |
 | Connecting | It runs only on a T3 Code server that Kiroshi is being connected to now | Nothing. It takes a moment |
 | Not connected | It runs only on a T3 Code server that Kiroshi could not be connected to | See [Plugins that run on your T3 Code servers](#plugins-that-run-on-your-t3-code-servers) |
@@ -57,9 +58,29 @@ The list shows every installed plugin. Those that wait for something from you co
 | Not installed | Your settings name a plugin that nobody has installed | Ask a service owner to add it, or choose **Reset to team defaults** on its page |
 | Paused | Kiroshi does not answer. Everything else in T3 Code works | Choose **Try again**, or wait |
 
+## Set up a plugin that your team requires
+
+![A question about Git Identity over a thread with an unsent message. Its form already has the name and email, takes an SSH public key, and says that the plugin is set up. The message is still there afterwards](assets/required-plugin.gif)
+
+A service owner can require a plugin for everyone and choose what each person fills in. When you have not done so yet, T3 Code asks, as soon as it opens or in the middle of your work. Your thread, a running turn and an unsent message stay as they are.
+
+1. Choose **Set it up**. The plugin's page opens in **Settings → Plugins**. With **Later**, nothing changes, and the line at the bottom of the sidebar keeps offering **Set it up**.
+2. Fill in **Your details**. Your name and email may be there already, **From your sign-in.** Change them when they are not right. A setting marked **(optional)** can stay empty.
+3. Read what the plugin will be able to do, and choose **Allow and finish**. Kiroshi saves your details and then gives the plugin these permissions. The page says that the plugin is set up.
+
+![The form that sets up Git Identity, with the name and email from the sign-in, an SSH public key, and an optional list of emails for other owners or hosts](assets/required-plugin.png)
+
+When something is missing or not accepted, nothing is saved or allowed. The form goes to the first setting to correct and says what it needs.
+
+Kiroshi keeps your details for you, not for one computer. On another computer, sign in, and the plugin is already set up. You change your details later on the plugin's page.
+
+T3 Code asks once on each computer. It asks again when your team requires something more, and then the form has what you entered before. A plugin that your team requires has no switch. When you choose **Stop allowing** on its page, it stops for you, and T3 Code offers to set it up again.
+
+**Settings to repair** in the form lists settings of yours that do not suit your team's, also of another plugin. Change each one or choose **Undo my change**. **Allow and finish** saves them together with your details.
+
 ## Turn a plugin on or off
 
-Open a plugin from the list and use the switch at the top of its page. Your team may already have turned it on for you.
+Open a plugin from the list and use the switch at the top of its page. Your team may already have turned it on for you. A plugin that your team requires says **Required by your team** there instead.
 
 A plugin that is on also needs your permission before it runs. Its page asks for it under **Waiting for you**, with everything the plugin has to be able to do. **Allow** gives it at once, and is yours alone to choose: turning a plugin on or changing its settings never does.
 

@@ -368,6 +368,8 @@ On the plugin's page, use [People to require it](#require-a-plugin-and-check-who
 | `locked` | Names the settings whose team value holds for everyone |
 | `owner` | Sets the plugin's owner settings. Only service owners and the plugin's backend read them |
 
+T3 Code asks each user who has not filled in everything, once on each computer and again when you require more. A window that is open asks at once. [Set up a plugin that your team requires](use-plugins.md#set-up-a-plugin-that-your-team-requires) shows what they see.
+
 They apply to everyone at once, also to a user whose own settings conflict with the base. Kiroshi keeps what a user chose, and uses it again when you lift the requirement or the lock. Send each member whole, with every plugin in it. A member that you leave out stays as it was, and `null` clears it. Kiroshi refuses a base that requires, locks or sets something the installed plugin does not have (`invalid_schema`).
 
 `GET /api/plugins/<plugin-id>/people` with `Kiroshi-Api-Version: 1.3` lists each user with what is `missing`: settings by name and permissions, never a value. `unset` also names the settings of their own that you do not require.
