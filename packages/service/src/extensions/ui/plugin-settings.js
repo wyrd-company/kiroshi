@@ -220,20 +220,17 @@ export function createSettings({ pluginId, installed, configuration, request, er
     return inside.test(message) ? message.replace(inside, "") : message.replace(/^.* on "[^"]*"(?: from layer "[^"]*")? /u, "This value ");
   }
 
-  /** Says at each setting what the Controller did not accept. Answers the first input that is wrong, and what concerns no setting here. */
+  /** Says at each setting everything that the Controller did not accept. Answers the first input that is wrong, and what concerns no setting here. */
   function refuse(conflicts) {
-    let first = null;
-    const others = [];
-    for (const conflict of conflicts) {
-      const row = conflict.pluginId === pluginId && rows.get(`${conflict.decision === "owner" ? "owner" : "team"} ${conflict.setting}`);
-      if (row) first ??= row.say(wordsOf(conflict));
-      else others.push(conflict.pluginId ?? pluginId);
-    }
-    return [first, [...new Set(others)]];
+    const refused = Map.groupBy(conflicts, ({ pluginId: of, decision, setting }) => (of === pluginId ? rows.get(`${decision === "owner" ? "owner" : "team"} ${setting}`) : undefined));
+    const others = refused.get(undefined) ?? [];
+    const inputs = [...rows.values()].flatMap((row) => (refused.has(row) ? [row.say(refused.get(row).map(wordsOf).join(" "))] : []));
+    return [inputs[0] ?? null, [...new Set(others.map((conflict) => conflict.pluginId ?? pluginId))]];
   }
 
   async function submit() {
     problem.replaceChildren();
+    for (const row of rows.values()) row.say(null);
     const wrong = changed().map((row) => row.check()).find(Boolean);
     if (wrong) return wrong.focus();
     const focused = document.activeElement;

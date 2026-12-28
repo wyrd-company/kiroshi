@@ -35,7 +35,10 @@ const configuration = {
     rules: { type: "object", title: "Rules" },
     handle: { type: "string", title: "Your handle", own: true },
   },
-  constraints: [{ kind: "lte", setting: "limit", limitSetting: "most" }],
+  constraints: [
+    { kind: "lte", setting: "limit", limitSetting: "most" },
+    { kind: "forbid_when", setting: "greeting", forbiddenValue: "none", whenSetting: "place", equals: "header", message: "A header needs a greeting." },
+  ],
   ownerSettings: { project: { type: "string", title: "Project key", pattern: "[A-Z]{2,5}", patternHint: "Two to five capital letters." } },
 };
 const connections = [{ name: "tracker", title: "Issue tracker", actions: ["read"], credential: true }];
@@ -212,14 +215,18 @@ test("the form says beside each input what is wrong, and sends nothing until it 
   assert.equal(window.problem("team-place-lock"), "");
   assert.deepEqual(window.published(), []);
 
-  // What only the Controller checks comes back to the same place, in words of this page.
+  // What only the Controller checks comes back to each place that it names, in words of this page.
   window.at("team-limit").type("5");
   window.at("team-most").type("4");
+  window.at("team-greeting").type("none");
   await window.save("Correct what is marked above, then save again.");
-  assert.equal(window.problem("team-limit"), "Enter no more than “Titles in a thread”.");
+  assert.deepEqual([window.problem("team-greeting"), window.problem("team-limit")], ["A header needs a greeting.", "Enter no more than “Titles in a thread”."]);
+  assert.equal(document.activeElement, window.at("team-greeting"), "the first one has the focus");
   assert.equal((await base()).revision, revision);
   window.at("team-most").type("5");
+  window.at("team-greeting").type("Hello");
   await window.save("Saved. It applies to everyone now.");
+  assert.equal(window.problem("team-limit"), "", "it was right once the other setting changed");
   assert.deepEqual((await base()).locked, { [PLUGIN]: ["place"] });
 });
 
