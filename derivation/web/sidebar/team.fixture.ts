@@ -51,11 +51,14 @@ export const teamExample = () =>
 type Capabilities = Partial<ServerConfig["environment"]["capabilities"]>;
 let shells: ReadonlyMap<string, TeamThread> = new Map();
 let capabilities: Capabilities = {};
+/** What a thread is by the time the T3 Code server sends it, as when someone else has used it. */
+export const laterThreads = new Map<string, Partial<Shell>>();
 
 /** Sets the threads that the connection serves, and what the T3 Code server can do beside the usual. */
 export function serveTeam(threads: readonly TeamThread[], more: Capabilities = {}): void {
   shells = new Map(threads.map((thread) => [thread.id, thread]));
   capabilities = more;
+  laterThreads.clear();
 }
 
 const capable = <Config extends Pick<ServerConfig, "environment">>(config: Config): Config => ({ ...config, environment: { ...config.environment, capabilities: { ...config.environment.capabilities, ...capabilities } } });
@@ -87,7 +90,7 @@ export const teamDriver: FakeDriver = {
               if (method !== ORCHESTRATION_V2_WS_METHODS.subscribeShell) return call;
               return (input: unknown) =>
                 call(input).pipe(
-                  Stream.map((item) => (item.kind === "snapshot" ? { ...item, snapshot: { ...item.snapshot, projects: item.snapshot.projects.map(named), threads: item.snapshot.threads.map(placed) } } : item)),
+                  Stream.map((item) => (item.kind === "thread.updated" ? { ...item, thread: { ...item.thread, ...laterThreads.get(item.thread.id) } } : item.kind === "snapshot" ? { ...item, snapshot: { ...item.snapshot, projects: item.snapshot.projects.map(named), threads: item.snapshot.threads.map(placed) } } : item)),
                 );
             },
           }),

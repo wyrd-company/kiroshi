@@ -3,7 +3,6 @@
 // everything that can refuse the message there and before anything that cannot be taken back.
 import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Equal from "effect/Equal";
 
 import type { ComposerSubmissionIntent } from "../../composer-logic";
@@ -11,6 +10,7 @@ import { composerTargetKey, useComposerDraftStore, type ComposerThreadDraftState
 import { draftFanoutSelectionsAtom } from "../../components/chat/chatViewSend";
 import { composerDraftContentChanged } from "../../components/chat/composerSend.logic";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { newMessageId, newThreadId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { askMessageChecks, createCheckedMessage, type MessageDelivery, type MessageQuestion, type RegisteredMessageCheck, type ThreadRef } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation } from "../host/activation.ts";
@@ -22,6 +22,32 @@ export interface PlannedMessage {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly selection: ModelSelection;
+  /** Whether an earlier try began this thread, so that T3 Code goes on with it. */
+  readonly triedBefore?: boolean;
+  /** Whether an earlier try may have arrived. T3 Code then asks about that one and sends nothing. */
+  readonly onlyConfirms?: boolean;
+}
+
+/** What T3 Code remembers of a try whose answer it never got. */
+export interface EarlierTry {
+  readonly threadId: ThreadId;
+  readonly onlyConfirms: boolean;
+}
+
+/**
+ * Plans a message that begins a thread, with the ID that thread will really have. One that the person was
+ * asked about keeps its IDs as long as it goes to the same thread. Otherwise it is another message, which
+ * the checks are asked about again.
+ */
+export function planMessage(chosen: PlannedMessage | undefined, selection: ModelSelection, earlier: EarlierTry | null): PlannedMessage {
+  if (chosen && (earlier?.threadId ?? null) === (chosen.triedBefore ? chosen.threadId : null)) return { ...chosen, onlyConfirms: earlier?.onlyConfirms ?? false };
+  return {
+    threadId: earlier?.threadId ?? newThreadId(),
+    messageId: newMessageId(),
+    selection: chosen?.selection ?? selection,
+    triedBefore: earlier !== null,
+    onlyConfirms: earlier?.onlyConfirms ?? false,
+  };
 }
 
 /** What sends a kept message the way the person pressed it. */
@@ -31,16 +57,48 @@ export interface SendPlan {
   readonly answered: ReadonlySet<string>;
   /** Whether the message takes the composer's own model, which a choice then changes there. */
   readonly usesComposerModel: boolean;
-  readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
   /** The approvals that were open when the person sent it. Sending declines them, as in stock. */
   readonly approvalIds: readonly string[];
 }
 
+/** What became of a message: T3 Code took it, a check keeps it, or neither. */
+export type SendOutcome = "sent" | "kept" | "not-sent";
+
 /** A send that a plugin's choice began. */
 export interface ChosenSend extends Pick<SendPlan, "messages" | "answered"> {
-  /** Called once the message is on its way. */
-  readonly onTaken: () => void;
+  /** The turn that was in progress when the person sent the message, before they were asked. */
+  readonly turn: string | null;
+  /** The one of its messages that the choice is about. */
+  readonly messageId: string;
+  /** Only the first call counts. */
+  readonly onOutcome: (outcome: SendOutcome) => void;
+}
+
+/** One run of the stock send. */
+export interface SendRun {
+  /** The turn that was in progress when the person pressed. */
+  readonly turn: string | null;
+  readonly chosen: ChosenSend | undefined;
+  /** Whether T3 Code took the message, once that is known. */
+  readonly taken: Promise<boolean>;
+  /** Says what became of the message, or of one of several. Only the first word counts. */
+  readonly settle: (outcome: SendOutcome, messageId?: string) => void;
+}
+
+/** Runs the stock send. Whichever way that ends without a word about the message, it was not sent. */
+export async function runSend(turn: string | null, chosen: ChosenSend | undefined, send: (run: SendRun) => Promise<void>): Promise<void> {
+  const { promise: taken, resolve } = Promise.withResolvers<boolean>();
+  const settle: SendRun["settle"] = (outcome, messageId) => {
+    if (messageId !== undefined && chosen !== undefined && messageId !== chosen.messageId) return;
+    resolve(outcome === "sent");
+    chosen?.onOutcome(outcome);
+  };
+  try {
+    await send({ turn: chosen ? chosen.turn : turn, chosen, taken, settle });
+  } finally {
+    settle("not-sent");
+  }
 }
 
 export const answerKey = (check: RegisteredMessageCheck, messageId: string): string => `${check.qualifiedId} ${messageId}`;
@@ -66,11 +124,13 @@ export function setModelForSend(change: () => void): void {
   }
 }
 
+/** The model picked in a draft, or null when it goes with the thread's. */
+export const pickedModel = (draft: ComposerThreadDraftState | null): ModelSelection | null => (draft?.activeProvider ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null) : null);
+
 /** The draft can also lose its pick, when T3 Code has saved it for the thread. That changes nothing. */
 function settingsChanged(before: ComposerThreadDraftState | null, after: ComposerThreadDraftState | null): boolean {
-  const pick = (draft: ComposerThreadDraftState | null) => (draft?.activeProvider ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null) : null);
-  const picked = pick(after);
-  return (picked !== null && !Equal.equals(pick(before), picked)) || (Boolean(after?.runtimeMode) && before?.runtimeMode !== after?.runtimeMode);
+  const picked = pickedModel(after);
+  return (picked !== null && !Equal.equals(pickedModel(before), picked)) || (Boolean(after?.runtimeMode) && before?.runtimeMode !== after?.runtimeMode);
 }
 
 /** Calls `changed` once, when the person edits the draft or what it is sent with. */
@@ -107,10 +167,9 @@ export interface CheckInput {
   readonly isServerThread: boolean;
   readonly delivery: MessageDelivery;
   readonly usesComposerModel: boolean;
-  readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
   readonly approvalIds: readonly string[];
-  readonly chosen: ChosenSend | undefined;
+  readonly run: SendRun;
   /** The text of a message that is not in the draft, as one that was dictated after leaving the thread. */
   readonly detachedPrompt: string | undefined;
   readonly isOnScreen: () => boolean;
@@ -125,15 +184,14 @@ export interface CheckInput {
  */
 export function checkBeforeSend(input: CheckInput): Promise<boolean> | null {
   const composer = composerTargetKey(input.draftTarget);
-  const { chosen, delivery, messages, writtenIn } = input;
-  const answered = chosen?.answered ?? new Set<string>();
+  const { delivery, messages, run, writtenIn } = input;
+  const answered = run.chosen?.answered ?? new Set<string>();
   // What the person was asked about before is over: this send is their answer, or one of its own.
   if (askedMessage(composer) !== null) clearComposerState(composer);
-  chosen?.onTaken();
 
   const checks = getKiroshiRegistry().contributions("message-check").filter(({ qualifiedId }) => broken.get(composer)?.has(qualifiedId) !== true);
-  const questions = messages.flatMap(({ threadId, messageId, selection }) => {
-    const open = checks.filter((check) => !answered.has(answerKey(check, messageId)));
+  const questions = messages.flatMap(({ threadId, messageId, selection, onlyConfirms }) => {
+    const open = onlyConfirms ? [] : checks.filter((check) => !answered.has(answerKey(check, messageId)));
     if (open.length === 0) return [];
     const { environmentId } = writtenIn;
     const message = createCheckedMessage({
@@ -159,10 +217,11 @@ export function checkBeforeSend(input: CheckInput): Promise<boolean> | null {
 
   if (delivery === "running-turn") {
     setComposerState(composer, {}, () => stop.abort());
-    void ask().then((question) => {
+    // The person is asked once T3 Code has the message, because one that it refuses is back in the composer.
+    void Promise.all([ask(), run.taken]).then(([question, taken]) => {
       if (stop.signal.aborted) return;
-      if (question === null) clearComposerState(composer);
-      else setComposerState(composer, { asked: { ...question, writtenIn, plan: null } });
+      if (question === null || !taken) clearComposerState(composer);
+      else setComposerState(composer, { asked: { ...question, writtenIn, turn: run.turn, plan: null } });
     });
     return null;
   }
@@ -202,11 +261,11 @@ export function checkBeforeSend(input: CheckInput): Promise<boolean> | null {
       messages,
       answered,
       usesComposerModel: input.usesComposerModel,
-      dispatchMode: input.dispatchMode,
       submissionIntent: input.submissionIntent,
       approvalIds: input.approvalIds,
     };
-    setComposerState(composer, { asked: { ...question, writtenIn, plan } }, watchDraft(input.draftTarget, input.routeThreadKey, () => clearComposerState(composer)));
+    setComposerState(composer, { asked: { ...question, writtenIn, turn: run.turn, plan } }, watchDraft(input.draftTarget, input.routeThreadKey, () => clearComposerState(composer)));
+    run.settle("kept");
     if (!input.isOnScreen()) {
       toastManager.add(
         stackedThreadToast({

@@ -6,12 +6,15 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
+import * as Equal from "effect/Equal";
 import { CircleAlertIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner";
+import { getTriggerDisplayModelName } from "../../components/chat/providerIconUtils";
 import { rememberedModelOptions } from "../../components/chat/useComposerSelection";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
@@ -21,7 +24,7 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import type { SessionPhase } from "../../types";
+import { useThreadStructureValue } from "../../state/entities";
 import {
   createMessageCheckScope,
   sameThread,
@@ -34,7 +37,9 @@ import {
 } from "../frontend-extensions/index.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { ContributionView, UNAVAILABLE_TEXT } from "../host/ThreadContributions.tsx";
-import { answerKey, setCheckBroken, setModelForSend, type ChosenSend } from "./send.ts";
+import { onActivation } from "./activation.ts";
+import { activeTurnOf, AFTER_WAITING } from "./delivery.ts";
+import { answerKey, pickedModel, setCheckBroken, setModelForSend, type ChosenSend, type SendOutcome } from "./send.ts";
 import { askedMessage, clearComposerState, replaceLimitNotice, useComposerMessage, type AskedMessage } from "./state.ts";
 
 /** A check that answers at once shows no line, which would only flash. */
@@ -48,9 +53,6 @@ interface ComposerProps {
   readonly isServerThread: boolean;
   /** Whether T3 Code says that the thread's last turn ended at a usage limit. */
   readonly limitReached: boolean;
-  readonly phase: SessionPhase;
-  /** How a message is delivered while a turn runs, when the person asks for nothing else. */
-  readonly defaultDispatchMode: ComposerDispatchMode;
   readonly providers: readonly ServerProvider[];
   readonly getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   readonly hasSoftwareKeyboard: boolean;
@@ -69,11 +71,11 @@ function ChecksOfThread({ checks, ...composer }: ComposerProps & { readonly thre
   const target = composerTargetKey(composer.draftTarget);
   const { checking, asked } = useComposerMessage(target);
   const { environmentId, threadId } = composer;
-  const running = composer.phase === "running" || composer.phase === "connecting";
+  const turn = useThreadStructureValue(composer.isServerThread ? scopeThreadRef(environmentId, threadId) : null, activeTurnOf);
 
   // A draft can move to another T3 Code server, and what the person was asked is about this one. A
-  // message for the turn in progress is asked about for as long as the turn runs.
-  const over = asked !== null && (!sameThread(asked.writtenIn, { environmentId, threadId }) || (asked.plan === null && !running));
+  // message for the turn in progress is asked about for as long as that turn runs.
+  const over = asked !== null && (!sameThread(asked.writtenIn, { environmentId, threadId }) || (asked.plan === null && asked.turn !== turn));
   useEffect(() => {
     if (over) clearComposerState(target);
   }, [over, target]);
@@ -137,7 +139,8 @@ function Choices({ target, check, asked, waiting, gone, ...composer }: ChoicesPr
   const { composerRef, environmentId, threadId, projectId, isServerThread, limitReached, hasSoftwareKeyboard } = composer;
   const [shown, setShown] = useState<ShowChoicesOptions | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
-  const slot = useViewSlot(() => {
+  const slot = useViewSlot();
+  const row = useRow(target, () => {
     if (!hasSoftwareKeyboard) composerRef.current?.focusAtEnd();
   });
   const works = !gone && (state.status === "mounted" || state.status === "mounting");
@@ -153,7 +156,9 @@ function Choices({ target, check, asked, waiting, gone, ...composer }: ChoicesPr
     setCheckBroken(target, check.qualifiedId, !works);
     return () => setCheckBroken(target, check.qualifiedId, false);
   }, [target, check, works]);
-  const replaces = visible && works && shown?.replacesLimitNotice === true;
+  // An empty view stands for nothing, neither for the stock notice nor for a frame of its own.
+  const replaces = visible && works && shown?.replacesLimitNotice === true && slot.filled === true;
+  const blank = kept === null && slot.filled !== true;
   useLayoutEffect(() => (replaces ? replaceLimitNotice(target) : undefined), [replaces, target]);
 
   const close = useStableCallback(() => {
@@ -161,27 +166,32 @@ function Choices({ target, check, asked, waiting, gone, ...composer }: ChoicesPr
     if (askedMessage(target) === asked && asked !== null) clearComposerState(target);
   });
   const send = useSendKept(composer, target, check);
-  const pressed = useRef<string | null>(null);
+  /** The message that the person has activated a control for, until that sends it. */
+  const chosenFor = useRef<string | null>(null);
   const { element } = slot;
   useLayoutEffect(() => {
-    // Only the person makes a trusted event, so no plugin sends a message on its own.
-    const press = ({ isTrusted }: Event) => {
-      if (isTrusted) pressed.current = message?.messageId ?? null;
-    };
-    element?.addEventListener("click", press, true);
-    element?.addEventListener("keydown", press, true);
-    return () => {
-      element?.removeEventListener("click", press, true);
-      element?.removeEventListener("keydown", press, true);
-    };
+    if (!element) return undefined;
+    return onActivation(element, () => (chosenFor.current = message?.messageId ?? null));
   }, [element, message]);
+  const { providers } = composer;
+  const modelName = useStableCallback(({ providerInstanceId, model }: ModelChoice) => {
+    const provider = providers.find(({ instanceId }) => instanceId === providerInstanceId);
+    const known = provider?.models.find(({ slug }) => slug === model);
+    return known ? getTriggerDisplayModelName(known, provider?.driver) : null;
+  });
   const calls = useMemo(
     () => ({
       show: (options?: ShowChoicesOptions) => setShown({ replacesLimitNotice: options?.replacesLimitNotice === true }),
-      send: (options: SendMessageOptions): Promise<SendMessageResult> =>
-        askedMessage(target)?.message.messageId === options.messageId && pressed.current !== options.messageId ? Promise.resolve({ ok: false, reason: "no-choice" }) : send(options),
+      modelName,
+      send: (options: SendMessageOptions): Promise<SendMessageResult> => {
+        if (askedMessage(target)?.message.messageId === options.messageId) {
+          if (chosenFor.current !== options.messageId) return Promise.resolve({ ok: false, reason: "no-choice" });
+          chosenFor.current = null;
+        }
+        return send(options);
+      },
     }),
-    [send, target],
+    [modelName, send, target],
   );
   const onStateChange = useStableCallback((next: ContributionState) => {
     setState(next);
@@ -192,23 +202,29 @@ function Choices({ target, check, asked, waiting, gone, ...composer }: ChoicesPr
   return (
     <>
       {visible ? (
-        <ComposerBanner.Attachment>
+        <ComposerBanner.Attachment {...(blank ? { className: "absolute h-0 overflow-hidden", "data-slot": undefined } : {})}>
           <ComposerBanner.Root
             role="group"
             aria-label={check.title}
             variant={check.tone === "warning" ? "warning" : "default"}
             density="comfortable"
-            inert={waiting}
+            inert={waiting || blank}
             data-chat-composer-collapsed-controls="true"
-            data-kiroshi-message-check={check.qualifiedId}
+            data-kiroshi-message-check={blank ? undefined : check.qualifiedId}
           >
             {kept ? <p role="alert" className="sr-only">Message not sent</p> : null}
             {works ? (
               <ComposerBanner.Scroll className="max-h-[min(32rem,60dvh)]">
-                <div ref={slot.attach} />
+                <div ref={row}>
+                  <div ref={slot.attach} />
+                </div>
               </ComposerBanner.Scroll>
             ) : null}
-            {kept && (!works || slot.empty) ? <OwnChoices check={check} state={state} gone={gone} send={() => void send({ messageId: kept.message.messageId })} close={close} /> : null}
+            {kept && (!works || slot.filled === false) ? (
+              <div ref={row}>
+                <OwnChoices check={check} state={state} gone={gone} send={() => void send({ messageId: kept.message.messageId })} close={close} />
+              </div>
+            ) : null}
           </ComposerBanner.Root>
         </ComposerBanner.Attachment>
       ) : null}
@@ -247,28 +263,59 @@ function OwnChoices({ check, state, gone, send, close }: {
 }
 
 /**
+ * A row above the message. The focus goes back to the message when the row goes while the person is in it,
+ * and with Escape, which the composer also takes for putting a kept message back.
+ */
+function useRow(target: string, backToMessage: () => void) {
+  const back = useStableCallback(backToMessage);
+  return useCallback(
+    (row: HTMLDivElement | null) => {
+      if (!row) return undefined;
+      const { ownerDocument } = row;
+      /** Whether the person was last in here. A plugin that redraws takes the focus from the page, and not from them. */
+      let inside = row.contains(ownerDocument.activeElement);
+      const enter = () => void (inside = true);
+      const leave = ({ target: from, relatedTarget }: FocusEvent) =>
+        queueMicrotask(() => {
+          if (relatedTarget !== null || (from as Node).isConnected) inside = row.contains(ownerDocument.activeElement);
+        });
+      const escape = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || askedMessage(target) !== null) return;
+        event.preventDefault();
+        back();
+      };
+      row.addEventListener("focusin", enter);
+      row.addEventListener("focusout", leave);
+      row.addEventListener("keydown", escape);
+      return () => {
+        row.removeEventListener("focusin", enter);
+        row.removeEventListener("focusout", leave);
+        row.removeEventListener("keydown", escape);
+        if (!inside) return;
+        // The page loses the focus with the row, and what the person focuses themselves stays.
+        queueMicrotask(() => {
+          if (ownerDocument.activeElement === ownerDocument.body) back();
+        });
+      };
+    },
+    [back, target],
+  );
+}
+
+/**
  * An element that a plugin's view stays mounted in, whether or not it is on the page. It is a form of its
  * own, because the notices stand inside the composer's form, and what a plugin submits is not the message.
  */
-function useViewSlot(onFocusLeft: () => void) {
+function useViewSlot() {
   const { document } = useOwnerWindow();
   const [element, setElement] = useState<HTMLElement | null>(null);
-  /** Whether the view takes no room where it stands. */
-  const [empty, setEmpty] = useState(false);
-  /** Whether the person was last in here. A plugin that redraws takes the focus from the page, and not from them. */
-  const inside = useRef(false);
-  const leave = useStableCallback(onFocusLeft);
+  /** Whether the view shows something where it stands. Null until it was measured there. */
+  const [filled, setFilled] = useState<boolean | null>(null);
   useLayoutEffect(() => {
     const form = document.createElement("form");
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       event.stopPropagation();
-    });
-    form.addEventListener("focusin", () => (inside.current = true));
-    form.addEventListener("focusout", ({ target, relatedTarget }) => {
-      queueMicrotask(() => {
-        if (relatedTarget !== null || (target as Node).isConnected) inside.current = form.contains(form.ownerDocument.activeElement);
-      });
     });
     setElement(form);
     return () => form.remove();
@@ -277,30 +324,21 @@ function useViewSlot(onFocusLeft: () => void) {
     () => (place: HTMLDivElement | null) => {
       if (!place || !element) return undefined;
       place.append(element);
-      const stopMeasuring = observeResize([element], () => setEmpty(element.offsetHeight === 0));
+      const stopMeasuring = observeResize([element], () => setFilled(element.offsetHeight > 0));
       return () => {
         stopMeasuring();
-        setEmpty(false);
-        const { ownerDocument } = element;
-        const hadFocus = inside.current;
+        setFilled(null);
         element.remove();
-        inside.current = false;
-        // The page still loses the focus with the element, and what the person focuses themselves stays.
-        if (hadFocus) {
-          queueMicrotask(() => {
-            if (ownerDocument.activeElement === ownerDocument.body) leave();
-          });
-        }
       };
     },
-    [element, leave],
+    [element],
   );
-  return { element, attach, empty };
+  return { element, attach, filled };
 }
 
 /** The `send` of a check's host: the stock send again, for the message as it was kept. */
 function useSendKept(composer: ComposerProps, target: string, check: RegisteredMessageCheck) {
-  const { composerRef, draftTarget, phase, defaultDispatchMode, onSend } = composer;
+  const { composerRef, draftTarget, onSend } = composer;
   const [underWay] = useState(() => new WeakMap<AskedMessage, Promise<SendMessageResult>>());
 
   const run = async (kept: AskedMessage, model: ModelChoice | undefined): Promise<SendMessageResult> => {
@@ -330,14 +368,13 @@ function useSendKept(composer: ComposerProps, target: string, check: RegisteredM
         }
       }
     }
-    const running = phase === "running" || phase === "connecting";
-    const dispatchMode = !running ? "auto" : plan.dispatchMode === "auto" ? defaultDispatchMode : plan.dispatchMode;
-    const taken = Promise.withResolvers<boolean>();
-    const chosen: ChosenSend = { messages, answered: new Set([...plan.answered, answerKey(check, messageId)]), onTaken: () => taken.resolve(true) };
-    void Promise.resolve(onSend(undefined, dispatchMode, plan.submissionIntent, undefined, undefined, chosen)).finally(() => taken.resolve(false));
-    if (await taken.promise) return { ok: true };
-    putBack();
-    return { ok: false, reason: "not-sent" };
+    const { promise: outcome, resolve } = Promise.withResolvers<SendOutcome>();
+    const chosen: ChosenSend = { messageId, messages, turn: kept.turn, answered: new Set([...plan.answered, answerKey(check, messageId)]), onOutcome: resolve };
+    void Promise.resolve(onSend(undefined, AFTER_WAITING, plan.submissionIntent, undefined, undefined, chosen)).finally(() => resolve("not-sent"));
+    const became = await outcome;
+    if (became === "sent") return { ok: true };
+    if (became === "not-sent") putBack();
+    return { ok: false, reason: became };
   };
 
   return useStableCallback(({ messageId, model }: SendMessageOptions): Promise<SendMessageResult> => {
@@ -364,12 +401,17 @@ function selectionOf({ providers, getModelDisabledReason }: ComposerProps, { pro
   return normalizeSelectionOptions(createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)), provider.driver, known.capabilities);
 }
 
-/** Picks a model in the composer as the person would, so everything that follows from it does. Returns what undoes it. */
+/**
+ * Picks a model in the composer as the person would, so everything that follows from it does. Returns what
+ * undoes it, unless the person has picked another one since.
+ */
 function pickModel(target: ComposerThreadTarget, selection: ModelSelection): () => void {
   const store = useComposerDraftStore;
   const before = store.getState().getComposerDraft(target);
   setModelForSend(() => flushSync(() => store.getState().setModelSelection(target, selection, { explicit: true, replaceOptions: true })));
-  return () =>
+  const picked = pickedModel(store.getState().getComposerDraft(target));
+  return () => {
+    if (!Equal.equals(pickedModel(store.getState().getComposerDraft(target)), picked)) return;
     setModelForSend(() =>
       flushSync(() =>
         store.setState(({ draftsByThreadKey }) => {
@@ -382,4 +424,5 @@ function pickModel(target: ComposerThreadTarget, selection: ModelSelection): () 
         }),
       ),
     );
+  };
 }

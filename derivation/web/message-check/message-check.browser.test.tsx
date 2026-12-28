@@ -2,7 +2,7 @@
 // the person, every way it goes on, and that nothing a plugin does loses it, sends it twice or keeps it
 // from going. It runs with upstream's browser suite.
 import { scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { MessageId, NodeId, RuntimeRequestId, ThreadId, TurnItemId, ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, NodeId, RunId, RuntimeRequestId, ThreadId, TurnItemId, ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ThreadLaunchInput } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -14,10 +14,13 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 import "../../components/ChatView";
-import { draftFanoutSelectionsAtom, draftSendState } from "../../components/chat/chatViewSend";
+import { draftFanoutSelectionsAtom, draftSendState, fanoutRetryKey } from "../../components/chat/chatViewSend";
+import { addPreparingComposerImages, removePreparingComposerImages } from "../../components/chat/preparingComposerImages";
+import { RightPanelSurfaceContent } from "../../components/chat/RightPanelSurfaceContent";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import type * as Speech from "../../speech/useEnvironmentSpeechInput";
 import { openThreadPopout, threadPopoutWindow } from "../../threadPopoutStore";
 import {
   answerRpc,
@@ -35,7 +38,8 @@ import {
 import type { CheckedMessage, FrontendPluginDefinition, MessageCheckHost, MessageVerdict } from "../frontend-extensions/index.ts";
 import { setKiroshiDefinitions } from "../host/registry-store.ts";
 import { openTeamApp } from "../sidebar/app.fixture.ts";
-import { TEAM } from "../sidebar/team.fixture.ts";
+import { laterThreads, TEAM } from "../sidebar/team.fixture.ts";
+import { deliveryOf, turnInProgress } from "./delivery.ts";
 import { createExample } from "./example.fixture.ts";
 import { checkBeforeSend } from "./send.ts";
 
@@ -48,6 +52,20 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, teamDriver) };
 });
+
+/** T3 Code's dictation, for a test that speaks: while it runs, a send waits for the words. */
+const dictation = vi.hoisted(() => ({ on: false, said: undefined as ((words: string) => void) | undefined }));
+vi.mock("../../speech/useEnvironmentSpeechInput", async (importOriginal) => {
+  const actual = await importOriginal<typeof Speech>();
+  return {
+    ...actual,
+    useEnvironmentSpeechInput: (input: Parameters<typeof actual.useEnvironmentSpeechInput>[0]) => {
+      const speech = actual.useEnvironmentSpeechInput(input);
+      return dictation.on ? { ...speech, blocksSubmission: true, submitAfterDictation: (said: (words: string) => void) => void (dictation.said = said) } : speech;
+    },
+  };
+});
+vi.mock("../../components/chat/RightPanelSurfaceContent", { spy: true });
 
 const CODEX = ProviderInstanceId.make("codex");
 const CLAUDE = ProviderInstanceId.make("claudeAgent");
@@ -91,6 +109,16 @@ async function open({ left = 0, plugins = [], server = {}, ...options }: Options
 
 const history = (id = "shipping") => threadWithHistory(id, 1);
 const running = (id = "shipping"): Partial<FakeThread> => ({ runs: [{ ...history(id).runs[0]!, status: "running", completedAt: null }] });
+/** Ends the turn that is in progress on the server. */
+const endTurn = () => pushThreadEvent({ id: "event-done" as never, type: "run.updated", threadId: ThreadId.make("shipping"), runId: history().runs[0]!.id, occurredAt: AT, payload: history().runs[0]! } as never);
+/** Begins a turn on the server that the person did not ask for here, as another window or an agent can. */
+const beginTurn = async (id = "run-elsewhere") => {
+  const run = { ...history().runs[0]!, id: RunId.make(id), ordinal: 7, userMessageId: MessageId.make(`message-of-${id}`), status: "running", completedAt: null };
+  pushThreadEvent({ id: `event-${id}` as never, type: "run.created", threadId: ThreadId.make("shipping"), runId: run.id, occurredAt: AT, payload: run } as never);
+  await vi.waitFor(() => expect(turnInProgress({ environmentId: ENVIRONMENT_ID, threadId: "shipping" })).toBe(id));
+};
+/** What T3 Code's server never puts into a turn in progress, and starts at once without one. */
+const OF_ITS_OWN = { dispatchMode: { type: "queue_after_active" } };
 /** A thread whose last turn ended at a usage limit, as T3 Code lists it and as it holds it. */
 const limited = () => {
   const resetAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
@@ -115,6 +143,7 @@ const handover = (instance = CODEX): Partial<FakeThread> => {
   const driver = ProviderDriverKind.make(instance);
   return { providerThreads: [{ id: ProviderThreadId.make("provider-thread"), driver, providerInstanceId: instance, providerSessionId: null, appThreadId: ThreadId.make("shipping"), ownerNodeId: null, nativeThreadRef: { driver, nativeId: "native", strength: "strong" }, nativeConversationHeadRef: null, status: "idle", firstRunOrdinal: 1, lastRunOrdinal: 3, handoffIds: [], forkedFrom: null, pendingBackgroundTasks: [], contextUsage: { usedTokens: 250_000, maxTokens: 1_000_000 }, nativeMetadata: null, goal: null, createdAt: AT, updatedAt: AT }] };
 };
+const inMessage = () => editor().element().contains(document.activeElement);
 const limitNotice = () => page.getByText("Usage limit reached", { exact: true });
 
 /** A plugin whose check and choices a test writes itself. */
@@ -140,6 +169,7 @@ function plugin(id: string, check: (message: CheckedMessage) => unknown, draw: (
 }
 
 beforeEach(() => {
+  Object.assign(dictation, { on: false, said: undefined });
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
 });
@@ -239,7 +269,7 @@ describe("a check's host", () => {
     await using _app = await openTeamApp({ plugins: [curious], granted: GRANTED, server: { acceptCommands: true } });
     await send("Not for you");
     await expect.element(choices("curious").getByText("Choices")).toBeVisible();
-    expect(calls).toEqual(expect.arrayContaining(["show", "close", "send", "callOperation"]));
+    expect(calls).toEqual(expect.arrayContaining(["show", "close", "send", "modelName", "callOperation"]));
     expect(calls).not.toContain("readComposerText");
     expect(calls).not.toContain("insertComposerText");
   });
@@ -390,28 +420,6 @@ describe("a message the plugin keeps", () => {
     expect(draftOf()?.prompt).toBe("For later");
   });
 
-  it("goes only when the person presses something, whatever the plugin does", async () => {
-    const results: unknown[] = [];
-    let sendNow = async () => {};
-    const eager = plugin("eager", () => ({ action: "ask" }), ({ element, host, message }) => {
-      sendNow = async () => void results.push(await host.send({ messageId: message()!.messageId }));
-      const button = Object.assign(element.ownerDocument.createElement("button"), { textContent: "Go" });
-      button.addEventListener("click", () => void sendNow());
-      element.append(button);
-    });
-    await using _app = await openTeamApp({ plugins: [eager], granted: GRANTED, server: { acceptCommands: true } });
-    await send("I decide");
-    const button = choices("eager").getByRole("button", { name: "Go" });
-    await expect.element(button).toBeVisible();
-    await sendNow();
-    (button.element() as HTMLElement).click();
-    await settle();
-    expect(results).toEqual([{ ok: false, reason: "no-choice" }, { ok: false, reason: "no-choice" }]);
-    expect(messages()).toEqual([]);
-    await button.click();
-    await vi.waitFor(() => expect(texts()).toEqual(["I decide"]));
-  });
-
   it("is not sent as the answer to a question that came up meanwhile", async () => {
     await using app = await open({ histories: { shipping: running() } });
     await queue("For later");
@@ -432,6 +440,232 @@ describe("a message the plugin keeps", () => {
   });
 });
 
+describe("a choice", () => {
+  type Host = MessageCheckHost;
+  /** Opens a kept message with every kind of element in the choices. None does anything: a test calls `send` itself, as a plugin can at any time. */
+  async function controls() {
+    const held: { host?: Host; message?: () => CheckedMessage | null } = {};
+    const definition = plugin("controls", () => ({ action: "ask" }), ({ element, host, message }) => {
+      Object.assign(held, { host, message });
+      element.innerHTML = `<button>First</button><label>Note <input aria-label="Note"></label><label><input type="checkbox"> Remember</label>
+        <p>Some text</p><button type="button">Go</button><div role="button" tabindex="0">Custom</div><a href="#somewhere">Link</a>`;
+      element.querySelector("a")!.addEventListener("click", (event) => event.preventDefault());
+    });
+    const app = await openTeamApp({ plugins: [definition], granted: GRANTED, server: { acceptCommands: true } });
+    await send("I decide");
+    await expect.element(choices("controls").getByText("Some text")).toBeVisible();
+    return {
+      inside: choices("controls"),
+      go: (more: object = {}) => held.host!.send({ messageId: held.message!()!.messageId, ...more }),
+      [Symbol.asyncDispose]: () => app[Symbol.asyncDispose](),
+    };
+  }
+  const NONE = { ok: false, reason: "no-choice" };
+
+  it("is nothing that the person only passes, types or reads", async () => {
+    await using app = await controls();
+    const { inside, go } = app;
+    expect(await go()).toEqual(NONE);
+    // Through the choices with the keyboard, and never onto one of them with Enter or Space.
+    const note = inside.getByLabelText("Note");
+    await note.click();
+    await userEvent.keyboard("one two");
+    expect(await go()).toEqual(NONE);
+    // The browser answers this with a click on the first button of the form.
+    await userEvent.keyboard("{Enter}");
+    expect(await go()).toEqual(NONE);
+    await userEvent.keyboard("{Tab}{Tab}{ArrowDown}");
+    expect(document.activeElement?.textContent).toBe("Go");
+    expect(await go()).toEqual(NONE);
+    await userEvent.keyboard("{Tab}x{Tab}{Shift>}{Tab}{/Shift}");
+    expect(await go()).toEqual(NONE);
+    await inside.getByText("Some text").click();
+    await inside.getByLabelText("Remember").click();
+    expect(await go()).toEqual(NONE);
+    // What a script does is not the person.
+    (inside.getByRole("button", { name: "Go" }).element() as HTMLElement).click();
+    inside.getByText("Custom").element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
+    expect(await go()).toEqual(NONE);
+    await settle();
+    expect(messages()).toEqual([]);
+    expect(draftOf()?.prompt).toBe("I decide");
+  });
+
+  it.each([
+    ["Go", "a click"], ["Go", "Enter"], ["Go", "Space"],
+    ["Custom", "a click"], ["Custom", "Enter"], ["Custom", "Space"],
+    ["Link", "a click"], ["Link", "Enter"],
+  ])("is %s with %s", async (name, how) => {
+    await using app = await controls();
+    const control = app.inside.getByText(name, { exact: true });
+    if (how === "a click") await control.click();
+    else {
+      (control.element() as HTMLElement).focus();
+      await userEvent.keyboard(how === "Enter" ? "{Enter}" : " ");
+    }
+    expect(await app.go()).toEqual({ ok: true });
+    expect(texts()).toEqual(["I decide"]);
+  });
+
+  it("is good for one send", async () => {
+    await using app = await controls();
+    const press = () => app.inside.getByRole("button", { name: "Go" }).click();
+    await press();
+    expect(await app.go({ model: { providerInstanceId: "codex", model: "unknown" } })).toEqual({ ok: false, reason: "model-unavailable" });
+    expect(await app.go()).toEqual(NONE);
+    expect(messages()).toEqual([]);
+    await press();
+    expect(await app.go()).toEqual({ ok: true });
+    expect(texts()).toEqual(["I decide"]);
+  });
+});
+
+describe("a turn that began while the message waited", () => {
+  it("does not get a message that waited for the person", async () => {
+    await using app = await open();
+    await send("A turn of its own");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    expect(app.example.checked[0]?.delivery).toBe("new-turn");
+    await beginTurn();
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: true }]));
+    expect(messages()).toEqual([expect.objectContaining({ text: "A turn of its own", ...OF_ITS_OWN })]);
+    expect(messages()[0]).not.toHaveProperty("deliveryIntent");
+  });
+
+  it("does not get a message that waited for the check alone", async () => {
+    await using app = await open();
+    const verdict = Promise.withResolvers<MessageVerdict>();
+    app.example.answer = () => verdict.promise;
+    await send("A turn of its own");
+    await expect.element(page.getByText("Checking the allowance")).toBeVisible();
+    await beginTurn();
+    verdict.resolve({ action: "send" });
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ text: "A turn of its own", ...OF_ITS_OWN })]));
+    expect(messages()[0]).not.toHaveProperty("deliveryIntent");
+  });
+
+  it.each([
+    ["while no turn ran", false, false],
+    ["for the turn before", true, false],
+    ["for the turn before, by a person who has left the thread since", true, true],
+  ])("does not get a message that was dictated %s", async (_, inTurn, leaves) => {
+    await using app = await open(inTurn ? { histories: { shipping: running() } } : {});
+    dictation.on = true;
+    await send("Said and not typed");
+    await vi.waitFor(() => expect(dictation.said).toBeDefined());
+    if (inTurn) endTurn();
+    await beginTurn();
+    if (leaves) {
+      await app.router.navigate({ to: `/${ENVIRONMENT_ID}/address` });
+      await expect.element(page.getByText("Answer 0 for address.")).toBeVisible();
+    }
+    expect(app.example.checked).toEqual([]);
+    dictation.on = false;
+    dictation.said!("Said and not typed");
+    await vi.waitFor(() => expect(app.example.checked.map(({ delivery }) => delivery)).toEqual(["queue"]));
+    if (leaves) await page.getByRole("button", { name: "Open thread", exact: true }).click();
+    await choice("Queue and wait").click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ text: "Said and not typed", ...OF_ITS_OWN })]));
+    expect(messages()[0]).not.toHaveProperty("deliveryIntent");
+  });
+
+  it("does not get a message that waited for an image", async () => {
+    await using app = await open();
+    const key = composerTargetKey(threadRef("shipping"));
+    addPreparingComposerImages(key, [{ id: "picture", name: "picture.png", file: new File(["x"], "picture.png", { type: "image/png" }), hidden: true }]);
+    await send("With a picture");
+    await settle();
+    expect(app.example.checked).toEqual([]);
+    await beginTurn();
+    removePreparingComposerImages(key, new Set(["picture"]));
+    await vi.waitFor(() => expect(app.example.checked.map(({ delivery }) => delivery)).toEqual(["queue"]));
+    await choice("Queue and wait").click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ text: "With a picture", ...OF_ITS_OWN })]));
+  });
+
+  it("is what the next check hears of", async () => {
+    const heard: string[] = [];
+    const second = plugin("second", ({ delivery }) => (heard.push(delivery), { action: "send" }));
+    await using app = await open({ plugins: [second] });
+    await send("A turn of its own");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    await beginTurn();
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: true }]));
+    expect(heard).toEqual(["queue"]);
+  });
+
+  it("ends the choices about a message for the turn before", async () => {
+    await using _app = await open({ histories: { shipping: running() } });
+    await send("Into this turn");
+    await expect.element(choice("+5")).toBeVisible();
+    endTurn();
+    await beginTurn();
+    await vi.waitFor(() => expect(drawn()).toBe(0));
+  });
+
+  it.each([
+    ["auto", null, null, "new-turn"], ["steer", "a", null, "new-turn"], ["queue", "a", null, "new-turn"],
+    ["auto", "a", "a", "running-turn"], ["steer", "a", "a", "running-turn"], ["queue", "a", "a", "queue"],
+    ["auto", null, "b", "queue"], ["steer", "a", "b", "queue"], ["queue", "a", "b", "queue"],
+  ] as const)("takes %s, sent to %s, with %s in progress, as %s", (mode, sentTo, now, delivery) => {
+    expect(deliveryOf(mode, sentTo, now)).toBe(delivery);
+  });
+});
+
+describe("what became of a message", () => {
+  it("is told once T3 Code refused it, and the composer's model is as it was", async () => {
+    await using app = await open({ histories: { shipping: handover() }, server: { holdCommand: ({ type }) => type === "message.dispatch" } });
+    await send("Go on elsewhere");
+    await choice(/Continue with Claude/).click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ modelSelection: { instanceId: "claudeAgent", model: "claude-opus-4-6" } })]));
+    await settle();
+    expect(app.example.results).toEqual([]);
+    await rejectPendingCommand("The server is full.");
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: false, reason: "not-sent" }]));
+    await expect.element(editor()).toHaveTextContent("Go on elsewhere");
+    await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+    expect(draftOf()).toMatchObject({ prompt: "Go on elsewhere", activeProvider: null });
+  });
+
+  it("changes no model that the person has picked since", async () => {
+    // T3 Code keeps the pick of another provider than the thread's in the draft.
+    const [opus] = CLAUDE_PROVIDER.models;
+    const claude = { ...CLAUDE_PROVIDER, models: [opus, { ...opus, slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" }] };
+    await using app = await open({ histories: { shipping: handover() }, server: { providers: [CODEX_PROVIDER, claude], holdCommand: ({ type }) => type === "message.dispatch" } });
+    await send("Go on elsewhere");
+    await choice(/Continue with Claude/).click();
+    await vi.waitFor(() => expect(messages()).toHaveLength(1));
+    await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
+    await page.getByRole("option", { name: /Sonnet 4\.6/ }).click();
+    await expect.element(page.getByRole("button", { name: "Claude Sonnet 4.6", exact: true })).toBeVisible();
+    await rejectPendingCommand("The server is full.");
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: false, reason: "not-sent" }]));
+    await settle();
+    await expect.element(page.getByRole("button", { name: "Claude Sonnet 4.6", exact: true })).toBeVisible();
+  });
+
+  it("is told when another plugin keeps it", async () => {
+    const results: unknown[] = [];
+    const second = plugin("second", ({ model }) => ({ action: model === "gpt-5.4" ? "send" : "ask" }), ({ element, host, message }) => {
+      const button = Object.assign(element.ownerDocument.createElement("button"), { textContent: "Second" });
+      button.addEventListener("click", async () => results.push(await host.send({ messageId: message()!.messageId })));
+      element.append(button);
+    });
+    await using app = await open({ plugins: [second], histories: { shipping: handover() } });
+    await send("Through both");
+    await choice(/Continue with Claude/).click();
+    await expect.element(page.getByRole("button", { name: "Second" })).toBeVisible();
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: false, reason: "kept" }]));
+    expect(messages()).toEqual([]);
+    await page.getByRole("button", { name: "Second" }).click();
+    await vi.waitFor(() => expect(results).toEqual([{ ok: true }]));
+    expect(messages()).toEqual([expect.objectContaining({ text: "Through both", modelSelection: { instanceId: "claudeAgent", model: "claude-opus-4-6" } })]);
+    expect(app.example.results).toHaveLength(1);
+  });
+});
+
 describe("a text that is not in the draft", () => {
   // As one that was dictated after leaving the thread. The stock composer passes it to the send alone.
   const check = async (verdict: "ask" | "edited") => {
@@ -443,7 +677,8 @@ describe("a text that is not in the draft", () => {
     const goes = checkBeforeSend({
       draftTarget: threadRef("dictated"), routeThreadKey: "dictated", writtenIn: { environmentId: ENVIRONMENT_ID, threadId: "dictated" }, projectId: PROJECT_ID,
       messages: [{ threadId: ThreadId.make("dictated"), messageId: MessageId.make("m"), selection: { instanceId: CODEX, model: "gpt-5.4" } }],
-      isServerThread: true, delivery: "new-turn", usesComposerModel: true, dispatchMode: "auto", submissionIntent: "foreground", approvalIds: [], chosen: undefined,
+      isServerThread: true, delivery: "new-turn", usesComposerModel: true, submissionIntent: "foreground", approvalIds: [],
+      run: { turn: null, chosen: undefined, taken: new Promise(() => {}), settle: () => {} },
       detachedPrompt: "Written before and said after", isOnScreen: () => true, onEdited, openThread: () => {},
     });
     if (verdict === "edited") setPrompt(threadRef("dictated"), "Written elsewhere");
@@ -479,10 +714,10 @@ describe("a message of the queue and of a turn in progress", () => {
     await using _app = await open({ histories: { shipping: running() } });
     await queue("Then update the changelog");
     await expect.element(choice("Queue and wait")).toBeVisible();
-    pushThreadEvent({ id: "event-done" as never, type: "run.updated", threadId: ThreadId.make("shipping"), runId: history().runs[0]!.id, occurredAt: AT, payload: history().runs[0]! } as never);
+    endTurn();
     await expect.element(page.getByRole("button", { name: "Stop generation" })).not.toBeInTheDocument();
     await choice("Queue and wait").click();
-    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ dispatchMode: { type: "start_immediately" }, deliveryIntent: "auto" })]));
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining(OF_ITS_OWN)]));
   });
 
   it("sends a message for the turn in progress at once, and asks beside it while the turn runs", async () => {
@@ -504,18 +739,67 @@ describe("a message of the queue and of a turn in progress", () => {
     await settle(50);
     await expect.element(choice("+5")).toBeVisible();
 
-    pushThreadEvent({ id: "event-done" as never, type: "run.updated", threadId: ThreadId.make("shipping"), runId: history().runs[0]!.id, occurredAt: AT, payload: history().runs[0]! } as never);
+    endTurn();
     await vi.waitFor(() => expect(drawn()).toBe(0));
     expect(messages()).toHaveLength(1);
   });
 
-  it("says nothing of a message for the turn in progress that T3 Code could not send", async () => {
-    await using _app = await open({ histories: { shipping: running() }, server: { holdCommand: ({ type }) => type === "message.dispatch" } });
+  it.each(["before", "after"])("says nothing of a message for the turn in progress that T3 Code refused %s the check answered", async (when) => {
+    await using app = await open({ histories: { shipping: running() }, server: { holdCommand: ({ type }) => type === "message.dispatch" } });
+    const verdict = Promise.withResolvers<MessageVerdict>();
+    app.example.answer = () => verdict.promise;
     await send("And keep the old name");
-    await expect.element(choice("+5")).toBeVisible();
+    await vi.waitFor(() => expect(texts()).toEqual(["And keep the old name"]));
+    if (when === "after") {
+      verdict.resolve({ action: "ask" });
+      await settle();
+      // T3 Code does not have it yet, so there is nothing to say of it.
+      expect(drawn()).toBe(0);
+    }
     await rejectPendingCommand("The turn just ended.");
-    await vi.waitFor(() => expect(drawn()).toBe(0));
     await expect.element(editor()).toHaveTextContent("And keep the old name");
+    verdict.resolve({ action: "ask" });
+    await settle();
+    expect(drawn()).toBe(0);
+  });
+});
+
+describe("an annotation that is sent from the preview", () => {
+  const annotation = {
+    id: "annotation", pageUrl: "https://shop.example/pay", pageTitle: "Pay", comment: "Make this green", elements: [], regions: [], strokes: [],
+    styleChanges: [], screenshot: null, createdAt: "2026-03-17T19:12:28.000Z",
+  } as never;
+  /** Sends it as the preview does: into the draft, and off in the same moment. */
+  const annotate = async () => {
+    useRightPanelStore.getState().open(threadRef("shipping"), "files");
+    const send = await vi.waitFor(() => vi.mocked(RightPanelSurfaceContent).mock.lastCall![0].onSendAnnotation);
+    useComposerDraftStore.getState().addPreviewAnnotation(threadRef("shipping"), annotation);
+    send(annotation, null);
+  };
+
+  it("goes after a check that takes its time, and is kept with its reference when the plugin asks", async () => {
+    await using app = await open({ width: 1400 });
+    const verdict = Promise.withResolvers<MessageVerdict>();
+    app.example.answer = () => verdict.promise;
+    await annotate();
+    await expect.element(page.getByText("Checking the allowance")).toBeVisible();
+    await settle();
+    app.example.answer = null;
+    verdict.resolve({ action: "ask" });
+    await expect.element(choice("Send and wait")).toBeVisible();
+    expect(draftOf()?.previewAnnotations).toHaveLength(1);
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(messages()).toHaveLength(1));
+    expect(JSON.stringify(messages()[0])).toContain("Make this green");
+    expect(app.example.checked).toHaveLength(1);
+  });
+
+  it("joins the turn in progress", async () => {
+    await using app = await open({ width: 1400, histories: { shipping: running() } });
+    await annotate();
+    await vi.waitFor(() => expect(messages()).toHaveLength(1));
+    expect(app.example.checked[0]?.delivery).toBe("running-turn");
+    await expect.element(choice("+5")).toBeVisible();
   });
 });
 
@@ -546,6 +830,18 @@ describe("a check that is slow or broken", () => {
     expect(drawn()).toBe(0);
     expect(messages()).toHaveLength(1);
     expect(app.example.checked).toHaveLength(1);
+  });
+
+  it("ignores an answer that it gives after two seconds of work that holds up the window", async () => {
+    await using app = await open();
+    app.example.answer = () => {
+      const end = performance.now() + 2_100;
+      while (performance.now() < end);
+      return { action: "ask" };
+    };
+    await send("Not kept for that");
+    await vi.waitFor(() => expect(texts()).toEqual(["Not kept for that"]), { timeout: 5_000 });
+    expect(drawn()).toBe(0);
   });
 
   it.each([
@@ -585,6 +881,19 @@ describe("a check that is slow or broken", () => {
     expect(messages()).toEqual([]);
     await choices("silent").getByRole("button", { name: "Send" }).click();
     await vi.waitFor(() => expect(texts()).toEqual(["Say something"]));
+  });
+
+  it("goes back to the message with Escape in the row that Kiroshi draws", async () => {
+    await using _app = await openTeamApp({ plugins: [plugin("silent", () => ({ action: "ask" }))], granted: GRANTED, server: { acceptCommands: true } });
+    await send("Say something");
+    (choices("silent").getByRole("button", { name: "Send" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to the message");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(drawn()).toBe(0));
+    await vi.waitFor(() => expect(inMessage()).toBe(true));
+    expect(draftOf()?.prompt).toBe("Say something");
+    expect(messages()).toEqual([]);
   });
 
   it("offers to send a kept message when the choices stop working, and never sends it by itself", async () => {
@@ -675,6 +984,16 @@ describe("a choice of another provider", () => {
     expect(useComposerDraftStore.getState().stickyActiveProvider).toBe(before);
   });
 
+  it("says which model that is, in the words of T3 Code, before the person presses", async () => {
+    await using app = await open({ histories: { shipping: handover() } });
+    await send("Go on elsewhere");
+    await expect.element(choice(/Continue with Claude/)).toHaveTextContent("Continue with Claude Opus 4.6 · 12 left");
+    await choice(/Continue with Claude/).click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ modelSelection: { instanceId: "claudeAgent", model: "claude-opus-4-6" } })]));
+    await expect.element(page.getByRole("button", { name: "Claude Opus 4.6", exact: true })).toHaveTextContent("Opus 4.6");
+    expect(app.example.results).toEqual([{ ok: true }]);
+  });
+
   it("puts the composer's model back when T3 Code does not take the message", async () => {
     await using app = await open({ histories: { shipping: handover() } });
     await send("Go on elsewhere");
@@ -744,8 +1063,38 @@ describe("a thread that is held already", () => {
     await using app = await open(limited());
     app.example.change(({ held }) => void held.set("shipping", "provider"));
     await expect.element(choice(/Continue with Claude/)).toBeVisible();
+    await settle();
     await expect.element(limitNotice()).toBeVisible();
     await expect.element(choice("+5")).not.toBeInTheDocument();
+  });
+
+  it("leaves T3 Code's notice there for as long as the plugin's view is empty", async () => {
+    let view: HTMLElement | undefined;
+    const hollow = plugin("hollow", () => ({ action: "send" }), ({ element, host }) => {
+      view = element;
+      host.show({ replacesLimitNotice: true });
+    });
+    await using _app = await openTeamApp({ plugins: [hollow], granted: GRANTED, server: { acceptCommands: true }, ...limited() });
+    await expect.element(limitNotice()).toBeVisible();
+    await settle();
+    await expect.element(limitNotice()).toBeVisible();
+    expect(drawn()).toBe(0);
+    view!.innerHTML = "<p>Something to choose</p>";
+    await expect.element(choices("hollow").getByText("Something to choose")).toBeVisible();
+    await expect.element(limitNotice()).not.toBeInTheDocument();
+    view!.replaceChildren();
+    await expect.element(limitNotice()).toBeVisible();
+    expect(drawn()).toBe(0);
+  });
+
+  it("goes back to the message with Escape, and keeps its choices", async () => {
+    await using app = await open(limited());
+    app.example.change(({ held }) => void held.set("shipping", "allowance"));
+    await expect.element(choice("Wait")).toBeVisible();
+    (choice("Wait").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(inMessage()).toBe(true));
+    await expect.element(choice("Wait")).toBeVisible();
   });
 
   it("brings T3 Code's notice back when the plugin fails", async () => {
@@ -872,6 +1221,58 @@ describe("messages for other threads", () => {
     expect(draftOf()?.activeProvider ?? null).toBeNull();
   });
 
+  /** Leaves what T3 Code keeps of a side chat whose creation the server never confirmed. */
+  const TRIED = `t3code.side-chat-unconfirmed-fork.${ENVIRONMENT_ID}.shipping`;
+  const tried = async () => {
+    sessionStorage.setItem(TRIED, JSON.stringify({ targetThreadId: "side-tried", commandId: "command-tried" }));
+    return open({ width: 1400, histories: { shipping: handover() } });
+  };
+
+  it("asks about the thread that a side chat goes on with, when T3 Code tries it again", async () => {
+    await using app = await tried();
+    laterThreads.set("side-tried", { latestRunId: null, latestUserMessageAt: null });
+    await send("/side what is this?");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    expect(app.example.checked.map(({ thread }) => thread.threadId)).toEqual(["side-tried"]);
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: true }]));
+    expect(messages()).toEqual([expect.objectContaining({ threadId: "side-tried", messageId: app.example.checked[0]!.messageId, text: "what is this?", ...OF_ITS_OWN })]);
+  });
+
+  it("asks again when the side chat goes to another thread by the time the person chooses", async () => {
+    await using app = await tried();
+    await send("/side what is this?");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    sessionStorage.removeItem(TRIED);
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: false, reason: "kept" }]));
+    expect(dispatchedCommands().filter(({ type }) => type === "thread.fork")).toEqual([]);
+    const [before, after] = app.example.checked;
+    expect([before!.thread.threadId, after!.thread.threadId === before!.thread.threadId, after!.messageId === before!.messageId]).toEqual(["side-tried", false, false]);
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ threadId: after!.thread.threadId, messageId: after!.messageId })]));
+  });
+
+  it("sends nothing to another thread when that side chat turns out to be in use", async () => {
+    await using app = await tried();
+    laterThreads.set("side-tried", { latestUserMessageAt: AT });
+    await send("/side what is this?");
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(app.example.results).toEqual([{ ok: false, reason: "not-sent" }]));
+    await expect.element(page.getByText("The side chat is no longer available.")).toBeVisible();
+    await expect.element(editor()).toHaveTextContent("/side what is this?");
+    expect(messages()).toEqual([]);
+    // The next one begins a side chat of its own, which the plugin hears of.
+    await userEvent.click(editor());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(messages()).toHaveLength(1));
+    const { thread, messageId } = app.example.checked.at(-1)!;
+    expect(thread.threadId).not.toBe("side-tried");
+    expect(messages()[0]).toMatchObject({ threadId: thread.threadId, messageId });
+  });
+
   it("begins no side chat with a provider that is not ready", async () => {
     await using app = await open({ width: 1400, histories: { shipping: handover() }, server: { providers: [CODEX_PROVIDER, { ...CLAUDE_PROVIDER, status: "error" }] } });
     await send("/side what is this?");
@@ -881,7 +1282,10 @@ describe("messages for other threads", () => {
     expect(draftOf()?.prompt).toBe("/side what is this?");
   });
 
-  it("asks about each model of a send to several, and sends none before all are answered", async () => {
+  it.each([
+    ["asks about each model of a send to several, and sends none before all are answered", false],
+    ["asks about no model of several whose earlier try may have arrived, which T3 Code does not send again", true],
+  ])("%s", async (_, triedBefore) => {
     const draftId = DraftId.make("draft-several");
     useComposerDraftStore.getState().setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId: ThreadId.make("thread-several"), envMode: "worktree", branch: "main", workspaceExplicit: true });
     using _refs = answerRpc(WS_METHODS.vcsListRefs, () => Effect.succeed({ refs: [], isRepo: true, hasPrimaryRemote: false, nextCursor: null, totalCount: 0 }));
@@ -893,12 +1297,13 @@ describe("messages for other threads", () => {
     const routeKey = scopedThreadKey(threadRef("thread-several"));
     const several = [{ instanceId: CODEX, model: "gpt-5.4" }, { instanceId: CLAUDE, model: "claude-opus-4-6" }];
     for (const key of [routeKey, composerTargetKey(draftId)]) appAtomRegistry.set(draftFanoutSelectionsAtom(key), several);
+    if (triedBefore) draftSendState(routeKey).uncertainSubmissions.current.set(fanoutRetryKey(routeKey, several[1]!, "Both of you", undefined), ThreadId.make("thread-tried"));
     await send("Both of you");
     await expect.element(choice("Send and wait")).toBeVisible();
     expect(launches).toEqual([]);
     await choice("Send and wait").click();
-    await vi.waitFor(() => expect(launches).toHaveLength(2));
-    expect(app.example.checked.map(({ model }) => model)).toEqual(["gpt-5.4", "claude-opus-4-6"]);
+    await vi.waitFor(() => expect(launches).toHaveLength(triedBefore ? 1 : 2));
+    expect(app.example.checked.map(({ model }) => model)).toEqual(triedBefore ? ["gpt-5.4"] : ["gpt-5.4", "claude-opus-4-6"]);
     for (const [index, message] of app.example.checked.entries()) {
       const sent = JSON.stringify(launches[index]);
       expect(sent).toContain(message.messageId);
