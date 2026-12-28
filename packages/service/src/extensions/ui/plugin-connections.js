@@ -58,7 +58,8 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
       const isVault = keepsCredential.kept === "vault";
       const secretField = field("credential", h("span", { class: "visually-hidden" }, `Credential for ${title}`), null, needed("Enter the credential."), { type: "password", autocomplete: "new-password" });
       const entered = () => ({ value: secretField.read().trim() });
-      if (!isVault) return { element: secretField.element, fields: () => [secretField], value: entered };
+      const forget = () => void (secretField.input.value = "");
+      if (!isVault) return { element: secretField.element, forget, fields: () => [secretField], value: entered };
       const path = field("path", "Path", "Inside the mount, such as team/tracker.", needed("Enter the path of the secret."));
       const key = field("key", "Key", null, needed("Enter the key that has the credential."));
       const mount = field("mount", "Mount", `Leave it empty for ${keepsCredential.mount}.`);
@@ -80,6 +81,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
           choice("radio", { id: `${id}-named`, name: `${id}-way`, onchange: pick(true) }, "Use one that is in OpenBao already", "Kiroshi reads it there and never changes it."),
           named,
         ),
+        forget,
         fields: () => (named.hidden ? [secretField] : [path, key, mount]),
         value: () => (named.hidden ? entered() : { path: path.read().trim(), key: key.read().trim(), ...(mount.read()?.trim() && { mount: mount.read().trim() }) }),
       };
@@ -151,6 +153,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
 
     return {
       connection,
+      forget: () => secret?.forget(),
       isInUse: () => isTouched || isBusy || (secret !== null && credential !== null),
       element: h(
         "form",
@@ -165,6 +168,10 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
 
   return {
     element,
+    /** Forgets each credential that was typed and not saved. The address stays. */
+    leave() {
+      for (const form of forms.values()) form.forget();
+    },
     async read() {
       const answer = await request(`plugins/${pluginId}/connections`);
       if (answer.ok) show(answer.body.connections);

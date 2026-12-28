@@ -300,6 +300,8 @@ export function createSettings({ pluginId, installed, configuration, request, er
 
   return {
     element,
+    /** Forgets a credential that was typed and not saved, once the owner looks at another page. */
+    leave: connections.leave,
     async read() {
       await connections.read();
       hasRead = true;

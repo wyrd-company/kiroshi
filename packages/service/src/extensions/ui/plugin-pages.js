@@ -90,7 +90,7 @@ function placesChoice({ places, placeKinds, start, changed }) {
 export function createPluginPages({ page, api, configuration, navigate, showToast }) {
   /** What the Controller says of the installed plugins, or null before the first answer. */
   let installed = null;
-  /** The page shown: how it draws itself, and how it reads what it shows. */
+  /** The page shown: how it draws itself, how it reads what it shows, and what it does when another page opens. */
   let shown = { draw() {}, async read() {} };
 
   /** A request, with an answer also when the Controller cannot be reached. */
@@ -122,6 +122,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
   /** Shows a page at once with what is known, then reads and shows it again. */
   async function open(next) {
+    shown.leave?.();
     shown = next;
     next.draw();
     await refresh();
@@ -666,6 +667,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const frame = pluginPage(pluginId, "/settings", () => view.element);
     let around = null;
     return {
+      leave: view.leave,
       async read() {
         await frame.read();
         if (installedPlugin(pluginId)) await view.read();

@@ -369,6 +369,13 @@ test("an owner enters where a plugin's service is and its credential, and the pa
   at("address").type("https://issues.example.com/rpc");
   bao.allows = (method) => method === "GET";
   await save("Nothing was saved", `Kiroshi may only read ${PLACE} in OpenBao.`);
+  assert.equal(at("credential").value, "planted-credential-5e21 ", "the owner can try again");
+  // Another page forgets it, and keeps the address that was typed.
+  await window.follow("Overview");
+  await window.go(SETTINGS);
+  assert.deepEqual([at("credential").value, at("address").value], ["", "https://issues.example.com/rpc"]);
+  await save("Enter the credential.");
+  at("credential").type("planted-credential-5e21 ");
   bao.allows = () => true;
   await save("Saved. Link Titles can call it now.", `Kept in OpenBao at ${PLACE} with the key credential.`);
   assert.deepEqual(bao.latest(PLACE), { credential: "planted-credential-5e21" });
