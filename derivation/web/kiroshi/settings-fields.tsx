@@ -273,8 +273,8 @@ function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
   };
   const commit = () => {
     if (draft === null) return;
-    const name = draft[0].trim();
-    const value = draft[1].trim();
+    const name = draft[0] === entry?.[0] ? draft[0] : draft[0].trim();
+    const value = draft[1] === entry?.[1] ? draft[1] : draft[1].trim();
     if (name === "") {
       if (entry !== undefined || value !== "") setProblem(`Enter a value for “${names.key.title}”.`);
     } else if (entry !== undefined || value !== "" || !names.value.format || names.value.format === "multiline") {
@@ -435,8 +435,10 @@ function fieldFor(schema: SettingSchema): { readonly Field: (props: FieldProps) 
   }
   if (isScalar(schema.type)) return { Field: ScalarField, below: false };
   if (schema.entries) return { Field: EntriesField, below: true };
-  if (schema.items?.properties) return { Field: ItemGroupsField, below: true };
-  if (schema.type === "array" && (schema.items?.enum !== undefined || isScalar(schema.items?.type))) return { Field: ListField, below: true };
+  if (schema.type === "array") {
+    if (schema.items?.enum !== undefined || isScalar(schema.items?.type)) return { Field: ListField, below: true };
+    if (schema.items?.properties) return { Field: ItemGroupsField, below: true };
+  }
   return { Field: JsonField, below: true };
 }
 
@@ -497,7 +499,9 @@ export function SettingFieldRow({
   }
   const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={conflicts.length > 0} onChange={onChange} />;
   const from = unsaved ? "Not saved yet" : suggested ? "From your sign-in." : source ? sourceLabel(source, severalLayers) : null;
-  const description = [schema.description, schema.own && "Only you can set this.", limits(schema), schema.patternHint].filter(Boolean).join(" ");
+  const hint = schema.patternHint;
+  const shownHint = hint && conflicts.every(({ message }) => !message.includes(hint)) ? hint : undefined;
+  const description = [schema.description, schema.own && "Only you can set this.", limits(schema), shownHint].filter(Boolean).join(" ");
   return (
     <SettingsRow
       title={label}
