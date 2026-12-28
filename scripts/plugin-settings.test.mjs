@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import validation from "../derivation/web/kiroshi/settings-validation.fixture.json" with { type: "json" };
+import { emptyBaseRevision, resolveEffectiveConfiguration } from "../packages/service-contract/src/configuration.ts";
 
 // The derivation copies these folders side by side into the web app.
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-plugin-settings-unit-"));
@@ -542,4 +544,13 @@ describe("the settings controller", () => {
     await settings.setGrants(P, ["config.read"], true);
     assert.equal(settings.getState().grantErrors[P], "not trusted");
   });
+});
+
+test("the Chromium fixture uses the Controller's current refusal messages", () => {
+  const { pluginId, schema, conflicts } = validation;
+  for (const [setting, { value, conflict }] of Object.entries(conflicts)) {
+    const personal = { revision: 1, layers: [layer("personal", { [pluginId]: { enabled: true, settings: { [setting]: value } } })] };
+    personal.layers[0].name = "Personal";
+    assert.deepEqual(resolveEffectiveConfiguration({ base: emptyBaseRevision(), personal, manifestSchemas: { [pluginId]: schema } }), { outcome: "invalid", conflicts: [conflict] });
+  }
 });

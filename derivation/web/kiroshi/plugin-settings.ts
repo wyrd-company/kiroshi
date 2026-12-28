@@ -137,6 +137,8 @@ export interface PluginSettingsController {
   edit(pluginId: string, change: Partial<PluginEdit>, options?: { readonly stage?: boolean }): Promise<void>;
   /** Saves drafts and any still-unset suggestions the user was shown. */
   save(pluginId: string, suggestions?: Readonly<Record<string, string>>): Promise<void>;
+  /** Undo an edit to an unset setting, so its account suggestion can return. */
+  undoDraftSetting(pluginId: string, key: string): void;
   discard(pluginId: string): void;
   /** Approves permissions for the user, or takes the approval back, all in one request. */
   setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<void>;
@@ -506,17 +508,40 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         const { settings, unsaved } = shownValues(state, pluginId);
         const locked = lockedSettingKeys(state.configuration, pluginId);
         const missing = Object.entries(suggestions).filter(([key]) => !Object.hasOwn(settings, key) && !locked.includes(key) && !unsaved.resets.includes(key));
-        if (missing.length > 0) addToDraft(pluginId, { settings: Object.fromEntries(missing) });
-        const saved = savedTogether(pluginId).flatMap((id) => (state.drafts[id] ? [[id, state.drafts[id].edit] as const] : []));
+        const additions = Object.fromEntries(missing);
+        const originalDrafts = state.drafts;
+        const ids = new Set([...savedTogether(pluginId), pluginId]);
+        const saved = [...ids].flatMap((id) => {
+          const draft = state.drafts[id]?.edit;
+          const edit = id === pluginId && missing.length > 0
+            ? mergeEdits(draft ?? NO_EDIT, { settings: additions })
+            : draft;
+          return edit === undefined || isEmptyEdit(edit) ? [] : [[id, edit] as const];
+        });
         if (saved.length === 0) return;
         const began = clock;
+        previewSequence += 1;
         const result = await put(session, saved);
         if (session !== sessionSequence) return;
         if (result.ok) return settleDrafts(saved, began);
         const drafts = { ...state.drafts };
-        for (const [id] of saved) if (drafts[id]) drafts[id] = { ...drafts[id], message: result.message, ...(result.conflicts ? { conflicts: ownConflicts(id, result.conflicts) } : {}) };
+        // An untouched suggestion belongs to the attempt, never to the person's draft.
+        for (const [id] of saved) {
+          const current = drafts[id];
+          if (originalDrafts[id] && !current) continue;
+          drafts[id] = { edit: current?.edit ?? NO_EDIT, message: result.message, conflicts: result.conflicts ? ownConflicts(id, result.conflicts) : (current?.conflicts ?? []) };
+        }
         emit({ drafts });
       });
+    },
+
+    undoDraftSetting(pluginId, key) {
+      const draft = state.drafts[pluginId];
+      if (!draft) return;
+      const edit = settleEdit(draft.edit, { ...NO_EDIT, resets: [key] }, () => false);
+      editedAt.set(`${pluginId}/${key}`, ++clock);
+      setDraft(pluginId, isEmptyEdit(edit) ? null : { ...draft, edit, message: null });
+      void preview();
     },
 
     discard(pluginId) {

@@ -16,6 +16,7 @@ import { render, stubGlobal } from "../../../test/render";
 import { getKiroshiActivation } from "./activation.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 import { pluginSettings } from "./settings-parts.tsx";
+import validation from "./settings-validation.fixture.json";
 import { KiroshiPluginsNavItem, KiroshiPluginsSettingsPage } from "./settings-page.tsx";
 import { KiroshiSidebarLine } from "./sign-in.tsx";
 import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
@@ -96,9 +97,10 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [], waitingServers: world.waiting });
     if (pathname === "/api/plugins") return json({ plugins: world.plugins });
     if (pathname === "/api/configuration/preview" || pathname === "/api/configuration/personal") {
-      const { layers } = JSON.parse(String(init?.body)) as { layers: typeof world.layers };
+      const { expectedRevision, layers } = JSON.parse(String(init?.body)) as { expectedRevision?: number; layers: typeof world.layers };
       const conflicts = world.validate(layers);
       if (pathname.endsWith("/preview")) return json({ conflicts });
+      if (expectedRevision !== world.revision) return json({ error: { message: "Personal settings changed." } }, 409);
       if (conflicts.length > 0) return json({ error: { message: "The settings are not valid.", conflicts } }, 422);
       world.conflicts = [];
       world.layers = layers;
@@ -556,9 +558,11 @@ const identity = {
       projects: { type: "array", title: "Projects", items: { type: "object", properties: {
         project: { type: "string", title: "Project" },
         retries: { type: "integer", title: "Retries" },
+        contact: { type: "string", title: "Contact", format: "email" },
         verify: { type: "boolean", title: "Verify commits" },
         mode: { type: "string", title: "Mode", enum: ["Automatic", "Manual"] },
       } } },
+      topics: { type: "array", title: "Topics", items: { type: "string" } },
       policy: { type: "boolean", title: "Always sign commits" },
       mode: { type: "string", title: "When to choose an identity", enum: ["On open", "Manually"] },
     },
@@ -574,6 +578,16 @@ async function signInWithIdentity() {
 
 const identityValues = () => controller.world.layers.at(-1)?.plugins[IDENTITY]?.settings;
 const writes = () => controller.world.requests.filter((request) => request.startsWith("PUT /api/configuration/personal"));
+
+/** The contract test checks this fixture against the same evaluator the Controller uses. */
+function useControllerRefusals() {
+  controller.world.validate = (layers) => {
+    const values = layers.at(-1)?.plugins[IDENTITY]?.settings ?? {};
+    return Object.entries(validation.conflicts)
+      .filter(([key, { value }]) => JSON.stringify(values[key]) === JSON.stringify(value))
+      .map(([, { conflict }]) => conflict);
+  };
+}
 
 it("shows account suggestions without storing them and saves them together only on request", async () => {
   await signInWithIdentity();
@@ -630,25 +644,21 @@ it("uses the host's read-only row when a custom section manages a locked setting
 
 it("checks text formats and a whole-value pattern, keeps the Controller message at the field, and trims pasted text", async () => {
   await signInWithIdentity();
-  const problems = { email: "Enter an email address.", address: "Enter an address with its scheme.", sshKey: KEY_HINT };
-  controller.world.validate = (layers) => {
-    const values = layers.at(-1)?.plugins[IDENTITY]?.settings ?? {};
-    return Object.entries(problems).filter(([key]) => typeof values[key] === "string" && values[key].startsWith("bad"))
-      .map(([setting, message]) => ({ code: "invalid_setting_value", layerName: "Personal", pluginId: IDENTITY, setting, message }));
-  };
+  useControllerRefusals();
+  const { email: emailProblem, address: addressProblem, sshKey: keyProblem } = validation.conflicts;
   await using screen = await openSettings(IDENTITY_PATH);
   const email = screen.getByRole("textbox", { name: "Default email" });
   const address = screen.getByRole("textbox", { name: "Documentation address" });
   const key = screen.getByRole("textbox", { name: "SSH public key" });
-  await email.fill("bad address");
+  await email.fill(emailProblem.value);
   await userEvent.tab();
-  await address.fill("bad address");
+  await address.fill(addressProblem.value);
   await userEvent.tab();
-  await key.fill("bad prefix ssh-ed25519 AAAA sample");
+  await key.fill(keyProblem.value);
   await userEvent.tab();
 
   await expect.element(screen.getByRole("alert").filter({ hasText: KEY_HINT })).toBeVisible();
-  for (const [setting, message] of Object.entries(problems)) {
+  for (const { conflict: { setting, message } } of [emailProblem, addressProblem, keyProblem]) {
     const row = screen.container.querySelector(`[data-kiroshi-setting="${setting}"]`)!;
     expect(row.querySelector("[role=alert]")?.textContent).toContain(message);
     expect(row.querySelector("[aria-invalid=true]")).not.toBeNull();
@@ -678,13 +688,21 @@ it("adds, renames and removes a row in an object with named text entries", async
   await screen.getByRole("button", { name: "Add an entry to Email overrides" }).click();
   const host = screen.getByRole("textbox", { name: "Owner or host", exact: true });
   const email = screen.getByRole("textbox", { name: "Email", exact: true });
+  await expect.element(host).toHaveFocus();
   await host.fill("northwind");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Enter a value for “Email”.")).toBeVisible();
+  await expect.element(host).toHaveValue("northwind");
+  await expect.element(email).toHaveAttribute("aria-invalid", "true");
+  expect(writes()).toHaveLength(0);
   await email.fill("ana@northwind.example");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({ northwind: "ana@northwind.example" }));
+  await expect.element(email).toHaveFocus();
   await host.fill("git.example.com");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({ "git.example.com": "ana@northwind.example" }));
+  await expect.element(host).toHaveFocus();
   await screen.getByRole("button", { name: "Remove git.example.com from Email overrides" }).click();
   await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({}));
 });
@@ -694,7 +712,10 @@ it("edits scalar members in each array item as a group and removes only the chos
   await using screen = await openSettings(IDENTITY_PATH);
   const add = screen.getByRole("button", { name: "Add an item to Projects" });
   await add.click();
-  await add.click();
+  expect(writes()).toHaveLength(0);
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()?.name).toBe("Ana Lee"));
+  expect(identityValues()?.projects).toBeUndefined();
   const project = screen.getByRole("textbox", { name: "Project, item 1" });
   await project.fill("Northwind");
   await userEvent.keyboard("{Enter}");
@@ -704,7 +725,89 @@ it("edits scalar members in each array item as a group and removes only the chos
   await screen.getByRole("switch", { name: "Verify commits, item 1" }).click();
   await screen.getByRole("combobox", { name: "Mode, item 1" }).click();
   await screen.getByRole("option", { name: "Manual", exact: true }).click();
-  await vi.waitFor(() => expect(identityValues()?.projects).toEqual([{ project: "Northwind", retries: 3, verify: true, mode: "Manual" }, {}]));
+  expect(identityValues()?.projects).toBeUndefined();
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()?.projects).toEqual([{ project: "Northwind", retries: 3, verify: true, mode: "Manual" }]));
+
+  await add.click();
+  await screen.getByRole("textbox", { name: "Project, item 2" }).fill("New project");
+  await userEvent.keyboard("{Enter}");
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()?.projects).toHaveLength(2));
   await screen.getByRole("button", { name: "Remove item 2 from Projects" }).click();
   await vi.waitFor(() => expect(identityValues()?.projects).toEqual([{ project: "Northwind", retries: 3, verify: true, mode: "Manual" }]));
+});
+
+
+it("restores an edited suggestion on undo and lets the user decline a second suggestion", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const name = screen.getByRole("textbox", { name: "Name", exact: true });
+  const email = screen.getByRole("textbox", { name: "Default email" });
+  await name.fill("Ana Rivera");
+  await userEvent.tab();
+  await screen.getByRole("button", { name: "Undo my change: Name" }).click();
+  await expect.element(name).toHaveValue("Ana Lee");
+  await email.fill("");
+  await userEvent.tab();
+  await expect.element(email).toHaveValue("");
+  expect(writes()).toHaveLength(0);
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()).toEqual({ policy: false, mode: "Manually", name: "Ana Lee" }));
+});
+
+it("clears saved formatted and patterned values", async () => {
+  await signInWithIdentity();
+  Object.assign(identityValues()!, { email: "ana@example.com", address: "https://example.com", sshKey: "ssh-ed25519 AAAA sample" });
+  await using screen = await openSettings(IDENTITY_PATH);
+  for (const label of ["Default email", "Documentation address", "SSH public key"]) {
+    await screen.getByRole("textbox", { name: label }).fill("");
+    await userEvent.tab();
+  }
+  await vi.waitFor(() => expect(identityValues()).toEqual({ policy: false, mode: "Manually" }));
+});
+
+it("keeps an untouched suggestion out of the draft after a revision conflict", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const name = screen.getByRole("textbox", { name: "Name", exact: true });
+  const save = screen.getByRole("button", { name: "Save changes", exact: true });
+  await expect.element(name).toHaveValue("Ana Lee");
+  Object.assign(identityValues()!, { name: "Ana Rivera" });
+  controller.world.revision += 1;
+  await save.click();
+  await expect.element(name).toHaveValue("Ana Rivera");
+  await save.click();
+  await vi.waitFor(() => expect(identityValues()).toMatchObject({ name: "Ana Rivera", email: "ana@example.com" }));
+});
+
+it("names and marks only the refused member of the second item", async () => {
+  await signInWithIdentity();
+  Object.assign(identityValues()!, { projects: [{ project: "Storefront" }, {}] });
+  useControllerRefusals();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const contact = screen.getByRole("textbox", { name: "Contact, item 2" });
+  await contact.fill("nobody");
+  await userEvent.tab();
+  await expect.element(screen.getByText(validation.conflicts.projects.conflict.message, { exact: true })).toBeVisible();
+  const row = screen.container.querySelector('[data-kiroshi-setting="projects"]')!;
+  expect([...row.querySelectorAll('[aria-invalid="true"]')]).toEqual([contact.element()]);
+  expect(contact.element().closest("fieldset")?.textContent).toContain(validation.conflicts.projects.conflict.message);
+});
+
+it("shows locked lists, entries and grouped items as readable values", async () => {
+  await signInWithIdentity();
+  Object.assign(controller.world.teamSettings[IDENTITY]!, {
+    topics: ["Build", "Deploy"],
+    aliases: { "git.example.com": "team@example.com" },
+    projects: [{ project: "Storefront", retries: 2 }],
+  });
+  controller.world.locked[IDENTITY] = ["policy", "topics", "aliases", "projects"];
+  await using screen = await openSettings(IDENTITY_PATH);
+  await expect.element(screen.getByText("git.example.com: team@example.com")).toBeVisible();
+  await expect.element(screen.getByText("Project: Storefront")).toBeVisible();
+  await expect.element(screen.getByText("Retries: 2")).toBeVisible();
+  const row = screen.container.querySelector('[data-kiroshi-setting="topics"]')!;
+  expect(row.textContent).toContain("Build\nDeploy");
+  expect(row.querySelector("button, input, textarea")).toBeNull();
 });

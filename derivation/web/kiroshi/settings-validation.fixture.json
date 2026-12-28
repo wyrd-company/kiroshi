@@ -1,0 +1,90 @@
+{
+  "pluginId": "commit-identity",
+  "schema": {
+    "settings": {
+      "email": {
+        "type": "string",
+        "format": "email"
+      },
+      "address": {
+        "type": "string",
+        "format": "uri"
+      },
+      "sshKey": {
+        "type": "string",
+        "format": "multiline",
+        "pattern": "ssh-ed25519 \\S+( .*)?",
+        "patternHint": "Paste the public key from the file that ends in .pub."
+      },
+      "projects": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "contact": {
+              "type": "string",
+              "format": "email"
+            }
+          }
+        }
+      }
+    }
+  },
+  "conflicts": {
+    "email": {
+      "value": "bad address",
+      "conflict": {
+        "code": "invalid_setting_value",
+        "layerId": "personal",
+        "layerName": "Personal",
+        "layerKind": "personal",
+        "pluginId": "commit-identity",
+        "setting": "email",
+        "message": "Setting \"email\" on \"commit-identity\" from layer \"Personal\" must be an email address."
+      }
+    },
+    "address": {
+      "value": "bad address",
+      "conflict": {
+        "code": "invalid_setting_value",
+        "layerId": "personal",
+        "layerName": "Personal",
+        "layerKind": "personal",
+        "pluginId": "commit-identity",
+        "setting": "address",
+        "message": "Setting \"address\" on \"commit-identity\" from layer \"Personal\" must be an address with its scheme, such as https://example.com."
+      }
+    },
+    "sshKey": {
+      "value": "bad prefix ssh-ed25519 AAAA sample",
+      "conflict": {
+        "code": "invalid_setting_value",
+        "layerId": "personal",
+        "layerName": "Personal",
+        "layerKind": "personal",
+        "pluginId": "commit-identity",
+        "setting": "sshKey",
+        "message": "Setting \"sshKey\" on \"commit-identity\" from layer \"Personal\" does not have the form it needs. Paste the public key from the file that ends in .pub."
+      }
+    },
+    "projects": {
+      "value": [
+        {
+          "project": "Storefront"
+        },
+        {
+          "contact": "nobody"
+        }
+      ],
+      "conflict": {
+        "code": "invalid_setting_value",
+        "layerId": "personal",
+        "layerName": "Personal",
+        "layerKind": "personal",
+        "pluginId": "commit-identity",
+        "setting": "projects",
+        "message": "\"contact\" of item 2 of setting \"projects\" on \"commit-identity\" from layer \"Personal\" must be an email address."
+      }
+    }
+  }
+}

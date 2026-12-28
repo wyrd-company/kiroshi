@@ -288,6 +288,8 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
         const suggested = Object.hasOwn(suggestions, key);
         const value = Object.hasOwn(values, key) ? values[key] : undefined;
         const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
+        const personal = isPersonal(layers, pluginId, key);
+        const canRestoreSuggestion = !personal && !unsaved.resetPlugin && suggestedSettingValue(field, activation.user) !== undefined;
         return (
           <SettingFieldRow
             key={key}
@@ -303,11 +305,13 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
             conflicts={conflicts.filter((conflict) => conflict.setting === key)}
             disabled={disabled}
             onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: suggested || stage === true })}
-            onReset={
-              Object.hasOwn(unsaved.settings, key) || (isPersonal(layers, pluginId, key) && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
-                ? () => void controls.edit(pluginId, { resets: [key] })
-                : undefined
-            }
+            onClear={() => void controls.edit(pluginId, { resets: [key] }, { stage: suggested })}
+            onReset={Object.hasOwn(unsaved.settings, key) || (canRestoreSuggestion && changed) || (personal && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
+              ? () => {
+                  if (canRestoreSuggestion) controls.undoDraftSetting(pluginId, key);
+                  else void controls.edit(pluginId, { resets: [key] });
+                }
+              : undefined}
           />
         );
       })}

@@ -20,6 +20,8 @@ interface FieldProps {
   readonly value: unknown;
   readonly disabled: boolean;
   readonly invalid: boolean;
+  readonly conflicts?: readonly Conflict[];
+  readonly onClear?: (() => void) | undefined;
   readonly onChange: (value: unknown, stage?: boolean) => void;
 }
 
@@ -88,12 +90,15 @@ function refusesText(schema: SettingSchema, value: string): boolean {
   return schema.pattern !== undefined && !wholeValue(schema.pattern).test(value);
 }
 
-function TextField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+function TextField({ label, schema, value, disabled, invalid, onChange, onClear }: FieldProps) {
   const saved = value === undefined ? "" : show(value);
   const [draft, setDraft] = useState<string | null>(null);
   const commit = (text: string) => {
     const next = text.trim();
-    if (next !== saved) onChange(next, refusesText(schema, next));
+    if (next === saved) return;
+    const refused = refusesText(schema, next);
+    if (next === "" && onClear && (refused || schema.suggest)) onClear();
+    else onChange(next, refused);
   };
   const common = {
     size: "sm" as const,
@@ -264,7 +269,7 @@ function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
     if (entry === undefined) keyInput.current?.focus();
   }, [entry]);
   const [draft, setDraft] = useState<readonly [string, string] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ input: "key" | "value"; message: string } | null>(null);
   const key = draft?.[0] ?? entry?.[0] ?? "";
   const text = draft?.[1] ?? (entry === undefined ? "" : show(entry[1]));
   const set = (next: readonly [string, string]) => {
@@ -276,15 +281,20 @@ function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
     const name = draft[0] === entry?.[0] ? draft[0] : draft[0].trim();
     const value = draft[1] === entry?.[1] ? draft[1] : draft[1].trim();
     if (name === "") {
-      if (entry !== undefined || value !== "") setProblem(`Enter a value for “${names.key.title}”.`);
-    } else if (entry !== undefined || value !== "" || !names.value.format || names.value.format === "multiline") {
-      if (rename(name, value)) setDraft(null);
-      else setProblem("Use a different name. This one is already in the list.");
+      if (entry !== undefined || value !== "") setProblem({ input: "key", message: `Enter a value for “${names.key.title}”.` });
+    } else if (entry === undefined && value === "") {
+      setProblem({ input: "value", message: `Enter a value for “${names.value.title}”.` });
+    } else if (rename(name, value)) {
+      setDraft(null);
+      setProblem(null);
+    } else {
+      setProblem({ input: "key", message: "Use a different name. This one is already in the list." });
     }
   };
   const valueProps = {
     id: valueId, value: text, disabled, size: "sm" as const, spellCheck: false,
-    "aria-invalid": invalid || undefined,
+    "aria-invalid": invalid || problem?.input === "value" || undefined,
+    "aria-describedby": problem?.input === "value" ? `${valueId}-error` : undefined,
   };
   return (
     <div
@@ -313,8 +323,8 @@ function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
           spellCheck={false}
           value={key}
           disabled={disabled}
-          aria-invalid={!!problem || undefined}
-          aria-describedby={problem ? `${keyId}-error` : undefined}
+          aria-invalid={problem?.input === "key" || undefined}
+          aria-describedby={problem?.input === "key" ? `${keyId}-error` : undefined}
           onChange={(event) => set([event.target.value, text])}
         />
       </div>
@@ -329,7 +339,7 @@ function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
       <Button type="button" size="icon-sm" variant="ghost-muted" aria-label={key ? `Remove ${key} from ${label}` : `Remove new entry from ${label}`} disabled={disabled} onClick={remove}>
         <XIcon className="size-4" />
       </Button>
-      {problem ? <p id={`${keyId}-error`} className="col-span-full text-xs text-destructive-foreground" role="alert">{problem}</p> : null}
+      {problem ? <p id={`${problem.input === "key" ? keyId : valueId}-error`} className="col-span-full text-xs text-destructive-foreground" role="alert">{problem.message}</p> : null}
     </div>
   );
 }
@@ -347,33 +357,26 @@ function EntriesField({ label, schema, value, disabled, invalid, onChange }: Fie
   };
   return (
     <div className="space-y-3 pb-2">
-      {entries.map((entry) => (
+      {(adding ? [...entries, undefined] : entries).map((entry, index) => (
         <EntryRow
-          key={entry[0]}
+          key={index}
           names={names}
           entry={entry}
           label={label}
           disabled={disabled}
           invalid={invalid}
-          rename={(key, text) => rename(entry[0], key, text)}
-          remove={() => onChange(Object.fromEntries(entries.filter(([key]) => key !== entry[0])))}
-        />
-      ))}
-      {adding ? (
-        <EntryRow
-          names={names}
-          entry={undefined}
-          label={label}
-          disabled={disabled}
-          invalid={invalid}
           rename={(key, text) => {
-            if (!rename(undefined, key, text)) return false;
-            setAdding(false);
+            if (!rename(entry?.[0], key, text)) return false;
+            if (entry === undefined) setAdding(false);
             return true;
           }}
-          remove={() => setAdding(false)}
+          remove={() => {
+            if (entry === undefined) setAdding(false);
+            else onChange(Object.fromEntries(entries.filter((_, at) => at !== index)));
+          }}
         />
-      ) : (
+      ))}
+      {adding ? null : (
         <Button type="button" size="sm" variant="outline" aria-label={`Add an entry to ${label}`} disabled={disabled} onClick={() => setAdding(true)}>
           <PlusIcon /> Add an entry
         </Button>
@@ -382,46 +385,102 @@ function EntriesField({ label, schema, value, disabled, invalid, onChange }: Fie
   );
 }
 
-function ItemGroupsField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+/** The Controller's value messages identify grouped members by key and one-based item number. */
+function groupMember(conflict: Conflict): { key: string; index: number } | null {
+  if (conflict.code !== "invalid_setting_type" && conflict.code !== "invalid_setting_value") return null;
+  const match = /^"([A-Za-z][A-Za-z0-9._-]*)"(?: \(.*\))? of item (\d+) of setting "/u.exec(conflict.message);
+  return match ? { key: match[1]!, index: Number(match[2]) - 1 } : null;
+}
+
+function ItemGroupsField({ label, schema, value, disabled, conflicts = [], onChange }: FieldProps) {
   const items: readonly unknown[] = Array.isArray(value) ? value : [];
   const members = Object.entries(schema.items!.properties!);
+  const [adding, setAdding] = useState(false);
   return (
     <div className="space-y-3 pb-2">
-      {items.map((item, index) => (
-        <fieldset key={index} className="min-w-0 space-y-2 rounded-md border p-2.5">
-          <legend className="px-1 text-xs font-medium">{`Item ${index + 1}`}</legend>
-          {members.map(([key, rules]) => {
-            const memberLabel = rules.title ?? key;
-            const fields = record(item);
-            const { Field } = fieldFor(rules);
-            const hint = [rules.description, limits(rules), rules.patternHint].filter(Boolean).join(" ");
-            return (
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2" key={key}>
-                <div className="min-w-0 grow basis-24 wrap-anywhere text-sm">
-                  <p>{memberLabel}</p>
-                  {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      {(adding ? [...items, {}] : items).map((item, index) => {
+        const pending = index === items.length;
+        const fields = record(item);
+        return (
+          <fieldset key={index} className="min-w-0 space-y-2 rounded-md border p-2.5">
+            <legend className="px-1 text-xs font-medium">{`Item ${index + 1}`}</legend>
+            {members.map(([key, rules]) => {
+              const memberLabel = rules.title ?? key;
+              const { Field } = fieldFor(rules);
+              const problems = conflicts.filter((conflict) => {
+                const member = groupMember(conflict);
+                return member?.key === key && member.index === index;
+              });
+              const hint = [rules.description, limits(rules), rules.patternHint].filter(Boolean).join(" ");
+              return (
+                <div key={key}>
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 grow basis-24 wrap-anywhere text-sm">
+                      <p>{memberLabel}</p>
+                      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+                    </div>
+                    <Field
+                      label={`${memberLabel}, item ${index + 1}`}
+                      schema={rules}
+                      value={Object.hasOwn(fields, key) ? fields[key] : undefined}
+                      disabled={disabled}
+                      invalid={problems.length > 0}
+                      onClear={() => onChange(items.with(index, Object.fromEntries(Object.entries(fields).filter(([member]) => member !== key))))}
+                      onChange={(next, stage) => {
+                        const updated = { ...fields, [key]: next };
+                        if (pending) {
+                          onChange([...items, updated], true);
+                          setAdding(false);
+                        } else {
+                          onChange(items.with(index, updated), stage);
+                        }
+                      }}
+                    />
+                  </div>
+                  <ConflictList conflicts={problems} />
                 </div>
-                <Field
-                  label={`${memberLabel}, item ${index + 1}`}
-                  schema={rules}
-                  value={Object.hasOwn(fields, key) ? fields[key] : undefined}
-                  disabled={disabled}
-                  invalid={invalid}
-                  onChange={(next, stage) => onChange(items.with(index, { ...fields, [key]: next }), stage)}
-                />
-              </div>
-            );
-          })}
-          <Button type="button" size="sm" variant="ghost-muted" aria-label={`Remove item ${index + 1} from ${label}`} disabled={disabled} onClick={() => onChange(items.filter((_, at) => index !== at))}>
-            <XIcon className="size-4" /> Remove item
-          </Button>
-        </fieldset>
-      ))}
-      <Button type="button" size="sm" variant="outline" aria-label={`Add an item to ${label}`} disabled={disabled} onClick={() => onChange([...items, {}])}>
+              );
+            })}
+            <Button type="button" size="sm" variant="ghost-muted" aria-label={`Remove item ${index + 1} from ${label}`} disabled={disabled} onClick={() => {
+              if (pending) setAdding(false);
+              else onChange(items.filter((_, at) => index !== at));
+            }}>
+              <XIcon className="size-4" /> Remove item
+            </Button>
+          </fieldset>
+        );
+      })}
+      <Button type="button" size="sm" variant="outline" aria-label={`Add an item to ${label}`} disabled={disabled || adding} onClick={() => setAdding(true)}>
         <PlusIcon /> Add an item
       </Button>
     </div>
   );
+}
+
+const readableValue = (value: unknown): string => {
+  if (value === undefined) return "Not set";
+  if (typeof value === "boolean") return value ? "On" : "Off";
+  if (Array.isArray(value)) return value.map(readableValue).join("\n");
+  if (value !== null && typeof value === "object") return Object.entries(value).map(([key, entry]) => `${key}: ${readableValue(entry)}`).join("\n");
+  return String(value);
+};
+
+function LockedValue({ schema, value }: Pick<FieldProps, "schema" | "value">) {
+  const itemProperties = schema.items?.properties;
+  if (itemProperties && Array.isArray(value) && value.length > 0) {
+    return (
+      <ul className="mt-1 space-y-2 text-sm">
+        {value.map((item, index) => (
+          <li className="whitespace-pre-wrap wrap-anywhere" dir="auto" key={index}>
+            <p className="font-medium">{`Item ${index + 1}`}</p>
+            {Object.entries(record(item)).map(([key, entry]) => <p key={key}>{`${Object.hasOwn(itemProperties, key) ? (itemProperties[key]!.title ?? key) : key}: ${readableValue(entry)}`}</p>)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const shown = readableValue(value);
+  return <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm" dir="auto">{shown || (typeof value === "string" ? "Empty" : "None")}</p>;
 }
 
 const isScalar = (type: string | undefined): boolean => type === "string" || type === "number" || type === "integer";
@@ -468,8 +527,9 @@ export function SettingFieldRow({
   conflicts,
   disabled,
   onChange,
+  onClear,
   onReset,
-}: Pick<FieldProps, "schema" | "value" | "disabled" | "onChange"> & {
+}: Pick<FieldProps, "schema" | "value" | "disabled" | "onChange" | "onClear"> & {
   readonly settingKey: string;
   readonly source: LayerSource | undefined;
   readonly severalLayers: boolean;
@@ -492,12 +552,16 @@ export function SettingFieldRow({
         data-kiroshi-setting={settingKey}
         status={<span className="inline-flex items-center gap-1" data-kiroshi-setting-source=""><LockIcon aria-hidden="true" className="size-3" /> Set by your team</span>}
       >
-        <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm" dir="auto">{value === undefined ? "Not set" : typeof value === "boolean" ? value ? "On" : "Off" : show(value)}</p>
+        <LockedValue schema={schema} value={value} />
         <ConflictList conflicts={conflicts} />
       </SettingsRow>
     );
   }
-  const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={conflicts.length > 0} onChange={onChange} />;
+  const generalConflicts = Field === ItemGroupsField ? conflicts.filter((conflict) => {
+    const member = groupMember(conflict);
+    return !member || !Array.isArray(value) || !Object.hasOwn(value, member.index) || !Object.hasOwn(schema.items!.properties!, member.key);
+  }) : conflicts;
+  const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={generalConflicts.length > 0} conflicts={conflicts} onClear={onClear} onChange={onChange} />;
   const from = unsaved ? "Not saved yet" : suggested ? "From your sign-in." : source ? sourceLabel(source, severalLayers) : null;
   const hint = schema.patternHint;
   const shownHint = hint && conflicts.every(({ message }) => !message.includes(hint)) ? hint : undefined;
@@ -529,7 +593,7 @@ export function SettingFieldRow({
                 </InlineButton>
               </>
             ) : null}
-            <ConflictList conflicts={conflicts} />
+            <ConflictList conflicts={generalConflicts} />
           </>
         ) : null
       }
