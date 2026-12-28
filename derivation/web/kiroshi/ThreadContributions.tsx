@@ -41,7 +41,7 @@ import {
   type RightPanelSurface,
 } from "../../rightPanelStore";
 
-type Point = "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button";
+type Point = "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button" | "message-check";
 
 export const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",
@@ -78,6 +78,7 @@ export function ContributionView<P extends Point>({
   onFocusLeave,
   onStateChange,
   settingsCalls,
+  checkCalls,
   quiet = false,
 }: {
   contribution: RegisteredContribution<P>;
@@ -88,6 +89,8 @@ export function ContributionView<P extends Point>({
   onStateChange?: ((state: ContributionState) => void) | undefined;
   /** The settings writes only a settings section can make. */
   settingsCalls?: PluginSettingsHostCalls | undefined;
+  /** What only a message check can do with its choices and the kept message. */
+  checkCalls?: Pick<HostByPoint["message-check"], "show" | "send"> | undefined;
   /** Leaves a failure to the plugin's page in Settings, for what shows without the person opening it. */
   quiet?: boolean;
 }) {
@@ -111,6 +114,8 @@ export function ContributionView<P extends Point>({
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
         ...settingsCalls,
+        // What a message says is not the business of the plugin that checks it.
+        ...(checkCalls ? { ...checkCalls, readComposerText: undefined, insertComposerText: undefined } : {}),
       } as HostByPoint[P],
       onStateChange: (next) => {
         latestState = next;

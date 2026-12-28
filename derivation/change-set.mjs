@@ -6,6 +6,7 @@
 // instead of matching somewhere else. Every edit must still leave the stock behavior in place.
 
 import { composerEdits } from "./composer-changes.mjs";
+import { messageCheckChanges } from "./message-check-changes.mjs";
 import { threadContributionEdits } from "./thread-contributions.mjs";
 import { settingsChanges } from "./settings-changes.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
@@ -193,6 +194,7 @@ export default {
     },
     ...threadContributionEdits,
     ...composerEdits,
+    ...messageCheckChanges,
     ...sidebarChanges,
     ...settingsChanges,
     ...signInChanges,

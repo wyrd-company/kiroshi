@@ -4,6 +4,7 @@
 // can import the app.
 import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ShellStreamItem } from "@t3tools/contracts/orchestrationV2";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -47,12 +48,17 @@ export const teamExample = () =>
     work: { shipping: "feature", address: "fix", coupons: "feature", invoice: "feature", refunds: "fix", ledger: "upkeep", dates: "upkeep", guide: "upkeep" },
   });
 
+type Capabilities = Partial<ServerConfig["environment"]["capabilities"]>;
 let shells: ReadonlyMap<string, TeamThread> = new Map();
+let capabilities: Capabilities = {};
 
-/** Sets the threads that the connection serves. */
-export function serveTeam(threads: readonly TeamThread[]): void {
+/** Sets the threads that the connection serves, and what the T3 Code server can do beside the usual. */
+export function serveTeam(threads: readonly TeamThread[], more: Capabilities = {}): void {
   shells = new Map(threads.map((thread) => [thread.id, thread]));
+  capabilities = more;
 }
+
+const capable = <Config extends Pick<ServerConfig, "environment">>(config: Config): Config => ({ ...config, environment: { ...config.environment, capabilities: { ...config.environment.capabilities, ...capabilities } } });
 
 const placed = (thread: Shell): Shell => {
   const team = shells.get(thread.id);
@@ -73,6 +79,8 @@ export const teamDriver: FakeDriver = {
         ...lease,
         session: {
           ...lease.session,
+          initialConfig: lease.session.initialConfig.pipe(Effect.map(capable)),
+          subscribeServerConfig: () => lease.session.subscribeServerConfig().pipe(Stream.map((event) => ("config" in event ? { ...event, config: capable(event.config) } : event) as typeof event)),
           client: new Proxy(lease.session.client, {
             get: (client, method) => {
               const call = Reflect.get(client, method) as (input: unknown) => Stream.Stream<OrchestrationV2ShellStreamItem>;
