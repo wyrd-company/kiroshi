@@ -204,7 +204,7 @@ A service owner sees the step on [your plugin's page](manage-plugins-and-policie
 - **Kiroshi alone runs the check,** once your plugin runs in a place, again when the server or its Agent was away, and when an owner asks. A call, a job, a trigger or another plugin cannot name the operation, and it cannot have a `tool`.
 - **It gets `{}` as `input` and no user and no thread.** Its `access` is empty, `thread` is `none`, and every host operation it asks for is `denied`.
 - **It sees the server as Kiroshi does.** Its `PATH`, home folder and account are those of the Agent that runs there, which can differ from those of a terminal. A program that your command installs into a folder outside the Agent's `PATH` is not found, so look in that folder as well, or say in the `text` what to start again.
-- **It has 10 seconds.** Only look, and change nothing: it runs again and again. When it throws or takes longer, your plugin goes on working and the page says why Kiroshi cannot tell what is left. It ends earlier when the server or its Agent goes away, and runs again when they are back.
+- **It has 10 seconds.** Only look, and change nothing: it runs again and again. It runs beside people's calls on the same machine, so keep it light, such as looking for a file or a program. When it throws or takes longer, your plugin goes on working and the page says why Kiroshi cannot tell what is left. It ends earlier when the server or its Agent goes away, and runs again when they are back.
 
 ## 3. Implement frontend contributions (optional)
 
