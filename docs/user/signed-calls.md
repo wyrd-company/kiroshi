@@ -36,7 +36,7 @@ Each is optional and works without the others. A signed call needs no credential
 
 ## 2. Read the call
 
-The Controller sends a `POST` with this JSON, and never lets a plugin set or change anything in it but the `payload`:
+The Controller sends a `POST` with this JSON. Only the `payload` and the choice of one of the declared `actions` come from the plugin. It can set or change nothing else:
 
 ```json
 {
@@ -123,6 +123,7 @@ createServer(async (request, response) => {
   if (call.caller.origin !== "person" || call.caller.place !== "controller") return response.writeHead(403).end();
   // The call is this person's.
   const { issuer, subject, name } = call.caller.user;
+  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ votedBy: name }));
 });
 ```
 

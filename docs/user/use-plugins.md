@@ -107,6 +107,8 @@ A plugin that is on also needs your permission before it runs. Its page asks for
 
 **What it can do** lists what you allowed. **Stop allowing** takes it back and stops the plugin's running work. While a plugin is off, you find **Allow** there too, so you can allow it before you turn it on. A permission marked **Optional** has a button of its own, and the plugin works without it.
 
+**Run another plugin** lets a plugin use another one as you do, with everything you allowed that one, and what it does there counts as done by you. With a name in brackets, such as **Run another plugin (example.votes)**, it is that plugin alone. Without a name it is every plugin you use, also those that you turn on later.
+
 **About** names the version, who published it and every place it runs. A place where it does not run says why.
 
 ## Plugins that run on your T3 Code servers
