@@ -304,7 +304,7 @@ For the Controller itself, send `{ "kind": "controller" }` as the target. Kirosh
 ### Versions Kiroshi refuses
 
 - **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
-- **A version from somewhere else than the installed plugin,** also under **Advanced** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. What you required, locked and set for owners has to be set again then.
+- **A version from somewhere else than the installed plugin,** also under **Advanced** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. Then set again what you required of people, what you locked, the owner settings, and where it runs. What people set, allowed and saved comes back.
 - **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
 - **A version that is not meant for a place it runs on,** such as one for the Controller alone while the plugin also runs on servers (`incompatible_upgrade`, naming each Agent). Choose where the plugin runs first, or update it on its page, which asks you.
 - **A version whose settings schema contradicts the latest team base** (`incompatible_upgrade`): a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer names the conflict.
@@ -379,7 +379,7 @@ If a base update conflicts with a user's personal layers, Kiroshi keeps that use
 ## 4. Replace a faulty version or remove a plugin
 
 - **Versions only go forward:** there is no way back to an earlier version. When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
-- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first. Kiroshi also clears what you required, locked and set as owner settings for the plugin. The team's other values for it stay, and apply when you add it again.
+- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first. Kiroshi also clears what you required, locked and set as owner settings for the plugin, and where it runs. When you add the plugin again, set these again. What people set, allowed and saved comes back, and so do the other values that you set for everyone.
 
 ## Verify the setup
 
