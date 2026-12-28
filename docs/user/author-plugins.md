@@ -159,6 +159,8 @@ When your backend calls a service that needs a credential, declare the service i
 
 The connection's full name is your plugin's ID, a dot and this name, such as `example.tracker.issues`. Ask for the access `connection.call:example.tracker.issues`, and name the connection the same way in the call. A service owner enters the service's address and credential, which only your plugin can use. Kiroshi adds the credential to the request and does not give it to your plugin. A call answers `denied` until there is an address, and `backend_failed` when Kiroshi cannot read the credential. Declaring connections needs `backendContract` 1.4.
 
+When the service keeps some actions for people, have Kiroshi state in each call whether a person began it, and sign the call. [Check who began a call to your service](signed-calls.md) shows both sides.
+
 ## 3. Implement frontend contributions (optional)
 
 Export a self-contained ES module whose default export conforms to `FrontendPluginDefinition` with zero runtime imports of upstream T3 Code modules, Node built-ins, or credentials. Supported extension points:

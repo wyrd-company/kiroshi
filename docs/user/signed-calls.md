@@ -32,7 +32,7 @@ Declare the service in `kiroshi.connections` of the plugin's `package.json`, wit
 | `personOnly` | The connection serves only calls that a person began. Others are refused before they leave Kiroshi |
 | `controllerOnly` | The connection serves only calls that ran on the Controller all the way, and not on a T3 Code server, where coding agents run too |
 
-Each is optional and works without the others. A signed call needs no credential: a service owner enters the service's address and nothing else. The plugin asks for the access `connection.call:<plugin ID>.<name>` and makes the call as [every connection](author-plugins.md#keep-secrets-out-of-settings-and-stored-data) does. When the connection does not serve a call, the plugin gets the error `denied` with a message that says why.
+Each is optional and works without the others. A signed call needs no credential: a service owner enters the service's address and nothing else. The Controller sends every signed call itself, also for a plugin that runs on a T3 Code server, so the Controller has to reach that address. The plugin asks for the access `connection.call:<plugin ID>.<name>` and makes the call as [every connection](author-plugins.md#keep-secrets-out-of-settings-and-stored-data) does. When the connection does not serve a call, the plugin gets the error `denied` with a message that says why.
 
 ## 2. Read the call
 
@@ -66,7 +66,7 @@ A later Kiroshi can add members. Ignore those that you do not know.
 
 ## 3. Check the signature
 
-Two headers come with the call. `Kiroshi-Signing-Key` has the fingerprint of the Controller's key, the one that `kiroshi fingerprint` prints. `Kiroshi-Signature` has the ML-DSA-44 signature in base64url. The signed bytes are the text `kiroshi-connection-call-v1`, a line feed, and the body exactly as it arrived.
+Two headers come with the call. `Kiroshi-Signing-Key` has the fingerprint of the Controller's key, the one that `kiroshi fingerprint` prints. `Kiroshi-Signature` has the ML-DSA-44 signature in base64url, about 3,200 characters, which a proxy in front of your service has to let through. The signed bytes are the text `kiroshi-connection-call-v1`, a line feed, and the body exactly as it arrived.
 
 The public key is at `/api/v1/signing-key` of the Controller's address, and reading it needs no credential:
 
@@ -76,7 +76,7 @@ curl -sS -H 'Kiroshi-Api-Version: 1.4' https://kiroshi.example.com/api/v1/signin
 
 It answers with the `algorithm`, the `fingerprint` and the `publicKey`, which is a DER-encoded SubjectPublicKeyInfo in base64url. Read it over HTTPS, because whoever can change this answer can sign calls in its place.
 
-In Node.js 24.6 or later, this checks a call:
+Any library with ML-DSA-44 can check the signature, such as OpenSSL from 3.5. In Node.js from 24.6, this checks a call:
 
 ```js
 import { createPublicKey, verify } from "node:crypto";

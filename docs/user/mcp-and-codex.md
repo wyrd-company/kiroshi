@@ -29,6 +29,7 @@ Replace `<session-token>` with a Kiroshi user session (`kiroshi_`) or an approve
 - Each registered tool is named `<pluginId>__<tool.name>`.
 - A user session (`kiroshi_`) sees only context-free Controller tools (`thread: "none"`, `tool.target: "controller"`).
 - An approved thread session (`kthread_`) sees only the usable tools approved for that exact `(userId, environmentId, threadId)` scope.
+- Every call here counts as an agent's, also one with a user session. A plugin's connection that serves only people refuses it, as [Check who began a call to your service](signed-calls.md#what-it-means-that-a-person-began-a-call) describes.
 
 ## Bind Codex with the local stdio adapter
 

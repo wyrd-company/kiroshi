@@ -1,0 +1,12 @@
+$schema: https://refinery.systems/ontology/risk
+slug: agent-passes-as-a-person
+title: An agent passes as a person to an outside service
+description: >-
+  A [coding agent](../terms/coding-agent.yml) works with a person's access and often on the person's machine. When the Controller tells an outside service that a person began a call that an agent, a job or a trigger began, the agent can do what the service keeps for people, such as raising its own limit. It can come from a nested call that loses who began it, from a plugin that states a caller, from a call that is changed or sent again, or from an agent that reads a person's Kiroshi session or the Controller's signing key.
+categories: [security]
+likelihood: 3
+impact: 4
+response-strategy: mitigate
+response: >-
+  Record the origin once, where a call enters the Controller, and let only the API route for a person's own session say `person`. Test each other way to begin a call, alone and through other plugins, against an outside service that has only the public key: a thread session, the MCP endpoint with a person's own session, a job and a trigger. Test a plugin that states a caller in every place it can write to, a changed body, a changed caller, an old call, a call for another connection, and a permission that is taken back while a call is under way. Keep signed calls off the machines of T3 Code servers. An agent that runs under a person's own account can use the session that the person is signed in with there, and one that runs under the Controller's account can read its key. Nothing in Kiroshi prevents either, so the documentation tells owners to give agents an account of their own and to run the Controller where no agent runs.
+status: open
