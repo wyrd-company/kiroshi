@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // Regenerates the Settings → Plugins media of the user documentation, in unmodified T3 Code Desktop:
 //
-//   node scripts/capture-docs/capture.mjs --build <out>
+//   node scripts/capture-docs/capture.mjs --build <out> --git-identity <package folder>
 //
 // writes settings-plugins.png, settings-plugins.gif and settings-plugin.png in docs/user/assets/. <out> is
-// the `--out` folder of a finished `node scripts/kiroshi-build.mjs build`. It needs Docker and ffmpeg.
+// the `--out` folder of a finished `node scripts/kiroshi-build.mjs build`. The package folder is what
+// `npm pack @wyrd-company/kiroshi-plugin-git-identity` holds. It needs Docker and ffmpeg.
 // Desktop starts a T3 Code server of its own on the host's network. Beside another one, run this in a
 // container and name that container's network with `--network container:<id>`.
 //
 // Everything shown is made up: a Controller, two Agents and an identity provider from the service's test
 // support, the package that docs/user/plugin-settings.md builds, and four that only declare what they are.
+// The last picture shows the real Git Identity.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,12 +26,13 @@ import { createFakeServers } from "../../packages/service/test/support/fake-t3.m
 import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const { values } = parseArgs({ strict: false, options: { build: { type: "string" }, input: { type: "string", default: join(root, "release-inputs/v0.1.18.json") }, network: { type: "string", default: "host" } } });
+const { values } = parseArgs({ strict: false, options: { build: { type: "string" }, "git-identity": { type: "string" }, input: { type: "string", default: join(root, "release-inputs/v0.1.18.json") }, network: { type: "string", default: "host" } } });
 if (!values.build) throw new Error("usage: capture.mjs --build <out> [--input <release input>] [--network <docker network>]");
 const web = join(resolve(values.build), "source/apps/web");
 const { chromium } = createRequire(join(web, "package.json"))("playwright");
 const assets = join(root, "docs/user/assets");
-const IDENTITY = "Ana <ana@work.example.com>";
+const GIT_IDENTITY = "wyrd.git-identity";
+const DETAILS = { name: "Ben Ortiz", defaultEmail: "ben@example.com", emailOverrides: { "acme-shop": "ben@acme-shop.example" }, sshPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample ben@laptop" };
 const SERVERS = { studio: "http://127.0.0.1:45977", "build box": "http://127.0.0.1:45978" };
 export const PEOPLE = {
   ana: { sub: "owner-1", name: "Ana Lee", email: "ana@example.com" },
@@ -132,6 +135,12 @@ export async function startTeam(plugins = PLUGINS) {
     install,
     publish,
     pair,
+    /** Saves a person's own settings of a plugin, as their window does. */
+    async saveOwn(who, id, settings) {
+      const { personal } = (await controller.api("configuration", { session: sessions[who] })).body;
+      const { status, body } = await controller.api("configuration/personal", { method: "PUT", session: sessions[who], body: { expectedRevision: personal.revision, layers: [...personal.layers, { id: "details", name: "Details", plugins: { [id]: { enabled: true, settings } } }] } });
+      if (status !== 200) throw new Error(`The settings were not saved: ${JSON.stringify(body)}`);
+    },
     origin: controller.origin,
     publicKey: loadIdentity(join(scratch, "state")).publicKey,
     /** The browser's half of a sign-in that Desktop started. Returns the code its page shows. */
@@ -239,6 +248,7 @@ export async function listed(page, id, state) {
 }
 
 async function main() {
+  if (!values["git-identity"]) throw new Error("--git-identity <package folder> is missing");
   const team = await startTeam();
   const page = await startDesktop(team);
   page.setDefaultTimeout(10_000);
@@ -267,11 +277,11 @@ async function main() {
   });
   await page.evaluate(() => document.getElementById("capture-pointer").remove());
 
-  await (await listed(page, "example.identity", "On")).getByRole("link").click();
-  const setting = (key) => page.locator(`[data-kiroshi-setting="${key}"]`);
-  await page.getByRole("button", { name: IDENTITY }).click();
-  await setting("defaultIdentity").getByText("Changed by you").waitFor();
-  await page.locator(`button[aria-pressed=true]:has-text("${IDENTITY}")`).waitFor();
+  await team.install({ id: GIT_IDENTITY, directory: () => resolve(values["git-identity"]), on: ["studio"], allowed: ["config.read"] });
+  await team.publish();
+  await team.saveOwn("ben", GIT_IDENTITY, DETAILS);
+  await (await listed(page, GIT_IDENTITY, "On")).getByRole("link").click();
+  await page.locator('[data-kiroshi-setting="sshPublicKey"]').getByText("Changed by you").waitFor();
   await page.evaluate(() => {
     document.activeElement?.blur();
     document.querySelector("[data-settings-page-scroll]").scrollTop = 0;

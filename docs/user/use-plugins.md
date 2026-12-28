@@ -139,7 +139,7 @@ T3 Code does not repeat a failed attempt by itself while nothing has changed.
 
 ## Change a setting
 
-![The page of the Git identity plugin, with its switch, its settings, the identities it found on your machines and what it can do](assets/settings-plugin.png)
+![The page of Git Identity, with its switch and Ben's details: a name, a default email, another email for one owner, and an SSH public key](assets/settings-plugin.png)
 
 Most changes save at once. For a setting only you can set, the plugin may start with your name or email **From your sign-in.** Review or edit those details and choose **Save changes** to keep them.
 

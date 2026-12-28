@@ -126,10 +126,11 @@ When the look of the list or of a plugin's page changes, capture the documentati
 
 ```sh
 node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <out>
-node scripts/capture-docs/capture.mjs --build <out>
+npm pack @wyrd-company/kiroshi-plugin-git-identity --pack-destination <out> && tar -xzf <out>/wyrd-company-kiroshi-plugin-git-identity-*.tgz -C <out>
+node scripts/capture-docs/capture.mjs --build <out> --git-identity <out>/package
 ```
 
-[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and saves a setting of another one. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
+[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and shows the page of the real Git Identity, which the guide uses as its example, with a person's details. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
 
 When the question, the line or the form changes, capture `required-plugin.gif` and `required-plugin.png` again with [`required-setup.mjs`](../scripts/capture-docs/required-setup.mjs), which takes the same options. It adds a required plugin while a person writes a message in Desktop, sets the plugin up, and checks that the window stays as it was:
 
