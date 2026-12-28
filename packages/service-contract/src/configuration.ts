@@ -1127,13 +1127,36 @@ const FORMATS: Readonly<Partial<Record<StringFormat, { readonly pattern: RegExp;
 /** The expression a whole value has to match. Throws when `pattern` is no regular expression. */
 const wholeValue = (pattern: string): RegExp => new RegExp(`^(?:${pattern})$`, "u");
 
+/** A value that has to match a setting's pattern. Every cheaper rule accepts it already. */
+export interface PatternCheck {
+  readonly expression: RegExp;
+  readonly value: string;
+}
+
+/**
+ * Matches each value in turn. A pattern can take longer than anybody can wait for, so a
+ * Controller gives up after a while and returns the answers it has, in order.
+ */
+export type PatternMatcher = (checks: readonly PatternCheck[]) => readonly boolean[];
+const matchAll: PatternMatcher = (checks) => checks.map(({ expression, value }) => expression.test(value));
+
+/** A pattern check with what to say when the value does not match, and when nobody could tell in time. */
+interface PendingPattern extends PatternCheck {
+  readonly mismatch: string;
+  readonly tooSlow: string;
+}
+
 interface ValueProblem {
   readonly code: "invalid_setting_type" | "invalid_setting_value";
   readonly message: string;
 }
 
-/** Every rule of a setting's schema that a value breaks. `subject` names the value in the message, with what it is when that helps. */
-function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemSchema, "properties">, subject: (shown?: unknown) => string): readonly ValueProblem[] {
+/**
+ * Every rule of a setting's schema that a value breaks, apart from its patterns. Those go to
+ * `patterns`, for `settlePatterns` to check together. `subject` names the value in the message, with
+ * what it is when that helps.
+ */
+function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemSchema, "properties">, subject: (shown?: unknown) => string, patterns: (check: PendingPattern) => void): readonly ValueProblem[] {
   if (!matchesType(schema.type, value)) return [{ code: "invalid_setting_type", message: `${subject()} must be of type ${schema.type}.` }];
   const problems: ValueProblem[] = [];
   const refuse = (message: string): void => void problems.push({ code: "invalid_setting_value", message });
@@ -1147,7 +1170,10 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
     if (schema.maxLength !== undefined && value.length > schema.maxLength) refuse(`${subject()} must be at most ${schema.maxLength} characters.`);
     const format = schema.format === undefined ? undefined : FORMATS[schema.format];
     if (format !== undefined && !format.pattern.test(value)) refuse(`${subject()} must be ${format.name}.`);
-    if (schema.pattern !== undefined && !wholeValue(schema.pattern).test(value)) refuse(`${subject()} does not have the form it needs.${schema.patternHint === undefined ? "" : ` ${schema.patternHint}`}`);
+    if (schema.pattern !== undefined && problems.length === 0) {
+      const mismatch = `${subject()} does not have the form it needs.${schema.patternHint === undefined ? "" : ` ${schema.patternHint}`}`;
+      patterns({ expression: wholeValue(schema.pattern), value, mismatch, tooSlow: `${subject()} could not be checked in time. Use a shorter value.` });
+    }
   }
   // `subject` starts a sentence, and stands inside one after what it holds.
   const of = subject().replace(/^[SIO]/u, (letter) => letter.toLowerCase());
@@ -1156,11 +1182,11 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
       const text: SettingSchema = { type: "string", ...(schema.entries.value.format !== undefined && { format: schema.entries.value.format }) };
       for (const [key, entry] of Object.entries(value)) {
         if (key === "") refuse(`${subject()} must have no empty key.`);
-        problems.push(...valueProblems(entry, text, () => `The value of ${JSON.stringify(key)} in ${of}`));
+        problems.push(...valueProblems(entry, text, () => `The value of ${JSON.stringify(key)} in ${of}`, patterns));
       }
     }
     for (const [member, rules] of Object.entries(schema.properties ?? {})) {
-      if (own(value, member)) problems.push(...valueProblems(value[member], rules, (shown) => `"${member}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`));
+      if (own(value, member)) problems.push(...valueProblems(value[member], rules, (shown) => `"${member}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`, patterns));
     }
   }
   if (Array.isArray(value)) {
@@ -1168,13 +1194,26 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
     if (schema.maxItems !== undefined && value.length > schema.maxItems) refuse(`${subject()} must contain at most ${schema.maxItems} item(s).`);
     if (schema.items !== undefined) {
       for (const [index, item] of value.entries()) {
-        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`));
+        problems.push(...valueProblems(item, schema.items, (shown) => `Item ${index}${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} of ${of}`, patterns));
       }
     }
   }
   return problems;
 }
 
+/** Refuses each value that does not match its pattern, and each that could not be checked in time. */
+function settlePatterns<Pending extends PendingPattern>(pending: readonly Pending[], refuse: (message: string, check: Pending) => void, matchPatterns: PatternMatcher = matchAll): void {
+  if (pending.length === 0) return;
+  const matches = matchPatterns(pending);
+  for (const [index, check] of pending.entries()) if (matches[index] !== true) refuse(matches[index] === false ? check.mismatch : check.tooSlow, check);
+}
+
+/** A pattern check with the setting and the layer that the value is from. */
+interface SettingPattern extends PendingPattern {
+  readonly at: Pick<ConfigurationConflict, "layerId" | "layerName" | "layerKind" | "pluginId" | "setting">;
+}
+
+/** Holds a value to its setting's schema. Without `patterns`, no pattern is looked at, let alone run. */
 function validateSettingValue(
   pluginId: string,
   settingKey: string,
@@ -1182,10 +1221,12 @@ function validateSettingValue(
   schema: SettingSchema,
   source: LayerSource,
   conflicts: ConfigurationConflict[],
+  patterns: (check: SettingPattern) => void = () => {},
 ): void {
   const { layerId, layerName, layerKind } = source;
+  const at = { layerId, layerName, layerKind, pluginId, setting: settingKey };
   const subject = (shown?: unknown): string => `Setting "${settingKey}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}" from layer "${layerName}"`;
-  for (const { code, message } of valueProblems(value, schema, subject)) conflicts.push({ code, layerId, layerName, layerKind, pluginId, setting: settingKey, message });
+  for (const { code, message } of valueProblems(value, schema, subject, (check) => patterns({ ...check, at }))) conflicts.push({ code, ...at, message });
 }
 
 function validateConstraints(
@@ -1284,12 +1325,15 @@ function validateSettings(
   sources: Readonly<Record<string, LayerSource>>,
   schema: PluginConfigurationSchema,
   conflicts: ConfigurationConflict[],
+  matchPatterns: PatternMatcher | undefined,
 ): void {
+  const patterns: SettingPattern[] = [];
   for (const [settingKey, settingValue] of Object.entries(settings)) {
     const settingSchema = own(schema.settings, settingKey) ? schema.settings[settingKey] : undefined;
     const source = sources[settingKey];
-    if (settingSchema && source) validateSettingValue(pluginId, settingKey, settingValue, settingSchema, source, conflicts);
+    if (settingSchema && source) validateSettingValue(pluginId, settingKey, settingValue, settingSchema, source, conflicts, (check) => patterns.push(check));
   }
+  settlePatterns(patterns, (message, { at }) => conflicts.push({ code: "invalid_setting_value", ...at, message }), matchPatterns);
   if (schema.constraints) validateConstraints(pluginId, settings, sources, schema.constraints, conflicts);
 }
 
@@ -1302,6 +1346,8 @@ export interface ResolveEffectiveInput {
   readonly grantsByPlugin?: Readonly<Record<string, readonly AccessName[]>>;
   /** Caller's current assigned targets per plugin (read-only; configuration never assigns plugins). */
   readonly assignedTargetsByPlugin?: Readonly<Record<string, readonly string[]>>;
+  /** How values are matched with patterns. A Controller gives one that stops after a while. */
+  readonly matchPatterns?: PatternMatcher;
 }
 
 interface LayerEvaluation {
@@ -1317,6 +1363,7 @@ function evaluateLayers({
   manifestSchemas = {},
   grantsByPlugin = {},
   assignedTargetsByPlugin = {},
+  matchPatterns,
 }: ResolveEffectiveInput): LayerEvaluation | readonly ConfigurationConflict[] {
   const conflicts: ConfigurationConflict[] = [];
   conflicts.push(...validatePluginSchemas(base.schemas));
@@ -1420,7 +1467,7 @@ function evaluateLayers({
   for (const pluginId of [...merged.keys()].sort()) {
     const state = merged.get(pluginId)!;
     const pluginConflicts = contradictions.filter((conflict) => conflict.pluginId === pluginId);
-    if (own(schemas, pluginId)) validateSettings(pluginId, state.settings, state.settingSources, schemas[pluginId]!, pluginConflicts);
+    if (own(schemas, pluginId)) validateSettings(pluginId, state.settings, state.settingSources, schemas[pluginId]!, pluginConflicts, matchPatterns);
     if (pluginConflicts.length > 0) conflictsByPlugin.set(pluginId, pluginConflicts);
     plugins[pluginId] = {
       pluginId,
@@ -1460,11 +1507,11 @@ export interface RollbackSnapshot {
 }
 
 /** Whether a saved configuration still satisfies the installed plugins' schemas as its own base revision tightens them. */
-function stillValid({ effective, base }: RollbackSnapshot, manifestSchemas: ConfigurationSchemas): boolean {
+function stillValid({ effective, base }: RollbackSnapshot, { manifestSchemas = {}, matchPatterns }: Pick<ResolveEffectiveInput, "manifestSchemas" | "matchPatterns">): boolean {
   const { schemas, contradictions } = mergeConfigurationSchemas(manifestSchemas, base.schemas);
   const conflicts = contradictions.filter(({ pluginId }) => pluginId !== undefined && own(effective.plugins, pluginId));
   for (const [pluginId, plugin] of Object.entries(effective.plugins)) {
-    if (own(schemas, pluginId)) validateSettings(pluginId, plugin.settings, plugin.provenance.settings, schemas[pluginId]!, conflicts);
+    if (own(schemas, pluginId)) validateSettings(pluginId, plugin.settings, plugin.provenance.settings, schemas[pluginId]!, conflicts, matchPatterns);
   }
   return conflicts.length === 0;
 }
@@ -1521,8 +1568,7 @@ const OWNER_DECISIONS = ["required", "locked", "owner"] as const satisfies reado
 const isKeyList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((key) => typeof key === "string" && SETTING_KEY_PATTERN.test(key)) && new Set(value).size === value.length;
 
 /** The installed plugins, as a check of a team base reads them. */
-export interface InstalledSettings {
-  readonly manifestSchemas?: ConfigurationSchemas;
+export interface InstalledSettings extends Pick<ResolveEffectiveInput, "manifestSchemas" | "matchPatterns"> {
   /** Every installed plugin, also those without settings, which have permissions to require. */
   readonly installed: readonly string[];
 }
@@ -1532,7 +1578,8 @@ export interface InstalledSettings {
  * a plugin that is not installed, a required setting that is not each person's own, a locked
  * setting or a value of the base layer that is, and an owner value that does not fit its schema.
  */
-function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchemas = {}, installed }: InstalledSettings): readonly ConfigurationConflict[] {
+function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchemas = {}, installed, matchPatterns }: InstalledSettings): readonly ConfigurationConflict[] {
+  const patterns: (PendingPattern & { readonly at: Pick<ConfigurationConflict, "decision" | "pluginId" | "setting"> })[] = [];
   const conflicts: ConfigurationConflict[] = [];
   const refuse = (message: string, at: Pick<ConfigurationConflict, "decision" | "pluginId" | "setting">): void => {
     conflicts.push({ code: "invalid_schema", layerId: BASE_LAYER_ID, layerName: base.layer.name, layerKind: "base", ...at, message });
@@ -1562,7 +1609,7 @@ function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchem
       else {
         for (const [setting, value] of Object.entries(decided)) {
           if (!own(ownerSettings, setting)) refuse(`"${setting}" is no owner setting of "${pluginId}".`, { ...at, setting: setting.slice(0, 64) });
-          else for (const { message } of valueProblems(value, ownerSettings[setting]!, (shown) => `Owner setting "${setting}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}"`)) refuse(message, { ...at, setting });
+          else for (const { message } of valueProblems(value, ownerSettings[setting]!, (shown) => `Owner setting "${setting}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}"`, (check) => patterns.push({ ...check, at: { ...at, setting } }))) refuse(message, { ...at, setting });
         }
       }
     }
@@ -1570,6 +1617,7 @@ function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchem
   for (const [pluginId, entry] of Object.entries(base.layer.plugins)) {
     for (const setting of Object.keys(entry.settings ?? {})) if (isOwn(schemaOf(pluginId).settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is each person's own, so the team cannot set it.`, { pluginId, setting });
   }
+  settlePatterns(patterns, (message, { at }) => refuse(message, at), matchPatterns);
   return conflicts;
 }
 
@@ -1579,8 +1627,8 @@ function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchem
  * it, and so does every change of a pinned version, with the new version in place of the old one.
  */
 export function teamBaseConflicts(base: BaseConfigurationRevision, plugins: InstalledSettings): readonly ConfigurationConflict[] {
-  const { manifestSchemas = {} } = plugins;
-  const evaluated = evaluateLayers({ base, personal: emptyPersonalState(), manifestSchemas });
+  const { manifestSchemas = {}, matchPatterns } = plugins;
+  const evaluated = evaluateLayers({ base, personal: emptyPersonalState(), manifestSchemas, ...(matchPatterns !== undefined ? { matchPatterns } : {}) });
   if (!("plugins" in evaluated)) return evaluated;
   // The values of a plugin that the base layer names are checked together with its schema.
   const { contradictions } = mergeConfigurationSchemas(manifestSchemas, base.schemas);
@@ -1595,7 +1643,8 @@ export function publishBaseRevision(input: InstalledSettings & {
   readonly publisher: ConfigurationPublisher;
   readonly now: string;
 }): PublishBaseResult {
-  const { current, request, publisher, now, manifestSchemas = {}, installed } = input;
+  const { current, request, publisher, now, ...plugins } = input;
+  const { manifestSchemas = {} } = plugins;
   if (!isRecord(request)) {
     return {
       outcome: "invalid",
@@ -1663,7 +1712,7 @@ export function publishBaseRevision(input: InstalledSettings & {
   };
   const schemaConflicts = validateProposedSchemas(schemas, manifestSchemas);
   if (schemaConflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts: schemaConflicts };
-  const conflicts = teamBaseConflicts(candidate, { manifestSchemas, installed });
+  const conflicts = teamBaseConflicts(candidate, plugins);
   if (conflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts };
   return { outcome: "published", base: candidate };
 }
@@ -1674,11 +1723,8 @@ export function updatePersonalConfiguration(input: {
   readonly currentPersonal: PersonalConfigurationState;
   readonly request: unknown;
   readonly now: string;
-  readonly manifestSchemas?: ConfigurationSchemas;
-  readonly grantsByPlugin?: Readonly<Record<string, readonly AccessName[]>>;
-  readonly assignedTargetsByPlugin?: Readonly<Record<string, readonly string[]>>;
-}): UpdatePersonalResult {
-  const { targetBase, currentPersonal, request, now, manifestSchemas = {}, grantsByPlugin, assignedTargetsByPlugin } = input;
+} & Omit<ResolveEffectiveInput, "base" | "personal">): UpdatePersonalResult {
+  const { targetBase, currentPersonal, request, now, ...rules } = input;
   if (!isRecord(request)) {
     return {
       outcome: "invalid",
@@ -1734,9 +1780,7 @@ export function updatePersonalConfiguration(input: {
   const resolved = resolveEffectiveConfiguration({
     base: targetBase,
     personal: candidate,
-    manifestSchemas,
-    ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
-    ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+    ...rules,
   });
   if (resolved.outcome === "invalid") {
     return {
@@ -1774,20 +1818,16 @@ export function evaluateSessionConfiguration(input: {
   readonly lastValidBase?: BaseConfigurationRevision;
   /** The user's saved effective configurations, newest base revision first. */
   readonly rollbackSnapshots?: readonly RollbackSnapshot[];
-  readonly manifestSchemas?: ConfigurationSchemas;
-  readonly grantsByPlugin?: Readonly<Record<string, readonly AccessName[]>>;
-  readonly assignedTargetsByPlugin?: Readonly<Record<string, readonly string[]>>;
-}): SessionConfigurationEvaluation {
-  const { targetBase, latestBase, personal, lastValidBase, rollbackSnapshots = [], manifestSchemas = {}, grantsByPlugin, assignedTargetsByPlugin } = input;
+} & Omit<ResolveEffectiveInput, "base" | "personal">): SessionConfigurationEvaluation {
+  const { targetBase, latestBase, personal, lastValidBase, rollbackSnapshots = [], ...rules } = input;
+  const { manifestSchemas = {} } = rules;
   const updatePending = latestBase.revision > targetBase.revision;
   let pendingConflicts: readonly ConfigurationConflict[] = [];
   if (updatePending) {
     const preview = resolveEffectiveConfiguration({
       base: latestBase,
       personal,
-      manifestSchemas,
-      ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
-      ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+      ...rules,
     });
     if (preview.outcome === "invalid") pendingConflicts = preview.conflicts;
   }
@@ -1795,9 +1835,7 @@ export function evaluateSessionConfiguration(input: {
   const attempt = resolveEffectiveConfiguration({
     base: targetBase,
     personal,
-    manifestSchemas,
-    ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
-    ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+    ...rules,
   });
   if (attempt.outcome === "valid") {
     return {
@@ -1818,9 +1856,7 @@ export function evaluateSessionConfiguration(input: {
     const fallbackAttempt = resolveEffectiveConfiguration({
       base: lastValidBase,
       personal,
-      manifestSchemas,
-      ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
-      ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+      ...rules,
     });
     if (fallbackAttempt.outcome === "valid") {
       return {
@@ -1843,7 +1879,7 @@ export function evaluateSessionConfiguration(input: {
     (candidate) =>
       candidate.effective.baseRevision <= targetBase.revision &&
       refusedByManifest.every((pluginId) => own(candidate.effective.plugins, pluginId)) &&
-      stillValid(candidate, manifestSchemas),
+      stillValid(candidate, rules),
   )?.effective;
   if (snapshot !== undefined) {
     return {
@@ -1863,9 +1899,7 @@ export function evaluateSessionConfiguration(input: {
   const isolated = refusedByManifest.length === 0 ? undefined : isolateConflictingPlugins({
     base: targetBase,
     personal,
-    manifestSchemas,
-    ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
-    ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+    ...rules,
   });
   if (isolated !== undefined) {
     return {
@@ -1884,9 +1918,7 @@ export function evaluateSessionConfiguration(input: {
   const emptyAttempt = resolveEffectiveConfiguration({
     base: emptyBase,
     personal,
-    manifestSchemas,
-    ...(grantsByPlugin !== undefined ? { grantsByPlugin } : {}),
-    ...(assignedTargetsByPlugin !== undefined ? { assignedTargetsByPlugin } : {}),
+    ...rules,
   });
   const effective: EffectiveConfiguration =
     emptyAttempt.outcome === "valid"

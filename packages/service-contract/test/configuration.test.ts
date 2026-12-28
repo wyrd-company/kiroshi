@@ -26,7 +26,7 @@ import {
   visibleBaseRevision,
 } from "../src/index.ts";
 import { decidedBase } from "../conformance/index.ts";
-import type { BaseConfigurationRevision, CallerModel, ConfigurationLayer, ControllerModel, PluginConfigurationSchema } from "../src/index.ts";
+import type { BaseConfigurationRevision, CallerModel, ConfigurationLayer, ControllerModel, PatternMatcher, PluginConfigurationSchema } from "../src/index.ts";
 
 const SCHEMA_FILE = fileURLToPath(new URL("../../../docs/specifications/layered-configuration.schema.v1.json", import.meta.url));
 const schema = JSON.parse(readFileSync(SCHEMA_FILE, "utf8")) as { readonly $id: string };
@@ -819,6 +819,32 @@ describe("plugin manifest schemas", () => {
       assert.match(refused.conflicts[0]!.message, message);
       assertSchema("ConfigurationConflict", refused.conflicts[0]);
     }
+  });
+
+  it("matches the patterns of a plugin last and together, and refuses what nobody could check in time", () => {
+    const configuration: PluginConfigurationSchema = {
+      settings: { short: { type: "string", maxLength: 3, pattern: "[a-z]+" }, code: { type: "string", pattern: "[a-z]+" }, list: { type: "array", items: { type: "object", properties: { name: { type: "string", pattern: "[a-z]+" } } } } },
+      ownerSettings: { project: { type: "string", pattern: "[A-Z]+" } },
+    };
+    const asked: string[][] = [];
+    // A Controller that has time for one value.
+    const matchPatterns: PatternMatcher = (checks) => {
+      asked.push(checks.map(({ value }) => value));
+      return checks.slice(0, 1).map(({ expression, value }) => expression.test(value));
+    };
+    const save = (settings: Record<string, unknown>) =>
+      updatePersonalConfiguration({ targetBase: emptyBaseRevision(), currentPersonal: emptyPersonalState(), request: { expectedRevision: 0, layers: personal({ "example.plugin": { enabled: true, settings } }).layers }, now: "2026-12-27T10:00:00Z", manifestSchemas: { "example.plugin": configuration }, matchPatterns });
+    assert.equal(save({ short: "abc" }).outcome, "updated");
+    const late = save({ short: "toolong", code: "ABC", list: [{ name: "abc" }] });
+    assert.ok(late.outcome === "invalid");
+    assert.deepEqual(late.conflicts.map(({ code, setting, layerKind }) => [code, setting, layerKind]), [["invalid_setting_value", "short", "personal"], ["invalid_setting_value", "code", "personal"], ["invalid_setting_value", "list", "personal"]]);
+    for (const [index, message] of [/at most 3/u, /does not have the form/u, /^"name" of item 0 of setting "list" .* could not be checked in time\. Use a shorter value\.$/u].entries()) assert.match(late.conflicts[index]!.message, message);
+    assert.deepEqual(asked, [["abc"], ["ABC", "abc"]], "a value that a cheaper rule refuses is not matched");
+    const publish = (project: string) => publishBase({ current: emptyBaseRevision(), request: { expectedRevision: 0, layer: { id: "base", name: "Team base", plugins: {} }, owner: { "example.plugin": { project } } }, publisher: owner, now: "2026-12-27T10:00:00Z", manifestSchemas: { "example.plugin": configuration }, installed: ["example.plugin"], matchPatterns: () => [] });
+    const refused = publish("KIR");
+    assert.ok(refused.outcome === "invalid");
+    assert.deepEqual(refused.conflicts.map(({ code, decision, setting }) => [code, decision, setting]), [["invalid_schema", "owner", "project"]]);
+    assert.match(refused.conflicts[0]!.message, /could not be checked in time/u);
   });
 
   it("tightens how a setting is asked for, and never whose it is", () => {

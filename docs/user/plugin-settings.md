@@ -96,6 +96,21 @@ Each entry in `constraints` compares two settings after the layers combine, and 
 
 Staging refuses a manifest whose schema has an unknown member, limits no value can meet, or an `enum` value of another type. The [plugin package and configuration schemas](contracts-and-schemas.md) define every member.
 
+### Check the form of a text
+
+A `string` can have a `pattern`: a regular expression that the whole value has to match, with a `patternHint` that people read when it does not. A package that uses it needs `backendContract` `1.4`:
+
+```json
+"ticket": { "type": "string", "title": "Ticket prefix", "maxLength": 20, "pattern": "[A-Z]{2,10}-", "patternHint": "Two to ten capital letters and a dash." }
+```
+
+Write patterns that are quick for every text, also one that does not match. The Controller checks everybody's values, and gives all values of your plugin together 0.1 seconds. It refuses the ones it could not check in that time, and says so to the person who saved them. Two habits keep a pattern quick:
+
+- Do not repeat something that repeats itself, such as `(a+)+` or `(.*,)*`. The time can double with each letter.
+- Give the setting a `maxLength`. A value that is too long is refused before its pattern is looked at.
+
+A setting has a `pattern` or an `enum`, not both.
+
 ## 2. Read the settings in the backend
 
 `config.read` takes an empty object and returns the invoking user's settings for your plugin alone. It works the same on the Controller and on an Agent:

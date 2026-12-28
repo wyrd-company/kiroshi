@@ -9,7 +9,7 @@ import type { AccessName, PluginId, PluginPeople } from "./schema.generated.ts";
 export type SetupProgress = Pick<PluginPeople["people"][number], "finished" | "missing" | "unset">;
 
 /** `base` is the latest team base revision, and `personal` holds the person's own layers. */
-export interface SetupInput extends Pick<ResolveEffectiveInput, "base" | "personal" | "manifestSchemas"> {
+export interface SetupInput extends Pick<ResolveEffectiveInput, "base" | "personal" | "manifestSchemas" | "matchPatterns"> {
   readonly pluginId: PluginId;
   /** The permissions the plugin requires, and those the person approved for it. */
   readonly access: readonly AccessName[];
