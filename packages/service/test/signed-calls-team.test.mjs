@@ -134,7 +134,6 @@ test("an owner connects a signed service and one with a credential in OpenBao in
   window.byId("connection-votes-address").type(`${service.url}/votes`);
   formOf("votes").save();
   await window.says("Saved. Link Titles can call it now.".replace("Link Titles", PLUGIN));
-  assert.deepEqual(bao.requests.filter(({ path }) => path?.includes("votes")), []);
   window.byId("connection-tracker-address").type(`${service.url}/issues`);
   window.byId("connection-tracker-credential").type("planted-credential-5e21");
   formOf("tracker").save();
@@ -159,6 +158,10 @@ test("an owner connects a signed service and one with a credential in OpenBao in
     assert.deepEqual([call?.caller.origin, call?.caller.place, call?.caller.pluginId, call?.payload], ["person", place, PLUGIN, { name: "votes" }], place);
     assert.equal(votes.body.toString().includes("planted-credential"), false, place);
   }
+  // Neither the form nor a call asked OpenBao about the signed service. It records each request as a line of method and address, and the other one shows that it would be seen.
+  const lookups = (name) => bao.requests.filter((request) => request.includes(`/connections/${PLUGIN}.${name}`));
+  assert.ok(lookups("tracker").length > 0, bao.requests.join("\n"));
+  assert.deepEqual(lookups("votes"), []);
 });
 
 test("a plugin's check reaches no connection that names who began a call, also when an owner asks for it, on the Controller or beside a server", async (t) => {
