@@ -194,7 +194,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     function onMessage(message) {
       if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
       if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
-      if (entry.kind === "thread-session" || message.topic === "configuration") {
+      if (entry.kind === "thread-session" || message.topic === "configuration" || message.topic === "plugins") {
         const model = agents?.getControllerModel?.(entry.user.userId) ?? {
           revision: 0,
           owners: [],
@@ -271,6 +271,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         configurationSubs.add(configSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
+      if (message.topic === "plugins") return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       void subscribeThread(message);
     }
 

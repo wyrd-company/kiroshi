@@ -1,7 +1,7 @@
-// What an owner decides for a team, and what each side reads of it: the values a backend reads,
+// What an owner decides for a team, and what each side reads of it: a person, a backend,
 // who has set up a required plugin, whether signing in comes first, and what is left to do on a
 // target.
-import type { ConfigReadResult, EventMessage, PluginChange, PluginConfigurationSchema, PluginsSubscription, SetupInput, SetupProgress } from "../src/index.ts";
+import type { BaseConfigurationRevision, ConfigReadResult, EventMessage, PluginChange, PluginConfigurationSchema, PluginsSubscription, SetupInput, SetupProgress } from "../src/index.ts";
 
 /** What applied to an invocation when it was dispatched. */
 export const configRead: Required<ConfigReadResult> = { baseRevision: 4, personalRevision: 2, settings: { format: "plain" }, owner: { project: "KIR" } };
@@ -16,6 +16,19 @@ export const configReadCases: readonly ConfigReadCase[] = [
   { name: "a backend of contract 1.4 reads the plugin's owner settings beside the person's", backendContract: "1.4", expect: configRead },
   { name: "a backend of contract 1.1 is given what 1.1 defines", backendContract: "1.1", expect: { baseRevision: 4, personalRevision: 2, settings: { format: "plain" } } },
 ];
+
+/** A team base revision with each thing an owner decides beside its layer. A person reads it without the values of owner settings. */
+export const decidedBase: BaseConfigurationRevision & Required<Pick<BaseConfigurationRevision, "owner">> = {
+  revision: 4,
+  publishedAt: "2026-12-27T10:00:00Z",
+  publishedBy: { userId: "ana", name: "Ana", email: null, subject: "ana" },
+  summary: "Identity comes first",
+  layer: { id: "base", name: "Team base", plugins: { "example.notes": { enabled: true, settings: { format: "plain" } } } },
+  schemas: {},
+  required: { "example.identity": { settings: ["name", "email"], first: true } },
+  locked: { "example.notes": ["format"] },
+  owner: { "example.links": { project: "KIR" } },
+};
 
 /** A plugin that asks each person who they are, and has one setting of the team. */
 export const identitySchema: PluginConfigurationSchema = {

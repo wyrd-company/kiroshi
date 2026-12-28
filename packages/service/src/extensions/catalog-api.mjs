@@ -35,7 +35,7 @@ export function createCatalogApi({ adding, plugins, authenticate, malformed, Req
     async stage(request, user, body) {
       requireVersion(request);
       requireOwner(user);
-      if (!isApiValue("PluginStageRequest", body) || !isNpmPackageName(body.packageName)) {
+      if (!isApiValue("PluginStageRequest", body) || body.source !== "npm" || !isNpmPackageName(body.packageName)) {
         throw malformed("Send { source: 'npm', packageName, version } with an npm package name and an exact version.");
       }
 

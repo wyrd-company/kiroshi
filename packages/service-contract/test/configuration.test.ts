@@ -23,7 +23,9 @@ import {
   resolveEffectiveConfiguration,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
   updatePersonalConfiguration,
+  visibleBaseRevision,
 } from "../src/index.ts";
+import { decidedBase } from "../conformance/index.ts";
 import type { BaseConfigurationRevision, CallerModel, ConfigurationLayer, ControllerModel, PluginConfigurationSchema } from "../src/index.ts";
 
 const SCHEMA_FILE = fileURLToPath(new URL("../../../docs/specifications/layered-configuration.schema.v1.json", import.meta.url));
@@ -1004,6 +1006,10 @@ describe("what an owner decides beside the base layer", () => {
   };
   const first = publish(emptyBaseRevision(), decisions);
   assert.ok(first.outcome === "published");
+
+  it("reads the same for a person who is no service owner, without the values of owner settings", () => {
+    for (const serviceOwner of [true, false]) assertSchema("BaseConfigurationRevision", visibleBaseRevision(decidedBase, serviceOwner));
+  });
 
   it("keeps each decision that a publish leaves out, and clears one that it gives as null", () => {
     const { required, locked, owner: values } = first.base;

@@ -16,6 +16,7 @@ import {
   SYNTHETIC_CONFIGURATION_EXAMPLES,
   updatePersonalConfiguration,
   validateProposedSchemas,
+  visibleBaseRevision,
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "./store.mjs";
@@ -150,13 +151,13 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       }
     }
 
-    const activeBase = baseAt(evaluated.activeBaseRevision);
+    const [seenLatest, active, target] = [latest, baseAt(evaluated.activeBaseRevision), targetBase].map((base) => visibleBaseRevision(base, user.owner === true));
     return {
       user,
       base: {
-        latest,
-        active: activeBase,
-        target: targetBase,
+        latest: seenLatest,
+        active,
+        target,
         history: store.baseHistory.map(historySummary).reverse(),
       },
       session: {

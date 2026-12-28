@@ -551,7 +551,7 @@ const CONSTRAINT_MEMBERS: Readonly<Record<SettingConstraint["kind"], { readonly 
   forbid_when: { required: ["setting", "forbiddenValue", "whenSetting", "equals"], settings: ["setting", "whenSetting"] },
 };
 
-/** The settings schema with only the members that came before API 1.3 and backend contract 1.4. */
+/** The settings schema with only the members that came before backend contract 1.4. */
 export function earlierConfigurationSchema(schema: PluginConfigurationSchema): PluginConfigurationSchema {
   const only = <T extends object>(value: T, members: readonly string[]): T => Object.fromEntries(Object.entries(value).filter(([member]) => members.includes(member))) as T;
   const settings = Object.entries(schema.settings).map(([key, setting]) => {
@@ -1490,6 +1490,12 @@ function isolateConflictingPlugins(input: ResolveEffectiveInput): EffectiveConfi
     };
   }
   return { baseRevision: input.base.revision, personalRevision: input.personal.revision, plugins };
+}
+
+/** A team base revision as a person reads it. The values of owner settings are for service owners alone. */
+export function visibleBaseRevision(base: BaseConfigurationRevision, serviceOwner: boolean): BaseConfigurationRevision {
+  const { owner: _values, ...others } = base;
+  return serviceOwner ? base : others;
 }
 
 /** What `config.read` returns to a backend of the contract version its manifest declares. Owner settings came with 1.4. */

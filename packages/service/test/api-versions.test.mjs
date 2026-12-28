@@ -1,0 +1,54 @@
+// What a Controller of API 1.3 makes of callers from before it, and who reads what an owner decided.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { add, PLUGIN, refusalOf, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
+import { openEvents } from "./support/extensions.mjs";
+
+const as = (version) => ({ "Kiroshi-Api-Version": version });
+const PROJECT = "the-owners-own-project";
+
+test("a caller of API 1.2 goes on as before, and only service owners read the values of owner settings", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const member = await here.session(controller, "member-1", "Ben");
+  const configuration = { settings: { label: { type: "string" }, name: { type: "string", own: true, suggest: "account.name" } }, suggestedRequired: ["name"], ownerSettings: { project: { type: "string", minLength: 2 } } };
+  const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } }) });
+  const required = requestFor(staged, "add-1", "everywhere", "required");
+
+  // API 1.2 defines neither a required plugin nor another source than npm.
+  assert.deepEqual(refusalOf(await add(controller, owner, required, as("1.2"))), [400, "malformed_request", undefined]);
+  for (const version of ["1.2", "1.3"]) {
+    const listed = await controller.api("plugins/stage", { method: "POST", session: owner, headers: as(version), body: { source: "github:acme-robotics", packageName: "@example/kiroshi-links", version: "1.0.0" } });
+    assert.deepEqual(refusalOf(listed), [400, "malformed_request", undefined], "a package of another source is never looked for on npm");
+  }
+  assert.equal((await add(controller, owner, required, as("1.3"))).status, 201);
+
+  const publish = (body) => controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, ...body } });
+  const read = async (session) => (await controller.api("configuration", { session })).body;
+  const { layer } = (await read(owner)).base.latest;
+  assert.equal(layer.plugins[PLUGIN].enabled, true, "a required plugin is on for everyone");
+  const refused = await publish({ layer, owner: { [PLUGIN]: { project: "x" } } });
+  assert.deepEqual([refused.status, refused.body.error.conflicts.map(({ code, decision, setting }) => [code, decision, setting])], [422, [["invalid_schema", "owner", "project"]]]);
+  assert.equal((await publish({ layer, owner: { [PLUGIN]: { project: PROJECT } }, locked: { [PLUGIN]: ["label"] } })).status, 201);
+  // The page of an earlier version sends the layer alone.
+  assert.equal((await publish({ expectedRevision: 2, layer })).status, 201);
+
+  const { base } = await read(owner);
+  assert.deepEqual([base.latest.revision, base.latest.owner, base.latest.locked], [3, { [PLUGIN]: { project: PROJECT } }, { [PLUGIN]: ["label"] }]);
+  const saved = await controller.api("configuration/personal", { method: "PUT", session: member, body: { expectedRevision: 0, layers: [{ id: "personal", name: "Personal", plugins: { [PLUGIN]: { enabled: true, settings: { name: "Ben" } } } }] } });
+  assert.equal(saved.status, 200);
+  for (const answer of [await read(member), saved.body]) assert.equal(JSON.stringify(answer).includes(PROJECT), false);
+  assert.deepEqual((await read(member)).base.latest.locked, { [PLUGIN]: ["label"] }, "a person reads what is locked");
+
+  for (const [version, answer] of [["1.2", ["subscription_ended", "malformed_request"]], ["1.3", ["subscribed", undefined]]]) {
+    const { socket, send, next } = await openEvents(controller);
+    t.after(() => socket.close());
+    send({ type: "hello", apiVersion: version, session: member });
+    assert.equal((await next(({ type }) => type === "welcome")).apiVersion, version);
+    send({ type: "subscribe", subscriptionId: "plugins", topic: "plugins" });
+    const { type, error } = await next(({ subscriptionId }) => subscriptionId === "plugins");
+    assert.deepEqual([type, error?.reason], answer);
+  }
+});

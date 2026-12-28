@@ -58,7 +58,7 @@ import { addCases, addContext, confirmationStates, placeOptionCases, stagedRequi
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
-import { configRead, configReadCases, setupCases, signInCases } from "./team.ts";
+import { configRead, configReadCases, decidedBase, setupCases, signInCases } from "./team.ts";
 import { earlierPluginsCases, earlierRequests, teamCatalog } from "./sources.ts";
 import { blockedCases, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
@@ -93,6 +93,7 @@ export interface DecisionRules {
   finishSignIn(attempt: SignInAttempt | undefined, proof: SignInProof, now: number): SignInStep;
   signOutPerson(owners: readonly Identifier[], accounts: readonly Identifier[], sessions: readonly LiveSession[], actor: ChangeActor, userId: Identifier): SignOutOutcome;
   configReadResult(values: Required<ConfigReadResult>, backendContract: string): ConfigReadResult;
+  visibleBaseRevision(base: BaseConfigurationRevision, serviceOwner: boolean): BaseConfigurationRevision;
   setupProgress(input: SetupInput): SetupProgress;
   signInRequired(base: Pick<BaseConfigurationRevision, "required">): boolean;
   authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
@@ -224,6 +225,10 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   for (const entry of configReadCases) {
     register(`config.read: ${entry.name}`, () => assert.deepEqual(implementation.configReadResult(configRead, entry.backendContract), entry.expect));
   }
+  register("team base: an owner reads all of it, and anyone else reads it without the values of owner settings", () => {
+    const { owner: _values, ...others } = decidedBase;
+    assert.deepEqual([true, false].map((serviceOwner) => implementation.visibleBaseRevision(decidedBase, serviceOwner)), [decidedBase, others]);
+  });
   for (const entry of setupCases) register(`setup: ${entry.name}`, () => assert.deepEqual(implementation.setupProgress(entry.input), entry.expect));
   for (const { name, required, expect } of signInCases) register(`setup: ${name}`, () => assert.equal(implementation.signInRequired(required === undefined ? {} : { required }), expect));
   for (const entry of visibilityCases) {
