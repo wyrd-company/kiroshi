@@ -123,6 +123,14 @@ test("authenticated requests carry the session, end it on 401, and configuration
   await assert.rejects(activation.request("configuration"), { code: "unauthenticated" });
   assert.equal(activation.getState().status, "signed-out");
   await assert.rejects(activation.request("configuration"), { code: "unauthenticated", reason: "missing" });
+
+  // The event connection of a session that has ended says nothing about the next one.
+  assert.equal(await activation.setSession("next"), true);
+  const ended = { type: "error", error: { code: "unauthenticated", message: "Your Kiroshi session ended." } };
+  message(ended);
+  assert.equal(activation.getState().status, "signed-in");
+  wsFactory.sockets.at(-1).emit("message", { data: JSON.stringify(ended) });
+  assert.equal(activation.getState().status, "signed-out");
 });
 
 test("absent or non-JSON /kiroshi-config.json leaves registry empty and writes no storage", async (t) => {

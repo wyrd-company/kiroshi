@@ -510,6 +510,17 @@ test("only the Controller itself starts, ends or refuses a session, and no gatew
     window.close();
   }
 
+  // What it says about a kept session does not count any more once the person has begun to sign in.
+  let answerNow = null;
+  window = await desktop.open(service, { started: false, answer: (url, send) => (url.endsWith("/auth/session") ? new Promise((done) => (answerNow = () => done(send()))) : send()) });
+  await waitFor(() => answerNow, { label: "the question about the session" });
+  await window.activation.beginSignIn();
+  answerNow();
+  await window.activation.start();
+  assert.deepEqual([window.state().status, window.state().user], ["signing-in", null]);
+  window.activation.cancelSignIn();
+  window.close();
+
   window = await desktop.open(service);
   await window.activation.signOut();
   window.close();

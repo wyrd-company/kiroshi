@@ -339,8 +339,13 @@ it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what 
   await page.getByRole("button", { name: /Enter a code/u }).click();
   const code = page.getByRole("textbox", { name: "Code from the browser" });
   await code.fill(CODE);
+  silent("kiroshi-config.json", "attempt");
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(goOn()).toBeVisible();
   silent("attempt");
+  await code.click();
   await userEvent.keyboard("{Enter}");
+  await expect.element(signIn).not.toHaveAttribute("aria-disabled");
   await expect.element(goOn()).toBeVisible();
   await expect.element(code).toHaveValue(CODE);
   await back();
