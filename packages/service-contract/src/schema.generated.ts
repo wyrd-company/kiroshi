@@ -892,7 +892,7 @@ export interface PublishedPlugin {
   readonly weeklyDownloads?: number;
 }
 
-/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. So does one that is `refused`, which API 1.3 adds: GitHub does not accept the token any more, and an owner gives it another. API 1.3 also adds `&source=<source>`, which asks one source alone, so that the name of an organization's package goes nowhere else. */
+/** API 1.2. `GET /plugin-catalog?query=<words>`: the published plugins that match, for a service owner, with a state for each source. A source that is `unreachable` lists nothing and leaves the others listed. So does one that is `refused`, which API 1.3 adds: GitHub does not accept the token any more, and an owner gives it another. API 1.3 also adds `&source=<source>`, which asks one source alone. Without it, the full name of a package in the scope of an organization among the sources goes to npm only when GitHub has no such package, and `sources` then names the ones that were asked. */
 export interface PluginCatalog {
   readonly sources: readonly ({
     readonly source: PluginSource;

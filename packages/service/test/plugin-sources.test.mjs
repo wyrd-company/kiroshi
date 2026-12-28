@@ -113,6 +113,7 @@ test("an owner adds an organization and its plugins stand in the same list, and 
   assert.deepEqual(seen(all), [{ npm: "listed", [GITHUB]: "listed" }, [`${GITHUB} ${NAME}`, `npm ${NAME}`]]);
   assert.equal(github.requests.length, before, "what adding it read is not read again");
   assert.deepEqual(seen(await list("robotics/kiroshi")), [{ npm: "listed", [GITHUB]: "listed" }, [`${GITHUB} ${NAME}`, `npm ${NAME}`]]);
+  assert.deepEqual(seen(await list(NAME, "&source=npm")), [{ npm: "listed" }, [`npm ${NAME}`]]);
   assert.deepEqual(seen(await list(NAME, `&source=${encodeURIComponent(GITHUB)}`)), [{ [GITHUB]: "listed" }, [`${GITHUB} ${NAME}`]]);
   const { body: earlier } = await send("plugin-catalog", { headers: { "Kiroshi-Api-Version": "1.2" } });
   assert.deepEqual(seen(earlier), [{ npm: "listed" }, [`npm ${NAME}`]]);
@@ -269,6 +270,46 @@ test("a plugin of an organization runs on the Controller and a server, and updat
   assert.deepEqual(refusalOf(await send("plugins/stage", { method: "POST", body: { pluginId: PLUGIN, version: "1.2.0" } })), [409, "refused", "unknown_source", [GITHUB]]);
   assert.equal(github.requests.length, asked);
   assert.deepEqual(holding(GITHUB_TOKEN), []);
+});
+
+test("npm hears the full name of an organization's package only when GitHub says that it has none", async (t) => {
+  const { npm, github, later, publish, publishOnNpm, addSource, list } = await start(t);
+  publish("1.0.0", { keywords: [] });
+  publishOnNpm("7.0.0", { pluginId: "example.links-on-npm" });
+  publishOnNpm("7.0.0", { name: "@acme-robotics/only-on-npm", pluginId: "example.only-on-npm" });
+  await addSource();
+  const { mock } = globalThis.fetch;
+  /** The sources and plugins that a search answers, and whether npm heard the words. */
+  const search = async (words) => {
+    later(HOUR);
+    mock.resetCalls();
+    const answer = seen(await list(words));
+    const heard = mock.calls.map(({ arguments: [url] }) => decodeURIComponent(String(url)).toLowerCase()).some((url) => url.includes("npmjs.org") && url.includes(words.toLowerCase()));
+    return [...answer, heard];
+  };
+  const onGithub = [{ [GITHUB]: "listed" }, [`${GITHUB} ${NAME}`], false];
+  assert.deepEqual(await search(NAME), onGithub);
+  assert.deepEqual(await search(NAME.toUpperCase()), onGithub);
+  // An organization can publish in both places under its name.
+  assert.deepEqual(await search("@acme-robotics/only-on-npm"), [{ npm: "listed", [GITHUB]: "listed" }, ["npm @acme-robotics/only-on-npm"], true]);
+  // What is there and is no plugin, or has no newest version, is there all the same.
+  publish("1.0.0", { name: "@acme-robotics/library", manifest: { pluginId: undefined } });
+  const { packument } = publish("1.0.0", { name: "@acme-robotics/untagged" });
+  packument["dist-tags"] = {};
+  for (const name of ["@acme-robotics/library", "@acme-robotics/untagged"]) assert.deepEqual(await search(name), [{ [GITHUB]: "listed" }, [], false], name);
+
+  npm.setDown(true);
+  assert.deepEqual(await search(NAME), onGithub, "npm that is away hides nothing that GitHub has");
+  npm.setDown(false);
+  // Nobody says whether the name is private while GitHub does not answer.
+  github.isDown = true;
+  assert.deepEqual(await search(NAME), [{ [GITHUB]: "unreachable" }, [], false]);
+  assert.deepEqual(await search("@acme-robotics/only-on-npm"), [{ [GITHUB]: "unreachable" }, [], false]);
+  github.isDown = false;
+  github.tokens.clear();
+  assert.deepEqual(await search(NAME), [{ [GITHUB]: "refused" }, [], false]);
+  // The names of everybody else go to npm as before.
+  assert.equal((await search("@example/links"))[2], true);
 });
 
 test("an installed plugin takes no version from another source, whichever request brings it, until it is removed", async (t) => {

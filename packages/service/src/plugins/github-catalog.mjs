@@ -26,11 +26,14 @@ export function createGithubCatalog({ organization, token, clock = Date.now }) {
   const contents = new Map();
   const cached = createCache(clock);
 
-  /** One version of a package of this organization, `latest` unless another is asked for. */
+  /** One version of a package of this organization, `latest` unless another is asked for, or undefined when GitHub has none. */
   async function readVersion(name, secret, requestedVersion) {
     if (!isNpmPackageName(name) || !name.startsWith(`@${organization}/`)) return undefined;
     const packument = await readSiteJson(GITHUB, `${GITHUB_REGISTRY}/${encodeURIComponent(name)}`, { packageMetadata: true, token: secret });
-    return releaseIn(name, packument, requestedVersion);
+    const record = releaseIn(name, packument, requestedVersion);
+    // It is there, and what looks a package up by its name must not take it for one that is not.
+    if (packument !== null && !record && requestedVersion === undefined) throw new PackageSourceError("invalid_package", "The package has no latest version.");
+    return record;
   }
 
   async function publishedRelease(name, record, secret) {

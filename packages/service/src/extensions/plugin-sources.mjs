@@ -9,6 +9,7 @@ import { StoredSecretError } from "./stored-secrets.mjs";
 
 export const SOURCES_FILE = "plugin-sources.json";
 
+const isFailure = (error) => error instanceof PackageSourceError || error instanceof StoredSecretError;
 /** What the list says of a source that failed: `refused` when an owner has to give it another token. */
 const stateOf = ({ code }) => (code === "source_refused" || code === "refused" ? "refused" : "unreachable");
 
@@ -59,6 +60,22 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
     return shown(organization);
   }
 
+  /**
+   * The organization that a package's full name belongs to, unless GitHub says that it has no such package. When
+   * GitHub does not say, npm must not hear the name either, because it can be private.
+   */
+  async function ownerOf(name) {
+    const source = `github:${/^@([^/]+)\/./u.exec(name)?.[1]}`;
+    const catalog = catalogs.get(source);
+    if (!catalog) return undefined;
+    try {
+      return (await catalog.latest(name)) && source;
+    } catch (error) {
+      if (!isFailure(error)) throw error;
+      return source;
+    }
+  }
+
   return {
     /** What lists a source, or undefined when it is none. */
     catalogOf: (source) => catalogs.get(source),
@@ -66,14 +83,23 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
     /** The sources as the contract's `PluginSourceList`. */
     describe: () => ({ sources: [...catalogs.keys()].map((source) => (source === "npm" ? { source } : shown(source.slice("github:".length)))), keepsTokens: secrets.destination("github") }),
 
-    /** The published plugins that match, as the contract's `PluginCatalog`, from every source or from `only` one. A source that fails leaves the others listed. */
+    /**
+     * The published plugins that match, as the contract's `PluginCatalog`, from every source or from `only` one. A
+     * source that fails leaves the others listed. The full name of an organization's package is asked of that
+     * organization alone, and of the others when GitHub has no such package.
+     */
     async list(query, only) {
+      if (only === undefined) {
+        const name = query.toLowerCase();
+        const owner = await ownerOf(name);
+        if (owner) return this.list(name, owner);
+      }
       const asked = [...catalogs].filter(([source]) => only === undefined || source === only);
       const answers = await Promise.all(asked.map(async ([source, catalog]) => {
         try {
           return { source, state: "listed", plugins: await catalog.list(query) };
         } catch (error) {
-          if (!(error instanceof PackageSourceError || error instanceof StoredSecretError)) throw error;
+          if (!isFailure(error)) throw error;
           log("plugin-source-failed", { source, reason: error.code, message: error.message });
           return { source, state: stateOf(error), plugins: [] };
         }
