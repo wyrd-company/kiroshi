@@ -242,18 +242,26 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       );
     };
 
-    function nothing() {
+    /** The package that the words name in full, when the source that has it can be asked, whatever the others do. */
+    function named() {
+      const words = query.trim();
+      if (words.length > 214 || !/^(?:@[a-z0-9._~'!()*-]+\/[a-z0-9_~'!()*-]|[a-z0-9~'!()*-])[a-z0-9._~'!()*-]*$/i.test(words)) return null;
+      const source = sources.sourceOf(words);
+      if (catalog.sources.find((one) => one.source === source)?.state !== "listed") return null;
+      return { source, packageName: organizationOf(source) === undefined ? words : words.toLowerCase() };
+    }
+
+    function nothing(lookup) {
       const words = query.trim();
       if (!words) return h("div", { class: "panel empty" }, h("h2", {}, "Nothing is published yet"), h("p", {}, "Plugins on npm show here once their authors publish them for Kiroshi."));
-      const isPackage = words.length <= 214 && /^(?:@[a-z0-9._~'!()*-]+\/[a-z0-9_~'!()*-]|[a-z0-9~'!()*-])[a-z0-9._~'!()*-]*$/i.test(words);
-      const source = sources.sourceOf(words);
+      const site = lookup && siteOf(lookup.source);
       const clear = h("button", { type: "button", class: "btn", onclick: () => { search.value = query = ""; history.replaceState(history.state, "", location.pathname); drawResults(); search.focus(); } }, "Clear search");
       return h(
         "div",
         { class: "panel empty" },
         h("h2", {}, `Nothing matches “${words}”`),
-        h("p", {}, isPackage ? `If that is the exact name of a package on ${siteOf(source)}, Kiroshi can look at it directly.` : "Try fewer words, or add the GitHub organization that publishes it."),
-        h("div", { class: "actions" }, isPackage && h("a", { class: "btn", href: listedAddress({ source, packageName: words }) }, `Look at “${words}” on ${siteOf(source)}`), clear),
+        h("p", {}, lookup ? `If that is the exact name of a package on ${site}, Kiroshi can look at it directly.` : "Try fewer words, or add the GitHub organization that publishes it."),
+        h("div", { class: "actions" }, lookup && h("a", { class: "btn", href: listedAddress(lookup) }, `Look at “${words}” on ${site}`), clear),
       );
     }
 
@@ -284,11 +292,12 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const reached = catalog.sources.every(({ state }) => state === "listed");
       const words = query.trim().toLowerCase();
       const found = catalog.plugins.filter((plugin) => [nameOf(plugin), plugin.packageName, publisherOf(plugin), plugin.description].join(" ").toLowerCase().includes(words));
+      const lookup = found.length === 0 ? named() : null;
       status.textContent = reached ? counted(found.length, "plugin", "plugins") : "";
       put(
         results,
         gaps(),
-        found.length > 0 ? h("ul", { class: "list" }, found.map(row)) : reached && nothing(),
+        found.length > 0 ? h("ul", { class: "list" }, found.map(row)) : (reached || lookup) && nothing(lookup),
       );
     }
 
@@ -370,7 +379,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         if (plugin === null) {
           const [{ state } = {}] = answer.body.sources;
           const reason = { unreachable: "source_unreachable", refused: "source_refused", listed: null }[state];
-          return void (notice = reason === null ? box("warning", `${site} has no such plugin`, `No package named “${packageName}” there is a Kiroshi plugin.`) : refused({ reason: reason ?? "unknown_source" }));
+          return void (notice = reason === null ? box("warning", `${site} has no such plugin`, `No package named “${packageName}” there is a Kiroshi plugin.`, organization && h("a", { class: "btn", href: listedAddress({ source: "npm", packageName }) }, "Look at it on npm")) : refused({ reason: reason ?? "unknown_source" }));
         }
       }
       if (existing() === undefined) await stage();

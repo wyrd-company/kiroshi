@@ -46,6 +46,7 @@ async function start(t, { vault = false } = {}) {
     npm,
     github,
     bao,
+    scratch: here.scratch,
     publish,
     later: () => (ahead += HOUR),
     dialog,
@@ -180,13 +181,32 @@ test("an organization without a plugin says what a package needs, and the full n
   window.publish("1.0.0", { name: "@acme-labs/links", keywords: ["robots"], pluginId: "acme.labs" });
   await window.addOrganization("acme-labs");
   await window.says("acme-labs has no plugin to list", "kiroshi-plugin", "To find one without it, type its full name, such as @acme-labs/links.");
-  window.byId("search").value = "@acme-labs/links";
-  window.byId("search").listeners.get("input")({ currentTarget: window.byId("search") });
+  const search = (words) => {
+    window.byId("search").value = words;
+    window.byId("search").listeners.get("input")({ currentTarget: window.byId("search") });
+  };
+  search("@acme-labs/links");
   await window.says("Nothing matches", "If that is the exact name of a package on GitHub, Kiroshi can look at it directly.");
-  await window.follow("Look at “@acme-labs/links” on GitHub");
+
+  // A source that is away takes no lookup from the others, and is asked nothing itself.
+  window.npm.setDown(true);
+  window.later();
+  await window.go(ADD);
+  search("@Acme-Labs/Links");
+  await window.says("npm is not available right now", "If that is the exact name of a package on GitHub, Kiroshi can look at it directly.");
+  search("some-package");
+  assert.equal(window.find("a", "Look at"), undefined);
+  search("@Acme-Labs/Links");
+  await window.follow("Look at “@Acme-Labs/Links” on GitHub");
   await window.says("Robot Links", "Where it runs");
-  await window.go(`${ADD}/github:acme-labs/@acme-labs/nothing`);
+  window.npm.setDown(false);
+
+  // An organization can keep a package of its name on npm alone, and the owner says when npm is asked.
+  window.npm.publish(writePlugin(window.scratch, "2.0.0", { name: "@acme-labs/public", pluginId: "acme.public", manifest: { configuration: { title: "Public Links", settings: {} } } }));
+  await window.go(`${ADD}/github:acme-labs/@acme-labs/public`);
   await window.says("GitHub has no such plugin");
+  await window.follow("Look at it on npm");
+  await window.says("Public Links", "Where it runs", "Anyone can publish there.");
 });
 
 test("with OpenBao the dialog names the place of the token, takes one from there and says why it refuses", async (t) => {
