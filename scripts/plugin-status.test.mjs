@@ -55,6 +55,18 @@ describe("the state of a plugin", () => {
     assert.deepEqual([...said(status), status.needsPerson], ["Needs permission", "It waits until you allow what it wants to do.", true]);
   });
 
+  test("a required plugin that is not set up comes before every other state, and says what is missing", () => {
+    const required = (settings, access) => installed("notes", { required: ["config.read"], granted: [], places: [], setup: { first: false, finished: false, missing: { settings, access } } });
+    const details = statusOf(required(["name"], ["config.read"]));
+    assert.deepEqual([...said(details), details.needsPerson, details.action], ["Set up needed", "Your team requires this. It needs a few details from you.", true, "Set up"]);
+    assert.deepEqual(said(statusOf(required([], ["config.read"]))), ["Set up needed", "Your team requires this. It waits until you allow what it wants to do."]);
+    // A setting that its rules refuse is missing too, and the sentence says so.
+    const refused = statusOf(required(["name"], []), { conflicts: [{ pluginId: "notes" }] });
+    assert.deepEqual([...said(refused), refused.action], ["Set up needed", "Some of your settings for it are not in use.", "Review"]);
+    assert.equal(statusOf(required(["name"], []), { status: "reconnecting" }).label, "Paused");
+    assert.equal(statusOf(installed("notes", { setup: { first: false, finished: true, missing: { settings: [], access: [] } } })).label, "On");
+  });
+
   test("a plugin that only the configuration names is not installed", () => {
     const [row] = rows([], { named: ["acme.gone"] });
     assert.deepEqual([row.title, row.plugin, ...said(row.status)], ["acme.gone", undefined, "Not installed", "Your settings name this plugin, but it is not installed."]);

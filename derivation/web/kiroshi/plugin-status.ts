@@ -2,7 +2,7 @@
 // page uses (packages/service/src/extensions/ui/words.js). The plugin settings design gives the states. Pure.
 import type { LiveActivationState, ServerConnection } from "./activation.ts";
 import type { ContributionFailure } from "./contribution-failures.ts";
-import { configuredPlugins, missingAccess, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
+import { configuredPlugins, missingAccess, needsSetup, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
 
 export type Tone = "success" | "warning" | "secondary";
 /** Where a plugin runs. `connection` says how connecting the server for this person stands, when this window has the server. */
@@ -15,6 +15,8 @@ export interface PluginStatus {
   readonly problem: string | null;
   /** Whether the plugin waits for something this person can do here. */
   readonly needsPerson: boolean;
+  /** What the button that opens the plugin's page says, when it is not "Settings". */
+  readonly action?: "Set up" | "Review";
   /** What the plugin's page says above its settings, when nothing there helps. */
   readonly notice?: { readonly title: string; readonly text: string };
 }
@@ -215,10 +217,14 @@ function windowStatus(running: PluginStatus, pluginId: string, { loadDiagnostics
 function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | undefined, pluginId: string, activation: LiveActivationState, failures: readonly Pick<ContributionFailure, "pluginId" | "title">[]): PluginStatus {
   const enabled = Object.hasOwn(configuration.effective.plugins, pluginId) && configuration.effective.plugins[pluginId]!.enabled;
   const missing = plugin ? null : "Your settings name this plugin, but it is not installed.";
+  if (plugin?.setup && needsSetup(plugin) && activation.status !== "reconnecting") {
+    const waits = plugin.setup.missing.settings.length > 0 ? "It needs a few details from you." : "It waits until you allow what it wants to do.";
+    return { label: "Set up needed", tone: "warning", problem: `Your team requires this. ${waits}`, needsPerson: true, action: "Set up" };
+  }
   if (!enabled) return { label: "Off", tone: "secondary", problem: missing, needsPerson: false };
   if (activation.status === "reconnecting") return { label: "Paused", tone: "secondary", problem: null, needsPerson: false };
   if (!plugin) return { label: "Not installed", tone: "warning", problem: missing, needsPerson: false, notice: { title: "Not installed", text: `${missing} A service owner can add it.` } };
-  if (missingAccess(plugin).length > 0) return { label: "Needs permission", tone: "warning", problem: "It waits until you allow what it wants to do.", needsPerson: true };
+  if (missingAccess(plugin).length > 0) return { label: "Needs permission", tone: "warning", problem: "It waits until you allow what it wants to do.", needsPerson: true, action: "Review" };
   if (plugin.trust.revokedAt !== null) return unavailable("A service owner no longer trusts this version.");
   const status = runningStatus(placesOf(plugin, activation.serverConnections), activation.user?.owner === true);
   // Only the activation knows about the plugins that a plugin needs.
@@ -243,7 +249,7 @@ export function pluginRows({ configuration, plugins }: PluginSettingsState, acti
       title: pluginTitle(configuration, pluginId),
       description: Object.hasOwn(configuration.schemas, pluginId) ? configuration.schemas[pluginId]!.description : undefined,
       plugin,
-      status: refused ? { ...status, problem: "Some of your settings for it are not in use.", needsPerson: true } : status,
+      status: refused ? { ...status, problem: "Some of your settings for it are not in use.", needsPerson: true, action: "Review" } : status,
     };
   });
   return rows.sort((a, b) => Number(b.status.needsPerson) - Number(a.status.needsPerson) || a.title.localeCompare(b.title) || a.pluginId.localeCompare(b.pluginId));

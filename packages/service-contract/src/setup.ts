@@ -4,6 +4,7 @@
 import { mergeConfigurationSchemas, resolveEffectiveConfiguration } from "./configuration.ts";
 import type { BaseConfigurationRevision, ResolveEffectiveInput } from "./configuration.ts";
 import type { AccessName, PluginId, PluginPeople } from "./schema.generated.ts";
+import { isEmptyValue } from "./setting-text.ts";
 
 /** How far a person is with a plugin, as `GET /plugins/{pluginId}/people` shows it. */
 export type SetupProgress = Pick<PluginPeople["people"][number], "finished" | "missing" | "unset">;
@@ -15,9 +16,6 @@ export interface SetupInput extends Pick<ResolveEffectiveInput, "base" | "person
   readonly access: readonly AccessName[];
   readonly granted: readonly AccessName[];
 }
-
-/** A form counts these as not filled in. */
-const isEmpty = (value: unknown): boolean => value === undefined || value === null || value === "" || (typeof value === "object" && Object.keys(value).length === 0);
 
 /**
  * What is missing before a person has set up a plugin. A setting counts when it has a value in their
@@ -31,7 +29,7 @@ export function setupProgress({ pluginId, access, granted, ...layers }: SetupInp
   const conflicts = resolved.outcome === "valid" ? [] : resolved.conflicts.filter((conflict) => conflict.pluginId === undefined || conflict.pluginId === pluginId);
   const refused = (key: string): boolean => conflicts.some(({ pluginId: at, setting, relatedSetting }) => at === undefined || setting === key || relatedSetting === key);
   const own = (key: string): unknown => personal.layers.findLast(({ plugins }) => Object.hasOwn(plugins[pluginId]?.settings ?? {}, key))?.plugins[pluginId]?.settings?.[key];
-  const unset = Object.keys(settings).filter((key) => settings[key]!.own === true && (isEmpty(own(key)) || refused(key)));
+  const unset = Object.keys(settings).filter((key) => settings[key]!.own === true && (isEmptyValue(own(key)) || refused(key)));
   const required = base.required?.[pluginId]?.settings ?? [];
   const missing = { settings: unset.filter((key) => required.includes(key)), access: access.filter((name) => !granted.includes(name)) };
   return { finished: missing.settings.length === 0 && missing.access.length === 0, missing, unset };

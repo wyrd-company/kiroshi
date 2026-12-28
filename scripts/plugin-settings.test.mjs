@@ -89,7 +89,7 @@ describe("where an edit lands", () => {
 });
 
 /** A Controller holding one user's layers. `limit` above `max` is refused, for any plugin. */
-function fakeActivation({ layers = [], max = 100 } = {}) {
+function fakeActivation({ layers = [], max = 100, required = {} } = {}) {
   const base = { id: "base", name: "Team base", plugins: { [P]: { enabled: true, settings: { limit: 10 } } } };
   const server = { revision: 1, layers, max, offline: false, requests: [], respond: null, held: null, stopped: [], lastValid: null };
   const conflictsOf = (candidate) =>
@@ -115,8 +115,9 @@ function fakeActivation({ layers = [], max = 100 } = {}) {
     const conflicts = conflictsOf(server.layers);
     for (const pluginId of server.stopped) if (conflicts.length > 0) Object.assign(plugins[pluginId], { enabled: false, settings: {} });
     if (conflicts.length > 0 && server.lastValid) for (const [pluginId, settings] of Object.entries(server.lastValid)) plugins[pluginId].settings = settings;
+    for (const pluginId of Object.keys(required)) plugins[pluginId].enabled = true;
     return structuredClone({
-      base: { target: { revision: 1, layer: base } },
+      base: { target: { revision: 1, layer: base }, latest: { required } },
       session: { activeBaseRevision: 1, targetBaseRevision: 1, latestBaseRevision: 1, updatePending: false, rolledBack: conflicts.length > 0 },
       personal: { revision: server.revision, layers: server.layers },
       schemas: {},
@@ -528,6 +529,33 @@ describe("the settings controller", () => {
     assert.equal(having("incompatible", undefined), "active");
     assert.equal(having("agent_disconnected", "server_unavailable"), "offline");
     for (const reason of ["incompatible", "exposure_unconfirmed", "reconciling", "server_changed"]) assert.equal(having(reason, "agent_disconnected"), "unavailable", reason);
+  });
+
+  test("a save and a permission say whether they succeeded", async () => {
+    const { settings, server } = await start();
+    await settings.edit(P, { settings: { limit: 500 } }, { stage: true });
+    assert.equal(await settings.save(P), false, "refused by the Controller");
+    await settings.edit(P, { settings: { limit: 50 } });
+    assert.equal(await settings.save(P, { name: "Ana Lee" }), true);
+    assert.deepEqual(server.layers.at(-1).plugins[P].settings, { limit: 50, name: "Ana Lee" });
+    const saves = () => server.requests.filter(([method, path]) => method === "PUT" && path === "configuration/personal").length;
+    const before = saves();
+    assert.equal(await settings.save(P, { name: "Ana Lee" }), true, "nothing is left to save");
+    assert.equal(saves(), before);
+    assert.equal(await settings.setGrants(P, ["config.read"], true), true);
+    server.respond = (method, path) => (path.endsWith("/grants") ? { status: 403, body: { error: { message: "No." } } } : undefined);
+    assert.equal(await settings.setGrants(P, ["config.read"], true), false);
+    server.offline = true;
+    await settings.edit(P, { settings: { limit: 40 } }, { stage: true });
+    assert.equal(await settings.save(P), false);
+    assert.equal(await settings.setGrants(P, ["config.read"], true), false);
+  });
+
+  test("setting up a required plugin keeps the switch that the person had chosen", async () => {
+    const { settings, server } = await start({ layers: [layer("personal", { [P]: { enabled: false } })], required: { [P]: { settings: ["name"], first: false } } });
+    assert.equal(settings.getState().configuration.effective.plugins[P].enabled, true);
+    assert.equal(await settings.save(P, { name: "Ana Lee" }), true);
+    assert.deepEqual(server.layers.at(-1).plugins[P], { enabled: false, settings: { name: "Ana Lee" } });
   });
 
   test("a permission changes only the user's grants", async () => {

@@ -127,7 +127,7 @@ function AccountCard({ activation, settings }: { activation: LiveActivationState
 }
 
 function ListedPlugin({ row: { pluginId, title, description, status } }: { row: PluginRow }) {
-  const action = status.needsPerson ? "Review" : "Settings";
+  const { action = "Settings" } = status;
   return (
     <div className="@container/plugin-row" data-kiroshi-plugin={pluginId}>
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1.5 px-3 py-3 sm:px-4 @min-[32rem]/plugin-row:grid-cols-[auto_minmax(0,1fr)_auto_5.25rem]">

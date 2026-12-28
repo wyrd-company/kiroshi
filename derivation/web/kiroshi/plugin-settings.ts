@@ -5,7 +5,7 @@
 import type { ActiveTarget, SettingsSnapshot, SettingsUpdateOptions, SettingsUpdateResult } from "../frontend-extensions/index.ts";
 import type { StringFormat } from "../setting-text.ts";
 import { KiroshiOperationError, type KiroshiUser, type LiveActivationController } from "./activation.ts";
-import { applyEdit, editedParts, isEmptyEdit, mergeEdits, NO_EDIT, RESET_PART, settleEdit, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
+import { applyEdit, declaredEnabled, editedParts, isEmptyEdit, isPersonal, mergeEdits, NO_EDIT, RESET_PART, settleEdit, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
 
 export interface SettingItemSchema {
   readonly type: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -47,6 +47,8 @@ export interface Conflict {
   readonly layerName: string;
   readonly pluginId?: string;
   readonly setting?: string;
+  /** The other setting of a rule that two settings share. */
+  readonly relatedSetting?: string;
   readonly message: string;
 }
 
@@ -54,7 +56,11 @@ export interface Conflict {
 export interface ConfigurationView {
   readonly base: {
     readonly target: { readonly revision: number; readonly layer: ConfigurationLayer };
-    readonly latest?: { readonly locked?: Readonly<Record<string, readonly string[]>> };
+    readonly latest?: {
+      readonly locked?: Readonly<Record<string, readonly string[]>>;
+      /** The plugins that are on for everyone, with the settings each person has to fill in. */
+      readonly required?: Readonly<Record<string, { readonly settings: readonly string[] }>>;
+    };
   };
   readonly session: {
     readonly latestBaseRevision: number;
@@ -90,6 +96,13 @@ export interface InstalledPlugin {
   readonly hasFrontend: boolean;
   readonly access: { readonly required: readonly string[]; readonly optional: readonly string[] };
   readonly userGrants: readonly string[];
+  /** How far the person is with a plugin that their team requires. Absent for every other plugin. */
+  readonly setup?: {
+    /** Whether setting it up comes before everything else. */
+    readonly first: boolean;
+    readonly finished: boolean;
+    readonly missing: { readonly settings: readonly string[]; readonly access: readonly string[] };
+  };
   readonly trust: { readonly revokedAt: string | null };
   /** Where the package came from. Only service owners get it. */
   readonly source?: { readonly owner?: { readonly kind: "scope"; readonly name: string } | { readonly kind: "maintainers"; readonly names: readonly string[] } };
@@ -135,13 +148,13 @@ export interface PluginSettingsController {
   reload(): Promise<void>;
   /** Saves at once, or adds to the plugin's draft while it has one or conflicts need repair. */
   edit(pluginId: string, change: Partial<PluginEdit>, options?: { readonly stage?: boolean }): Promise<void>;
-  /** Saves drafts and any still-unset suggestions the user was shown. */
-  save(pluginId: string, suggestions?: Readonly<Record<string, string>>): Promise<void>;
+  /** Saves drafts and any still-unset values the user was shown, such as suggestions. Resolves to whether the save succeeded. */
+  save(pluginId: string, shown?: Readonly<Record<string, unknown>>): Promise<boolean>;
   /** Undo an edit to an unset setting, so its account suggestion can return. */
   undoDraftSetting(pluginId: string, key: string): void;
   discard(pluginId: string): void;
-  /** Approves permissions for the user, or takes the approval back, all in one request. */
-  setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<void>;
+  /** Approves permissions for the user, or takes the approval back, all in one request. Resolves to whether it did. */
+  setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<boolean>;
   hostCalls(pluginId: string): PluginSettingsHostCalls;
 }
 
@@ -184,6 +197,15 @@ export function lockedSettingKeys(configuration: ConfigurationView, pluginId: st
   return locked && Object.hasOwn(locked, pluginId) ? locked[pluginId]! : [];
 }
 
+/** The settings that the team asks each person for, in the order it named them. */
+export function requiredSettingKeys(configuration: ConfigurationView, pluginId: string): readonly string[] {
+  const required = configuration.base.latest?.required;
+  return required && Object.hasOwn(required, pluginId) ? required[pluginId]!.settings : [];
+}
+
+/** Whether the person still has to set up a plugin that their team requires. */
+export const needsSetup = (plugin: Pick<InstalledPlugin, "setup"> | undefined): boolean => plugin?.setup?.finished === false;
+
 /** The account's suggestion for an unset field, never part of the saved settings by itself. */
 export function suggestedSettingValue(schema: SettingSchema, user: Pick<KiroshiUser, "name" | "email"> | null): string | undefined {
   if (!schema.own || !schema.suggest || !user) return undefined;
@@ -197,7 +219,12 @@ export function configuredPlugins({ base, personal, effective }: ConfigurationVi
 
 function enablementOf(configuration: ConfigurationView, pluginId: string): Enablement {
   const { plugins } = configuration.effective;
-  return { inherited: inheritedEnabled(configuration, pluginId), effective: Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled };
+  const { layers } = configuration.personal;
+  const inherited = inheritedEnabled(configuration, pluginId);
+  const required = Object.hasOwn(configuration.base.latest?.required ?? {}, pluginId);
+  // A required plugin is on whatever the person chose. Their choice counts again once it is not required, so a save keeps it.
+  if (required && isPersonal(layers, pluginId)) return { inherited, effective: declaredEnabled(layers, pluginId, inherited) };
+  return { inherited, effective: Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled };
 }
 
 /** Required access the user has not approved. A grant of `connection.call` covers `connection.call:issues`. */
@@ -500,14 +527,14 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       if (joined) await preview();
     },
 
-    async save(pluginId, suggestions = {}) {
+    async save(pluginId, shown = {}) {
       const session = sessionSequence;
-      await enqueue(async () => {
+      return enqueue(async () => {
         // A write before this one can have changed or settled the drafts.
-        if (session !== sessionSequence || state.configuration === null) return;
+        if (session !== sessionSequence || state.configuration === null) return false;
         const { settings, unsaved } = shownValues(state, pluginId);
         const locked = lockedSettingKeys(state.configuration, pluginId);
-        const missing = Object.entries(suggestions).filter(([key]) => !Object.hasOwn(settings, key) && !locked.includes(key) && !unsaved.resets.includes(key));
+        const missing = Object.entries(shown).filter(([key]) => !Object.hasOwn(settings, key) && !locked.includes(key) && !unsaved.resets.includes(key));
         const additions = Object.fromEntries(missing);
         const originalDrafts = state.drafts;
         const ids = new Set([...savedTogether(pluginId), pluginId]);
@@ -518,12 +545,15 @@ export function createPluginSettings(activation: LiveActivationController): Plug
             : draft;
           return edit === undefined || isEmptyEdit(edit) ? [] : [[id, edit] as const];
         });
-        if (saved.length === 0) return;
+        if (saved.length === 0) return true;
         const began = clock;
         previewSequence += 1;
         const result = await put(session, saved);
-        if (session !== sessionSequence) return;
-        if (result.ok) return settleDrafts(saved, began);
+        if (session !== sessionSequence) return false;
+        if (result.ok) {
+          settleDrafts(saved, began);
+          return true;
+        }
         const drafts = { ...state.drafts };
         // An untouched suggestion belongs to the attempt, never to the person's draft.
         for (const [id] of saved) {
@@ -538,6 +568,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
           drafts[id] = { edit, message: result.message, conflicts: result.conflicts ? ownConflicts(id, result.conflicts) : (current?.conflicts ?? []) };
         }
         emit({ drafts });
+        return false;
       });
     },
 
@@ -559,16 +590,18 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       const { [pluginId]: _previous, ...grantErrors } = state.grantErrors;
       emit({ grantErrors });
       const session = sessionSequence;
-      const fail = (message: string): void => {
+      const fail = (message: string): false => {
         if (session === sessionSequence) emit({ grantErrors: { ...state.grantErrors, [pluginId]: message } });
+        return false;
       };
       try {
         const response = await activation.request(`plugins/${pluginId}/grants`, { method: granted ? "POST" : "DELETE", body: { access } });
         if (response.status !== 200) return fail(messageOf(response.body, "The permission could not be changed."));
         const { granted: userGrants } = response.body as { readonly granted: readonly string[] };
         if (session === sessionSequence) emit({ plugins: state.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, userGrants } : plugin)) });
+        return true;
       } catch (error) {
-        fail(error instanceof Error ? error.message : "The permission could not be changed.");
+        return fail(error instanceof Error ? error.message : "The permission could not be changed.");
       }
     },
 
