@@ -17,6 +17,7 @@ import { configReadResult } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { createSafeFetch } from "../extensions/transport.mjs";
+import { interruptedError } from "../runtime/errors.mjs";
 import { signedRequest } from "../signed-calls.mjs";
 import { createSharedStore } from "./shared-store.mjs";
 
@@ -191,11 +192,12 @@ export function createHostOperations({
         };
       }
       if (operation === "connection.call") {
-        // The Controller sends a signed call itself: coding agents run on the Agent's machine too, and a
-        // signed statement about a person is good for whoever holds it.
-        if (connections.signs(input.connection)) return null;
         const check = await connections.authorize(pluginId, input, begun);
         if (!check.ok) return { perform: false, outcome: check.outcome };
+        // The Controller sends a signed call itself: coding agents run on the Agent's machine too, and a
+        // signed statement about a person is good for whoever holds it. The authorization says whether it is
+        // signed, because an owner can change that while the credential is read.
+        if (check.authorization.signed) return null;
         return { perform: true, authorization: check.authorization };
       }
       return null;
@@ -301,11 +303,15 @@ export function createHostOperations({
           }
         },
 
-        async "connection.call"({ userId, pluginId, input, signal, deadlineAt }) {
+        async "connection.call"({ userId, pluginId, target, input, signal, deadlineAt }) {
           const begun = callerContext?.begun;
           const check = await connections.authorize(pluginId, input, begun);
           if (!check.ok) return check.outcome;
           const { authorization } = check;
+          // For an Agent's invocation the Controller sends signed calls alone. This one was signed a moment ago.
+          if (target.kind === "agent" && !authorization.signed) {
+            return { error: interruptedError("access_revoked", { kind: "server", environmentId: target.environmentId }, `External connection \`${authorization.connection}\` was changed during the call.`) };
+          }
           return executeConnectionCall(authorization, { signal, deadlineAt, ...(authorization.signed && { signed: signedFor(authorization, { userId, pluginId, begun }) }) });
         },
 
