@@ -25,7 +25,7 @@ export function createSources({ request, errorOf, showToast, changed }) {
       unreachable: "Kiroshi does not answer. Nothing was saved. Try again.",
       source_unreachable: "GitHub is not available right now. Nothing was saved. Try again.",
       source_refused: `GitHub knows no organization “${organization}”, or this token cannot read its packages. Check the name, and that the token is a classic one with the scope read:packages.`,
-      unknown_source: `“${organization}” is no longer in the list. Add it again.`,
+      unknown_source: `“${organization}” is no longer in the list.`,
     };
     return sentences[error.reason] ?? notes(error.message);
   }

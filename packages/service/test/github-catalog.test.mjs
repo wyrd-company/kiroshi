@@ -1,6 +1,7 @@
 // The plugins of a GitHub organization, without a Controller: which address each request goes to and which
 // of them gets the token, and what a package that lies, breaks or is no plugin does to the list.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,7 +90,7 @@ test("a package that names another address, or sends its download there, gets no
   const withDependency = (change) => fetchPackageSource({ kind: "github-organization", organization: "acme-robotics", packageName: PLUGIN.name, version: "1.0.0" }, { metadata: { dist, lockedDependencies: [{ ...dependency, ...change }] }, token: GITHUB_TOKEN });
   assert.deepEqual((await withDependency({})).dependencies[0].tarballBytes, bytes);
   since();
-  for (const change of [{ tarball: "https://evil.example/file" }, { tarball: "https://registry.npmjs.org/left/-/left-1.0.0.tgz" }, { integrity: undefined }]) {
+  for (const change of [{ tarball: "https://evil.example/file" }, { tarball: "https://registry.npmjs.org/left/-/left-1.0.0.tgz" }, { integrity: undefined }, { integrity: sha512Integrity(Buffer.from("other bytes")) }]) {
     await assert.rejects(withDependency(change), failsWith("invalid_package"));
     assert.deepEqual(new Set(since().map(({ address }) => new URL(address).origin)), new Set([REGISTRY, FILES]));
   }
@@ -121,9 +122,12 @@ test("only what a package's checked bytes say of it is listed, and one that lies
   const lies = (short, metadata) => publish({ name: `@acme-robotics/${short}`, listing: { metadata } });
   const { packument: { versions: { "1.0.0": other } } } = publish({ name: "@acme-robotics/other", pluginId: "acme.other" });
   lies("another-package", { dist: other.dist });
-  lies("wrong-hash", { dist: { ...other.dist, integrity: sha512Integrity(Buffer.from("other bytes")) } });
-  lies("weak-hash", { dist: { tarball: other.dist.tarball, integrity: "sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=" } });
-  lies("no-hash", { dist: { tarball: other.dist.tarball } });
+  // These are the plugins they say they are, and only the hash is not right.
+  const hashed = (short, integrity) => lies(short, { dist: { tarball: `${REGISTRY}/download/acme-robotics/${short}/1.0.0`, integrity } });
+  hashed("wrong-hash", sha512Integrity(Buffer.from("other bytes")));
+  hashed("no-hash", undefined);
+  const { bytes } = hashed("weak-hash", undefined);
+  hashed("weak-hash", `sha256-${createHash("sha256").update(bytes).digest("base64")}`);
   lies("no-dist", { dist: undefined });
   const file = (short, bytes) => {
     const address = `${REGISTRY}/download/${short}`;

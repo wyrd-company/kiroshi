@@ -259,13 +259,13 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
     /** The sources that list nothing, and what an owner can do about each. */
     function gaps() {
-      const by = (wanted) => catalog.sources.filter(({ state }) => state === wanted).map(({ source }) => source);
-      const down = by("unreachable").map((source) => (organizationOf(source) === undefined ? "npm" : `${organizationOf(source)} on GitHub`));
-      const empty = by("listed").filter((source) => source !== "npm" && !catalog.plugins.some((plugin) => plugin.source === source)).map(organizationOf);
+      const sourcesThatAre = (wanted) => catalog.sources.filter(({ state }) => state === wanted).map(({ source }) => source);
+      const down = sourcesThatAre("unreachable").map((source) => (organizationOf(source) === undefined ? "npm" : `${organizationOf(source)} on GitHub`));
+      const empty = sourcesThatAre("listed").filter((source) => source !== "npm" && !catalog.plugins.some((plugin) => plugin.source === source)).map(organizationOf);
       const retry = h("button", { type: "button", id: "retry", class: "btn", onclick: again }, "Try again");
       return [
         down.length > 0 && box("warning", `${listed(down)} ${down.length === 1 ? "is" : "are"} not available right now`, "Installed plugins keep working.", retry),
-        by("refused").map((source) => {
+        sourcesThatAre("refused").map((source) => {
           const name = organizationOf(source);
           return box("warning", `GitHub needs another token for ${name}`, "It does not accept the one that Kiroshi has. The plugins that you installed from there keep working and get no updates.", h("button", { type: "button", id: `renew-${name}`, class: "btn", onclick: () => sources.change(source) }, "Enter another token", h("span", { class: "visually-hidden" }, ` for ${name}`)));
         }),

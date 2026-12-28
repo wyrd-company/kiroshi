@@ -40,11 +40,9 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
     return done;
   }
 
-  const known = (organization, isKnown) => {
-    if (catalogs.has(`github:${organization}`) === isKnown) return;
-    if (isKnown) throw new PackageSourceError("unknown_source", `The organization \`${organization}\` is none of the sources.`);
-    throw new PackageSourceError("source_exists", `The organization \`${organization}\` is one of the sources already.`);
-  };
+  function requireSource(organization) {
+    if (!catalogs.has(`github:${organization}`)) throw new PackageSourceError("unknown_source", `The organization \`${organization}\` is none of the sources.`);
+  }
   const shown = (organization) => ({ source: `github:${organization}`, token: secrets.describe(tokens.get(organization)) });
 
   /** Lists an organization with a token, and keeps the token once that works. Until then, nothing changes. */
@@ -87,7 +85,7 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
     /** Adds an organization with its token, a `SecretEntry`. The caller has checked for an owner, here and below. */
     add: (actor, organization, entry) =>
       inTurn(async () => {
-        known(organization, false);
+        if (catalogs.has(`github:${organization}`)) throw new PackageSourceError("source_exists", `The organization \`${organization}\` is one of the sources already.`);
         const source = await use(organization, entry);
         log("plugin-source-added", { owner: actor.userId, source: source.source });
         return source;
@@ -96,7 +94,7 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
     /** Gives an organization another token. The old one stays in use until listing with the new one works. */
     setToken: (actor, organization, entry) =>
       inTurn(async () => {
-        known(organization, true);
+        requireSource(organization);
         const source = await use(organization, entry);
         log("plugin-source-token-changed", { owner: actor.userId, source: source.source });
         return source;
@@ -105,7 +103,7 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
     /** Removes an organization and its token. The plugins that came from it stay installed. */
     remove: (actor, organization) =>
       inTurn(async () => {
-        known(organization, true);
+        requireSource(organization);
         await secrets.remove("github", organization, tokens.get(organization));
         save(organization, undefined);
         catalogs.delete(`github:${organization}`);
