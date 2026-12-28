@@ -2,6 +2,7 @@
 // setting and the values of owner settings, also for a person whose own settings conflict with the
 // team's. What people chose themselves comes back afterwards, and nobody reads another person's.
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
@@ -10,7 +11,7 @@ import { add, PLUGIN, READS_SETTINGS, refusalOf, requestFor, SERVERS, stage, wor
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { startNpm } from "./support/npm.mjs";
-import { CONTRACT_HEADERS } from "./support/policy-helpers.mjs";
+import { CONTRACT_HEADERS, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const IDENTITY = "example.identity";
 const configuration = {
@@ -156,7 +157,10 @@ test("a lock, a requirement and owner values reach a person whose configuration 
 
   // A save beneath the lock keeps the person's value, and lifting the lock brings it back.
   assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { style: "rich" } } })).body.configuration.effective.plugins[IDENTITY].settings.style, "plain");
-  await publish({ required: null, locked: null });
+  await publish({ required: null, locked: null, owner: null });
+  const { user } = await read(ben);
+  const at = (revision) => controller.extensions.configuration.effectiveSettings(user, revision, IDENTITY).owner;
+  assert.deepEqual([at(decided.revision), at(decided.revision + 1)], [{ project }, {}], "a call that started before reads what applied then");
   const { enabled, settings } = (await read(ben)).effective.plugins[IDENTITY];
   assert.deepEqual([enabled, settings], [false, { style: "rich" }]);
 });
@@ -193,4 +197,65 @@ test("the signed configuration says whether signing in comes first, and a remove
   const next = await openWatch(controller.origin);
   t.after(() => next.close?.());
   assert.equal(JSON.parse((await fetchAsset(controller.origin, "/kiroshi-config.json", next.identity)).body).signInRequired, true);
+});
+
+test("turning a plugin off for one person leaves another person's views, tools and background work, and a requirement brings back both", async (t) => {
+  const here = await world(t);
+  let time = Date.now();
+  const controller = await here.start({ clock: () => time, jobOptions: { tickIntervalMs: 0 } });
+  const [ana, ben, eva] = [await here.session(controller, "owner-1", "Ana"), await here.session(controller, "member-1", "Ben"), await here.session(controller, "member-2", "Eva")];
+  const operation = "example.digest/v1/make";
+  const directory = writePluginPackage(
+    join(here.scratch, "digest"),
+    {
+      name: "@example/kiroshi-digest",
+      version: "1.0.0",
+      type: "module",
+      kiroshi: {
+        pluginId: "example.digest",
+        hostApi: "^1.0.0",
+        access: { required: ["connection.call:issues"], optional: ["connection.call"] },
+        frontend: { module: "frontend.mjs" },
+        backend: {
+          runtime: "javascript",
+          module: "backend.mjs",
+          backendContract: "1.0",
+          operations: [{ name: operation, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none", tool: { name: "digest", target: "controller" } }],
+          jobs: [{ name: "daily", operation, schedule: { intervalMs: 5_000 }, scope: "user", target: "controller", input: {} }],
+        },
+      },
+    },
+    { "frontend.mjs": "export default {};\n", "backend.mjs": "export const invoke = () => [0, {}];\nexport const resume = () => [0, {}];\n" },
+  );
+  const staged = await stage(controller, ana, { kind: "local", directory });
+  assert.equal((await add(controller, ana, requestFor(staged, "add-1", [{ kind: "controller" }]))).status, 201);
+  const jobs = new Map();
+  for (const session of [ben, eva]) {
+    // It covers the narrower one that the plugin requires.
+    assert.equal((await controller.api("plugins/example.digest/grants", { method: "POST", session, body: { access: ["connection.call"] } })).status, 200);
+    const enabled = await controller.api("jobs", { method: "POST", session, body: { pluginId: "example.digest", job: "daily", startAt: time + 5_000 } });
+    assert.equal(enabled.status, 201, JSON.stringify(enabled.body));
+    jobs.set(session, enabled.body.instanceId);
+  }
+  /** Whether each person has the plugin's view and its tool, and how its latest background run ended for them. */
+  const has = async () => {
+    time += 5_000;
+    await controller.extensions.jobs.tick(time);
+    return Promise.all([ben, eva].map(async (session) => {
+      const views = (await controller.api("frontend/activation", { session })).body.plugins;
+      const listed = await fetch(new URL("/mcp", controller.origin), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+      const { records } = (await controller.v1(`jobs/${encodeURIComponent(jobs.get(session))}/records`, { session })).body;
+      return [views.length, (await listed.json()).result.tools.length, records.toSorted((a, b) => a.dueAt.localeCompare(b.dueAt)).at(-1).state];
+    }));
+  };
+  const { plugin, publish, save } = requests(controller, ana);
+  const [works, off] = [[1, 1, "completed"], [0, 0, "denied"]];
+  assert.deepEqual(await has(), [works, works]);
+  assert.equal((await save(ben, { "example.digest": { enabled: false } })).status, 200);
+  assert.deepEqual(await has(), [off, works]);
+  await publish({ required: { "example.digest": { settings: [], first: false } } });
+  assert.deepEqual(await has(), [works, works]);
+  assert.deepEqual((await plugin(ben, "example.digest")).setup, { first: false, finished: true, missing: { settings: [], access: [] } });
+  await publish({ required: null });
+  assert.deepEqual(await has(), [off, works]);
 });
