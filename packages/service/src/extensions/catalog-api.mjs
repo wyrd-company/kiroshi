@@ -2,14 +2,12 @@ import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue, stagedPlug
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
-import { createNpmCatalog } from "../plugins/npm-catalog.mjs";
 import { isNpmPackageName, NPM_REGISTRY, PackageSourceError } from "../plugins/sources.mjs";
 
 const CATALOG_VERSION = "1.2";
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 
-export function createCatalogApi({ adding, plugins, authenticate, malformed, RequestError }) {
-  const npm = createNpmCatalog();
+export function createCatalogApi({ npm, adding, plugins, authenticate, malformed, RequestError }) {
   const failure = (error) => new RequestError(apiErrorHttpStatus(error), error);
 
   function requireVersion(request) {

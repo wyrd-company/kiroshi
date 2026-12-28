@@ -187,11 +187,20 @@ export function createPluginManager({
   const accessRevokedListeners = new Set();
   const grantChangedListeners = new Set();
   const trustRevokedListeners = new Set();
+  const pluginChangedListeners = new Set();
   // A fresh empty store has no pre-existing installed packages to validate; any restarted store
   // with existing packages keeps the startup gate closed until `validateStartup()` succeeds.
   let startupValidated = Object.keys(pluginStore.plugins).length === 0;
 
   const savePlugins = () => writeRecord(pluginsFile, pluginStore);
+  /** Tells who listens that a plugin was `installed`, `updated` or `removed`. */
+  const notifyChanged = (pluginId, change) => {
+    for (const listener of [...pluginChangedListeners]) {
+      try {
+        listener(pluginId, change);
+      } catch {}
+    }
+  };
   const saveGrants = () => writeRecord(grantsFile, grantStore);
   const nowIso = () => new Date(clock()).toISOString();
   const tarballPath = (integrity) => join(tarballsDir, `${integrityFileKey(integrity)}.tgz`);
@@ -391,9 +400,11 @@ export function createPluginManager({
     const loaded = loadVerifiedReleaseTarballs(record.releases[record.version]);
     if (!loaded.ok) throw new Error(`The kept package ${loaded.ref.name}@${loaded.ref.version} failed verification (${loaded.status}).`);
     extractPackageWithDependencies(releaseDir(record.pluginId, record.version), loaded.primaryBytes, loaded.depEntries);
+    const change = pluginStore.plugins[record.pluginId] ? "updated" : "installed";
     const plugins = { ...pluginStore.plugins, [record.pluginId]: record };
     writeRecord(pluginsFile, { plugins });
     pluginStore.plugins = plugins;
+    notifyChanged(record.pluginId, change);
   }
 
   /**
@@ -401,10 +412,11 @@ export function createPluginManager({
    * disk, so a save that fails leaves the plugin installed.
    */
   function uninstallRecord(pluginId) {
-    const { [pluginId]: _removed, ...plugins } = pluginStore.plugins;
+    const { [pluginId]: removed, ...plugins } = pluginStore.plugins;
     writeRecord(pluginsFile, { plugins });
     pluginStore.plugins = plugins;
     rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
+    if (removed) notifyChanged(pluginId, "removed");
   }
 
   function clearStagedEntry(stagedId) {
@@ -428,6 +440,12 @@ export function createPluginManager({
     onGrantChanged(listener) {
       grantChangedListeners.add(listener);
       return () => grantChangedListeners.delete(listener);
+    },
+
+    /** Registers a listener invoked with a plugin's ID and whether it was `installed`, `updated` or `removed`. Returns an unsubscribe fn. */
+    onPluginChanged(listener) {
+      pluginChangedListeners.add(listener);
+      return () => pluginChangedListeners.delete(listener);
     },
 
     /** Registers a listener invoked whenever owner trust is revoked. Returns an unsubscribe fn. */
@@ -804,6 +822,7 @@ export function createPluginManager({
 
       record.version = version;
       savePlugins();
+      notifyChanged(pluginId, "updated");
       log("plugin-pin-changed", { owner: actor.userId, pluginId, version });
       return {
         pluginId,

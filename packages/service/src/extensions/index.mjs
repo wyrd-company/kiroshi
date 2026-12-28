@@ -8,6 +8,7 @@ import { availability } from "@wyrd-company/kiroshi-service-contract";
 import { localRuntime } from "../agent/crypto.mjs";
 import { createSecretProvider } from "../config/index.mjs";
 import { createConnections, createHostOperations, createOperationDispatcher, createPluginManager } from "../plugins/index.mjs";
+import { createNpmCatalog } from "../plugins/npm-catalog.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
 import { createPluginAdding } from "./adding.mjs";
@@ -25,6 +26,7 @@ import { createSignIn } from "./signin.mjs";
 import { acquireStoreLock, privateDirectory } from "./store.mjs";
 import { createStoredSecrets } from "./stored-secrets.mjs";
 import { createTriggerRunner } from "./triggers.mjs";
+import { createPluginUpdates } from "./updates.mjs";
 
 /** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
 export const CONTROLLER_STORE = "controller";
@@ -173,6 +175,9 @@ export function createExtensions({
   const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
     events.notifyAvailabilityChanged(userId, { force: true });
   });
+  const npm = createNpmCatalog({ clock });
+  const updates = createPluginUpdates({ plugins, npm, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
+  const unsubPlugins = plugins.onPluginChanged((pluginId, change) => events.notifyPluginChanged(pluginId, change));
   const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
     events.notifyAvailabilityChanged(null, { force: true });
   });
@@ -202,6 +207,8 @@ export function createExtensions({
     agents,
     configuration,
     plugins,
+    npm,
+    updates,
     adding,
     dispatcher,
     connections,
@@ -240,6 +247,7 @@ export function createExtensions({
         agents.syncAfterPluginMutation(null, "startup", "");
         jobs.recover(clock(), recovery?.reports ?? []);
         triggers.reconcile();
+        updates.start();
         return startup;
       })();
       return initPromise;
@@ -275,6 +283,8 @@ export function createExtensions({
       unsubBasePublish();
       unsubGrantAvailability?.();
       unsubTrustAvailability?.();
+      unsubPlugins();
+      updates.close();
       triggers.close();
       jobs.close();
       dispatcher.close();

@@ -3,7 +3,7 @@
 // closed socket. The session is checked again when it ends: signing out or reaching its expiry
 // closes every socket it authenticated. Thread subscriptions observe the server through the
 // caller's own pairing, so a user receives events only from servers they paired.
-import { acceptsVersion, API_VERSION, decideSubscription, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, decideSubscription, deliverPluginsEvent, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { WebSocketServer } from "ws";
 
 import { allowedCaller } from "./api.mjs";
@@ -58,6 +58,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   const agentSubs = new Set();
   const availabilitySubs = new Set();
   const configurationSubs = new Set();
+  const pluginsSubs = new Set();
   const threadEventListeners = new Set();
   let availabilityProvider = null;
   let configurationProvider = null;
@@ -86,6 +87,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
       if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
       if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
+      if (subscription.pluginsSub) pluginsSubs.delete(subscription.pluginsSub);
       subscription.abort.abort();
       send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
     };
@@ -228,8 +230,6 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           return;
         }
       }
-      // Nothing sends on this topic, and a subscriber would take silence for no change.
-      if (message.topic === "plugins") return send({ type: "subscription_ended", subscriptionId: message.subscriptionId, error: { code: "invalid_input", message: "This Controller sends no events on the `plugins` topic.", reason: "malformed_request" } });
       const sub = { abort: new AbortController(), seq: 0 };
       subscriptions.set(message.subscriptionId, sub);
       if (message.topic === "availability") {
@@ -273,6 +273,19 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         configurationSubs.add(configSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
+      if (message.topic === "plugins") {
+        sub.pluginsSub = {
+          push(event) {
+            // A newer version is for service owners alone, so another person's window gets nothing to number.
+            const [outbound] = deliverPluginsEvent([{ subscriptionId: message.subscriptionId, owner: entry.user.owner, seq: sub.seq }], event).messages;
+            if (outbound === undefined) return;
+            sub.seq = outbound.seq;
+            send(outbound);
+          },
+        };
+        pluginsSubs.add(sub.pluginsSub);
+        return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      }
       void subscribeThread(message);
     }
 
@@ -312,6 +325,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         if (subscription.agentSub) agentSubs.delete(subscription.agentSub);
         if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
         if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
+        if (subscription.pluginsSub) pluginsSubs.delete(subscription.pluginsSub);
         subscription.abort.abort();
       }
       if (sessions.delete(socket)) log("events-close", { open: sessions.size });
@@ -338,6 +352,11 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         if (userId !== null && sub.user.userId !== userId) continue;
         sub.push(configurationProvider(sub.user));
       }
+    },
+
+    /** Tells everyone who watches the installed plugins that one of them changed, or service owners alone when that is for them. */
+    notifyPluginChanged(pluginId, change) {
+      for (const sub of [...pluginsSubs]) sub.push({ topic: "plugins", pluginId, change });
     },
 
     /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */

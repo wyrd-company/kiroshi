@@ -33,6 +33,8 @@ export function createPluginRoutes({
   pairings,
   agents,
   plugins,
+  npm,
+  updates,
   adding,
   configuration,
   dispatcher,
@@ -45,7 +47,7 @@ export function createPluginRoutes({
   RequestError,
 }) {
   if (!plugins || !dispatcher || !agents) return [];
-  const catalog = createCatalogApi({ adding, plugins, authenticate, malformed, RequestError });
+  const catalog = createCatalogApi({ npm, adding, plugins, authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);
@@ -197,6 +199,7 @@ export function createPluginRoutes({
       /^plugins$/u,
       (request) => {
         const { user } = authenticate(request);
+        if (user.owner) updates.ownerReads();
         const model = agents.getControllerModel(user.userId);
         const userPairings = pairings.contractPairingsForUser(user.userId);
         const assignment = visibleAssignment(model, user.userId, userPairings);
@@ -228,6 +231,7 @@ export function createPluginRoutes({
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
+            update: updates.updateOf(entry),
             assignedTargets,
             ...ownSetup(user.userId, entry),
             // The kept versions it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.

@@ -51,7 +51,7 @@ test("a caller of API 1.2 goes on as before, and only service owners read owner 
     assert.equal((await next(({ type }) => type === "welcome")).apiVersion, version);
     send({ type: "subscribe", subscriptionId: "plugins", topic: "plugins" });
     const { type, error } = await next(({ subscriptionId }) => subscriptionId === "plugins");
-    assert.deepEqual([type, error?.reason], ["subscription_ended", "malformed_request"], "nobody waits for events that nothing sends");
+    assert.deepEqual([type, error?.reason], version === "1.3" ? ["subscribed", undefined] : ["subscription_ended", "malformed_request"], "the topic came with API 1.3");
   }
 });
 

@@ -178,6 +178,12 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
   }
 
   return {
+    /** The version that a package's `latest` tag names and when it was published, or undefined when there is no such package. */
+    async latest(name) {
+      const record = await cached(latest, name, 256, () => readVersion(name));
+      return record && { version: record.version, publishedAt: record.publishedAt };
+    },
+
     async list(query) {
       try {
         const plugins = await cached(listings, query, 32, () => list(query));
