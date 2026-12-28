@@ -112,7 +112,8 @@ const NOT_KNOWN = {
 /** What is left to do for a plugin on a place where it runs, from what its check found. */
 export function checkState(result) {
   if (result.state === "action-needed") return { tone: "warning", label: "One step left", detail: result.title };
-  return { ...STATES.active, detail: result.state === "ready" ? "Nothing is left to do here." : NOT_KNOWN[result.reason] };
+  if (result.state === "ready") return { ...STATES.active, detail: "Nothing is left to do here." };
+  return { tone: result.reason === "not_checked" ? "neutral" : "warning", label: "Running, not checked", detail: NOT_KNOWN[result.reason] };
 }
 
 /** Whether a plugin works, in a few words for the list of plugins. */
@@ -123,11 +124,19 @@ export function pluginState({ trust, assignedTargets, checks = [] }) {
   const waiting = by("exposure_unconfirmed");
   if (waiting.length > 0) return { tone: "warning", label: "Waiting for you", detail: `On ${listed(waiting)}` };
   if (by("reconciling").length > 0) return { tone: "neutral", label: "Installing" };
-  const steps = checks.filter(({ result }) => result.state === "action-needed").map(({ target }) => placeName(target));
-  if (steps.length > 0) return { tone: "warning", label: "One step left", detail: `On ${listed(steps)}` };
   const down = Object.entries(STATES).flatMap(([reason, { sum }]) => (sum && by(reason).length > 0 ? [sum(by(reason))] : []));
-  if (down.length === 0) return { tone: "success", label: "Working" };
-  return { tone: "warning", label: assignedTargets.some(({ status }) => status === "active") ? "Partly working" : "Not working", detail: down.join(". ") };
+  const found = (is) => checks.filter(({ result }) => is(result)).map(({ target }) => placeName(target));
+  const steps = found(({ state }) => state === "action-needed");
+  if (down.length > 0) {
+    const also = steps.length > 0 ? [`One step is left on ${listed(steps)}`] : [];
+    return { tone: "warning", label: assignedTargets.some(({ status }) => status === "active") ? "Partly working" : "Not working", detail: [...down, ...also].join(". ") };
+  }
+  if (steps.length > 0) return { tone: "warning", label: "One step left", detail: `On ${listed(steps)}` };
+  const unsure = found(({ state, reason }) => state === "unknown" && reason !== "not_checked");
+  if (unsure.length > 0) return { tone: "warning", label: "Running, not checked", detail: `Kiroshi cannot tell what is left to do on ${listed(unsure)}` };
+  const unchecked = found(({ reason }) => reason === "not_checked");
+  if (unchecked.length > 0) return { tone: "neutral", label: "Running, not checked", detail: `Kiroshi has not checked ${listed(unchecked)} yet` };
+  return { tone: "success", label: "Working" };
 }
 
 /**

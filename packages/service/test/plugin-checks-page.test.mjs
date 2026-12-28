@@ -65,7 +65,10 @@ test("an owner sees the step that is left on a server, runs it there and sees th
 test("a check that says nothing leaves the plugin running, with the reason and a button that checks again", async (t) => {
   const { window, scratch, agentId } = await open(t, { body: `if (!existsSync(helper)) throw new Error("no"); return [0, { state: "ready" }];` });
   await window.go(`/controller/plugins/${PLUGIN}`);
-  await window.says("Running", "Kiroshi cannot tell what is left to do here. The plugin's check failed.");
+  await window.says("Running, not checked", "Kiroshi cannot tell what is left to do here. The plugin's check failed.");
+  await window.go("/controller");
+  await window.says("Running, not checked", "Kiroshi cannot tell what is left to do on server-a");
+  await window.go(`/controller/plugins/${PLUGIN}`);
   writeFileSync(helperOn(scratch, agentId), "");
   window.press("Check again");
   await window.says("Checking…");
@@ -101,10 +104,20 @@ test("each answer has its words, and what a plugin says stays text", () => {
   assert.match(unknown("timeout").detail, /no answer in 10 seconds/u);
   assert.match(unknown("invalid_answer").detail, /does not understand the answer/u);
   assert.match(unknown("not_checked").detail, /not checked yet/u);
-  for (const reason of ["agent_protocol", "timeout", "invalid_answer", "not_checked", "failed"]) assert.deepEqual([unknown(reason).tone, unknown(reason).label], ["success", "Running"]);
+  for (const reason of ["agent_protocol", "timeout", "invalid_answer", "failed"]) assert.deepEqual([unknown(reason).tone, unknown(reason).label], ["warning", "Running, not checked"], reason);
+  assert.deepEqual([unknown("not_checked").tone, unknown("not_checked").label], ["neutral", "Running, not checked"], "it is checked soon");
 
   const place = (agentId, more = {}) => ({ target: { kind: "agent", agentId, label: agentId }, status: "active", ...more });
-  const step = (agentId) => ({ target: { kind: "agent", agentId, label: agentId }, result: STEP });
+  const found = (agentId, result) => ({ target: { kind: "agent", agentId, label: agentId }, result });
   const offline = { status: "inactive", reason: "agent_disconnected" };
-  assert.deepEqual(pluginState({ trust: {}, assignedTargets: [place("studio"), place("lab", offline)], checks: [step("studio")] }), { tone: "warning", label: "One step left", detail: "On studio" });
+  const list = (assignedTargets, checks) => {
+    const { tone, label, detail } = pluginState({ trust: {}, assignedTargets, checks });
+    return [tone, label, detail];
+  };
+  const failed = { state: "unknown", reason: "failed" };
+  assert.deepEqual(list([place("studio"), place("lab", offline)], [found("studio", STEP)]), ["warning", "Partly working", "lab is offline. One step is left on studio"], "an outage comes first");
+  assert.deepEqual(list([place("studio"), place("lab")], [found("studio", STEP), found("lab", failed)]), ["warning", "One step left", "On studio"]);
+  assert.deepEqual(list([place("studio"), place("lab")], [found("studio", { state: "ready" }), found("lab", failed)]), ["warning", "Running, not checked", "Kiroshi cannot tell what is left to do on lab"]);
+  assert.deepEqual(list([place("studio")], [found("studio", { state: "unknown", reason: "not_checked" })]), ["neutral", "Running, not checked", "Kiroshi has not checked studio yet"]);
+  assert.deepEqual(list([place("studio")], [found("studio", { state: "ready" })]), ["success", "Working", undefined]);
 });
