@@ -149,6 +149,10 @@ export function createOperationDispatcher({
   // immediately — even while blocked inside an async host operation handler.
   const unsubAccess = pluginManager.onAccessRevoked?.((userId, pluginId) => {
     const currentGrants = pluginManager.getUserGrants(userId, pluginId).granted;
+    for (const entry of activeByInvocation.values()) {
+      if (entry.userId !== userId || entry.pluginId !== pluginId) continue;
+      for (const step of entry.nestedSteps) step.isNamed &&= currentGrants.includes(step.access);
+    }
     interruptMatching((entry) => {
       if (entry.userId !== userId || entry.pluginId !== pluginId) return false;
       const missingRequired = !entry.requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants));
@@ -425,11 +429,17 @@ export function createOperationDispatcher({
         origin: parentBegun?.origin ?? (() => ORIGINS[callerModel.kind] ?? caller.origin ?? null),
         place: target.kind === "agent" || parentBegun?.place === "server" ? "server" : "controller",
       };
-      /** The same for a call that this plugin makes to another. A person began it only while they allow this plugin to run that one by its name. */
+      /**
+       * The same for a call that this plugin makes to another. A person began it only when this plugin asked
+       * for that one by its name and they allow it as the call begins, until they take that back. What they
+       * allow later counts for the calls that begin after it.
+       */
       const begunBefore = (nestedOperation) => {
         const access = `plugin.invoke:${parseOperationName(nestedOperation)?.pluginId}`;
-        const isNamed = () => pluginManager.getUserGrants(callerModel.userId, plugin.pluginId).granted.includes(access);
-        return { origin: () => (begun.origin() !== "person" || isNamed() ? begun.origin() : null), place: begun.place };
+        const { granted } = pluginManager.getUserGrants(callerModel.userId, plugin.pluginId);
+        const step = { access, isNamed: declaredAccess.includes(access) && granted.includes(access) };
+        entry.nestedSteps.push(step);
+        return { origin: () => (begun.origin() !== "person" || step.isNamed ? begun.origin() : null), place: begun.place };
       };
       const effectiveMs = Math.min(Math.max(1, request.deadlineMs ?? defaultDeadlineMs), maxDeadlineMs);
       const deadlineAt = explicitDeadlineAt !== null ? Math.min(explicitDeadlineAt, clock() + effectiveMs) : clock() + effectiveMs;
@@ -455,6 +465,7 @@ export function createOperationDispatcher({
         thread: verifiedThread ?? null,
         requiredAccess,
         inFlightHostAccess: null,
+        nestedSteps: [], // the calls to other plugins, and whether the person allows each by the plugin's name
         callerSessionId: callerModel.sessionId ?? null,
         callerSessionKey: originSessionKey,
         threadSessionId: originThreadSessionId,
