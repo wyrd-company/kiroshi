@@ -44,6 +44,7 @@ When something changed while you were reading, such as a server that joined, not
 | State | What it means |
 | --- | --- |
 | Running | The plugin answers there |
+| One step left | The plugin needs something there that Kiroshi cannot do. Choose **Show it** to [see what](#do-what-a-plugin-needs-on-a-server) |
 | Installing | The server is fetching the plugin |
 | Offline | The server's Agent is not connected. It catches up by itself when it is back |
 | Not paired yet | Kiroshi has no connection to this T3 Code server for anyone yet. It makes one when somebody who uses the plugin opens T3 Code with this server. [When it stays](manage-agents.md#2-approve-the-agent-on-the-controller), the connection did not succeed |
@@ -54,6 +55,23 @@ When something changed while you were reading, such as a server that joined, not
 A plugin waits for you in a place that begins to fit it later, such as after you update that server's Node.js, and on an installation that starts to run a Controller and an Agent together, because the plugin's code can then read what both keep.
 
 **Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version, a newer one when there is one, and where the package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
+
+### Do what a plugin needs on a server
+
+![Doing the step that is left for the plugin Commit Identity: choosing Show it beside the server studio, copying the command, running it in a terminal there, and choosing Check again, until nothing is left to do](assets/controller-plugin-step.gif)
+
+The recording chooses **Show it** beside the server studio on the page of Commit Identity, reads the step and chooses **Copy command**. It runs the command in a terminal on studio and chooses **Check again**. The page then says that nothing is left to do there.
+
+Some plugins need something on a server that Kiroshi cannot do, such as a program in front of `git`. Beside that server, the plugin's page says **One step left**.
+
+1. On **Plugins**, choose the plugin.
+2. Under **Where it runs**, choose **Show it** beside the server.
+3. Read the step, choose **Copy command**, and run the command yourself on that server. It comes from the plugin's author, and Kiroshi never runs it. When the page has no **Copy command**, because you opened it with `http://` from another machine, select the command and copy it.
+4. Choose **Check again**. When another step is left, the page shows that one next.
+
+![The step that is left on a server, with the command to run there](assets/controller-plugin-step.png)
+
+Kiroshi asks such a plugin what is left by itself, once it runs on a server and when the server was away. When the plugin gives no answer within 10 seconds, or one that Kiroshi cannot use, the page says so beside the server, and the plugin keeps running there. Choose **Check again** to ask once more.
 
 ### Require a plugin and check who has finished
 
@@ -213,6 +231,28 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
 | `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
 
 Kiroshi refuses the update as it refuses adding a plugin, and with `incompatible_upgrade` when the version is not newer, when it leaves a place that `places` does not give up (naming each), or when it does not accept the team settings (with the `conflicts`). The installed version keeps running after every refusal.
+
+### Read what is left to do through the API
+
+For a plugin that says what it needs on a server, `GET /api/plugins` gives a service owner `checks`: the `target` and the `result` of each place where the plugin is active. The `state` of a `result` is one of these:
+
+| State | What it means |
+| --- | --- |
+| `ready` | Nothing is left to do there |
+| `action-needed` | One step is left, with a `title`, a `text` and the `command` that a person runs there |
+| `unknown` | Kiroshi does not know. The `reason` is `not_checked` before the first answer, `failed`, `timeout` after 10 seconds, `invalid_answer`, or `agent_protocol` when the Agent is of a Kiroshi that has no checks |
+
+`POST /api/plugins/<plugin-id>/check` with `Kiroshi-Api-Version: 1.3` checks one place again and answers with its `target` and `result`:
+
+```sh
+curl -sS -X POST https://kiroshi.lan:8443/api/plugins/example.notes/check \
+  -H "Kiroshi-Api-Version: 1.3" \
+  -H "Authorization: Bearer <owner-session>" \
+  -H "Content-Type: application/json" \
+  -d '{ "target": { "kind": "agent", "agentId": "<agent-id>", "environmentId": "<environment-id>" } }'
+```
+
+For the Controller itself, send `{ "kind": "controller" }` as the target. Kiroshi refuses with `unavailable` and the reason when the plugin is not active there, and with `unknown_operation` when the plugin declares no check. On the event WebSocket, service owners who subscribe to `plugins` hear `check_changed` when a place has another result than before.
 
 ### Trust a version without running it
 

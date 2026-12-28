@@ -79,7 +79,7 @@ A plugin with only a frontend bundle runs no code in these places. They decide w
 
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs), and version `1.4` adds [settings of each user and of service owners alone](plugin-settings.md#ask-each-user-or-only-service-owners) and [connections of your plugin's own](#keep-secrets-out-of-settings-and-stored-data). A package must declare a version that has everything it uses.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs), and version `1.4` adds [settings of each user and of service owners alone](plugin-settings.md#ask-each-user-or-only-service-owners), [connections of your plugin's own](#keep-secrets-out-of-settings-and-stored-data) and [a check of what is left to do on a host](#say-what-is-left-to-do-on-a-host). A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
@@ -158,6 +158,53 @@ When your backend calls a service that needs a credential, declare the service i
 ```
 
 The connection's full name is your plugin's ID, a dot and this name, such as `example.tracker.issues`. Ask for the access `connection.call:example.tracker.issues`, and name the connection the same way in the call. A service owner [enters the service's address and credential](manage-plugins-and-policies.md#connect-a-plugin-to-a-service) on your plugin's page, and only your plugin can use them. The page shows the connection's `title`. Kiroshi adds the credential to the request and does not give it to your plugin. A call answers `denied` until there is an address, and `backend_failed` when Kiroshi cannot read the credential. Declaring connections needs `backendContract` 1.4.
+
+### Say what is left to do on a host
+
+Some plugins need something on a server that Kiroshi cannot do, such as a program that has to be installed there. Give your backend an operation that looks for it, and name that operation as `check`:
+
+```json
+"backend": {
+  "runtime": "javascript",
+  "module": "backend.mjs",
+  "backendContract": "1.4",
+  "operations": [
+    { "name": "example.notes/v1/left-to-do", "input": { "type": "object" }, "result": { "type": "object" }, "access": [], "thread": "none" }
+  ],
+  "check": "example.notes/v1/left-to-do"
+}
+```
+
+The operation answers `{ state: "ready" }` when nothing is left, or one step with `state: "action-needed"`:
+
+```js
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
+
+const isInstalled = (program) => (process.env.PATH ?? "").split(delimiter).some((folder) => existsSync(join(folder, program)));
+
+function leftToDo(target) {
+  if (target.kind === "controller" || isInstalled("notes-helper")) return { state: "ready" };
+  return {
+    state: "action-needed",
+    title: "Install the notes helper",
+    text: "Notes opens your files through a small helper program.",
+    command: "npm install --global @example/notes-helper",
+  };
+}
+
+export const invoke = ({ target }) => [0, leftToDo(target)];
+export const resume = (outcome) => [0, outcome];
+```
+
+A service owner sees the step on [your plugin's page](manage-plugins-and-policies.md#do-what-a-plugin-needs-on-a-server), beside the server it is about, and runs the command there. Kiroshi never runs it.
+
+- **`title` has up to 100 characters, `text` and `command` up to 1,000 each.** All three are required and shown as plain text. With any other answer, the page says that Kiroshi does not understand it.
+- **Answer one step at a time.** When there are several, answer the first one that is left. The owner has the server checked again after it, and sees the next.
+- **Kiroshi alone runs the check,** once your plugin runs in a place, again when the server or its Agent was away, and when an owner asks. A call, a job, a trigger or another plugin cannot name the operation, and it cannot have a `tool`.
+- **It gets `{}` as `input` and no user and no thread.** Its `access` is empty, `thread` is `none`, and every host operation it asks for is `denied`.
+- **It sees the server as Kiroshi does.** Its `PATH`, home folder and account are those of the Agent that runs there, which can differ from those of a terminal. A program that your command installs into a folder outside the Agent's `PATH` is not found, so look in that folder as well, or say in the `text` what to start again.
+- **It has 10 seconds.** Only look, and change nothing: it runs again and again. When it throws or takes longer, your plugin goes on working and the page says why Kiroshi cannot tell what is left.
 
 ## 3. Implement frontend contributions (optional)
 

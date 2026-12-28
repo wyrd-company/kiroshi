@@ -22,6 +22,15 @@ Send the result's `source`, `packageName` and `version` to `POST /api/plugins/st
 
 [`src/extensions/updates.mjs`](../src/extensions/updates.mjs) asks npm for the `latest` version of each installed plugin whose package came from `https://registry.npmjs.org` without a token: once the startup validation is done, every six hours, and when a service owner reads `GET /api/plugins`, then at most every 15 minutes for each package. It asks for one package after another. When npm answers 429, the look stops and nothing asks again before the time in its `Retry-After`, or before the next regular look without one. What it found is kept in memory, and stays when npm does not answer. A version higher than the pinned one is the plugin's `update` in `GET /api/plugins`, and a change of it is the `update_changed` event on the `plugins` topic, both for service owners alone.
 
+## Ask what is left to do on a host
+
+[`src/extensions/checks.mjs`](../src/extensions/checks.mjs) runs the operation that a manifest names as `kiroshi.backend.check`, on each target where the plugin is active: once it is active there, again when the Agent or its server was away, and when a service owner sends `POST /api/plugins/<pluginId>/check`. The contract leaves that operation out of the plugin's published ones, so every call, job, trigger, tool and `plugin.invoke` that names it is answered `unknown_operation`.
+
+- **It asks a target about one plugin after another,** so a server that is back runs one check at a time, however many plugins it has. An owner's request does not wait for that line. It takes the answer of a check that runs for the same plugin and target already.
+- **[`src/runtime/check.mjs`](../src/runtime/check.mjs) runs it on the Controller and on an Agent alike,** in a disposable worker with the limits of any invocation. It gets `{}` and its target. Every host operation it asks for is `denied`, on an Agent without asking the Controller. The limits for each user count all checks as one user.
+- **It ends after ten seconds.** Nothing cancels it before that, so an Agent counts them by its own clock. The Controller waits no longer either, and discards an answer that comes later.
+- **What it found is kept in memory,** and lost when the Controller stops. A check that could not run to its end because the target went away leaves what was known, and runs again when the target is back. An Agent whose connection speaks a protocol before `1.4` is not asked.
+
 ## Installation, single pins and upgrades
 
 1. **Stage (`stagePackage`, owner-only):** Strictly static inspection. Fetches or packs the primary package and any locked dependencies, verifies SHA-512 Subresource Integrity (`sha512-...`) digests, extracts safely without symbolic links or path traversal, validates the `package.json` `kiroshi` manifest, `hostApi`/`backendContract` compatibility and package-relative module containment without executing any JavaScript or WebAssembly code, and returns an inspection report. `POST /api/plugins/stage` adds where the package can run and what it exposes there. Staging executes and activates nothing.

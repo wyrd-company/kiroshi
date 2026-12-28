@@ -42,6 +42,7 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |
 | `GET /api/plugins` | User session | Installed plugins with their settings schema, declared access, your grants, and assigned targets. A required plugin says in `setup` what you still have to do. Owners also read where each one can run and how many people use it |
 | `GET /api/plugins/<pluginId>/people` | Owner + API version `1.3` | Whether the plugin is on for each person and which settings and permissions are missing, without any setting values |
+| `POST /api/plugins/<pluginId>/check` | Owner + API version `1.3` | Ask a plugin again what is left to do on the Controller or beside one server |
 | `GET /api/plugin-catalog` | Owner + API version `1.2` | List the plugins published on npm |
 | `POST /api/plugins/stage` | Owner, with API version `1.2` for a listed plugin | Check a package without running it, and list where it can run |
 | `POST /api/plugins/add` | Owner + API version `1.2` | Trust, pin, place and turn on a staged package as one change |
