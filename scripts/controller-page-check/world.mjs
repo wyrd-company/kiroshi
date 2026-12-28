@@ -13,6 +13,7 @@ import { signIn } from "../../packages/service/test/support/extensions.mjs";
 import { createFakeServers } from "../../packages/service/test/support/fake-t3.mjs";
 import { startNpm } from "../../packages/service/test/support/npm.mjs";
 import { add, requestFor, stage } from "../../packages/service/test/support/adding.mjs";
+import { OPENBAO_TOKEN, startOpenBao } from "../../packages/service/test/support/openbao.mjs";
 import { enrollAndApproveAgent, startController, startOidcProvider, waitFor, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
 
 export const PEOPLE = {
@@ -24,35 +25,103 @@ export const PEOPLE = {
 const environment = (name) => `env-${name.replace(" ", "-")}`;
 const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203" };
 
+/** A plugin with every kind of setting, each kind that only owners see, and a service with a credential beside one without. */
+const REVIEW_DESK = {
+  name: "@northwind/kiroshi-review-desk",
+  id: "northwind.review-desk",
+  title: "Review Desk",
+  version: "1.0.0",
+  contract: "1.4",
+  access: ["config.read", "connection.call:northwind.review-desk.tracker", "connection.call:northwind.review-desk.builds"],
+  description: "Collects what waits for a review and asks the right people for it.",
+  settings: {
+    shown: undefined,
+    place: { type: "string", title: "Where it shows", enum: ["header", "sidebar", "footer"] },
+    preview: { type: "boolean", title: "Show a preview", description: "People see it when they point at a review." },
+    greeting: { type: "string", title: "Greeting", maxLength: 60 },
+    contact: { type: "string", title: "Who to ask", description: "Shown when a review fails.", format: "email" },
+    handbook: { type: "string", title: "Review handbook", format: "uri" },
+    reviewers: { type: "integer", title: "Reviewers for each change", minimum: 1, maximum: 5 },
+    share: { type: "number", title: "Share of changes to sample", minimum: 0, maximum: 1 },
+    notice: { type: "string", title: "Notice above each review", format: "multiline" },
+    labels: { type: "array", title: "Labels", description: "Added to each new review.", items: { type: "string" }, maxItems: 8 },
+    days: { type: "array", title: "Review days", items: { type: "string", enum: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] } },
+    owners: { type: "object", title: "Reviewers for folders", entries: { key: { title: "Folder" }, value: { title: "Email", format: "email" } } },
+    queues: {
+      type: "array",
+      title: "Queues",
+      items: { type: "object", properties: { title: { type: "string", title: "Name", minLength: 1 }, hours: { type: "integer", title: "Answer within hours", minimum: 1 }, order: { type: "string", title: "Order", enum: ["oldest first", "smallest first"] }, urgent: { type: "boolean", title: "Ring for it" } } },
+    },
+    advancedRules: { type: "object", title: "More rules", description: "As the plugin's own documentation describes them." },
+    handle: { type: "string", title: "Your handle", own: true },
+    signature: { type: "string", title: "Your signature", own: true, format: "multiline" },
+  },
+  ownerSettings: {
+    project: { type: "string", title: "Project key", description: "Reviews are filed there.", pattern: "[A-Z]{2,5}", patternHint: "Two to five capital letters, such as KIR." },
+    budget: { type: "integer", title: "Calls each hour", minimum: 1 },
+    archive: { type: "boolean", title: "Keep finished reviews" },
+  },
+  connections: [
+    { name: "tracker", title: "Issue tracker", actions: ["issues.read", "issues.comment"], credential: true },
+    { name: "builds", title: "Build server", actions: ["status"], credential: false },
+  ],
+  daysAgo: 12,
+  weekly: 410,
+};
+
 /** The published plugins. `servers` runs on servers, `both` on the Controller too, and the others on the Controller alone. */
 const PLUGINS = [
   { name: "@northwind/kiroshi-issue-links", id: "northwind.issue-links", title: "Issue Links", version: "1.2.1", where: "both", access: ["config.read", "connection.call"], description: "Turns issue numbers in a conversation into links with the issue's title and state.", daysAgo: 21, weekly: 2310 },
   { name: "@northwind/kiroshi-deploy-status", id: "northwind.deploy-status", title: "Deploy Status", version: "2.0.0", access: ["config.read", "thread.read", "connection.call"], optional: ["thread.command"], description: "Shows whether the branch of the open thread is deployed, and where.", settings: { place: { type: "string", title: "Where it shows", enum: ["header", "sidebar"] } }, daysAgo: 6, weekly: 640 },
   { name: "@acme-robotics/kiroshi-host-monitor", id: "acme.host-monitor", title: "Host Monitor", version: "0.1.3", where: "servers", access: ["state.write"], description: "Shows how busy each server is beside your threads: processor, memory and disk.", daysAgo: 34, weekly: 145 },
   { name: "@acme-robotics/kiroshi-release-train", id: "acme.release-train", title: "Release Train", version: "3.1.0", access: ["thread.read"], description: "Shows which release your change will be in, and what still blocks it.", daysAgo: 1, weekly: 88 },
+  REVIEW_DESK,
+  {
+    name: "@northwind/kiroshi-commit-identity",
+    id: "northwind.commit-identity",
+    title: "Commit Identity",
+    version: "1.4.0",
+    contract: "1.4",
+    access: ["config.read"],
+    description: "Commits and pushes from your threads use your own name, email and SSH key.",
+    settings: {
+      shown: undefined,
+      when: { type: "string", title: "Give threads your identity", enum: ["When I open them", "When they are made", "When I ask"] },
+      name: { type: "string", title: "Name", own: true, suggest: "account.name" },
+      defaultEmail: { type: "string", title: "Default email", own: true, suggest: "account.email", format: "email" },
+      sshPublicKey: { type: "string", title: "SSH public key", own: true, format: "multiline" },
+    },
+    daysAgo: 8,
+    weekly: 1870,
+  },
+  { name: "@northwind/kiroshi-prompts", id: "northwind.prompts", title: "Quick Prompts", version: "0.4.0", access: ["state.read"], description: "Keeps the prompts you use often.", settings: { shown: undefined }, daysAgo: 40, weekly: 930 },
   { name: "kiroshi-standup-notes", id: "mira.standup-notes", title: "Standup Notes", version: "0.0.9", access: ["thread.read", "state.write"], description: "Writes a short summary of what your threads did yesterday.", daysAgo: 120, weekly: 12, maintainers: ["mira-k"] },
 ];
 
 const REPOSITORIES = { "@northwind": "https://github.com/northwind", "@acme-robotics": "https://github.com/acme-robotics" };
 
 /** `settings` adds to the plugin's settings, `node` is the Node.js that it needs, and `notes` its changelog. */
-function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, node, notes }) {
+function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, ownerSettings, connections, contract = "1.3", node, notes }) {
   const kiroshi = {
     pluginId: id,
     hostApi: "^1.0.0",
     places: { controller: ["controller"], both: ["controller", "server"], servers: ["server"] }[where],
     access: { required: access, optional },
-    configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings } },
+    configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(ownerSettings && { ownerSettings }) },
+    ...(connections && { connections }),
     frontend: { module: "frontend.mjs" },
-    backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.3", ...(where === "servers" && { requires: ["server-host"] }), operations: [{ name: `${id}/v1/read`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" }] },
+    backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, ...(where === "servers" && { requires: ["server-host"] }), operations: [{ name: `${id}/v1/read`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" }] },
   };
   const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords: ["kiroshi-plugin"], ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": "export const invoke = () => [0, {}];\nexport const resume = (outcome) => [0, outcome];\n", "frontend.mjs": "export default { register() {} };\n" });
   if (notes) writeFileSync(join(directory, "CHANGELOG.md"), notes);
   return directory;
 }
 
-/** Starts it. `servers` are the ones that joined and are paired. Everybody has signed in before. */
-export async function startWorld({ servers = ["studio"], buildDir } = {}) {
+/**
+ * Starts it. `servers` are the ones that joined and are paired. Everybody has signed in before, and each of
+ * `owners` is a service owner. With `openBao`, the Controller keeps credentials in a made-up one.
+ */
+export async function startWorld({ servers = ["studio"], owners = ["ana"], openBao = false, buildDir } = {}) {
   const cleanups = [];
   const t = { after: (cleanup) => cleanups.push(cleanup), mock: { method: (object, name, replacement) => (object[name] = replacement) } };
   const stop = async () => {
@@ -73,8 +142,16 @@ export async function startWorld({ servers = ["studio"], buildDir } = {}) {
     let ahead = 0;
     const fake = createFakeServers();
     for (const [name, url] of Object.entries(SERVERS)) fake.add(url, environment(name), { label: name });
+    let vault = {};
+    if (openBao) {
+      const bao = await startOpenBao();
+      t.after(() => bao.close());
+      const tokenFile = join(scratch, "openbao-token");
+      writeFileSync(tokenFile, OPENBAO_TOKEN, { mode: 0o600 });
+      vault = { "vault-address": bao.address, "vault-mount": "kv", "vault-auth-mode": "token", "vault-auth-token-file": tokenFile };
+    }
     const start = async (from = {}) => {
-      const controller = await startController({ scratch, provider, connector: fake.connector, buildDir, clock: () => Date.now() + ahead, ...from });
+      const controller = await startController({ scratch, provider, owners: owners.map((who) => PEOPLE[who].sub), extraOptions: vault, connector: fake.connector, buildDir, clock: () => Date.now() + ahead, ...from });
       t.after(() => controller.stop());
       return controller;
     };
@@ -123,10 +200,12 @@ export async function startWorld({ servers = ["studio"], buildDir } = {}) {
         publish({ ...PLUGINS.find((plugin) => plugin.id === id), daysAgo: 1, version, ...changes });
         ahead += 60 * 60 * 1000;
       },
-      /** Changes the team settings of one plugin. */
-      async setForEveryone(id, settings) {
-        const { layer, revision } = (await controller.api("configuration", { session: sessions.ana })).body.base.latest;
-        const { status, body } = await controller.api("configuration/base", { method: "POST", session: sessions.ana, body: { expectedRevision: revision, layer: { ...layer, plugins: { ...layer.plugins, [id]: { ...layer.plugins[id], settings } } } } });
+      /** What the Controller tells somebody about the settings. */
+      configuration: async (who) => (await controller.api("configuration", { session: sessions[who] })).body,
+      /** Changes the team settings of one plugin, as another owner when one is named. */
+      async setForEveryone(id, settings, who = "ana") {
+        const { layer, revision } = (await controller.api("configuration", { session: sessions[who] })).body.base.latest;
+        const { status, body } = await controller.api("configuration/base", { method: "POST", session: sessions[who], body: { expectedRevision: revision, layer: { ...layer, plugins: { ...layer.plugins, [id]: { ...layer.plugins[id], settings } } } } });
         if (status !== 201) throw new Error(`The team settings were not published: ${JSON.stringify(body)}`);
       },
       /** A fresh Agent asks to join and waits for the owner to compare its fingerprint. */
@@ -149,7 +228,8 @@ export async function startWorld({ servers = ["studio"], buildDir } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { origin, stop } = await startWorld();
+  const { origin, install, stop } = await startWorld({ owners: ["ana", "ben"], openBao: true });
+  for (const id of [REVIEW_DESK.id, "northwind.commit-identity", "northwind.prompts"]) await install(id, ["ana"]);
   console.log(`${origin}/controller`);
   process.once("SIGINT", () => void stop().then(() => process.exit(0)));
 }

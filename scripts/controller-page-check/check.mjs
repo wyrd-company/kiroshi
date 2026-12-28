@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates] [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings] [--docs]
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs"
 import { PEOPLE, startWorld } from "./world.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates] [--docs]");
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -393,15 +393,138 @@ async function updates(world, ana) {
   record("the update corrects the team setting that the new version does not accept", team.place === "footer", team);
 }
 
-/** Each walk with the servers that its world starts with. */
-const WALKS = { plugins: [main, []], updates: [updates, ["studio"]] };
+/** Every kind of setting with a value for everyone. */
+const EVERY_KIND = {
+  place: "sidebar",
+  preview: true,
+  greeting: "Thank you for the review",
+  contact: "ben@example.com",
+  handbook: "https://handbook.example.com/reviews",
+  reviewers: 2,
+  share: 0.25,
+  notice: "Be kind.\nSay what to do next.",
+  labels: ["needs review", "storefront"],
+  days: ["Monday", "Thursday"],
+  owners: { "storefront/": "chloe@example.com", "payments/": "dev@example.com" },
+  queues: [{ title: "Security", hours: 4, order: "oldest first", urgent: true }, { title: "Everything else", hours: 48 }],
+  advancedRules: { skip: ["docs"] },
+};
+
+/** Sets a plugin's values for everyone: every kind of setting, a locked one, a service with its credential, and two owners at once. */
+async function settings(world, ana) {
+  const { origin } = world;
+  const desk = "northwind.review-desk";
+  const go = async (id, text) => {
+    await ana.ab("open", `${origin}/controller/plugins/${id}/settings`);
+    await ana.settled(text);
+  };
+  const valueOf = (id) => ana.evaluate(`document.getElementById(${JSON.stringify(id)}).value`);
+  const team = async () => (await world.configuration("ana")).base.latest;
+  for (const id of [desk, "northwind.commit-identity", "northwind.prompts"]) await world.install(id, ["ana", "dev"]);
+
+  await go(desk, "Save connection");
+  await ana.shoot("settings-empty");
+  await recordWalk(ana, "settings", [`${origin}/controller/plugins/${desk}`, "Who uses it"], async (press) => {
+    await press('.tabs-line a[href$="/settings"]', "Save connection");
+    await pause(1200);
+    await press("#connection-tracker-address", "Address");
+    await ana.ab("keyboard", "type", "https://issues.example.com");
+    await press("#connection-tracker-credential", "Credential");
+    await ana.ab("keyboard", "type", "made-up-token");
+    await pause(600);
+    await press("#connection-tracker-title ~ .actions .btn-primary", "Kept in OpenBao at");
+    await pause(1800);
+    await ana.ab("scrollintoview", "#team-share");
+    await press("#team-reviewers", "Reviewers for each change");
+    await ana.ab("keyboard", "type", "2");
+    await pause(600);
+    await ana.ab("select", "#team-reviewers-lock", "No, same for all", "--by", "label");
+    await pause(1500);
+    await ana.ab("scrollintoview", "#save-settings");
+    await pause(500);
+    await press("#save-settings", "Saved. It applies to everyone now.");
+  });
+  const { layer, locked } = await team();
+  record("the form sets and locks a value for everyone", layer.plugins[desk].settings.reviewers === 2 && locked[desk].includes("reviewers"), { settings: layer.plugins[desk].settings, locked });
+  record("the credential is nowhere on the page", !(await ana.evaluate(`document.documentElement.outerHTML + [...document.querySelectorAll("input")].map(({ value }) => value).join()`)).includes("made-up-token"));
+  const reaches = (await world.configuration("dev")).effective.plugins[desk].settings;
+  record("somebody else has the value at once", reaches.reviewers === 2, reaches);
+
+  await world.setForEveryone(desk, EVERY_KIND);
+  await go(desk, "Kept in OpenBao at");
+  await ana.shoot("settings");
+  await ana.press("button", "Remove the connection to Issue tracker", "Remove the connection to Issue tracker?");
+  await ana.shoot("settings-remove-connection", { full: false });
+  await ana.press("button", "Cancel", "Kept in OpenBao at");
+  await ana.ab("click", "#connection-tracker-replace");
+  await ana.ab("click", "#connection-tracker-named");
+  await ana.shoot("settings-credential-in-openbao");
+
+  // What somebody types stays under their hands while another owner changes something else.
+  await go(desk, "Kept in OpenBao at");
+  await ana.ab("click", "#team-greeting");
+  await ana.ab("press", "Home");
+  await ana.ab("keyboard", "type", "Hello. ");
+  await world.setForEveryone(desk, { ...EVERY_KIND, share: 0.5 }, "ben");
+  await waitFor(async () => (await valueOf("team-share")) === "0.5", { label: "the page shows the other owner's change" });
+  await ana.ab("keyboard", "type", "And ");
+  record("typing goes on where it was while the page takes a change of another owner", (await valueOf("team-greeting")) === "Hello. And Thank you for the review", await valueOf("team-greeting"));
+
+  // The other owner saves the same setting in the moment before this one does.
+  await ana.evaluate(`(() => {
+    const own = window.fetch;
+    window.fetch = async (path, options) => {
+      if (path !== "/api/configuration/base") return own(path, options);
+      window.fetch = own;
+      const { expectedRevision, layer } = JSON.parse(options.body);
+      layer.plugins[${JSON.stringify(desk)}].settings.greeting = "Thanks from all of us";
+      layer.plugins[${JSON.stringify(desk)}].settings.reviewers = 3;
+      await own(path, { ...options, headers: { ...options.headers, Authorization: ${JSON.stringify(`Bearer ${world.sessions.ben}`)} }, body: JSON.stringify({ expectedRevision, layer }) });
+      return own(path, options);
+    };
+    return true;
+  })()`);
+  await ana.press("button", "Save", "Another owner saved first");
+  record("the second owner keeps their edit and sees the newer values", (await valueOf("team-greeting")).startsWith("Hello.") && (await valueOf("team-reviewers")) === "3" && (await ana.evaluate("document.body.innerText")).includes("Another owner changed this to “Thanks from all of us” meanwhile."));
+  await ana.shoot("settings-two-owners");
+  await ana.evaluate(`(document.getElementById("team-greeting").scrollIntoView({ block: "center" }), true)`);
+  await ana.ab("screenshot", join(out, "settings-two-owners-closer.png"));
+  await ana.press("button", "Save", "Saved. It applies to everyone now.");
+  const merged = (await team()).layer.plugins[desk].settings;
+  record("saving again keeps what the other owner changed", merged.greeting.startsWith("Hello.") && merged.reviewers === 3 && merged.share === 0.5, merged);
+
+  await ana.ab("fill", "#owner-project", "kiroshi");
+  await ana.ab("fill", "#team-contact", "ben");
+  await ana.ab("click", "#team-queues");
+  await ana.ab("select", "#team-preview-lock", "No, same for all", "--by", "label");
+  await ana.ab("click", "#team-preview-label");
+  await ana.evaluate(`(document.querySelector(".setting-toggle:has(#team-preview) .btn-quiet").click(), true)`);
+  await ana.press("button", "Save", "Fill in this item, or remove it.");
+  record("the focus is on the first setting that is wrong", (await ana.evaluate("document.activeElement.id")) === "owner-project", await ana.evaluate("document.activeElement.id"));
+  await ana.evaluate("(document.activeElement.blur(), true)");
+  await ana.shoot("settings-wrong");
+
+  await go("northwind.commit-identity", "Each person's own");
+  await ana.shoot("settings-own");
+  for (let step = 0; (await ana.evaluate("document.activeElement.id")) !== "team-when" && step < 40; step += 1) await ana.ab("press", "Tab");
+  await ana.ab("press", "ArrowDown");
+  await byKeyboard(ana, "Save");
+  await ana.settled("Saved. It applies to everyone now.");
+  const byKeys = (await team()).layer.plugins["northwind.commit-identity"].settings;
+  record("a value is set with the keyboard alone", byKeys.when === "When I open them", byKeys);
+  await go("northwind.prompts", "Quick Prompts has no settings.");
+  await ana.shoot("settings-none");
+}
+
+/** Each walk with the world that it starts in. */
+const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
-  for (const [name, [walk, servers]] of Object.entries(WALKS)) {
+  for (const [name, [walk, start]] of Object.entries(WALKS)) {
     if (values.only && values.only !== name) continue;
     await world?.stop();
-    world = await startWorld({ servers });
+    world = await startWorld(start);
     await walk(world, ...browsers);
   }
   report.status = report.checks.every(({ ok }) => ok) ? "passed" : "failed";
@@ -415,6 +538,9 @@ try {
       ["update-computer-light.png", "controller-update-plugin.png"],
       ["update-unfit-computer-light.png", "controller-update-unfit.png"],
       ["updating.gif", "controller-update-plugin.gif"],
+      ["settings-computer-light.png", "controller-plugin-settings.png"],
+      ["settings-two-owners-closer.png", "controller-plugin-settings-two-owners.png"],
+      ["settings.gif", "controller-plugin-settings.gif"],
       ["servers-computer-light.png", "controller-servers.png"],
       ["people-computer-light.png", "controller-people.png"],
     ];
