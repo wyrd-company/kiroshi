@@ -60,7 +60,7 @@ async function openWindow(t, { here, controller }, session, { servers = ["a", "b
     reconnectBaseMs: 50,
     fetch: async (input, init = {}) => {
       const url = String(input);
-      window.requests.push({ url, body: init.body });
+      window.requests.push({ url, body: init.body, limited: init.signal !== undefined });
       if (url.startsWith("/")) return new Response(JSON.stringify({ kind: "kiroshi-service-configuration", version: 1, origin: controller.origin, apiUrl: `${controller.origin}/api/`, eventsUrl: `${controller.origin.replace("http", "ws")}/ws` }), { headers: { "Content-Type": "application/json" } });
       return send(url, { ...init, headers: { Origin: APP, ...init.headers } });
     },
@@ -102,6 +102,7 @@ test("turning a plugin on connects the server it runs on, and nothing else", asy
   const carried = window.requests.filter((request) => JSON.stringify(request).includes(token));
   assert.deepEqual(carried.map(({ url }) => url), [`${here.controller.origin}/api/pairings`]);
   assert.ok(!carried[0].url.includes(token));
+  assert.deepEqual([carried[0].limited, window.requests.some(({ url, limited }) => url.includes("/frontend/activation") && !limited)], [false, false], "nobody waits for this one, so it may take its time");
   assert.ok(!JSON.stringify([window.activation.getState(), here.controller.events]).includes(token), "neither the state that plugins can read nor a log has it");
 
   // A server that is connected is left alone, by another window too.

@@ -29,6 +29,9 @@ export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
 /** Where the window keeps its session, its last account and its pending sign-in with one Controller. */
 export const kiroshiMemoryKey = (origin: string): string => `kiroshi:controller:v1:${origin}`;
 
+/** How long the Controller has for a whole answer. A person can be waiting for it, with nothing else on the screen. */
+const ANSWER_MS = 10_000;
+
 const UNREACHABLE = "The Kiroshi Controller cannot be reached. Everything else in T3 Code works. Try again in a few minutes.";
 const SIGN_IN_FAILED: Readonly<Record<string, string>> = {
   cancelled: "You did not finish signing in. Nothing changed.",
@@ -189,6 +192,8 @@ export interface LiveActivationState {
   readonly eventsConnected: boolean;
   /** Whether the Controller left the last request of a window without a session unanswered. With a session, the status says it. */
   readonly unanswered: boolean;
+  /** Whether the session ended after the signed configuration was read, so that an owner can have changed since what it says. */
+  readonly outdated: boolean;
   readonly lastError: string | null;
 }
 
@@ -238,6 +243,7 @@ export interface LiveActivationOptions {
   readonly pollIntervalMs?: number;
   readonly reconnectBaseMs?: number;
   readonly reconnectMaxMs?: number;
+  readonly answerMs?: number;
 }
 
 export interface LiveActivationController {
@@ -255,7 +261,7 @@ export interface LiveActivationController {
   confirmAccount(mine: boolean): Promise<void>;
   setSession(token: string): Promise<boolean>;
   signOut(): Promise<void>;
-  /** Reads the signed configuration again, because an owner can have changed what it says. */
+  /** Reads the signed configuration again, because an owner can have changed what it says, or nobody answered before. */
   readConfiguration(): Promise<void>;
   /**
    * Names the T3 Code servers of this window. The Controller says which of them the person's plugins wait
@@ -386,6 +392,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   const pollIntervalMs = options.pollIntervalMs ?? 1_000;
   const reconnectBaseMs = options.reconnectBaseMs ?? 500;
   const reconnectMaxMs = options.reconnectMaxMs ?? 5_000;
+  const answerMs = options.answerMs ?? ANSWER_MS;
 
   let closed = false;
   let sessionToken: string | null = null;
@@ -395,6 +402,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   /** The sign-in whose value is on its way to the Controller. */
   let finishing: ControllerMemory["signIn"];
   let signInQuestions = 0;
+  /** Counts the requests that say whether the Controller answers. An answer counts only when no later one was heard. */
+  let questions = 0;
+  let heard = 0;
+  let configurationRead = 0;
   let starting: Promise<void> | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -444,8 +455,19 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     serverConnections: Object.freeze([]),
     eventsConnected: false,
     unanswered: false,
+    outdated: false,
     lastError: null,
   });
+
+  /** Sends one request to the Controller. Rejects when the whole answer does not come, or not in time. */
+  async function send(url: URL | string, init: RequestInit, limited = true): Promise<{ readonly ok: boolean; readonly status: number; readonly type: string; readonly body: unknown }> {
+    const response = await doFetch!(url, limited ? { ...init, signal: AbortSignal.timeout(answerMs) } : init);
+    const body: unknown = await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
+    return { ok: response.ok, status: response.status, type: response.headers?.get?.("content-type") ?? "", body };
+  }
 
   function emitState(patch: Partial<LiveActivationState>): void {
     state = Object.freeze({ ...state, ...patch });
@@ -640,7 +662,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const token = sessionToken;
     const config = state.config;
     try {
-      const response = await doFetch(new URL("configuration", config.apiUrl), {
+      const response = await send(new URL("configuration", config.apiUrl), {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -650,9 +672,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         return;
       }
       if (!response.ok) return;
-      const payload = await response.json().catch(() => null);
-      if (closed || seq !== configurationSequence || expectedGen !== authGeneration || token !== sessionToken) return;
-      applyConfigurationPayload(payload);
+      applyConfigurationPayload(response.body);
     } catch {
       // Configuration refresh failures are non-fatal for activation; callers keep last snapshot.
     }
@@ -702,7 +722,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     } catch {
       // Unreadable storage counts as empty.
     }
-    emitState({ config });
+    emitState({ config, outdated: false });
   }
 
   function remember(change: ControllerMemory): void {
@@ -736,7 +756,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     writeHiddenStore(storage, store);
   }
 
-  function transitionSignedOut(reasonMessage: string | null = null): void {
+  /** `unanswered` is what the window knows of the Controller at that moment. */
+  function transitionSignedOut(reasonMessage: string | null = null, unanswered = false): void {
+    const outdated = state.outdated || sessionToken !== null;
     if (sessionToken !== null) void readConfiguration();
     authGeneration += 1;
     refreshSequence += 1;
@@ -775,11 +797,14 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       hiddenContributions: Object.freeze([]),
       loadDiagnostics: Object.freeze([]),
       eventsConnected: false,
+      unanswered,
+      outdated,
       lastError: reasonMessage,
     });
     updateServers();
   }
 
+  /** Pauses the plugins and asks again until the Controller answers. */
   function transitionUnreachable(reasonMessage: string): void {
     const suspended: Record<string, SuspendedPluginDescriptor> = { ...state.suspendedByPlugin };
     for (const plugin of state.activePlugins) {
@@ -800,6 +825,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       lastError: reasonMessage,
     });
     updateServers();
+    scheduleReconnect(authGeneration);
   }
 
   /**
@@ -835,7 +861,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       const link = await makeLink!(environmentId);
       // The attempt can have been dropped meanwhile. The link then goes nowhere and expires.
       if (attempts.get(environmentId) === attempt) {
-        const { status, body } = await request("pairings", { method: "POST", body: { environmentId, link }, redirect: "error" });
+        // The Agent has longer than a person would wait, and nobody does.
+        const { status, body } = await request("pairings", { method: "POST", body: { environmentId, link }, redirect: "error", limited: false });
         const error = (body as { readonly error?: { readonly code?: string; readonly message?: string } } | null)?.error;
         if (status !== 201 && error?.code !== "already_paired") attempt.problem = { state: "failed", message: error?.message ?? `The Kiroshi Controller answered HTTP ${status}.` };
       }
@@ -943,30 +970,41 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     });
   }
 
-  async function discoverConfig(): Promise<ServiceConfiguration | null> {
-    if (!doFetch) return null;
+  /** `answered` is false when nobody said whether a Kiroshi service serves this window. */
+  async function discoverConfig(): Promise<{ readonly answered: boolean; readonly config: ServiceConfiguration | null }> {
+    if (!doFetch) return { answered: true, config: null };
     try {
-      const response = await doFetch(configUrl, { cache: "no-store" });
-      if (!response.ok) return null;
-      const contentType = response.headers?.get?.("content-type") ?? "";
-      if (contentType && !contentType.includes("json")) return null;
-      const body = await response.json().catch(() => null);
-      return isServiceConfiguration(body) ? body : null;
+      const { ok, status, type, body } = await send(configUrl, { cache: "no-store" });
+      return { answered: status < 500, config: ok && (!type || type.includes("json")) && isServiceConfiguration(body) ? body : null };
     } catch {
-      return null;
+      return { answered: false, config: null };
     }
   }
 
   async function readConfiguration(): Promise<void> {
-    const config = await discoverConfig();
-    if (closed || !state.config) return;
-    if (config?.origin === state.config.origin) emitState({ config, unanswered: false });
-    else if (config && state.status === "signed-out") adoptConfig(config);
-    else noteAnswer(config !== null);
+    const question = (questions += 1);
+    const { answered, config } = await discoverConfig();
+    if (closed || question < configurationRead) return;
+    configurationRead = question;
+    if (state.config) {
+      if (config?.origin === state.config.origin) emitState({ config, outdated: false });
+      else if (config && state.status === "signed-out") adoptConfig(config);
+      return noteAnswer(question, config !== null);
+    }
+    noteAnswer(question, answered);
+    if (!config) return emitState({ status: "unavailable", user: null });
+    adoptConfig(config);
+    const { session, signIn } = memory;
+    if (session) await validateAndActivate(session, ++authGeneration, { allowNetworkRetry: true });
+    else if (signIn) waitForBrowser(signIn);
+    else emitState({ status: "signed-out" });
   }
 
-  function noteAnswer(answered: boolean): void {
-    if (state.unanswered === answered) emitState({ unanswered: !answered });
+  function noteAnswer(question: number, answered: boolean): void {
+    if (question < heard) return;
+    heard = question;
+    // What the last failure said ends with the outage.
+    if (state.unanswered === answered) emitState({ unanswered: !answered, ...(answered && state.lastError === UNREACHABLE ? { lastError: null } : {}) });
   }
 
   async function refresh(): Promise<void> {
@@ -979,9 +1017,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
 
     const url = new URL("frontend/activation", config.apiUrl);
     for (const { environmentId } of windowServers) url.searchParams.append("server", environmentId);
-    let response: Response;
+    let response: Awaited<ReturnType<typeof send>>;
     try {
-      response = await doFetch(url, {
+      response = await send(url, {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -1001,10 +1039,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       return;
     }
 
-    const manifest = (await response.json().catch(() => null)) as ActivationManifest | null;
-    // Recheck after decoding the response body so teardown/sign-out mid-decode never imports or resurrects state.
-    if (isStale()) return;
-
+    const manifest = response.body as ActivationManifest | null;
     if (!manifest || !Array.isArray(manifest.plugins) || !Array.isArray(manifest.suspended)) {
       transitionUnreachable("The Kiroshi service returned an unexpected activation payload.");
       return;
@@ -1101,6 +1136,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       loadDiagnostics: Object.freeze(diagnostics),
       lastError: null,
     });
+    if (state.eventsConnected) reconnectAttempt = 0;
     waitingServers = manifest.waitingServers ?? [];
     updateServers();
   }
@@ -1108,9 +1144,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   async function validateAndActivate(token: string, expectedGen: number, { allowNetworkRetry = false } = {}): Promise<boolean> {
     if (closed || expectedGen !== authGeneration || !state.config || !doFetch) return false;
     const config = state.config;
-    let response: Response | null;
+    let response: Awaited<ReturnType<typeof send>> | null;
     try {
-      response = await doFetch(new URL("auth/session", config.apiUrl), {
+      response = await send(new URL("auth/session", config.apiUrl), {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -1131,11 +1167,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       // Restore path during a service outage: retain already-persisted session token for reconnect retry.
       sessionToken = token;
       transitionUnreachable("Could not reach the Kiroshi service to verify the session.");
-      scheduleReconnect(expectedGen);
       return false;
     }
-    const payload = (await response.json().catch(() => null)) as { readonly user?: KiroshiUser } | null;
-    if (closed || expectedGen !== authGeneration) return false;
+    const payload = response.body as { readonly user?: KiroshiUser } | null;
     if (!response.ok || !payload?.user) {
       transitionSignedOut("Your Kiroshi session ended. Sign in again.");
       return false;
@@ -1175,16 +1209,17 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   /** Sends one request of a sign-in. Resolves to null when the Controller cannot be reached. */
   async function postSignIn(path: string, body: unknown): Promise<{ readonly ok: boolean; readonly status: number; readonly body: Record<string, unknown> | null } | null> {
     if (!state.config || !doFetch) return null;
+    const question = (questions += 1);
     try {
-      const response = await doFetch(new URL(path, state.config.apiUrl), {
+      const { ok, status, body: answer } = await send(new URL(path, state.config.apiUrl), {
         method: "POST",
         headers: { "Content-Type": "application/json", [KIROSHI_API_VERSION_HEADER]: KIROSHI_API_VERSION },
         body: JSON.stringify(body),
       });
-      noteAnswer(true);
-      return { ok: response.ok, status: response.status, body: (await response.json().catch(() => null)) as Record<string, unknown> | null };
+      noteAnswer(question, true);
+      return { ok, status, body: answer as Record<string, unknown> | null };
     } catch {
-      noteAnswer(false);
+      noteAnswer(question, false);
       return null;
     }
   }
@@ -1260,45 +1295,36 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
-  async function request(path: string, { method = "GET", body, redirect }: { readonly method?: string; readonly body?: unknown; readonly redirect?: "error" } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
+  async function request(path: string, { method = "GET", body, redirect, limited }: { readonly method?: string; readonly body?: unknown; readonly redirect?: "error"; readonly limited?: boolean } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
     const token = sessionToken;
     if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
     if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
-    let response: Response;
+    let response: Awaited<ReturnType<typeof send>>;
     try {
-      response = await doFetch(new URL(path, state.config.apiUrl), {
+      response = await send(new URL(path, state.config.apiUrl), {
         method,
         headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         ...(redirect === undefined ? {} : { redirect }),
-      });
-    } catch {
-      // The activation request fails the same way and suspends the plugins until the service answers.
-      if (token === sessionToken) void refresh();
+      }, limited);
+    } catch (error) {
+      if (token === sessionToken) {
+        // A person has waited long enough by now. Otherwise the activation request fails the same way, and
+        // suspends the plugins until the service answers.
+        if ((error as { readonly name?: string } | null)?.name === "TimeoutError") transitionUnreachable("The Kiroshi service is temporarily unreachable.");
+        else void refresh();
+      }
       throw new KiroshiOperationError("unavailable", "The Kiroshi service could not be reached.", 503);
     }
-    const payload: unknown = await response.json().catch(() => null);
     if (response.status === 401) {
       if (token === sessionToken) transitionSignedOut("Your Kiroshi session expired. Sign in again.");
       throw new KiroshiOperationError("unauthenticated", "Your Kiroshi session expired. Sign in again.", 401);
     }
-    return { status: response.status, body: payload };
+    return { status: response.status, body: response.body };
   }
 
   function start(): Promise<void> {
-    starting ??= (async () => {
-      const config = await discoverConfig();
-      if (closed) return;
-      if (!config) {
-        emitState({ status: "unavailable", config: null, user: null });
-        return;
-      }
-      adoptConfig(config);
-      const { session, signIn } = memory;
-      if (session) await validateAndActivate(session, ++authGeneration, { allowNetworkRetry: true });
-      else if (signIn) waitForBrowser(signIn);
-      else emitState({ status: "signed-out" });
-    })();
+    starting ??= readConfiguration();
     return starting;
   }
 
@@ -1364,7 +1390,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
 
     async setSession(token) {
       if (!state.config) {
-        const config = await discoverConfig();
+        const { config } = await discoverConfig();
         if (!config) return false;
         adoptConfig(config);
       }
@@ -1376,7 +1402,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
 
     async signOut() {
       const token = sessionToken;
-      transitionSignedOut(null);
+      transitionSignedOut(null, state.status === "reconnecting");
       if (token) await revoke(token);
     },
 

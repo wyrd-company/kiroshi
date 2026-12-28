@@ -48,7 +48,7 @@ function installDesktop(t) {
   return {
     stored,
     kept: (service) => JSON.parse(stored.get(runtime.kiroshiMemoryKey(service.origin)) ?? "{}"),
-    async open(service, { answer = (_url, send) => send(), started = true } = {}) {
+    async open(service, { answer = (_url, send) => send(), started = true, answerMs } = {}) {
       const window = { requests: [], opened: [] };
       const watch = await openWatch(service.origin);
       window.activation = runtime.createLiveActivation({
@@ -57,15 +57,16 @@ function installDesktop(t) {
         webSocket: (url) => new WebSocket(url, { headers: { Origin: APP } }),
         onDefinitionsChange: () => {},
         pollIntervalMs: 20,
+        answerMs,
         fetch: async (input, init = {}) => {
           const url = String(input);
           window.requests.push({ url, authorization: init.headers?.Authorization, body: init.body });
           const send = async () => {
-            if (!url.startsWith("/")) return fetch(url, { ...init, headers: { Origin: APP, ...init.headers } });
+            if (!url.startsWith("/")) return await fetch(url, { ...init, headers: { Origin: APP, ...init.headers } });
             const asset = await fetchAsset(service.origin, url, watch.identity);
             return new Response(asset.body, { status: asset.status, headers: { "Content-Type": "application/json" } });
           };
-          return answer(url, send, init.body);
+          return answer(url, send, init.body, init.signal);
         },
       });
       window.state = () => window.activation.getState();
@@ -430,4 +431,88 @@ test("a window that waits for a sign-in learns whether it comes first, and wheth
   assert.deepEqual([...known(), state().status], [false, false, "signing-in"]);
   const { attemptId, returnValue } = await browse(window.opened.at(-1));
   assert.equal(await activation.finishSignIn(attemptId, returnValue), true, "and the sign-in still finishes");
+});
+
+/** Never answers, and ends as a request does whose time is up. */
+const hang = (signal) => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+
+test("a Controller that hangs is one that does not answer, and a late failure does not outvote a newer answer", async (t) => {
+  const service = await startController(t);
+  const desktop = installDesktop(t);
+  const hanging = new Set();
+  const window = await desktop.open(service, { answerMs: 150, answer: (url, send, _body, signal) => ([...hanging].some((path) => url.endsWith(path)) ? hang(signal) : send()) });
+  const { activation, state } = window;
+
+  hanging.add("/auth/sign-in");
+  await activation.beginSignIn();
+  assert.deepEqual([state().status, state().unanswered], ["signed-out", true]);
+  assert.match(state().lastError, /cannot be reached/u);
+  await activation.readConfiguration();
+  assert.deepEqual([state().unanswered, state().lastError], [false, null], "the message ends with the outage");
+  hanging.clear();
+
+  hanging.add("/kiroshi-config.json");
+  const slow = activation.readConfiguration();
+  hanging.clear();
+  await activation.readConfiguration();
+  await slow;
+  assert.equal(state().unanswered, false);
+
+  // The same for a person who is signed in: what they wait for gives up, and the window says so at once and
+  // comes back by itself.
+  await signIn(window);
+  await activation.confirmAccount(true);
+  await waitFor(() => state().eventsConnected, { label: "the event connection" });
+  for (const path of ["/configuration", "/frontend/activation"]) hanging.add(path);
+  const asked = Date.now();
+  await assert.rejects(activation.request("configuration"), /could not be reached/u);
+  assert.deepEqual([state().status, Date.now() - asked < 300], ["reconnecting", true]);
+  hanging.clear();
+  await waitFor(() => state().status === "signed-in", { label: "the window to notice the answer", timeoutMs: 8_000 });
+
+  // Signing out meanwhile does not hide that nobody answers, nor that the owner can have changed something.
+  for (const path of ["/kiroshi-config.json", "/configuration", "/frontend/activation"]) hanging.add(path);
+  await assert.rejects(activation.request("configuration"), /could not be reached/u);
+  void activation.signOut();
+  assert.deepEqual([state().status, state().unanswered, state().outdated], ["signed-out", true, true]);
+  hanging.clear();
+  await activation.readConfiguration();
+  assert.deepEqual([state().unanswered, state().outdated], [false, false]);
+});
+
+test("a window that started without the Controller takes it up when it answers, with what it kept", async (t) => {
+  const service = await startController(t);
+  const desktop = installDesktop(t);
+  let window = await desktop.open(service);
+  await signIn(window);
+  await window.activation.confirmAccount(true);
+  window.close();
+
+  let instead = () => Promise.reject(new TypeError("offline"));
+  const answer = (_url, send) => (instead ? instead() : send());
+  window = await desktop.open(service, { answer });
+  assert.deepEqual([window.state().status, window.state().unanswered], ["unavailable", true]);
+  await window.activation.readConfiguration();
+  assert.equal(window.state().status, "unavailable");
+  instead = null;
+  await Promise.all([window.activation.readConfiguration(), window.activation.readConfiguration()]);
+  assert.deepEqual([window.state().status, window.state().user?.name, window.state().unanswered], ["signed-in", ALICE.name, false]);
+  assert.equal(window.requests.filter(({ url }) => url.endsWith("/auth/session")).length, 1, "once");
+  await window.activation.signOut();
+  window.close();
+
+  // Without a session it waits for the sign-in, and a folder that serves no Kiroshi is not asked again.
+  instead = () => Promise.resolve(new Response("", { status: 503 }));
+  window = await desktop.open(service, { answer });
+  assert.equal(window.state().unanswered, true);
+  instead = null;
+  await window.activation.readConfiguration();
+  assert.equal(window.state().status, "signed-out");
+  window.close();
+  for (const [status, type, body] of [[404, "text/plain", ""], [200, "text/html", "<!doctype html>"]]) {
+    instead = () => Promise.resolve(new Response(body, { status, headers: { "Content-Type": type } }));
+    window = await desktop.open(service, { answer });
+    assert.deepEqual([window.state().status, window.state().unanswered], ["unavailable", false]);
+    window.close();
+  }
 });
