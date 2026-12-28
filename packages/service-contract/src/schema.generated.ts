@@ -1159,6 +1159,12 @@ export interface PluginConnection {
   readonly url: string | null;
   readonly credential: StoredSecret | null;
   readonly keepsCredential: SecretDestination;
+  /** API 1.4. Whether the Controller states in each call who began it, and signs the call. The service then learns the person's issuer, subject and name. */
+  readonly signed?: boolean;
+  /** API 1.4. Whether every call that no person began is `denied`. */
+  readonly personOnly?: boolean;
+  /** API 1.4. Whether every call that did not run on the Controller all the way is `denied`. */
+  readonly controllerOnly?: boolean;
 }
 
 /** API 1.3. `GET /plugins/{pluginId}/connections`, for a service owner: each connection the pinned version declares. */
@@ -1172,6 +1178,47 @@ export interface PluginConnectionSet {
   readonly url: string;
   /** Without it, the credential stays as it is. Null removes it. */
   readonly credential?: SecretEntry | null;
+}
+
+/** API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent, with a thread session or through the MCP endpoint. `job`: a scheduled background job. `trigger`: an event on a T3 Code server. */
+export type CallOrigin = "person" | "agent" | "job" | "trigger";
+
+/** API 1.4. Who began a signed call, as the Controller states it. No plugin can set or change it. */
+export interface SignedCaller {
+  readonly origin: CallOrigin;
+  /** `controller` when the plugin and every plugin whose call this one is nested in ran on the Controller. `server` when one of them ran on the Agent of a T3 Code server. */
+  readonly place: PlaceKind;
+  /** The plugin that makes the call. For a nested call it is the one that was called. */
+  readonly pluginId: PluginId;
+  /** The person with whose access the call runs. They began it themselves only when `origin` is `person`. */
+  readonly user: {
+    /** The OpenID Connect issuer that signed the person in. Together with `subject` it identifies them. */
+    readonly issuer: string;
+    readonly subject: string;
+    /** The name that the issuer gave at the latest sign-in, or null when it gave none or gave the email address as the name. */
+    readonly name: string | null;
+  };
+}
+
+/** API 1.4. The body of the `POST` that the Controller sends to an outside service, on a connection that signs its calls. The header `Kiroshi-Signing-Key` has the fingerprint of the key, and `Kiroshi-Signature` the ML-DSA-44 signature in base64url over the bytes of `kiroshi-connection-call-v1`, a line feed and this body as it was sent. A later API version can add members, which the service ignores. */
+export interface SignedCall {
+  /** The connection the call was made on. The service that it belongs to refuses a call for another one. */
+  readonly connection: string;
+  /** When the Controller signed the call. The service refuses one that is older than a minute. */
+  readonly sentAt: Timestamp;
+  readonly caller: SignedCaller;
+  readonly action: string;
+  /** What the plugin sends, or null. Everything in it is the plugin's own word. */
+  readonly payload: JsonValue;
+}
+
+/** API 1.4. `GET /v1/signing-key`, which needs no credential: the public half of the key that the Controller signs calls to outside services with. It is the key that T3 Code Desktop shows a fingerprint of. */
+export interface SigningKey {
+  readonly algorithm: "ml-dsa-44";
+  /** The one that `kiroshi fingerprint` prints. */
+  readonly fingerprint: string;
+  /** The key as DER-encoded SubjectPublicKeyInfo, in base64url. */
+  readonly publicKey: string;
 }
 
 /** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value a save would accept now, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */

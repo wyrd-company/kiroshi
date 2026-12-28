@@ -1,10 +1,11 @@
 // What a caller of an earlier API version reads, and what it can send. Before 1.2 it is never shown
 // an `everywhere` binding or which policy the Controller manages, and still sees where every plugin
 // really runs. Before 1.3 it lists and adds the plugins of npm alone, and reads no reason of 1.3.
+// Before 1.4 it does not learn how the calls of a connection are signed and limited.
 import { isEverywhereBinding } from "./assignment.ts";
 import { acceptsVersion } from "./versions.ts";
 import type { ControllerModel } from "./model.ts";
-import type { ApiError, AssignmentView, BindingId, LabeledTarget, PluginAddRequest, PluginCatalog, PluginStageRequest, PluginUpdateStageRequest, PolicyList, StagedPlugin } from "./schema.generated.ts";
+import type { ApiError, AssignmentView, BindingId, LabeledTarget, PluginAddRequest, PluginCatalog, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PolicyList, StagedPlugin } from "./schema.generated.ts";
 
 /** Every policy and binding, as the declared API version defines them. */
 export function policyList(state: ControllerModel, apiVersion: string): PolicyList {
@@ -46,6 +47,13 @@ export function catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCat
 /** A staged package as the declared API version defines it. */
 export function stagedPluginIn({ suggestedRequired, ...staged }: StagedPlugin, apiVersion: string): StagedPlugin {
   return acceptsVersion(apiVersion, "1.3") && suggestedRequired !== undefined ? { ...staged, suggestedRequired } : staged;
+}
+
+/** A plugin's connection as the declared API version defines it. */
+export function pluginConnectionIn(connection: PluginConnection, apiVersion: string): PluginConnection {
+  if (acceptsVersion(apiVersion, "1.4")) return connection;
+  const { signed: _signed, personOnly: _personOnly, controllerOnly: _controllerOnly, ...earlier } = connection;
+  return earlier;
 }
 
 /** What stands in for a reason of API 1.3 that answers a request from before it. The others answer only requests that 1.3 adds. */

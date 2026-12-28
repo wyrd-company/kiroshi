@@ -47,6 +47,7 @@ import type {
   BlockedTarget,
   PluginUpdateRequest,
   PluginCatalog,
+  PluginConnection,
   PluginStageRequest,
   PluginUpdateStageRequest,
   StagedPlugin,
@@ -62,7 +63,7 @@ import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { configRead, configReadCases, decidedBase, identitySchema, setupCases, signInCases } from "./team.ts";
-import { earlierPluginsCases, earlierReasons, earlierRequests, sourceRefusals, teamCatalog } from "./sources.ts";
+import { earlierConnectionCases, earlierPluginsCases, earlierReasons, earlierRequests, signedConnection, sourceRefusals, teamCatalog } from "./sources.ts";
 import { blockedCases, offerCases, offerReleases, offerStates, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
@@ -88,6 +89,7 @@ export interface DecisionRules {
   assignmentIn(view: AssignmentView, apiVersion: string): AssignmentView;
   catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCatalog;
   stagedPluginIn(staged: StagedPlugin, apiVersion: string): StagedPlugin;
+  pluginConnectionIn(connection: PluginConnection, apiVersion: string): PluginConnection;
   errorIn(error: ApiError, apiVersion: string): ApiError;
   definesPluginRequest(apiVersion: string, request: PluginStageRequest | PluginUpdateStageRequest | PluginAddRequest): boolean;
   placeOptions(state: ControllerModel, pluginId: string, release: PluginRelease): readonly PlaceOption[];
@@ -159,6 +161,9 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
       assert.deepEqual(implementation.catalogIn(teamCatalog, entry.apiVersion), entry.catalog);
       assert.deepEqual(implementation.stagedPluginIn(stagedRequirable, entry.apiVersion), entry.staged);
     });
+  }
+  for (const [apiVersion, connection] of earlierConnectionCases) {
+    register(`earlier version: what API ${apiVersion} reads of a connection that signs and limits its calls`, () => assert.deepEqual(implementation.pluginConnectionIn(signedConnection, apiVersion), connection));
   }
   for (const [name, request, defined] of earlierRequests) {
     register(`earlier version: API 1.2 ${defined ? "defines" : "does not define"} ${name}`, () => assert.deepEqual(["1.2", "1.3"].map((apiVersion) => implementation.definesPluginRequest(apiVersion, request)), [defined, true]));

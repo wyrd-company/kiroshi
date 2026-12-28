@@ -85,6 +85,10 @@ const PLACES_CONTRACT_VERSION: ApiVersion = "1.3";
 
 /** The backend contract version from which a manifest can declare connections, a check, and how each kind of setting is asked for. */
 const TEAM_CONTRACT_VERSION: ApiVersion = "1.4";
+/** The backend contract version from which a manifest can have a connection's calls signed and limited. */
+const SIGNED_CONTRACT_VERSION: ApiVersion = "1.5";
+/** The members of a connection that arrived with it. */
+const CALL_RULES = ["signed", "personOnly", "controllerOnly"] as const;
 /** What `connection.call` accepts as the name of a connection. */
 const MAX_CONNECTION_NAME_LENGTH = 64;
 
@@ -122,6 +126,12 @@ export interface ManifestConnection {
   readonly actions: readonly string[];
   /** Whether the service needs a credential. */
   readonly credential: boolean;
+  /** Whether the Controller states in each call who began it, and signs the call. */
+  readonly signed?: boolean;
+  /** Whether it serves only calls that a person began. */
+  readonly personOnly?: boolean;
+  /** Whether it serves only calls that ran on the Controller all the way. */
+  readonly controllerOnly?: boolean;
 }
 
 export interface BackendEntryPoint {
@@ -478,7 +488,7 @@ export function validatePluginManifest(
           continue;
         }
         const { name, title, actions, credential } = connection;
-        for (const key of Object.keys(connection)) if (!["name", "title", "actions", "credential"].includes(key)) refuse(`.${key}`, `Unknown connection field \`${key}\`.`);
+        for (const key of Object.keys(connection)) if (!["name", "title", "actions", "credential", ...CALL_RULES].includes(key)) refuse(`.${key}`, `Unknown connection field \`${key}\`.`);
         if (typeof name !== "string" || name.length > 48 || !OPERATION_NAME_PATTERN.test(name)) refuse(".name", "Invalid connection name.");
         else if (names.has(name)) refuse(".name", `Duplicate connection name \`${name}\`.`);
         else if (`${pluginId}.${name}`.length > MAX_CONNECTION_NAME_LENGTH) refuse(".name", `The connection's full name \`${pluginId}.${name}\` is longer than ${MAX_CONNECTION_NAME_LENGTH} characters.`);
@@ -488,6 +498,7 @@ export function validatePluginManifest(
           refuse(".actions", "Connection `actions` must list the actions the plugin uses, each once.");
         }
         if (typeof credential !== "boolean") refuse(".credential", "Connection `credential` must say whether the service needs one, true or false.");
+        for (const rule of CALL_RULES) if (connection[rule] !== undefined && typeof connection[rule] !== "boolean") refuse(`.${rule}`, `Connection \`${rule}\` must be true or false.`);
       }
     }
   }
@@ -548,6 +559,9 @@ export function validatePluginManifest(
           ...(configuration !== undefined && JSON.stringify(earlierConfigurationSchema(configuration)) !== JSON.stringify(configuration) ? ["A member of `kiroshi.configuration`"] : []),
         ];
         for (const member of later) issues.push({ field: "kiroshi.backend.backendContract", message: `${member} needs \`backendContract\` ${TEAM_CONTRACT_VERSION} or a later minor version.` });
+      } else if (backendContract && !acceptsVersion(backendContract, SIGNED_CONTRACT_VERSION)) {
+        const later = CALL_RULES.filter((rule) => Array.isArray(connections) && connections.some((connection) => isRecord(connection) && connection[rule] !== undefined));
+        for (const rule of later) issues.push({ field: "kiroshi.backend.backendContract", message: `\`${rule}\` of a connection needs \`backendContract\` ${SIGNED_CONTRACT_VERSION} or a later minor version.` });
       }
 
       for (const access of declaredAccess) {

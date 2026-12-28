@@ -5,8 +5,8 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.3",
-  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one and updating it, the connections of a plugin, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "title": "Kiroshi service API 1.4",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one and updating it, the connections of a plugin, the signed calls that outside services receive and the key they check them with, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
       "$ref": "#/$defs/CallRequest"
@@ -130,6 +130,12 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/PluginCheck"
+    },
+    {
+      "$ref": "#/$defs/SignedCall"
+    },
+    {
+      "$ref": "#/$defs/SigningKey"
     }
   ],
   "$defs": {
@@ -4076,6 +4082,18 @@ export const API_SCHEMA: unknown = {
         },
         "keepsCredential": {
           "$ref": "#/$defs/SecretDestination"
+        },
+        "signed": {
+          "type": "boolean",
+          "description": "API 1.4. Whether the Controller states in each call who began it, and signs the call. The service then learns the person's issuer, subject and name."
+        },
+        "personOnly": {
+          "type": "boolean",
+          "description": "API 1.4. Whether every call that no person began is `denied`."
+        },
+        "controllerOnly": {
+          "type": "boolean",
+          "description": "API 1.4. Whether every call that did not run on the Controller all the way is `denied`."
         }
       },
       "required": [
@@ -4132,6 +4150,133 @@ export const API_SCHEMA: unknown = {
       },
       "required": [
         "url"
+      ],
+      "additionalProperties": false
+    },
+    "CallOrigin": {
+      "description": "API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent, with a thread session or through the MCP endpoint. `job`: a scheduled background job. `trigger`: an event on a T3 Code server.",
+      "enum": [
+        "person",
+        "agent",
+        "job",
+        "trigger"
+      ]
+    },
+    "SignedCaller": {
+      "description": "API 1.4. Who began a signed call, as the Controller states it. No plugin can set or change it.",
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/CallOrigin"
+        },
+        "place": {
+          "$ref": "#/$defs/PlaceKind",
+          "description": "`controller` when the plugin and every plugin whose call this one is nested in ran on the Controller. `server` when one of them ran on the Agent of a T3 Code server."
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId",
+          "description": "The plugin that makes the call. For a nested call it is the one that was called."
+        },
+        "user": {
+          "description": "The person with whose access the call runs. They began it themselves only when `origin` is `person`.",
+          "type": "object",
+          "properties": {
+            "issuer": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The OpenID Connect issuer that signed the person in. Together with `subject` it identifies them."
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The name that the issuer gave at the latest sign-in, or null when it gave none or gave the email address as the name."
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "origin",
+        "place",
+        "pluginId",
+        "user"
+      ],
+      "additionalProperties": false
+    },
+    "SignedCall": {
+      "description": "API 1.4. The body of the `POST` that the Controller sends to an outside service, on a connection that signs its calls. The header `Kiroshi-Signing-Key` has the fingerprint of the key, and `Kiroshi-Signature` the ML-DSA-44 signature in base64url over the bytes of `kiroshi-connection-call-v1`, a line feed and this body as it was sent. A later API version can add members, which the service ignores.",
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The connection the call was made on. The service that it belongs to refuses a call for another one."
+        },
+        "sentAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the Controller signed the call. The service refuses one that is older than a minute."
+        },
+        "caller": {
+          "$ref": "#/$defs/SignedCaller"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "$ref": "#/$defs/JsonValue",
+          "description": "What the plugin sends, or null. Everything in it is the plugin's own word."
+        }
+      },
+      "required": [
+        "connection",
+        "sentAt",
+        "caller",
+        "action",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "SigningKey": {
+      "description": "API 1.4. `GET /v1/signing-key`, which needs no credential: the public half of the key that the Controller signs calls to outside services with. It is the key that T3 Code Desktop shows a fingerprint of.",
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "const": "ml-dsa-44"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{4}(?: [0-9a-f]{4}){5}$",
+          "description": "The one that `kiroshi fingerprint` prints."
+        },
+        "publicKey": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "description": "The key as DER-encoded SubjectPublicKeyInfo, in base64url."
+        }
+      },
+      "required": [
+        "algorithm",
+        "fingerprint",
+        "publicKey"
       ],
       "additionalProperties": false
     },
