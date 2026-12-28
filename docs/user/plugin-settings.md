@@ -111,6 +111,29 @@ Write patterns that are quick for every text, also one that does not match. The 
 
 A setting has a `pattern` or an `enum`, not both.
 
+### Ask each user, or only service owners
+
+Some settings belong to each user, such as a name, and some are nobody's business but the service owners'. A package that says so needs `backendContract` `1.4`:
+
+```json
+"configuration": {
+  "title": "Git identity",
+  "suggestedRequired": ["name"],
+  "settings": {
+    "name": { "type": "string", "title": "Name", "own": true, "minLength": 1 },
+    "signCommits": { "type": "boolean", "title": "Sign commits" }
+  },
+  "ownerSettings": {
+    "project": { "type": "string", "title": "Project", "maxLength": 20 }
+  }
+}
+```
+
+- `own` marks a setting that each user fills in. A service owner can require it, and cannot set it for others. `suggestedRequired` names the ones to ask for when an owner requires your plugin.
+- `ownerSettings` are for service owners alone. Kiroshi shows nobody else that they exist, gives no browser bundle their values, and gives them to your backend, as the next step shows. They take the members of any other setting except `own`.
+
+Kiroshi keeps both as plain text, so neither is a place for a password or a token.
+
 ## 2. Read the settings in the backend
 
 `config.read` takes an empty object and returns the invoking user's settings for your plugin alone. It works the same on the Controller and on an Agent:
@@ -130,7 +153,7 @@ export function resume(outcome) {
 }
 ```
 
-The result is `{ baseRevision, personalRevision, settings }`. `settings` holds only values that some layer sets, after validation. Read it in each invocation instead of keeping a copy in plugin state, because a user can change a setting at any time.
+The result is `{ baseRevision, personalRevision, settings }`. `settings` holds only values that some layer sets, after validation. For a package with `backendContract` `1.4`, `owner` holds the values of the owner settings, for every user who calls your plugin. Do not return them to a user who should not know them. Read it in each invocation instead of keeping a copy in plugin state, because a user can change a setting at any time.
 
 A Controller or Agent that speaks only backend contract `1.0` cannot run the package. The Controller reports the plugin as incompatible on such an Agent until you update it.
 

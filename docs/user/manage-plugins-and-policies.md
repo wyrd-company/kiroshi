@@ -92,7 +92,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
 | `requestId` | An ID you choose. Send the same request again when you got no answer: it returns the first result and adds nothing |
 | `stagedId` | The staged package's ID. Restarting the Controller drops staged packages |
 | `places` | `"everywhere"` for each place it can run, also on Agents you approve later, or a list of `{ "kind": "controller" }` and `{ "kind": "agent", "agentId": "<agent-id>" }` |
-| `use` | `"on"` turns it on for everyone until a user turns it off. `"off"` leaves it off until a user turns it on. The team base records your choice |
+| `use` | `"on"` turns it on for everyone until a user turns it off. `"off"` leaves it off until a user turns it on. `"required"`, with `Kiroshi-Api-Version: 1.3`, turns it on for everyone and lets nobody turn it off, and asks each user for the settings that the plugin suggests. The team base records your choice |
 | `confirm` | The `exposure` of each place you chose, and of each place marked `byPolicy` because one of your own policies runs the plugin there, in the order of `places`. Leave out places without one |
 | `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
 
@@ -147,12 +147,42 @@ A plugin's package declares its settings and their limits. In the base's `schema
 
 You can raise a minimum, lower a maximum, keep some of an `enum`'s values, add `constraints`, or describe settings the package does not declare. Repeat the setting's `type`. Kiroshi refuses a base that changes a type or loosens a limit (`invalid_schema`). Users see the combined limits in **Settings → Plugins**.
 
+### Require a plugin, lock a setting and set owner settings
+
+Beside `layer` and `schemas`, `POST /api/configuration/base` takes what you decide for each plugin:
+
+```json
+{
+  "expectedRevision": 7,
+  "layer": {
+    "id": "base",
+    "name": "Team base",
+    "plugins": { "example.identity": { "enabled": true, "settings": { "signCommits": true } } }
+  },
+  "required": { "example.identity": { "settings": ["name"], "first": false } },
+  "locked": { "example.identity": ["signCommits"] },
+  "owner": { "example.identity": { "project": "KIR" } }
+}
+```
+
+| Member | What it does |
+| --- | --- |
+| `required` | Turns the plugin on for everyone, and nobody can turn it off. `settings` names the settings each user has to fill in, from those the plugin marks as each user's own. `first` puts the setup before everything else in T3 Code. With `false`, users are reminded |
+| `locked` | Names the settings whose team value holds for everyone |
+| `owner` | Sets the plugin's owner settings. Only service owners and the plugin's backend read them |
+
+They apply to everyone at once, also to a user whose own settings conflict with the base. Kiroshi keeps what a user chose, and uses it again when you lift the requirement or the lock. Send each member whole, with every plugin in it. A member that you leave out stays as it was, and `null` clears it. Kiroshi refuses a base that requires, locks or sets something the installed plugin does not have (`invalid_schema`).
+
+`GET /api/plugins/<plugin-id>/people` with `Kiroshi-Api-Version: 1.3` lists each user with what is `missing`: settings by name and permissions, never a value. `unset` also names the settings of their own that you do not require.
+
+### When a base conflicts with a user's settings
+
 If a base update conflicts with a user's personal layers, Kiroshi keeps that user on their last valid revision and reports the exact conflicting layer, plugin, and setting. If a plugin upgrade refuses a value the user saved and no earlier settings of theirs are valid, only that plugin falls back to its team base entry, or turns off, and the user's other plugins keep their settings. Enabling a plugin in configuration grants no permission and assigns no target.
 
 ## 4. Replace a faulty version or remove a plugin
 
 - **Versions only go forward:** there is no way back to an earlier version. When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
-- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first.
+- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first. Kiroshi also clears what you required, locked and set as owner settings for the plugin. The team's other values for it stay, and apply when you add it again.
 
 ## Verify the setup
 
