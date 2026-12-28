@@ -1512,10 +1512,9 @@
             "kept": { "const": "vault" },
             "mount": { "type": "string", "minLength": 1, "maxLength": 128 },
             "path": { "type": "string", "minLength": 1, "maxLength": 512 },
-            "key": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "writtenByKiroshi": { "type": "boolean", "description": "False when an owner named a secret that was there. Kiroshi replaces and deletes only what it wrote." }
+            "key": { "type": "string", "minLength": 1, "maxLength": 128 }
           },
-          "required": ["kept", "mount", "path", "key", "writtenByKiroshi"],
+          "required": ["kept", "mount", "path", "key"],
           "additionalProperties": false
         },
         {
@@ -1692,7 +1691,6 @@
       "type": "object",
       "properties": {
         "target": { "$ref": "#/$defs/LabeledTarget" },
-        "checkedAt": { "$ref": "#/$defs/Timestamp", "description": "When the target was last asked. Absent when it never was." },
         "result": {
           "oneOf": [
             { "$ref": "#/$defs/CheckAnswer" },

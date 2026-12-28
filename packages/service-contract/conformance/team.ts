@@ -98,14 +98,14 @@ export const signInCases = [
 const account = (userId: string, name: string, owner = false) => ({ userId, name, email: `${userId}@example.invalid`, issuer: "https://id.example.invalid", subject: userId, owner });
 const service = { kind: "kiroshi-service-configuration", version: 1, origin: "https://kiroshi.example.invalid", apiUrl: "https://kiroshi.example.invalid/api/", eventsUrl: "wss://kiroshi.example.invalid/ws" } as const;
 const onServer = { kind: "agent", agentId: "agent-a", environmentId: "env-a", label: "Server env-a" } as const;
-const checkedAt = "2026-12-27T10:00:00Z";
+const lastSeenAt = "2026-12-27T10:00:00Z";
 
 /** Each request and answer about a required plugin and what is left to do, by the definition it is valid against. */
 export const teamExamples: readonly (readonly [name: string, definition: string, value: unknown])[] = [
   ["the owner's table names what is missing and no value", "PluginPeople", {
     pluginId: "example.identity",
     people: [
-      { user: account("ana", "Ana", true), lastSeenAt: checkedAt, finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] },
+      { user: account("ana", "Ana", true), lastSeenAt, finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] },
       { user: account("ben", "Ben"), finished: false, missing: { settings: ["name", "email"], access: ["config.read"] }, unset: ["name", "email", "hosts"] },
     ],
   }],
@@ -113,11 +113,11 @@ export const teamExamples: readonly (readonly [name: string, definition: string,
   ["the signed configuration of a team with a plugin that comes first", "ServiceConfiguration", { ...service, signInRequired: true }],
   ["the signed configuration of an earlier Controller", "ServiceConfiguration", service],
   ["an owner has one server checked again", "PluginCheckRequest", { target: { kind: "agent", agentId: "agent-a", environmentId: "env-a" } }],
-  ["nothing is left to do on the Controller", "PluginCheck", { target: { kind: "controller" }, checkedAt, result: { state: "ready" } }],
-  ["one step is left on a server", "PluginCheck", { target: onServer, checkedAt, result: { state: "action-needed", title: "One step left", text: "The helper that signs commits is not installed on this server.", command: "sudo example-identity install" } }],
+  ["nothing is left to do on the Controller", "PluginCheck", { target: { kind: "controller" }, result: { state: "ready" } }],
+  ["one step is left on a server", "PluginCheck", { target: onServer, result: { state: "action-needed", title: "One step left", text: "The helper that signs commits is not installed on this server.", command: "sudo example-identity install" } }],
   ["a server whose check has not answered yet", "PluginCheck", { target: onServer, result: { state: "unknown", reason: "not_checked" } }],
   ["an Agent of an earlier protocol is not asked", "PluginCheck", { target: onServer, result: { state: "unknown", reason: "agent_protocol" } }],
-  ["a check that hung", "PluginCheck", { target: onServer, checkedAt, result: { state: "unknown", reason: "timeout" } }],
+  ["a check that hung", "PluginCheck", { target: onServer, result: { state: "unknown", reason: "timeout" } }],
 ];
 
 /** Values the definitions above refuse. */

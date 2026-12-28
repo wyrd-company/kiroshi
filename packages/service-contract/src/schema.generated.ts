@@ -1106,8 +1106,6 @@ export type StoredSecret = {
   readonly mount: string;
   readonly path: string;
   readonly key: string;
-  /** False when an owner named a secret that was there. Kiroshi replaces and deletes only what it wrote. */
-  readonly writtenByKiroshi: boolean;
 } | {
   readonly kept: "controller";
 };
@@ -1223,8 +1221,6 @@ export type UnknownCheckReason = "not_checked" | "agent_protocol" | "failed" | "
 /** API 1.3. What is left to do for a plugin on one target. For a service owner, `GET /plugins` gives a plugin that declares a check one for each target where it is active, as `checks`, and `POST /plugins/{pluginId}/check` answers with one. */
 export interface PluginCheck {
   readonly target: LabeledTarget;
-  /** When the target was last asked. Absent when it never was. */
-  readonly checkedAt?: Timestamp;
   readonly result: CheckAnswer | {
     readonly state: "unknown";
     readonly reason: UnknownCheckReason;

@@ -6,8 +6,8 @@ import { updateStageRequest } from "./updates.ts";
 
 /** A made-up token. */
 const enteredSecret = "not-a-real-token-5f1c";
-const inVault = { kept: "vault", mount: "kv", path: "kiroshi/github/acme-robotics", key: "token", writtenByKiroshi: true } as const;
-const named = { ...inVault, mount: "team", path: "github/packages", writtenByKiroshi: false } as const;
+const inVault = { kept: "vault", mount: "kv", path: "kiroshi/github/acme-robotics", key: "token" } as const;
+const named = { ...inVault, mount: "team", path: "github/packages" } as const;
 const onController = { kept: "controller" } as const;
 const issues = { name: "issues", title: "Issue tracker", actions: ["list", "read"], needsCredential: true } as const;
 const keepsCredential = { kept: "vault", mount: "kv", path: "kiroshi/connections/example.links.issues" } as const;

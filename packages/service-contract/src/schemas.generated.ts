@@ -3880,18 +3880,13 @@ export const API_SCHEMA: unknown = {
               "type": "string",
               "minLength": 1,
               "maxLength": 128
-            },
-            "writtenByKiroshi": {
-              "type": "boolean",
-              "description": "False when an owner named a secret that was there. Kiroshi replaces and deletes only what it wrote."
             }
           },
           "required": [
             "kept",
             "mount",
             "path",
-            "key",
-            "writtenByKiroshi"
+            "key"
           ],
           "additionalProperties": false
         },
@@ -4308,10 +4303,6 @@ export const API_SCHEMA: unknown = {
       "properties": {
         "target": {
           "$ref": "#/$defs/LabeledTarget"
-        },
-        "checkedAt": {
-          "$ref": "#/$defs/Timestamp",
-          "description": "When the target was last asked. Absent when it never was."
         },
         "result": {
           "oneOf": [
