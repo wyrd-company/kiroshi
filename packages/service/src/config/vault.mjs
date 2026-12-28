@@ -475,12 +475,15 @@ export function createVaultClient(rawConfig, { baseDir = process.cwd(), homeDir 
 
   return {
     server,
-    /** Reads `{ mount, path, key }` and returns `{ value, leaseDurationSeconds }`, with the `version` in KV version 2. */
-    async readSecret({ mount = config.mount, kvVersion = config.kvVersion, path, key }) {
+    /**
+     * Reads `{ mount, path, key }`, in KV version 2 its latest version or the one given, and returns
+     * `{ value, leaseDurationSeconds }` with that `version` and the `data` the value is part of.
+     */
+    async readSecret({ mount = config.mount, kvVersion = config.kvVersion, path, key, version = undefined }) {
       if (!path || !key) {
         throw new Error("Vault secret read requires both path and key.");
       }
-      const { response, authLease } = await request("GET", secretPath(mount, kvVersion === 1 ? null : "data", path));
+      const { response, authLease } = await request("GET", `${secretPath(mount, kvVersion === 1 ? null : "data", path)}${version === undefined ? "" : `?version=${version}`}`);
       const parsed = parseSecretAnswer(response, `secret read (${mount}/${path})`);
       const dataMap = kvVersion === 1 ? parsed.data : parsed.data?.data;
       if (!dataMap || typeof dataMap !== "object" || !Object.hasOwn(dataMap, key)) {
@@ -493,7 +496,7 @@ export function createVaultClient(rawConfig, { baseDir = process.cwd(), homeDir 
       const secretLease = Number(parsed.lease_duration) || 0;
       const effectiveLease =
         authLease > 0 && secretLease > 0 ? Math.min(authLease, secretLease) : Math.max(authLease, secretLease);
-      return { value: secretValue, leaseDurationSeconds: effectiveLease, version: parsed.data.metadata?.version };
+      return { value: secretValue, leaseDurationSeconds: effectiveLease, version: parsed.data.metadata?.version, data: dataMap };
     },
 
     /**

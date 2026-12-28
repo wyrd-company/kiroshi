@@ -39,13 +39,22 @@ const folder = () => {
 
 const manifest = { connections: [{ name: "issues", title: "Issue tracker", actions: ["list"], credential: true }] };
 
-/** The connections of a Controller with a made-up OpenBao, without the Controller. */
-async function open(t, dir = folder()) {
+/** The connections of a Controller with a made-up OpenBao, without the Controller. `again` opens them as one that starts anew. */
+async function open(t) {
   const bao = await startOpenBao();
   t.after(() => bao.close());
-  const secrets = createStoredSecrets({ vault: { address: bao.address, mount: "kv", "write-path": "kiroshi", auth: { mode: "token", token: OPENBAO_TOKEN } } });
-  return { bao, dir, connections: createConnections({ dir, secrets, manifestOf: (pluginId) => (pluginId === "example.tracker" ? manifest : null) }) };
+  const dir = folder();
+  const installed = { "example.tracker": manifest, "example.other": {} };
+  const again = () =>
+    createConnections({
+      dir,
+      secrets: createStoredSecrets({ vault: { address: bao.address, mount: "kv", "write-path": "kiroshi", auth: { mode: "token", token: OPENBAO_TOKEN } } }),
+      manifestOf: (pluginId) => installed[pluginId] ?? null,
+    });
+  return { bao, installed, again, connections: again(), saved: () => JSON.parse(readFileSync(join(dir, CONNECTIONS_FILE), "utf8")).connections[NAME] };
 }
+
+const enter = (connections, host, credential = { value: host }) => connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: `https://${host}.example/`, credential });
 
 const call = (connections, pluginId = "example.tracker") => connections.authorize(pluginId, { connection: NAME, action: "list" });
 const reached = async (connections) => {
@@ -55,51 +64,77 @@ const reached = async (connections) => {
 
 test("a call that reads the credential while an owner changes it and the address never sends one to the other's address", async (t) => {
   const { bao, connections } = await open(t);
-  await connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://old.example/", credential: { value: "old" } });
-  let change;
-  bao.onRequest = async () => {
-    if (change) return;
-    change = connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://new.example/", credential: { value: "new" } });
-    await change;
+  bao.write("kv/team/tracker", { token: "saved by hand" });
+  await enter(connections, "old");
+  const callDuring = async (host, credential) => {
+    let change;
+    bao.onRequest = async () => {
+      if (change) return;
+      change = enter(connections, host, credential);
+      await change;
+    };
+    return reached(connections);
   };
-  assert.deepEqual(await reached(connections), ["https://new.example/", "new"]);
+  assert.deepEqual(await callDuring("new"), ["https://new.example/", "new"]);
+  assert.deepEqual(await callDuring("newer", { path: "team/tracker", key: "token" }), ["https://newer.example/", "saved by hand"], "the one it began with is deleted by then");
 });
 
-test("a Controller that stops while it writes a credential does not send it to the old address", async (t) => {
-  const { bao, dir, connections } = await open(t);
-  await connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://old.example/", credential: { value: "old" } });
+test("a Controller that stops while it writes a credential goes on with the address and the credential before", async (t) => {
+  const { bao, connections, again } = await open(t);
+  await enter(connections, "old");
   bao.loseWrites = "after";
-  await assert.rejects(connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://new.example/", credential: { value: "new" } }), { code: "unavailable" });
+  await assert.rejects(enter(connections, "new"), { code: "unavailable" });
+  assert.deepEqual(bao.latest(PLACE), { credential: "new" });
 
   // What is on disk now is what a Controller finds that starts again.
-  const again = createConnections({ dir, secrets: createStoredSecrets({ vault: { address: bao.address, mount: "kv", "write-path": "kiroshi", auth: { mode: "token", token: OPENBAO_TOKEN } } }), manifestOf: () => manifest });
-  assert.equal((await call(again)).outcome.error.code, "backend_failed");
+  const later = again();
+  assert.deepEqual(await reached(later), ["https://old.example/", "old"]);
   bao.loseWrites = null;
-  const entered = await again.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://new.example/", credential: { value: "newer" } });
-  assert.equal(entered.url, "https://new.example/");
-  assert.deepEqual(await reached(again), ["https://new.example/", "newer"]);
+  await enter(later, "newer");
+  assert.deepEqual(await reached(later), ["https://newer.example/", "newer"]);
+});
+
+test("a credential is deleted only once the connection is saved with another one", async (t) => {
+  const { bao, connections, again, saved } = await open(t);
+  bao.write("kv/team/tracker", { token: "saved by hand" });
+  await enter(connections, "old");
+
+  const savedAtDeletion = [];
+  bao.onRequest = async (method, url) => {
+    if (url.includes("/delete/")) savedAtDeletion.push(saved().credential.path);
+  };
+  // As when the Controller stops before it deletes, or OpenBao does not let it.
+  bao.allows = (method, url) => !url.includes("/delete/");
+  await enter(connections, "new", { path: "team/tracker", key: "token" });
+  assert.deepEqual(savedAtDeletion, ["team/tracker"]);
+  assert.deepEqual(bao.latest(PLACE), { credential: "old" });
+
+  const later = again();
+  assert.deepEqual(await reached(later), ["https://new.example/", "saved by hand"]);
+  bao.allows = () => true;
+  await later.removeOfPlugin(OWNER, "example.tracker", "issues");
+  assert.equal(bao.latest(PLACE), null, "Kiroshi remembers what it still has to delete");
+  assert.deepEqual(bao.latest("kv/team/tracker"), { token: "saved by hand" });
 });
 
 test("two owners who enter a credential at once are served one after the other", async (t) => {
   const { bao, connections } = await open(t);
-  const enter = (host) => connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: `https://${host}.example/`, credential: { value: host } });
-  await Promise.all([enter("first"), enter("second")]);
+  await Promise.all([enter(connections, "first"), enter(connections, "second")]);
   assert.deepEqual(await reached(connections), ["https://second.example/", "second"]);
   assert.deepEqual(bao.versions(PLACE), [{ credential: "first" }, { credential: "second" }]);
 });
 
 test("a first credential that OpenBao refuses leaves no connection, and one it refuses to delete leaves the connection", async (t) => {
-  const { bao, connections } = await open(t);
+  const { bao, connections, saved } = await open(t);
   bao.allows = (method) => method === "GET";
-  await assert.rejects(connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: ADDRESS, credential: { value: "first" } }), { code: "refused" });
-  assert.deepEqual(connections.list(OWNER), []);
+  await assert.rejects(enter(connections, "first"), { code: "refused" });
+  assert.equal(saved(), undefined);
   assert.equal((await call(connections)).outcome.error.code, "denied");
 
   bao.allows = (method, url) => !url.includes("/delete/");
-  await connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: ADDRESS, credential: { value: "first" } });
+  await enter(connections, "first");
   await assert.rejects(connections.removeOfPlugin(OWNER, "example.tracker", "issues"), { code: "refused" });
-  await assert.rejects(connections.remove(OWNER, NAME), { code: "refused" });
-  assert.deepEqual(await reached(connections), [ADDRESS, "first"]);
+  assert.deepEqual(await reached(connections), ["https://first.example/", "first"]);
 });
 
 /** A plugin whose operation asks a connection and answers with everything its worker was ever given. */

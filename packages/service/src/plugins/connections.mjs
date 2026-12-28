@@ -64,6 +64,7 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
         credential = await secrets.keep("connections", next.name, entry, credential, saveRecord);
       }
       save(next.name, { ...next, ...(credential && { credential }) });
+      if (credential?.unused) save(next.name, { ...next, credential: await secrets.retire("connections", next.name, credential) });
     });
 
   const drop = (name) =>
@@ -139,14 +140,14 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     }
     let bearerToken;
     if (secrets.describe(conn.credential) !== null) {
-      try {
-        bearerToken = await secrets.read("connections", conn.name, conn.credential);
-      } catch (error) {
-        log("connection-credential-unreadable", { name: conn.name, message: error.message });
-        return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
-      }
+      const read = await secrets.read("connections", conn.name, conn.credential).then((value) => ({ value }), (error) => ({ error }));
       // While OpenBao answered, an owner may have changed the address along with the credential.
       if (connections.get(input.connection) !== conn) return authorize(pluginId, input);
+      if (read.error) {
+        log("connection-credential-unreadable", { name: conn.name, message: read.error.message });
+        return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
+      }
+      bearerToken = read.value;
     }
     return {
       ok: true,

@@ -1,12 +1,15 @@
 // A made-up OpenBao that answers what Kiroshi asks of KV version 2 as OpenBao 2.7.4 does: it goes on
-// counting versions after a deletion, refuses a `cas` that is not the latest version, and knows of a
-// KV version 1 mount, `old`, beside the version 2 mount `kv`.
+// counting versions after a deletion, starts again after its metadata is deleted, refuses a `cas` that
+// is not the latest version, and knows of a KV version 1 mount, `old`, beside the version 2 mount `kv`.
 import { createServer } from "node:http";
 
 export const OPENBAO_TOKEN = "made-up-openbao-token";
 
 export async function startOpenBao() {
-  const secrets = new Map(); // "<mount>/<path>" -> versions, each { data } or null once deleted
+  const secrets = new Map(); // "<mount>/<path>" -> the data of each version, or null once deleted
+  const held = (path) => secrets.get(path) ?? [];
+  /** A version as a person entered it, without the ID that Kiroshi adds. */
+  const entered = (data) => data && Object.fromEntries(Object.entries(data).filter(([key]) => key !== "kiroshi-write"));
   const bao = {
     requests: [],
     /** Whether a token may send a request. */
@@ -18,11 +21,13 @@ export async function startOpenBao() {
     /** Tokens that a login gave and that still work. */
     logins: new Set(),
     loginsMade: 0,
-    versions: (path) => secrets.get(path) ?? [],
-    latest: (path) => secrets.get(path)?.at(-1) ?? null,
+    versions: (path) => held(path).map(entered),
+    latest: (path) => entered(held(path).at(-1) ?? null),
     /** What a person does in OpenBao. */
-    write: (path, data) => secrets.set(path, [...bao.versions(path), data]),
-    deleteLatest: (path) => secrets.set(path, bao.versions(path).with(-1, null)),
+    write: (path, data) => secrets.set(path, [...held(path), data]),
+    patch: (path, data) => bao.write(path, { ...held(path).at(-1), ...data }),
+    deleteLatest: (path) => secrets.set(path, held(path).with(-1, null)),
+    deleteMetadata: (path) => secrets.delete(path),
   };
 
   const answer = (method, url, body) => {
@@ -30,18 +35,19 @@ export async function startOpenBao() {
     if (mount === "kv") return [200, { data: { type: "kv", options: { version: "2" } } }];
     if (mount === "old") return [200, { data: { type: "kv", options: {} } }];
     if (mount !== undefined) return [403, { errors: ["preflight capability check returned 403"] }];
-    const [, area, path] = /^\/v1\/kv\/(data|delete)\/(.+)$/u.exec(url) ?? [];
+    const [, area, path, asked] = /^\/v1\/kv\/(data|delete)\/([^?]+)(?:\?version=(\d+))?$/u.exec(url) ?? [];
     if (path === undefined) return [404, { errors: [`no handler for route "${url.slice(4)}". route entry not found.`] }];
     const key = `kv/${decodeURIComponent(path)}`;
-    const versions = bao.versions(key);
+    const versions = held(key);
     if (area === "delete") {
       secrets.set(key, versions.map((data, index) => (body.versions.includes(index + 1) ? null : data)));
       return [204];
     }
-    const metadata = { version: versions.length };
     if (method === "GET") {
-      if (versions.length === 0) return [404, { errors: [] }];
-      return [versions.at(-1) === null ? 404 : 200, { data: { data: versions.at(-1), metadata } }];
+      const version = Number(asked) || versions.length;
+      const data = versions[version - 1];
+      if (data === undefined) return [404, { errors: [] }];
+      return [data === null ? 404 : 200, { data: { data, metadata: { version } } }];
     }
     if (body.options.cas !== versions.length) return [400, { errors: ["check-and-set parameter did not match the current version"] }];
     secrets.set(key, [...versions, body.data]);

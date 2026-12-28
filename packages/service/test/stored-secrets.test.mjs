@@ -27,6 +27,7 @@ async function start(t, vault = {}) {
       user.held = await user.secrets.keep("connections", "issues", entry, user.held, (record) => {
         user.held = record;
       });
+      if (user.held.unused) user.held = await user.secrets.retire("connections", "issues", user.held);
     },
     read: () => user.secrets.read("connections", "issues", user.held),
     remove: () => user.secrets.remove("connections", "issues", user.held),
@@ -87,7 +88,7 @@ test("somebody who writes at the same moment wins", async (t) => {
     if (method === "POST" && url.includes("/data/")) bao.write(PLACE, { credential: "theirs" });
   };
   await assert.rejects(user.enter({ value: "second" }), fails("refused", "secret_changed"));
-  assert.equal(user.held.unfinished, undefined);
+  assert.equal(user.held.unused, undefined);
   assert.equal(await user.read(), "theirs");
 });
 
@@ -138,7 +139,40 @@ test("a secret that an owner names has to be there", async (t) => {
   assert.deepEqual(bao.latest(PLACE), { credential: "ours" });
 });
 
-test("when OpenBao's answer is lost, the old secret is used unless the new one arrived, and entering it again finishes the change", async (t) => {
+test("a version is Kiroshi's own only with the ID that Kiroshi wrote, because OpenBao counts from 1 again after its metadata is deleted", async (t) => {
+  const { bao, user } = await start(t);
+  await user.enter({ value: "ours" });
+  bao.deleteMetadata(PLACE);
+  bao.write(PLACE, { credential: "theirs" });
+  assert.equal(await user.read(), "theirs");
+  await assert.rejects(user.enter({ value: "again" }), fails("refused", "secret_changed"));
+  await user.remove();
+  assert.deepEqual(bao.versions(PLACE), [{ credential: "theirs" }]);
+});
+
+test("a secret that somebody patches is theirs, although Kiroshi's ID stays beside it", async (t) => {
+  const { bao, user } = await start(t);
+  await user.enter({ value: "ours" });
+  bao.patch(PLACE, { credential: "theirs" });
+  await assert.rejects(user.enter({ value: "again" }), fails("refused", "secret_changed"));
+  await user.remove();
+  assert.deepEqual(bao.versions(PLACE), [{ credential: "ours" }, { credential: "theirs" }]);
+});
+
+test("a secret that somebody writes after Kiroshi's own write was lost is theirs", async (t) => {
+  const { bao, user } = await start(t);
+  await user.enter({ value: "first" });
+  bao.loseWrites = "before";
+  await assert.rejects(user.enter({ value: "second" }), fails("unavailable", "secrets_unreachable"));
+  bao.loseWrites = null;
+  bao.write(PLACE, { credential: "theirs" });
+  assert.equal(await user.read(), "theirs");
+  await assert.rejects(user.enter({ value: "third" }), fails("refused", "secret_changed"));
+  await user.remove();
+  assert.deepEqual(bao.versions(PLACE), [{ credential: "first" }, { credential: "theirs" }]);
+});
+
+test("when OpenBao's answer is lost, the secret before is used until the change is made again", async (t) => {
   const { bao, user } = await start(t);
   await user.enter({ value: "first" });
 
@@ -149,12 +183,25 @@ test("when OpenBao's answer is lost, the old secret is used unless the new one a
   bao.loseWrites = "after";
   await assert.rejects(user.enter({ value: "third" }), fails("unavailable", "secrets_unreachable"));
   assert.deepEqual(bao.latest(PLACE), { credential: "third" });
-  await assert.rejects(user.read(), fails("refused", "secret_unreadable"), "the address saved beside it is the old one");
+  assert.equal(await user.read(), "first", "the address saved beside it is the one before");
+
+  // Whoever changes the address alone keeps the secret, so nothing is deleted at its place.
+  user.held = await user.secrets.retire("connections", "issues", user.held);
+  assert.equal(await user.read(), "first");
 
   bao.loseWrites = null;
   await user.enter({ value: "fourth" });
   assert.equal(await user.read(), "fourth");
-  assert.equal(user.held.unfinished, undefined);
+  assert.equal(user.held.unused, undefined);
+});
+
+test("without the version before, an unfinished change is not used", async (t) => {
+  const { bao, user } = await start(t);
+  await user.enter({ value: "first" });
+  bao.deleteMetadata(PLACE);
+  bao.loseWrites = "after";
+  await assert.rejects(user.enter({ value: "second" }), fails("unavailable", "secrets_unreachable"));
+  await assert.rejects(user.read(), fails("refused", "secret_unreadable"));
 });
 
 test("a first secret whose answer was lost is Kiroshi's own when it is removed", async (t) => {
@@ -166,22 +213,28 @@ test("a first secret whose answer was lost is Kiroshi's own when it is removed",
   assert.equal(bao.latest(PLACE), null);
 });
 
-test("a secret moves with the path to write to, and one that cannot be deleted stops the change", async (t) => {
+test("a secret moves with the path to write to, and one that cannot be deleted then is deleted with the new one", async (t) => {
   const { bao, user, open } = await start(t);
   await user.enter({ value: "first" });
   user.secrets = open({ "write-path": "/apps/kiroshi/" });
   assert.equal(await user.read(), "first");
 
   bao.allows = (method, url) => !url.includes("/delete/");
-  await assert.rejects(user.enter({ value: "second" }), fails("refused", "secret_refused"));
-  assert.equal(await user.read(), "first");
+  await user.enter({ value: "second" });
+  assert.equal(await user.read(), "second");
+  assert.deepEqual(bao.latest(PLACE), { credential: "first" });
   await assert.rejects(user.remove(), fails("refused", "secret_refused"));
 
   bao.allows = () => true;
+  await user.remove();
+  assert.deepEqual([bao.latest(PLACE), bao.latest("kv/apps/kiroshi/connections/issues")], [null, null]);
+
+  user.held = undefined;
   await user.enter({ value: "third" });
-  assert.equal(await user.read(), "third");
-  assert.deepEqual(bao.latest("kv/apps/kiroshi/connections/issues"), { credential: "third" });
-  assert.equal(bao.latest(PLACE), null);
+  user.secrets = open();
+  await user.enter({ value: "fourth" });
+  assert.equal(await user.read(), "fourth");
+  assert.equal(bao.latest("kv/apps/kiroshi/connections/issues"), null);
 });
 
 test("a secret in another OpenBao is not read from this one", async (t) => {
@@ -195,7 +248,7 @@ test("a secret in another OpenBao is not read from this one", async (t) => {
   // Without a connection, what an owner enters is kept here. The old one cannot be deleted, and the log says where it is.
   user.secrets = createStoredSecrets({ log: (event, fields) => logged.push({ event, ...fields }) });
   await user.enter({ value: "kept here" });
-  assert.deepEqual([user.held, user.secrets.describe(user.held), user.secrets.destination("connections", "issues")], [{ value: "kept here" }, { kept: "controller" }, { kept: "controller" }]);
+  assert.deepEqual([user.held.value, user.secrets.describe(user.held), user.secrets.destination("connections", "issues")], ["kept here", { kept: "controller" }, { kept: "controller" }]);
   assert.deepEqual(logged, [{ event: "stored-secret-left", names: ["issues"], server: bao.address, mount: "kv", path: "kiroshi/connections/issues" }]);
   await assert.rejects(user.enter({ path: "team/tracker", key: "token" }), fails("refused", "secret_unreadable"));
 
