@@ -20,12 +20,20 @@ export function npmSha512(integrity) {
 }
 
 export class PackageSourceError extends Error {
-  constructor(code, message, status = 400) {
+  /** `retryAfterMs` is for how long the source wants no more requests, or null when it refused them without a time. */
+  constructor(code, message, status = 400, { retryAfterMs } = {}) {
     super(message);
     this.name = "PackageSourceError";
     this.code = code;
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** For how long a `Retry-After` header asks to wait, which is a number of seconds or a date, or null when it says neither. */
+function retryAfterMs(value) {
+  const ms = /^\d+$/u.test(value ?? "") ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(ms) ? Math.max(ms, 0) : null;
 }
 
 // npm catalog requests carry no credentials. Only tarballs may redirect, and only within npm.
@@ -54,6 +62,9 @@ async function fetchNpmBytes(url, { maxBytes, tarball = false, oversized = "sour
         if (redirects === 3 || !location) throw new PackageSourceError("invalid_package", "npm tarball redirect refused.");
         target = URL.parse(location, target);
         continue;
+      }
+      if (response.status === 429) {
+        throw new PackageSourceError("source_unreachable", "npm takes no more requests for now.", 400, { retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
       }
       if (response.status === 404) {
         if (!tarball) return null;

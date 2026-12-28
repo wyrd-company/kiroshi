@@ -20,7 +20,7 @@ Send the result's `source`, `packageName` and `version` to `POST /api/plugins/st
 
 ## Find newer versions
 
-[`src/extensions/updates.mjs`](../src/extensions/updates.mjs) asks npm for the `latest` version of each installed plugin whose package came from `https://registry.npmjs.org` without a token: once the startup validation is done, every six hours, and when a service owner reads `GET /api/plugins`, then at most every 15 minutes for each package. It asks for one package after another. What it found is kept in memory, and stays when npm does not answer. A version higher than the pinned one is the plugin's `update` in `GET /api/plugins`, and a change of it is the `update_changed` event on the `plugins` topic, for service owners alone.
+[`src/extensions/updates.mjs`](../src/extensions/updates.mjs) asks npm for the `latest` version of each installed plugin whose package came from `https://registry.npmjs.org` without a token: once the startup validation is done, every six hours, and when a service owner reads `GET /api/plugins`, then at most every 15 minutes for each package. It asks for one package after another. When npm answers 429, the look stops and nothing asks again before the time in its `Retry-After`, or before the next regular look without one. What it found is kept in memory, and stays when npm does not answer. A version higher than the pinned one is the plugin's `update` in `GET /api/plugins`, and a change of it is the `update_changed` event on the `plugins` topic, both for service owners alone.
 
 ## Installation, single pins and upgrades
 

@@ -19,6 +19,8 @@ export function createPluginUpdates({ plugins, npm, changed, clock = Date.now, l
   const looked = new Map();
   let looking = null;
   let timer = null;
+  /** When npm takes requests again after it refused one for being too many. Nothing asks it before. */
+  let resumesAt = -Infinity;
 
   /** The newer version of an installed plugin, or null when none is known. */
   function updateOf({ version, pinned: { source } }) {
@@ -26,7 +28,7 @@ export function createPluginUpdates({ plugins, npm, changed, clock = Date.now, l
     return latest && comparePackageVersions(latest.version, version) > 0 ? latest : null;
   }
 
-  async function lookAt({ pluginId, pinned: { source: { packageName } } }) {
+  async function lookAt({ pluginId, pinned: { source: { packageName } } }, began) {
     const known = looked.get(packageName)?.latest;
     looked.set(packageName, { at: clock(), latest: known });
     let latest;
@@ -34,8 +36,11 @@ export function createPluginUpdates({ plugins, npm, changed, clock = Date.now, l
       latest = await npm.latest(packageName);
     } catch (error) {
       // What was known stays when npm does not answer.
-      if (error instanceof PackageSourceError) return log("plugin-update-look-failed", { pluginId, reason: error.code });
-      throw error;
+      if (!(error instanceof PackageSourceError)) throw error;
+      log("plugin-update-look-failed", { pluginId, reason: error.code });
+      // Without a time from npm it is the next of the regular looks, counted from the start of this one.
+      if (error.retryAfterMs !== undefined) resumesAt = error.retryAfterMs === null ? began + LOOK_EVERY_MS : clock() + error.retryAfterMs;
+      return;
     }
     const before = plugins.getInstalledPlugin(pluginId);
     const was = before && updateOf(before);
@@ -43,12 +48,14 @@ export function createPluginUpdates({ plugins, npm, changed, clock = Date.now, l
     if (before && was?.version !== updateOf(before)?.version) changed(pluginId);
   }
 
-  /** Looks for a newer version of each plugin that was not looked at within `recentMs`, one after another, because npm refuses a burst. */
+  /** Looks for a newer version of each plugin that was not looked at within `recentMs`, one after another, because npm refuses a burst. Once npm refuses, the rest waits until it takes requests again. */
   function look(recentMs = 0) {
     looking ??= (async () => {
+      const began = clock();
       for (const plugin of plugins.listInstalledPlugins()) {
+        if (clock() < resumesAt) break;
         const { source } = plugin.pinned;
-        if (isFromNpm(source) && clock() - (looked.get(source.packageName)?.at ?? -Infinity) >= recentMs) await lookAt(plugin);
+        if (isFromNpm(source) && clock() - (looked.get(source.packageName)?.at ?? -Infinity) >= recentMs) await lookAt(plugin, began);
       }
     })()
       .catch((error) => log("plugin-update-look-failed", { message: error.message }))

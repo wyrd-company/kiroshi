@@ -11,6 +11,7 @@ import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
 import { createPluginUpdates } from "../src/extensions/updates.mjs";
+import { createNpmCatalog } from "../src/plugins/npm-catalog.mjs";
 import { PackageSourceError } from "../src/plugins/sources.mjs";
 import { add, OPERATION, PLUGIN, records, refusalOf, reportPlatforms, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
@@ -152,6 +153,56 @@ const CHANGELOG = `# Changelog
 - The first version.
 `;
 const stageUpdate = (controller, session, version, { pluginId = PLUGIN, headers = CONTRACT_HEADERS } = {}) => controller.api("plugins/stage", { method: "POST", session, headers, body: { pluginId, version } });
+
+test("when npm takes no more requests, the look stops, keeps what it knows and goes on when npm said so", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let now = Date.now();
+  /** What npm answers to the next requests, or 200 with the newest version. */
+  let refusal = null;
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(decodeURIComponent(new URL(url).pathname.slice(1)));
+    if (refusal) return new Response("", { status: 429, headers: refusal });
+    return Response.json({ "dist-tags": { latest: "1.1.0" }, time: { "1.1.0": "2026-12-27T08:00:00.000Z" }, versions: { "1.1.0": {} } });
+  });
+  const all = ["a", "b", "c"].map((packageName) => ({ pluginId: packageName, version: "1.0.0", pinned: { source: { kind: "public-registry", registryUrl: "https://registry.npmjs.org", packageName } } }));
+  const clock = () => now;
+  const updates = createPluginUpdates({ plugins: { listInstalledPlugins: () => all, getInstalledPlugin: (id) => all.find(({ pluginId }) => pluginId === id) }, npm: createNpmCatalog({ clock }), changed() {}, clock });
+  t.after(updates.close);
+  /** What an owner's look at the start page asks, `minutes` after the last. */
+  const lookAfter = async (minutes) => {
+    now += minutes * 60 * 1000;
+    updates.ownerReads();
+    await new Promise((done) => setTimeout(done, 20));
+    return asked.splice(0);
+  };
+  const known = () => all.map((plugin) => updates.updateOf(plugin)?.version);
+
+  assert.deepEqual([await lookAfter(0), known()], [["a", "b", "c"], ["1.1.0", "1.1.0", "1.1.0"]]);
+  refusal = { "Retry-After": "3600" };
+  assert.deepEqual([await lookAfter(60), known()], [["a"], ["1.1.0", "1.1.0", "1.1.0"]], "the rest of the look is left out");
+  refusal = null;
+  assert.deepEqual([await lookAfter(16), await lookAfter(43)], [[], []], "an owner who reads does not get around it");
+  assert.deepEqual(await lookAfter(1), ["a", "b", "c"], "an hour after npm refused");
+
+  refusal = { "Retry-After": new Date(Date.now() + 2 * HOUR).toUTCString() };
+  assert.deepEqual(await lookAfter(60), ["a"]);
+  refusal = null;
+  assert.deepEqual([await lookAfter(118), await lookAfter(3)], [[], ["a", "b", "c"]], "a date is read as well");
+
+  // npm says nothing of when. The next regular look asks again, and no owner before.
+  refusal = {};
+  now += 6 * HOUR;
+  updates.start();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(asked.splice(0), ["a"]);
+  refusal = null;
+  assert.deepEqual(await lookAfter(5 * 60), []);
+  now += HOUR;
+  t.mock.timers.tick(6 * HOUR);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(asked.splice(0), ["a", "b", "c"]);
+});
 
 test("an owner reads what a newer version changes and installs it as one change, and people approve what it adds", async (t) => {
   const { here, npm, controller: first, owner } = await withPlugin(t, { manifest: { access: { required: ["config.read"], optional: ["state.write", "state.read"] } } });
