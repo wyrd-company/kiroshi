@@ -223,6 +223,8 @@ test("the form says beside each input what is wrong, and sends nothing until it 
   assert.deepEqual([window.problem("team-greeting"), window.problem("team-limit")], ["A header needs a greeting.", "Enter no more than “Titles in a thread”."]);
   assert.equal(document.activeElement, window.at("team-greeting"), "the first one has the focus");
   assert.equal((await base()).revision, revision);
+  window.at("team-greeting").listeners.get("blur")({});
+  assert.equal(window.problem("team-greeting"), "A header needs a greeting.", "it stays when the owner goes on to the next one");
   window.at("team-most").type("5");
   window.at("team-greeting").type("Hello");
   await window.save("Saved. It applies to everyone now.");
@@ -366,6 +368,8 @@ test("an owner enters where a plugin's service is and its credential, and the pa
   at("address").type("http://169.254.169.254/");
   at("credential").type("planted-credential-5e21 ");
   await save("Kiroshi never connects to this kind of address");
+  at("address").listeners.get("blur")({});
+  assert.match(window.problem("connection-tracker-address"), /never connects/u);
   at("address").type("https://issues.example.com/rpc");
   bao.allows = (method) => method === "GET";
   await save("Nothing was saved", `Kiroshi may only read ${PLACE} in OpenBao.`);

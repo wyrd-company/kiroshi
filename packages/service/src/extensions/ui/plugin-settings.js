@@ -151,12 +151,12 @@ export function createSettings({ pluginId, installed, configuration, request, er
       },
       /** Says what is wrong, and answers the first input that is. */
       check() {
-        if (became === "gone") return control.say("Drop this change to save the others.");
+        if (became === "gone") return control.refuse("Drop this change to save the others.");
         // What the row knows of the setting is out of date then, and the Controller says what is wrong.
         const wrong = became === "changed" && now.value !== UNREADABLE ? null : control.check();
         return wrong ?? (lacksValue() ? (sayLack(), lock) : null);
       },
-      say: (why) => control.say(why),
+      refuse: (why) => control.refuse(why),
     };
   }
 
@@ -260,13 +260,13 @@ export function createSettings({ pluginId, installed, configuration, request, er
   function refuse(conflicts) {
     const refused = Map.groupBy(conflicts, ({ pluginId: of, decision, setting }) => (of === pluginId ? rows.get(`${decision === "owner" ? "owner" : "team"} ${setting}`) : undefined));
     const others = refused.get(undefined) ?? [];
-    const inputs = [...rows.values()].flatMap((row) => (refused.has(row) ? [row.say(refused.get(row).map(wordsOf).join(" "))] : []));
+    const inputs = [...rows.values()].flatMap((row) => (refused.has(row) ? [row.refuse(refused.get(row).map(wordsOf).join(" "))] : []));
     return [inputs[0] ?? null, [...new Set(others.map((conflict) => conflict.pluginId ?? pluginId))]];
   }
 
   async function submit() {
     problem.replaceChildren();
-    for (const row of rows.values()) row.say(null);
+    for (const row of rows.values()) row.refuse(null);
     const wrong = changed().map((row) => row.check()).find(Boolean);
     if (wrong) return wrong.focus();
     const focused = document.activeElement;

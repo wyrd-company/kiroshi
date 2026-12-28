@@ -55,18 +55,21 @@ export function linesOf(schema, value) {
   return kindOf(schema) === listControl ? value.map(plain) : [plain(value)];
 }
 
-/** The line that says what is wrong with an input. `say` answers the input while it is wrong, for the focus. A button that has the focus for its rows is itself not wrong. */
+/**
+ * The line that says what is wrong with an input. `say` answers the input while it is wrong, for the focus. A
+ * button that has the focus for its rows is itself not wrong. `refuse` says what the Controller did not accept:
+ * `check` goes on saying that until `typed`, also when the page finds nothing wrong itself.
+ */
 function problemOf(id, input, isButton = false) {
   const line = h("p", { class: "problem tone-error", id: `${id}-problem`, role: "alert" });
-  return {
-    line,
-    say(why) {
-      line.replaceChildren(...(why ? [why] : []));
-      if (why && !isButton) input.setAttribute("aria-invalid", "true");
-      else input.removeAttribute("aria-invalid");
-      return why ? input : null;
-    },
-  };
+  let refusal = null;
+  function say(why) {
+    line.replaceChildren(...(why ? [why] : []));
+    if (why && !isButton) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+    return why ? input : null;
+  }
+  return { line, say, refuse: (why) => say((refusal = why)), check: (why) => say(why ?? refusal), typed: () => void (refusal = null) };
 }
 
 const described = (id, by) => [by, `${id}-problem`].filter(Boolean).join(" ");
@@ -86,13 +89,14 @@ export function textControl({ id, schema, value, by, whyNot = (now) => problemWi
     const number = Number(text);
     return Number.isFinite(number) && (type === "number" || Number.isInteger(number)) ? number : UNREADABLE;
   };
-  const check = () => problem.say(whyNot(read()));
+  const check = () => problem.check(whyNot(read()));
   const attributes = {
     id,
     autocomplete: "off",
     spellcheck: isTrimmed && "false",
     "aria-describedby": described(id, by),
     oninput() {
+      problem.typed();
       if (input.getAttribute("aria-invalid")) check();
       changed(read());
     },
@@ -102,7 +106,7 @@ export function textControl({ id, schema, value, by, whyNot = (now) => problemWi
   const input = format === "multiline" ? h("textarea", { ...attributes, rows: "3" }) : h("input", { ...attributes, type: "text", inputmode: isNumber ? "decimal" : { email: "email", uri: "url" }[format], ...own });
   input.value = value === undefined ? "" : written(value);
   const problem = problemOf(id, input);
-  return { element: h("div", {}, input, problem.line), input, read, check, say: problem.say };
+  return { element: h("div", {}, input, problem.line), input, read, check, say: problem.say, refuse: problem.refuse };
 }
 
 function choiceControl({ id, schema: { enum: choices }, value, by, none = "Not set", changed }) {
@@ -111,7 +115,7 @@ function choiceControl({ id, schema: { enum: choices }, value, by, none = "Not s
   const index = choices.findIndex((choice) => same(choice, value));
   input.value = index === -1 ? "" : String(index);
   const problem = problemOf(id, input);
-  return { element: h("div", {}, input, problem.line), input, read, check: () => problem.say(null), say: problem.say };
+  return { element: h("div", {}, input, problem.line), input, read, check: () => problem.say(null), say: problem.say, refuse: problem.refuse };
 }
 
 function toggleControl({ id, label, value, by, changed }) {
@@ -143,7 +147,7 @@ function toggleControl({ id, label, value, by, changed }) {
   });
   const problem = problemOf(id, input);
   show(value);
-  return { element: h("div", {}, h("div", { class: "switch" }, h("label", { class: "toggle" }, input, state), clear), problem.line), input, check: () => problem.say(null), say: problem.say };
+  return { element: h("div", {}, h("div", { class: "switch" }, h("label", { class: "toggle" }, input, state), clear), problem.line), input, check: () => problem.say(null), say: problem.say, refuse: problem.refuse };
 }
 
 /** Items in their own order: known ones, and On and Off, are chosen, others typed. */
@@ -187,6 +191,7 @@ function listControl({ id, label, schema, value, by, changed }) {
     isGroup: true,
     check: () => (draft.read() === undefined ? problem.say(problemWith(schema, items)) : draft.say("Choose Add, or leave this empty.")),
     say: problem.say,
+    refuse: problem.refuse,
   };
 }
 
@@ -228,6 +233,7 @@ function rowsControl({ id, label, by, add: [adds, one], makeRow, start, read, ch
     isGroup: true,
     check: () => rows.map((row) => row.check()).find(Boolean) ?? problem.say(whyNot(read(rows))),
     say: problem.say,
+    refuse: problem.refuse,
   };
 }
 
@@ -333,7 +339,7 @@ function jsonControl({ id, schema, value, by, changed }) {
   };
   const check = () => {
     const now = read();
-    return problem.say(now === UNREADABLE ? (isList ? "Enter a JSON array, such as [\"one\", \"two\"]." : "Enter a JSON object, such as { \"name\": \"value\" }.") : problemWith(schema, now));
+    return problem.check(now === UNREADABLE ? (isList ? "Enter a JSON array, such as [\"one\", \"two\"]." : "Enter a JSON object, such as { \"name\": \"value\" }.") : problemWith(schema, now));
   };
   const text = value === undefined ? "" : JSON.stringify(value, null, 2);
   const input = h("textarea", {
@@ -344,6 +350,7 @@ function jsonControl({ id, schema, value, by, changed }) {
     spellcheck: "false",
     "aria-describedby": described(id, by),
     oninput() {
+      problem.typed();
       if (input.getAttribute("aria-invalid")) check();
       changed(read());
     },
@@ -351,7 +358,7 @@ function jsonControl({ id, schema, value, by, changed }) {
   });
   input.value = text;
   const problem = problemOf(id, input);
-  return { element: h("div", {}, input, problem.line), input, check, say: problem.say };
+  return { element: h("div", {}, input, problem.line), input, check, say: problem.say, refuse: problem.refuse };
 }
 
 function kindOf({ type, enum: choices, entries, items }) {
@@ -375,6 +382,7 @@ export const isMany = (schema) => MANY.includes(kindOf(schema));
  * `changed` gets what it holds now: a value, undefined for none, or `UNREADABLE`.
  *
  * Answers its `element`, the `input` that takes the focus, `isGroup` when it has several, `check`, which
- * says what is wrong and answers the first input that is, and `say`, which says something of the whole.
+ * says what is wrong and answers the first input that is, `say`, which says something of the whole, and
+ * `refuse`, which does it for the Controller.
  */
 export const settingControl = (options) => kindOf(options.schema)(options);

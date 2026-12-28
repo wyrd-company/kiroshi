@@ -113,7 +113,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
 
     function say(error) {
       // The Controller's messages about an address and a credential are written for the owner who entered it.
-      if (error.reason === "malformed_request" || error.reason.startsWith("destination_")) return where.say(error.message).focus();
+      if (error.reason === "malformed_request" || error.reason.startsWith("destination_")) return where.refuse(error.message).focus();
       problem.replaceChildren(error.reason === "unreachable" ? box("error", "Kiroshi does not answer", "Nothing was saved. Try again.") : box("error", "Nothing was saved", notes(error.message)));
       return save.focus();
     }
@@ -131,6 +131,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
 
     async function submit() {
       problem.replaceChildren();
+      where.refuse(null);
       const wrong = [where, ...(secret?.fields() ?? [])].map((field) => field.check()).find(Boolean);
       if (wrong) return wrong.focus();
       save.disabled = true;
