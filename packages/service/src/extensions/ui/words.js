@@ -93,14 +93,31 @@ export function placeState({ status, reason }, requirement) {
   return { tone, label, detail: reason === "incompatible" ? `${lacks(requirement)}.` : detail };
 }
 
+/** Why Kiroshi does not know what is left to do on a place. The last one is for the Agent of an earlier Kiroshi. */
+const NOT_KNOWN = {
+  not_checked: "Kiroshi has not checked yet what is left to do here.",
+  failed: "Kiroshi cannot tell what is left to do here. The plugin's check failed.",
+  timeout: "Kiroshi cannot tell what is left to do here. The plugin's check gave no answer in 10 seconds.",
+  invalid_answer: "Kiroshi cannot tell what is left to do here. It does not understand the answer of the plugin's check.",
+  agent_protocol: "Kiroshi cannot tell what is left to do here. The Kiroshi on this server is too old for it. Update it there.",
+};
+
+/** What is left to do for a plugin on a place where it runs, from what its check found. */
+export function checkState(result) {
+  if (result.state === "action-needed") return { tone: "warning", label: "One step left", detail: result.title };
+  return { ...STATES.active, detail: result.state === "ready" ? "Nothing is left to do here." : NOT_KNOWN[result.reason] };
+}
+
 /** Whether a plugin works, in a few words for the list of plugins. */
-export function pluginState({ trust, assignedTargets }) {
+export function pluginState({ trust, assignedTargets, checks = [] }) {
   if (trust.revokedAt) return { tone: "error", label: "Stopped", detail: "An owner no longer trusts this version" };
   if (assignedTargets.length === 0) return { tone: "warning", label: "Runs nowhere", detail: "Choose where it runs" };
   const by = (reason) => assignedTargets.filter((place) => place.reason === reason).map(({ target }) => placeName(target));
   const waiting = by("exposure_unconfirmed");
   if (waiting.length > 0) return { tone: "warning", label: "Waiting for you", detail: `On ${listed(waiting)}` };
   if (by("reconciling").length > 0) return { tone: "neutral", label: "Installing" };
+  const steps = checks.filter(({ result }) => result.state === "action-needed").map(({ target }) => placeName(target));
+  if (steps.length > 0) return { tone: "warning", label: "One step left", detail: `On ${listed(steps)}` };
   const down = Object.entries(STATES).flatMap(([reason, { sum }]) => (sum && by(reason).length > 0 ? [sum(by(reason))] : []));
   if (down.length === 0) return { tone: "success", label: "Working" };
   return { tone: "warning", label: assignedTargets.some(({ status }) => status === "active") ? "Partly working" : "Not working", detail: down.join(". ") };

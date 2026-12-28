@@ -2,6 +2,7 @@
 // Every page reads what it shows from the Controller and draws it again when that changed.
 import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
 import { ADD, advanced, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { createChecks } from "./plugin-checks.js";
 import { createPeople, USES, useChoices } from "./plugin-people.js";
 import { createSettings } from "./plugin-settings.js";
 import { createUpdatePage } from "./update-page.js";
@@ -510,6 +511,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     });
   }
 
+  const checks = createChecks({ request, refresh, redraw: () => shown.draw(), showToast });
+
   function overviewPage(pluginId) {
     /** The open form that changes where it runs. It stays as it is while the page reads. */
     let editing = null;
@@ -574,13 +577,13 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const requirement = new Map(plugin.places.map(({ target, requirement: needs }) => [targetKey(target), needs]));
       const row = (place) => {
         const { target } = place;
-        const { tone: kind, label, detail } = plugin.trust.revokedAt ? { tone: "error", label: "Stopped" } : placeState(place, requirement.get(targetKey(target)));
+        const { tone: kind, label, detail, action } = plugin.trust.revokedAt ? { tone: "error", label: "Stopped" } : (checks.stateOn(plugin, target) ?? placeState(place, requirement.get(targetKey(target))));
         return h(
           "li",
           { class: "place" },
           icon(target.kind === "controller" ? "controller" : "server"),
           h("span", {}, placeName(target), h("span", { class: "muted" }, detail ?? placeKind(target))),
-          h("span", { class: "place-state" }, tone(kind, label), place.reason === "exposure_unconfirmed" && h("button", { type: "button", class: "btn", id: `allow-${targetKey(target)}`, onclick: () => allow(plugin, target) }, "Review", h("span", { class: "visually-hidden" }, ` ${placeName(target)}`))),
+          h("span", { class: "place-state" }, tone(kind, label), action, place.reason === "exposure_unconfirmed" && h("button", { type: "button", class: "btn", id: `allow-${targetKey(target)}`, onclick: () => allow(plugin, target) }, "Review", h("span", { class: "visually-hidden" }, ` ${placeName(target)}`))),
         );
       };
       return h(

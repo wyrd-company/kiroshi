@@ -59,10 +59,13 @@ export function choice(type, attributes, label, text) {
   return h("label", { class: "choice" }, h("input", { type, ...attributes }), h("span", {}, h("b", {}, label), text));
 }
 
-/** Asks before something happens. `act` answers why it could not, or undefined when it is done and the page moved on. */
-export function ask({ title, content, label, danger = false, startAtTitle = false, act }) {
+/**
+ * Asks before something happens. `act` answers why it could not, or undefined when it is done and the page moved
+ * on. `busy` is what the button says while it happens, and `dismiss` what the one that closes the dialog says.
+ */
+export function ask({ title, content, label, busy = label, dismiss = "Cancel", danger = false, startAtTitle = false, act }) {
   const problem = h("p", { class: "tone-error", role: "alert" });
-  const cancel = h("button", { type: "button", class: "btn", autofocus: !startAtTitle, onclick: () => dialog.close() }, "Cancel");
+  const cancel = h("button", { type: "button", class: "btn", autofocus: !startAtTitle, onclick: () => dialog.close() }, dismiss);
   const confirm = h("button", { type: "submit", class: danger ? "btn btn-danger" : "btn btn-primary" }, label);
   const contents = [h("h2", { id: "dialog-title", tabindex: startAtTitle ? "-1" : undefined, autofocus: startAtTitle }, title), ...content, problem];
   const form = h("form", {
@@ -70,10 +73,12 @@ export function ask({ title, content, label, danger = false, startAtTitle = fals
       event.preventDefault();
       if (confirm.disabled) return;
       confirm.disabled = cancel.disabled = true;
+      confirm.replaceChildren(busy);
       problem.replaceChildren();
       const why = await act();
       if (why === undefined) return dialog.close();
       confirm.disabled = cancel.disabled = false;
+      confirm.replaceChildren(label);
       problem.replaceChildren(...[why].flat());
     },
   }, startAtTitle ? h("div", { class: "dialog-content", tabindex: "0", role: "region", "aria-label": "Approval details" }, contents) : contents,
