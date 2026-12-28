@@ -718,6 +718,8 @@ label {
 }
 
 input[type="text"],
+input[type="email"],
+input[type="url"],
 input[type="number"],
 select,
 textarea {
@@ -864,9 +866,14 @@ textarea {
   margin-block-end: 0;
 }
 
+.stack > :empty {
+  display: none;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
 }
 
@@ -995,6 +1002,17 @@ textarea {
 
 .box p {
   margin: 0;
+}
+
+.box ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.box-info {
+  border-color: var(--info-border);
+  background: var(--info-bg);
+  color: var(--info-text);
 }
 
 .box-words {
@@ -1204,6 +1222,56 @@ textarea {
   justify-content: center;
 }
 
+.narrow {
+  max-inline-size: 47.5rem;
+}
+
+.notes ul {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: 1.5rem;
+}
+
+.notes li, .notes p {
+  overflow-wrap: anywhere;
+}
+
+.notes h4 {
+  margin: var(--space-3) 0 var(--space-1);
+}
+
+.notes pre {
+  overflow-x: auto;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: 0.875rem;
+}
+
+.changes {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.changes li {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.changes .icon {
+  flex: none;
+  margin-block-start: 0.2em;
+  color: var(--text-muted);
+}
+
+.nested > :is(input, select, textarea) {
+  inline-size: 100%;
+  max-inline-size: 28rem;
+}
+
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
@@ -1364,10 +1432,13 @@ legend {
 }
 
 .versions th, .versions td {
-  inline-size: 50%;
   padding-block: var(--space-2);
   border-block-end: 1px solid var(--border);
   text-align: start;
+}
+
+.versions :is(th, td):last-child {
+  text-align: end;
 }
 
 .versions th {

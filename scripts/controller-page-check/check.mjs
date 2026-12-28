@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates] [--docs]
 import { execFile, execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -11,8 +11,8 @@ import { parseArgs, promisify } from "node:util";
 import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs";
 import { PEOPLE, startWorld } from "./world.mjs";
 
-const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--docs]");
+const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -91,8 +91,10 @@ const POINTER = `(() => {
   return true;
 })()`;
 
-async function recordAdding({ ab, evaluate, settled }, origin) {
-  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Records what `run` does with the pointer from one page on, as a GIF. */
+async function recordWalk({ ab, evaluate, settled }, name, [address, text], run) {
   const press = async (selector, text) => {
     const [x, y] = await evaluate(`(({ x, y, width, height }) => [x + width / 2, y + height / 2])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
     await ab("mouse", "move", String(Math.round(x)), String(Math.round(y)));
@@ -100,22 +102,18 @@ async function recordAdding({ ab, evaluate, settled }, origin) {
     await ab("click", selector);
     await settled(text);
   };
-  const video = join(out, "adding.webm");
+  const video = join(out, `${name}.webm`);
   await ab("set", "viewport", "1280", "800");
-  await ab("open", `${origin}/controller`);
-  await settled("No plugins yet");
+  await ab("open", address);
+  await settled(text);
   await evaluate(POINTER);
   await ab("record", "start", video, "--fps", "12");
   await pause(1000);
-  await press("#plugins-view .btn-primary", "Standup Notes");
-  await pause(1500);
-  await press('#plugins-view .item .btn', "What it can do");
-  await pause(2500);
-  await press("#add", "Issue Links is added");
+  await run(press);
   await pause(2500);
   await ab("record", "stop");
   await evaluate(`(document.getElementById("pointer").remove(), true)`);
-  gifFrom(video, "adding");
+  gifFrom(video, name);
 }
 
 function gifFrom(video, name) {
@@ -155,7 +153,13 @@ async function main(world, ana, ben) {
   await go("/controller/plugins/add/npm/kiroshi-standup-notes", "What it can do");
   await ana.shoot("add-one-unproven");
 
-  await recordAdding(ana, origin);
+  await recordWalk(ana, "adding", [`${origin}/controller`, "No plugins yet"], async (press) => {
+    await press("#plugins-view .btn-primary", "Standup Notes");
+    await pause(1500);
+    await press("#plugins-view .item .btn", "What it can do");
+    await pause(2500);
+    await press("#add", "Issue Links is added");
+  });
   record("a plugin from the list runs on the Controller and the server, with nothing typed", (await ana.evaluate(`document.querySelector(".places").innerText.match(/Running/gu)?.length`)) === 2, await ana.evaluate(`document.querySelector(".places").innerText`));
   await ana.shoot("plugin-overview");
   await ana.press("link", "Versions", "Remove it");
@@ -234,7 +238,6 @@ async function main(world, ana, ben) {
   }
   const approvalVideo = join(out, "server-approval.webm");
   await ana.ab("record", "start", approvalVideo, "--fps", "12");
-  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
   await pause(800);
   await ana.press("button", "Approve build box", "What will run here");
   const preview = await ana.evaluate('document.querySelector("dialog").innerText');
@@ -316,10 +319,91 @@ async function main(world, ana, ben) {
   await ana.shoot("add-list-no-npm");
 }
 
-const world = await startWorld({ servers: [] });
+const NOTES = `# Changelog
+
+## 1.3.0
+
+- Closed issues are struck through.
+- A link can open the issue in a panel beside the conversation.
+- Fixes titles that stayed empty in long conversations.
+
+## 1.2.1
+
+- Links work in every conversation.
+`;
+
+/** Updates three plugins: one fits, one cannot run on a server, and one does not accept a team setting. */
+async function updates(world, ana) {
+  const { origin } = world;
+  const go = async (path, text) => {
+    await ana.ab("open", `${origin}${path}`);
+    await ana.settled(text);
+  };
+  const places = () => ana.evaluate(`document.querySelector(".places").innerText`);
+  await world.addServer("build box", { node: "24.2.0" });
+  await world.install("northwind.issue-links", ["ana", "ben", "chloe"]);
+  await world.install("northwind.deploy-status", ["ana"]);
+  await world.install("acme.host-monitor", ["ana", "dev"]);
+  await world.setForEveryone("northwind.deploy-status", { place: "header" });
+  world.release("northwind.issue-links", "1.3.0", { access: ["config.read", "connection.call", "thread.read"], settings: { handle: { type: "string", title: "Your name at the tracker" } }, notes: NOTES });
+  world.release("acme.host-monitor", "0.2.0", { node: ">=26.10", notes: "## 0.2.0\n\n- Shows the temperature of each processor.\n" });
+  world.release("northwind.deploy-status", "2.1.0", { settings: { place: { type: "string", title: "Where it shows", enum: ["sidebar", "footer"] } }, notes: "## 2.1.0\n\n- Moves from the header to the sidebar or the footer.\n" });
+
+  await go("/controller", "3 updates are available");
+  record("an open page says that updates are there without a reload", true);
+  await ana.shoot("start-updates");
+  await go("/controller/plugins/northwind.issue-links", "1.3.0 is available");
+  await ana.shoot("plugin-update-available");
+  await ana.press("link", "Versions", "Newest");
+  await ana.shoot("plugin-versions-update");
+
+  world.npm.setDown(true);
+  await go("/controller/plugins/northwind.issue-links/update", "npm is not available right now");
+  await ana.shoot("update-no-npm");
+  world.npm.setDown(false);
+  await ana.press("button", "Try again", "Closed issues are struck through.");
+  await ana.shoot("update");
+  await recordWalk(ana, "updating", [`${origin}/controller`, "3 updates are available"], async (press) => {
+    await press('a[href$="northwind.issue-links/update"]', "What's new");
+    await pause(2000);
+    await ana.ab("scroll", "down", "400");
+    await pause(2500);
+    await press("#update", "Issue Links 1.3.0 is installed");
+  });
+  record("the new version runs on the Controller and both servers", (await places()).match(/Running/gu)?.length === 3, await places());
+  await ana.shoot("plugin-updated");
+
+  await go("/controller", "2 updates are available");
+  await byKeyboard(ana, "Update Host Monitor to 0.2.0");
+  await ana.settled("0.2.0 cannot run on build box");
+  // The heading has the focus, with its ring, after a page is opened with the keyboard.
+  await ana.evaluate("(document.activeElement.blur(), true)");
+  await ana.shoot("update-unfit");
+  await byKeyboard(ana, "Stop on build box and update");
+  await ana.settled("Host Monitor 0.2.0 is installed");
+  record("an update leaves the server that cannot run it, with the keyboard alone", !(await places()).includes("build box"), await places());
+
+  await go("/controller/plugins/northwind.deploy-status/update", "2.1.0 does not accept some of them");
+  await ana.shoot("update-team-settings");
+  await ana.ab("click", "#correct-value-place-replace");
+  await ana.ab("select", "#correct-value-place-value", "footer", "--by", "label");
+  await ana.shoot("update-team-settings-corrected");
+  await ana.press("button", "Update to 2.1.0", "Deploy Status 2.1.0 is installed");
+  const team = await ana.evaluate(`fetch("/api/configuration", { headers: { Authorization: "Bearer " + sessionStorage.getItem("kiroshi.controller.session") } }).then((answer) => answer.json()).then(({ base }) => base.latest.layer.plugins["northwind.deploy-status"].settings)`);
+  record("the update corrects the team setting that the new version does not accept", team.place === "footer", team);
+}
+
+/** Each walk with the servers that its world starts with. */
+const WALKS = { plugins: [main, []], updates: [updates, ["studio"]] };
+let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
-  await main(world, ...browsers);
+  for (const [name, [walk, servers]] of Object.entries(WALKS)) {
+    if (values.only && values.only !== name) continue;
+    await world?.stop();
+    world = await startWorld({ servers });
+    await walk(world, ...browsers);
+  }
   report.status = report.checks.every(({ ok }) => ok) ? "passed" : "failed";
   if (values.docs && report.status === "passed") {
     const captures = [
@@ -327,17 +411,21 @@ try {
       ["add-one-computer-light.png", "controller-add-plugin.png"],
       ["plugin-overview-computer-light.png", "controller-plugin.png"],
       ["adding.gif", "controller-add-plugin.gif"],
+      ["start-updates-computer-light.png", "controller-updates.png"],
+      ["update-computer-light.png", "controller-update-plugin.png"],
+      ["update-unfit-computer-light.png", "controller-update-unfit.png"],
+      ["updating.gif", "controller-update-plugin.gif"],
       ["servers-computer-light.png", "controller-servers.png"],
       ["people-computer-light.png", "controller-people.png"],
     ];
-    for (const [from, to] of captures) copyFileSync(join(out, from), join(assets, to));
+    for (const [from, to] of captures) if (existsSync(join(out, from))) copyFileSync(join(out, from), join(assets, to));
   }
 } catch (error) {
   report.error = error.message;
   console.error(error);
 } finally {
   await Promise.all(browsers.map((browser) => browser.close()));
-  await world.stop();
+  await world?.stop();
   writeFileSync(join(out, "results.json"), `${JSON.stringify(report, null, 2)}\n`);
 }
 console.log(`${report.status}: ${report.checks.filter(({ ok }) => ok).length} of ${report.checks.length} checks passed, in ${out}`);

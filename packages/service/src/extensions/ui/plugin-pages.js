@@ -1,9 +1,10 @@
 // The pages about plugins: the installed ones, the list of published ones, adding one, and a page for each.
 // Every page reads what it shows from the Controller and draws it again when that changed.
 import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
+import { ADD, advanced, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { createUpdatePage } from "./update-page.js";
 import {
   accessText,
-  ago,
   codeCanRead,
   counted,
   descriptionOf,
@@ -20,47 +21,10 @@ import {
   whyNot,
 } from "./words.js";
 
-const HOME = "/controller";
-const ADD = "/controller/plugins/add";
-const pluginAddress = (pluginId) => `/controller/plugins/${pluginId}`;
-const listedAddress = (packageName) => `${ADD}/npm/${packageName}`;
-const advanced = (section) => `/controller/advanced/${section}`;
-
-/** An ID the Controller accepts for a request. `crypto.randomUUID` is missing on a page served without TLS. */
-const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
 const USES = {
   on: ["On for everyone", "It starts working for each person once they allow it. They can turn it off."],
   off: ["People turn it on", "It shows in everyone's list, turned off."],
 };
-
-// ---- Pieces --------------------------------------------------------------------------------------
-
-const mark = (plugin, large = false) => h("span", { class: `mark${large ? " mark-large" : ""}`, "aria-hidden": true }, [...nameOf(plugin)][0].toUpperCase());
-const back = (href, label) => h("a", { class: "back", href }, icon("back"), label);
-function pluginHeading(plugin, ...rest) {
-  const description = descriptionOf(plugin);
-  return h("div", { class: "page-head plugin-head" }, mark(plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, nameOf(plugin)), description && h("p", {}, description), ...rest));
-}
-
-/**
- * Who published a package, what proves where its code comes from, and how old and how used it is. Nothing is
- * known of the proof when the package was not added from the list.
- */
-function by({ version, publishedAt, repository, weeklyDownloads, ...published }, { source = "npm", isListed = true } = {}) {
-  const publisher = publisherOf(published);
-  return h(
-    "p",
-    { class: "by" },
-    publisher && h("b", {}, publisher),
-    repository
-      ? h("span", {}, icon("success"), "Built from ", h("a", { href: repository, target: "_blank", rel: "noopener noreferrer" }, repository.replace(/^https:\/\/|\/$/gu, "")))
-      : isListed && h("span", { class: "tone-warning" }, icon("warning"), "Nothing proves where its code comes from"),
-    h("span", {}, source),
-    h("span", {}, version, publishedAt && [", ", h("time", { datetime: publishedAt }, ago(publishedAt))]),
-    weeklyDownloads !== undefined && h("span", {}, `${counted(weeklyDownloads, "download", "downloads")} a week`),
-  );
-}
 
 /**
  * Where a plugin runs: everywhere it can, or the places chosen. Answers the form's part and what is chosen,
@@ -115,12 +79,6 @@ function placesChoice({ places, placeKinds, start, changed }) {
   };
 }
 
-/** What a plugin's code can read in the places its exposure names. */
-function codeWords(plugin, exposure, places) {
-  const label = new Map(places.map(({ target }) => [targetKey(target), target]));
-  return codeCanRead(plugin, exposure.map(({ target, reach }) => ({ target: label.get(targetKey(target)) ?? target, reach })));
-}
-
 // ---- Pages ---------------------------------------------------------------------------------------
 
 /**
@@ -137,7 +95,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   /** A request, with an answer also when the Controller cannot be reached. */
   async function request(path, options = {}) {
     try {
-      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.2" } });
+      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.3" } });
     } catch {
       return { ok: false, body: null };
     }
@@ -187,6 +145,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   }
 
   const useOf = ({ pluginId }) => (configuration().base.latest.layer.plugins?.[pluginId]?.enabled === true ? "on" : "off");
+  const installedPlugin = (pluginId) => installed?.plugins.find((plugin) => plugin.pluginId === pluginId);
+  /** Where an owner runs a plugin: everywhere it can, or the places chosen. */
+  function placesOf(pluginId) {
+    const policy = installed.policies.find(({ managedFor }) => managedFor === pluginId);
+    const selectors = installed.bindings.filter((binding) => policy && binding.policy === policy.name).map(({ selector }) => selector);
+    return selectors.some(({ kind }) => kind === "everywhere") ? "everywhere" : selectors;
+  }
+  const updateAddress = (pluginId) => `${pluginAddress(pluginId)}/update`;
   const peopleOf = ({ people: { using, total } }) => `${using} of ${counted(total, "person uses", "people use")} it`;
 
   // ---- The installed plugins ----
@@ -208,7 +174,13 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         about,
         h("div", {}, USES[useOf(plugin)][0], h("span", { class: "muted" }, peopleOf(plugin))),
         h("div", {}, tone(kind, label), detail && h("span", { class: "muted" }, detail)),
-        h("div", { class: "item-end" }, h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open", h("span", { class: "visually-hidden" }, ` ${name}`))),
+        h(
+          "div",
+          { class: "item-end" },
+          plugin.update
+            ? h("a", { class: "btn btn-primary", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`))
+            : h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open", h("span", { class: "visually-hidden" }, ` ${name}`)),
+        ),
       );
     };
     const content = () => {
@@ -217,10 +189,17 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const what = "A plugin adds something to T3 Code for everyone who signs in here, such as a panel, an action or a tool for agents.";
       return h("div", { class: "panel empty" }, h("h2", {}, "No plugins yet"), h("p", {}, owner ? what : `${what} A service owner adds them.`), owner && add());
     };
+    const updates = owner ? plugins.filter(({ update }) => update) : [];
     fill(
       "Plugins",
       h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, "Plugins"), !owner && h("p", {}, "Service owners manage the plugins here. Your own settings are in T3 Code, under Settings, Plugins.")), owner && plugins.length > 0 && add()),
-      h("div", { class: "stack" }, lost && unreachable(), content()),
+      h(
+        "div",
+        { class: "stack" },
+        lost && unreachable(),
+        updates.length > 0 && box("info", updates.length === 1 ? "1 update is available" : `${updates.length} updates are available`, listed(updates.map((plugin) => `${nameOf(plugin)} ${plugin.update.version}`)), null, "update"),
+        content(),
+      ),
     );
   }
 
@@ -461,6 +440,12 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
   // ---- One plugin ----
 
+  /** What stands in for a plugin that the page does not know, before and after it has read. */
+  function absent(hasRead) {
+    if (!hasRead || installed === null) return lost ? unreachable() : h("p", { class: "muted", role: "status" }, "Loading the plugin…");
+    return box("warning", "This plugin is not installed", "It may have been removed.", h("a", { class: "btn", href: ADD }, "Add plugin"));
+  }
+
   /** The frame of a plugin's pages, with what `content` draws for the installed plugin. */
   function pluginPage(pluginId, tab, content) {
     /** Whether the page has read since it opened, so that a plugin it does not know is not there. */
@@ -471,11 +456,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         hasRead = true;
       },
       draw() {
-        const plugin = installed?.plugins.find((entry) => entry.pluginId === pluginId);
-        if (!plugin) {
-          const missing = !hasRead || installed === null ? (lost ? unreachable() : h("p", { class: "muted", role: "status" }, "Loading the plugin…")) : box("warning", "This plugin is not installed", "It may have been removed.", h("a", { class: "btn", href: ADD }, "Add plugin"));
-          return fill("Plugin", back(HOME, "Plugins"), heading(pluginId), missing);
-        }
+        const plugin = installedPlugin(pluginId);
+        if (!plugin) return fill("Plugin", back(HOME, "Plugins"), heading(pluginId), absent(hasRead));
         const address = pluginAddress(pluginId);
         const tabs = [["", "Overview"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
         fill(nameOf(plugin), back(HOME, "Plugins"), pluginHeading(plugin), h("nav", { class: "tabs-line", "aria-label": nameOf(plugin) }, tabs), h("div", { class: "stack" }, lost && unreachable(), content(plugin)));
@@ -524,20 +506,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   function overviewPage(pluginId) {
     /** The open form that changes where it runs. It stays as it is while the page reads. */
     let editing = null;
-    const added = history.state?.added;
-
-    const own = () => {
-      const policy = installed.policies.find(({ managedFor }) => managedFor === pluginId);
-      const selectors = installed.bindings.filter((binding) => policy && binding.policy === policy.name).map(({ selector }) => selector);
-      return selectors.some(({ kind }) => kind === "everywhere") ? "everywhere" : selectors;
-    };
+    const { added, updated } = history.state ?? {};
 
     function edit(plugin) {
       const code = h("div", {});
       const problem = h("div", {});
       const save = h("button", { type: "submit", class: "btn btn-primary" }, "Save");
       const cancel = h("button", { type: "button", class: "btn", onclick: () => close() }, "Cancel");
-      const places = placesChoice({ ...plugin, start: own(), changed: update });
+      const places = placesChoice({ ...plugin, start: placesOf(pluginId), changed: update });
       function update() {
         const more = places.exposure();
         code.replaceChildren(
@@ -567,7 +543,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         const { reason } = errorOf(answer);
         if (answer.ok || ["stale_confirmation", "unknown_agent"].includes(reason)) {
           await readInstalled();
-          edit(installed.plugins.find((entry) => entry.pluginId === pluginId));
+          edit(installedPlugin(pluginId));
           return editing.problem.replaceChildren(box("warning", "Look at this once more", "The places changed since you opened this. Nothing was saved."));
         }
         lock(false);
@@ -583,7 +559,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       );
       editing = { element, problem };
       shown.draw();
-      document.getElementById(own() === "everywhere" ? "places-everywhere" : "places-chosen")?.focus();
+      document.getElementById(placesOf(pluginId) === "everywhere" ? "places-everywhere" : "places-chosen")?.focus();
     }
 
     function where(plugin) {
@@ -615,7 +591,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const next = added === "on" ? "It is on for everyone who is signed in to T3 Code, and starts for each person once they allow it." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
       return [
         added && !busy && box("success", `${nameOf(plugin)} is added`, next),
-        plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, "An owner no longer trusts this version. Remove it, or install a newer version under Advanced."),
+        updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),
+        plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
+        plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),
         h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text} `, h("a", { href: advanced("base") }, "Change it in the team settings"), ".")),
       ];
@@ -654,8 +632,18 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           "section",
           { class: "panel" },
           h("h2", {}, "Versions"),
-          h("table", { class: "versions" }, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Version"), h("th", { scope: "col" }, "State"))), h("tbody", {}, h("tr", {}, h("td", {}, plugin.version), h("td", {}, tone("success", "Installed"))))),
-          h("p", { class: "muted" }, "You install a newer version ", h("a", { href: advanced("plugins") }, "under Advanced"), "."),
+          h(
+            "table",
+            { class: "versions" },
+            h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Version"), h("th", { scope: "col" }, "State"), h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Action")))),
+            h(
+              "tbody",
+              {},
+              plugin.update && h("tr", {}, h("td", {}, plugin.update.version), h("td", {}, "Newest"), h("td", {}, h("a", { class: "btn", href: updateAddress(pluginId) }, "Review update"))),
+              h("tr", {}, h("td", {}, plugin.version), h("td", {}, tone("success", "Installed")), h("td", {})),
+            ),
+          ),
+          (plugin.source.kind !== "public-registry" || sourceName(plugin.source) !== "npm") && h("p", { class: "muted" }, "Kiroshi looks for newer versions of public packages on npm. You install one of this plugin ", h("a", { href: advanced("plugins") }, "under Advanced"), "."),
         ),
         h(
           "section",
@@ -669,11 +657,15 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     });
   }
 
+  const updatePage = (pluginId) =>
+    createUpdatePage({ installed: installedPlugin, absent, placesOf, configuration, request, errorOf, readInstalled, isLost: () => lost, unreachable, refresh, fill, navigate }, pluginId);
+
   const PAGES = [
     [/^\/controller\/plugins\/add$/u, listPage],
     [/^\/controller\/plugins\/add\/npm\/(.+)$/u, addPage],
     [/^\/controller\/plugins\/([^/]+)$/u, overviewPage],
     [/^\/controller\/plugins\/([^/]+)\/versions$/u, versionsPage],
+    [/^\/controller\/plugins\/([^/]+)\/update$/u, updatePage],
   ];
 
   return {

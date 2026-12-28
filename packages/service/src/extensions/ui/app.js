@@ -76,7 +76,7 @@ const policyUi = createPolicyUi({
 
 async function pageApi(path, options = {}) {
   const { session } = state;
-  const answer = await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.2" } });
+  const answer = await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.3" } });
   if (state.session !== session) return { ok: false };
   if (answer.status === 401) reloadConfiguration();
   return answer;
@@ -629,7 +629,7 @@ function closeEvents() {
   socket?.close();
 }
 
-/** Follows this user's `configuration` and `availability` events, reconnecting after an interruption. */
+/** Follows this user's `configuration`, `availability` and `plugins` events, reconnecting after an interruption. */
 function followEvents() {
   closeEvents();
   const session = state.session;
@@ -638,12 +638,13 @@ function followEvents() {
   const socket = new WebSocket(url);
   state.events = socket;
   const send = (message) => socket.send(JSON.stringify(message));
-  socket.addEventListener("open", () => send({ type: "hello", apiVersion: "1.1", session }));
+  socket.addEventListener("open", () => send({ type: "hello", apiVersion: "1.3", session }));
   socket.addEventListener("message", ({ data }) => {
     if (state.events !== socket) return;
     const message = JSON.parse(data);
     if (message.type === "welcome") {
       send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
+      send({ type: "subscribe", subscriptionId: "plugins", topic: "plugins" });
       send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
       if (state.shown !== "/controller/servers" && state.shown !== "/controller/activity") void managementPages.readAgents();
     }
@@ -653,6 +654,8 @@ function followEvents() {
       if (state.shown !== "/controller/servers" && state.shown !== "/controller/activity") void managementPages.readAgents();
       refreshShownPage();
     }
+    // Such as a newer version that the Controller found.
+    else if (message.subscriptionId === "plugins") refreshShownPage();
     // A change can land before the subscription starts, so each start reads again too. An error means the
     // session ended: the read answers 401, which signs this page out.
     else if (message.type === "event" || message.type === "subscribed" || message.type === "error") reloadConfiguration();

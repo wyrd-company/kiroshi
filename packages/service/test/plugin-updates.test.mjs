@@ -15,25 +15,8 @@ import { PackageSourceError } from "../src/plugins/sources.mjs";
 import { add, OPERATION, PLUGIN, records, refusalOf, reportPlatforms, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
-import { startNpm } from "./support/npm.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
-
-const NAME = "@example/kiroshi-links";
-const HOUR = 60 * 60 * 1000;
-
-/** A Controller whose clock a test moves, with `example.links` 1.0.0 added from npm. */
-async function withPlugin(t, options = {}) {
-  const here = await world(t);
-  const npm = await startNpm(t);
-  let ahead = 0;
-  const clock = () => Date.now() + ahead;
-  const controller = await here.start({ clock });
-  const owner = await here.session(controller, "owner-1", "Ana");
-  npm.publish(writePlugin(here.scratch, "1.0.0", options));
-  const added = await add(controller, owner, requestFor(await stage(controller, owner, { source: "npm", packageName: NAME, version: "1.0.0" }), "add-1"));
-  assert.equal(added.status, 201, JSON.stringify(added.body));
-  return { here, npm, controller, clock, owner, later: (ms) => (ahead += ms) };
-}
+import { HOUR, NAME, withPlugin } from "./support/updating.mjs";
 
 /** A window that watches the installed plugins, and the changes it hears of. */
 async function watching(t, controller, session) {

@@ -1,22 +1,22 @@
 // The Controller's pages about plugins, walked by their own script in a small fake DOM against a running
 // Controller, as an owner walks them: what each says, what its buttons send and what is true afterwards.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { startAgent } from "../src/agent/runtime.mjs";
-import { createPluginPages } from "../src/extensions/ui/plugin-pages.js";
+import { createControllerUi } from "../src/extensions/controller-ui.mjs";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
 import { accessText, ago, codeCanRead, placeState, pluginState } from "../src/extensions/ui/words.js";
 import { PLUGIN, records, SERVERS, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
 import { startNpm } from "./support/npm.mjs";
+import { openWindow } from "./support/pages.mjs";
 import { applyOwnerChange, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 
-/** Words an owner meets under **Advanced** alone. */
-const ADVANCED_WORDS = /\b(polic(y|ies)|bindings?|pin(s|ned)?|layers?|revisions?)\b/iu;
+const UI = new URL("../src/extensions/ui/", import.meta.url);
 const TITLES = { configuration: { title: "Link Titles", description: "Shows what a link leads to.", settings: { label: { type: "string" } } } };
 const LISTED = "/controller/plugins/add/npm/@example/kiroshi-links";
 
@@ -24,78 +24,6 @@ test("permissions distinguish calls to this plugin from calls to another one", (
   assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");
 });
-
-/** A browser window of a person on the plugin pages, with everything it showed checked for words it must not say. */
-async function openWindow(t, controller, session) {
-  const page = new FakeElement("main");
-  /** Everything the page said since it opened, also what the next answer replaced at once. */
-  const said = [];
-  page.replaceChildren = (...children) => {
-    FakeElement.prototype.replaceChildren.apply(page, children);
-    said.push(page.textContent);
-  };
-  const find = (id) => [...page.all(), ...document.body.all()].find((element) => element.id === id) ?? null;
-  const globals = { document: fakeDocument(find), location: { pathname: "/controller", search: "" }, history: { state: null, replaceState() {} } };
-  for (const [name, value] of Object.entries(globals)) {
-    const before = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-    t.after(() => (before ? Object.defineProperty(globalThis, name, before) : delete globalThis[name]));
-  }
-  const { document } = globals;
-  const sent = [];
-  let configuration;
-  const read = async () => ({ body: configuration } = await controller.api("configuration", { session }));
-  await read();
-  const pages = createPluginPages({
-    page,
-    async api(path, options) {
-      if (window.offline) throw new TypeError("fetch failed");
-      sent.push({ path, ...options });
-      if (path === window.held?.path) await window.held.until;
-      const { status, body } = await controller.api(path, { ...options, session });
-      return { status, ok: status < 400, body };
-    },
-    configuration: () => configuration,
-    navigate: (address, { state = null } = {}) => void window.go(address, state),
-    showToast() {},
-  });
-  const elements = () => [...page.all(), ...document.body.all()];
-  const window = {
-    sent,
-    said,
-    text: () => [page, document.body].map(({ textContent }) => textContent).join(" "),
-    find: (tag, text) => elements().find(({ tagName, textContent, hidden }) => tagName === tag && !hidden && textContent.includes(text)),
-    byId: find,
-    /** Waits for the page to say something, and checks everything it says. */
-    async says(...texts) {
-      await waitFor(() => texts.every((text) => window.text().includes(text)), { label: `“${texts.join("”, “")}”` }).catch((error) => {
-        throw new Error(`${error.message} The page says: ${window.text()}`);
-      });
-      assert.doesNotMatch(window.text(), ADVANCED_WORDS);
-    },
-    async go(address, state = null) {
-      Object.assign(globals.history, { state });
-      Object.assign(globals.location, { pathname: address });
-      await read();
-      await pages.open(address);
-    },
-    follow: (text) => window.go(window.find("a", text).attributes.href),
-    press: (text) => window.find("button", text).press(),
-    refresh: async () => (await read(), pages.refresh()),
-    hear: () => pages.refresh(),
-    /** Keeps the answers to a request back until the function this returns is called. */
-    hold(path) {
-      const { promise, resolve } = Promise.withResolvers();
-      window.held = { path, until: promise };
-      return () => {
-        window.held = null;
-        resolve();
-      };
-    },
-  };
-  await window.go("/controller");
-  return window;
-}
 
 const publish = (npm, here, options = {}, listing = {}) => npm.publish(writePlugin(here.scratch, "1.0.0", { keywords: ["kiroshi-plugin"], ...options, manifest: { ...TITLES, ...options.manifest } }), listing);
 const lastBody = (window, path) => window.sent.findLast((request) => request.path === path && request.method === "POST")?.body;
@@ -432,6 +360,18 @@ test("the source of the installed version stays when npm has a newer one, and on
   assert.doesNotMatch(window.text(), /Built from|Nothing proves/u);
 });
 
-test("the page's scripts never read text as HTML", () => {
-  for (const file of ["app.js", "dom.js", "plugin-pages.js", "policy-ui.js", "words.js"]) assert.doesNotMatch(readFileSync(new URL(`../src/extensions/ui/${file}`, import.meta.url), "utf8"), /\.(?:innerHTML|outerHTML|insertAdjacentHTML|setHTML\w*)\b|document\.write/u, file);
+test("the page's scripts never read text as HTML, and each script that one of them imports is served", () => {
+  const scripts = readdirSync(UI).filter((name) => name.endsWith(".js"));
+  const ui = createControllerUi({ origin: new URL("http://kiroshi.example") });
+  const status = (path) => {
+    let answered;
+    const response = { writeHead: (code) => ((answered = code), response), end() {} };
+    ui.handle({ method: "GET", url: path, headers: { host: "kiroshi.example" } }, response);
+    return answered;
+  };
+  for (const file of scripts) {
+    const text = readFileSync(new URL(file, UI), "utf8");
+    assert.doesNotMatch(text, /\.(?:innerHTML|outerHTML|insertAdjacentHTML|setHTML\w*)\b|document\.write/u, file);
+    for (const [, name] of text.matchAll(/ from "\.\/([^"]+)"/gu)) assert.equal(status(`/controller/${name}`), 200, `${file} imports ${name}`);
+  }
 });

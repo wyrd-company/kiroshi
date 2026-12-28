@@ -24,6 +24,7 @@ export const ownerSections = new Set(["plugins", "policies"]);
 
 const actionLabels = {
   "plugin.add": "Added",
+  "plugin.update": "Updated",
   "plugin.trust": "Trusted",
   "plugin.pin": "Changed the version of",
   "plugin.revoke_trust": "Stopped trusting",

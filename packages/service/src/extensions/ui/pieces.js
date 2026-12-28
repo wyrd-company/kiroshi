@@ -1,0 +1,44 @@
+// What the plugin pages share: their addresses, and the parts that more than one of them shows.
+import { h, icon } from "./dom.js";
+import { ago, codeCanRead, counted, descriptionOf, nameOf, publisherOf, targetKey } from "./words.js";
+
+export const HOME = "/controller";
+export const ADD = "/controller/plugins/add";
+export const pluginAddress = (pluginId) => `/controller/plugins/${pluginId}`;
+export const listedAddress = (packageName) => `${ADD}/npm/${packageName}`;
+export const advanced = (section) => `/controller/advanced/${section}`;
+
+/** An ID the Controller accepts for a request. `crypto.randomUUID` is missing on a page served without TLS. */
+export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+export const mark = (plugin, large = false) => h("span", { class: `mark${large ? " mark-large" : ""}`, "aria-hidden": true }, [...nameOf(plugin)][0].toUpperCase());
+export const back = (href, label) => h("a", { class: "back", href }, icon("back"), label);
+export function pluginHeading(plugin, ...rest) {
+  const description = descriptionOf(plugin);
+  return h("div", { class: "page-head plugin-head" }, mark(plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, nameOf(plugin)), description && h("p", {}, description), ...rest));
+}
+
+/**
+ * Who published a package, what proves where its code comes from, and how old and how used it is. Nothing is
+ * known of the proof when the package was not added from the list.
+ */
+export function by({ version, publishedAt, repository, weeklyDownloads, ...published }, { source = "npm", isListed = true } = {}) {
+  const publisher = publisherOf(published);
+  return h(
+    "p",
+    { class: "by" },
+    publisher && h("b", {}, publisher),
+    repository
+      ? h("span", {}, icon("success"), "Built from ", h("a", { href: repository, target: "_blank", rel: "noopener noreferrer" }, repository.replace(/^https:\/\/|\/$/gu, "")))
+      : isListed && h("span", { class: "tone-warning" }, icon("warning"), "Nothing proves where its code comes from"),
+    h("span", {}, source),
+    h("span", {}, version, publishedAt && [", ", h("time", { datetime: publishedAt }, ago(publishedAt))]),
+    weeklyDownloads !== undefined && h("span", {}, `${counted(weeklyDownloads, "download", "downloads")} a week`),
+  );
+}
+
+/** What a plugin's code can read in the places its exposure names. */
+export function codeWords(plugin, exposure, places) {
+  const label = new Map(places.map(({ target }) => [targetKey(target), target]));
+  return codeCanRead(plugin, exposure.map(({ target, reach }) => ({ target: label.get(targetKey(target)) ?? target, reach })));
+}
