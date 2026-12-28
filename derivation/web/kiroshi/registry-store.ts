@@ -27,6 +27,8 @@ function sameRegistration(
       JSON.stringify(current.choices) === JSON.stringify(previous.choices) &&
       JSON.stringify(current.capabilities) === JSON.stringify(previous.capabilities);
   }
+  if (current.point === "message-check" && previous.point === "message-check" &&
+      (current.check !== previous.check || current.progress !== previous.progress || current.tone !== previous.tone)) return false;
   return "mount" in current && "mount" in previous && current.mount === previous.mount;
 }
 

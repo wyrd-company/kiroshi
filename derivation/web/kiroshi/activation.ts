@@ -1112,7 +1112,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
           continue;
         }
       }
-      activeEntries.push(entry);
+      activeEntries.push({ ...entry, granted: plugin.grants?.granted ?? [] });
     }
 
     if (isStale()) return;

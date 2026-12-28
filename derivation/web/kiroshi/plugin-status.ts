@@ -42,6 +42,7 @@ const ACCESS_TEXT: Readonly<Record<string, string>> = {
   "shared.write": "Add, change and delete data shared by everyone who uses this plugin here, shown with your name",
   "thread.read": "Read the thread you use it in",
   "thread.command": "Act in the thread you use it in",
+  "message.check": "See when you send a message, and hold it back. It does not see the message",
   "connection.call": "Call an external service",
   "plugin.invoke": "Run another plugin",
 };
