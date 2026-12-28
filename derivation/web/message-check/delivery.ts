@@ -46,8 +46,25 @@ export function deliveryOf(mode: ComposerDispatchMode, sentTo: string | null, no
  */
 export const AFTER_WAITING = "queue" satisfies ComposerDispatchMode;
 
+export type ModeOnceWritten = <Mode>(mode: Mode) => Mode | typeof AFTER_WAITING;
+
 /** Keeps the turn a message was sent to while it is still being dictated. Returns how it goes once it is written. */
-export function whileDictating(thread: ThreadRef | null): <Mode>(mode: Mode) => Mode | typeof AFTER_WAITING {
+export function whileDictating(thread: ThreadRef | null): ModeOnceWritten {
   const before = thread && turnInProgress(thread);
   return (mode) => (thread && messagesAreChecked() && turnInProgress(thread) !== before ? AFTER_WAITING : mode);
 }
+
+let commentMode: ModeOnceWritten | undefined;
+/**
+ * Sends the message with a comment on a quoted answer. The comment's editor and the composer are far apart and
+ * have nothing between them to carry the turn that the person sent it to.
+ */
+export function sendComment<Result>(mode: ModeOnceWritten | undefined, send: () => Result): Result {
+  commentMode = mode;
+  try {
+    return send();
+  } finally {
+    commentMode = undefined;
+  }
+}
+export const modeOfComment: ModeOnceWritten = (mode) => commentMode?.(mode) ?? mode;
