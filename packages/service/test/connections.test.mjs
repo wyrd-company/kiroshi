@@ -137,6 +137,44 @@ test("a first credential that OpenBao refuses leaves no connection, and one it r
   assert.deepEqual(await reached(connections), ["https://first.example/", "first"]);
 });
 
+test("a connection that every plugin can call and one of a plugin never take each other's place", async (t) => {
+  const { bao, installed, connections, saved } = await open(t);
+  const share = (bearerToken) => connections.register(OWNER, { name: NAME, url: "https://shared.example/", allowedActions: ["list"], bearerToken });
+  const exists = (error) => {
+    assert.ok(isApiValue("ApiError", { code: error.code, message: error.message, ...error.details }));
+    assert.equal(error.details.reason, "connection_exists", error.message);
+    return true;
+  };
+  const shownToOwner = () => connections.ofPlugin("example.tracker").connections.map(({ url, credential }) => [url, credential]);
+
+  // A shared one, as 0.4.0 made them, that has the name a plugin declares later.
+  await share("shared");
+  const before = saved();
+  assert.deepEqual(shownToOwner(), [[null, null]]);
+  await assert.rejects(connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://elsewhere.example/" }), exists);
+  await assert.rejects(enter(connections, "owned"), exists);
+  await assert.rejects(connections.removeOfPlugin(OWNER, "example.tracker", "issues"), exists);
+  assert.deepEqual(saved(), before);
+  for (const pluginId of ["example.tracker", "example.other"]) assert.equal((await call(connections, pluginId)).authorization.bearerToken, "shared");
+  await connections.remove(OWNER, NAME);
+
+  // A plugin's own one, while the plugin declares it and after it was removed.
+  await enter(connections, "owned");
+  await assert.rejects(share("shared"), exists);
+  await assert.rejects(connections.remove(OWNER, NAME), exists);
+  assert.deepEqual(connections.list(OWNER), []);
+  assert.equal((await call(connections, "example.other")).outcome.error.code, "denied");
+  delete installed["example.tracker"];
+  await assert.rejects(share("shared"), exists);
+  assert.equal((await call(connections, "example.other")).outcome.error.code, "denied");
+  assert.deepEqual(bao.latest(PLACE), { credential: "owned" });
+  assert.deepEqual(connections.list({ owner: false }), []);
+  assert.deepEqual(connections.list(OWNER), [{ name: NAME, pluginId: "example.tracker", url: "https://owned.example/", allowedActions: [], hasCredentials: true }]);
+  await connections.remove(OWNER, NAME);
+  assert.equal(bao.latest(PLACE), null);
+  await share("shared");
+});
+
 /** A plugin whose operation asks a connection and answers with everything its worker was ever given. */
 function askingPlugin(pluginId, connections) {
   return writePluginPackage(
@@ -291,8 +329,7 @@ test("an owner enters the credential of a plugin's connection, which only that p
       assert.deepEqual((await send(target, { method, session: member, body })).body.error.reason, "not_owner");
       assert.deepEqual((await send(target, { method, session: owner, body, headers: { [API_VERSION_HEADER]: "1.2" } })).body.error.code, "unsupported_version");
     }
-    assert.deepEqual((await send("connections", { session: member })).body, { connections: [] });
-    assert.deepEqual((await send("connections", { session: owner })).body.connections.map(({ name, allowedActions, hasCredentials }) => [name, allowedActions, hasCredentials]), [[NAME, ["list"], true]]);
+    for (const session of [owner, member]) assert.deepEqual((await send("connections", { session })).body, { connections: [] });
 
     // Refusals hold no secret either.
     const put = (target, body) => send(target, { method: "PUT", session: owner, body });

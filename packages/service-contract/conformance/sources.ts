@@ -48,6 +48,7 @@ export const sourceRefusals = [
   ["GitHub does not answer", { code: "unavailable", reason: "source_unreachable", target: { kind: "controller" } }],
   ["the plugin is not installed", { code: "refused", reason: "unknown_plugin", names: ["example.links"] }],
   ["the plugin declares no such connection", { code: "refused", reason: "unknown_connection", names: ["example.links.builds"] }],
+  ["a connection that every plugin can call has the name", { code: "refused", reason: "connection_exists", names: ["example.links.issues"] }],
   ["OpenBao does not let Kiroshi write the secret", { code: "refused", reason: "secret_refused", names: ["github:acme-robotics"] }],
   ["someone replaced the secret in OpenBao since", { code: "refused", reason: "secret_changed", names: ["example.links.issues"] }],
   ["there is no secret where the owner said", { code: "refused", reason: "secret_unreadable", names: ["github:acme-robotics"] }],

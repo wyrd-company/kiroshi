@@ -51,10 +51,20 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     return done;
   }
 
+  const taken = (name, message) => new HostOperationConfigError(409, "refused", message, { reason: "connection_exists", names: [name] });
+
+  /** The connection of a plugin, or the shared one when `pluginId` is undefined, or an error when the name belongs to the other kind. */
+  function ownedBy(pluginId, name) {
+    const connection = connections.get(name);
+    if (connection === undefined || connection.pluginId === pluginId) return connection;
+    if (connection.pluginId === undefined) throw taken(name, `The name \`${name}\` belongs to a connection that every plugin can call. An owner has to remove that one first.`);
+    throw taken(name, `The connection \`${name}\` belongs to the plugin \`${connection.pluginId}\`. Remove that one first, or choose another name.`);
+  }
+
   /** Saves a connection with another credential, with none when `entry` is null, or with the one it has. */
   const put = (next, entry) =>
     inTurn(async () => {
-      const before = connections.get(next.name);
+      const before = ownedBy(next.pluginId, next.name);
       let credential = before?.credential;
       if (entry === null) {
         await secrets.remove("connections", next.name, credential);
@@ -67,9 +77,9 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       if (credential?.unused) save(next.name, { ...next, credential: await secrets.retire("connections", next.name, credential) });
     });
 
-  const drop = (name) =>
+  const drop = (pluginId, name) =>
     inTurn(async () => {
-      await secrets.remove("connections", name, connections.get(name)?.credential);
+      await secrets.remove("connections", name, ownedBy(pluginId, name)?.credential);
       save(name, undefined);
     });
 
@@ -89,9 +99,10 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     return { fullName, declared };
   }
 
-  /** A plugin's connection as the contract's `PluginConnection`. */
-  function shown(fullName, { name, title, actions, credential: needsCredential }) {
-    const connection = connections.get(fullName);
+  /** A plugin's connection as the contract's `PluginConnection`. A shared one of the same name is none of it. */
+  function shown(pluginId, fullName, { name, title, actions, credential: needsCredential }) {
+    const kept = connections.get(fullName);
+    const connection = kept?.pluginId === pluginId ? kept : undefined;
     return { name, title, actions, needsCredential, url: connection?.url ?? null, credential: secrets.describe(connection?.credential), keepsCredential: secrets.destination("connections", fullName) };
   }
 
@@ -163,9 +174,13 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     };
   }
 
+  /** Whether a connection belongs to a plugin that was removed, or whose version no longer declares it. */
+  const isLeft = ({ name, pluginId }) => pluginId !== undefined && !declaredBy(pluginId).has(name);
+
   /** A configured connection without its credential and its headers. */
   const listed = (connection) => ({
     name: connection.name,
+    ...(connection.pluginId !== undefined && { pluginId: connection.pluginId }),
     url: connection.url,
     allowedActions: [...actionsOf(connection)],
     hasCredentials: secrets.describe(connection.credential) !== null || Object.keys(connection.headers ?? {}).length > 0,
@@ -204,23 +219,24 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       return listed(connections.get(name));
     },
 
-    /** Lists configured connections WITHOUT credentials or secret headers. Only an owner sees those that belong to one plugin. */
+    /** Lists the connections that every plugin can call and, for an owner, those that a plugin left behind, WITHOUT credentials or secret headers. */
     list(actor) {
       return [...connections.values()]
-        .filter(({ pluginId, url }) => url !== null && (pluginId === undefined || actor.owner === true))
+        .filter((connection) => connection.url !== null && (connection.pluginId === undefined || (actor.owner === true && isLeft(connection))))
         .map(listed)
         .sort((a, b) => a.name.localeCompare(b.name));
     },
 
-    /** Removes a configured connection (owner-only). */
+    /** Removes a connection that every plugin can call, or one that a plugin left behind (owner-only). */
     async remove(actor, name) {
       if (!actor || actor.owner !== true) {
         throw new HostOperationConfigError(403, "denied", "Only a service owner can remove external connections.", { reason: "not_owner" });
       }
-      if (!connections.has(name)) {
+      const connection = connections.get(name);
+      if (connection === undefined) {
         throw new HostOperationConfigError(404, "refused", `External connection \`${name}\` does not exist.`, { reason: "unknown_plugin", names: [name] });
       }
-      await drop(name);
+      await drop(isLeft(connection) ? connection.pluginId : undefined, name);
       log("connection-removed", { owner: actor.userId, name });
       return { removed: name };
     },
@@ -228,7 +244,7 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     /** What a plugin connects to, as the contract's `PluginConnectionList`. */
     ofPlugin(pluginId) {
       if (manifestOf(pluginId) === null) throw unknown("unknown_plugin", pluginId, `Plugin \`${pluginId}\` is not installed.`);
-      return { pluginId, connections: [...declaredBy(pluginId)].map(([fullName, declared]) => shown(fullName, declared)) };
+      return { pluginId, connections: [...declaredBy(pluginId)].map(([fullName, declared]) => shown(pluginId, fullName, declared)) };
     },
 
     /** Enters the address of a plugin's connection and, unless it stays as it is, its credential. The caller has checked for an owner. */
@@ -237,15 +253,15 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       const normalizedUrl = checkDestination(url);
       await put({ name: fullName, pluginId, url: normalizedUrl }, credential);
       log("connection-configured", { owner: actor.userId, name: fullName, url: normalizedUrl, actions: declared.actions.length });
-      return shown(fullName, declared);
+      return shown(pluginId, fullName, declared);
     },
 
     /** Removes the address and the credential of a plugin's connection. The caller has checked for an owner. */
     async removeOfPlugin(actor, pluginId, name) {
       const { fullName, declared } = declaration(pluginId, name);
-      await drop(fullName);
+      await drop(pluginId, fullName);
       log("connection-removed", { owner: actor.userId, name: fullName });
-      return shown(fullName, declared);
+      return shown(pluginId, fullName, declared);
     },
 
     authorize,

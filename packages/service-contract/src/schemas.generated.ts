@@ -536,7 +536,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "RefusalReason": {
-      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds reasons that answer only requests it adds: `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path.",
+      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds reasons that answer only requests it adds: `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), `connection_exists` (the name belongs to a connection that every plugin can call, or to one of a plugin), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path.",
       "enum": [
         "policy_in_use",
         "plugin_in_policy",
@@ -561,6 +561,7 @@ export const API_SCHEMA: unknown = {
         "unknown_source",
         "source_refused",
         "unknown_connection",
+        "connection_exists",
         "secret_refused",
         "secret_changed",
         "secret_unreadable"
