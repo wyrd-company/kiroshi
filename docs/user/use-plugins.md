@@ -103,7 +103,7 @@ Most changes save at once. For a setting only you can set, the plugin may start 
 
 - **Set by your team** marks a setting your team locked. The value appears as text.
 - **Your team's choice** marks a value you can change. When it says **Changed by you**, choose **Undo my change** to return to the team's choice. **Reset to team defaults** returns the whole plugin, its switch included.
-- Some settings take several lines, rows of two entries, or groups of fields. Use **Add an entry** or **Add an item** to extend those lists.
+- Some settings take several lines, rows of two entries, or groups of fields. Use **Add an entry** or **Add an item** to extend those lists. Fill in the new item and choose **Save changes** to keep it.
 - When a value is refused, the page keeps it as a draft and shows what to correct beside the setting. Correct it and choose **Save changes**, or choose **Discard draft**.
 - When another window saved first, the page loads the latest values and keeps your change as a draft, so nothing is overwritten.
 
