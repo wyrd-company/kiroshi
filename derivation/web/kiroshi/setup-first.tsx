@@ -143,8 +143,8 @@ export function KiroshiSetup() {
   const [held, setHeld] = useState(isCovered);
 
   const [trying, retry] = useBusy();
-  // Kiroshi can answer and still not say what is left to do.
-  const failed = !signedOut && held && settings.configuration === null && settings.error !== null;
+  // Kiroshi can answer and still not say what is left to do. What the window knew of it may not hold any more.
+  const failed = !signedOut && settings.error !== null;
 
   // An owner's choice reaches a window without a session through the signed configuration alone, and a
   // window that got none learns that way that Kiroshi is there.
@@ -196,7 +196,7 @@ export function KiroshiSetup() {
       }
     >
       <p>
-        {step === "account" ? "Your sign-in is kept." : step === "sign-in" ? "You can sign in once it does." : step === "loading" ? "What is left for you to do is not known yet." : "What you fill in can be saved once it does."} Meanwhile, T3 Code works without your plugins, and this comes back when Kiroshi answers.
+        {step === "account" ? "Your sign-in is kept." : step === "sign-in" ? "You can sign in once it does." : status === "reconnecting" && next ? "What you fill in can be saved once it does." : "What is left for you to do is not known yet."} Meanwhile, T3 Code works without your plugins, and this comes back when Kiroshi answers.
       </p>
     </Banner>
   ) : null;

@@ -515,6 +515,17 @@ describe("the settings controller", () => {
     assert.equal(server.requests.length, afterSearch);
   });
 
+  test("a list that could not be loaded counts as such until one is, also after a save", async () => {
+    const { settings, server } = await start();
+    server.respond = (_method, path) => (path === "plugins" ? { status: 500, body: { error: { code: "internal", message: "The plugins could not be read." } } } : null);
+    assert.equal(await settings.reload(), false);
+    await settings.edit(P, { settings: { limit: 20 } });
+    assert.deepEqual([server.revision, settings.getState().error], [2, "The plugins could not be read."]);
+    server.respond = null;
+    assert.equal(await settings.reload(), true);
+    assert.equal(settings.getState().error, null);
+  });
+
   test("a load says whether the latest answer is shown, also when a later load took over", async () => {
     const { settings, server, activation } = await start();
     const first = settings.reload();

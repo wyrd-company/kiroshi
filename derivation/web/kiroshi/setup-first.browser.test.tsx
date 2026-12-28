@@ -502,6 +502,27 @@ it("does not cover a window that was not, when its plugins cannot be loaded", as
   await expect.element(page.getByRole("textbox", { name: "Message" })).toBeVisible();
   await new Promise((done) => setTimeout(done, 200));
   expect(isOpen()).toBe(false);
+  // It asks again, so what comes first is not missed.
+  controller.world.broken = false;
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(heading("Set up Git Identity")).toBeVisible();
+});
+
+it("frees a person when the owner takes it back and the window cannot read that at first", async () => {
+  await startOver((world) => (world.required = { [ID]: setFirst }));
+  await using _screen = await showWindow();
+  await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
+  const owner = page.getByRole("textbox", { name: "Owner or host" });
+  await owner.fill("northwind");
+  controller.world.required = {};
+  controller.world.broken = true;
+  announce("configuration");
+  await expect.element(page.getByText("The plugins could not be loaded")).toBeVisible();
+  await expect.element(goOn()).toBeVisible();
+  await expect.element(owner).toHaveValue("northwind");
+  controller.world.broken = false;
+  window.dispatchEvent(new Event("focus"));
+  await uncovered();
 });
 
 it("offers the bundled frontend in Desktop, and an owner the page where they change it", async () => {

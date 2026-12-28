@@ -413,7 +413,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       const saved = state.configuration === null || isNewerView(answered, state.configuration) ? answered : state.configuration;
       activation.syncConfiguration?.(saved);
       loadSequence += 1;
-      emit({ configuration: saved, loading: false, error: null });
+      emit({ configuration: saved, loading: false });
       if (overlapped) void reload();
       return { ok: true, configuration: saved };
     }
