@@ -70,7 +70,7 @@ A service owner can require a plugin for everyone and choose what each person fi
 
 ![The form that sets up Git Identity, with the name and email from the sign-in, an SSH public key, and an optional list of emails for other owners or hosts](assets/required-plugin.png)
 
-When something is missing or not accepted, nothing is saved or allowed. The form goes to the first setting to correct and says what it needs.
+When something is missing or not accepted, the plugin is not allowed anything yet. The form goes to the first setting to correct and says what it needs.
 
 Kiroshi keeps your details for you, not for one computer. On another computer, sign in, and the plugin is already set up. You change your details later on the plugin's page.
 

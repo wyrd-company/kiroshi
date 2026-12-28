@@ -515,6 +515,31 @@ describe("the settings controller", () => {
     assert.equal(server.requests.length, afterSearch);
   });
 
+  test("a load says whether the latest answer is shown, also when a later load took over", async () => {
+    const { settings, server, activation } = await start();
+    const first = settings.reload();
+    const { request } = activation;
+    let release;
+    const held = new Promise((done) => (release = done));
+    activation.request = async (...asked) => {
+      const answer = await request(...asked);
+      await held;
+      return answer;
+    };
+    const second = settings.reload();
+    // The first has its answer long before the second, and says nothing yet.
+    assert.equal(await Promise.race([first, new Promise((done) => setTimeout(done, 50, "waits"))]), "waits");
+    release();
+    assert.deepEqual(await Promise.all([first, second]), [true, true]);
+    server.offline = true;
+    assert.equal(await settings.reload(), false);
+    server.offline = false;
+    const ended = settings.reload();
+    activation.become({ user: { userId: "ben" } });
+    server.offline = true;
+    assert.equal(await ended, false, "the answer belongs to an ended session");
+  });
+
   test("a base grant covers its scoped access", () => {
     const access = { required: ["config.read", "connection.call:issues"], optional: ["state.read"] };
     assert.deepEqual(missingAccess({ access, userGrants: [] }), access.required);

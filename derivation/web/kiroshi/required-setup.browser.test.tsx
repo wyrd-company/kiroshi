@@ -47,7 +47,11 @@ function fakeController() {
     /** What a save has to pass, beside the rules below. */
     refuses: (_layers: Layers): unknown[] => [],
     refusesGrants: false,
+    /** Runs when the request named here was carried out, before the window has its answer. */
+    after: {} as Record<string, () => void>,
     down: false,
+    /** Whether it cannot list the plugins. */
+    broken: false,
     revision: 1,
     requests: [] as string[],
   };
@@ -78,6 +82,11 @@ function fakeController() {
   };
   const user = { userId: "ana", name: "Ana Lee", email: "ana@example.com", owner: false };
   const answer = async (input: unknown, init?: RequestInit) => {
+    const response = await answerTo(input, init);
+    world.after[`${init?.method ?? "GET"} ${new URL(String(input), CONTROLLER).pathname.split("/").at(-1)}`]?.();
+    return response;
+  };
+  const answerTo = async (input: unknown, init?: RequestInit) => {
     const { pathname } = new URL(String(input), CONTROLLER);
     const method = init?.method ?? "GET";
     if (method === "PUT" || pathname.endsWith("/grants")) world.requests.push(`${method} ${pathname.split("/").at(-1)}`);
@@ -86,6 +95,7 @@ function fakeController() {
     if (pathname === "/api/auth/session") return json({ user });
     if (pathname === "/api/auth/sign-out") return json({});
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: [], suspended: [] });
+    if (pathname === "/api/plugins" && world.broken) return json({ error: { message: "The plugins could not be read." } }, 500);
     if (pathname === "/api/plugins") return json({ plugins: world.plugins.map((entry) => ({ ...entry, ...setupOf(entry) })) });
     if (pathname === "/api/configuration") return json(configuration());
     if (pathname === "/api/configuration/preview") return json({ conflicts: conflictsIn((JSON.parse(String(init?.body)) as { layers: Layers }).layers) });
@@ -286,6 +296,73 @@ it("says when another window saved first, and goes on with what that one saved",
   await finish().click();
   await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
   expect(controller.settingsOf(ID)).toMatchObject({ name: "Ana Rivera", defaultEmail: "ana@example.com" });
+});
+
+it("allows nothing while the Controller refuses a saved detail, although there is nothing to save", async () => {
+  const own = () => controller.world.layers.at(-1)!.plugins[ID]!.settings!;
+  await using screen = await openWindow((world) => {
+    world.required = { [ID]: { settings: ["name"], first: false } };
+    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", defaultEmail: "ana@example.com" } } } }];
+  }, FORM);
+  await expect.element(finish()).toBeEnabled();
+  // The owner asks for shorter names, and this window has not heard of it.
+  controller.world.refuses = (layers) => (String(layers.at(-1)!.plugins[ID]!.settings!.name).length > 5 ? [{ code: "invalid_setting_value", layerName: "Personal", pluginId: ID, setting: "name", message: `Setting "name" on "${ID}" from layer "Personal" must be at most 5 characters.` }] : []);
+  await finish().click();
+  await expect.element(screen.getByText("This must be at most 5 characters.")).toBeVisible();
+  await expect.element(screen.getByText(/^This is not finished yet\./u)).toBeVisible();
+  const name = screen.getByRole("textbox", { name: "Name", exact: true });
+  await expect.element(name).toHaveFocus();
+  expect(controller.world.requests).toEqual([]);
+  await name.fill("Ana");
+  await finish().click();
+  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
+  expect(own().name).toBe("Ana");
+  expect(controller.world.requests).toEqual(["PUT personal", "POST grants"]);
+});
+
+it("allows nothing when the owner asks for more while the details are saved, and asks for that", async () => {
+  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
+  await expect.element(finish()).toBeEnabled();
+  controller.world.after["PUT personal"] = () => {
+    controller.world.required = { [ID]: { settings: ["name", "sshPublicKey"], first: false } };
+    // The window hears of it while it reads the answer to its save.
+    setTimeout(() => announce("configuration"));
+  };
+  await finish().click();
+  await expect.element(screen.getByText(/^This is not finished yet\./u)).toBeVisible();
+  const key = screen.getByRole("textbox", { name: "SSH public key" });
+  await expect.element(key).toHaveFocus();
+  expect(field("sshPublicKey").textContent).toContain("Your team needs this.");
+  expect(controller.world.requests).toEqual(["PUT personal"]);
+  controller.world.after = {};
+  await key.fill(KEY);
+  await finish().click();
+  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
+});
+
+it("is not finished before the Controller says so, also after the person allowed the plugin", async () => {
+  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
+  await expect.element(finish()).toBeEnabled();
+  controller.world.after["POST grants"] = () => (controller.world.required = { [ID]: { settings: ["name", "sshPublicKey"], first: false } });
+  await finish().click();
+  await expect.element(screen.getByText(/^This is not finished yet\./u)).toBeVisible();
+  expect(screen.getByText("Git Identity is set up").elements()).toHaveLength(0);
+  await screen.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
+  // Nothing is left to allow.
+  await screen.getByRole("button", { name: "Finish", exact: true }).click();
+  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
+});
+
+it("allows nothing when it cannot check what is missing", async () => {
+  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
+  await expect.element(finish()).toBeEnabled();
+  controller.world.after["PUT personal"] = () => (controller.world.broken = true);
+  await finish().click();
+  await expect.element(screen.getByText("Kiroshi could not check whether anything is still missing. Try again.")).toBeVisible();
+  expect(controller.world.requests).toEqual(["PUT personal"]);
+  controller.world.broken = false;
+  await finish().click();
+  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
 });
 
 it("repairs settings that conflict with the team's, also of another plugin, in the same revision", async () => {

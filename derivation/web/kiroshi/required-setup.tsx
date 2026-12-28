@@ -63,10 +63,17 @@ function formOf(settings: PluginSettingsState, pluginId: string, user: KiroshiUs
   return { declared, required, fields, suggestions, shown, unanswered };
 }
 
+const OBSTACLES = {
+  overtaken: "Not saved, because your settings changed in another window. The latest ones are here now. Try again.",
+  unchecked: "Kiroshi could not check whether anything is still missing. Try again.",
+  more: "This is not finished yet. Your team asks for something more now, or does not accept a detail any more. Look at the form again.",
+} as const;
+
 /**
  * The form that sets up a required plugin: the settings the team asks for, the person's other own ones,
- * what has to be repaired before a save, and what the plugin will be able to do. It saves in one revision
- * and approves only after that. `children` stand beside its button.
+ * what has to be repaired before a save, and what the plugin will be able to do. It saves in one revision,
+ * and approves only when the Controller then says that no setting is missing. `onFinished` is called once
+ * the Controller says that the setup is finished. `children` stand beside the form's button.
  */
 export function SetupForm({ plugin, activation, settings, onFinished, children }: {
   plugin: InstalledPlugin;
@@ -83,11 +90,11 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
   const title = pluginTitle(configuration, pluginId);
   const box = useRef<HTMLDivElement>(null);
   const [busy, run] = useBusy();
-  /** The settings that had no answer when the person last tried to finish. */
+  /** The settings that were missing when the person last tried to finish. */
   const [skipped, setSkipped] = useState<readonly string[]>([]);
   const [refusals, setRefusals] = useState(0);
-  /** Whether another window saved first and nothing typed here waits for another try. */
-  const [overtaken, setOvertaken] = useState(false);
+  /** What kept the last try from finishing, when no setting says it. */
+  const [obstacle, setObstacle] = useState<keyof typeof OBSTACLES | null>(null);
   const { declared, required, fields, suggestions, unanswered } = formOf(settings, pluginId, user);
   const repairs = repairsOf(settings, pluginId, fields);
   const access = missingAccess(plugin);
@@ -104,24 +111,36 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
     const incomplete = box.current?.querySelector<HTMLElement>("[aria-invalid=true][aria-describedby$='-error']");
     if (incomplete) return incomplete.focus();
     const now = formOf(controls.getState(), pluginId, user);
-    setSkipped(now.unanswered);
-    setOvertaken(false);
-    if (now.unanswered.length > 0) return setRefusals((count) => count + 1);
-    if (!(await controls.save(pluginId, now.shown))) {
-      setOvertaken(controls.getState().drafts[pluginId] === undefined);
-      return setRefusals((count) => count + 1);
+    const refuse = (missing: readonly string[], why: typeof obstacle = null) => {
+      setSkipped(missing);
+      setObstacle(why);
+      setRefusals((count) => count + 1);
+    };
+    if (now.unanswered.length > 0) return refuse(now.unanswered);
+    setObstacle(null);
+    if (!(await controls.save(pluginId, now.shown))) return refuse([], controls.getState().drafts[pluginId] === undefined ? "overtaken" : null);
+    // Only the Controller knows what the owner asks for now, and which saved values that refuses.
+    const progress = async () => {
+      if (!(await controls.reload())) {
+        refuse([], "unchecked");
+        return undefined;
+      }
+      return controls.getState().plugins.find((entry) => entry.pluginId === pluginId)?.setup;
+    };
+    let setup = await progress();
+    if (setup && setup.missing.settings.length === 0 && access.length > 0) {
+      if (!(await controls.setGrants(pluginId, access, true))) return;
+      setup = await progress();
     }
-    if (access.length > 0 && !(await controls.setGrants(pluginId, access, true))) return;
-    await controls.reload();
-    onFinished?.();
+    if (setup?.finished) onFinished?.();
+    else if (setup) refuse(setup.missing.settings, "more");
   };
 
   const drafts = [pluginId, ...repairs.map((repair) => repair.pluginId)].flatMap((id) => settings.drafts[id] ?? []);
   const refused = drafts.find(({ message }) => message !== null)?.message;
   const problem =
-    settings.grantErrors[pluginId] ??
     (refused && drafts.some(({ conflicts }) => conflicts.length > 0) ? "Not saved. Correct what is marked, then try again." : refused) ??
-    (overtaken ? "Not saved, because your settings changed in another window. The latest ones are here now. Try again." : undefined);
+    (obstacle ? OBSTACLES[obstacle] : settings.grantErrors[pluginId]);
   return (
     <div ref={box}>
       <SettingsSection title={fields.length > 0 ? "Your details" : "Allow it"} description={fields.length > 0 ? "Kiroshi keeps these for you, so they are there on every computer you sign in from." : undefined} data-kiroshi-setup={pluginId}>

@@ -145,7 +145,8 @@ export interface PluginSettingsController {
   subscribe(listener: () => void): () => void;
   /** Loads now and follows changes made elsewhere until the returned function is called. */
   follow(): () => void;
-  reload(): Promise<void>;
+  /** Loads what the Controller says now. Resolves to whether that is shown, also when a later load took over. */
+  reload(): Promise<boolean>;
   /** Saves at once, or adds to the plugin's draft while it has one or conflicts need repair. */
   edit(pluginId: string, change: Partial<PluginEdit>, options?: { readonly stage?: boolean }): Promise<void>;
   /** Saves drafts and any still-unset values the user was shown, such as suggestions. Resolves to whether the save succeeded. */
@@ -333,16 +334,25 @@ export function createPluginSettings(activation: LiveActivationController): Plug
 
   const messageOf = (body: unknown, fallback: string): string => (body as { error?: { message?: string } } | null)?.error?.message ?? fallback;
 
-  async function reload(): Promise<void> {
+  /** The load asked for last. It never waits for an earlier one. */
+  let newestLoad: Promise<boolean> = Promise.resolve(false);
+  function reload(): Promise<boolean> {
+    const own: Promise<boolean> = load().then((shown) => shown ?? (newestLoad === own ? false : newestLoad));
+    newestLoad = own;
+    return own;
+  }
+
+  /** Resolves to undefined when the answer is not shown because something newer took its place. */
+  async function load(): Promise<boolean | undefined> {
     const sequence = ++loadSequence;
     emit({ loading: true });
     try {
       const [configuration, plugins] = await Promise.all([activation.request("configuration"), activation.request("plugins")]);
-      if (sequence !== loadSequence) return;
+      if (sequence !== loadSequence) return undefined;
       const failed = [configuration, plugins].find((response) => response.status !== 200);
       if (failed) {
         emit({ loading: false, error: messageOf(failed.body, `The Kiroshi service could not load plugin settings (HTTP ${failed.status}).`) });
-        return;
+        return false;
       }
       const loadedConfiguration = configuration.body as ConfigurationView;
       activation.syncConfiguration?.(loadedConfiguration);
@@ -352,8 +362,11 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         configuration: loadedConfiguration,
         plugins: (plugins.body as { plugins: readonly InstalledPlugin[] }).plugins,
       });
+      return true;
     } catch (error) {
-      if (sequence === loadSequence) emit({ loading: false, error: error instanceof Error ? error.message : "Plugin settings could not be loaded." });
+      if (sequence !== loadSequence) return undefined;
+      emit({ loading: false, error: error instanceof Error ? error.message : "Plugin settings could not be loaded." });
+      return false;
     }
   }
 
