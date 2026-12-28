@@ -112,6 +112,8 @@ export function createWorkerHost({
   const limits = resolveLimits(limitOverrides);
   const journal = createWorkerJournal({ dir: storeDir, role });
   const limiter = createConcurrencyLimiter(limits);
+  /** Checks of what is left to do wait for each other alone, so that none takes the place of a call. */
+  const checkLimiter = createConcurrencyLimiter(limits);
   const active = new Map();
   let recovered = false;
   let closing = false;
@@ -147,6 +149,7 @@ export function createWorkerHost({
     hostOperation,
     recheckAccess,
     validateResult,
+    isCheck = false,
   }) {
     const startedAt = performance.now();
     const entryId = `entry-${randomUUID()}`;
@@ -271,7 +274,7 @@ export function createWorkerHost({
     try {
       // Acquire concurrency slot within deadline.
       try {
-        const slot = await limiter.acquire({
+        const slot = await (isCheck ? checkLimiter : limiter).acquire({
           userId,
           pluginId,
           deadlineAt,
@@ -808,6 +811,7 @@ export function createWorkerHost({
       recheckAccess,
       validateInput,
       validateResult,
+      isCheck,
     }) {
       ensureRecovered();
       if (!SUPPORTED_RUNTIMES.has(runtime)) {
@@ -865,6 +869,7 @@ export function createWorkerHost({
         hostOperation,
         recheckAccess,
         validateResult,
+        isCheck,
       });
     },
 

@@ -4,7 +4,7 @@
 
 /** How long a check may take. */
 export const CHECK_MS = 10_000;
-/** The limits for each user count all checks as one user, so that no person waits for them. */
+/** Who all checks are for: they share the places of one user, apart from those of the calls. */
 const CHECKS = "__check__";
 
 /**
@@ -26,6 +26,7 @@ export async function runCheck(workerHost, { invocationId, pluginId, backend: { 
     targetResolved: target,
     deadlineAt: Date.now() + CHECK_MS,
     signal,
+    isCheck: true,
     hostOperation: async ({ operation }) => ({ error: { code: "denied", reason: "grant_missing", message: `A check can use no host operation, and asked for \`${operation}\`.` } }),
   });
   return answer.outcome === "result" ? { result: answer.result.result } : { error: answer.error };

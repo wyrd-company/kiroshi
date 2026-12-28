@@ -218,7 +218,9 @@ function countChecks({ workerHost }, isOver = () => true) {
 }
 
 test("a check that hangs, fails or answers nonsense is unknown, changes nothing else, and is the only one on its server", async (t) => {
-  const { controller, owner, server, scratch, servers, stop, running, install, plugins, left, check } = await start(t);
+  // This server runs one worker at a time, so a check that took its place would stop every call.
+  const limits = { workerLimits: { maxConcurrentTotal: 1 } };
+  const { controller, owner, server, scratch, servers, stop, running, install, plugins, left, check } = await start(t, limits);
   let isOver = true;
   const first = countChecks(server.agent, () => isOver);
   const checks = {
@@ -246,7 +248,7 @@ test("a check that hangs, fails or answers nonsense is unknown, changes nothing 
 
   // Back again, it is asked about each plugin once more, one after another. Meanwhile it answers people.
   await settled(found, names.map(() => []), "the server is away");
-  const back = await startAgent(server.config, { connector: servers.connector, heartbeatMs: 5_000, backoffBaseMs: 50 });
+  const back = await startAgent(server.config, { connector: servers.connector, heartbeatMs: 5_000, backoffBaseMs: 50, ...limits });
   running.add(back);
   const second = countChecks(back, () => isOver);
   await waitFor(() => second.plugins.at(-1) === "example.hangs", { label: "the check that hangs runs", timeoutMs: 60_000 });
