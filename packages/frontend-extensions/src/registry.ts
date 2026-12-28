@@ -2,6 +2,7 @@
 // registers nothing; every other definition registers normally.
 import {
   CHOICE_FIELD_MEMBERS,
+  CHOICES_TONES,
   CONTRACT_VERSION,
   CONTRACT_VERSION_PATTERN,
   CONTRIBUTIONS_MAX,
@@ -13,11 +14,13 @@ import {
   FIELD_TEXT_MAX_LENGTH,
   FIELD_CHOICE_MEMBERS,
   FIELD_VALUE_TYPES,
+  MESSAGE_CHECK_MEMBERS,
   ORDER_MAX,
   ORDER_MIN,
   PLUGIN_ID_MAX_LENGTH,
   PLUGIN_DECLARATION_MEMBERS,
   PLUGIN_ID_PATTERN,
+  POINT_ACCESS,
   SETTING_KEY_MAX_LENGTH,
   SETTING_KEY_PATTERN,
   COMPOSER_BUTTON_MEMBERS,
@@ -32,6 +35,7 @@ import {
 } from "./contract.ts";
 import { codePointLength } from "./internal.ts";
 import type {
+  ChoicesTone,
   ContractVersion,
   ContributionOf,
   Diagnostic,
@@ -40,6 +44,7 @@ import type {
   FieldCapability,
   FieldChoice,
   FieldValueType,
+  MessageCheckContribution,
   ThreadFieldContribution,
   ViewContribution,
   ViewPointId,
@@ -50,6 +55,8 @@ export interface DefinitionEntry {
   readonly source: string;
   /** The bundle's default export. */
   readonly definition: unknown;
+  /** The access the user has approved for the plugin. A contribution whose point needs other access is left out. */
+  readonly granted?: readonly string[];
 }
 
 interface RegisteredBase<P extends ExtensionPointId> {
@@ -77,6 +84,13 @@ export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P>
   readonly icon?: string;
 }
 
+export interface RegisteredMessageCheck extends RegisteredView<"message-check"> {
+  /** The `check` the registry validated. Call it with `contribution` as `this`. */
+  readonly check: MessageCheckContribution["check"];
+  readonly progress: string;
+  readonly tone: ChoicesTone;
+}
+
 export interface RegisteredField extends RegisteredBase<"thread-field"> {
   /** The `observe` the registry validated. Call it with `contribution` as `this`. */
   readonly observe: ThreadFieldContribution["observe"];
@@ -92,9 +106,11 @@ export interface RegisteredField extends RegisteredBase<"thread-field"> {
 
 export type RegisteredContribution<P extends ExtensionPointId> = P extends "thread-field"
   ? RegisteredField
-  : P extends ViewPointId
-    ? RegisteredView<P>
-    : never;
+  : P extends "message-check"
+    ? RegisteredMessageCheck
+    : P extends ViewPointId
+      ? RegisteredView<P>
+      : never;
 
 export interface RegisteredPlugin {
   readonly pluginId: string;
@@ -122,7 +138,7 @@ export type VersionCheck =
     };
 
 /** Extension points a later minor version than 1.0 added, and that version. */
-const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1", "composer-button": "1.2" };
+const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1", "composer-button": "1.2", "message-check": "1.3" };
 
 /** The members that say how a page or a field is shown, and the version that added and requires them. */
 const APPEARANCE_VERSION: ContractVersion = "1.3";
@@ -306,6 +322,9 @@ interface ContributionSnapshot {
   readonly icon: unknown;
   readonly singular: unknown;
   readonly plural: unknown;
+  readonly progress: unknown;
+  readonly tone: unknown;
+  readonly check: unknown;
   readonly mount: unknown;
   readonly observe: unknown;
   /** Own enumerable members whose values are not functions: the members of its declaration. */
@@ -380,7 +399,7 @@ export function readFieldChoices(value: unknown): readonly FieldChoice[] | null 
 
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, singular: undefined, plural: undefined, mount: undefined, observe: undefined, dataMembers: [] };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, singular: undefined, plural: undefined, progress: undefined, tone: undefined, check: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -395,6 +414,9 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     icon: value.icon,
     singular: value.singular,
     plural: value.plural,
+    progress: value.progress,
+    tone: value.tone,
+    check: value.check,
     mount: value.mount,
     observe: value.observe,
   };
@@ -420,6 +442,9 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     icon: read.icon,
     singular: read.singular,
     plural: read.plural,
+    progress: read.progress,
+    tone: read.tone,
+    check: read.check,
     mount: read.mount,
     observe: read.observe,
     dataMembers,
@@ -508,6 +533,12 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
       }
     }
     if (value.point === "composer-button" && !isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
+    if (value.point === "message-check") {
+      if (typeof value.check !== "function") invalid("check must be a function");
+      const progress = titleProblem(value.progress);
+      if (progress !== null) invalid(`progress ${progress}`);
+      if (value.tone !== undefined && !(CHOICES_TONES as readonly unknown[]).includes(value.tone)) invalid(`tone must be one of ${CHOICES_TONES.join(", ")}`);
+    }
   } else {
     for (const problem of fieldProblems(value)) invalid(problem);
   }
@@ -530,9 +561,11 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
         ? [...COMPOSER_BUTTON_MEMBERS, "mount"]
         : value.point === "sidebar-page"
           ? [...SIDEBAR_PAGE_MEMBERS, "mount"]
-          : isViewPoint(value.point)
-            ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
-            : [...CHOICE_FIELD_MEMBERS, "observe"];
+          : value.point === "message-check"
+            ? [...MESSAGE_CHECK_MEMBERS, "mount", "check"]
+            : isViewPoint(value.point)
+              ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
+              : [...CHOICE_FIELD_MEMBERS, "observe"];
   for (const member of value.dataMembers) {
     if (members.includes(member)) continue;
     invalid(`has unknown member ${describeValue(member)}`);
@@ -554,6 +587,9 @@ function register(source: string, pluginId: string, contributions: readonly Cont
       source,
       contribution: value.object,
     };
+    if (point === "message-check") {
+      return Object.freeze({ ...base, mount: value.mount, check: value.check, progress: value.progress, tone: value.tone ?? "neutral" }) as unknown as RegisteredContribution<ExtensionPointId>;
+    }
     if (point !== "thread-field") {
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
       return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }), ...(value.icon === undefined ? {} : { icon: value.icon }) }) as unknown as RegisteredContribution<ExtensionPointId>;
@@ -673,7 +709,10 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       return;
     }
     plugins.push(Object.freeze({ pluginId, source: entry.source, contractVersion: snapshot.contractVersion as ContractVersion }));
-    for (const registered of register(entry.source, pluginId, contributions)) byPoint.get(registered.point)?.push(registered);
+    for (const registered of register(entry.source, pluginId, contributions)) {
+      const access = POINT_ACCESS[registered.point];
+      if (access === undefined || entry.granted?.includes(access)) byPoint.get(registered.point)?.push(registered);
+    }
   });
 
   for (const list of byPoint.values()) {

@@ -70,12 +70,20 @@ describe("registry and schema agreement", () => {
   const field = { point: "thread-field", id: "field", title: "Field", valueType: "text", capabilities: ["display"], observe };
   const choice = { ...field, valueType: "choice", choices: [{ value: "a", label: "A" }] };
   const page = { ...widget, point: "sidebar-page" };
+  const messageCheck = { ...widget, point: "message-check", id: "check", progress: "Checking", check: () => ({ action: "send" }) };
   const shown = { icon, singular: "field", plural: "fields" };
   const plugin = (contributions: unknown[], extra: Record<string, unknown> = {}) => ({ pluginId: "agree.probe", contractVersion: "1.0", contributions, ...extra });
   const cases: readonly (readonly [string, unknown])[] = [
     ["a widget", plugin([widget])],
-    ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" ? { icon } : {}) })), { contractVersion: "1.2" })],
-    ["every view point under 1.3", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" || point === "sidebar-page" ? { icon } : {}) })), { contractVersion: "1.3" })],
+    ["every view point under 1.2", plugin(VIEW_POINTS.filter((point) => point !== "message-check").map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" ? { icon } : {}) })), { contractVersion: "1.2" })],
+    ["every view point under 1.3", plugin(VIEW_POINTS.map((point, index) => (point === "message-check" ? messageCheck : { ...widget, id: `view-${index}`, point, ...(point === "composer-button" || point === "sidebar-page" ? { icon } : {}) })), { contractVersion: "1.3" })],
+    ...["1.0", "1.1", "1.2"].map((contractVersion) => [`a message check under ${contractVersion}`, plugin([messageCheck], { contractVersion })] as const),
+    ["a message check with a tone", plugin([{ ...messageCheck, tone: "warning" }], { contractVersion: "1.3" })],
+    ["a message check with another tone", plugin([{ ...messageCheck, tone: "error" }], { contractVersion: "1.3" })],
+    ["a message check that does not say what it does", plugin([{ ...messageCheck, progress: undefined }], { contractVersion: "1.3" })],
+    ["a message check with a blank progress", plugin([{ ...messageCheck, progress: " " }], { contractVersion: "1.3" })],
+    ["a message check with an icon", plugin([{ ...messageCheck, icon }], { contractVersion: "1.3" })],
+    ["a tone on a sidebar widget", plugin([{ ...widget, tone: "warning" }], { contractVersion: "1.3" })],
     ["a page with an icon under 1.2", plugin([{ ...page, icon }], { contractVersion: "1.2" })],
     ["a page without an icon under 1.3", plugin([page], { contractVersion: "1.3" })],
     ["names on a page", plugin([{ ...page, ...shown }], { contractVersion: "1.3" })],
@@ -164,6 +172,7 @@ describe("registry and schema agreement", () => {
       ["a repeated choice value", plugin([{ ...choice, choices: [{ value: "a", label: "A" }, { value: "a", label: "Again" }] }])],
       ["an incompatible version", plugin([], { contractVersion: "2.0" })],
       ["a missing mount", plugin([{ point: "sidebar-widget", id: "widget", title: "Widget" }])],
+      ["a missing check", plugin([{ ...widget, point: "message-check", progress: "Checking" }], { contractVersion: "1.3" })],
     ];
     for (const [label, definition] of registryOnly) {
       assert.equal(root(declarationOf(definition)), true, label);
@@ -182,6 +191,13 @@ describe("values the package produces", () => {
       "thread-details-widget": { thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: false },
       "right-panel-tab": { thread: threadA, project: null, isServerThread: true, visible: false },
       "composer-button": { thread: { ...threadA, extra: "dropped" }, project: null, isServerThread: true },
+      "message-check": {
+        thread: threadA,
+        project: null,
+        isServerThread: true,
+        limitReached: false,
+        message: { messageId: "m", thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: true, providerInstanceId: "codex", model: "gpt", delivery: "queue", text: "dropped" },
+      },
       "settings-section": {
         pluginId: "acme.tasks",
         settings: {
@@ -200,6 +216,7 @@ describe("values the package produces", () => {
       "right-panel-tab": "RightPanelTabScope",
       "settings-section": "SettingsSectionScope",
       "composer-button": "ComposerButtonScope",
+      "message-check": "MessageCheckScope",
     } as const;
     for (const point of VIEW_POINTS) {
       assert.equal(validator(definitions[point])(createScope(point, inputs[point])), true, `${point}: ${ajv.errorsText()}`);

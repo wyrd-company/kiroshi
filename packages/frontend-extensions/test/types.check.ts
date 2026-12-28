@@ -1,6 +1,7 @@
 // Compile-time checks of the contract's types. `pnpm typecheck` compiles this file, and each
 // `@ts-expect-error` fails the compile if the line it marks stops being an error.
 import type {
+  CheckedMessage,
   FrontendPluginDefinition,
   MountContext,
   RightPanelTabScope,
@@ -48,6 +49,17 @@ export function hostsMatchTheirPoint(widget: MountContext<"sidebar-widget">, det
   widget.host.navigate({ path: "x" });
   // @ts-expect-error only a right panel tab closes itself
   details.host.close();
+}
+
+export function checksLearnNothingOfWhatAMessageSays(check: MountContext<"message-check">, message: CheckedMessage): unknown[] {
+  return [
+    // @ts-expect-error a message check cannot read the message
+    check.host.readComposerText,
+    // @ts-expect-error nor change it
+    check.host.insertComposerText,
+    // @ts-expect-error a checked message carries no text
+    message.text,
+  ];
 }
 
 export function scopesAreReadOnly(scope: ThreadScope): void {

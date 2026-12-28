@@ -36,6 +36,7 @@ const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
   DiagnosticCode: "DIAGNOSTIC_CODES",
   FailureCode: "FAILURE_CODES",
   UnavailableReason: "UNAVAILABLE_REASONS",
+  ChoicesTone: "CHOICES_TONES",
 };
 
 /** Declarations whose member names the registry checks, so a member the schema does not define is rejected. */
@@ -45,6 +46,7 @@ const MEMBER_CONSTANTS: Readonly<Record<string, string>> = {
   SidebarPageDeclaration: "SIDEBAR_PAGE_MEMBERS",
   SettingsSectionDeclaration: "SETTINGS_SECTION_MEMBERS",
   ComposerButtonDeclaration: "COMPOSER_BUTTON_MEMBERS",
+  MessageCheckDeclaration: "MESSAGE_CHECK_MEMBERS",
   ChoiceFieldDeclaration: "CHOICE_FIELD_MEMBERS",
   FieldChoice: "FIELD_CHOICE_MEMBERS",
 };

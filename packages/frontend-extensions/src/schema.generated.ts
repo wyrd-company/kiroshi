@@ -4,12 +4,12 @@
 /** `MAJOR.MINOR`. */
 export type ContractVersion = string;
 
-/** Where a contribution appears. `settings-section` arrived with contract version 1.1, and `composer-button` with 1.2. */
-export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button"] as const;
+/** Where a contribution appears. `settings-section` arrived with contract version 1.1, `composer-button` with 1.2 and `message-check` with 1.3. */
+export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button", "message-check"] as const;
 export type ExtensionPointId = (typeof EXTENSION_POINTS)[number];
 
 /** Extension points whose contributions mount a view into a host element. */
-export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button"] as const;
+export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button", "message-check"] as const;
 export type ViewPointId = (typeof VIEW_POINTS)[number];
 
 /** Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. */
@@ -62,6 +62,40 @@ export interface ThreadScope {
 export type ThreadDetailsWidgetScope = ThreadScope;
 
 export type ComposerButtonScope = ThreadScope;
+
+/** What a message does in its thread: it begins a turn, it waits in the thread's queue for a turn of its own, or it joins the turn in progress. */
+export type MessageDelivery = "new-turn" | "queue" | "running-turn";
+
+/** A message a person sends from the composer. It says where the message goes and nothing of what it says. */
+export interface CheckedMessage {
+  /** The ID the message has in its thread once it is sent. */
+  readonly messageId: Identifier;
+  /** The thread the message goes to. A new thread already has the ID it keeps. */
+  readonly thread: ThreadRef;
+  readonly project: ProjectRef;
+  /** False when the message begins its thread. */
+  readonly isServerThread: boolean;
+  readonly providerInstanceId: Identifier;
+  readonly model: Identifier;
+  readonly delivery: MessageDelivery;
+}
+
+/** What a check says of a message. `send` lets it go. `ask` shows the plugin's choices, and keeps the draft in the composer unless the message joins the turn in progress. */
+export interface MessageVerdict {
+  readonly action: "send" | "ask";
+}
+
+export interface MessageCheckScope {
+  /** The thread the composer is for. */
+  readonly thread: ThreadRef;
+  readonly project: ProjectRef | null;
+  /** False for a draft that has no server thread yet. */
+  readonly isServerThread: boolean;
+  /** True while T3 Code says that the thread's last turn ended at a usage limit. */
+  readonly limitReached: boolean;
+  /** The message the check asked about, until it is sent, edited or closed. One whose delivery is `running-turn` has gone already, and is here while that turn runs. */
+  readonly message: CheckedMessage | null;
+}
 
 export interface RightPanelTabScope {
   readonly thread: ThreadRef;
@@ -148,7 +182,7 @@ export interface FieldEntry {
 /** A setting key declared under `kiroshi.configuration.settings`. */
 export type SettingKey = string;
 
-/** A view contribution (other than `sidebar-page`, `settings-section` and `composer-button`) without its `mount` function. */
+/** A view contribution (other than `sidebar-page`, `settings-section`, `composer-button` and `message-check`) without its `mount` function. */
 export interface ViewContributionDeclaration {
   readonly point: "sidebar-widget" | "thread-details-widget" | "right-panel-tab";
   readonly id: ContributionId;
@@ -186,6 +220,22 @@ export interface ComposerButtonDeclaration {
   readonly title: Title;
   readonly order?: Order;
   readonly icon: SvgIcon;
+}
+
+/** How the choices look: as T3 Code's own neutral notices above the composer, or as its warnings. */
+export const CHOICES_TONES = ["neutral", "warning"] as const;
+export type ChoicesTone = (typeof CHOICES_TONES)[number];
+
+/** A message check contribution without its `check` function and its `mount` function, which draws the choices. */
+export interface MessageCheckDeclaration {
+  readonly point: "message-check";
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  /** What the composer says while the check runs, such as `Checking the budget`. */
+  readonly progress: Title;
+  /** Defaults to `neutral`. */
+  readonly tone?: ChoicesTone;
 }
 
 /** A text thread field without its `observe` function. */
@@ -254,7 +304,7 @@ export interface ChoiceFieldDeclaration {
   readonly choices: readonly FieldChoice[];
 }
 
-export type ContributionDeclaration = ViewContributionDeclaration | SidebarPageDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
+export type ContributionDeclaration = ViewContributionDeclaration | SidebarPageDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | MessageCheckDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
 
 /** A plugin definition without its functions. */
 export interface PluginDeclaration {
@@ -348,6 +398,8 @@ export const SIDEBAR_PAGE_MEMBERS = ["point", "id", "title", "order", "icon"] as
 export const SETTINGS_SECTION_MEMBERS = ["point", "id", "title", "order", "manages"] as const;
 /** The members a ComposerButtonDeclaration has. The schema allows no others. */
 export const COMPOSER_BUTTON_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
+/** The members a MessageCheckDeclaration has. The schema allows no others. */
+export const MESSAGE_CHECK_MEMBERS = ["point", "id", "title", "order", "progress", "tone"] as const;
 /** The members a ChoiceFieldDeclaration has. The schema allows no others. */
 export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "icon", "singular", "plural", "valueType", "capabilities", "choices"] as const;
 /** The members a FieldChoice has. The schema allows no others. */

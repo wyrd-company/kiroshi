@@ -19,7 +19,7 @@ import {
   hostView,
   threadKey,
 } from "../src/index.ts";
-import type { ComposerButtonHost, ContributionHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
+import type { ComposerButtonHost, ContributionHost, MessageCheckHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
 import companion, { COMPANION_PLUGIN_ID, syntheticTurns } from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic, { SYNTHETIC_PLUGIN_ID, syntheticStatus } from "../fixtures/synthetic-plugin.ts";
@@ -29,7 +29,7 @@ import type { FakeElement } from "./support/fake-dom.ts";
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 
 const registry = createRegistry([
-  { source: "fixtures/synthetic-plugin.ts", definition: synthetic },
+  { source: "fixtures/synthetic-plugin.ts", definition: synthetic, granted: ["message.check"] },
   { source: "fixtures/synthetic-companion.ts", definition: companion },
 ]);
 
@@ -63,6 +63,16 @@ const scopes: { readonly [P in ViewPointId]: readonly [unknown, unknown] } = {
     { thread: threadA, project: null, isServerThread: true },
     { thread: threadB, project: null, isServerThread: false },
   ],
+  "message-check": [
+    { thread: threadA, project: null, isServerThread: true, limitReached: true, message: null },
+    {
+      thread: threadA,
+      project: null,
+      isServerThread: true,
+      limitReached: false,
+      message: { messageId: "message-1", thread: threadA, project: { environmentId: "env-a", projectId: "project-1" }, isServerThread: true, providerInstanceId: "codex", model: "gpt", delivery: "queue" },
+    },
+  ],
 };
 
 const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } = {
@@ -72,15 +82,21 @@ const expectedText: { readonly [P in ViewPointId]: readonly [string, string] } =
   "right-panel-tab": ["thread env-a/thread-1; project none; server; visible", "thread env-a/thread-1; project none; server; hidden"],
   "settings-section": ["settings {}; 0 conflicts; 1/1 targets active", 'settings {"greeting":"hello"}; 0 conflicts; 0/1 targets active'],
   "composer-button": ["thread env-a/thread-1; project none; server", "thread env-b/thread-1; project none; draft"],
+  "message-check": ["thread env-a/thread-1; project none; server; no message; limit", "thread env-a/thread-1; project none; server; queue message-1"],
 };
 
-function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & ComposerButtonHost & SettingsSectionHost & ContributionHost {
+function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & ComposerButtonHost & MessageCheckHost & SettingsSectionHost & ContributionHost {
   return {
     reportError: (message) => log.push(`reportError ${message}`),
     openThread: (thread) => log.push(`openThread ${threadKey(thread)}`),
     openPage: (pageId, location) => log.push(`openPage ${pageId} ${JSON.stringify(location ?? {})}`),
     navigate: (location, options) => log.push(`navigate ${JSON.stringify(location)} ${JSON.stringify(options ?? {})}`),
     close: () => log.push("close"),
+    show: (options) => log.push(`show ${JSON.stringify(options ?? {})}`),
+    send: async (options) => {
+      log.push(`send ${JSON.stringify(options)}`);
+      return { ok: true };
+    },
     updateSettings: async (patch) => {
       log.push(`updateSettings ${JSON.stringify(patch)}`);
       return { ok: false, code: "revision_conflict", message: "Changed elsewhere." };

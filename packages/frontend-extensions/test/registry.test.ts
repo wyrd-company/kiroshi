@@ -30,7 +30,7 @@ const plugin = (pluginId: string, contributions: unknown[], ...version: [unknown
 describe("synthetic fixtures", () => {
   it("register every extension point with no diagnostics", () => {
     const registry = createRegistry([
-      { source: "fixtures/synthetic-plugin.ts", definition: synthetic },
+      { source: "fixtures/synthetic-plugin.ts", definition: synthetic, granted: ["message.check"] },
       { source: "fixtures/synthetic-companion.ts", definition: companion },
     ]);
     assert.deepEqual(registry.diagnostics, []);
@@ -173,6 +173,25 @@ describe("contract versions", () => {
     const registry = createRegistry([{ source: "test", definition: plugin("p", [button], "1.2") }]);
     button.icon = "changed";
     assert.equal(registry.contributions("composer-button")[0]?.icon, icon);
+  });
+
+  it("offers message-check only from 1.3, and leaves it out unless the user approved it", () => {
+    const check = { point: "message-check", id: "check", title: "Check", progress: "Checking", check: () => ({ action: "send" }), mount() {} };
+    const widget = { point: "sidebar-widget", id: "widget", title: "Widget", mount() {} };
+    const early = createRegistry([{ source: "test", definition: plugin("p", [check], "1.2"), granted: ["message.check"] }]);
+    assert.match(early.diagnostics[0]?.message ?? "", /needs contractVersion 1\.3/);
+    assert.equal(checkIntegration({ point: "message-check", contractVersion: "1.2" }).ok, false);
+
+    for (const granted of [undefined, [], ["thread.read", "message.check:other"]]) {
+      const without = createRegistry([{ source: "test", definition: plugin("p", [check, widget], "1.3"), ...(granted ? { granted } : {}) }]);
+      assert.deepEqual(without.diagnostics, []);
+      assert.equal(without.isEmpty("message-check"), true);
+      assert.equal(without.find("message-check", "p", "check"), undefined);
+      assert.equal(without.contributions("sidebar-widget").length, 1, "the rest of the plugin works");
+    }
+    const [registered] = createRegistry([{ source: "test", definition: plugin("p", [check], "1.3"), granted: ["message.check"] }]).contributions("message-check");
+    assert.equal(registered?.check, check.check);
+    assert.deepEqual([registered?.progress, registered?.tone], ["Checking", "neutral"]);
   });
 
   it("asks how a page and a field are shown from 1.3, and loads the ones written before it as they are", () => {
@@ -412,7 +431,7 @@ describe("integration declarations", () => {
       ok: false,
       code: "unknown-extension-point",
       message:
-        'extension point "toolbar" is not one of sidebar-widget, sidebar-page, thread-details-widget, right-panel-tab, thread-field, settings-section, composer-button',
+        'extension point "toolbar" is not one of sidebar-widget, sidebar-page, thread-details-widget, right-panel-tab, thread-field, settings-section, composer-button, message-check',
     });
     assert.equal(checkIntegration(null).ok, false);
   });

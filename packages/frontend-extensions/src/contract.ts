@@ -6,13 +6,18 @@
 import type {
   ActiveTarget,
   BooleanFieldDeclaration,
+  CheckedMessage,
   ChoiceFieldDeclaration,
   ComposerButtonDeclaration,
   ComposerButtonScope,
   ContractVersion,
+  ExtensionPointId,
   FieldChoice,
   FieldEntry,
   Identifier,
+  MessageCheckDeclaration,
+  MessageCheckScope,
+  MessageVerdict,
   NumberFieldDeclaration,
   PageLocation,
   PluginDeclaration,
@@ -38,7 +43,12 @@ export const CONTRACT_VERSION = "1.3" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
+/** How long the checks of a message may take together. Then the message is sent. */
+export const MESSAGE_CHECK_TIMEOUT_MS = 2_000;
 export const PAGE_ROUTE_PREFIX = "/kiroshi";
+
+/** The access a contribution at a point needs. Without it the registry leaves the contribution out. */
+export const POINT_ACCESS: Partial<Record<ExtensionPointId, string>> = { "message-check": "message.check" };
 
 export interface ScopeByPoint {
   readonly "sidebar-widget": SidebarWidgetScope;
@@ -47,6 +57,7 @@ export interface ScopeByPoint {
   readonly "right-panel-tab": RightPanelTabScope;
   readonly "settings-section": SettingsSectionScope;
   readonly "composer-button": ComposerButtonScope;
+  readonly "message-check": MessageCheckScope;
 }
 
 // Host calls available to a contribution
@@ -199,6 +210,54 @@ export interface ComposerButtonHost extends ContributionHost {
   close(): void;
 }
 
+export interface ShowChoicesOptions {
+  /**
+   * Takes away T3 Code's own notice of a reached usage limit while the choices show. Set it when your
+   * service refused the thread's last turn, and leave it out when the provider itself did.
+   */
+  readonly replacesLimitNotice?: boolean;
+}
+
+/** A model of any provider instance on the thread's T3 Code server. */
+export interface ModelChoice {
+  readonly providerInstanceId: Identifier;
+  readonly model: Identifier;
+}
+
+export interface SendMessageOptions {
+  /** The message the user chose for. The host refuses when the composer no longer keeps that one. */
+  readonly messageId: Identifier;
+  /** The model to send it with instead. Name it, or its provider, in the choice the user presses. */
+  readonly model?: ModelChoice;
+}
+
+export type SendMessageResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason:
+        /** The composer no longer keeps this message: it was sent, edited, closed or sent again. */
+        | "no-message"
+        /** The user has pressed nothing in the choices since the message was kept, so nobody chose this. */
+        | "no-choice"
+        /** T3 Code cannot send the message with that model. The draft is still kept. */
+        | "model-unavailable"
+        /** T3 Code took no message, as while its server is away, and says why. The draft is still kept. */
+        | "not-sent"
+        /** The contribution was no longer mounted. */
+        | "disposed";
+    };
+
+/** It has no call that reads or changes the message, because a check learns nothing of what a message says. */
+export interface MessageCheckHost extends Omit<ContributionHost, "readComposerText" | "insertComposerText"> {
+  /** Shows the choices without a message, as for a thread whose last turn your service refused. */
+  show(options?: ShowChoicesOptions): void;
+  /** Takes the choices away. A kept message stays in the composer, unsent. */
+  close(): void;
+  /** Sends the kept message, with the ID the check got, for what the user pressed in the choices. Never rejects. */
+  send(options: SendMessageOptions): Promise<SendMessageResult>;
+}
+
 export interface SettingsUpdateOptions {
   /** Setting keys to remove from the user's personal layers in the same revision as the patch. */
   readonly reset?: readonly string[];
@@ -241,6 +300,7 @@ export interface HostByPoint {
   readonly "right-panel-tab": RightPanelTabHost;
   readonly "settings-section": SettingsSectionHost;
   readonly "composer-button": ComposerButtonHost;
+  readonly "message-check": MessageCheckHost;
 }
 
 // View contributions
@@ -338,6 +398,22 @@ export type ThreadFieldContribution =
   | BooleanFieldContribution
   | ChoiceFieldContribution;
 
+// Message checks
+
+export interface MessageCheckContext extends Pick<FieldContext, "callOperation" | "activeTargets" | "getSettings"> {
+  /** Aborted once the answer no longer counts: when it was given, or came too late, or the user took the message back. */
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Its `check` runs for each message a person sends, before the message leaves the composer. Its `mount`
+ * draws the choices, and runs once for each thread the composer shows, whether or not they are visible.
+ */
+export interface MessageCheckContribution extends ViewContribution<"message-check">, Pick<MessageCheckDeclaration, "progress" | "tone"> {
+  /** The message is sent when this throws, rejects, or has not answered within MESSAGE_CHECK_TIMEOUT_MS. */
+  check(message: CheckedMessage, context: MessageCheckContext): MessageVerdict | PromiseLike<MessageVerdict>;
+}
+
 // Plugin definitions
 
 export type Contribution =
@@ -347,6 +423,7 @@ export type Contribution =
   | RightPanelTabContribution
   | SettingsSectionContribution
   | ComposerButtonContribution
+  | MessageCheckContribution
   | ThreadFieldContribution;
 
 export type ContributionOf<P extends Contribution["point"]> = Extract<Contribution, { readonly point: P }>;
