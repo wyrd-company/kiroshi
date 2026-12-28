@@ -72,8 +72,8 @@ const OBSTACLES = {
 /**
  * The form that sets up a required plugin: the settings the team asks for, the person's other own ones,
  * what has to be repaired before a save, and what the plugin will be able to do. It saves in one revision,
- * and approves only when the Controller then says that no setting is missing. `onFinished` is called once
- * the Controller says that the setup is finished. `children` stand beside the form's button.
+ * and approves only when the Controller then says that no setting is missing, and the session is still the one
+ * in which the person decided it. `onFinished` is called once the Controller says that the setup is finished. `children` stand beside the form's button.
  */
 export function SetupForm({ plugin, activation, settings, onFinished, children }: {
   plugin: InstalledPlugin;
@@ -110,6 +110,7 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
     // A half-filled row of two inputs says so itself, and would be left out of the save.
     const incomplete = box.current?.querySelector<HTMLElement>("[aria-invalid=true][aria-describedby$='-error']");
     if (incomplete) return incomplete.focus();
+    const same = controls.session();
     const now = formOf(controls.getState(), pluginId, user);
     const refuse = (missing: readonly string[], why: typeof obstacle = null) => {
       setSkipped(missing);
@@ -118,10 +119,14 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
     };
     if (now.unanswered.length > 0) return refuse(now.unanswered);
     setObstacle(null);
-    if (!(await controls.save(pluginId, now.shown))) return refuse([], controls.getState().drafts[pluginId] === undefined ? "overtaken" : null);
+    const saved = await controls.save(pluginId, now.shown);
+    if (!same()) return;
+    if (!saved) return refuse([], controls.getState().drafts[pluginId] === undefined ? "overtaken" : null);
     // Only the Controller knows what the owner asks for now, and which saved values that refuses.
     const progress = async () => {
-      if (!(await controls.reload())) {
+      const loaded = await controls.reload();
+      if (!same()) return undefined;
+      if (!loaded) {
         refuse([], "unchecked");
         return undefined;
       }

@@ -156,6 +156,8 @@ export interface PluginSettingsController {
   discard(pluginId: string): void;
   /** Approves permissions for the user, or takes the approval back, all in one request. Resolves to whether it did. */
   setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<boolean>;
+  /** Answers how to tell whether the session of now is still the one, for a task that takes several requests. */
+  session(): () => boolean;
   hostCalls(pluginId: string): PluginSettingsHostCalls;
 }
 
@@ -628,6 +630,11 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       } catch (error) {
         return fail(error instanceof Error ? error.message : "The permission could not be changed.");
       }
+    },
+
+    session() {
+      const session = sessionSequence;
+      return () => session === sessionSequence;
     },
 
     hostCalls(pluginId) {
