@@ -54,14 +54,14 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 });
 
 /** T3 Code's dictation, for a test that speaks: while it runs, a send waits for the words. */
-const dictation = vi.hoisted(() => ({ on: false, said: undefined as ((words: string) => void) | undefined }));
+const dictation = vi.hoisted(() => ({ on: false as false | "message" | "comment", said: undefined as ((words: string) => void) | undefined }));
 vi.mock("../../speech/useEnvironmentSpeechInput", async (importOriginal) => {
   const actual = await importOriginal<typeof Speech>();
   return {
     ...actual,
     useEnvironmentSpeechInput: (input: Parameters<typeof actual.useEnvironmentSpeechInput>[0]) => {
       const speech = actual.useEnvironmentSpeechInput(input);
-      return dictation.on ? { ...speech, blocksSubmission: true, submitAfterDictation: (said: (words: string) => void) => void (dictation.said = said) } : speech;
+      return dictation.on === (input.ownerKey.includes("citation") ? "comment" : "message") ? { ...speech, blocksSubmission: true, submitAfterDictation: (said: (words: string) => void) => void (dictation.said = said) } : speech;
     },
   };
 });
@@ -558,7 +558,7 @@ describe("a turn that began while the message waited", () => {
     ["for the turn before, by a person who has left the thread since", true, true],
   ])("does not get a message that was dictated %s", async (_, inTurn, leaves) => {
     await using app = await open(inTurn ? { histories: { shipping: running() } } : {});
-    dictation.on = true;
+    dictation.on = "message";
     await send("Said and not typed");
     await vi.waitFor(() => expect(dictation.said).toBeDefined());
     if (inTurn) endTurn();
@@ -768,6 +768,65 @@ describe("a message of the queue and of a turn in progress", () => {
     verdict.resolve({ action: "ask" });
     await settle();
     expect(drawn()).toBe(0);
+  });
+});
+
+describe("a comment on a quoted answer", () => {
+  /** Quotes the answer on the page, as a person does. */
+  const comment = async (text: string) => {
+    await page.getByText("Answer 0 for shipping.").tripleClick();
+    await page.getByRole("button", { name: "Cite selection in composer" }).click();
+    await page.getByRole("textbox", { name: "Comment on selected text" }).click();
+    await cdp().send("Input.insertText", { text });
+  };
+  const sendButton = () => page.getByRole("dialog", { name: "Edit citation comment" }).getByRole("button", { name: /^Send/u });
+
+  it.each(["Send", "the shortcut"])("is asked about before its message goes with %s, however long the check takes", async (how) => {
+    await using app = await open();
+    const verdict = Promise.withResolvers<MessageVerdict>();
+    app.example.answer = () => verdict.promise;
+    await comment("Do this one first");
+    if (how === "Send") await sendButton().click();
+    else await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect.element(page.getByText("Checking the allowance")).toBeVisible();
+    expect(app.example.checked).toEqual([expect.objectContaining({ delivery: "new-turn", thread: { environmentId: ENVIRONMENT_ID, threadId: "shipping" } })]);
+    await settle();
+    expect(messages()).toEqual([]);
+    verdict.resolve({ action: "ask" });
+    await expect.element(choice("Send and wait")).toBeVisible();
+    expect(draftOf()?.prompt).toContain("comment=Do+this+one+first");
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(messages()).toHaveLength(1));
+    expect(messages()[0]).toMatchObject({ messageId: app.example.checked[0]!.messageId, ...OF_ITS_OWN });
+    expect(messages()[0]!.text).toContain("comment=Do+this+one+first");
+    await settle();
+    expect(app.example.checked).toHaveLength(1);
+  });
+
+  it("joins the turn in progress with the message, and is asked about beside it", async () => {
+    await using app = await open({ histories: { shipping: running() } });
+    await comment("Do this one first");
+    await sendButton().click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining({ deliveryIntent: "steer" })]));
+    expect(app.example.checked[0]?.delivery).toBe("running-turn");
+    await expect.element(choice("+5")).toBeVisible();
+  });
+
+  it("joins no turn that began while it was dictated", async () => {
+    await using app = await open();
+    await comment("Do this");
+    dictation.on = "comment";
+    await cdp().send("Input.insertText", { text: " one" });
+    await sendButton().click();
+    await vi.waitFor(() => expect(dictation.said).toBeDefined());
+    await beginTurn();
+    expect(app.example.checked).toEqual([]);
+    dictation.on = false;
+    dictation.said!("Do this one first");
+    await vi.waitFor(() => expect(app.example.checked.map(({ delivery }) => delivery)).toEqual(["queue"]));
+    await choice("Queue and wait").click();
+    await vi.waitFor(() => expect(messages()).toEqual([expect.objectContaining(OF_ITS_OWN)]));
+    expect(messages()[0]).not.toHaveProperty("deliveryIntent");
   });
 });
 

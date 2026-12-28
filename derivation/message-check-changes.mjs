@@ -8,6 +8,8 @@ const FANOUT = `${CHAT}chatViewSend.ts`;
 const SIDE = `${CHAT}useSideChat.ts`;
 const HELD = `${CHAT}preparingComposerImages.ts`;
 const COMPOSER = `${CHAT}ChatComposer.tsx`;
+const COMMENT = `${CHAT}AssistantCitationCommentEditor.tsx`;
+const ACTIONS = "apps/web/src/components/composerContextActions.ts";
 const VIEW = "apps/web/src/components/ChatView.tsx";
 
 const edit = (id, file, reason, anchor, mode, text) => ({
@@ -319,16 +321,66 @@ export function readSideChatTry(
     '  if (images.length > 0) {\n    takeMessageBack(targetKey);\n    heldSends.get(targetKey)?.({ status: "cancelled" });\n'),
   edit("composer-import", COMPOSER, "Import the choices.",
     'import { KiroshiComposerButtons } from "../../kiroshi/host/ComposerButtons";\n', "after",
-    'import { KiroshiMessageChecks } from "../../kiroshi/message-check/MessageChecks";\nimport { whileDictating } from "../../kiroshi/message-check/delivery";\nimport type { ChosenSend } from "../../kiroshi/message-check/send";\nimport { endAskedMessage, useMessageBeingChecked } from "../../kiroshi/message-check/state";\n'),
+    'import { KiroshiMessageChecks } from "../../kiroshi/message-check/MessageChecks";\nimport { modeOfComment, whileDictating } from "../../kiroshi/message-check/delivery";\nimport type { ChosenSend } from "../../kiroshi/message-check/send";\nimport { endAskedMessage, useMessageBeingChecked } from "../../kiroshi/message-check/state";\n'),
   edit("composer-send-type", COMPOSER, "Let a choice send the message it was made for.",
     "  onSend: (\n    e?: { preventDefault: () => void },\n    dispatchMode?: ComposerDispatchMode,\n    submissionIntent?: ComposerSubmissionIntent,\n  ) => void;\n", "replace",
     "  onSend: (\n    e?: { preventDefault: () => void },\n    dispatchMode?: ComposerDispatchMode,\n    submissionIntent?: ComposerSubmissionIntent,\n    directAnnotation?: undefined,\n    detachedOverride?: undefined,\n    kiroshiChosen?: ChosenSend,\n  ) => void;\n"),
   edit("composer-dictating", COMPOSER, "Remember the turn that a message was sent to while it is still being dictated.",
     "      const capturedSubmissionTarget = submissionTarget;\n", "after",
-    `      const kiroshiMode = whileDictating(
-        routeKind === "server" && activeThreadId ? { environmentId, threadId: activeThreadId } : null,
-      );
+    "      const kiroshiMode = kiroshiDictates();\n"),
+  edit("composer-dictates", COMPOSER, "Read the turn in progress for a message, or a comment that is sent with one, that is still being dictated.",
+    "  const composerContextActionsBase = {\n", "before",
+    `  const kiroshiDictates = () =>
+    whileDictating(
+      routeKind === "server" && activeThreadId ? { environmentId, threadId: activeThreadId } : null,
+    );
 `),
+  edit("composer-comment", COMPOSER, "Give the editor of a comment on a quoted answer the turn it is sent to.",
+    "    projectId: activeProjectId ?? undefined,\n    openFile: (fileId: string) => {\n", "replace",
+    "    projectId: activeProjectId ?? undefined,\n    kiroshiDictates,\n    openFile: (fileId: string) => {\n"),
+  edit("composer-comment-send", COMPOSER, "Never let a message with a dictated comment join a turn that began meanwhile.",
+    `  const submitCitationAndSend = () => {
+    return submitComposer(
+      undefined,
+      resolveComposerDispatchMode({
+        running: phase === "running" || phase === "connecting",
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      }),
+    );
+`, "replace",
+    `  const submitCitationAndSend = () => {
+    return submitComposer(
+      undefined,
+      modeOfComment(
+        resolveComposerDispatchMode({
+          running: phase === "running" || phase === "connecting",
+          alternateModifier: false,
+          activeTurnDefault: followUpBehavior,
+          canSteer,
+        }),
+      ),
+    );
+`),
+  edit("comment-actions-import", ACTIONS, "Import the type of what keeps a comment's turn.",
+    'import { createContext, type MouseEvent } from "react";\n', "after",
+    '\nimport type { ModeOnceWritten } from "../kiroshi/message-check/delivery";\n'),
+  edit("comment-actions", ACTIONS, "Pass what keeps the turn that a comment is sent to.",
+    "  projectId?: ProjectId | undefined;\n", "after",
+    "  kiroshiDictates?: () => ModeOnceWritten;\n"),
+  edit("comment-import", COMMENT, "Import what keeps a comment's turn.",
+    'import { ComposerContextActionsContext } from "../composerContextActions";\n', "after",
+    'import { sendComment } from "../../kiroshi/message-check/delivery";\n'),
+  edit("comment-context", COMMENT, "Read what keeps the turn that the comment is sent to.",
+    "  const { environmentId, projectId } = use(ComposerContextActionsContext);\n", "replace",
+    "  const { environmentId, projectId, kiroshiDictates } = use(ComposerContextActionsContext);\n"),
+  edit("comment-press", COMMENT, "Remember the turn when the person presses Send, before the last words are there.",
+    "  const submitAndSend = () => {\n", "after",
+    "    const kiroshiMode = kiroshiDictates?.();\n"),
+  edit("comment-send", COMMENT, "Send the message to the turn the person sent it to.",
+    "        (onSubmitAndSend ?? onSubmit)(text);\n", "replace",
+    "        sendComment(kiroshiMode, () => (onSubmitAndSend ?? onSubmit)(text));\n"),
   edit("composer-dictated", COMPOSER, "Never let a dictated message join a turn that began meanwhile.",
     "          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true });\n", "replace",
     "          submitComposerRef.current(kiroshiMode(dispatchMode), sendIntent, { afterDictation: true });\n"),

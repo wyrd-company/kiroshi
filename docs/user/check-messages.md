@@ -136,6 +136,6 @@ Draw again whenever something changes, and call `host.close()` when there is not
 - **A message that waited gets a turn of its own.** When another turn has begun by the time the user chooses, the message goes into the queue behind it. It never joins that turn.
 - **`thread` is where the message goes,** also for a side chat that T3 Code tries again after a lost connection. When that changes before the user chooses, you are asked again.
 - **Several plugins can ask.** The user answers one after the other.
-- **Every way of sending from the message box is checked:** the first message of a new thread and of a side chat, and each message when the user picked several models. Answers to an agent's question, feedback on an approval, and edits to a message that is already in the queue are not messages. Messages from T3 Code's mobile app, its command line, workflows and agents do not pass through this message box.
+- **Every way of sending from the message box is checked:** the first message of a new thread and of a side chat, each message when the user picked several models, and one that is sent from the comment on a quoted answer. Answers to an agent's question, feedback on an approval, and edits to a message that is already in the queue are not messages. Messages from T3 Code's mobile app, its command line, workflows and agents do not pass through this message box.
 
 A check is a help for the user, and no lock: enforce a rule where the work runs.
