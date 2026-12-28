@@ -53,9 +53,33 @@ When something changed while you were reading, such as a server that joined, not
 
 A plugin waits for you in a place that begins to fit it later, such as after you update that server's Node.js, and on an installation that starts to run a Controller and an Agent together, because the plugin's code can then read what both keep.
 
-**Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version and where its package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
+**Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version, a newer one when there is one, and where the package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
 
-To install a newer version, or a package from a local folder or another registry, open **Advanced** and choose **Plugin packages**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
+### Update a plugin
+
+![Updating the plugin Issue Links: choosing Update to 1.3.0 on the start page, reading what is new, and choosing Update to 1.3.0, until the new version runs on the Controller and two servers](assets/controller-update-plugin.gif)
+
+The recording chooses **Update to 1.3.0** beside Issue Links on the start page, reads what is new and what the new version can do, and chooses **Update to 1.3.0** below it. The plugin's page then shows the new version running on the Kiroshi Controller and on two servers.
+
+Kiroshi looks for a newer version of each plugin that came from npm when it starts, every six hours, and when a service owner opens the start page. Only service owners are told.
+
+![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
+
+1. On **Plugins**, choose **Update to** with the version beside the plugin.
+2. Read **What's new**, which the plugin's author wrote, and **What it can do**. A new permission is asked of each user who uses the plugin. The plugin waits for each of them until they approve it, and updating approves it for you.
+3. Choose **Update to** with the version. Each place installs the new version, and calls that are running finish on the old one. There is no way back to the version before.
+
+![The page for an update, with what is new, a new permission and what the code can read](assets/controller-update-plugin.png)
+
+When the new version does not fit your setup, the page says so and nothing changes until you decide:
+
+- **A server cannot run it.** The page names the server and what it lacks. Update that server, or choose **Stop on** the server **and update** to stop the plugin there and update it everywhere else. A plugin that ran everywhere then runs only in the places that are left, and you choose servers you add later on its page. When one of your own [policies](#2-bind-plugins-to-targets-with-policies) runs the plugin there, change that policy first.
+- **It does not accept some of your team settings.** Under **Your team settings**, remove each one or set another value. They are published with the update.
+- **npm does not answer, or the new version's code does not start.** The installed version keeps working.
+
+![The page for an update that the server build box cannot run, because its Node.js is too old](assets/controller-update-unfit.png)
+
+To install a package from a local folder or another registry, or a newer version of one, open **Advanced** and choose **Plugin packages**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
 
 ### Add a plugin through the API
 
@@ -98,9 +122,48 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
 
 When an Agent joined or anything else changed what the plugin exposes, Kiroshi refuses with `exposure_unconfirmed` and answers with the list as it is. When only the assignment or the team base changed, it refuses with `revision_conflict`. Stage the package again, and review it. Users who are signed in get the plugin at once, and each of them approves its permissions.
 
-To add a newer version of an installed plugin, stage it and add it the same way. A plugin that is required already keeps the settings you ask for and whether they come first, when you send `"required"` again and in any request with an API version before `1.3`. With `1.3`, `"on"` and `"off"` lift the requirement. To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
+To install a newer version of a plugin, [update it](#update-a-plugin-through-the-api), which leaves alone who uses it and what you require. Adding it again sets both anew. A plugin that is required already keeps the settings you ask for and whether they come first, when you send `"required"` again and in any request with an API version before `1.3`. With `1.3`, `"on"` and `"off"` lift the requirement.
+
+To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
 
 A plugin that begins to fit an Agent later waits there as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
+
+### Update a plugin through the API
+
+`GET /api/plugins` gives each plugin its `update`, the newer version and when it was published, or `null`. On the event WebSocket, an API `1.3` connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when a newer version is found.
+
+1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}` with `Kiroshi-Api-Version: 1.3`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the permissions it adds and removes, how many people have to approve something, what its code can read, the places it cannot run in as `blocked`, and the team settings it does not accept as `conflicts`.
+2. **Install it (`POST /api/plugins/update`):** send the members of the table. The version is trusted and pinned, and its added required permissions are approved for you, as one change.
+
+```sh
+curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
+  -H "Kiroshi-Api-Version: 1.3" \
+  -H "Authorization: Bearer <owner-session>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "requestId": "update-notes",
+    "stagedId": "<staged-id>",
+    "confirm": [{
+      "pluginId": "example.notes",
+      "version": "1.1.0",
+      "target": { "kind": "controller" },
+      "runtime": "javascript",
+      "reach": { "kind": "account", "stores": ["controller"] }
+    }],
+    "expectedRevision": 7,
+    "expectedBaseRevision": 2
+  }'
+```
+
+| Member | What to send |
+| --- | --- |
+| `requestId`, `stagedId` | As for adding a plugin. Use a `requestId` for one request only, whether it adds or updates |
+| `places` | Where the plugin runs from now on, as for adding a plugin. Needed when the staged version has a `blocked` place. Without it, the plugin runs where it did |
+| `base` | The team settings to publish with the update: `layer`, and `schemas`, `required`, `locked` and `owner` when they change. Without it, they stay |
+| `confirm` | The `exposure` of each of the staged version's `places` where the plugin will run, in their order |
+| `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
+
+Kiroshi refuses the update as it refuses adding a plugin, and with `incompatible_upgrade` when the version is not newer, when it leaves a place that `places` does not give up (naming each), or when it does not accept the team settings (with the `conflicts`). The installed version keeps running after every refusal.
 
 ### Trust a version without running it
 
@@ -110,6 +173,7 @@ A plugin that begins to fit an Agent later waits there as `exposure_unconfirmed`
 
 - **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
 - **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
+- **A version that is not meant for a place it runs on,** such as one for the Controller alone while the plugin also runs on servers (`incompatible_upgrade`, naming each Agent). Choose where the plugin runs first, or update it on its page, which asks you.
 - **A version whose settings schema contradicts the latest team base** (`incompatible_upgrade`): a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer names the conflict.
 
 ## 2. Bind plugins to targets with policies

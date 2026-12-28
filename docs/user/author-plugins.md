@@ -180,3 +180,23 @@ Call backend operations through `host.callOperation(operationName, { target, inp
 ## 4. Validate against the published schemas
 
 Validate your `package.json`, frontend contribution declarations, and API payloads against the published JSON Schemas in [Contracts and JSON Schemas](contracts-and-schemas.md), then stage and bind the package locally on a development Controller as described in [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md).
+
+## 5. Publish it, and tell owners what is new
+
+Add the keyword `kiroshi-plugin` to your `package.json`, so service owners find the plugin under **Add plugin**, and publish it on npm. When you publish a newer version under the `latest` tag, Kiroshi offers it to the owners who installed the plugin from npm.
+
+Pack a `CHANGELOG.md` with a heading for each version. Before an update, an owner reads the sections between their version and yours:
+
+```markdown
+## 1.1.0
+
+- Notes can be pinned to a thread.
+
+## 1.0.1
+
+- Fixes notes that lost their line breaks.
+```
+
+The version can stand in brackets, after a `v`, or before a date, as in `## [1.1.0] - 2026-12-27`. Headings, lists, bold text, code and `https` links are drawn. Everything else shows as you wrote it.
+
+An update changes the plugin for everyone at once and has no way back, so a new version has to read the data that earlier ones stored. A new required permission stops the plugin for each user until they approve it.

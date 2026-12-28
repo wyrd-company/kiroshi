@@ -7,6 +7,10 @@ assets:
   - assets/controller-plugins.png
   - assets/controller-people.png
   - assets/controller-servers.png
+  - assets/controller-update-plugin.gif
+  - assets/controller-update-plugin.png
+  - assets/controller-update-unfit.png
+  - assets/controller-updates.png
   - assets/demo.gif
   - assets/plugin-on-your-server.gif
   - assets/settings-plugin.png
