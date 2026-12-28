@@ -16,7 +16,7 @@ Choose **Sign in**, in the line at the bottom of the sidebar or in **Settings �
 
 The first time on a computer, and when the account changes, T3 Code asks whether to continue as that person. Choose **That's not me** when it is somebody else's.
 
-You stay signed in for 30 days, or for as long as your service owner chose, also when you close Desktop. Chats, tools and every other setting work without signing in. **Sign out** in **Settings → Plugins** ends the session and removes your plugins from the window.
+You stay signed in for 30 days, or for as long as your service owner chose, also when you close Desktop. Chats, tools and every other setting work without signing in, unless your team put [a setup before everything else](#when-the-setup-comes-before-everything-else). **Sign out** in **Settings → Plugins** ends the session and removes your plugins from the window.
 
 ### When T3 Code does not open
 
@@ -77,6 +77,27 @@ Kiroshi keeps your details for you, not for one computer. On another computer, s
 T3 Code asks once on each computer, however many windows you have open. It asks again when your team requires something more, and then the form has what you entered before. A plugin that your team requires has no switch. When you choose **Stop allowing** on its page, it stops for you, and T3 Code offers to set it up again.
 
 **Settings to repair** in the form lists settings of yours that do not suit your team's, also of another plugin. Change each one or choose **Undo my change**. **Allow and finish** saves them together with your details.
+
+### When the setup comes before everything else
+
+![A form covers a thread with an unsent message. It takes an SSH public key, and after Allow and finish the thread is there again with the message](assets/setup-first.gif)
+
+A service owner can put a plugin's setup before everything else in T3 Code. A screen then covers the window until you have finished. It can come while you work. Everything beneath goes on: turns and terminals run, unsent messages stay, and an approval or a question waits for you.
+
+1. When you are not signed in, choose **Sign in**. Your browser opens your identity provider and brings you back.
+2. Fill in **Your details** and choose **Allow and finish**, as [above](#set-up-a-plugin-that-your-team-requires). With several plugins, the next one follows, and the screen says how many are left.
+3. The screen goes away, and you are where you were.
+
+A thread in its own window is covered as well and says that the setup is open in the main window. It comes back by itself.
+
+![The screen that sets up Git Identity, with the form, whose account is in use, and Restore Bundled Frontend at its lower edge](assets/setup-first.png)
+
+| When you cannot finish | What to do |
+| --- | --- |
+| Kiroshi does not answer | Choose **Go on without it**. T3 Code works without your plugins, and the screen comes back when Kiroshi answers. What you typed is still there |
+| Your identity provider cannot be reached, or something else is in the way | Choose **Restore Bundled Frontend**, in Desktop. T3 Code opens without Kiroshi, on the same thread. To return, choose **View → Use Custom Frontend…** and enter the address of your team's Kiroshi |
+| It is somebody else's account | Choose **Sign out**, then sign in as yourself |
+| You are a service owner and want to change this | Choose **Change who uses it**. Your browser opens the plugin's **People** page |
 
 ## Turn a plugin on or off
 

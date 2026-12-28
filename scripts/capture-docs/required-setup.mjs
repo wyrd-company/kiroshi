@@ -18,7 +18,7 @@ import { cleanups, PEOPLE, record, run, showPointer, signInFromSettings, sleep, 
 import { MESSAGE, writeMessage } from "./connect-server.mjs";
 
 const { values } = parseArgs({ strict: false, options: { build: { type: "string" } } });
-const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
+export const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 export const ID = "northwind.git-identity";
 export const PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample ben@laptop";
 
@@ -86,10 +86,10 @@ export async function startService() {
     controller,
     desktop: { origin: controller.origin, publicKey: loadIdentity(join(scratch, "state")).publicKey },
     signIn: (page, who) => signInFromSettings(page, team, who),
-    /** Adds the plugin as required. Everyone fills in what it suggests to ask for. */
-    async addRequired() {
+    /** Adds the plugin. When it is required, everyone fills in what it suggests to ask for. */
+    async add(use) {
       const { stagedId, places, revision, baseRevision } = await call("plugins/stage", { kind: "local", directory: gitIdentity(scratch) });
-      await call("plugins/add", { requestId: "add-git-identity", stagedId, places: "everywhere", use: "required", confirm: places.flatMap(({ exposure }) => (exposure ? [exposure] : [])), expectedRevision: revision, expectedBaseRevision: baseRevision });
+      await call("plugins/add", { requestId: "add-git-identity", stagedId, places: "everywhere", use, confirm: places.flatMap(({ exposure }) => (exposure ? [exposure] : [])), expectedRevision: revision, expectedBaseRevision: baseRevision });
     },
     /** Publishes another choice for everyone, beside what is there. */
     async publish(change) {
@@ -115,14 +115,31 @@ export async function openDesktop(service, who) {
 
 export const closeSettings = (page) => page.getByRole("dialog").getByRole("button", { name: "Close", exact: true });
 
-/** Records Ben being asked while the message is there, and setting the plugin up. `beforeFinish` runs when the form is filled in. */
-export async function recordSetup({ page, message }, service, file, beforeFinish) {
+/** Records what `run` does with the window, and fails unless the document, the thread and the message are as they were afterwards. */
+export async function recordInPlace({ page, message }, file, run) {
   const loaded = await page.evaluate(() => performance.timeOrigin);
   const address = page.url();
   const click = await showPointer(page);
-  await record(page, file, async () => {
+  await record(page, file, () => run(click));
+  await page.evaluate(() => document.getElementById("capture-pointer").remove());
+  const after = { loaded: await page.evaluate(() => performance.timeOrigin), address: page.url(), message: await message.innerText() };
+  if (after.loaded !== loaded || after.address !== address || after.message.trim() !== MESSAGE) throw new Error(`The window did not stay as it was: ${JSON.stringify(after)}`);
+}
+
+/** Takes a picture without the pointer, while a recording shows it. */
+export async function picture(page, file) {
+  const hide = (hidden) => page.evaluate((value) => (document.getElementById("capture-pointer").hidden = value), hidden);
+  await hide(true);
+  await page.screenshot({ path: file });
+  await hide(false);
+}
+
+/** Records Ben being asked while the message is there, and setting the plugin up. `beforeFinish` runs when the form is filled in. */
+export async function recordSetup(desktop, service, file, beforeFinish) {
+  const { page } = desktop;
+  await recordInPlace(desktop, file, async (click) => {
     await sleep(1_500);
-    await service.addRequired();
+    await service.add("required");
     const question = page.getByRole("alertdialog");
     await question.getByText("Your team uses Git Identity").waitFor();
     await sleep(3_000);
@@ -139,21 +156,12 @@ export async function recordSetup({ page, message }, service, file, beforeFinish
     await click(closeSettings(page));
     await sleep(2_000);
   });
-  await page.evaluate(() => document.getElementById("capture-pointer").remove());
-  const after = { loaded: await page.evaluate(() => performance.timeOrigin), address: page.url(), message: await message.innerText() };
-  if (after.loaded !== loaded || after.address !== address || after.message.trim() !== MESSAGE) throw new Error(`The window did not stay as it was: ${JSON.stringify(after)}`);
 }
 
 async function main() {
   const service = await startService();
   const desktop = await openDesktop(service, "ben");
-  const { page } = desktop;
-  await recordSetup(desktop, service, join(assets, "required-plugin.gif"), async () => {
-    const pointer = (hidden) => page.evaluate((value) => (document.getElementById("capture-pointer").hidden = value), hidden);
-    await pointer(true);
-    await page.screenshot({ path: join(assets, "required-plugin.png") });
-    await pointer(false);
-  });
+  await recordSetup(desktop, service, join(assets, "required-plugin.gif"), () => picture(desktop.page, join(assets, "required-plugin.png")));
   console.log(`Wrote required-plugin.gif and required-plugin.png to ${assets}`);
 }
 

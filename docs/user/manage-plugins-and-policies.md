@@ -111,8 +111,10 @@ The recording adds Commit Identity as **Required** using the suggested settings.
 
 1. On **Plugins**, open the plugin and choose **People**. You can also follow **Choose which ones are required** from **Each person's own** in **Settings**.
 2. In **Who uses it**, choose **Required**. In **What each person must fill in**, select the settings every person needs to provide. Kiroshi starts with the plugin's suggestions and shows how many people your choices would ask to set up the plugin.
-3. Leave **Remind them** selected if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen.
+3. Leave **Remind them** selected if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen. The guide for users shows [the screen and what helps when they cannot finish](use-plugins.md#when-the-setup-comes-before-everything-else).
 4. Choose **Save**. Kiroshi tells you who is asked and when. The **People** table shows who has finished and which settings or permissions are still missing. Return to the page to see updated progress.
+
+When you put a setup before everything else by mistake, open this page in a browser, choose **Remind them** and then **Save**. The windows that it covers are free at once.
 
 ![The People view for Commit Identity, showing what the owner requires and each person's setup progress](assets/controller-plugin-people.png)
 

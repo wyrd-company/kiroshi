@@ -192,10 +192,14 @@ export async function record(page, file, run) {
 /** Shows where the pointer is, which a page capture leaves out, and answers how to press something with it. */
 export async function showPointer(page) {
   await page.evaluate(() => {
-    const pointer = Object.assign(document.createElement("div"), { id: "capture-pointer" });
-    pointer.style.cssText = "position:fixed;z-index:2147483647;left:0;top:0;width:22px;height:22px;margin:-11px;border-radius:50%;background:rgb(37 99 235/.35);border:2px solid rgb(37 99 235);pointer-events:none";
+    // A popover, because a modal dialog lies above every other element. One that opens later needs it raised again.
+    const pointer = Object.assign(document.createElement("div"), { id: "capture-pointer", popover: "manual" });
+    pointer.style.cssText = "position:fixed;inset:auto;left:0;top:0;width:22px;height:22px;margin:-11px;padding:0;border-radius:50%;background:rgb(37 99 235/.35);border:2px solid rgb(37 99 235);pointer-events:none";
     addEventListener("mousemove", ({ clientX, clientY }) => Object.assign(pointer.style, { left: `${clientX}px`, top: `${clientY}px` }), true);
     document.body.append(pointer);
+    const raise = () => (pointer.hidePopover(), pointer.showPopover());
+    pointer.showPopover();
+    new MutationObserver((changes) => changes.some(({ target }) => target.localName === "dialog") && pointer.isConnected && raise()).observe(document.body, { subtree: true, attributeFilter: ["open"] });
   });
   await page.mouse.move(900, 500);
   return async (locator) => {
