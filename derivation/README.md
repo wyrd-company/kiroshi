@@ -109,8 +109,9 @@ Retention keeps the loaded document working. A new document request, such as Rel
 | [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The entry, the breadcrumb, the list of plugins and the account |
 | [`web/kiroshi/settings-search.ts`](web/kiroshi/settings-search.ts) | The Plugins list and installed plugin titles in Settings search |
 | [`web/kiroshi/plugin-page.tsx`](web/kiroshi/plugin-page.tsx) | A plugin's page: its switch, what it waits for, its settings, what it can do and where it runs |
-| [`web/kiroshi/required-setup.tsx`](web/kiroshi/required-setup.tsx) | A required plugin that is not set up: the form on its page, and the question and the sidebar line outside Settings |
+| [`web/kiroshi/required-setup.tsx`](web/kiroshi/required-setup.tsx) | The form for a required plugin and the question that opens it from outside Settings |
 | [`web/kiroshi/setup-first.tsx`](web/kiroshi/setup-first.tsx) | What comes before everything else: the screen with the sign-in and the setup, and the cover of each thread in its own window |
+| [`web/kiroshi/plugin-updates.tsx`](web/kiroshi/plugin-updates.tsx) | The update notices in Settings and the sidebar, and the link to review an update in the Controller |
 | [`web/kiroshi/cover.ts`](web/kiroshi/cover.ts) | Opens a screen over a window and keeps the app's keyboard shortcuts away meanwhile. [`desktop-start.ts`](web/kiroshi/desktop-start.ts) loads it before the app, because it has to hear each key first |
 | [`web/kiroshi/asked-setups.ts`](web/kiroshi/asked-setups.ts) | What this computer has asked each person to set up, in `localStorage`, so that it asks once |
 | [`web/kiroshi/settings-parts.tsx`](web/kiroshi/settings-parts.tsx) | What the list and a plugin's page share |
