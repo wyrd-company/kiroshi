@@ -816,8 +816,11 @@ function tightenSetting(name: string, declared: SettingSchema, tightening: Setti
     if (items.values?.length === 0) refuse(`The team base schema allows no item of setting "${name}" that the plugin accepts.`);
     else if (items.widened) widen(`The team base schema adds item values to setting "${name}" that the plugin does not accept.`);
   }
-  if (!possible) return undefined;
   const combined = merged as unknown as SettingSchema;
+  // Two rules that no schema has together: choosing one would drop the other's, and checking both would run a pattern on the choices.
+  if (combined.enum !== undefined && combined.pattern !== undefined) refuse(`Setting "${name}" would have an "enum" and a "pattern", one from the plugin and one from the team base schema.`);
+  if (combined.enum !== undefined && combined.items?.properties !== undefined) refuse(`Setting "${name}" would have an "enum" and items with "properties", one from the plugin and one from the team base schema.`);
+  if (!possible) return undefined;
   const reason = unsatisfiable(combined);
   if (reason !== undefined) return void contradict(`No value of setting "${name}" satisfies both the plugin and the team base schema: ${reason}`);
   return combined;
@@ -830,6 +833,10 @@ function mergePluginSchema(manifest: PluginConfigurationSchema, base: PluginConf
   const settings: Record<string, SettingSchema> = { ...manifest.settings };
 
   for (const [key, tightening] of Object.entries(base.settings)) {
+    if (own(manifest.ownerSettings ?? {}, key)) {
+      contradictions.push({ setting: key, message: `The team base schema defines setting "${key}", which is the name of an owner setting of the plugin.` });
+      continue;
+    }
     const declared = own(manifest.settings, key) ? manifest.settings[key]! : undefined;
     settings[key] = declared === undefined ? tightening : (tightenSetting(key, declared, tightening, { contradict: (message) => void contradictions.push({ setting: key, message }), widen: (message) => void widenings.push({ setting: key, message }) }) ?? declared);
   }

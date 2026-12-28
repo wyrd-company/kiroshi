@@ -853,6 +853,22 @@ describe("plugin manifest schemas", () => {
       assert.deepEqual(schemas["example.plugin"], plugin, "the plugin's own rule stands");
     }
     assert.match(merge(trackers, items({ pages: { type: "integer", maximum: 50 } })).widenings[0]!.message, /"trackers\.pages" to 50/u);
+    // What is valid in each schema alone and in no schema together, which a publish refuses and a pin finds.
+    const country: PluginConfigurationSchema = { settings: { country: { type: "string", pattern: "[A-Z]+" }, plan: { type: "string", enum: ["free", "team"] } } };
+    for (const [plugin, settings, setting, message] of [
+      [country, { country: { type: "string", enum: ["US", "UK"] } }, "country", /"enum" and a "pattern"/u],
+      [country, { plan: { type: "string", pattern: "[a-z]+" } }, "plan", /"enum" and a "pattern"/u],
+      [trackers, { trackers: { type: "array", enum: [[{ prefix: "ABC-" }]] } }, "trackers", /"enum" and items with "properties"/u],
+      [trackers, { project: { type: "string" } }, "project", /name of an owner setting/u],
+    ] as const) {
+      const both = merge(plugin, settings as PluginConfigurationSchema["settings"]);
+      assert.deepEqual(both.contradictions.map((conflict) => [conflict.code, conflict.pluginId, conflict.setting]), [["invalid_schema", "example.plugin", setting]]);
+      assert.match(both.contradictions[0]!.message, message);
+      assert.deepEqual(pluginConfigurationSchemaProblems(both.schemas["example.plugin"]), [], "the merged schema is one that a form can draw");
+      const published = publishBaseRevision({ current: emptyBaseRevision(), request: { expectedRevision: 0, layer: { id: "base", name: "Team base", plugins: {} }, schemas: { "example.plugin": { settings } } }, publisher: owner, now: "2026-12-27T10:00:00Z", manifestSchemas: { "example.plugin": plugin } });
+      assert.ok(published.outcome === "invalid");
+      assert.deepEqual(published.conflicts, both.contradictions);
+    }
     for (const member of ["suggestedRequired", "ownerSettings"] as const) {
       const refused = publish({ "acme.notes": { settings: {}, [member]: member === "ownerSettings" ? {} : [] } });
       assert.ok(refused.outcome === "invalid");
