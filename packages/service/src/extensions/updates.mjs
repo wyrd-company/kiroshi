@@ -3,59 +3,64 @@
 // to look at.
 import { comparePackageVersions, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
-import { NPM_REGISTRY, PackageSourceError } from "../plugins/sources.mjs";
+import { PackageSourceError, sourceOf } from "../plugins/sources.mjs";
+import { StoredSecretError } from "./stored-secrets.mjs";
 
 /** How often the Controller looks by itself. */
 const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
 /** For how long a look at a package is recent enough for an owner who reads the installed plugins. */
 const RECENT_MS = 15 * 60 * 1000;
 
-/** Whether a package came from npm, from the list or by its name and address under Advanced. */
-export const isFromNpm = ({ kind, registryUrl }) => kind === "public-registry" && URL.parse(registryUrl)?.origin === NPM_REGISTRY;
-
-/** `changed` is called with the ID of a plugin whose update was found or is gone. */
-export function createPluginUpdates({ plugins, npm, changed, clock = Date.now, log = () => {} }) {
-  /** The `latest` version of each package, by name, and when the Controller looked last. */
+/** `catalogOf` gives what lists a source, or undefined for one that an owner removed. `changed` is called with the ID of a plugin whose update was found or is gone. */
+export function createPluginUpdates({ plugins, catalogOf, changed, clock = Date.now, log = () => {} }) {
+  /** The `latest` version of each package, by its source and name, and when the Controller looked last. */
   const looked = new Map();
   let looking = null;
   let timer = null;
-  /** When npm takes requests again after it refused one for being too many. Nothing asks it before. */
-  let resumesAt = -Infinity;
+  /** When each source takes requests again after it refused one for being too many. Nothing asks it before. */
+  const resumesAt = new Map();
 
-  /** The newer version of an installed plugin, or null when none is known. */
-  function updateOf({ version, pinned: { source } }) {
-    const latest = isFromNpm(source) ? looked.get(source.packageName)?.latest : undefined;
-    return latest && comparePackageVersions(latest.version, version) > 0 ? latest : null;
+  /** Where an installed plugin came from, while the Controller still looks there: the source, what lists it, and the package. */
+  function originOf({ pinned: { source: descriptor } }) {
+    const source = sourceOf(descriptor);
+    const catalog = source && catalogOf(source);
+    return catalog && { source, catalog, packageName: descriptor.packageName, key: `${source} ${descriptor.packageName}` };
   }
 
-  async function lookAt({ pluginId, pinned: { source: { packageName } } }, began) {
-    const known = looked.get(packageName)?.latest;
-    looked.set(packageName, { at: clock(), latest: known });
+  /** The newer version of an installed plugin, or null when none is known. */
+  function updateOf(plugin) {
+    const latest = looked.get(originOf(plugin)?.key)?.latest;
+    return latest && comparePackageVersions(latest.version, plugin.version) > 0 ? latest : null;
+  }
+
+  async function lookAt(pluginId, { source, catalog, packageName, key }, began) {
+    const known = looked.get(key)?.latest;
+    looked.set(key, { at: clock(), latest: known });
     let latest;
     try {
-      latest = await npm.latest(packageName);
+      latest = await catalog.latest(packageName);
     } catch (error) {
-      // What was known stays when npm does not answer.
-      if (!(error instanceof PackageSourceError)) throw error;
+      // What was known stays when the source does not answer, or its token cannot be read.
+      if (!(error instanceof PackageSourceError || error instanceof StoredSecretError)) throw error;
       log("plugin-update-look-failed", { pluginId, reason: error.code });
-      // Without a time from npm it is the next of the regular looks, counted from the start of this one.
-      if (error.retryAfterMs !== undefined) resumesAt = error.retryAfterMs === null ? began + LOOK_EVERY_MS : clock() + error.retryAfterMs;
+      // Without a time from the source it is the next of the regular looks, counted from the start of this one.
+      if (error.retryAfterMs !== undefined) resumesAt.set(source, error.retryAfterMs === null ? began + LOOK_EVERY_MS : clock() + error.retryAfterMs);
       return;
     }
     const before = plugins.getInstalledPlugin(pluginId);
     const was = before && updateOf(before);
-    looked.set(packageName, { at: clock(), latest: isApiValue("PluginUpdate", latest) ? latest : undefined });
+    looked.set(key, { at: clock(), latest: isApiValue("PluginUpdate", latest) ? latest : undefined });
     if (before && was?.version !== updateOf(before)?.version) changed(pluginId);
   }
 
-  /** Looks for a newer version of each plugin that was not looked at within `recentMs`, one after another, because npm refuses a burst. Once npm refuses, the rest waits until it takes requests again. */
+  /** Looks for a newer version of each plugin that was not looked at within `recentMs`, one after another, because npm refuses a burst. Once a source refuses, its other plugins wait until it takes requests again. */
   function look(recentMs = 0) {
     looking ??= (async () => {
       const began = clock();
       for (const plugin of plugins.listInstalledPlugins()) {
-        if (clock() < resumesAt) break;
-        const { source } = plugin.pinned;
-        if (isFromNpm(source) && clock() - (looked.get(source.packageName)?.at ?? -Infinity) >= recentMs) await lookAt(plugin, began);
+        const origin = originOf(plugin);
+        if (!origin || clock() < (resumesAt.get(origin.source) ?? -Infinity)) continue;
+        if (clock() - (looked.get(origin.key)?.at ?? -Infinity) >= recentMs) await lookAt(plugin.pluginId, origin, began);
       }
     })()
       .catch((error) => log("plugin-update-look-failed", { message: error.message }))

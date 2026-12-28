@@ -492,12 +492,13 @@ export function createPluginManager({
      * registry, private registry or local development directory with lifecycle scripts disabled
      * and credential files excluded, validates its manifest and module containment without running
      * ANY JavaScript or WebAssembly code, and returns the trust inspection report.
-     * Nothing is executed, installed, trusted or activated yet. `published` is what the list says of who
-     * stands behind the package, which stays with the plugin's record.
+     * Nothing is executed, installed, trusted or activated yet. For a listed package, `metadata` is what
+     * the list read of the version, `token` is for its source, and `published` is what the list says of
+     * who stands behind it, which stays with the plugin's record.
      */
-    async stagePackage(actor, source, { controllerModel = null, npmMetadata, published } = {}) {
+    async stagePackage(actor, source, { controllerModel = null, metadata, token, published } = {}) {
       assertOwner(actor, "stage a plugin package");
-      const fetched = await fetchPackageSource(source, { npmMetadata });
+      const fetched = await fetchPackageSource(source, { metadata, token });
       const stagedId = `stage-${randomUUID()}`;
       const stageDir = join(stagingRoot, stagedId);
 
@@ -517,8 +518,8 @@ export function createPluginManager({
         }
 
         const { manifest } = validated;
-        if (npmMetadata && (manifest.packageName !== npmMetadata.name || manifest.version !== npmMetadata.version || manifest.pluginId !== npmMetadata.kiroshi.pluginId)) {
-          throw new PackageSourceError("invalid_package", "The npm tarball does not contain the listed plugin release.");
+        if (metadata && (manifest.packageName !== metadata.name || manifest.version !== metadata.version || manifest.pluginId !== metadata.kiroshi.pluginId)) {
+          throw new PackageSourceError("invalid_package", "The package does not hold the listed plugin release.");
         }
         if (!satisfiesRange(controllerRuntime.hostApi, manifest.hostApi)) {
           throw new PluginLifecycleError(
@@ -607,8 +608,8 @@ export function createPluginManager({
         };
       } catch (error) {
         rmSync(stageDir, { recursive: true, force: true });
-        if (npmMetadata && (error.code === undefined || error.code.startsWith("Z_") || error.code === "ERR_BUFFER_TOO_LARGE")) {
-          throw new PackageSourceError("invalid_package", "The npm tarball could not be unpacked as a plugin.");
+        if (metadata && (error.code === undefined || error.code.startsWith("Z_") || error.code === "ERR_BUFFER_TOO_LARGE")) {
+          throw new PackageSourceError("invalid_package", "The package could not be unpacked as a plugin.");
         }
         throw error;
       }

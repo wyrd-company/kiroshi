@@ -88,6 +88,12 @@ export function createStoredSecrets({ vault = null, log = () => {} } = {}) {
     return true;
   }
 
+  /** Where a secret is that an owner named instead of entering it. */
+  function placeOf(entry, names) {
+    if (!vault) throw refused("secret_unreadable", names, "This Controller is not connected to OpenBao. Enter the secret itself.");
+    return { ...home, mount: tidy(entry.mount ?? vault.mount), path: tidy(entry.path), key: entry.key };
+  }
+
   return {
     /** Where the next secret of a kind goes, as the contract's `SecretDestination`. */
     destination: (kind, ...name) => (vault ? { kept: "vault", mount: tidy(vault.mount), path: pathOf(kind, ...name) } : { kept: "controller" }),
@@ -103,6 +109,12 @@ export function createStoredSecrets({ vault = null, log = () => {} } = {}) {
     /** The secret as it is now. Nothing here remembers it, so one replaced or deleted in OpenBao counts at once. */
     read: (kind, name, record) => (record.value !== undefined ? Promise.resolve(record.value) : open(record, [KINDS[kind].called(name)])),
 
+    /** What an owner entered or named, a `SecretEntry`, for a caller that tries it before keeping it. */
+    async entered(kind, name, entry) {
+      const names = [KINDS[kind].called(name)];
+      return entry.value ?? open(placeOf(entry, names), names);
+    },
+
     /**
      * Keeps what an owner entered, a `SecretEntry`, and resolves to the new record. Until the caller has
      * saved it, `held` counts and its secret stays; `retire` deletes that one afterwards. `save` has to
@@ -112,8 +124,7 @@ export function createStoredSecrets({ vault = null, log = () => {} } = {}) {
     async keep(kind, name, entry, held, save) {
       const names = [KINDS[kind].called(name)];
       if (entry.value === undefined) {
-        if (!vault) throw refused("secret_unreadable", names, "This Controller is not connected to OpenBao. Enter the secret itself.");
-        const named = { ...home, mount: tidy(entry.mount ?? vault.mount), path: tidy(entry.path), key: entry.key };
+        const named = placeOf(entry, names);
         await open(named, names);
         return withUnused(named, writtenFor(held).filter((written) => !samePlace(written, named)));
       }

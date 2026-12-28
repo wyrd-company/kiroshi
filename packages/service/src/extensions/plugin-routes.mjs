@@ -33,7 +33,7 @@ export function createPluginRoutes({
   pairings,
   agents,
   plugins,
-  npm,
+  sources,
   updates,
   checks,
   adding,
@@ -55,7 +55,7 @@ export function createPluginRoutes({
     const granted = grants[pluginId] ?? [];
     return isOn(pluginId) && pinned.manifest.access.required.every((access) => hasHostOperationAccess(access, granted));
   };
-  const catalog = createCatalogApi({ npm, adding, plugins, peopleUsing: (entry) => people().filter(uses(entry)), authenticate, malformed, RequestError });
+  const catalog = createCatalogApi({ sources, adding, plugins, peopleUsing: (entry) => people().filter(uses(entry)), authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);
@@ -315,6 +315,35 @@ export function createPluginRoutes({
       },
     ],
     ["GET", /^plugin-catalog$/u, catalog.list],
+    [
+      "GET",
+      /^plugin-sources$/u,
+      (request) => {
+        enforceRead(contractCaller(request, "1.3"), "plugin-sources");
+        return [200, sources.describe()];
+      },
+    ],
+    [
+      "POST",
+      /^plugin-sources$/u,
+      async (request) => {
+        const body = await readJson(request);
+        return [201, await catalog.addSource(ownerOf(contractCaller(request, "1.3")), body)];
+      },
+    ],
+    [
+      "PUT",
+      /^plugin-sources\/([A-Za-z0-9-]{1,64})$/u,
+      async (request, [organization]) => {
+        const body = await readJson(request);
+        return [200, await catalog.setSourceToken(ownerOf(contractCaller(request, "1.3")), organization.toLowerCase(), body)];
+      },
+    ],
+    [
+      "DELETE",
+      /^plugin-sources\/([A-Za-z0-9-]{1,64})$/u,
+      async (request, [organization]) => [200, await catalog.removeSource(ownerOf(contractCaller(request, "1.3")), organization.toLowerCase())],
+    ],
     [
       "POST",
       /^plugins\/stage$/u,

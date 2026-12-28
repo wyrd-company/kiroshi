@@ -98,7 +98,7 @@ test("each package from npm is looked at every six hours, and no sooner than 15 
   const [asked, changed] = [[], []];
   const updates = createPluginUpdates({
     plugins: { listInstalledPlugins: () => all, getInstalledPlugin: (pluginId) => plugins[pluginId] },
-    npm: { latest: (name) => (asked.push(name), answer()) },
+    catalogOf: (source) => (source === "npm" ? { latest: (name) => (asked.push(name), answer()) } : undefined),
     changed: (pluginId) => changed.push(pluginId),
     clock: () => now,
   });
@@ -167,7 +167,8 @@ test("when npm takes no more requests, the look stops, keeps what it knows and g
   });
   const all = ["a", "b", "c"].map((packageName) => ({ pluginId: packageName, version: "1.0.0", pinned: { source: { kind: "public-registry", registryUrl: "https://registry.npmjs.org", packageName } } }));
   const clock = () => now;
-  const updates = createPluginUpdates({ plugins: { listInstalledPlugins: () => all, getInstalledPlugin: (id) => all.find(({ pluginId }) => pluginId === id) }, npm: createNpmCatalog({ clock }), changed() {}, clock });
+  const npm = createNpmCatalog({ clock });
+  const updates = createPluginUpdates({ plugins: { listInstalledPlugins: () => all, getInstalledPlugin: (id) => all.find(({ pluginId }) => pluginId === id) }, catalogOf: () => npm, changed() {}, clock });
   t.after(updates.close);
   /** What an owner's look at the start page asks, `minutes` after the last. */
   const lookAfter = async (minutes) => {

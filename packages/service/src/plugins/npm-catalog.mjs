@@ -1,25 +1,11 @@
-import { isApiValue, validatePluginManifest } from "@wyrd-company/kiroshi-service-contract";
+import { createCache, hasKeyword, KEYWORD, publishedPlugin, releaseIn } from "./listing.mjs";
+import { isNpmPackageName, NPM, NPM_REGISTRY, npmSha512, PackageSourceError, readSiteJson } from "./sources.mjs";
 
-import { isNpmPackageName, NPM_REGISTRY, npmSha512, PackageSourceError, readNpmJson } from "./sources.mjs";
-
-const KEYWORD = "kiroshi-plugin";
 const KEYWORD_SEARCH = `keywords:${KEYWORD}`;
 const MAX_SEARCH_LENGTH = 64;
 const PAGE_SIZE = 250;
-const CACHE_TTL_MS = 15 * 60 * 1000;
 
-function plainText(value, length) {
-  if (typeof value !== "string") return undefined;
-  const text = value.replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, " ").trim().slice(0, length).toWellFormed();
-  return text || undefined;
-}
-
-function packageOwner(packageName, packument) {
-  if (packageName.startsWith("@")) return { kind: "scope", name: packageName.slice(1, packageName.indexOf("/")) };
-  if (!Array.isArray(packument.maintainers)) return undefined;
-  const names = [...new Set(packument.maintainers.map((entry) => plainText(entry?.name, 214)).filter(Boolean))];
-  if (names.length) return { kind: "maintainers", names };
-}
+const readNpmJson = (url, options) => readSiteJson(NPM, url, options);
 
 function repositoryFromStatement(statement, packageRef, digest) {
   const [subject] = Array.isArray(statement?.subject) ? statement.subject : [];
@@ -75,62 +61,29 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
   const listings = new Map();
   const latest = new Map();
   const releases = new Map();
-
-  function cached(entries, key, limit, read) {
-    const previous = entries.get(key);
-    if (previous?.expires > clock()) return previous.result;
-    entries.delete(key);
-    if (entries.size >= limit) entries.delete(entries.keys().next().value);
-    const entry = { expires: clock() + CACHE_TTL_MS, result: read() };
-    entries.set(key, entry);
-    entry.result.catch(() => {
-      if (entries.get(key) === entry) entries.delete(key);
-    });
-    return entry.result;
-  }
+  const cached = createCache(clock);
 
   async function readVersion(name, requestedVersion) {
     const packument = await readNpmJson(`${NPM_REGISTRY}/${encodeURIComponent(name)}`, { packageMetadata: true });
-    const version = requestedVersion ?? packument?.["dist-tags"]?.latest;
-    if (!isApiValue("PackageVersion", version)) return undefined;
-    const metadata = packument?.versions?.[version];
-    if (!metadata) return undefined;
-    return { metadata, version, owner: packageOwner(name, packument), publishedAt: packument.time?.[version] };
+    return releaseIn(name, packument, requestedVersion);
   }
 
-  const publishedRelease = (name, record, downloads) => {
-    const { metadata, version, owner, publishedAt } = record;
-    if (metadata.name !== name || metadata.version !== version) return undefined;
-
+  const publishedRelease = (name, record, downloads) =>
     // A version can be selected before latest moves. Remember its exact metadata, not the tag.
-    return cached(releases, `${name}@${version}`, 512, async () => {
-      const validated = validatePluginManifest(metadata);
-      if (!validated.ok) return undefined;
-      const { manifest } = validated;
-      const plugin = { source: "npm", packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner };
-      if (!isApiValue("PublishedPlugin", plugin)) return undefined;
-
-      const title = plainText(manifest.configuration?.title, 100);
-      const description = plainText(manifest.configuration?.description, 500) ?? plainText(metadata.description, 500);
+    cached(releases, `${name}@${record.version}`, 512, async () => {
+      const plugin = publishedPlugin("npm", name, record);
+      if (!plugin) return undefined;
       const [repository, weekly] = await Promise.all([
-        provenanceRepository(metadata),
+        provenanceRepository(record.metadata),
         validDownloads(downloads) ? downloads : weeklyDownloads(name),
       ]);
-      return { metadata, plugin: {
-        ...plugin,
-        ...(title && { title }),
-        ...(description && { description }),
-        ...(repository && { repository }),
-        ...(weekly !== undefined && { weeklyDownloads: weekly }),
-      } };
+      return { metadata: record.metadata, plugin: { ...plugin, ...(repository && { repository }), ...(weekly !== undefined && { weeklyDownloads: weekly }) } };
     });
-  };
 
   async function latestRelease(name, exact, downloads) {
     const record = await cached(latest, name, 256, () => readVersion(name));
     if (!record) return undefined;
-    const { keywords } = record.metadata;
-    if (!exact && (!Array.isArray(keywords) || !keywords.includes(KEYWORD))) return undefined;
+    if (!exact && !hasKeyword(record.metadata)) return undefined;
     return publishedRelease(name, record, downloads);
   }
 
@@ -184,15 +137,7 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
       return record && { version: record.version, publishedAt: record.publishedAt };
     },
 
-    async list(query) {
-      try {
-        const plugins = await cached(listings, query, 32, () => list(query));
-        return { sources: [{ source: "npm", state: "listed" }], plugins };
-      } catch (error) {
-        if (!(error instanceof PackageSourceError)) throw error;
-        return { sources: [{ source: "npm", state: "unreachable" }], plugins: [] };
-      }
-    },
+    list: (query) => cached(listings, query, 32, () => list(query)),
 
     async get(name, version) {
       const previous = releases.get(`${name}@${version}`);

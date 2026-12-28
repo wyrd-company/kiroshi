@@ -25,6 +25,7 @@ import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
 import { acquireStoreLock, privateDirectory } from "./store.mjs";
+import { createPluginSources } from "./plugin-sources.mjs";
 import { createStoredSecrets } from "./stored-secrets.mjs";
 import { createTriggerRunner } from "./triggers.mjs";
 import { createPluginUpdates } from "./updates.mjs";
@@ -102,9 +103,10 @@ export function createExtensions({
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
     log,
   });
+  const secrets = createStoredSecrets({ vault, log });
   const connections = createConnections({
     dir,
-    secrets: createStoredSecrets({ vault, log }),
+    secrets,
     manifestOf: (pluginId) => plugins.getInstalledPlugin(pluginId)?.pinned.manifest ?? null,
     pairingPolicy,
     log,
@@ -174,8 +176,8 @@ export function createExtensions({
   const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
     events.notifyAvailabilityChanged(userId, { force: true });
   });
-  const npm = createNpmCatalog({ clock });
-  const updates = createPluginUpdates({ plugins, npm, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
+  const sources = createPluginSources({ dir, npm: createNpmCatalog({ clock }), secrets, clock, log });
+  const updates = createPluginUpdates({ plugins, catalogOf: sources.catalogOf, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
   const checks = createPluginChecks({ plugins, agents, workerHost: controllerWorkerHost, changed: (pluginId) => events.notifyPluginChanged(pluginId, "check_changed"), log });
   const unsubPlugins = plugins.onPluginChanged((pluginId, change) => events.notifyPluginChanged(pluginId, change));
   const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
@@ -207,7 +209,7 @@ export function createExtensions({
     agents,
     configuration,
     plugins,
-    npm,
+    sources,
     updates,
     checks,
     adding,

@@ -1,17 +1,19 @@
-import { acceptsVersion, API_VERSION, API_VERSION_HEADER, comparePackageVersions, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, catalogIn, comparePackageVersions, definesPluginRequest, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
-import { isNpmPackageName, NPM_REGISTRY, PackageSourceError } from "../plugins/sources.mjs";
-import { isFromNpm } from "./updates.mjs";
+import { GITHUB, isNpmPackageName, NPM, NPM_REGISTRY, PackageSourceError, sourceOf } from "../plugins/sources.mjs";
 
 /** The API versions that brought the published plugins and the updates of installed ones. */
 const CATALOG_VERSION = "1.2";
 const UPDATE_VERSION = "1.3";
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 
+const isOrganization = (source) => source.startsWith("github:");
+const organizationOf = (source) => source.slice("github:".length);
+
 /** `peopleUsing` gives the people who use an installed plugin, with what each approved. */
-export function createCatalogApi({ npm, adding, plugins, peopleUsing, authenticate, malformed, RequestError }) {
+export function createCatalogApi({ sources, adding, plugins, peopleUsing, authenticate, malformed, RequestError }) {
   const failure = (error) => new RequestError(apiErrorHttpStatus(error), error);
   const refused = (reason, names, message) => failure({ code: "refused", reason, message, names });
 
@@ -26,25 +28,51 @@ export function createCatalogApi({ npm, adding, plugins, peopleUsing, authentica
     if (user.owner !== true) throw failure({ code: "denied", reason: "not_owner", message: "Only a service owner can read or stage published plugins." });
   }
 
-  /** Stages a version from npm and answers the part that adding and updating it share. A package that must hold a certain plugin is refused when it holds another. */
-  async function stageFromNpm(user, packageName, version, pluginId) {
+  /** What a source refused or could not answer, as the API says it, or the error itself when it is about something else. */
+  function answered(error, source) {
+    if (!(error instanceof PackageSourceError)) return error;
+    const site = isOrganization(source) ? GITHUB : NPM;
+    switch (error.code) {
+      case "source_unreachable":
+        return failure({ code: "unavailable", reason: "source_unreachable", message: `${site.title} is not available right now. Try again.`, target: { kind: "controller" } });
+      case "source_refused":
+        return refused("source_refused", [source], `GitHub knows no organization \`${organizationOf(source)}\`, or the token cannot read its packages.`);
+      case "source_exists":
+      case "unknown_source":
+        return refused(error.code, [source], error.message);
+      default:
+        return error;
+    }
+  }
+
+  const changeSource = async (organization, change) => {
+    try {
+      return await change();
+    } catch (error) {
+      throw answered(error, `github:${organization}`);
+    }
+  };
+
+  /** Stages a version from a source and answers the part that adding and updating it share. A package that must hold a certain plugin is refused when it holds another. */
+  async function stageFrom(source, user, packageName, version, pluginId) {
     let staged;
     let plugin;
     try {
-      const release = await npm.get(packageName, version);
+      const catalog = sources.catalogOf(source);
+      if (!catalog) throw new PackageSourceError("unknown_source", `\`${organizationOf(source)}\` is none of the sources that plugins come from.`);
+      const release = await catalog.get(packageName, version);
       plugin = release.plugin;
       if (pluginId !== undefined && plugin.pluginId !== pluginId) throw new PackageSourceError("invalid_package", "That version holds another plugin.");
-      staged = await plugins.stagePackage(user, { kind: "public-registry", registryUrl: NPM_REGISTRY, packageName, version }, { npmMetadata: release.metadata, published: { owner: plugin.owner, ...(plugin.repository && { repository: plugin.repository }) } });
+      const from = isOrganization(source) ? { kind: "github-organization", organization: organizationOf(source) } : { kind: "public-registry", registryUrl: NPM_REGISTRY };
+      const published = { owner: plugin.owner, ...(plugin.repository && { repository: plugin.repository }) };
+      staged = await plugins.stagePackage(user, { ...from, packageName, version }, { metadata: release.metadata, token: await catalog.token?.(), published });
     } catch (error) {
-      if (error instanceof PackageSourceError && error.code === "source_unreachable") {
-        throw failure({ code: "unavailable", reason: "source_unreachable", message: "npm is not available right now. Try again.", target: { kind: "controller" } });
-      }
       if (error instanceof PackageSourceError && error.code === "unknown_version") throw refused("unknown_version", [`${packageName}@${version}`], error.message);
       if (error instanceof PluginLifecycleError && error.details.reason === "incompatible_upgrade") throw refused("incompatible_upgrade", error.details.names, error.message);
       if ((error instanceof PackageSourceError && error.code === "invalid_package") || (error instanceof PluginLifecycleError && error.code === "invalid_input")) {
-        throw refused("invalid_package", [packageName], "The npm package could not be staged as a Kiroshi plugin.");
+        throw refused("invalid_package", [packageName], "The package could not be staged as a Kiroshi plugin.");
       }
-      throw error;
+      throw answered(error, source);
     }
 
     const { stagedId, manifest, exposure } = staged;
@@ -64,18 +92,20 @@ export function createCatalogApi({ npm, adding, plugins, peopleUsing, authentica
     async list(request) {
       requireVersion(request, CATALOG_VERSION);
       requireOwner(authenticate(request).user);
-      const query = (new URL(request.url, "http://service").searchParams.get("query") ?? "").trim();
+      const params = new URL(request.url, "http://service").searchParams;
+      const query = (params.get("query") ?? "").trim();
       if (query.length > 250) throw malformed("Search for published plugins using at most 250 characters.");
-      return [200, await npm.list(query)];
+      return [200, catalogIn(await sources.list(query, params.get("source") ?? undefined), request.headers[VERSION_HEADER])];
     },
 
     async stage(request, user, body) {
       requireVersion(request, CATALOG_VERSION);
       requireOwner(user);
-      if (!isApiValue("PluginStageRequest", body) || body.source !== "npm" || !isNpmPackageName(body.packageName)) {
-        throw malformed("Send { source: 'npm', packageName, version } with an npm package name and an exact version.");
+      if (!isApiValue("PluginStageRequest", body) || !isNpmPackageName(body.packageName)) {
+        throw malformed("Send { source, packageName, version } with a source of the list, an npm package name and an exact version.");
       }
-      const staged = await stageFromNpm(user, body.packageName, body.version);
+      if (!definesPluginRequest(request.headers[VERSION_HEADER], body)) throw malformed("Staging a package of a GitHub organization needs Kiroshi API 1.3.");
+      const staged = await stageFrom(body.source, user, body.packageName, body.version);
       const { suggestedRequired = [], settings } = plugins.staged(staged.stagedId).manifest.configuration ?? {};
       return [201, stagedPluginIn({
         ...staged,
@@ -89,11 +119,29 @@ export function createCatalogApi({ npm, adding, plugins, peopleUsing, authentica
       requireVersion(request, UPDATE_VERSION);
       requireOwner(user);
       if (!isApiValue("PluginUpdateStageRequest", body)) throw malformed("Send { pluginId, version } with an installed plugin and an exact version.");
-      const { source } = updatable(body).pinned;
-      if (!isFromNpm(source)) throw refused("unknown_version", [`${body.pluginId}@${body.version}`], "This plugin did not come from npm. Stage its newer version from where it came from.");
-      const staged = await stageFromNpm(user, source.packageName, body.version, body.pluginId);
-      // Somebody else can update or remove the plugin while npm answers.
+      const { pinned } = updatable(body);
+      const source = sourceOf(pinned.source);
+      if (!source) throw refused("unknown_version", [`${body.pluginId}@${body.version}`], "This plugin did not come from a source that Kiroshi lists. Stage its newer version from where it came from.");
+      const staged = await stageFrom(source, user, pinned.source.packageName, body.version, body.pluginId);
+      // Somebody else can update or remove the plugin while the source answers.
       return [201, { ...staged, ...adding.reviewUpdate(user, staged.stagedId, peopleUsing(updatable(body))) }];
+    },
+
+    /** Changes where plugins are listed from. The caller has checked for an owner, here and below. */
+    async addSource(user, body) {
+      if (!isApiValue("PluginSourceAdd", body)) throw malformed("Send a PluginSourceAdd: { organization, token }, with the token as { value } or as { path, key }.");
+      const organization = body.organization.toLowerCase();
+      return changeSource(organization, () => sources.add(user, organization, body.token));
+    },
+
+    async setSourceToken(user, organization, body) {
+      if (!isApiValue("PluginSourceToken", body)) throw malformed("Send a PluginSourceToken: { token }, with the token as { value } or as { path, key }.");
+      return changeSource(organization, () => sources.setToken(user, organization, body.token));
+    },
+
+    async removeSource(user, organization) {
+      await changeSource(organization, () => sources.remove(user, organization));
+      return sources.describe();
     },
   };
 }
