@@ -17,6 +17,7 @@ import {
   updatePersonalConfiguration,
   validateProposedSchemas,
   visibleBaseRevision,
+  visibleConfigurationSchema,
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "./store.mjs";
@@ -170,7 +171,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       },
       personal: entry.state,
       // What a personal update is validated against, so an interface renders the rules that apply on save.
-      schemas: mergeConfigurationSchemas(manifests, targetBase.schemas).schemas,
+      schemas: Object.fromEntries(Object.entries(mergeConfigurationSchemas(manifests, targetBase.schemas).schemas).map(([pluginId, schema]) => [pluginId, visibleConfigurationSchema(schema, user.owner === true)])),
       effective: evaluated.effective,
       conflicts: evaluated.conflicts,
       pendingConflicts: evaluated.pendingConflicts,

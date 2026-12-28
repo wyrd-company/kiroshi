@@ -1500,6 +1500,12 @@ export function visibleBaseRevision(base: BaseConfigurationRevision, serviceOwne
   return serviceOwner ? base : others;
 }
 
+/** A plugin's settings schema as a person reads it. What its owner settings are is for service owners alone too. */
+export function visibleConfigurationSchema(schema: PluginConfigurationSchema, serviceOwner: boolean): PluginConfigurationSchema {
+  const { ownerSettings: _settings, ...others } = schema;
+  return serviceOwner ? schema : others;
+}
+
 /** What `config.read` returns to a backend of the contract version its manifest declares. Owner settings came with 1.4. */
 export function configReadResult({ owner, ...known }: Required<ConfigReadResult>, backendContract: ApiVersion): ConfigReadResult {
   return acceptsVersion(backendContract, "1.4") ? { ...known, owner } : known;

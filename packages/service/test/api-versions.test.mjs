@@ -7,13 +7,14 @@ import { openEvents } from "./support/extensions.mjs";
 
 const as = (version) => ({ "Kiroshi-Api-Version": version });
 const PROJECT = "the-owners-own-project";
+const SETTING = "The owners' own setting";
 
-test("a caller of API 1.2 goes on as before, and only service owners read the values of owner settings", async (t) => {
+test("a caller of API 1.2 goes on as before, and only service owners read owner settings and their values", async (t) => {
   const here = await world(t);
   const controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
   const member = await here.session(controller, "member-1", "Ben");
-  const configuration = { settings: { label: { type: "string" }, name: { type: "string", own: true, suggest: "account.name" } }, suggestedRequired: ["name"], ownerSettings: { project: { type: "string", minLength: 2 } } };
+  const configuration = { settings: { label: { type: "string" }, name: { type: "string", own: true, suggest: "account.name" } }, suggestedRequired: ["name"], ownerSettings: { project: { type: "string", title: SETTING, minLength: 2 } } };
   const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } }) });
   const required = requestFor(staged, "add-1", "everywhere", "required");
 
@@ -39,7 +40,9 @@ test("a caller of API 1.2 goes on as before, and only service owners read the va
   assert.deepEqual([base.latest.revision, base.latest.owner, base.latest.locked], [3, { [PLUGIN]: { project: PROJECT } }, { [PLUGIN]: ["label"] }]);
   const saved = await controller.api("configuration/personal", { method: "PUT", session: member, body: { expectedRevision: 0, layers: [{ id: "personal", name: "Personal", plugins: { [PLUGIN]: { enabled: true, settings: { name: "Ben" } } } }] } });
   assert.equal(saved.status, 200);
-  for (const answer of [await read(member), saved.body]) assert.equal(JSON.stringify(answer).includes(PROJECT), false);
+  const plugins = async (session) => (await controller.api("plugins", { session })).body;
+  for (const answer of [await read(member), saved.body, await plugins(member)]) for (const kept of [PROJECT, SETTING, "ownerSettings"]) assert.equal(JSON.stringify(answer).includes(kept), false, `a member reads ${kept}`);
+  for (const answer of [await read(owner), await plugins(owner)]) assert.equal(JSON.stringify(answer).includes(SETTING), true, "an owner reads what the settings are");
   assert.deepEqual((await read(member)).base.latest.locked, { [PLUGIN]: ["label"] }, "a person reads what is locked");
 
   for (const [version, answer] of [["1.2", ["subscription_ended", "malformed_request"]], ["1.3", ["subscribed", undefined]]]) {

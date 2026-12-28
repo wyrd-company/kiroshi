@@ -43,6 +43,7 @@ import type {
   PlaceOption,
   ConfigReadResult,
   BaseConfigurationRevision,
+  PluginConfigurationSchema,
   BlockedTarget,
   PluginUpdateRequest,
   PluginCatalog,
@@ -58,7 +59,7 @@ import { addCases, addContext, confirmationStates, placeOptionCases, stagedRequi
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
-import { configRead, configReadCases, decidedBase, setupCases, signInCases } from "./team.ts";
+import { configRead, configReadCases, decidedBase, identitySchema, setupCases, signInCases } from "./team.ts";
 import { earlierPluginsCases, earlierRequests, teamCatalog } from "./sources.ts";
 import { blockedCases, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
@@ -94,6 +95,7 @@ export interface DecisionRules {
   signOutPerson(owners: readonly Identifier[], accounts: readonly Identifier[], sessions: readonly LiveSession[], actor: ChangeActor, userId: Identifier): SignOutOutcome;
   configReadResult(values: Required<ConfigReadResult>, backendContract: string): ConfigReadResult;
   visibleBaseRevision(base: BaseConfigurationRevision, serviceOwner: boolean): BaseConfigurationRevision;
+  visibleConfigurationSchema(schema: PluginConfigurationSchema, serviceOwner: boolean): PluginConfigurationSchema;
   setupProgress(input: SetupInput): SetupProgress;
   signInRequired(base: Pick<BaseConfigurationRevision, "required">): boolean;
   authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
@@ -228,6 +230,10 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   register("team base: an owner reads all of it, and anyone else reads it without the values of owner settings", () => {
     const { owner: _values, ...others } = decidedBase;
     assert.deepEqual([true, false].map((serviceOwner) => implementation.visibleBaseRevision(decidedBase, serviceOwner)), [decidedBase, others]);
+  });
+  register("settings schema: an owner reads all of it, and anyone else reads it without the plugin's owner settings", () => {
+    const schema: PluginConfigurationSchema = { ...identitySchema, ownerSettings: { project: { type: "string", title: "Project" } } };
+    assert.deepEqual([true, false].map((serviceOwner) => implementation.visibleConfigurationSchema(schema, serviceOwner)), [schema, identitySchema]);
   });
   for (const entry of setupCases) register(`setup: ${entry.name}`, () => assert.deepEqual(implementation.setupProgress(entry.input), entry.expect));
   for (const { name, required, expect } of signInCases) register(`setup: ${name}`, () => assert.equal(implementation.signInRequired(required === undefined ? {} : { required }), expect));
