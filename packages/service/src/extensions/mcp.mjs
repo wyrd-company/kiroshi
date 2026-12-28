@@ -254,6 +254,8 @@ export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins,
       // verified session — never from model arguments.
       const caller = {
         kind: verified.kind ?? "user",
+        // Coding agents connect here, so nothing that arrives is a person's own call, whatever session it has.
+        origin: "agent",
         userId: verified.user.userId,
         sessionKey: verified.key,
         sessionExpiresAtMs: verified.expiresAtMs,

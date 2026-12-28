@@ -79,6 +79,20 @@ test("a call that reads the credential while an owner changes it and the address
   assert.deepEqual(await callDuring("newer", { path: "team/tracker", key: "token" }), ["https://newer.example/", "saved by hand"], "the one it began with is deleted by then");
 });
 
+test("a call that no person began any more once its credential is read is refused", async (t) => {
+  const { bao, installed, connections } = await open(t);
+  installed["example.tracker"] = { connections: [{ ...manifest.connections[0], personOnly: true }] };
+  await enter(connections, "first");
+  let origin = "person";
+  const begun = { origin: () => origin, place: "controller" };
+  const ask = () => connections.authorize("example.tracker", { connection: NAME, action: "list" }, begun);
+  assert.equal((await ask()).authorization.bearerToken, "first");
+  bao.onRequest = async () => void (origin = null);
+  const { outcome } = await ask();
+  assert.deepEqual([outcome.error.code, outcome.error.reason], ["denied", "grant_missing"]);
+  assert.match(outcome.error.message, /who began this call/u);
+});
+
 test("a Controller that stops while it writes a credential goes on with the address and the credential before", async (t) => {
   const { bao, connections, again } = await open(t);
   await enter(connections, "old");

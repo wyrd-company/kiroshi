@@ -32,13 +32,14 @@ import { createPluginUpdates } from "./updates.mjs";
 export const CONTROLLER_STORE = "controller";
 
 /**
- * - `state` is the service's state folder and `origin` its external origin.
+ * - `state` is the service's state folder, `identity` its signing identity and `origin` its external origin.
  * - `settings` comes from resolveSignIn.
  * - `vault` is the OpenBao/Vault connection for secrets that owners enter, or null to keep them here.
  * - `connector` and `discover` replace the T3 Code and identity provider clients in tests.
  */
 export function createExtensions({
   state,
+  identity,
   origin,
   listen = null,
   boundAddress = () => null,
@@ -116,6 +117,8 @@ export function createExtensions({
     connectionExecutor,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(accounts.user(userId), baseRevision, pluginId),
     sharedUserName: accounts.sharedName,
+    identity,
+    accountOf: accounts.user,
     clock,
     log,
   });
@@ -198,6 +201,7 @@ export function createExtensions({
   });
   const api = createApi({
     origin,
+    identity,
     callbackHost: new URL(settings.oidc.redirectUri).host,
     accounts,
     signIn,

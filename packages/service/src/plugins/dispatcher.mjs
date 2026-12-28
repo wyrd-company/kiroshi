@@ -24,6 +24,7 @@ import {
   finishCall,
   hasHostOperationAccess,
   pairingThrough,
+  parseOperationName,
   reachConfirmed,
   validateHostOperationRequest,
 } from "@wyrd-company/kiroshi-service-contract";
@@ -34,6 +35,12 @@ import { cancelledError, interruptedError, timeoutError } from "../runtime/error
 
 const DEFAULT_DEADLINE_MS = 30_000;
 const MAX_DEADLINE_MS = 3_600_000;
+
+/**
+ * What began a call of each kind of caller, as the contract's `CallOrigin`. A `user` is not here: the
+ * route says whether the person called with their own session, or an agent did through the MCP endpoint.
+ */
+const ORIGINS = { "thread-session": "agent", job: "job", trigger: "trigger" };
 
 function validateSchema(schema, value) {
   if (!schema || typeof schema !== "object") return true;
@@ -207,6 +214,7 @@ export function createOperationDispatcher({
     parentThreadSessionId = null,
     parentThreadSessionExpiresAtMs = null,
     parentThread = null,
+    parentBegun = null,
     explicitDeadlineAt = null,
     signal = null,
     depth = 0,
@@ -411,6 +419,18 @@ export function createOperationDispatcher({
       }
 
       const declaredAccess = [...manifest.access.required, ...manifest.access.optional];
+      // Who began this call and where it runs, for the outside services it calls. A nested call keeps both
+      // from the call it is nested in. Its caller's kind says neither: an agent's nested call is a `user`'s.
+      const begun = {
+        origin: parentBegun?.origin ?? (() => ORIGINS[callerModel.kind] ?? caller.origin ?? null),
+        place: target.kind === "agent" || parentBegun?.place === "server" ? "server" : "controller",
+      };
+      /** The same for a call that this plugin makes to another. A person began it only while they allow this plugin to run that one by its name. */
+      const begunBefore = (nestedOperation) => {
+        const access = `plugin.invoke:${parseOperationName(nestedOperation)?.pluginId}`;
+        const isNamed = () => pluginManager.getUserGrants(callerModel.userId, plugin.pluginId).granted.includes(access);
+        return { origin: () => (begun.origin() !== "person" || isNamed() ? begun.origin() : null), place: begun.place };
+      };
       const effectiveMs = Math.min(Math.max(1, request.deadlineMs ?? defaultDeadlineMs), maxDeadlineMs);
       const deadlineAt = explicitDeadlineAt !== null ? Math.min(explicitDeadlineAt, clock() + effectiveMs) : clock() + effectiveMs;
       if (deadlineAt <= clock()) {
@@ -555,6 +575,7 @@ export function createOperationDispatcher({
           sessionExpiresAtMs: originThreadSessionId === null ? sessionExpiresAtMs : null,
           baseRevision: caller.baseRevision,
           backendContract: manifest.backend.backendContract,
+          begun,
           threadSessionId: originThreadSessionId,
           threadSessionExpiresAtMs: originThreadSessionId !== null ? sessionExpiresAtMs : null,
           nestedFromApprovedTool: nestedFromApprovedTool || callerModel.kind === "thread-session",
@@ -582,6 +603,7 @@ export function createOperationDispatcher({
             parentThreadSessionId: callerContext?.threadSessionId ?? null,
             parentThreadSessionExpiresAtMs: callerContext?.threadSessionExpiresAtMs ?? null,
             parentThread: pThread ?? null,
+            parentBegun: begunBefore(nestedOp),
             explicitDeadlineAt: nestedDeadline,
             signal: nestedSignal ? AbortSignal.any([abortController.signal, nestedSignal]) : abortController.signal,
             depth: nextDepth,
@@ -671,6 +693,7 @@ export function createOperationDispatcher({
               pluginId: plugin.pluginId,
               target,
               thread: verifiedThread,
+              begun,
             }),
           runControllerHostOp: ({ requestId, operation: hostOpName, input: hostInput, signal: opSignal }) =>
             handleHostOpOnController({
@@ -700,7 +723,10 @@ export function createOperationDispatcher({
   }
 
   return {
-    /** Dispatches a top-level API call (`POST /api/v1/calls`) for a user or thread session. */
+    /**
+     * Dispatches a top-level API call (`POST /api/v1/calls`) for a user or thread session. A `user`
+     * caller has an `origin`: `person` for their own call, and `agent` for one through the MCP endpoint.
+     */
     async dispatchCall({ caller, request, apiVersion = API_VERSION, signal = null }) {
       const outcome = await executeAuthorized({ caller, rawRequest: request, apiVersion, admitInLedger: true, signal });
       log("operation-dispatched", {

@@ -7,7 +7,8 @@
 // - `thread.read` / `thread.command`: verified thread-context enforcement and execution via the
 //   pairing holder (never trusting caller- or plugin-supplied environmentId/threadId/userId).
 // - `connection.call`: owner-configured external service connections with destination policy
-//   enforcement, allowed-action checks, in-service credentials, and caller-safe error sanitization.
+//   enforcement, allowed-action checks, limits on who began the call, in-service credentials, signed
+//   statements of who began it, and caller-safe error sanitization.
 // - `plugin.invoke`: delegated nested calls preserving original caller, thread context, grants,
 //   shared remaining deadline, and nesting depth limits with zero privilege escalation.
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { configReadResult } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { createSafeFetch } from "../extensions/transport.mjs";
+import { signedRequest } from "../signed-calls.mjs";
 import { createSharedStore } from "./shared-store.mjs";
 
 export const PLUGIN_STATE_FILE = "plugin-state.json";
@@ -31,6 +33,8 @@ export function createHostOperations({
   connectionExecutor = null,
   readSettings = null,
   sharedUserName = () => null,
+  identity,
+  accountOf,
   clock = Date.now,
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},
@@ -63,8 +67,9 @@ export function createHostOperations({
 
   /**
    * Executes one authorized `connection.call` without ever exposing credentials or raw errors.
+   * `signed` is the body and the headers of a call that the Controller signed.
    */
-  async function executeConnectionCall(authorization, { signal, deadlineAt }) {
+  async function executeConnectionCall(authorization, { signal, deadlineAt, signed }) {
     if (signal?.aborted) return sanitizeError("cancelled", "The connection call was cancelled.");
     const remainingMs = deadlineAt !== undefined ? deadlineAt - Date.now() : 10_000;
     if (remainingMs <= 0) return sanitizeError("timeout", "The invocation deadline has passed.");
@@ -72,7 +77,7 @@ export function createHostOperations({
     const timeoutSignal = AbortSignal.timeout(Math.max(1, remainingMs));
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
-    const reqHeaders = { "content-type": "application/json", ...(authorization.headers ?? {}) };
+    const reqHeaders = { "content-type": "application/json", ...(authorization.headers ?? {}), ...signed?.headers };
     if (authorization.bearerToken) {
       reqHeaders.authorization = `Bearer ${authorization.bearerToken}`;
     }
@@ -100,7 +105,7 @@ export function createHostOperations({
       const response = await doFetch(authorization.url, {
         method: "POST",
         headers: reqHeaders,
-        body: JSON.stringify({ action: authorization.action, payload: authorization.payload }),
+        body: signed?.body ?? JSON.stringify({ action: authorization.action, payload: authorization.payload }),
         redirect: "error",
         signal: combinedSignal,
       });
@@ -116,6 +121,13 @@ export function createHostOperations({
       return sanitizeError("backend_failed", `External connection \`${authorization.connection}\` failed to answer.`);
     }
   }
+
+  /** An authorized call as the Controller signs it now, with who began it. Nothing here comes from the plugin but the payload. */
+  const signedFor = ({ connection, action, payload }, { userId, pluginId, begun }) => {
+    const { issuer, subject } = accountOf(userId);
+    const caller = { origin: begun.origin(), place: begun.place, pluginId, user: { issuer, subject, name: sharedUserName(userId) } };
+    return signedRequest(identity, { connection, sentAt: new Date(clock()).toISOString(), caller, action, payload });
+  };
 
   /**
    * Validates thread-context constraints for `thread.read` and `thread.command` so a plugin can
@@ -147,9 +159,9 @@ export function createHostOperations({
      * Authorizes a host operation that an Agent will perform locally (`thread.read`, `thread.command`,
      * or `connection.call`). Resolves to `{ perform: true, authorization }` when the Agent should execute
      * it via `host_perform`, `{ perform: false, outcome }` when it failed authorization/validation or
-     * should be answered directly by the Controller.
+     * should be answered directly by the Controller. `begun` is who began the call and where it runs.
      */
-    async authorizeForAgent({ operation, input, userId, pluginId, target, thread }) {
+    async authorizeForAgent({ operation, input, userId, pluginId, target, thread, begun }) {
       if (operation === "thread.read" || operation === "thread.command") {
         const ctx = validateThreadHostContext(thread, input);
         if (!ctx.ok) return { perform: false, outcome: ctx.outcome };
@@ -179,7 +191,10 @@ export function createHostOperations({
         };
       }
       if (operation === "connection.call") {
-        const check = await connections.authorize(pluginId, input);
+        // The Controller sends a signed call itself: coding agents run on the Agent's machine too, and a
+        // signed statement about a person is good for whoever holds it.
+        if (connections.signs(input.connection)) return null;
+        const check = await connections.authorize(pluginId, input, begun);
         if (!check.ok) return { perform: false, outcome: check.outcome };
         return { perform: true, authorization: check.authorization };
       }
@@ -286,10 +301,12 @@ export function createHostOperations({
           }
         },
 
-        async "connection.call"({ pluginId, input, signal, deadlineAt }) {
-          const check = await connections.authorize(pluginId, input);
+        async "connection.call"({ userId, pluginId, input, signal, deadlineAt }) {
+          const begun = callerContext?.begun;
+          const check = await connections.authorize(pluginId, input, begun);
           if (!check.ok) return check.outcome;
-          return executeConnectionCall(check.authorization, { signal, deadlineAt });
+          const { authorization } = check;
+          return executeConnectionCall(authorization, { signal, deadlineAt, ...(authorization.signed && { signed: signedFor(authorization, { userId, pluginId, begun }) }) });
         },
 
         async "plugin.invoke"({ userId, pluginId, thread, input, signal, deadlineAt }) {

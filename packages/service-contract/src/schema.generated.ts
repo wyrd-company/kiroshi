@@ -1159,12 +1159,12 @@ export interface PluginConnection {
   readonly url: string | null;
   readonly credential: StoredSecret | null;
   readonly keepsCredential: SecretDestination;
-  /** API 1.4. Whether the Controller states in each call who began it, and signs the call. The service then learns the person's issuer, subject and name. */
-  readonly signed?: boolean;
-  /** API 1.4. Whether every call that no person began is `denied`. */
-  readonly personOnly?: boolean;
-  /** API 1.4. Whether every call that did not run on the Controller all the way is `denied`. */
-  readonly controllerOnly?: boolean;
+  /** API 1.4. The Controller states in each call who began it, and signs the call. The service learns the person's issuer, subject and name. Absent when it does not. */
+  readonly signed?: true;
+  /** API 1.4. Every call that no person began is `denied`. Absent when the connection has no such limit. */
+  readonly personOnly?: true;
+  /** API 1.4. Every call that did not run on the Controller all the way is `denied`. Absent when the connection has no such limit. */
+  readonly controllerOnly?: true;
 }
 
 /** API 1.3. `GET /plugins/{pluginId}/connections`, for a service owner: each connection the pinned version declares. */

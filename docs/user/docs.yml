@@ -85,6 +85,7 @@ products:
             pages:
               - author-plugins
               - plugin-settings
+              - signed-calls
           - group: References
             pages:
               - contracts-and-schemas

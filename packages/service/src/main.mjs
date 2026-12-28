@@ -307,6 +307,7 @@ export async function startService(
     const { createExtensions } = await import("./extensions/index.mjs");
     extensions = createExtensions({
       state: configuration.state,
+      identity,
       origin: configuration.origin,
       listen: configuration.listen,
       boundAddress: () => service?.server?.address?.() ?? null,

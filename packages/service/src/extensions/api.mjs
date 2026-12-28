@@ -14,6 +14,7 @@ import { acceptsVersion, API_VERSION, API_VERSION_HEADER, authorizeRead, isApiVa
 import { DESKTOP_APP_ORIGIN } from "../origin.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { HostOperationConfigError, PackageSourceError, PluginLifecycleError } from "../plugins/index.mjs";
+import { signingKey } from "../signed-calls.mjs";
 import { createAgentRoutes } from "./agent-routes.mjs";
 import { AgentApiError } from "./agents.mjs";
 import { ConfigurationRequestError } from "./configuration.mjs";
@@ -91,10 +92,10 @@ export function allowedCaller(requestOrHeaders, origin) {
 }
 
 /**
- * - `origin` is the service's external origin, `callbackHost` the host of the configured redirect URI.
+ * - `origin` is the service's external origin, `identity` its signing identity and `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, npm = null, updates = null, adding = null, dispatcher = null, connections = null, jobs = null, frontendActivation = null, log = () => {} }) {
+export function createApi({ origin, identity, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, npm = null, updates = null, adding = null, dispatcher = null, connections = null, jobs = null, frontendActivation = null, log = () => {} }) {
   const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -227,6 +228,11 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, ag
       const marking = pairings.markRevoked(user, user.owner, body);
       if (marking.outcome === "error") throw new RequestError(marking.error.code === "denied" ? 403 : 409, marking.error);
       return [200, recordedSession(marking.session)];
+    }],
+    // Outside services read it to check the calls that this Controller signs, so it needs no credential.
+    ["GET", /^v1\/signing-key$/u, (request) => {
+      requireVersion(request, "1.4");
+      return [200, signingKey(identity)];
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
     ...createPluginRoutes({ accounts, pairings, agents, plugins, npm, updates, adding, configuration, dispatcher, connections, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
