@@ -1214,6 +1214,15 @@ export interface HostRequest {
   readonly input: JsonValue;
 }
 
+/** What `config.read` returns to a backend: the settings that applied to the invocation's user and plugin when it was dispatched. */
+export interface ConfigReadResult {
+  readonly baseRevision: Revision;
+  readonly personalRevision: Revision;
+  readonly settings: Readonly<Record<string, JsonValue>>;
+  /** Protocol 1.4. The values of the plugin's owner settings. Present exactly for a backend of backend contract 1.4 or a later minor version. */
+  readonly owner?: Readonly<Record<string, JsonValue>>;
+}
+
 /** Controller: authorizes the Agent to perform that one request from its server's host, with what it needs for it. The Agent keeps none of it afterwards. */
 export interface HostPerform {
   readonly type: "host_perform";
@@ -1268,6 +1277,27 @@ export interface Cancel {
   readonly type: "cancel";
   readonly invocationId: Identifier;
   readonly reason: "cancelled" | "timeout" | InterruptionReason;
+}
+
+/** Protocol 1.4. Controller: asks what is left to do on this Agent's host for a plugin, by running the operation that its manifest names as `check` with `{}`. It is sent only where the Controller could dispatch the plugin. It names no user and no thread, and its worker gets no host operation. */
+export interface Check {
+  readonly type: "check";
+  /** Names this check alone, also in the Agent's journal. */
+  readonly invocationId: Identifier;
+  readonly agentId: Name;
+  readonly environmentId: Identifier;
+  readonly revision: Revision;
+  readonly plugin: PluginVersion;
+  readonly operation: QualifiedOperationName;
+  /** Ten seconds after it was sent. */
+  readonly deadlineAt: Timestamp;
+}
+
+/** Protocol 1.4. Agent: the one answer to a check, once its worker has stopped: what the operation returned, or the error that a dispatch would have ended or been refused with. The Controller reads anything but a `CheckAnswer` as unknown. */
+export interface CheckResult {
+  readonly type: "check_result";
+  readonly invocationId: Identifier;
+  readonly outcome: Outcome;
 }
 
 /** Agent: it terminated the worker after a `cancel`, a `revoke` or the loss of its server, and how far the invocation had got. `ended` when the worker had already ended, such as after a result that crossed the cancel. */
@@ -1342,10 +1372,10 @@ export interface ProtocolError {
 }
 
 /** A message an Agent sends. */
-export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
+export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | CheckResult | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
 
 /** A message the Controller sends. */
-export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | HostPerform | ThreadPerform | Resume | Cancel | Pair | EndPairing | Revoke | ProtocolError;
+export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | HostPerform | ThreadPerform | Resume | Cancel | Check | Pair | EndPairing | Revoke | ProtocolError;
 
 /** `MAJOR.MINOR`. */
 export const API_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "u");

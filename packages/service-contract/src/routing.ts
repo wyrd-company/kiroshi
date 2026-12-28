@@ -64,7 +64,7 @@ export function endInvocation(router: Router, invocationId: Identifier): Router 
 
 export type RouteDecision = { readonly accept: true } | { readonly accept: false; readonly reason: "not_live" | "unknown_invocation" | "other_connection" | "stopping" | "pairing_not_held" };
 
-const INVOCATION_MESSAGES = new Set(["dispatch_accepted", "dispatch_refused", "host_request", "host_outcome", "result", "terminated"]);
+const INVOCATION_MESSAGES = new Set(["dispatch_accepted", "dispatch_refused", "host_request", "host_outcome", "result", "terminated", "check_result"]);
 
 /**
  * Whether the Controller accepts a message an Agent sent on a connection. It discards anything

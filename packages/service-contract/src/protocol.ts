@@ -5,7 +5,7 @@
 // checks them the same way.
 import { acceptsVersion, negotiateVersion } from "./versions.ts";
 import { completeDeletion } from "./sessions.ts";
-import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, ControllerMessage, HostOperationName, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
+import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, Check, ControllerMessage, Dispatch, HostOperationName, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
 
 export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
 
@@ -41,6 +41,11 @@ export function protocolDefinesEnrollmentRequest(protocol: string): boolean {
   return acceptsVersion(protocol, "1.2");
 }
 
+/** Whether the Agent protocol version a connection settled on lets the Controller ask for a check. */
+export function protocolDefinesCheck(protocol: string): boolean {
+  return acceptsVersion(protocol, "1.4");
+}
+
 export interface Violation {
   readonly index: number;
   readonly rule: string;
@@ -73,6 +78,7 @@ export const TRANSCRIPT_RULES = [
   "invocation-open",
   "host-sequence",
   "cancel-terminated",
+  "check-answer",
   "withdrawal",
   "server-loss",
   "event-pairing",
@@ -134,12 +140,33 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
   const ending = new Set<string>();
   const packages = new Set<string>();
   const invocations = new Map<string, Invocation>();
+  const checks = new Map<string, "requested" | "answered">();
   const threadOps = new Map<string, "requested" | "answered">();
   const heartbeats = { agent: 0, controller: 0 };
   let hello = "";
   let protocol = "";
 
   const ready = (): boolean => phase === "reconciled" && server.state === "confirmed" && server.environmentId === environmentId && !revoked;
+
+  /**
+   * Holds a dispatch or a check to the plugin's gate. The plugin's pinned version must be assigned in
+   * the latest revision sent, assigned in the revision the Agent acknowledged, and reported active; the
+   * frame carries that acknowledged revision. A revision that changes other plugins, or no plugin of
+   * this Agent, leaves it dispatchable.
+   */
+  const gate = (index: number, message: Dispatch | Check): void => {
+    const { type } = message;
+    const current = assignment.find((plugin) => key(plugin) === key(message.plugin));
+    const acked = acknowledged.assignment.some((plugin) => key(plugin) === key(message.plugin));
+    if (revoked) violate(index, "revoked", `${type} after revoke`);
+    else if (!ready()) violate(index, "dispatch-ready", `${type} to an Agent that is not ready`);
+    else if (message.agentId !== agentId) violate(index, "dispatch-ready", `${type} names ${message.agentId}, not the authenticated ${agentId ?? "Agent"}`);
+    else if (message.environmentId !== environmentId) violate(index, "dispatch-ready", `${type} for ${message.environmentId}, not the approved server`);
+    else if (message.revision !== acknowledged.revision) violate(index, "dispatch-ready", `${type} at revision ${message.revision}; the Agent acknowledged ${acknowledged.revision}`);
+    else if (current === undefined || !acked) violate(index, "dispatch-ready", `${type} of ${key(message.plugin)}, which is not assigned in both the latest and the acknowledged revision`);
+    else if (!current.reachConfirmed) violate(index, "dispatch-ready", `${type} of ${key(message.plugin)} while its reach is unconfirmed`);
+    else if (!active.has(key(message.plugin))) violate(index, "dispatch-ready", `${type} of ${key(message.plugin)} before the Agent reported it active`);
+  };
 
   frames.forEach((frame, index) => {
     const { message } = frame;
@@ -319,19 +346,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (protocol && !protocolDefinesCallerKind(protocol, message.caller.kind)) {
           violate(index, "version-defines", `Agent protocol ${protocol} does not define caller kind ${message.caller.kind}`);
         }
-        // The plugin's pinned version must be assigned in the latest revision sent, assigned in the
-        // revision the Agent acknowledged, and reported active; the frame carries that acknowledged
-        // revision. A revision that changes other plugins, or no plugin of this Agent, leaves it dispatchable.
-        const current = assignment.find((plugin) => key(plugin) === key(message.plugin));
-        const acked = acknowledged.assignment.some((plugin) => key(plugin) === key(message.plugin));
-        if (revoked) violate(index, "revoked", "dispatch after revoke");
-        else if (!ready()) violate(index, "dispatch-ready", "dispatch to an Agent that is not ready");
-        else if (message.agentId !== agentId) violate(index, "dispatch-ready", `dispatch names ${message.agentId}, not the authenticated ${agentId ?? "Agent"}`);
-        else if (message.environmentId !== environmentId) violate(index, "dispatch-ready", `dispatch for ${message.environmentId}, not the approved server`);
-        else if (message.revision !== acknowledged.revision) violate(index, "dispatch-ready", `dispatch at revision ${message.revision}; the Agent acknowledged ${acknowledged.revision}`);
-        else if (current === undefined || !acked) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)}, which is not assigned in both the latest and the acknowledged revision`);
-        else if (!current.reachConfirmed) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} while its reach is unconfirmed`);
-        else if (!active.has(key(message.plugin))) violate(index, "dispatch-ready", `dispatch of ${key(message.plugin)} before the Agent reported it active`);
+        gate(index, message);
         invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, cancelOwed: false, revoked: false, serverLost: false, terminationOwed: false });
         return;
       }
@@ -381,6 +396,16 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         invocationStep(index, invocation, message, revoked, violate);
         return;
       }
+      case "check":
+        if (!protocolDefinesCheck(protocol)) violate(index, "version-defines", `check, which protocol ${protocol} does not define`);
+        if (checks.has(message.invocationId) || invocations.has(message.invocationId)) violate(index, "check-answer", `check ${message.invocationId} repeats an ID`);
+        gate(index, message);
+        checks.set(message.invocationId, "requested");
+        return;
+      case "check_result":
+        if (checks.get(message.invocationId) !== "requested") violate(index, "check-answer", `check_result for ${message.invocationId}, which awaits no answer`);
+        checks.set(message.invocationId, "answered");
+        return;
       case "event":
         if (!held.has(message.pairingId)) violate(index, "event-pairing", `event through ${message.pairingId}, which the Agent does not hold`);
         else if (message.event.environmentId !== environmentId) violate(index, "event-pairing", "event from another server");
@@ -457,6 +482,8 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         else if (invocation.serverLost) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
       }
     }
+    // A revoked Agent stops a check's worker with every other and owes nothing for it.
+    for (const [invocationId, state] of checks) if (state === "requested" && !revoked) violate(end, "check-answer", `check ${invocationId} was never answered`);
     if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);
     for (const pairingId of ending) violate(end, "end-pairing", `${pairingId} was never ended`);
   }

@@ -27,6 +27,7 @@ import {
   markSessions,
   releaseCases,
   availabilityEventCase,
+  configReadCases,
   addCases,
   addContext,
   catalogs,
@@ -260,6 +261,10 @@ describe("caller scope values", () => {
 });
 
 describe("protocol and lifecycle values", () => {
+  it("validate what config.read returns for each backend contract", () => {
+    for (const { expect } of configReadCases) agentValue("ConfigReadResult", expect);
+  });
+
   it("validate every message of every Agent transcript, from the side that sends it", () => {
     let count = 0;
     for (const entry of transcripts) {

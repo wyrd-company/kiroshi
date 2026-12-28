@@ -2,7 +2,8 @@
 // enablement, whole-value replacement, field-level provenance, per-user combined validation,
 // invalid revision rollback and visible conflict details. Pure and dependency-free.
 import { PLUGIN_ID_PATTERN } from "./schema.generated.ts";
-import type { AccessName, PluginId } from "./schema.generated.ts";
+import type { AccessName, ApiVersion, ConfigReadResult, PluginId } from "./schema.generated.ts";
+import { acceptsVersion } from "./versions.ts";
 
 export const BASE_LAYER_ID = "base" as const;
 export const LAYER_ID_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/u;
@@ -1484,6 +1485,11 @@ function isolateConflictingPlugins(input: ResolveEffectiveInput): EffectiveConfi
     };
   }
   return { baseRevision: input.base.revision, personalRevision: input.personal.revision, plugins };
+}
+
+/** What `config.read` returns to a backend of the contract version its manifest declares. Owner settings came with 1.4. */
+export function configReadResult({ owner, ...known }: Required<ConfigReadResult>, backendContract: ApiVersion): ConfigReadResult {
+  return acceptsVersion(backendContract, "1.4") ? { ...known, owner } : known;
 }
 
 export function enabledPluginIds(effective: EffectiveConfiguration): readonly PluginId[] {

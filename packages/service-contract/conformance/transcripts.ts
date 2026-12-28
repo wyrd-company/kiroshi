@@ -106,6 +106,18 @@ const ran: readonly Frame[] = [
   a({ type: "result", invocationId: "inv-1", outcome: { result: { files: 3 } } }),
 ];
 
+const check = (invocationId: string, revision = 8): Frame =>
+  c({ type: "check", invocationId, agentId: "agent-a", environmentId: "env-a", revision, plugin: { pluginId: "example.probe", version: "1.0.0" }, operation: "example.probe/v1/helper", deadlineAt: "2026-12-16T12:00:10Z" });
+const ready = { state: "ready" } as const;
+const stepLeft = { state: "action-needed", title: "One step left", text: "The helper is not installed.", command: "sudo example-probe install" } as const;
+
+/** The same Agent before it was updated: it speaks protocol 1.3 and runs backend contract 1.3. */
+const earlierAgent: readonly Frame[] = [
+  a({ type: "hello", protocol: "1.3" }),
+  c({ type: "welcome", protocol: "1.3", challenge: "Y2hhbGxlbmdlLWE" }),
+  ...reconciled.slice(2).map((frame): Frame => (frame.from === "agent" && frame.message.type === "report" ? a({ ...frame.message, runtime: { ...frame.message.runtime, backendContracts: ["1.3"] } }) : frame)),
+];
+
 const cancelled: readonly Frame[] = [
   ...reconciled,
   dispatch("inv-2"),
@@ -686,5 +698,29 @@ export const transcripts: readonly TranscriptCase[] = [
       violates,
     }),
   ),
+  {
+    name: "a check is answered beside a running invocation, and says what is left to do",
+    frames: [...reconciled, dispatch("inv-62"), a({ type: "dispatch_accepted", invocationId: "inv-62" }), check("check-1"), a({ type: "check_result", invocationId: "check-1", outcome: { result: stepLeft } }), a({ type: "result", invocationId: "inv-62", outcome: { result: { files: 3 } } }), check("check-2"), a({ type: "check_result", invocationId: "check-2", outcome: { result: ready } })],
+    complete: true,
+    violates: [],
+  },
+  {
+    name: "a check that hangs is answered at its deadline, and one that throws as an invocation is",
+    frames: [...reconciled, check("check-3"), a({ type: "check_result", invocationId: "check-3", outcome: { error: { code: "timeout", message: "The deadline passed." } } }), check("check-4"), a({ type: "check_result", invocationId: "check-4", outcome: { error: { code: "backend_failed", message: "The backend failed." } } })],
+    complete: true,
+    violates: [],
+  },
+  { name: "a revoked Agent owes no answer to a check", frames: [...reconciled, check("check-5"), c({ type: "revoke" }), a({ type: "pairing_ended", deletion: deleted("pair-ana-a", "session-a") })], complete: true, violates: [] },
+  { name: "a check that is never answered", frames: [...reconciled, check("check-6")], complete: true, violates: ["check-answer"] },
+  { name: "an answer to no check, and a second answer", frames: [...reconciled, a({ type: "check_result", invocationId: "check-7", outcome: { result: ready } }), a({ type: "check_result", invocationId: "check-7", outcome: { result: ready } })], violates: ["check-answer", "check-answer"] },
+  { name: "a check waits until the Agent has acknowledged the plugin", frames: [...reconciled, c({ type: "assignment", revision: 9, assignment: [probeRepinned] }), check("check-8")], violates: ["dispatch-ready"] },
+  { name: "a check gets no host operation", frames: [...reconciled, check("check-9"), a({ type: "host_request", invocationId: "check-9", requestId: "req-9", operation: "state.read", input: { key: "last" } })], violates: ["invocation-open"] },
+  {
+    name: "an Agent of protocol 1.3 meets a Controller of 1.4, which speaks 1.3 with it and goes on dispatching",
+    frames: [...earlierAgent, dispatch("inv-63"), a({ type: "dispatch_accepted", invocationId: "inv-63" }), a({ type: "result", invocationId: "inv-63", outcome: { result: { files: 3 } } })],
+    complete: true,
+    violates: [],
+  },
+  { name: "an Agent of protocol 1.3 is asked for no check", frames: [...earlierAgent, check("check-10")], violates: ["version-defines"] },
   { name: "heartbeats count up by one", frames: [...reconciled, a({ type: "heartbeat", seq: 3, server: confirmed })], violates: ["heartbeat"] },
 ];

@@ -3347,7 +3347,7 @@ export const API_SCHEMA: unknown = {
 export const AGENT_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.3",
+  "title": "Kiroshi Agent protocol 1.4",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [
     {
@@ -4213,6 +4213,37 @@ export const AGENT_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ConfigReadResult": {
+      "description": "What `config.read` returns to a backend: the settings that applied to the invocation's user and plugin when it was dispatched.",
+      "type": "object",
+      "properties": {
+        "baseRevision": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
+        },
+        "personalRevision": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
+          }
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
+          },
+          "description": "Protocol 1.4. The values of the plugin's owner settings. Present exactly for a backend of backend contract 1.4 or a later minor version."
+        }
+      },
+      "required": [
+        "baseRevision",
+        "personalRevision",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
     "HostPerform": {
       "description": "Controller: authorizes the Agent to perform that one request from its server's host, with what it needs for it. The Agent keeps none of it afterwards.",
       "type": "object",
@@ -4398,6 +4429,70 @@ export const AGENT_SCHEMA: unknown = {
         "type",
         "invocationId",
         "reason"
+      ],
+      "additionalProperties": false
+    },
+    "Check": {
+      "description": "Protocol 1.4. Controller: asks what is left to do on this Agent's host for a plugin, by running the operation that its manifest names as `check` with `{}`. It is sent only where the Controller could dispatch the plugin. It names no user and no thread, and its worker gets no host operation.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "check"
+        },
+        "invocationId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier",
+          "description": "Names this check alone, also in the Agent's journal."
+        },
+        "agentId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name"
+        },
+        "environmentId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "revision": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
+        },
+        "plugin": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion"
+        },
+        "operation": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/QualifiedOperationName"
+        },
+        "deadlineAt": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp",
+          "description": "Ten seconds after it was sent."
+        }
+      },
+      "required": [
+        "type",
+        "invocationId",
+        "agentId",
+        "environmentId",
+        "revision",
+        "plugin",
+        "operation",
+        "deadlineAt"
+      ],
+      "additionalProperties": false
+    },
+    "CheckResult": {
+      "description": "Protocol 1.4. Agent: the one answer to a check, once its worker has stopped: what the operation returned, or the error that a dispatch would have ended or been refused with. The Controller reads anything but a `CheckAnswer` as unknown.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "check_result"
+        },
+        "invocationId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "type",
+        "invocationId",
+        "outcome"
       ],
       "additionalProperties": false
     },
@@ -4679,6 +4774,9 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "#/$defs/Terminated"
         },
         {
+          "$ref": "#/$defs/CheckResult"
+        },
+        {
           "$ref": "#/$defs/ThreadEventMessage"
         },
         {
@@ -4745,6 +4843,9 @@ export const AGENT_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/Cancel"
+        },
+        {
+          "$ref": "#/$defs/Check"
         },
         {
           "$ref": "#/$defs/Pair"

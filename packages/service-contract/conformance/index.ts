@@ -14,6 +14,7 @@ export * from "./assignment.ts";
 export * from "./placement.ts";
 export * from "./adding.ts";
 export * from "./signin.ts";
+export * from "./team.ts";
 export * from "./transcripts.ts";
 export * from "./lifecycle.ts";
 export * from "./scope.ts";
