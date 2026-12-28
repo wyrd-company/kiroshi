@@ -236,6 +236,11 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       npm,
       github,
       sessions,
+      /** Puts something else into a version of an organization's package. */
+      changeOnGithub(id, changes) {
+        const plugin = ON_GITHUB.find((one) => one.id === id);
+        github.publish(writePackage(scratch, { ...plugin, ...changes }), plugin);
+      },
       /** Lets the Controller ask npm and GitHub again. */
       later: () => (ahead += 60 * 60 * 1000),
       addServer,

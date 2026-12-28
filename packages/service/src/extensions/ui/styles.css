@@ -1015,6 +1015,11 @@ textarea {
   border-radius: var(--radius);
 }
 
+/* A message of the page below one that is always there. */
+.box + div > .box {
+  margin-block-start: var(--space-3);
+}
+
 .box .icon {
   margin-block-start: 0.2em;
 }

@@ -853,7 +853,17 @@ async function sourceFailures(world, ana) {
   world.later();
   await open("npm is not available right now");
   record("npm that does not answer leaves the organization's plugins listed", await ana.evaluate(`(({ innerText }) => !innerText.includes("Issue Links") && innerText.includes("Parts List"))(document.querySelector("main"))`));
+  await ana.ab("fill", "#search", "@acme-robotics/kiroshi-arm-control");
+  await ana.settled("Look at “@acme-robotics/kiroshi-arm-control” on GitHub");
+  await ana.shoot("sources-lookup");
   world.npm.setDown(false);
+
+  world.changeOnGithub("acme.parts-list", { id: "acme.parts-order", title: "Parts Order" });
+  await ana.ab("open", `${origin}/controller/plugins/add/github:acme-robotics/@acme-robotics/kiroshi-parts-list`);
+  await ana.settled("Look at this once more");
+  record("the page shows the plugin that the package holds", (await ana.evaluate(`document.getElementById("page-title").textContent`)) === "Parts Order");
+  await ana.shoot("source-changed");
+  world.changeOnGithub("acme.parts-list", {});
 
   github.tokens.clear();
   github.tokens.add("another-made-up-token");
