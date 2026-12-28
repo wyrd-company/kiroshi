@@ -1,6 +1,6 @@
 # Frontend plugin authoring guide
 
-This guide explains how to author, package, register, and wire a Kiroshi frontend plugin across all seven Desktop UI extension points using the [frontend extension contract](../../docs/specifications/frontend-extensions.yml) and live Kiroshi service operations.
+This guide explains how to author, package, register, and wire a Kiroshi frontend plugin across all eight Desktop UI extension points using the [frontend extension contract](../../docs/specifications/frontend-extensions.yml) and live Kiroshi service operations.
 
 ## Package manifest
 
@@ -52,7 +52,7 @@ Installing a package activates nothing by itself. The Kiroshi Controller serves 
 
 When a user is signed out of Kiroshi, zero plugin bundles are fetched or registered and stock Desktop remains completely usable.
 
-## Declaring the seven extension points
+## Declaring the eight extension points
 
 Every contribution declares a unique `id` within the plugin, a human-readable `title`, an optional integer `order` (`-1000` to `1000`, default `0`), and its lifecycle function (`mount` for views or `observe` for thread fields):
 
@@ -65,6 +65,7 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 | `thread-field` | Value for each listed thread, on its row and in T3 Code's filter menu | `threads`, `sink`, `signal`, operation hooks | One per field while the sidebar lists threads |
 | `settings-section` | Panel on the plugin's page in **Settings → Plugins**, after its schema-driven settings | `pluginId`, `settings`, `targets` | One while the page is open; updated when the plugin's settings, conflicts or targets change |
 | `composer-button` | Button beside the attach button of the message box, or an entry in the Kiroshi menu there | `thread`, `project`, `isServerThread` | One per opening of its popup; updated when the message box moves to another thread |
+| `message-check` | An answer for each message the user sends, and choices above the message box | `thread`, `project`, `isServerThread`, `limitReached`, `message` | One per message box and the thread it shows; updated when a message is asked about |
 
 `settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"` or later. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
 
@@ -160,6 +161,10 @@ A `composer-button` opens a popup beside the message the user is writing. It arr
 - **Popup:** `mount` runs each time the popup opens, and `dispose` each time it closes. Keep anything you need next time outside the instance. Inserting text leaves the popup open, so call `host.close()` when you are done.
 - **Focus:** return `focus` to put the cursor in your search field or first control when the popup opens.
 - **Forms and drops:** nothing submitted or dropped in the popup reaches the user's message. Handle `submit` and `drop` events yourself.
+
+## Checking a message before it is sent
+
+A `message-check` is asked about each message before it leaves the message box, and can keep it there under choices of its own. It arrived with contract version `1.3` and needs the access `message.check`, without which Kiroshi leaves it out. [Check a message before it is sent](../../docs/user/check-messages.md) builds a complete plugin and lists what you can rely on. The [example plugin](../../derivation/web/message-check/example.fixture.ts) of the browser tests uses all of it: another provider, choices for a thread without a message, and a message for the turn in progress.
 
 ## Calling live operations and targeting
 
