@@ -30,6 +30,8 @@ const configuration = {
     days: { type: "array", title: "Days", items: { type: "string", enum: ["Monday", "Friday"] } },
     owners: { type: "object", title: "Owners", entries: { key: { title: "Folder" }, value: { title: "Email", format: "email" } } },
     queues: { type: "array", title: "Queues", items: { type: "object", properties: { name: { type: "string", title: "Name" }, hours: { type: "integer", title: "Hours", minimum: 1 }, loud: { type: "boolean", title: "Loud" } } } },
+    names: { type: "object", title: "Names", entries: { key: { title: "Key" }, value: { title: "Text" } } },
+    flags: { type: "array", title: "Flags", items: { type: "boolean" } },
     rules: { type: "object", title: "Rules" },
     handle: { type: "string", title: "Your handle", own: true },
   },
@@ -98,11 +100,15 @@ test("an owner sets every kind of setting in the form, and only what changed is 
   window.at("team-queues").press();
   window.inputs("team-queues", "-name")[0].type("Security");
   window.inputs("team-queues", "-hours")[0].type("4");
+  for (const label of ["On", "Off"]) {
+    window.at("team-flags").pick(label);
+    window.buttonIn("team-flags", "Add").press();
+  }
   window.at("team-rules").type('{ "deep": [1] }');
   await window.save("Saved. It applies to everyone now.");
   assert.equal(window.at("save-settings").disabled, true);
 
-  const settings = { place: "sidebar", preview: false, greeting: "Hello", contact: "ana@example.com", limit: 3, labels: ["new", "old"], days: ["Friday"], owners: { "docs/": "ben@example.com" }, queues: [{ name: "Security", hours: 4 }], rules: { deep: [1] } };
+  const settings = { place: "sidebar", preview: false, greeting: "Hello", contact: "ana@example.com", limit: 3, labels: ["new", "old"], days: ["Friday"], owners: { "docs/": "ben@example.com" }, queues: [{ name: "Security", hours: 4 }], flags: [true, false], rules: { deep: [1] } };
   const { revision, layer, locked, owner: owned, summary } = await base();
   assert.deepEqual([layer.plugins[PLUGIN].settings, locked, owned, summary], [settings, { [PLUGIN]: ["limit"] }, { [PLUGIN]: { project: "KIR" } }, `Changed the settings of ${PLUGIN}`]);
 
@@ -127,6 +133,17 @@ test("an owner sets every kind of setting in the form, and only what changed is 
   assert.deepEqual([after.revision, after.layer.plugins[PLUGIN].settings], [revision + 1, { ...left, days: [] }]);
   assert.deepEqual(Object.keys(window.published()[1]).sort(), ["expectedRevision", "layer", "locked", "summary"], "the owner settings did not change");
   assert.match(window.shown(), /Not set.*Empty/u);
+
+  // A switch in an item can be set and taken back, with the rest of the item as it was.
+  const loud = window.at("team-queues-1-loud");
+  const queues = async () => (await base()).layer.plugins[PLUGIN].settings.queues;
+  loud.choose();
+  await window.save("Saved. It applies to everyone now.");
+  assert.deepEqual(await queues(), [{ name: "Security", hours: 4, loud: true }]);
+  [...loud.parent.parent.all()].find(({ tagName }) => tagName === "button").press();
+  assert.deepEqual([loud.checked, document.activeElement], [false, loud]);
+  await window.save("Saved. It applies to everyone now.");
+  assert.deepEqual(await queues(), [{ name: "Security", hours: 4 }]);
 
   window.at("team-greeting").type("Bye");
   await window.says("Not saved yet");

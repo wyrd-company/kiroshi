@@ -3,7 +3,7 @@
 import { createConnections } from "./plugin-connections.js";
 import { box, h } from "./dom.js";
 import { advanced } from "./pieces.js";
-import { hintOf, isMany, isToggle, isWide, linesOf, same, settingControl, small } from "./setting-controls.js";
+import { hintOf, isMany, isWide, linesOf, same, settingControl, small, UNREADABLE } from "./setting-controls.js";
 import { listed, nameOf } from "./words.js";
 
 /** What the plugin's rules between two settings ask for, unless the plugin says it in its own words. */
@@ -60,7 +60,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
       const { value } = now;
       const isEmpty = isMany(rules) && typeof value === "object" && Object.keys(value).length === 0;
       const said = [isMany(rules) && value === undefined && "Not set", isEmpty && "Empty", isChanged() && "Not saved yet"].filter(Boolean).join(" · ");
-      state.replaceChildren(...[said, (isMany(rules) || isToggle(rules)) && value !== undefined && small("Clear", title, { class: "btn-quiet", onclick: () => set(undefined) })].filter(Boolean));
+      state.replaceChildren(...[said, isMany(rules) && value !== undefined && small("Clear", title, { class: "btn-quiet", onclick: () => set(undefined) })].filter(Boolean));
       lock.value = now.locked ? "no" : "yes";
       if (same(now.value, saved.value)) note.replaceChildren();
     }
@@ -107,7 +107,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
       isChanged,
       element: h(
         "div",
-        { class: `setting${part === "owner" ? " setting-owner" : ""}${isWide(rules) ? " setting-wide" : ""}${isToggle(rules) ? " setting-toggle" : ""}` },
+        { class: `setting${part === "owner" ? " setting-owner" : ""}${isWide(rules) ? " setting-wide" : ""}` },
         h("div", {}, name, hint && h("span", { class: "hint", id: `${id}-hint` }, hint)),
         h("div", { class: "setting-value" }, holder, state, note),
         part === "team" && h("div", { class: "setting-lock" }, lockLabel, lock, lockProblem),

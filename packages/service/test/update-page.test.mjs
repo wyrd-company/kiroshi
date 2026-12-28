@@ -215,6 +215,7 @@ test("the team settings that the new version does not accept are removed or corr
     mode: { type: "string", title: "Preview", enum: ["popup", "page"] },
     code: { type: "string", title: "Code" },
     size: { type: "integer", title: "Size" },
+    flags: { type: "array", title: "Flags", items: { type: "string" } },
     name: { type: "string", title: "Name", own: true },
   };
   const setup = await withPlugin(t, { manifest: { configuration: { title: "Link Titles", settings, ownerSettings: { project: { type: "string", title: "Project" }, area: { type: "string", title: "Area" } } } }, backend: { backendContract: "1.4" } });
@@ -224,7 +225,7 @@ test("the team settings that the new version does not accept are removed or corr
     const answer = await controller.api("configuration/base", { method: "POST", session: owner, body: { ...body, expectedRevision: (await team()).revision } });
     assert.equal(answer.status, 201, JSON.stringify(answer.body));
   };
-  const layer = { id: "base", name: "Team base", plugins: { [PLUGIN]: { enabled: true, settings: { label: "Ours", mode: "page", code: "abc", size: 3 } }, "example.other": { enabled: false } } };
+  const layer = { id: "base", name: "Team base", plugins: { [PLUGIN]: { enabled: true, settings: { label: "Ours", mode: "page", code: "abc", size: 3, flags: ["yes"] } }, "example.other": { enabled: false } } };
   const schemas = { [PLUGIN]: { settings: { size: { type: "integer", maximum: 5 } } } };
   await publish({ layer, schemas, required: { [PLUGIN]: { settings: ["name"], first: false } }, locked: { [PLUGIN]: ["label", "mode", "size"] }, owner: { [PLUGIN]: { project: "links", area: "north" } } });
 
@@ -233,6 +234,7 @@ test("the team settings that the new version does not accept are removed or corr
     mode: { ...settings.mode, enum: ["popup", "none"] },
     code: { ...settings.code, pattern: "[0-9]+", patternHint: "Write digits alone." },
     size: { ...settings.size, minimum: 10 },
+    flags: { ...settings.flags, items: { type: "boolean" } },
     name: { type: "string", title: "Name" },
   };
   const window = await openWindow(t, controller, owner);
@@ -251,6 +253,9 @@ test("the team settings that the new version does not accept are removed or corr
   window.byId("correct-value-mode-value").pick("none");
   window.byId("correct-owner-project-replace").choose();
   window.byId("correct-owner-project-value").type("7");
+  window.byId("correct-value-flags-replace").choose();
+  window.byId("correct-value-flags-value").pick("On");
+  window.press("Add");
   window.press("Update to 2.0.0");
   await window.says("Some of your team settings still do not fit", "You set it to “abc” for everyone, which 2.0.0 does not accept.");
   window.byId("correct-value-code-replace").choose();
@@ -283,7 +288,7 @@ test("the team settings that the new version does not accept are removed or corr
   await window.says("Link Titles 2.0.0 is installed");
   const now = await team();
   assert.deepEqual([now.layer.plugins, now.schemas, now.required, now.locked, now.owner], [
-    { [PLUGIN]: { enabled: true, settings: { mode: "none", code: "12" } }, "example.other": { enabled: true } },
+    { [PLUGIN]: { enabled: true, settings: { mode: "none", code: "12", flags: [true] } }, "example.other": { enabled: true } },
     { [PLUGIN]: { settings: {} } },
     { [PLUGIN]: { settings: [], first: false } },
     { [PLUGIN]: ["mode"] },

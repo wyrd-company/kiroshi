@@ -498,7 +498,7 @@ async function settings(world, ana) {
   await ana.ab("click", "#team-queues");
   await ana.ab("select", "#team-preview-lock", "No, same for all", "--by", "label");
   await ana.ab("click", "#team-preview-label");
-  await ana.evaluate(`(document.querySelector(".setting-toggle:has(#team-preview) .btn-quiet").click(), true)`);
+  await ana.evaluate(`(document.querySelector(".switch:has(#team-preview) .btn-quiet").click(), true)`);
   await ana.press("button", "Save", "Fill in this item, or remove it.");
   record("the focus is on the first setting that is wrong", (await ana.evaluate("document.activeElement.id")) === "owner-project", await ana.evaluate("document.activeElement.id"));
   await ana.evaluate("(document.activeElement.blur(), true)");

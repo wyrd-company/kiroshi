@@ -8,6 +8,7 @@ export const UNREADABLE = Symbol("unreadable");
 const isScalar = (type) => ["string", "number", "integer"].includes(type);
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const written = (value) => (typeof value === "string" ? value : JSON.stringify(value));
+const plain = (value) => (typeof value === "boolean" ? (value ? "On" : "Off") : written(value));
 export const same = (a, b) => a === b || (![a, b].includes(UNREADABLE) && JSON.stringify(a) === JSON.stringify(b));
 
 /** The formats that the Controller checks, by its own expressions. */
@@ -49,10 +50,9 @@ export function hintOf({ description, minimum, maximum, minLength, maxLength, mi
 
 /** A value in words, a line for each entry or item. */
 export function linesOf(schema, value) {
-  const plain = (one) => (typeof one === "boolean" ? (one ? "On" : "Off") : written(one));
   if (schema.entries) return Object.entries(value).map(([key, text]) => `${key}: ${text}`);
   if (schema.items?.properties) return value.map((item) => Object.entries(item).map(([key, member]) => `${schema.items.properties[key]?.title ?? key}: ${plain(member)}`).join(", "));
-  return Array.isArray(value) && isScalar(schema.items?.type) ? value.map(plain) : [plain(value)];
+  return kindOf(schema) === listControl ? value.map(plain) : [plain(value)];
 }
 
 /** The line that says what is wrong with an input. `say` answers the input while it is wrong, for the focus. A button that has the focus for its rows is itself not wrong. */
@@ -107,34 +107,50 @@ export function textControl({ id, schema, value, by, whyNot = (now) => problemWi
 
 function choiceControl({ id, schema: { enum: choices }, value, by, none = "Not set", changed }) {
   const read = () => (input.value === "" ? undefined : choices[Number(input.value)]);
-  const input = h("select", { id, "aria-describedby": described(id, by), onchange: () => (problem.say(null), changed(read())) }, h("option", { value: "" }, none), choices.map((choice, index) => h("option", { value: String(index) }, written(choice))));
+  const input = h("select", { id, "aria-describedby": described(id, by), onchange: () => (problem.say(null), changed(read())) }, h("option", { value: "" }, none), choices.map((choice, index) => h("option", { value: String(index) }, plain(choice))));
   const index = choices.findIndex((choice) => same(choice, value));
   input.value = index === -1 ? "" : String(index);
   const problem = problemOf(id, input);
   return { element: h("div", {}, input, problem.line), input, read, check: () => problem.say(null), say: problem.say };
 }
 
-function toggleControl({ id, value, by, changed }) {
-  const state = h("span", {}, value === undefined ? "Not set" : value ? "On" : "Off");
+function toggleControl({ id, label, value, by, changed }) {
+  const state = h("span", {});
+  const clear = small("Clear", label, {
+    class: "btn-quiet",
+    onclick() {
+      input.checked = false;
+      show(undefined);
+      problem.say(null);
+      changed(undefined);
+      input.focus();
+    },
+  });
+  function show(now) {
+    state.replaceChildren(now === undefined ? "Not set" : plain(now));
+    clear.hidden = now === undefined;
+  }
   const input = h("input", {
     type: "checkbox",
     id,
     checked: value === true,
     "aria-describedby": described(id, by),
     onchange() {
-      state.replaceChildren(input.checked ? "On" : "Off");
+      show(input.checked);
       problem.say(null);
       changed(input.checked);
     },
   });
   const problem = problemOf(id, input);
-  return { element: h("div", {}, h("label", { class: "toggle" }, input, state), problem.line), input, check: () => problem.say(null), say: problem.say };
+  show(value);
+  return { element: h("div", {}, h("div", { class: "switch" }, h("label", { class: "toggle" }, input, state), clear), problem.line), input, check: () => problem.say(null), say: problem.say };
 }
 
-/** Items in their own order: known ones are chosen, others typed. */
+/** Items in their own order: known ones, and On and Off, are chosen, others typed. */
 function listControl({ id, label, schema, value, by, changed }) {
-  const { enum: choices, type } = schema.items;
-  let items = Array.isArray(value) ? value : [];
+  const { type, enum: choices = type === "boolean" ? [true, false] : undefined } = schema.items;
+  // No list until something is added or removed: that is not the same as an empty one.
+  let items = Array.isArray(value) ? value : undefined;
   const list = h("ul", { class: "chips", "aria-label": label });
   const draft = (choices ? choiceControl : textControl)({ id, schema: { type, enum: choices }, by, none: "Choose an item", changed: (typed) => changed(typed === undefined ? items : UNREADABLE) });
   const { input } = draft;
@@ -147,15 +163,15 @@ function listControl({ id, label, schema, value, by, changed }) {
   }
   function draw() {
     // Items can repeat, so each is removed by its place.
-    list.replaceChildren(...items.map((item, at) => h("li", {}, h("span", {}, written(item)), h("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${written(item)}`, onclick: () => (put(items.filter((_, index) => index !== at)), input.focus()) }, icon("close")))));
-    list.hidden = items.length === 0;
+    list.replaceChildren(...(items ?? []).map((item, at) => h("li", {}, h("span", {}, plain(item)), h("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${plain(item)}`, onclick: () => (put(items.filter((_, index) => index !== at)), input.focus()) }, icon("close")))));
+    list.hidden = !items?.length;
   }
   function add() {
     const item = draft.read();
     if (item === undefined || item === UNREADABLE) return draft.say(item === undefined ? (choices ? "Choose a value to add." : "Enter a value to add.") : problemWith({ type }, item));
     input.value = "";
     draft.say(null);
-    put([...items, item]);
+    put([...(items ?? []), item]);
     return input.focus();
   }
   // In a form, Enter would save instead.
@@ -341,7 +357,7 @@ function kindOf({ type, enum: choices, entries, items }) {
   if (type === "boolean") return toggleControl;
   if (isScalar(type)) return textControl;
   if (entries) return entriesControl;
-  if (type === "array" && (items?.enum || isScalar(items?.type))) return listControl;
+  if (type === "array" && (items?.enum || items?.type === "boolean" || isScalar(items?.type))) return listControl;
   if (type === "array" && Object.keys(items?.properties ?? {}).length > 0) return groupsControl;
   return jsonControl;
 }
@@ -351,7 +367,6 @@ const MANY = [listControl, entriesControl, groupsControl];
 export const isWide = (schema) => schema.format === "multiline" || [...MANY, jsonControl].includes(kindOf(schema));
 /** Whether a setting holds several values, and has to say when it holds none. */
 export const isMany = (schema) => MANY.includes(kindOf(schema));
-export const isToggle = (schema) => kindOf(schema) === toggleControl;
 
 /**
  * The control for a setting. Its label is the element `<id>-label`, and `by` names what else describes it.
