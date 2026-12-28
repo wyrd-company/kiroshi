@@ -54,7 +54,7 @@ const LIMIT_DESCRIPTIONS = {
   rssPollMs: "Polling interval for the Linux RSS watchdog while a worker runs",
   maxConcurrentPerUser: "Active workers allowed concurrently for one user",
   maxConcurrentPerPlugin: "Active workers allowed concurrently for one plugin",
-  maxConcurrentTotal: "Total active workers allowed concurrently on one Controller or Agent host",
+  maxConcurrentTotal: "Total active workers allowed concurrently on one Controller or Agent host, beside at most `maxConcurrentPerUser` checks of what is left to do for a plugin",
   maxQueuedPerUser: "Maximum queued invocations waiting for a slot per user",
   maxQueuedPerPlugin: "Maximum queued invocations waiting for a slot per plugin",
   maxQueuedTotal: "Total queued invocations allowed on one host",

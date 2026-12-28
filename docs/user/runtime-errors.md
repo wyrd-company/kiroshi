@@ -71,7 +71,7 @@ After an abrupt Controller or Agent crash, startup recovery inspects `worker-jou
 | `rssPollMs` | `25` | Polling interval for the Linux RSS watchdog while a worker runs |
 | `maxConcurrentPerUser` | `4` | Active workers allowed concurrently for one user |
 | `maxConcurrentPerPlugin` | `4` | Active workers allowed concurrently for one plugin |
-| `maxConcurrentTotal` | `16` | Total active workers allowed concurrently on one Controller or Agent host |
+| `maxConcurrentTotal` | `16` | Total active workers allowed concurrently on one Controller or Agent host, beside at most `maxConcurrentPerUser` checks of what is left to do for a plugin |
 | `maxQueuedPerUser` | `32` | Maximum queued invocations waiting for a slot per user |
 | `maxQueuedPerPlugin` | `32` | Maximum queued invocations waiting for a slot per plugin |
 | `maxQueuedTotal` | `128` | Total queued invocations allowed on one host |

@@ -45,11 +45,12 @@ When something changed while you were reading, such as a server that joined, not
 | --- | --- |
 | Running | The plugin answers there |
 | One step left | The plugin needs something there that Kiroshi cannot do. Choose **Show it** to [see what](#do-what-a-plugin-needs-on-a-server) |
+| Running, not checked | The plugin answers there, and Kiroshi cannot tell whether [something is left to do](#do-what-a-plugin-needs-on-a-server). The page says why |
 | Installing | The server is fetching the plugin |
 | Offline | The server's Agent is not connected. It catches up by itself when it is back |
 | Not paired yet | Kiroshi has no connection to this T3 Code server for anyone yet. It makes one when somebody who uses the plugin opens T3 Code with this server. [When it stays](manage-agents.md#2-approve-the-agent-on-the-controller), the connection did not succeed |
 | T3 Code does not answer | The Agent is connected, and cannot reach the T3 Code server beside it |
-| Cannot run here | The place does not meet a requirement of the plugin, which the page names |
+| Cannot run here | The place does not meet a requirement of the plugin. The page names it and what to update there, also for a plugin that runs everywhere it can |
 | Waiting for you | The plugin's code could read something there that no owner has allowed. Choose **Review**, read what it is, and choose **Run it** |
 
 A plugin waits for you in a place that begins to fit it later, such as after you update that server's Node.js, and on an installation that starts to run a Controller and an Agent together, because the plugin's code can then read what both keep.
@@ -71,7 +72,7 @@ Some plugins need something on a server that Kiroshi cannot do, such as a progra
 
 ![The step that is left on a server, with the command to run there](assets/controller-plugin-step.png)
 
-Kiroshi asks such a plugin what is left by itself, once it runs on a server and when the server was away. When the plugin gives no answer within 10 seconds, or one that Kiroshi cannot use, the page says so beside the server, and the plugin keeps running there. Choose **Check again** to ask once more.
+Kiroshi asks such a plugin what is left by itself, once it runs on a server and when the server was away. When the plugin gives no answer within 10 seconds, or one that Kiroshi cannot use, the place says **Running, not checked** with the reason, and the plugin keeps running there. Choose **Check again** to ask once more.
 
 ### Require a plugin and check who has finished
 

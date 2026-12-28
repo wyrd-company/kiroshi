@@ -79,7 +79,7 @@ Reports stay persisted across repeated crashes until the Controller applies its 
 | `startupTimeoutMs` | `5000` (5 s) | Maximum time a worker bootstrap has to arm its watchdog and report `(pid, startTime)`. |
 | `maxConcurrentPerUser` | `4` | Active workers allowed concurrently for one user. |
 | `maxConcurrentPerPlugin` | `4` | Active workers allowed concurrently for one plugin. |
-| `maxConcurrentTotal` | `16` | Total active workers allowed concurrently on one Controller or Agent host. |
+| `maxConcurrentTotal` | `16` | Total active workers allowed concurrently on one Controller or Agent host. The [checks of what is left to do](plugin-installation-and-runtimes.md#ask-what-is-left-to-do-on-a-host) are not among them: at most `maxConcurrentPerUser` of those run beside them. |
 | `maxQueuedPerUser` | `32` | Maximum queued callers waiting for slots for one user. |
 | `maxQueuedPerPlugin` | `32` | Maximum queued callers waiting for slots for one plugin. |
 | `maxQueuedTotal` | `128` | Maximum total queued callers waiting for slots on one host. |

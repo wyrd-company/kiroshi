@@ -199,12 +199,12 @@ export const resume = (outcome) => [0, outcome];
 
 A service owner sees the step on [your plugin's page](manage-plugins-and-policies.md#do-what-a-plugin-needs-on-a-server), beside the server it is about, and runs the command there. Kiroshi never runs it.
 
-- **`title` has up to 100 characters, `text` and `command` up to 1,000 each.** All three are required and shown as plain text. With any other answer, the page says that Kiroshi does not understand it.
+- **`title` has up to 100 characters, `text` and `command` up to 1,000 each.** All three are required and shown as plain text. A line break and a tab in the `command` are kept. Any other character that people cannot see, such as a zero-width or a no-break space or the invisible part of some emoji, spoils the answer: owners have to see all that they copy. With any other answer, the page says that Kiroshi does not understand it.
 - **Answer one step at a time.** When there are several, answer the first one that is left. The owner has the server checked again after it, and sees the next.
 - **Kiroshi alone runs the check,** once your plugin runs in a place, again when the server or its Agent was away, and when an owner asks. A call, a job, a trigger or another plugin cannot name the operation, and it cannot have a `tool`.
 - **It gets `{}` as `input` and no user and no thread.** Its `access` is empty, `thread` is `none`, and every host operation it asks for is `denied`.
 - **It sees the server as Kiroshi does.** Its `PATH`, home folder and account are those of the Agent that runs there, which can differ from those of a terminal. A program that your command installs into a folder outside the Agent's `PATH` is not found, so look in that folder as well, or say in the `text` what to start again.
-- **It has 10 seconds.** Only look, and change nothing: it runs again and again. When it throws or takes longer, your plugin goes on working and the page says why Kiroshi cannot tell what is left.
+- **It has 10 seconds.** Only look, and change nothing: it runs again and again. When it throws or takes longer, your plugin goes on working and the page says why Kiroshi cannot tell what is left. It ends earlier when the server or its Agent goes away, and runs again when they are back.
 
 ## 3. Implement frontend contributions (optional)
 
