@@ -23,6 +23,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
+import { SetupLine } from "./required-setup.tsx";
 
 const LINK_PREFIX = "kiroshi-signin:";
 
@@ -156,10 +157,12 @@ export function SignInCard({ state }: { state: LiveActivationState }) {
   );
 }
 
-/** The line above the sidebar's footer, while there is a sign-in to start or to finish. */
+/** The line above the sidebar's footer, for the most important thing the person has to do: a sign-in to start or to finish, then a required plugin to set up. */
 export function KiroshiSidebarLine() {
-  const { status, pendingSignIn, lastError } = useKiroshiActivationState();
+  const activation = useKiroshiActivationState();
+  const { status, pendingSignIn, lastError } = activation;
   const navigate = useNavigate();
+  if (status === "signed-in") return <SetupLine activation={activation} />;
   if (status !== "signed-out" && status !== "signing-in") return null;
   return (
     // The stock description colour falls below 4.5:1 on this surface.

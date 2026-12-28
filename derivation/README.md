@@ -109,6 +109,8 @@ Retention keeps the loaded document working. A new document request, such as Rel
 | [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The entry, the breadcrumb, the list of plugins and the account |
 | [`web/kiroshi/settings-search.ts`](web/kiroshi/settings-search.ts) | The Plugins list and installed plugin titles in Settings search |
 | [`web/kiroshi/plugin-page.tsx`](web/kiroshi/plugin-page.tsx) | A plugin's page: its switch, what it waits for, its settings, what it can do and where it runs |
+| [`web/kiroshi/required-setup.tsx`](web/kiroshi/required-setup.tsx) | A required plugin that is not set up: the form on its page, and the question and the sidebar line outside Settings |
+| [`web/kiroshi/asked-setups.ts`](web/kiroshi/asked-setups.ts) | What this computer has asked each person to set up, in `localStorage`, so that it asks once |
 | [`web/kiroshi/settings-parts.tsx`](web/kiroshi/settings-parts.tsx) | What the list and a plugin's page share |
 | [`web/kiroshi/contribution-failures.ts`](web/kiroshi/contribution-failures.ts) | The widgets and thread fields that failed, for the plugin's page |
 | [`web/kiroshi/plugin-status.ts`](web/kiroshi/plugin-status.ts) | The state of each plugin and of each place it runs, in words, without React |
@@ -116,7 +118,7 @@ Retention keeps the loaded document working. A new document request, such as Rel
 | [`web/kiroshi/plugin-settings.ts`](web/kiroshi/plugin-settings.ts) | Loading, the queue of configuration writes, drafts, grants and the `settings-section` host calls, without React |
 | [`web/kiroshi/personal-layers.ts`](web/kiroshi/personal-layers.ts) | Where an edit lands in a user's ordered personal layers |
 
-`scripts/plugin-status.test.mjs` covers every state, and `scripts/plugin-settings.test.mjs` the last two files. [`web/kiroshi/settings-page.browser.test.tsx`](web/kiroshi/settings-page.browser.test.tsx) walks the list and the pages against a made-up Controller, and runs with upstream's `browser` suite. The states have the words that the Controller's page gives them in [`words.js`](../packages/service/src/extensions/ui/words.js), so change both together. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules.
+`scripts/plugin-status.test.mjs` covers every state, and `scripts/plugin-settings.test.mjs` the last two files. [`web/kiroshi/settings-page.browser.test.tsx`](web/kiroshi/settings-page.browser.test.tsx) walks the list and the pages against a made-up Controller, and [`web/kiroshi/required-setup.browser.test.tsx`](web/kiroshi/required-setup.browser.test.tsx) sets up a required plugin as a new person does. Both run with upstream's `browser` suite. The states have the words that the Controller's page gives them in [`words.js`](../packages/service/src/extensions/ui/words.js), so change both together. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules.
 
 When the look of the list or of a plugin's page changes, capture the documentation media again, `settings-plugins.png`, `settings-plugins.gif` and `settings-plugin.png` in `docs/user/assets/`, from a finished build:
 
@@ -127,9 +129,15 @@ node scripts/capture-docs/capture.mjs --build <out>
 
 [`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and saves a setting of another one. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
 
+When the question, the line or the form changes, capture `required-plugin.gif` and `required-plugin.png` again with [`required-setup.mjs`](../scripts/capture-docs/required-setup.mjs), which takes the same options. It adds a required plugin while a person writes a message in Desktop, sets the plugin up, and checks that the window stays as it was:
+
+```sh
+node scripts/capture-docs/required-setup.mjs --build <out>
+```
+
 ### Signing in to Kiroshi
 
-[`sign-in-changes.mjs`](sign-in-changes.mjs) places what a person meets outside Settings, and the [sign-in design](../docs/technical-designs/sign-in.yml) says how the exchange works. An edit in the stock `DesktopWebLinkCoordinator.tsx` reads the text of a `t3code://pair` link before the stock pairing code. A text that starts with `kiroshi-signin:` finishes the sign-in, and every other link pairs a server as in stock. The question whose account it is stands beside the stock confirmation in `__root.tsx`, so it covers whatever the window shows, and the line to sign in is the first child of the sidebar's footer.
+[`sign-in-changes.mjs`](sign-in-changes.mjs) places what a person meets outside Settings, and the [sign-in design](../docs/technical-designs/sign-in.yml) says how the exchange works. An edit in the stock `DesktopWebLinkCoordinator.tsx` reads the text of a `t3code://pair` link before the stock pairing code. A text that starts with `kiroshi-signin:` finishes the sign-in, and every other link pairs a server as in stock. The question whose account it is stands beside the stock confirmation in `__root.tsx`, so it covers whatever the window shows, and the question about a required plugin stands beside it. The line to sign in, or to set up a required plugin, is the first child of the sidebar's footer.
 
 | File | Holds |
 | --- | --- |

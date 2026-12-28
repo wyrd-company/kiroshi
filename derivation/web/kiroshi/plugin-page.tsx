@@ -1,8 +1,9 @@
 // A plugin's page in Settings → Plugins: its switch, what it waits for, its settings and own settings
-// sections, what it can do, and where it runs. The page belongs to Kiroshi, so a plugin that is off, not
-// allowed, offline or broken stays configurable.
+// sections, what it can do, and where it runs. A required plugin that is not set up has a form instead of
+// its settings. The page belongs to Kiroshi, so a plugin that is off, not allowed, offline or broken stays
+// configurable.
 import { Link } from "@tanstack/react-router";
-import { PackageIcon, ServerIcon } from "lucide-react";
+import { LockIcon, PackageIcon, ServerIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
@@ -15,8 +16,9 @@ import { useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
-import { accountSuggestions, grantedRequired, lockedSettingKeys, missingAccess, needsRepair, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { accountSuggestions, grantedRequired, lockedSettingKeys, missingAccess, needsRepair, needsSetup, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry.ts";
+import { SetupForm } from "./required-setup.tsx";
 import { ConflictList } from "./settings-fields.tsx";
 import { Banner, BUSY, leavePluginPage, Permissions, PluginMark, pluginRoute, pluginSettings, PluginSetting, Problem, RepairBanner, useBusy } from "./settings-parts.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
@@ -98,7 +100,7 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
       {granted.length > 0 ? (
         <SettingsRow
           title="You allowed this"
-          description="If you stop allowing it, the plugin stops for you."
+          description={plugin.setup ? "Your team requires this plugin. If you stop allowing it, you are asked to set it up again." : "If you stop allowing it, the plugin stops for you."}
           control={
             <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} onClick={change(granted, false)}>
               Stop allowing
@@ -249,7 +251,7 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
       {resettable ? (
         <SettingsRow
           title="Your changes to this plugin"
-          description="Go back to what your team chose, for the switch too."
+          description={plugin?.setup ? "Go back to what your team chose. The details you entered are removed." : "Go back to what your team chose, for the switch too."}
           control={
             <Button size="sm" variant="outline" aria-label={`Reset ${title} to team defaults`} disabled={disabled} onClick={() => void controls.edit(pluginId, { resetPlugin: true })}>
               Reset to team defaults
@@ -283,6 +285,9 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
   const row = pluginRows(settings, activation, failures).find((entry) => entry.pluginId === pluginId);
   const { enabled, unsaved } = shownValues(settings, pluginId);
   const plugin = row?.plugin;
+  const settingUp = needsSetup(plugin);
+  /** How often the person has finished the form here. */
+  const [finishes, setFinishes] = useState(0);
   // The request stands while the Controller does not answer, and its buttons wait for it.
   const inEffect = settings.configuration?.effective.plugins;
   const asked = plugin && inEffect && Object.hasOwn(inEffect, pluginId) && inEffect[pluginId]!.enabled ? missingAccess(plugin) : [];
@@ -293,6 +298,10 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
     heading.current?.focus({ preventScroll: true });
     return () => leavePluginPage(pluginId);
   }, [pluginId]);
+  // The form's button is at the end of a page that says at its start that the plugin is set up.
+  useEffect(() => {
+    if (finishes > 0) heading.current?.scrollIntoView({ block: "center" });
+  }, [finishes]);
   // Many buttons here are gone once their change is made. React reports no blur for them.
   useLayoutEffect(() => {
     if (focused.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
@@ -323,20 +332,44 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
           {description ? <p dir="auto" className="max-w-prose text-pretty text-sm text-muted-foreground">{description}</p> : null}
         </div>
         <div className="flex min-h-11 items-center gap-2.5 text-[13px] text-muted-foreground">
-          <Switch aria-label={`Use ${title}`} disabled={disabled} checked={enabled} onCheckedChange={(checked) => void pluginSettings().edit(pluginId, { enabled: checked })} />
-          <span>{`${enabled ? "On" : "Off"}${notSaved ? ", not saved yet" : ""}`}</span>
+          {plugin?.setup ? (
+            <>
+              <LockIcon aria-hidden="true" className="size-3.5" />
+              <span>Required by your team</span>
+            </>
+          ) : (
+            <>
+              <Switch aria-label={`Use ${title}`} disabled={disabled} checked={enabled} onCheckedChange={(checked) => void pluginSettings().edit(pluginId, { enabled: checked })} />
+              <span>{`${enabled ? "On" : "Off"}${notSaved ? ", not saved yet" : ""}`}</span>
+            </>
+          )}
         </div>
       </div>
-      <RepairBanner settings={settings} />
+      {settingUp ? null : <RepairBanner settings={settings} />}
+      {finishes > 0 && !settingUp ? (
+        <Banner variant="success" title={`${title} is set up`} data-kiroshi-setup-finished="">
+          {Object.values(settings.configuration?.schemas[pluginId]?.settings ?? {}).some(({ own }) => own) ? <p>You can change your details here at any time. They are the same on every computer you sign in from.</p> : null}
+        </Banner>
+      ) : null}
       {status.notice ? (
         <Banner variant="warning" title={status.notice.title} data-kiroshi-plugin-notice="">
           <p>{status.notice.text}</p>
         </Banner>
       ) : null}
       <StoppedParts failures={failures} />
-      {plugin && waiting ? <AccessRequest plugin={plugin} title={title} missing={asked} disabled={disabled} error={problem} /> : null}
-      <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
-      {plugin ? <AccessSection plugin={plugin} asked={asked} disabled={disabled} error={waiting ? undefined : problem} /> : null}
+      {plugin && settingUp ? (
+        <SetupForm plugin={plugin} activation={activation} settings={settings} onFinished={() => setFinishes((count) => count + 1)}>
+          <Button variant="ghost" render={<Link to={pluginRoute()} />}>
+            Not now
+          </Button>
+        </SetupForm>
+      ) : (
+        <>
+          {plugin && waiting ? <AccessRequest plugin={plugin} title={title} missing={asked} disabled={disabled} error={problem} /> : null}
+          <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
+        </>
+      )}
+      {plugin ? <AccessSection plugin={plugin} asked={settingUp ? missingAccess(plugin) : asked} disabled={disabled} error={waiting || settingUp ? undefined : problem} /> : null}
       {plugin ? <AboutSection plugin={plugin} places={placesOf(plugin, activation.serverConnections)} owner={activation.user?.owner === true} /> : null}
     </div>
   );

@@ -31,7 +31,7 @@ export interface PluginRow {
 }
 
 const LIST = new Intl.ListFormat("en-GB");
-const listed = (names: readonly string[]): string => LIST.format(names);
+export const listed = (names: readonly string[]): string => LIST.format(names);
 const are = (names: readonly string[]): string => (names.length === 1 ? "is" : "are");
 
 const ACCESS_TEXT: Readonly<Record<string, string>> = {

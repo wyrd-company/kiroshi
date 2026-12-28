@@ -1,6 +1,6 @@
 // What the list of plugins and a plugin's page in Settings share.
 import { Link } from "@tanstack/react-router";
-import { CheckIcon, CircleAlertIcon, CircleDashedIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CircleCheckIcon, CircleDashedIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
@@ -8,8 +8,8 @@ import { cn } from "../../lib/utils";
 import { getKiroshiActivation, pluginSettingsHref, type KiroshiUser } from "./activation.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, pluginTitle } from "./plugin-status.ts";
-import { createPluginSettings, lockedSettingKeys, needsRepair, savedSettings, shownConflicts, shownValues, suggestedSettingValue, type PluginSettingsController, type PluginSettingsState, type SettingSchema } from "./plugin-settings.ts";
-import { same, SettingFieldRow } from "./settings-fields.tsx";
+import { createPluginSettings, lockedSettingKeys, needsRepair, requiredSettingKeys, savedSettings, shownConflicts, shownValues, suggestedSettingValue, type PluginSettingsController, type PluginSettingsState, type SettingSchema } from "./plugin-settings.ts";
+import { same, SettingFieldRow, withoutSubject } from "./settings-fields.tsx";
 
 let controller: PluginSettingsController | null = null;
 export function pluginSettings(): PluginSettingsController {
@@ -52,11 +52,11 @@ export function PluginMark({ title, large = false }: { title: string; large?: bo
   );
 }
 
-export function Banner({ variant, title, children, action, ...props }: { variant: "warning" | "error"; title: string; children?: ReactNode; action?: ReactNode }) {
+export function Banner({ variant, title, children, action, ...props }: { variant: "success" | "warning" | "error"; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     // The stock description colours fall below 4.5:1 on the tinted surfaces.
     <Alert variant={variant} role="status" className="[&_[data-slot=alert-description]]:text-foreground" {...props}>
-      <CircleAlertIcon />
+      {variant === "success" ? <CircleCheckIcon /> : <CircleAlertIcon />}
       <AlertTitle>{title}</AlertTitle>
       {children ? <AlertDescription>{children}</AlertDescription> : null}
       {action ? <AlertAction>{action}</AlertAction> : null}
@@ -95,8 +95,8 @@ export function RepairBanner({ settings: { configuration } }: { settings: Plugin
   );
 }
 
-/** One setting of a plugin: its value, whose choice it is and the control to change it. */
-export function PluginSetting({ pluginId, settingKey: key, schema, settings, user, suggestion, disabled }: {
+/** One setting of a plugin: its value, whose choice it is and the control to change it. In a `form`, every change waits until the form is saved. */
+export function PluginSetting({ pluginId, settingKey: key, schema, settings, user, suggestion, disabled, form, repair = false }: {
   pluginId: string;
   settingKey: string;
   schema: SettingSchema;
@@ -105,6 +105,10 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
   /** What the person's sign-in suggests while the setting has no value. */
   suggestion: string | undefined;
   disabled: boolean;
+  /** `problem` is what the form itself has to say about the setting. */
+  form?: { readonly optional: boolean; readonly problem: string | undefined };
+  /** Whether it stands among the settings to repair in the setup form. */
+  repair?: boolean;
 }) {
   const controls = pluginSettings();
   const configuration = settings.configuration!;
@@ -117,7 +121,10 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
   const suggested = suggestion !== undefined;
   const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
   const personal = isPersonal(layers, pluginId, key);
-  const canRestoreSuggestion = !personal && !unsaved.resetPlugin && suggestedSettingValue(schema, user) !== undefined;
+  // Undoing gives up what was typed. It does not take away a detail that the team requires, nor the suggestion for an empty one.
+  const required = requiredSettingKeys(configuration, pluginId).includes(key);
+  const undoesDraft = !unsaved.resetPlugin && (required || (!personal && suggestedSettingValue(schema, user) !== undefined));
+  const conflicts = shownConflicts(settings, pluginId).filter((conflict) => conflict.setting === key);
   return (
     <SettingFieldRow
       settingKey={key}
@@ -129,13 +136,14 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
       severalLayers={layers.length > 1}
       inUse={same(active, saved.settings[key]) ? null : { value: active }}
       unsaved={changed || unsaved.resetPlugin}
-      conflicts={shownConflicts(settings, pluginId).filter((conflict) => conflict.setting === key)}
+      conflicts={form?.problem ? [{ code: "required", layerName: "", pluginId, setting: key, message: form.problem }] : repair ? conflicts.map(withoutSubject) : conflicts}
+      form={form}
       disabled={disabled}
-      onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: suggested || stage === true })}
-      onClear={() => void controls.edit(pluginId, { resets: [key] }, { stage: suggested })}
-      onReset={Object.hasOwn(unsaved.settings, key) || (canRestoreSuggestion && changed) || (personal && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
+      onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: form !== undefined || suggested || stage === true })}
+      onClear={() => void controls.edit(pluginId, { resets: [key] }, { stage: form !== undefined || suggested })}
+      onReset={Object.hasOwn(unsaved.settings, key) || (undoesDraft && changed) || (personal && !required && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
         ? () => {
-            if (canRestoreSuggestion) controls.undoDraftSetting(pluginId, key);
+            if (undoesDraft) controls.undoDraftSetting(pluginId, key);
             else void controls.edit(pluginId, { resets: [key] });
           }
         : undefined}

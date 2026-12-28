@@ -50,7 +50,7 @@ function limits(schema: SettingSchema): string | null {
     if (min !== undefined) return `At least ${min}${unit}.`;
     return max === undefined ? null : `At most ${max}${unit}.`;
   };
-  return range(schema.minimum, schema.maximum, "") ?? range(schema.minLength, schema.maxLength, " characters") ?? range(schema.minItems, schema.maxItems, " items");
+  return range(schema.minimum, schema.maximum, "") ?? range(schema.minLength === 1 ? undefined : schema.minLength, schema.maxLength, " characters") ?? range(schema.minItems, schema.maxItems, " items");
 }
 
 function SwitchField({ label, value, disabled, invalid, onChange }: FieldProps) {
@@ -569,6 +569,12 @@ export function ConflictList({ conflicts }: { conflicts: readonly Conflict[] }) 
   );
 }
 
+/** The Controller's messages name the setting, the plugin and the layer. Beside its own control in the setup form, a value needs none of them. */
+export const withoutSubject = ({ message, ...conflict }: Conflict): Conflict => ({
+  ...conflict,
+  message: message.replace(/^Setting "[^"]+"(?: \(.*?\))? on "[^"]+" from layer ".*?" (?=must |does |could )/u, "This ").replace(/ (?:in|of) setting "[^"]+" on "[^"]+" from layer ".*?" (?=must |does |could )/u, " "),
+});
+
 export function SettingFieldRow({
   settingKey,
   schema,
@@ -581,6 +587,7 @@ export function SettingFieldRow({
   suggested = false,
   conflicts,
   disabled,
+  form,
   onChange,
   onClear,
   onReset,
@@ -594,6 +601,8 @@ export function SettingFieldRow({
   readonly locked?: boolean;
   readonly suggested?: boolean;
   readonly conflicts: readonly Conflict[];
+  /** Set in a form that saves as a whole: the control stands below its title, and says neither who chose the value nor that it is not saved yet. */
+  readonly form?: { readonly optional: boolean } | undefined;
   /** Absent when the user has nothing of their own to reset. */
   readonly onReset: (() => void) | undefined;
 }) {
@@ -617,9 +626,25 @@ export function SettingFieldRow({
     return !member || !Array.isArray(value) || !Object.hasOwn(value, member.index) || !Object.hasOwn(schema.items!.properties!, member.key);
   }) : conflicts;
   const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={generalConflicts.length > 0} conflicts={conflicts} onClear={onClear} onChange={onChange} />;
-  const from = unsaved ? "Not saved yet" : suggested ? "From your sign-in." : source ? sourceLabel(source, severalLayers) : null;
   const hint = schema.patternHint;
   const shownHint = hint && conflicts.every(({ message }) => !message.includes(hint)) ? hint : undefined;
+  if (form) {
+    return (
+      <SettingsRow
+        title={<>{label}{form.optional ? <span className="font-normal text-muted-foreground"> (optional)</span> : null}</>}
+        description={[schema.description, limits(schema), shownHint].filter(Boolean).join(" ") || undefined}
+        data-kiroshi-setting={settingKey}
+      >
+        {/* Too narrow for the two columns of a settings row, so each control has the whole width. */}
+        <div className="@container/settings-row max-w-[30rem] space-y-1.5 pt-1.5 pb-2">
+          {field}
+          {suggested ? <p className="text-xs text-muted-foreground" data-kiroshi-setting-source="">From your sign-in.</p> : null}
+          <ConflictList conflicts={generalConflicts.map(withoutSubject)} />
+        </div>
+      </SettingsRow>
+    );
+  }
+  const from = unsaved ? "Not saved yet" : suggested ? "From your sign-in." : source ? sourceLabel(source, severalLayers) : null;
   const description = [schema.description, schema.own && "Only you can set this.", limits(schema), shownHint].filter(Boolean).join(" ");
   return (
     <SettingsRow
