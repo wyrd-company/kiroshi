@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0
+
+### Breaking
+
+- Refuse a version of an installed plugin that comes from somewhere else than the plugin did, also under **Advanced**. A package on npm could replace a plugin of the same name that you had installed from a folder or another registry, although somebody else may own that name there. Kiroshi names both places. A package that a registry gives under another name than the package has itself is refused as well. To change where a plugin comes from, for example from a folder to npm once it is published, remove the plugin and add it again. Then set again what you required, locked and set for owners, and where it runs. What people set, allowed and saved comes back.
+- Refuse a pasted credential when OpenBao or Vault lets Kiroshi only read. With a top-level `vault` connection, `POST /api/connections` with a `bearerToken` writes the credential there and not to a file of Kiroshi's own, so the request fails when the policy allows no write below `vault.write-path`. Give the policy that access, as **Keep credentials in OpenBao** in the documentation shows, or send a `credential` with the path and key of a secret that is there already. Credentials entered before keep working.
+
+### Features
+
+- See available plugin updates in the T3 Code sidebar and in **Settings → Plugins** when you’re signed in as a service owner. Choose **Review update** to open the update page in your browser. When the update finishes, the notice clears in every open T3 Code window.
+- Keep the credentials that service owners enter in OpenBao or Vault. When the Controller has a top-level `vault` connection, it writes the credential of a connection to KV version 2 below `vault.write-path` (`--vault-write-path`, `KIROSHI_VAULT_WRITE_PATH`, default `kiroshi`) instead of a file of its own. An owner can also name the path and key of a secret that is there already. A credential that is replaced or deleted in OpenBao counts from the next call, without a restart, and Kiroshi never overwrites or deletes one that somebody else wrote. Give Kiroshi's policy write access to that path, as **Keep credentials in OpenBao** in the documentation shows. Credentials entered before stay where they are and keep working. A plugin can declare the services it calls in `kiroshi.connections`, and the credential of such a connection is used by that plugin alone. A connection that every plugin can call, and one of a plugin, cannot have the same name.
+- Require a plugin when you add it or from its **People** tab. Choose which settings everyone must fill in and whether to remind them or put setup first. The table shows who has finished and the settings or permissions each person still needs.
+- List, add and update the plugins of a GitHub organization. On **Add a plugin**, a service owner chooses **Add GitHub organization** and enters its name and a classic token with the scope `read:packages`. Its plugins then stand in the same list as those from npm, and an installed one gets its newer versions from there. Kiroshi tries a token before it keeps it, keeps it in OpenBao or Vault when the Controller is connected to one, and sends it to GitHub alone. When a source does not answer or a token stops working, the page names it and the others stay listed. A plugin on GitHub needs `kiroshi-plugin` among the `keywords` in its `package.json`, as on npm. In API `1.3`, `/api/plugin-sources` manages the organizations, and `GET /api/plugin-catalog` takes `source` to ask one source alone.
+
 ## 0.4.0
 
 ### Breaking
