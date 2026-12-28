@@ -8,7 +8,7 @@ relationships:
     - layered-configuration
     - plugin-packages
 description: >-
-  Kiroshi needs a contract that lets plugins collect per-user settings inside T3 Code Settings while supporting both simple backend-only plugins and plugins that discover options dynamically from paired Kiroshi Agents (such as `@wyrd-company/kiroshi-plugin-git-identity`).
+  Kiroshi needs a contract that lets plugins collect per-user settings inside T3 Code Settings while supporting both simple backend-only plugins and plugins that discover options dynamically from paired Kiroshi Agents (such as one that offers the Git identities it finds on each machine).
 considered-options:
   "1": >-
     **Hybrid settings contract:** Kiroshi renders a host-owned page for each plugin (enablement, permission grants, target status, conflicts) and automatic schema-driven controls from `package.json` `kiroshi.configuration` merged with team-base schemas, while plugins needing dynamic Agent discovery can opt into a `settings-section` frontend extension point (Frontend Contract `1.1`) whose host writes back through `PUT /api/configuration/personal`.
