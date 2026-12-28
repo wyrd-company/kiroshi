@@ -128,7 +128,24 @@ export interface ConfigurationPublisher {
   readonly subject: string;
 }
 
-export interface BaseConfigurationRevision {
+/** A plugin that is on for everyone, with the settings each person must fill in. */
+export interface RequiredPlugin {
+  readonly settings: readonly string[];
+  /** Whether setting it up comes before everything else in T3 Code. Otherwise people are reminded. */
+  readonly first: boolean;
+}
+
+/** What only a service owner decides for each plugin, beside the base layer. Every map is keyed by plugin ID. */
+export interface OwnerDecisions {
+  readonly required?: Readonly<Record<string, RequiredPlugin>>;
+  /** The settings whose team value holds for everyone. */
+  readonly locked?: Readonly<Record<string, readonly string[]>>;
+  /** The values of each plugin's owner settings. Only service owners and the plugin's backend read them. */
+  readonly owner?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+}
+export type OwnerDecision = keyof OwnerDecisions;
+
+export interface BaseConfigurationRevision extends OwnerDecisions {
   readonly revision: number;
   readonly publishedAt: string | null;
   readonly publishedBy: ConfigurationPublisher | null;
@@ -190,10 +207,13 @@ export interface ConfigurationConflict {
   readonly relatedLayerName?: string;
   readonly relatedLayerKind?: LayerKind;
   readonly relatedSetting?: string;
+  /** Which of a service owner's decisions the conflict is in. Absent for a value of a layer and for a schema. */
+  readonly decision?: OwnerDecision;
   readonly message: string;
 }
 
-export interface PublishBaseRequest {
+/** One of `schemas`, `required`, `locked` and `owner` that is left out stays as it was, and `null` clears one of the last three. */
+export interface PublishBaseRequest extends Readonly<{ [Decision in OwnerDecision]?: OwnerDecisions[Decision] | null }> {
   readonly expectedRevision: number;
   readonly summary?: string;
   readonly layer: ConfigurationLayer;
@@ -1112,7 +1132,7 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
     if (schema.pattern !== undefined && !wholeValue(schema.pattern).test(value)) refuse(`${subject()} does not have the form it needs.${schema.patternHint === undefined ? "" : ` ${schema.patternHint}`}`);
   }
   // `subject` starts a sentence, and stands inside one after what it holds.
-  const of = subject().replace(/^[SI]/u, (letter) => letter.toLowerCase());
+  const of = subject().replace(/^[SIO]/u, (letter) => letter.toLowerCase());
   if (isRecord(value)) {
     if (schema.entries !== undefined) {
       const text: SettingSchema = { type: "string", ...(schema.entries.value.format !== undefined && { format: schema.entries.value.format }) };
@@ -1462,6 +1482,60 @@ export function enabledPluginIds(effective: EffectiveConfiguration): readonly Pl
     .map((plugin) => plugin.pluginId);
 }
 
+const OWNER_DECISIONS = ["required", "locked", "owner"] as const satisfies readonly OwnerDecision[];
+const isKeyList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((key) => typeof key === "string" && SETTING_KEY_PATTERN.test(key)) && new Set(value).size === value.length;
+
+/**
+ * What an owner decided that the installed plugins do not accept, as `invalid_schema` conflicts:
+ * a plugin that is not installed, a required setting that is not each person's own, a locked
+ * setting or a value of the base layer that is, and an owner value that does not fit its schema.
+ * A publish checks it, and so does every change of a pinned version, with the new version's schema.
+ * `installed` names every installed plugin, also those without settings.
+ */
+export function ownerDecisionConflicts(
+  base: Pick<BaseConfigurationRevision, "layer" | "schemas" | OwnerDecision>,
+  { manifestSchemas = {}, installed = Object.keys(manifestSchemas) }: { readonly manifestSchemas?: ConfigurationSchemas; readonly installed?: readonly string[] } = {},
+): readonly ConfigurationConflict[] {
+  const conflicts: ConfigurationConflict[] = [];
+  const refuse = (message: string, at: Pick<ConfigurationConflict, "decision" | "pluginId" | "setting">): void => {
+    conflicts.push({ code: "invalid_schema", layerId: BASE_LAYER_ID, layerName: base.layer.name, layerKind: "base", ...at, message });
+  };
+  const { schemas } = mergeConfigurationSchemas(manifestSchemas, base.schemas);
+  const schemaOf = (pluginId: string): PluginConfigurationSchema => (own(schemas, pluginId) ? schemas[pluginId]! : { settings: {} });
+
+  for (const decision of OWNER_DECISIONS) {
+    const plugins: unknown = base[decision];
+    if (plugins === undefined) continue;
+    if (!isRecord(plugins)) {
+      refuse(`"${decision}" must be an object keyed by plugin ID.`, { decision });
+      continue;
+    }
+    for (const [pluginId, decided] of Object.entries(plugins)) {
+      const at = { decision, pluginId: pluginId.slice(0, 64) };
+      const { settings, ownerSettings = {} } = schemaOf(pluginId);
+      if (!installed.includes(pluginId)) refuse(`Plugin "${pluginId}" is not installed.`, at);
+      else if (decision === "required") {
+        if (!isRecord(decided) || !isKeyList(decided.settings) || typeof decided.first !== "boolean" || Object.keys(decided).length !== 2) {
+          refuse(`What the team requires of "${pluginId}" must be an object with "settings", a list of setting names, each once, and "first", true or false.`, at);
+        } else for (const setting of decided.settings) if (!isOwn(settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is not each person's own, so nobody can be asked for it.`, { ...at, setting });
+      } else if (decision === "locked") {
+        if (!isKeyList(decided)) refuse(`What the team locks of "${pluginId}" must be a list of setting names, each once.`, at);
+        else for (const setting of decided) if (isOwn(settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is each person's own, so the team cannot lock it.`, { ...at, setting });
+      } else if (!isRecord(decided)) refuse(`The owner settings of "${pluginId}" must be an object keyed by setting name.`, at);
+      else {
+        for (const [setting, value] of Object.entries(decided)) {
+          if (!own(ownerSettings, setting)) refuse(`"${setting}" is no owner setting of "${pluginId}".`, { ...at, setting: setting.slice(0, 64) });
+          else for (const { message } of valueProblems(value, ownerSettings[setting]!, (shown) => `Owner setting "${setting}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}"`)) refuse(message, { ...at, setting });
+        }
+      }
+    }
+  }
+  for (const [pluginId, entry] of Object.entries(base.layer.plugins)) {
+    for (const setting of Object.keys(entry.settings ?? {})) if (isOwn(schemaOf(pluginId).settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is each person's own, so the team cannot set it.`, { pluginId, setting });
+  }
+  return conflicts;
+}
+
 /** Validates and publishes a new team base revision, keeping `current` untouched on conflict or invalidity. */
 export function publishBaseRevision(input: {
   readonly current: BaseConfigurationRevision;
@@ -1469,8 +1543,10 @@ export function publishBaseRevision(input: {
   readonly publisher: ConfigurationPublisher;
   readonly now: string;
   readonly manifestSchemas?: ConfigurationSchemas;
+  /** Every installed plugin, also those without settings. Without it, a plugin that declares no settings cannot be required. */
+  readonly installed?: readonly string[];
 }): PublishBaseResult {
-  const { current, request, publisher, now, manifestSchemas = {} } = input;
+  const { current, request, publisher, now, manifestSchemas = {}, installed } = input;
   if (!isRecord(request)) {
     return {
       outcome: "invalid",
@@ -1523,6 +1599,10 @@ export function publishBaseRevision(input: {
       ? request.summary.trim().slice(0, MAX_SUMMARY_LENGTH)
       : `Published base revision ${current.revision + 1}`;
   const schemas = request.schemas !== undefined ? cloneJson(request.schemas as Record<string, PluginConfigurationSchema>) : cloneJson(current.schemas);
+  const decided = OWNER_DECISIONS.flatMap((decision) => {
+    const value = request[decision] === undefined ? current[decision] : request[decision];
+    return value === undefined || value === null ? [] : [[decision, cloneJson(value)] as const];
+  });
   const candidate: BaseConfigurationRevision = {
     revision: current.revision + 1,
     publishedAt: now,
@@ -1530,6 +1610,7 @@ export function publishBaseRevision(input: {
     summary: summary || `Published base revision ${current.revision + 1}`,
     layer: cloneJson(request.layer as ConfigurationLayer),
     schemas,
+    ...(Object.fromEntries(decided) as OwnerDecisions),
   };
   const schemaConflicts = validateProposedSchemas(schemas, manifestSchemas);
   if (schemaConflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts: schemaConflicts };
@@ -1545,6 +1626,8 @@ export function publishBaseRevision(input: {
       conflicts: resolved.conflicts,
     };
   }
+  const refused = ownerDecisionConflicts(candidate, { manifestSchemas, ...(installed !== undefined ? { installed } : {}) });
+  if (refused.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts: refused };
   return { outcome: "published", base: candidate };
 }
 

@@ -316,8 +316,50 @@
       "required": ["userId", "name", "email", "subject"],
       "additionalProperties": false
     },
+    "RequiredPlugin": {
+      "description": "A plugin that is on for everyone, whatever a personal layer says.",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "description": "The settings of their own that each person must fill in.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/SettingKey" },
+          "uniqueItems": true
+        },
+        "first": { "description": "Whether setting it up comes before everything else in T3 Code. Otherwise people are reminded.", "type": "boolean" }
+      },
+      "required": ["settings", "first"],
+      "additionalProperties": false
+    },
+    "RequiredPlugins": {
+      "description": "The plugins each person must use, by plugin ID. Only an installed plugin is required.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/PluginId" },
+      "additionalProperties": { "$ref": "#/$defs/RequiredPlugin" }
+    },
+    "LockedSettings": {
+      "description": "The settings whose team value holds for everyone, by plugin ID. None is a person's own. A personal value stays in its layer and applies again when the lock is lifted.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/PluginId" },
+      "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/SettingKey" }, "uniqueItems": true }
+    },
+    "OwnerValues": {
+      "description": "The values of each plugin's owner settings, by plugin ID. Only service owners and the plugin's backend read them.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/PluginId" },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": { "$ref": "#/$defs/SettingKey" },
+        "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+      }
+    },
+    "OwnerDecision": {
+      "description": "What only a service owner decides for a plugin, beside the base layer.",
+      "type": "string",
+      "enum": ["required", "locked", "owner"]
+    },
     "BaseConfigurationRevision": {
-      "description": "One immutable published revision of the team's base layer.",
+      "description": "One immutable published revision of the team's base layer, with what only a service owner decides for each plugin beside it. The latest revision's `required`, `locked` and `owner` hold for everyone. A person who is not a service owner is given a revision without `owner`.",
       "type": "object",
       "properties": {
         "revision": { "$ref": "#/$defs/Revision" },
@@ -332,7 +374,10 @@
         "schemas": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/PluginConfigurationSchema" }
-        }
+        },
+        "required": { "$ref": "#/$defs/RequiredPlugins" },
+        "locked": { "$ref": "#/$defs/LockedSettings" },
+        "owner": { "$ref": "#/$defs/OwnerValues" }
       },
       "required": ["revision", "publishedAt", "publishedBy", "summary", "layer", "schemas"],
       "additionalProperties": false
@@ -433,12 +478,14 @@
         "relatedLayerName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "relatedLayerKind": { "$ref": "#/$defs/LayerKind" },
         "relatedSetting": { "type": "string", "maxLength": 64 },
+        "decision": { "$ref": "#/$defs/OwnerDecision", "description": "Which of a service owner's decisions the conflict is in. Absent for a value of a layer and for a schema." },
         "message": { "type": "string", "minLength": 1, "maxLength": 500 }
       },
       "required": ["code", "layerId", "layerName", "layerKind", "message"],
       "additionalProperties": false
     },
     "PublishBaseRequest": {
+      "description": "Publishes the next team base revision. `schemas`, `required`, `locked` and `owner` each hold every plugin's entry. One that is left out stays as it was, and `null` clears one of the last three.",
       "type": "object",
       "properties": {
         "expectedRevision": { "$ref": "#/$defs/Revision" },
@@ -447,7 +494,10 @@
         "schemas": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/PluginConfigurationSchema" }
-        }
+        },
+        "required": { "oneOf": [{ "$ref": "#/$defs/RequiredPlugins" }, { "type": "null" }] },
+        "locked": { "oneOf": [{ "$ref": "#/$defs/LockedSettings" }, { "type": "null" }] },
+        "owner": { "oneOf": [{ "$ref": "#/$defs/OwnerValues" }, { "type": "null" }] }
       },
       "required": ["expectedRevision", "layer"],
       "additionalProperties": false

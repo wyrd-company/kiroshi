@@ -17,6 +17,7 @@ import {
   enabledPluginIds,
   evaluateSessionConfiguration,
   mergeConfigurationSchemas,
+  ownerDecisionConflicts,
   pluginConfigurationSchemaProblems,
   publishBaseRevision,
   resolveEffectiveConfiguration,
@@ -979,5 +980,74 @@ describe("plugin manifest schemas", () => {
     assert.equal(contradictory.effective.plugins["acme.notes"]!.enabled, false);
     assert.equal(contradictory.conflicts[0]!.code, "invalid_schema");
     assert.equal(contradictory.effective.plugins["acme.other"]!.enabled, true);
+  });
+});
+
+describe("what an owner decides beside the base layer", () => {
+  const manifestSchemas = { "example.identity": identity, "example.trackers": trackers, "example.notes": { settings: { format: { type: "string" } } } } satisfies Record<string, PluginConfigurationSchema>;
+  // `example.theme` declares no settings, and is installed all the same.
+  const installed = [...Object.keys(manifestSchemas), "example.theme"];
+  const layer: ConfigurationLayer = { id: BASE_LAYER_ID, name: "Team base", plugins: { "example.notes": { enabled: true, settings: { format: "plain" } } } };
+  const publish = (current: BaseConfigurationRevision, request: Record<string, unknown>) => {
+    const complete = { expectedRevision: current.revision, layer, ...request };
+    const result = publishBaseRevision({ current, request: complete, publisher: owner, now: "2026-12-27T10:00:00Z", manifestSchemas, installed });
+    if (result.outcome === "published") {
+      assertSchema("PublishBaseRequest", complete);
+      assertSchema("BaseConfigurationRevision", result.base);
+    } else for (const conflict of result.conflicts) assertSchema("ConfigurationConflict", conflict);
+    return result;
+  };
+  const decisions = {
+    required: { "example.identity": { settings: ["name", "defaultEmail"], first: true }, "example.theme": { settings: [], first: false } },
+    locked: { "example.notes": ["format"] },
+    owner: { "example.trackers": { project: "KIR", retries: 3 } },
+  };
+  const first = publish(emptyBaseRevision(), decisions);
+  assert.ok(first.outcome === "published");
+
+  it("keeps each decision that a publish leaves out, and clears one that it gives as null", () => {
+    const { required, locked, owner: values } = first.base;
+    assert.deepEqual({ required, locked, owner: values }, decisions);
+    const kept = publish(first.base, { summary: "Published by a client that knows none of them" });
+    assert.ok(kept.outcome === "published");
+    assert.deepEqual({ ...kept.base, revision: 1, summary: first.base.summary }, first.base);
+    const cleared = publish(kept.base, { required: null, owner: null, locked: { "example.notes": [] } });
+    assert.ok(cleared.outcome === "published");
+    assert.deepEqual([Object.keys(cleared.base).filter((member) => member in decisions), cleared.base.locked], [["locked"], { "example.notes": [] }]);
+  });
+
+  it("refuses a decision that the installed plugins do not accept, and says which", () => {
+    for (const [request, at, message] of [
+      [{ required: { "example.gone": { settings: [], first: false } } }, { decision: "required", pluginId: "example.gone" }, /not installed/u],
+      [{ required: { "example.notes": { settings: ["format"], first: false } } }, { decision: "required", pluginId: "example.notes", setting: "format" }, /not each person's own/u],
+      [{ required: { "example.identity": { settings: ["surname"], first: false } } }, { decision: "required", pluginId: "example.identity", setting: "surname" }, /not each person's own/u],
+      [{ required: { "example.identity": { settings: ["name", "name"], first: false } } }, { decision: "required", pluginId: "example.identity" }, /each once/u],
+      [{ required: { "example.identity": { settings: ["name"] } } }, { decision: "required", pluginId: "example.identity" }, /true or false/u],
+      [{ required: [] }, { decision: "required" }, /keyed by plugin ID/u],
+      [{ locked: { "example.gone": [] } }, { decision: "locked", pluginId: "example.gone" }, /not installed/u],
+      [{ locked: { "example.identity": ["name"] } }, { decision: "locked", pluginId: "example.identity", setting: "name" }, /cannot lock it/u],
+      [{ locked: { "example.notes": "format" } }, { decision: "locked", pluginId: "example.notes" }, /each once/u],
+      [{ owner: { "example.trackers": { project: "K" } } }, { decision: "owner", pluginId: "example.trackers", setting: "project" }, /at least 2 characters/u],
+      [{ owner: { "example.trackers": { token: "KIR" } } }, { decision: "owner", pluginId: "example.trackers", setting: "token" }, /no owner setting/u],
+      [{ owner: { "example.trackers": [] } }, { decision: "owner", pluginId: "example.trackers" }, /keyed by setting name/u],
+      [{ layer: { ...layer, plugins: { "example.identity": { enabled: true, settings: { name: "Everyone" } } } } }, { pluginId: "example.identity", setting: "name" }, /cannot set it/u],
+    ] as const) {
+      const refused = publish(first.base, request);
+      assert.ok(refused.outcome === "invalid", JSON.stringify(request));
+      assert.equal(refused.keptRevision, 1);
+      const [{ code, layerId, layerName, layerKind, message: said, ...where }, ...more] = refused.conflicts as [(typeof refused.conflicts)[number]];
+      assert.deepEqual([code, where, more], ["invalid_schema", at, []], JSON.stringify(request));
+      assert.match(said, message);
+    }
+  });
+
+  it("finds what a new version of a plugin leaves invalid", () => {
+    const { name: _name, ...settings } = identity.settings;
+    const next = { ...manifestSchemas, "example.identity": { settings: { ...settings, defaultEmail: { type: "string" } } }, "example.notes": { settings: { format: { type: "string", own: true } } }, "example.trackers": { settings: {}, ownerSettings: { project: { type: "integer" } } } } satisfies Record<string, PluginConfigurationSchema>;
+    assert.deepEqual(ownerDecisionConflicts(first.base, { manifestSchemas, installed }), []);
+    assert.deepEqual(
+      ownerDecisionConflicts(first.base, { manifestSchemas: next, installed }).map(({ decision, pluginId, setting }) => `${decision ?? "layer"} ${pluginId}.${setting}`),
+      ["required example.identity.name", "required example.identity.defaultEmail", "locked example.notes.format", "owner example.trackers.project", "owner example.trackers.retries", "layer example.notes.format"],
+    );
   });
 });
