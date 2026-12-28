@@ -3,6 +3,8 @@ schemaVersion: 1
 assets:
   - assets/controller-add-plugin.gif
   - assets/controller-add-plugin.png
+  - assets/controller-plugin-people.gif
+  - assets/controller-plugin-people.png
   - assets/controller-plugin-settings.gif
   - assets/controller-plugin-settings.png
   - assets/controller-plugin-settings-two-owners.png

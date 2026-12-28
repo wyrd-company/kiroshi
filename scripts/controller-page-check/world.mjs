@@ -92,6 +92,7 @@ const PLUGINS = [
       defaultEmail: { type: "string", title: "Default email", own: true, suggest: "account.email", format: "email" },
       sshPublicKey: { type: "string", title: "SSH public key", own: true, format: "multiline" },
     },
+    suggestedRequired: ["name", "defaultEmail"],
     daysAgo: 8,
     weekly: 1870,
   },
@@ -102,13 +103,13 @@ const PLUGINS = [
 const REPOSITORIES = { "@northwind": "https://github.com/northwind", "@acme-robotics": "https://github.com/acme-robotics" };
 
 /** `settings` adds to the plugin's settings, `node` is the Node.js that it needs, and `notes` its changelog. */
-function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, ownerSettings, connections, contract = "1.3", node, notes }) {
+function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", node, notes }) {
   const kiroshi = {
     pluginId: id,
     hostApi: "^1.0.0",
     places: { controller: ["controller"], both: ["controller", "server"], servers: ["server"] }[where],
     access: { required: access, optional },
-    configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(ownerSettings && { ownerSettings }) },
+    configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(suggestedRequired && { suggestedRequired }), ...(ownerSettings && { ownerSettings }) },
     ...(connections && { connections }),
     frontend: { module: "frontend.mjs" },
     backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, ...(where === "servers" && { requires: ["server-host"] }), operations: [{ name: `${id}/v1/read`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" }] },
@@ -203,6 +204,19 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       },
       /** What the Controller tells somebody about the settings. */
       configuration: async (who) => (await controller.api("configuration", { session: sessions[who] })).body,
+      /** Saves a person's own settings and approves the plugin's required permissions. */
+      async finishSetup(id, who, settings) {
+        const session = sessions[who];
+        const { personal } = (await controller.api("configuration", { session })).body;
+        const { status, body } = await controller.api("configuration/personal", { method: "PUT", session, body: {
+          expectedRevision: personal.revision,
+          layers: [{ id: "personal", name: "Personal", plugins: { [id]: { enabled: true, settings } } }],
+        } });
+        if (status !== 200) throw new Error(`Could not save the person's settings: ${JSON.stringify(body)}`);
+        const access = PLUGINS.find((plugin) => plugin.id === id).access;
+        const granted = await controller.api(`plugins/${id}/grants`, { method: "POST", session, body: { access } });
+        if (granted.status !== 200) throw new Error(`Could not approve permissions: ${JSON.stringify(granted.body)}`);
+      },
       /** Changes the team settings of one plugin, as another owner when one is named. */
       async setForEveryone(id, settings, who = "ana") {
         const { layer, revision } = (await controller.api("configuration", { session: sessions[who] })).body.base.latest;

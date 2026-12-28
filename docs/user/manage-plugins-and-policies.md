@@ -26,10 +26,10 @@ The recording chooses **Add plugin** on an empty start page, **View** beside Iss
 2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
 3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
-5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. When the plugin runs on servers, T3 Code then also [connects Kiroshi](use-plugins.md#plugins-that-run-on-your-t3-code-servers) to those servers for each of them. **People turn it on** leaves it off until a user turns it on.
+5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. When the plugin runs on servers, T3 Code then also [connects Kiroshi](use-plugins.md#plugins-that-run-on-your-t3-code-servers) to those servers for each of them. **Required** turns it on for everyone and starts with the settings the plugin suggests. You can [choose what people must fill in](#require-a-plugin-and-check-who-has-finished) on the plugin's **People** view once you add it. **People turn it on** leaves it off until a user turns it on.
 6. Choose **Add**. This also approves the plugin's required permissions for you. Every other user approves them in T3 Code, under **Settings → Plugins**.
 
-![The screen that adds a plugin, with where it runs, who uses it, what it can do and what its code can read](assets/controller-add-plugin.png)
+![The Add plugin screen with Required selected, showing which settings people will be asked for](assets/controller-add-plugin.png)
 
 When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
 
@@ -54,6 +54,19 @@ When something changed while you were reading, such as a server that joined, not
 A plugin waits for you in a place that begins to fit it later, such as after you update that server's Node.js, and on an installation that starts to run a Controller and an Agent together, because the plugin's code can then read what both keep.
 
 **Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version, a newer one when there is one, and where the package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
+
+### Require a plugin and check who has finished
+
+![Requiring Commit Identity, adding SSH public key to the required settings, putting setup first and seeing who still needs to set up the plugin](assets/controller-plugin-people.gif)
+
+The recording adds Commit Identity as **Required** using the suggested settings. On **People**, it adds **SSH public key**, chooses **Put it before everything else**, and saves. The table shows who has finished and what each person still needs.
+
+1. On **Plugins**, open the plugin and choose **People**. You can also follow **Choose which ones are required** from **Each person's own** in **Settings**.
+2. In **Who uses it**, choose **Required**. In **What each person must fill in**, select the settings every person needs to provide. Kiroshi starts with the plugin's suggestions and shows how many people your choices would ask to set up the plugin.
+3. Leave **Remind them** selected if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen.
+4. Choose **Save**. The **People** table shows who has finished and any missing settings or permissions. Return to the page to see updated progress.
+
+![The People view for Commit Identity, showing what the owner requires and each person's setup progress](assets/controller-plugin-people.png)
 
 ### Set a plugin's values for everyone
 
@@ -249,7 +262,7 @@ You can raise a minimum, lower a maximum, keep some of an `enum`'s values, add `
 
 ### Require a plugin, lock a setting and set owner settings
 
-You lock a setting and set owner settings [on the plugin's page](#set-a-plugins-values-for-everyone). In a program, beside `layer` and `schemas`, `POST /api/configuration/base` takes what you decide for each plugin:
+On the plugin's page, use [People to require it](#require-a-plugin-and-check-who-has-finished) and [Settings to lock a setting or set owner settings](#set-a-plugins-values-for-everyone). In a program, beside `layer` and `schemas`, `POST /api/configuration/base` takes what you decide for each plugin:
 
 ```json
 {

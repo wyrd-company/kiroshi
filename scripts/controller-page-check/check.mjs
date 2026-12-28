@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings] [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings|people] [--docs]
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs"
 import { PEOPLE, startWorld } from "./world.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings] [--docs]");
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings|people] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -534,8 +534,70 @@ async function settings(world, ana) {
   await ana.shoot("settings-none");
 }
 
+async function people(world, ana) {
+  const pluginId = "northwind.commit-identity";
+  const add = `${world.origin}/controller/plugins/add/npm/@northwind/kiroshi-commit-identity`;
+  const address = `${world.origin}/controller/plugins/${pluginId}/people`;
+  const details = (who, more = {}) => ({ name: PEOPLE[who].name, defaultEmail: PEOPLE[who].email, ...more });
+  const requirement = async () => (await world.configuration("ana")).base.latest.required?.[pluginId];
+  const checked = (id) => ana.evaluate(`document.getElementById(${JSON.stringify(id)}).checked`);
+  const row = (who) => ana.evaluate(`[...document.querySelectorAll(".plugin-people tbody tr")].find((row) => row.innerText.includes(${JSON.stringify(PEOPLE[who].name)}))?.innerText`);
+
+  await ana.ab("open", add);
+  await ana.settled("What it can do");
+  await ana.ab("focus", "#use-on");
+  await ana.ab("press", "ArrowDown");
+  await ana.settled("People are asked for Name and Default email.");
+  record("the keyboard can choose Required when adding a plugin", await checked("use-required"));
+  await ana.shoot("add-required");
+
+  await recordWalk(ana, "requiring", [add, "What it can do"], async (press) => {
+    await press("#use-required", "People are asked for Name and Default email.");
+    await pause(1200);
+    await press("#add", "Commit Identity is added");
+    const initial = await requirement();
+    record("adding as Required saves the suggested settings and reminders", initial?.settings.join() === "name,defaultEmail" && initial.first === false, initial);
+
+    await world.finishSetup(pluginId, "ana", details("ana", { sshPublicKey: "synthetic-public-key-ana" }));
+    await world.finishSetup(pluginId, "chloe", details("chloe"));
+    await ana.ab("scrollintoview", '.tabs-line a[href$="/people"]');
+    await press('.tabs-line a[href$="/people"]', "What each person must fill in");
+    await ana.settled("Needs setup");
+    record("the saved requirement has the suggested settings selected", await checked("require-name") && await checked("require-defaultEmail") && !(await checked("require-sshPublicKey")));
+    record("the table distinguishes finished setup from missing permissions", (await row("chloe")).includes("Finished") && (await row("ben")).includes("Needs setup"));
+    await ana.ab("scrollintoview", "#require-sshPublicKey");
+    await press("#require-sshPublicKey", "3 of 4 people will be asked to set it up.");
+    const before = await row("chloe");
+    record("the preview counts new demands while the saved table stays put", before.includes("Finished") && !before.includes("SSH public key"), before);
+    await ana.ab("scrollintoview", "#setup-first");
+    await press("#setup-first", "The bundled frontend, the mobile app and other clients never show it.");
+    await pause(1800);
+    await ana.ab("scrollintoview", "#save-people");
+    await press("#save-people", "Saved. It applies to everyone now.");
+    await ana.settled("Needs setup");
+    await waitFor(async () => (await row("chloe")).includes("SSH public key"), { label: "Chloe needs to add her public key" });
+    const after = await requirement();
+    record("saving asks for the additional setting and puts setup first", after?.settings.join() === "name,defaultEmail,sshPublicKey" && after.first === true, after);
+    await ana.ab("scrollintoview", ".plugin-people");
+    await pause(1800);
+  });
+
+  await ana.shoot("plugin-people");
+  const oldRow = await row("ben");
+  record("a person still setting up shows missing settings and permission", oldRow.includes("Name, Default email, SSH public key") && oldRow.includes("Read your settings for this plugin"), oldRow);
+  await world.finishSetup(pluginId, "ben", details("ben", { sshPublicKey: "synthetic-public-key-ben" }));
+  record("the owner does not receive an event when another person finishes", (await row("ben")).includes("Needs setup"));
+  await ana.evaluate('(window.dispatchEvent(new Event("focus")), true)');
+  await waitFor(async () => (await row("ben")).includes("Finished"), { label: "Ben's progress reloads when the page comes to the front" });
+  record("returning to the page shows that the person has finished", !(await row("ben")).includes("SSH public key"));
+  record("the page never shows a person's saved setting values", !(await ana.evaluate("document.querySelector('main').innerText")).includes("synthetic-public-key"));
+  await ana.ab("open", address);
+  await ana.settled("Put it before everything else");
+  record("reopening the page keeps the owner's level", await checked("setup-first"));
+}
+
 /** Each walk with the world that it starts in. */
-const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }] };
+const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
@@ -549,7 +611,7 @@ try {
   if (values.docs && report.status === "passed") {
     const captures = [
       ["start-installed-computer-light.png", "controller-plugins.png"],
-      ["add-one-computer-light.png", "controller-add-plugin.png"],
+      ["add-required-computer-light.png", "controller-add-plugin.png"],
       ["plugin-overview-computer-light.png", "controller-plugin.png"],
       ["adding.gif", "controller-add-plugin.gif"],
       ["start-updates-computer-light.png", "controller-updates.png"],
@@ -561,6 +623,8 @@ try {
       ["settings.gif", "controller-plugin-settings.gif"],
       ["servers-computer-light.png", "controller-servers.png"],
       ["people-computer-light.png", "controller-people.png"],
+      ["plugin-people-computer-light.png", "controller-plugin-people.png"],
+      ["requiring.gif", "controller-plugin-people.gif"],
     ];
     for (const [from, to] of captures) if (existsSync(join(out, from))) copyFileSync(join(out, from), join(assets, to));
   }
