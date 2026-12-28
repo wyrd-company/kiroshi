@@ -94,6 +94,97 @@ test("a call that no person began any more once its credential is read is refuse
   assert.match(outcome.error.message, /who began this call/u);
 });
 
+test("a call that the connection does not serve is denied whether or not its credential can be read", async (t) => {
+  const { bao, installed, connections } = await open(t);
+  installed["example.tracker"] = { connections: [{ ...manifest.connections[0], personOnly: true }] };
+  await enter(connections, "first");
+  const ask = (origin) => connections.authorize("example.tracker", { connection: NAME, action: "list" }, { origin: () => origin, place: "controller" });
+  const asked = bao.requests.length;
+  const denied = await ask("agent");
+  assert.match(denied.outcome.error.message, /only calls that a person began/u);
+  bao.deleteLatest(PLACE);
+  assert.deepEqual(await ask("agent"), denied);
+  assert.equal(bao.requests.length, asked, "OpenBao is not asked for a call that is refused");
+  assert.equal((await ask("person")).outcome.error.code, "backend_failed");
+});
+
+test("a call follows the connection as it is once its credential is read", async (t) => {
+  const { bao, installed, connections } = await open(t);
+  bao.write("kv/team/tracker", { token: "saved by hand" });
+  const begun = { origin: () => "agent", place: "server" };
+  /** What a call gets when `change` happens while OpenBao is asked for the credential. */
+  const callDuring = async (name, change) => {
+    let isChanged = false;
+    bao.onRequest = async () => {
+      if (isChanged) return;
+      isChanged = true;
+      await change();
+    };
+    const { authorization, outcome } = await connections.authorize("example.tracker", { connection: name, action: "list" }, begun);
+    assert.ok(isChanged);
+    return outcome?.error.message ?? { signed: authorization.signed === true };
+  };
+  const share = (rules) => connections.register(OWNER, { name: "shared", url: "https://shared.example/", allowedActions: ["list"], credential: { path: "team/tracker", key: "token" }, ...rules });
+  const declare = (rules) => (installed["example.tracker"] = { connections: rules && [{ ...manifest.connections[0], ...rules }] });
+  const signed = { signed: true };
+  for (const [rules, expected] of [
+    [signed, signed],
+    [{ personOnly: true }, /only calls that a person began/u],
+    [{ controllerOnly: true }, /only calls that run on the Controller/u],
+    [{ onlyPlugin: "example.other" }, /serves only the plugin/u],
+    [{ allowedActions: ["read"] }, /is not allowed/u],
+  ]) {
+    await share({});
+    const shared = await callDuring("shared", () => share(rules));
+    if (expected === signed) assert.deepEqual(shared, signed);
+    else assert.match(shared, expected);
+    if (rules.onlyPlugin || rules.allowedActions) continue;
+    // The same when an update of the plugin changes what it declares.
+    declare({});
+    await enter(connections, "first");
+    const own = await callDuring(NAME, async () => declare(rules));
+    if (expected === signed) assert.deepEqual(own, signed);
+    else assert.match(own, expected);
+  }
+  declare({});
+  assert.match(await callDuring(NAME, async () => declare(undefined)), /is not allowed/u, "a version that no longer declares it");
+});
+
+test("a call of a plugin on an Agent is signed or ends when an owner changes signing while its credential is read", async (t) => {
+  const bao = await startOpenBao();
+  t.after(() => bao.close());
+  const tokenFile = join(folder(), "token");
+  writeFileSync(tokenFile, OPENBAO_TOKEN, { mode: 0o600 });
+  const team = await startWithPlugins({ extraOptions: { "vault-address": bao.address, "vault-mount": "kv", "vault-auth-mode": "token", "vault-auth-token-file": tokenFile } });
+  t.after(() => team.stop());
+  bao.write("kv/team/tracker", { token: "saved by hand" });
+  await team.addAgent();
+  const share = async (rules) => {
+    const answer = await team.send("connections", { method: "POST", session: team.owner, body: { name: "issues", url: ADDRESS, allowedActions: ["list"], credential: { path: "team/tracker", key: "token" }, ...rules } });
+    assert.equal(answer.status, 201, JSON.stringify(answer.body));
+  };
+  /** A call through the Agent, during which an owner changes the connection at the given read of its credential. */
+  const callWhile = async (before, after, read) => {
+    await share(before);
+    team.signatures.length = 0;
+    let reads = 0;
+    bao.onRequest = async (method, url) => {
+      if (method !== "GET" || !url.includes("/data/team/tracker")) return;
+      reads += 1;
+      if (reads === read) await share(after);
+    };
+    const outcome = await team.ask("example.other", { connection: "issues" }, team.owner, { kind: "server", environmentId: "env-a" });
+    bao.onRequest = async () => {};
+    assert.ok(reads >= read, `${reads} reads`);
+    return { outcome, signatures: [...team.signatures] };
+  };
+  const answered = { result: { items: ["ISSUE-1"] } };
+  assert.deepEqual(await callWhile({}, { signed: true }, 1), { outcome: answered, signatures: [true] });
+  const ended = await callWhile({ signed: true }, {}, 2);
+  assert.deepEqual([ended.outcome.error.code, ended.outcome.error.message, ended.signatures], ["interrupted", "External connection `issues` was changed during the call.", []]);
+  assert.deepEqual(await callWhile({}, {}, 1), { outcome: answered, signatures: [false] });
+});
+
 test("a Controller that stops while it writes a credential goes on with the address and the credential before", async (t) => {
   const { bao, connections, again } = await open(t);
   await enter(connections, "old");
@@ -259,11 +350,13 @@ const filesBelow = (dir) => readdirSync(dir, { recursive: true, withFileTypes: t
 async function startWithPlugins({ stateDir, extraOptions = {}, resolver } = {}) {
   const asked = [];
   const answers = [];
+  const signatures = [];
   /** With a `resolver`, calls leave this process instead. */
   const connectionExecutor = resolver
     ? null
     : async ({ url, action, headers }) => {
         asked.push([url, action, headers.authorization]);
+        signatures.push(headers["kiroshi-signature"] !== undefined);
         return { items: ["ISSUE-1"] };
       };
   const servers = createFakeServers();
@@ -314,6 +407,8 @@ async function startWithPlugins({ stateDir, extraOptions = {}, resolver } = {}) 
     },
     member,
     asked,
+    /** Whether each call was signed. */
+    signatures,
     send,
     /** Everything but the credential's own way to the service: each answer, the log and the files of the state. */
     everything: () => JSON.stringify([answers.map(({ headers, body }) => [[...headers], body]), controller.events]) + [controller.state, ...agents.map(({ stateDir: at }) => at)].flatMap(filesBelow).map((file) => readFileSync(file, "latin1")).join("\n"),

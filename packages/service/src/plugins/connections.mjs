@@ -129,10 +129,12 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
   const actionsOf = ({ name, pluginId, allowedActions }) => (pluginId === undefined ? allowedActions : (declaredBy(pluginId).get(name)?.actions ?? []));
   const rulesOf = (connection) => rulesIn(connection.pluginId === undefined ? connection : (declaredBy(connection.pluginId).get(connection.name) ?? {}));
 
-  /** Why a connection does not serve a call, or undefined when it does. */
-  function unserved(connection, pluginId, { origin, place }) {
+  /** Why a connection does not serve a call as everything is now, or undefined when it does. */
+  function unserved(connection, pluginId, action, { origin, place }) {
     const { signed, personOnly, controllerOnly } = rulesOf(connection);
     const named = `External connection \`${connection.name}\``;
+    if (connection.pluginId !== undefined && connection.pluginId !== pluginId) return `${named} belongs to another plugin.`;
+    if (!actionsOf(connection).includes(action)) return `Action \`${action}\` is not allowed on connection \`${connection.name}\`.`;
     if (connection.onlyPlugin !== undefined && connection.onlyPlugin !== pluginId) return `${named} serves only the plugin \`${connection.onlyPlugin}\`.`;
     if ((signed || personOnly) && origin() === null) return `${named} has to know who began this call. Kiroshi says so only when each plugin on the way asked for the next one by its name, as \`plugin.invoke:<plugin ID>\`, and the person allowed it.`;
     if (personOnly && origin() !== "person") return `${named} serves only calls that a person began.`;
@@ -172,12 +174,8 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     if (!conn || conn.url === null) {
       return refusal(`External connection \`${input.connection}\` is not configured.`);
     }
-    if (conn.pluginId !== undefined && conn.pluginId !== pluginId) {
-      return refusal(`External connection \`${input.connection}\` belongs to another plugin.`);
-    }
-    if (!actionsOf(conn).includes(input.action)) {
-      return refusal(`Action \`${input.action}\` is not allowed on connection \`${input.connection}\`.`);
-    }
+    const reason = unserved(conn, pluginId, input.action, begun);
+    if (reason !== undefined) return refusal(reason);
     try {
       checkDestination(conn.url);
     } catch {
@@ -188,15 +186,15 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       const read = await secrets.read("connections", conn.name, conn.credential).then((value) => ({ value }), (error) => ({ error }));
       // While OpenBao answered, an owner may have changed the address along with the credential.
       if (connections.get(input.connection) !== conn) return authorize(pluginId, input, begun);
+      // An update of the plugin may have changed what its connection serves, and the person what they allow.
+      const since = unserved(conn, pluginId, input.action, begun);
+      if (since !== undefined) return refusal(since);
       if (read.error) {
         log("connection-credential-unreadable", { name: conn.name, message: read.error.message });
         return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
       }
       bearerToken = read.value;
     }
-    // Last, because a person can take a permission back while the credential is read.
-    const reason = unserved(conn, pluginId, begun);
-    if (reason !== undefined) return refusal(reason);
     return {
       ok: true,
       authorization: {
@@ -309,8 +307,5 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     },
 
     authorize,
-
-    /** Whether the Controller signs the calls of a connection. */
-    signs: (name) => connections.has(name) && rulesOf(connections.get(name)).signed === true,
   };
 }
