@@ -1,4 +1,4 @@
-import { acceptsVersion, API_VERSION, API_VERSION_HEADER, catalogIn, comparePackageVersions, definesPluginRequest, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, comparePackageVersions, definesPluginRequest, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
@@ -95,7 +95,9 @@ export function createCatalogApi({ sources, adding, plugins, peopleUsing, authen
       const params = new URL(request.url, "http://service").searchParams;
       const query = (params.get("query") ?? "").trim();
       if (query.length > 250) throw malformed("Search for published plugins using at most 250 characters.");
-      return [200, catalogIn(await sources.list(query, params.get("source") ?? undefined), request.headers[VERSION_HEADER])];
+      // An earlier version knows npm alone, and does not wait for another source.
+      const source = acceptsVersion(request.headers[VERSION_HEADER], UPDATE_VERSION) ? (params.get("source") ?? undefined) : "npm";
+      return [200, await sources.list(query, source)];
     },
 
     async stage(request, user, body) {

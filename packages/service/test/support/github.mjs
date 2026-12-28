@@ -25,6 +25,8 @@ export async function startGithub(t) {
     requests: [],
     tokens: new Set([GITHUB_TOKEN]),
     isDown: false,
+    /** Every answer waits for this promise. */
+    until: null,
     /** An answer in place of every other one, as `[status, headers]`. */
     refusal: null,
     answer: (address, handler) => answers.set(address, handler),
@@ -60,11 +62,12 @@ export async function startGithub(t) {
     const [size, page] = [Number(params.get("per_page")), Number(params.get("page"))];
     return [...packages.keys()].map((short) => ({ name: short, package_type: "npm", visibility: "private", owner: { login: name } })).slice((page - 1) * size, page * size);
   };
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(decodeURIComponent(request.url.slice(1)));
     const address = `${url.origin}${url.pathname}`;
     const token = request.headers.authorization?.replace(/^Bearer /u, "") ?? null;
     github.requests.push({ address, token });
+    await github.until;
     const say = (status, body, headers = {}) => response.writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(body));
     if (github.isDown) return void say(503, {});
     if (github.refusal) return void say(github.refusal[0], {}, github.refusal[1]);

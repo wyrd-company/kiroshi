@@ -312,6 +312,23 @@ test("npm hears the full name of an organization's package only when GitHub says
   assert.equal((await search("@example/links"))[2], true);
 });
 
+test("a caller of API 1.2 reads npm alone and waits for no other source", async (t) => {
+  const { github, publish, publishOnNpm, addSource, send, later } = await start(t);
+  publish();
+  publishOnNpm("7.0.0", { pluginId: "example.links-on-npm" });
+  await addSource();
+  later(HOUR);
+  github.requests.splice(0);
+  const { promise, resolve } = Promise.withResolvers();
+  github.until = promise;
+  try {
+    for (const more of ["", `?query=${encodeURIComponent(NAME)}`, `?source=${encodeURIComponent(GITHUB)}`]) assert.deepEqual(seen((await send(`plugin-catalog${more}`, { headers: { "Kiroshi-Api-Version": "1.2" } })).body), [{ npm: "listed" }, [`npm ${NAME}`]], more);
+  } finally {
+    resolve();
+  }
+  assert.deepEqual(github.requests, []);
+});
+
 test("an installed plugin takes no version from another source, whichever request brings it, until it is removed", async (t) => {
   const { here, controller, owner, publish, publishOnNpm, addSource, send, restart } = await start(t);
   publish();
