@@ -143,10 +143,24 @@ test("an owner sets every kind of setting in the form, and only what changed is 
   loud.choose();
   await window.save("Saved. It applies to everyone now.");
   assert.deepEqual(await queues(), [{ name: "Security", hours: 4, loud: true }]);
-  [...loud.parent.parent.all()].find(({ tagName }) => tagName === "button").press();
+  const clearLoud = () => [...loud.parent.parent.all()].find(({ tagName }) => tagName === "button").press();
+  clearLoud();
   assert.deepEqual([loud.checked, document.activeElement], [false, loud]);
   await window.save("Saved. It applies to everyone now.");
   assert.deepEqual(await queues(), [{ name: "Security", hours: 4 }]);
+
+  // An item that was saved with the switch alone says nothing without it, and goes only when the owner removes it.
+  for (const member of ["name", "hours"]) window.at(`team-queues-1-${member}`).type("");
+  loud.choose();
+  await window.save("Saved. It applies to everyone now.");
+  assert.deepEqual(await queues(), [{ loud: true }]);
+  clearLoud();
+  window.at("save-settings").press();
+  assert.equal(window.problem("team-queues-1-name"), "An item that says nothing is not saved. Fill it in, or remove it.");
+  assert.deepEqual(await queues(), [{ loud: true }]);
+  window.buttonIn("team-queues", "Remove item").press();
+  await window.save("Saved. It applies to everyone now.");
+  assert.deepEqual(await queues(), []);
 
   window.at("team-greeting").type("Bye");
   await window.says("Not saved yet");
@@ -196,7 +210,7 @@ test("the form says beside each input what is wrong, and sends nothing until it 
   await refused(window.inputs("team-owners", "-key")[0].id, "Use a different name. This one is already in the list.");
   window.at("discard-settings").press();
   window.at("team-queues").press();
-  await refused(window.inputs("team-queues", "-name")[0].id, "Fill in this item, or remove it.");
+  await refused(window.inputs("team-queues", "-name")[0].id, "An item that says nothing is not saved. Fill it in, or remove it.");
   window.inputs("team-queues", "-hours")[0].type("0");
   await refused(window.inputs("team-queues", "-hours")[0].id, "Enter 1 or more.");
   window.at("discard-settings").press();
@@ -277,9 +291,10 @@ test("the second of two owners who save at once keeps their edits, sees the newe
 test("what an owner is changing stays when the plugin asks for something else meanwhile, and is saved or refused as it is then", async (t) => {
   const { here, controller, owner, base } = await start(t);
   const other = await here.session(controller, "owner-2", "Ben");
-  const describe = async (settings) => {
+  const describe = async (settings, values) => {
     const { revision, layer } = await base();
-    const answer = await controller.api("configuration/base", { method: "POST", session: other, body: { expectedRevision: revision, layer, schemas: { [PLUGIN]: { settings } } } });
+    const changed = values && { ...layer, plugins: { ...layer.plugins, [PLUGIN]: { enabled: true, settings: values } } };
+    const answer = await controller.api("configuration/base", { method: "POST", session: other, body: { expectedRevision: revision, layer: changed ?? layer, schemas: { [PLUGIN]: { settings } } } });
     assert.equal(answer.status, 201, JSON.stringify(answer.body));
   };
   await describe({ extra: { type: "string", title: "Extra" } });
@@ -322,6 +337,22 @@ test("what an owner is changing stays when the plugin asks for something else me
   await window.refresh();
   await window.save("Saved. It applies to everyone now.", "1 to 9.");
   assert.equal((await base()).layer.plugins[PLUGIN].settings.limit, 7);
+
+  // The setting becomes another kind, with a value of it, in the moment before the owner saves theirs.
+  const texts = { type: "array", title: "Extra", items: { type: "string" } };
+  await describe({ extra: texts });
+  await window.refresh();
+  const typeItem = (text) => (window.at("team-extra").type(text), window.buttonIn("team-extra", "Add").press());
+  typeItem("mine");
+  await describe({ extra: { type: "string", title: "Extra" } }, { extra: "theirs" });
+  await window.save("Another owner saved first", "Another owner changed this to “theirs” meanwhile.", "What this setting takes has changed meanwhile. Your change is still here.");
+  assert.match(window.shown(), /mine/u);
+  await window.save("Correct what is marked above, then save again.");
+  assert.equal(window.problem("team-extra-list"), "This value must be of type string.");
+  assert.match(window.shown(), /mine/u);
+  assert.equal((await base()).layer.plugins[PLUGIN].settings.extra, "theirs");
+  window.buttonIn("team-extra", "Use it").press();
+  assert.deepEqual([window.at("team-extra").value, document.activeElement, window.at("save-settings").disabled], ["theirs", window.at("team-extra"), true]);
 });
 
 test("a save sends back what nobody touched exactly as it was: entries, locks and what is required", async (t) => {
@@ -466,4 +497,9 @@ test("the form accepts exactly what the Controller accepts", () => {
   assert.equal(hintOf({ description: "How many.", minimum: 1, maximum: 5 }), "How many. 1 to 5.");
   assert.equal(hintOf({ minLength: 1 }), "At least 1 character.");
   assert.deepEqual(linesOf({ type: "array", items: { type: "object", properties: { name: { type: "string", title: "Name" }, loud: { type: "boolean" } } } }, [{ name: "Security", loud: true }]), ["Name: Security, loud: On"]);
+  const other = { array: "text", object: ["a"], string: { a: 1 } };
+  for (const schema of [{ type: "array", items: { type: "string" } }, { type: "array", items: { type: "object", properties: { name: { type: "string" } } } }, { type: "object", entries: { key: { title: "K" }, value: { title: "V" } } }, { type: "string" }, { type: "boolean" }]) {
+    assert.equal(linesOf(schema, other[schema.type] ?? null).length, 1, "a value of another kind is one line");
+  }
+  assert.deepEqual(linesOf({ type: "array", items: { type: "object", properties: { name: { type: "string" } } } }, ["a", 2]), ['["a",2]']);
 });

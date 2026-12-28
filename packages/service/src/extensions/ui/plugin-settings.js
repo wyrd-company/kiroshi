@@ -77,7 +77,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
     function drawNewer() {
       const lines = saved.value === undefined ? [] : linesOf(rules, saved.value);
       const words = lines.length === 1 ? `Another owner changed this to “${lines[0]}” meanwhile.` : `Another owner ${saved.value === undefined ? "removed this value" : "changed this"} meanwhile${lines.length > 0 ? " to:" : "."}`;
-      note.replaceChildren(h("p", {}, words), ...(lines.length > 1 ? [h("ul", { class: "plain" }, lines.map((line) => h("li", {}, line)))] : []), small(saved.value === undefined ? "Remove it here too" : "Use it", `for ${title}`, { onclick: () => set(saved.value) }));
+      note.replaceChildren(h("p", {}, words), ...(lines.length > 1 ? [h("ul", { class: "plain" }, lines.map((line) => h("li", {}, line)))] : []), small(saved.value === undefined ? "Remove it here too" : "Use it", `for ${title}`, { onclick: () => (set(saved.value), layOut(), document.getElementById(id)?.focus()) }));
     }
 
     /** Whether this change keeps people from a value that nobody has. */

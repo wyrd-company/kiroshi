@@ -48,11 +48,12 @@ export function hintOf({ description, minimum, maximum, minLength, maxLength, mi
   return [description, range(minimum, maximum) || range(minLength, maxLength, "character") || range(minItems, maxItems, "item"), patternHint].filter(Boolean).join(" ");
 }
 
-/** A value in words, a line for each entry or item. */
+/** A value in words, a line for each entry or item. One of another kind than the schema says, because the setting changed meanwhile, is shown as it is. */
 export function linesOf(schema, value) {
-  if (schema.entries) return Object.entries(value).map(([key, text]) => `${key}: ${text}`);
-  if (schema.items?.properties) return value.map((item) => Object.entries(item).map(([key, member]) => `${schema.items.properties[key]?.title ?? key}: ${plain(member)}`).join(", "));
-  return kindOf(schema) === listControl ? value.map(plain) : [plain(value)];
+  const kind = kindOf(schema);
+  if (kind === entriesControl && isRecord(value)) return Object.entries(value).map(([key, text]) => `${key}: ${plain(text)}`);
+  if (kind === groupsControl && Array.isArray(value) && value.every(isRecord)) return value.map((item) => Object.entries(item).map(([key, member]) => `${schema.items.properties[key]?.title ?? key}: ${plain(member)}`).join(", "));
+  return kind === listControl && Array.isArray(value) ? value.map(plain) : [plain(value)];
 }
 
 /**
@@ -319,7 +320,7 @@ function groupsControl({ id, label, by, schema, value, changed }) {
         element: h("fieldset", { class: "group" }, title, h("div", { class: "members" }, controls.map(({ element }) => element))),
         name: `from ${label}`,
         number: (number) => title.replaceChildren(`Item ${number}`),
-        check: () => (isEmpty(item) && !(start && isEmpty(start)) ? controls[0].say("Fill in this item, or remove it.") : controls.map((control) => control.check()).find(Boolean)),
+        check: () => (isEmpty(item) && !(start && isEmpty(start)) ? controls[0].say("An item that says nothing is not saved. Fill it in, or remove it.") : controls.map((control) => control.check()).find(Boolean)),
       };
     },
   });
