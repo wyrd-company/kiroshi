@@ -57,9 +57,15 @@ Run `kiroshi config validate`, then restart the Controller. Kiroshi uses OpenBao
 
 A credential that the Controller kept before stays in its file and keeps working. It moves to OpenBao when a service owner enters it again.
 
-## 3. Check it
+## 3. Enter a credential
 
-After a service owner enters the credential of a connection, it is in OpenBao under the connection's name. This shows its versions and not the credential:
+1. On the Controller's page, choose the plugin under **Plugins**, and then **Settings**. Each service that the plugin calls is under **Connections**.
+2. Enter the service's address. Below **Enter it here**, the page names the path in OpenBao where Kiroshi keeps the credential. Paste the credential.
+3. Choose **Save connection**. The page then says **Kept in OpenBao at**, with the path and the key.
+
+[Connect a plugin to a service](manage-plugins-and-policies.md#connect-a-plugin-to-a-service) shows the page and says which addresses Kiroshi calls.
+
+To check it in OpenBao, show the versions of the credential, which does not show the credential itself. `<connection>` is the last part of the path on the page, such as `example.tracker.issues`:
 
 ```sh
 bao kv metadata get -mount=kv kiroshi/connections/<connection>
@@ -69,7 +75,7 @@ The credential has the key `credential`. The key `kiroshi-write` beside it holds
 
 ## Use a secret that is already in OpenBao
 
-A service owner can enter a path and a key instead of the credential. Kiroshi then reads that secret and never changes or deletes it. Let the policy read the path too:
+On the plugin's page, choose **Use one that is in OpenBao already** and enter its path and key instead of the credential. Leave **Mount** empty when the secret is in the mount that Kiroshi is connected to. Kiroshi then reads that secret and never changes or deletes it. Let the policy read the path too:
 
 ```hcl
 path "kv/data/team/tracker" {
@@ -91,11 +97,13 @@ unset credential
 
 Kiroshi reads a credential each time it uses it, so the next call has the new one and nothing needs a restart. When you delete the credential in OpenBao, calls that need it fail until there is another one.
 
-Kiroshi replaces and deletes only what it wrote itself. After you change a credential in OpenBao, go on changing it there. To let Kiroshi write it again, delete it with `bao kv delete` and have a service owner enter it.
+Kiroshi replaces and deletes only what it wrote itself. After you change a credential in OpenBao, go on changing it there. To let Kiroshi write it again, delete it with `bao kv delete`, choose **Replace it** on the plugin's page and enter it.
 
 Entering another path deletes the credential that Kiroshi wrote before, once the new one is in use. When OpenBao does not allow that, the Controller's log says so, and Kiroshi deletes it with the connection. Removing a connection deletes its credential in OpenBao when Kiroshi wrote the latest version. OpenBao keeps the versions before it, as it does for every secret in KV version 2. `bao kv metadata delete` removes all of them.
 
 ## When Kiroshi refuses a credential
+
+The page says what is wrong and names the path. The API answers with one of these reasons:
 
 | Reason in the answer | What to do |
 | --- | --- |

@@ -135,7 +135,7 @@ Some settings belong to each user, such as a name, and some are nobody's busines
 ```
 
 - `own` marks a setting that each user fills in. `suggestedRequired` names the ones to ask for when an owner requires your plugin. Add `suggest: "account.name"` or `suggest: "account.email"` to a personal string to fill an unset field from the user's sign-in. The suggestion takes effect when the user saves it.
-- `ownerSettings` are for service owners alone. Kiroshi shows nobody else that they exist, gives no browser bundle their values, and gives them to your backend, as the next step shows. They take the members of any other setting except `own` and `suggest`.
+- `ownerSettings` are for service owners alone, who set them [on your plugin's page](manage-plugins-and-policies.md#set-a-plugins-values-for-everyone) with the same controls. Kiroshi shows nobody else that they exist, gives no browser bundle their values, and gives them to your backend, as the next step shows. They take the members of any other setting except `own` and `suggest`.
 
 Kiroshi keeps both as plain text, so neither is a place for a password or a token.
 

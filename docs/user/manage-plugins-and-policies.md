@@ -55,6 +55,42 @@ A plugin waits for you in a place that begins to fit it later, such as after you
 
 **Change where it runs** offers the same choice as adding the plugin. To stop a plugin everywhere and keep it installed, choose **Only where I choose** and clear every place. **Versions** shows the installed version, a newer one when there is one, and where the package comes from, and removes the plugin. The repository a version was built from is there when you added that version from the list.
 
+### Set a plugin's values for everyone
+
+![Setting up the plugin Review Desk: opening Settings, entering the address and the credential of its issue tracker, then setting two reviewers for each change that nobody can change](assets/controller-plugin-settings.gif)
+
+The recording opens **Settings** on the page of Review Desk. It enters the address and the credential of the issue tracker and chooses **Save connection**, until the page says where the credential is kept. Then it types 2 as **Reviewers for each change**, chooses **No, same for all** beside it, and chooses **Save**.
+
+1. On **Plugins**, choose the plugin, and then **Settings**.
+2. Under **Only for owners**, fill in what the plugin asks of service owners. Users never see these settings.
+3. Under **For everyone**, set the values that users start with. **Not set** means that a setting has no value for everyone. Empty the input, or choose **Clear**, to return to that.
+4. Beside a value, choose whether people can change it. With **No, same for all**, your value holds for everyone, and T3 Code shows it without a control. What a user chose before comes back when you choose **Yes** again.
+5. Choose **Save**. Your changes apply to everyone at once.
+
+![The Settings view of a plugin with its connections, the settings for owners and a control for each kind of setting](assets/controller-plugin-settings.png)
+
+**Each person's own** names the settings that every user fills in for themselves in T3 Code, such as a name. You cannot set those.
+
+The page says beside a setting what is wrong with it, and saves nothing until it is right. A setting whose plugin does not say what belongs in it takes JSON.
+
+When another owner saves while you are editing, your changes stay and the other settings show the newest values. A setting that you both changed shows the other owner's value below yours. Choose **Use it** to take that one, or save again to keep yours:
+
+![The Settings view after another owner saved first, with their value shown below the edited one](assets/controller-plugin-settings-two-owners.png)
+
+Kiroshi keeps these values as plain text. A password or a token belongs in a connection.
+
+### Connect a plugin to a service
+
+A plugin that calls an outside service, such as an issue tracker, shows it in **Settings** under **Connections**. Only service owners see it, and only this plugin can use it.
+
+1. Enter the **Address** of the service, with `https://` or `http://`. Every machine that runs the plugin calls the service from there and has to reach the address. `http://localhost:<port>` means the machine that makes the call, which for a plugin on a server is that server's own.
+2. When the service needs a credential, such as an access token, choose **Enter it here** and paste it. Kiroshi sends it as a bearer token with each call and never shows it again. When Kiroshi is [connected to OpenBao](keep-secrets-in-openbao.md), it keeps the credential there, or you choose **Use one that is in OpenBao already** and enter its path and key.
+3. Choose **Save connection**. The plugin can call the service at once.
+
+You need no other setting for the address: saving it allows Kiroshi to call it for this connection. Kiroshi still refuses its own address and addresses that it never calls, such as `http://169.254.169.254`, and it follows no redirect, so enter the address that the service answers at. When a name leads to such an address later, the plugin's calls fail. Prefer `https://`: with `http://`, whoever controls the name can send the calls and the credential to another machine.
+
+To change the credential, choose **Replace it**. **Remove** ends the connection and deletes the credential that Kiroshi keeps.
+
 ### Update a plugin
 
 ![Updating the plugin Issue Links: choosing Update to 1.3.0 on the start page, reading what is new, and choosing Update to 1.3.0, until the new version runs on the Controller and two servers](assets/controller-update-plugin.gif)
@@ -213,7 +249,7 @@ You can raise a minimum, lower a maximum, keep some of an `enum`'s values, add `
 
 ### Require a plugin, lock a setting and set owner settings
 
-Beside `layer` and `schemas`, `POST /api/configuration/base` takes what you decide for each plugin:
+You lock a setting and set owner settings [on the plugin's page](#set-a-plugins-values-for-everyone). In a program, beside `layer` and `schemas`, `POST /api/configuration/base` takes what you decide for each plugin:
 
 ```json
 {

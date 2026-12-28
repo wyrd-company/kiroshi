@@ -157,7 +157,7 @@ When your backend calls a service that needs a credential, declare the service i
 "connections": [{ "name": "issues", "title": "Issue tracker", "actions": ["list"], "credential": true }]
 ```
 
-The connection's full name is your plugin's ID, a dot and this name, such as `example.tracker.issues`. Ask for the access `connection.call:example.tracker.issues`, and name the connection the same way in the call. A service owner enters the service's address and credential, which only your plugin can use. Kiroshi adds the credential to the request and does not give it to your plugin. A call answers `denied` until there is an address, and `backend_failed` when Kiroshi cannot read the credential. Declaring connections needs `backendContract` 1.4.
+The connection's full name is your plugin's ID, a dot and this name, such as `example.tracker.issues`. Ask for the access `connection.call:example.tracker.issues`, and name the connection the same way in the call. A service owner [enters the service's address and credential](manage-plugins-and-policies.md#connect-a-plugin-to-a-service) on your plugin's page, and only your plugin can use them. The page shows the connection's `title`. Kiroshi adds the credential to the request and does not give it to your plugin. A call answers `denied` until there is an address, and `backend_failed` when Kiroshi cannot read the credential. Declaring connections needs `backendContract` 1.4.
 
 ## 3. Implement frontend contributions (optional)
 
