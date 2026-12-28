@@ -11,7 +11,7 @@ import { buffer } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, isApiValue, validatePluginManifest } from "@wyrd-company/kiroshi-service-contract";
 
 import { formatMcpToolName, MCP_PATH } from "../src/mcp/index.mjs";
 import { signIn } from "./support/extensions.mjs";
@@ -102,10 +102,11 @@ export const resume = (outcome) => {
   );
 }
 
+const page = () => readFileSync(new URL("../../../docs/user/signed-calls.md", import.meta.url), "utf8");
+
 /** The example service of the documentation, as the page shows it. It knows the Controller's address and nothing secret. */
 async function documentedCheck() {
-  const page = readFileSync(new URL("../../../docs/user/signed-calls.md", import.meta.url), "utf8");
-  const [, code] = /```js\n(import \{ createPublicKey[\s\S]*?)```/u.exec(page);
+  const [, code] = /```js\n(import \{ createPublicKey[\s\S]*?)```/u.exec(page());
   const file = join(scratch, "documented-check.mjs");
   writeFileSync(file, code);
   return (await import(pathToFileURL(file))).createCallCheck;
@@ -258,6 +259,18 @@ test("a job and a trigger are never a person, and reach no connection for people
     const { arrived } = await service.during(act);
     assert.deepEqual(arrived.map(({ call }) => [call?.connection, call?.caller]), [[`${VOTES}.open`, { origin, place: "controller", pluginId: VOTES, user }]], who);
   }
+});
+
+test("the documentation shows a call and a declaration that Kiroshi accepts", () => {
+  const examples = [...page().matchAll(/```json\n([\s\S]*?)```/gu)].map(([, text]) => JSON.parse(text.startsWith('"') ? `{${text}}` : text));
+  const [{ connections }, call] = examples;
+  assert.equal(examples.length, 2);
+  assert.ok(isApiValue("SignedCall", call), JSON.stringify(call));
+  const backend = { runtime: "javascript", module: "backend.mjs", backendContract: "1.5", operations: [] };
+  const declared = validatePluginManifest({ name: "@example/team", version: "1.0.0", kiroshi: { pluginId: call.caller.pluginId, hostApi: "^1.0.0", connections, backend } });
+  assert.ok(declared.ok, JSON.stringify(declared.issues));
+  assert.equal(call.connection, `${call.caller.pluginId}.${connections[0].name}`);
+  assert.ok(connections[0].actions.includes(call.action));
 });
 
 test("a plugin that states a caller itself changes nothing", async () => {

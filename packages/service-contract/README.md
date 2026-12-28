@@ -14,7 +14,7 @@
 | [`src/adding.ts`](src/adding.ts) | Where a plugin can run and what its code can reach there, the requests that add and update it as one change, and the targets that cannot run a newer version. |
 | [`src/setup.ts`](src/setup.ts) | Who has set up a required plugin, and whether signing in comes before everything else. |
 | [`src/signin.ts`](src/signin.ts), [`src/people.ts`](src/people.ts) | What finishing a sign-in answers in each state of its attempt, and signing a person out everywhere. |
-| [`src/earlier.ts`](src/earlier.ts) | What a caller of an earlier API version reads of policies, bindings, the assignment and the published plugins, and which requests about plugins its version defines. |
+| [`src/earlier.ts`](src/earlier.ts) | What a caller of an earlier API version reads of policies, bindings, the assignment, the published plugins and the connections of a plugin, and which requests about plugins its version defines. |
 | [`src/reads.ts`](src/reads.ts), [`src/calls.ts`](src/calls.ts), [`src/results.ts`](src/results.ts) | What each kind of caller may read, call IDs and cancellation kept per caller, and releasing a result only when it matches its operation. |
 | [`src/protocol.ts`](src/protocol.ts), [`src/routing.ts`](src/routing.ts) | The order of Agent protocol messages, as a checker over transcripts, and which connection carries what. |
 | [`src/sessions.ts`](src/sessions.ts), [`src/journal.ts`](src/journal.ts), [`src/jobs.ts`](src/jobs.ts), [`src/events.ts`](src/events.ts) | Pairing sessions at their holder, worker start and recovery, job records, and event delivery. |

@@ -1,0 +1,33 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Sign calls to outside services with the service signing key
+relationships:
+  related-to:
+    - plugin-host
+    - service-protocol
+    - service-roles
+description: >-
+  An outside service that keeps some actions for people has to know that a person began a plugin's call, and which person. A plugin's word is not enough, because its code can be wrong and its backend also runs for coding agents, jobs and triggers. The [Kiroshi Controller](../terms/kiroshi-controller.yml) knows, and the service has to be sure that the Controller is who says it.
+considered-options:
+  "1": >-
+    **The service signing key:** The Controller signs each call with the key that Desktop already knows the service by, and the outside service reads the public half from the Controller's address.
+  "2": >-
+    **A shared secret for each connection:** An owner makes a secret, enters it in Kiroshi and in the service, and the Controller sends it or signs with it.
+  "3": >-
+    **A token of the person:** The Controller passes on a token that the identity provider issued for the service.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    Nobody has to make, carry or replace a secret, and no copy of one lets its finder pass as any person. An owner enters an address and nothing else, and the service needs one address too. The key exists, is kept with the care that Desktop's trust needs, and has a fingerprint that a person can compare. A provider's token would name the person and still not say whether they or an agent of theirs began the call, and each service would have to be registered there.
+expected-outcomes:
+  positive:
+    - >-
+        One key pair serves every connection and every outside service, and each service holds only what is public.
+    - >-
+        A changed body, a changed caller and an old call fail the same check.
+  negative:
+    - >-
+        Whoever reads the Controller's signing key can state any person to every such service. It is in the Controller's store, which JavaScript backends on the Controller can read, as the [plugin policies](../technical-designs/plugin-policies.yml) `privileges` section says.
+    - >-
+        A service needs ML-DSA-44, which Node.js has from 24.6 and OpenSSL from 3.5.
+    - >-
+        A Controller that loses its state has another key. A service that keeps the public key reads the new one from the same address, and Desktop asks its users to approve it.
