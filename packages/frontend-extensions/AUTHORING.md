@@ -124,7 +124,7 @@ A `thread-field` gives each thread a value. T3 Code's filter menu, beside the th
 ```
 
 - **Names:** Kiroshi puts `singular` and `plural` into phrases such as "All releases", "Grouped by release" and "Show the release on each thread". Write them as they stand within a sentence.
-- **Choices:** `sink.setChoices(choices)` replaces them while the field runs. Declare a new choice before you give it to a thread, because a value that is not a choice fails the field. A thread whose choice is gone has no value until you give it one.
+- **Choices:** `sink.setChoices(choices)` replaces them while the field runs. Declare a new choice before you give it to a thread, because a value that is not a choice fails the field. A thread whose choice is gone has no value until you give it one, and a filter that a user set on that choice is gone with it. So call it once you know the whole list, and not with a part of it while the rest loads.
 - **Which threads:** you get the threads the sidebar lists. While the user filters by your field, you get every thread the filter decides on, which can be many more. `update` tells you of each change.
 - **Values:** users filter by the choices of a `choice`, by yes and no of a `boolean`, and by the values their threads have of a `text`, up to 50 of them. A `number` can show and group, and has no filter.
 - **On each row:** a row has room for one field. The first one by `order` shows until the user chooses another.

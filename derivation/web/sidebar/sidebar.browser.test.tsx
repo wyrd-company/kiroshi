@@ -27,6 +27,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 const STOCK_ICONS = ["Settings", "Pull requests", "Usage", "Wrapped 2026"];
 const VIEW_KEY = "kiroshi:thread-fields:v1";
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>';
 const thread = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
 const footer = () => document.querySelector<HTMLElement>('[data-sidebar="footer"] [data-sidebar="menu"]')!;
 const icons = () => [...footer().querySelectorAll<HTMLElement>("button")];
@@ -47,14 +48,25 @@ const onRow = (id: string) => document.querySelector<HTMLElement>(`[data-thread-
 
 const plugin = (pluginId: string, contributions: readonly unknown[], contractVersion = "1.0") => ({ pluginId, contractVersion, contributions }) as FrontendPluginDefinition;
 const pageOf = (id: string, title: string, extra: object = {}) => ({ point: "sidebar-page", id, title, mount: ({ element }: { element: HTMLElement }) => void element.append(`The ${title} page`), ...extra });
-const field = (extra: object, valueOf: (thread: ThreadRef) => FieldValue) => ({
+/** `onRun` gets what makes the field read its values again. */
+const field = (extra: object, valueOf: (thread: ThreadRef) => FieldValue, onRun: (readAgain: () => void) => void = () => {}) => ({
   point: "thread-field", id: "field", title: "Reviewer", valueType: "text", capabilities: ["display", "group", "filter"], ...extra,
   observe({ threads, sink }: FieldContext) {
-    const show = (next: readonly ThreadRef[]) => sink.set(next.map((entry) => ({ thread: entry, value: valueOf(entry) })));
-    show(threads);
-    return { update: show };
+    let listed = threads;
+    const show = () => sink.set(listed.map((entry) => ({ thread: entry, value: valueOf(entry) })));
+    show();
+    onRun(show);
+    return {
+      update(next: readonly ThreadRef[]) {
+        listed = next;
+        show();
+      },
+    };
   },
 });
+const ticks = (group: string) => page.getByRole("group", { name: group }).getByRole("checkbox").elements().map((box) => `${box.getAttribute("aria-checked") === "true" ? "x" : "-"} ${box.closest("label")!.textContent}`);
+const dot = () => (filterButton().element() as HTMLElement).querySelector(".bg-warning");
+const setSidebarWidth = (width: number) => document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!.style.setProperty("--sidebar-width", `${width}px`);
 
 beforeEach(() => {
   localStorage.removeItem(VIEW_KEY);
@@ -146,9 +158,8 @@ describe("a plugin's page", () => {
 
   it("shows as many as fit when the sidebar changes its width", async () => {
     await using _app = await openTeamApp({ plugins: [plugin("many", Array.from({ length: 4 }, (_, index) => pageOf(`p-${index}`, `Page ${index + 1}`)))] });
-    const wrapper = document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
     const shown = async (width: number, expected: readonly string[]) => {
-      wrapper.style.setProperty("--sidebar-width", `${width}px`);
+      setSidebarWidth(width);
       await vi.waitFor(() => expect(names().slice(STOCK_ICONS.length)).toEqual(expected));
       expect(footer().scrollWidth).toBeLessThanOrEqual(footer().clientWidth);
       expect(names().slice(0, STOCK_ICONS.length)).toEqual(STOCK_ICONS);
@@ -230,7 +241,6 @@ describe("a plugin's field in the filter menu", () => {
 
   it("shows on the button as a stock filter does, and one press clears it", async () => {
     await using _app = await openTeamApp({ plugins: [teamExample().definition] });
-    const dot = () => (filterButton().element() as HTMLElement).querySelector(".bg-warning");
     expect(dot()).toBeNull();
     await filterButton().click();
     await section("All releases").click();
@@ -291,6 +301,51 @@ describe("a plugin's field in the filter menu", () => {
     await expect.element(tick("None")).toBeChecked();
     await tick("None").click();
     await vi.waitFor(() => expect(list()).toEqual(["shipping", "invoice"]));
+  });
+
+  it("forgets the filter on a choice that the plugin takes away", async () => {
+    const example = teamExample();
+    await using _app = await openTeamApp({ plugins: [example.definition] });
+    await filterButton().click();
+    await section("All releases").click();
+    await tick("Spring").click();
+    await expect.element(chip(" releases")).toBeVisible();
+    for (const id of ["shipping", "address", "coupons"]) example.assign("release", id, "none");
+    // No thread has it now, and it is still a choice.
+    await expect.element(chip(" releases")).toBeVisible();
+    expect(dot()).not.toBeNull();
+    example.setReleases(RELEASES.slice(1));
+    await expect.element(chip(" releases")).not.toBeInTheDocument();
+    expect(dot()).toBeNull();
+    example.setReleases(RELEASES);
+    example.assign("release", "shipping", "spring");
+    await expect.element(tick("Spring")).toBeChecked();
+    await expect.element(tick("All releases")).toBeChecked();
+    await vi.waitFor(() => expect(list()).toHaveLength(4));
+    await expect.element(chip(" releases")).not.toBeInTheDocument();
+  });
+
+  it("shows a filter from before until the plugin has said what the choices are, and then applies it", async () => {
+    let say = () => {};
+    const slow = { point: "thread-field", id: "release", title: "Release", icon: ICON, singular: "release", plural: "releases", valueType: "choice", choices: [{ value: "none", label: "Unplanned" }], capabilities: ["filter"], observe({ threads, sink }: FieldContext) {
+      let listed = threads;
+      const show = () => sink.set(listed.map((entry) => ({ thread: entry, value: ["shipping", "address"].includes(entry.threadId) ? "spring" : "none" })));
+      let isReady = false;
+      say = () => {
+        isReady = true;
+        sink.setChoices!(RELEASES);
+        show();
+      };
+      return { update: (next: readonly ThreadRef[]) => { listed = next; if (isReady) show(); } };
+    } };
+    useFieldView.setState({ leftOut: { "slow/release": ["spring"] } });
+    await using _app = await openTeamApp({ plugins: [plugin("slow", [slow], "1.3")] });
+    await expect.element(chip(" releases")).toBeVisible();
+    expect(dot()).not.toBeNull();
+    expect(list()).toHaveLength(4);
+    say();
+    await vi.waitFor(() => expect(list()).toEqual(["dates", "invoice"]));
+    await expect.element(chip(" releases")).toHaveTextContent("Show all releasesInvoices, Unplanned");
   });
 
   it("groups by any field that can, above the stock shelves", async () => {
@@ -429,8 +484,67 @@ describe("a field written before fields said how they are shown", () => {
     await vi.waitFor(() => expect(list().filter((item) => item.startsWith("#"))).toEqual(["# Ana 2", "# Ben 1", "# None 3"]));
   });
 
+  it("keeps a filter in sight while no thread has what it leaves out", async () => {
+    const people = new Map<string, string | null>([...Object.entries(reviewers), ["dates", null], ["invoice", null]]);
+    let readAgain = () => {};
+    await using _app = await openTeamApp({ plugins: [plugin("older", [field({}, ({ threadId }) => people.get(threadId) ?? null, (next) => (readAgain = next))])] });
+    await filterButton().click();
+    await section("Reviewer").click();
+    await tick("Ana").click();
+    await tick("None").click();
+    await vi.waitFor(() => expect(list()).toEqual(["address"]));
+    for (const { id } of TEAM) people.set(id, "Ben");
+    readAgain();
+    await vi.waitFor(() => expect(list()).toHaveLength(4));
+    expect(ticks("Reviewer")).toEqual(["- All", "- Ana", "x Ben", "- None", "x Show the Reviewer on each thread"]);
+    await expect.element(chip(": Reviewer")).toHaveTextContent("Show all: ReviewerBen");
+    expect(dot()).not.toBeNull();
+    people.set("shipping", "Ana");
+    people.set("dates", null);
+    readAgain();
+    await vi.waitFor(() => expect(list()).toEqual(["address", "invoice"]));
+    await chip(": Reviewer").click();
+    await vi.waitFor(() => expect(list()).toHaveLength(4));
+    expect(dot()).toBeNull();
+  });
+
+  const many = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `many-${index}`, title: `Thread ${index}`, project: "storefront" }));
+
+  it("counts 50 values without the choice for threads that have none", async () => {
+    await using _app = await openTeamApp({ plugins: [plugin("older", [field({}, ({ threadId }) => (threadId === "many-50" ? null : threadId))])], threads: many(51), at: "many-0" });
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-kiroshi-field]")).toHaveLength(50));
+    await filterButton().click();
+    await section("Reviewer").click();
+    expect(ticks("Reviewer")).toHaveLength(53);
+    expect(ticks("Reviewer").at(-2)).toBe("x None");
+  });
+
+  it("keeps its section as it was when a filter is on and the values pass 50", async () => {
+    let isMany = false;
+    let readAgain = () => {};
+    const valueOf = ({ threadId }: ThreadRef) => (isMany && Number(threadId.slice(5)) > 2 ? threadId : ["Ana", "Ben", "Cleo"][Number(threadId.slice(5)) % 3]!);
+    await using _app = await openTeamApp({ plugins: [plugin("older", [field({}, valueOf, (next) => (readAgain = next))])], threads: many(60), at: "many-1" });
+    const rows = () => document.querySelectorAll("[data-thread-item]").length;
+    await filterButton().click();
+    await section("Reviewer").click();
+    await tick("Ana").click();
+    await expect.element(section("Reviewer: 2 of 3")).toBeVisible();
+    await vi.waitFor(() => expect(rows()).toBe(40));
+    isMany = true;
+    readAgain();
+    // Only the first thread still has Ana. The new values are not listed, and show.
+    await vi.waitFor(() => expect(rows()).toBe(59));
+    expect(ticks("Reviewer")).toEqual(["- All", "- Ana", "x Ben", "x Cleo", "x Show the Reviewer on each thread"]);
+    await expect.element(section("Reviewer: 59 of 60")).toBeVisible();
+    await expect.element(chip(": Reviewer")).toHaveTextContent("Show all: ReviewerReviewer: 59 of 60");
+    await tick("All").click();
+    await vi.waitFor(() => expect(rows()).toBe(60));
+    await expect.element(page.getByRole("group", { name: "Reviewer" })).not.toBeInTheDocument();
+    expect(dot()).toBeNull();
+  });
+
   it("has no section for a text with more than 50 values", async () => {
-    const threads = Array.from({ length: 51 }, (_, index) => ({ id: `many-${index}`, title: `Thread ${index}`, project: "storefront" }));
+    const threads = many(51);
     await using _app = await openTeamApp({ plugins: [plugin("older", [field({}, ({ threadId }) => threadId)])], threads, at: "many-0" });
     await vi.waitFor(() => expect(document.querySelectorAll("[data-kiroshi-field]")).toHaveLength(51));
     await filterButton().click();
@@ -441,16 +555,17 @@ describe("a field written before fields said how they are shown", () => {
 });
 
 describe("a field that stops working", () => {
-  it("hides no thread, and its filter applies again when it is back", async () => {
+  it("hides no thread, and keeps its filter in sight for when it is back", async () => {
     const example = teamExample();
     await using _app = await openTeamApp({ plugins: [example.definition] });
     useFieldView.setState({ leftOut: { "example.releases/release": ["invoices", "none"] }, groupBy: "example.releases/release" });
     await vi.waitFor(() => expect(list()[0]).toBe("# Spring 2"));
     example.fail("release", "The plan did not load.");
     await vi.waitFor(() => expect(list()).toHaveLength(4));
-    await expect.element(chip(" releases")).not.toBeInTheDocument();
+    await expect.element(chip(" releases")).toHaveTextContent("Show all releasesRelease");
+    expect(dot()).not.toBeNull();
     await filterButton().click();
     await expect.element(section("All types of work")).toBeVisible();
-    await expect.element(section("All releases")).not.toBeInTheDocument();
+    expect(page.getByRole("button", { expanded: false }).elements().filter((button) => /release/iu.test(button.textContent!))).toEqual([]);
   });
 });

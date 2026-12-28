@@ -318,7 +318,7 @@ describe("hosted field grouping and filtering", () => {
     });
   const supply = ({ sink }: FieldContext) => sink.set([{ thread: a1, value: "open" }, { thread: b1, value: "done" }]);
   const kept = (hosted: ReturnType<typeof start>, leftOut: readonly string[]) => rows.filter((row) => fieldKeepsThread(hosted, row, new Set(leftOut)));
-  const labels = (hosted: ReturnType<typeof start>) => fieldFilterChoices(hosted, { locale: "en-US" }).map((choice) => [choice.value, choice.label]);
+  const labels = (hosted: ReturnType<typeof start>, leftOut: readonly string[] = []) => fieldFilterChoices(hosted, new Set(leftOut), { locale: "en-US" }).map((choice) => [choice.value, choice.label]);
 
   it("groups and filters while the field is mounted", () => {
     const hosted = start({}, supply);
@@ -340,6 +340,14 @@ describe("hosted field grouping and filtering", () => {
     const named = start({ valueType: "text", choices: undefined }, ({ sink }) => sink.set([{ thread: a1, value: "Zoe" }, { thread: b1, value: "alex" }, { thread: a2, value: "" }]));
     assert.deepEqual(labels(named), [["alex", "alex"], ["Zoe", "Zoe"], ["", "None"]]);
     assert.deepEqual(kept(named, ["Zoe", fieldFilterKey(null)]), [b1]);
+  });
+
+  it("keeps offering what the user left out when no thread has it", () => {
+    const named = start({ valueType: "text", choices: undefined }, ({ sink }) => sink.set(rows.map((thread) => ({ thread, value: "Zoe" }))));
+    assert.deepEqual(labels(named), [["Zoe", "Zoe"]]);
+    assert.deepEqual(labels(named, ["Ana", ""]), [["Ana", "Ana"], ["Zoe", "Zoe"], ["", "None"]]);
+    // A choice field says itself what its choices are.
+    assert.deepEqual(labels(start({}, supply), ["gone"]), [["open", "Open"], ["done", "Done"], ["", "None"]]);
   });
 
   it("offers no choice for threads without a value until one has a value", () => {

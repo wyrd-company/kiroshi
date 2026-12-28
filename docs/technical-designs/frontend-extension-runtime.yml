@@ -216,7 +216,7 @@ proposed-design:
 
     | Value type | Row shows | Groups, in order | Section lists |
     | --- | --- | --- | --- |
-    | `text` | the text | by the locale's collation, then code point | the values its threads have, while there are at most 50 |
+    | `text` | the text | by the locale's collation, then code point | the values its threads have, while there are at most 50 of them |
     | `number` | the number formatted for the locale | ascending | no section |
     | `boolean` | the field's title when true, nothing when false | true, then false | yes and no |
     | `choice` | the choice's label | in the order of the choices | the choices, in their order |
@@ -229,9 +229,11 @@ proposed-design:
 
     A field filter narrows the threads where the stock project filter does. A thread shows when it passes both, and the shelves, their counts, the search and the empty state follow. The filter button shows a field filter with the stock dot and names it, and a chip below the search, as the stock sidebar shows a chosen project, clears it with one press. A change of filter clears the selection and scrolls to the top, as a stock filter does.
 
+    A filter ends only when the user clears it. While anything is left out, the dot and the chip show, also when no thread has it at the moment and while the field does not run, and the section goes on listing it. A `choice` field is the exception, because its plugin says what the choices are: when `sink.setChoices` leaves a choice out, the choice is gone, and a filter on it goes too. Until the plugin has called it, the field has its declared choices, and a filter from the last visit waits. When a `text` passes 50 values while its filter is on, the section stays with the values it had, the new values show without being listed, and the section goes when the filter is cleared. **None** does not count as a value.
+
     The host observes a field for the threads the sidebar lists. While the user filters by a field, it observes it for every thread the filter decides on, also those in a closed shelf, because their count depends on it.
 
-    What the user chose is kept under the storage key `kiroshi:thread-fields:v1`, as the stock sidebar keeps its own filters, and nothing is written before the user chooses something. A failed or unavailable field has no section, filters no rows and groups no rows, so a broken field never hides a stock row, and what the user chose applies again when the field is back. `fieldDisplayText` and `groupThreadsByField` implement these rules for values, and `groupHostedField`, `fieldFilterChoices` and `fieldKeepsThread` apply them to a hosted field.
+    What the user chose is kept under the storage key `kiroshi:thread-fields:v1`, as the stock sidebar keeps its own filters, and nothing is written before the user chooses something. A failed or unavailable field has no section, filters no rows and groups no rows, so a broken field never hides a stock row, and what the user chose applies again when the field is back. Its chip stays, so the user sees the filter that waits and can clear it. `fieldDisplayText` and `groupThreadsByField` implement these rules for values, and `groupHostedField`, `fieldFilterChoices` and `fieldKeepsThread` apply them to a hosted field.
   page-icons: |
     A page opens from the stock row of icons in the sidebar's footer, and only from there. Its icon has the page's title as tooltip and accessible name, and is marked while the page is open. Pressing it then returns to the last thread, as the stock **Back** button does on Pull requests and Issues. The row stays while a page is open, because `/kiroshi/…` is not one of the stock pages that replace it, and the stock record of the place to return to skips it. Where the sidebar covers the page, as on a phone, a press closes the sidebar.
 

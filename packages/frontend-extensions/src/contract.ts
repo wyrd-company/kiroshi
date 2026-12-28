@@ -290,8 +290,9 @@ export interface FieldSink {
   /** Sets values for listed threads. Entries for threads that are not listed are ignored. */
   set(entries: readonly FieldEntry[]): void;
   /**
-   * Replaces the choices of a `choice` field, under the rules of its declaration. A value that is no
-   * longer a choice is dropped, so declare a new choice here before setting it. Since 1.3.
+   * Replaces the choices of a `choice` field, under the rules of its declaration. Give the whole list:
+   * a choice that is missing is gone, with the values and the user's filter on it. Declare a new choice
+   * here before setting it. Since 1.3.
    */
   setChoices?(choices: readonly FieldChoice[]): void;
   /** Fails the field with `reported`. */
