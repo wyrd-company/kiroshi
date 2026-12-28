@@ -15,6 +15,7 @@ import { SidebarProvider } from "../../components/ui/sidebar";
 import { render, stubGlobal } from "../../../test/render";
 import { getKiroshiActivation } from "./activation.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
+import { pluginSettings } from "./settings-parts.tsx";
 import { KiroshiPluginsNavItem, KiroshiPluginsSettingsPage } from "./settings-page.tsx";
 import { KiroshiSidebarLine } from "./sign-in.tsx";
 import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
@@ -604,6 +605,27 @@ it("shows a current lock as the team's effective value and undoes an unlocked pe
   await undo.click();
   await expect.element(screen.getByText("Your team's choice", { exact: true })).toBeVisible();
   expect(identityValues()).toEqual({ policy: false });
+});
+
+it("uses the host's read-only row when a custom section manages a locked setting", async () => {
+  await signInWithIdentity();
+  const mount = vi.fn(({ element }: { element: HTMLElement }) => {
+    element.textContent = "Custom policy editor";
+  });
+  const definition = {
+    pluginId: IDENTITY,
+    contractVersion: "1.1",
+    contributions: [{ point: "settings-section", id: "policy-editor", title: "Policy editor", manages: ["policy"], mount }],
+  };
+  setKiroshiDefinitions([{ source: `${IDENTITY}@1.0.0`, definition }]);
+  await using screen = await openSettings(IDENTITY_PATH);
+  await expect.element(screen.getByText("Set by your team")).toBeVisible();
+  expect(mount).not.toHaveBeenCalled();
+
+  controller.world.locked = {};
+  await pluginSettings().reload();
+  await expect.element(screen.getByText("Custom policy editor")).toBeVisible();
+  await expect.element(screen.getByRole("switch", { name: "Always sign commits" })).not.toBeInTheDocument();
 });
 
 it("checks text formats and a whole-value pattern, keeps the Controller message at the field, and trims pasted text", async () => {

@@ -257,7 +257,11 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   const fields = Object.entries(Object.hasOwn(configuration.schemas, pluginId) ? configuration.schemas[pluginId]!.settings : {});
   const together = needsRepair(configuration) && Object.keys(settings.drafts).length > 1;
 
-  const sections = useKiroshiRegistry().contributions("settings-section").filter((section) => section.pluginId === pluginId);
+  const lockedKeys = lockedSettingKeys(configuration, pluginId);
+  // A plugin's own controls can't show a lock, so use the host's rows for sections that edit one.
+  const sections = useKiroshiRegistry().contributions("settings-section").filter(
+    (section) => section.pluginId === pluginId && !section.manages?.some((key) => lockedKeys.includes(key)),
+  );
   const suspended = useSuspendedContributions("settings-section").filter((section) => section.pluginId === pluginId);
   const [sectionStatus, setSectionStatus] = useState<Readonly<Record<string, ContributionState["status"]>>>({});
   const onSectionStateChange = useCallback((qualifiedId: string, next: ContributionState) => {
@@ -265,8 +269,7 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   }, []);
   // A mounted section draws the settings it manages itself.
   const managed = new Set(sections.flatMap((section) => (sectionStatus[section.qualifiedId] === "mounted" ? (section.manages ?? []) : [])));
-  const lockedKeys = lockedSettingKeys(configuration, pluginId);
-  const visible = fields.filter(([key]) => !managed.has(key) || lockedKeys.includes(key));
+  const visible = fields.filter(([key]) => !managed.has(key));
   const suggestions = Object.fromEntries(visible.flatMap(([key, field]) => {
     if (lockedKeys.includes(key) || Object.hasOwn(values, key) || unsaved.resetPlugin || unsaved.resets.includes(key)) return [];
     const suggestion = suggestedSettingValue(field, activation.user);

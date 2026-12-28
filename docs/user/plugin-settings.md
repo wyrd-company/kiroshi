@@ -239,7 +239,7 @@ A new scope can arrive while the panel still waits for an earlier discovery, and
 
 ### Claim keys your panel renders itself
 
-Add `manages: ["defaultIdentity"]` to a `settings-section` declaration to tell Kiroshi that your panel renders those setting keys. While your `settings-section` is mounted, Kiroshi hides its generic controls (such as raw JSON editors for structured objects or duplicate text fields) for those keys, while keeping schema validation, layering, provenance and resets intact. Whenever the section is suspended, failed or unmounted, Kiroshi automatically falls back to the generic controls so the user can still edit or repair those settings.
+Add `manages: ["defaultIdentity"]` to a `settings-section` declaration to tell Kiroshi that your panel renders those setting keys. While your `settings-section` is mounted, Kiroshi hides its generic controls (such as raw JSON editors for structured objects or duplicate text fields) for those keys, while keeping schema validation, layering, provenance and resets intact. Whenever the section is suspended, failed or unmounted, Kiroshi automatically falls back to the generic controls so the user can still edit or repair those settings. If your team locks a setting listed in `manages`, Kiroshi uses its own rows for the section, with the locked value displayed as text.
 
 ### Read settings and open Settings from other widgets
 
