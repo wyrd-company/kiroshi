@@ -12,6 +12,9 @@ export const CODE = "ABCD-EFGH";
 export const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 ana@laptop";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+/** Fails as a request does whose time is up. */
+export const ended = (signal?: AbortSignal | null) => new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason as Error)));
+
 type Layers = { id: string; name: string; plugins: Record<string, { enabled: boolean; settings?: Record<string, unknown> }> }[];
 
 export const plugin = (pluginId: string, title: string, settings: object, required: string[] = []) => ({
@@ -43,8 +46,10 @@ function fakeController() {
     /** Runs when the request named here was carried out, before the window has its answer. */
     after: {} as Record<string, () => void>,
     down: false,
-    /** What waits before the answer to a request, by the last part of its address. */
+    /** What an answer waits for on its way to the window, by the last part of its address. */
     held: {} as Record<string, Promise<void>>,
+    /** What answers a request instead of the Controller, by the last part of its address. */
+    instead: {} as Record<string, (signal?: AbortSignal | null) => Response | Promise<Response>>,
     /** What the signed configuration says. */
     signInRequired: false,
     /** Whether the identity provider answers. */
@@ -80,7 +85,7 @@ function fakeController() {
     return { setup: { first: requirement.first, finished: missing.settings.length + missing.access.length === 0, missing } };
   };
   const { user } = world;
-  /** Keeps answers back until the returned function is called, as a Controller that hangs. */
+  /** Keeps the answers from now on back until the returned function is called, as a Controller that hangs. They say what was so when they were asked for. */
   const hold = (name: string) => {
     const { promise, resolve } = Promise.withResolvers<void>();
     world.held[name] = promise;
@@ -88,10 +93,11 @@ function fakeController() {
   };
   const answer = async (input: unknown, init?: RequestInit) => {
     const { signal } = init ?? {};
-    const waits = world.held[new URL(String(input), CONTROLLER).pathname.split("/").at(-1)!];
-    if (waits) await Promise.race([waits, new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason as Error)))]);
-    const response = await answerTo(input, init);
-    world.after[`${init?.method ?? "GET"} ${new URL(String(input), CONTROLLER).pathname.split("/").at(-1)}`]?.();
+    const name = new URL(String(input), CONTROLLER).pathname.split("/").at(-1)!;
+    const waits = world.held[name];
+    const response = await (world.instead[name]?.(signal) ?? answerTo(input, init));
+    world.after[`${init?.method ?? "GET"} ${name}`]?.();
+    if (waits) await Promise.race([waits, ended(signal)]);
     return response;
   };
   const answerTo = async (input: unknown, init?: RequestInit) => {
@@ -111,7 +117,7 @@ function fakeController() {
       return json(typedCode === CODE ? { status: "signed_in", session: "a-session", user } : { status: "wrong_value", triesLeft: 4 });
     }
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: [], suspended: [] });
-    if (pathname === "/api/plugins" && world.broken) return json({ error: { message: "The plugins could not be read." } }, 500);
+    if (pathname === "/api/plugins" && world.broken) return json({ error: { code: "internal", message: "The plugins could not be read." } }, 500);
     if (pathname === "/api/plugins") return json({ plugins: world.plugins.map((entry) => ({ ...entry, ...setupOf(entry) })) });
     if (pathname === "/api/configuration") return json(configuration());
     if (pathname === "/api/configuration/preview") return json({ conflicts: conflictsIn((JSON.parse(String(init?.body)) as { layers: Layers }).layers) });
@@ -125,7 +131,7 @@ function fakeController() {
       return json({ configuration: configuration() });
     }
     if (pathname.endsWith("/grants")) {
-      if (world.refusesGrants) return json({ error: { message: "The permission could not be stored." } }, 500);
+      if (world.refusesGrants) return json({ error: { code: "internal", message: "The permission could not be stored." } }, 500);
       const entry = world.plugins.find(({ pluginId }) => pathname.includes(`/${pluginId}/`))!;
       const { access } = JSON.parse(String(init?.body)) as { access: string[] };
       entry.userGrants = method === "POST" ? [...entry.userGrants, ...access] : entry.userGrants.filter((name) => !access.includes(name));

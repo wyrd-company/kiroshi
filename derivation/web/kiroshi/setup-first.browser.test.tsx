@@ -14,6 +14,7 @@ import { AlertDialog, AlertDialogClose, AlertDialogPopup, AlertDialogTitle } fro
 import { render } from "../../../test/render";
 import { dispatchMenuAction, registerCommands, registerMenuAction } from "../../shortcuts/dispatcher";
 import { activation, announce, CODE, controller, ID, KEY, plugin, startOver } from "./setup.fixture.ts";
+import { pluginSettings } from "./settings-parts.tsx";
 import { KiroshiPopoutCover, KiroshiSetup } from "./setup-first.tsx";
 
 const memory = `kiroshi:controller:v1:http://127.0.0.1:3780`;
@@ -286,6 +287,68 @@ it("takes a Controller that hangs for one that does not answer, on every step", 
   release();
   releaseActivation();
   await expect.element(page.getByRole("textbox", { name: "SSH public key" })).toHaveValue(KEY);
+});
+
+it("lets no answer from before a change undo it", async () => {
+  await startOver((world) => (world.required = {}), { signedIn: false });
+  await using screen = await showWindow();
+  await screen.getByRole("textbox", { name: "Message" }).click();
+  /** Asks and keeps the answer back, and only this one. */
+  const early = (name: string, ask: () => void) => {
+    const release = controller.hold(name);
+    ask();
+    delete controller.world.held[name];
+    return async () => {
+      release();
+      await new Promise((done) => setTimeout(done, 100));
+    };
+  };
+  const look = () => window.dispatchEvent(new Event("focus"));
+
+  // The window asks what comes first, and the owner chooses it before the answer is there.
+  let old = early("kiroshi-config.json", look);
+  Object.assign(controller.world, { signInRequired: true, required: { [ID]: setFirst } });
+  look();
+  await expect.element(heading("Sign in to start")).toBeVisible();
+  using watched = watchGaps();
+  await old();
+  expect(isOpen()).toBe(true);
+
+  // The same, and the person signs in and out again before it is there.
+  controller.world.signInRequired = false;
+  old = early("kiroshi-config.json", look);
+  controller.world.signInRequired = true;
+  expect(await activation.setSession("a-session")).toBe(true);
+  await expect.element(heading("Set up Git Identity")).toBeVisible();
+  const release = controller.hold("kiroshi-config.json");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.element(heading("Sign in to start")).toBeVisible();
+  await old();
+  expect([isOpen(), activation.getState().outdated]).toEqual([true, true]);
+  release();
+  await vi.waitFor(() => expect(activation.getState().outdated).toBe(false));
+  expect(isOpen()).toBe(true);
+
+  // What is left to do: an older list, and what was asked for in a session that has ended.
+  expect(await activation.setSession("a-session")).toBe(true);
+  await expect.element(heading("Set up Git Identity")).toBeVisible();
+  controller.world.required = {};
+  old = early("plugins", () => announce("configuration"));
+  controller.world.required = { [ID]: setFirst };
+  announce("configuration");
+  await vi.waitFor(() => expect(pluginSettings().getState().loading).toBe(false));
+  await old();
+  expect(isOpen()).toBe(true);
+  controller.world.required = {};
+  old = early("plugins", () => announce("configuration"));
+  const oldActivation = early("activation", () => void activation.refresh());
+  controller.world.required = { [ID]: setFirst };
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await old();
+  await oldActivation();
+  await expect.element(heading("Sign in to start")).toBeVisible();
+  expect(activation.getState().user).toBeNull();
+  expect(watched.gaps).toEqual([]);
 });
 
 it("keeps reading the signed configuration in a window that got none, and in no other", async () => {

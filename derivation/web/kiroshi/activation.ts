@@ -759,7 +759,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   /** `unanswered` is what the window knows of the Controller at that moment. */
   function transitionSignedOut(reasonMessage: string | null = null, unanswered = false): void {
     const outdated = state.outdated || sessionToken !== null;
-    if (sessionToken !== null) void readConfiguration();
+    if (sessionToken !== null) {
+      // The owner can have changed it meanwhile, so only what is asked from now on says what comes first.
+      configurationRead = questions + 1;
+      void readConfiguration();
+    }
     authGeneration += 1;
     refreshSequence += 1;
     clearPolling();
