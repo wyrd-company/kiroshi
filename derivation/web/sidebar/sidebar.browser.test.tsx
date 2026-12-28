@@ -286,7 +286,7 @@ describe("a plugin's field in the filter menu", () => {
     await expect.element(tick("All releases")).toHaveAttribute("aria-checked", "mixed");
     await userEvent.keyboard("{Escape}");
     expect(dot()).not.toBeNull();
-    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects · Spring");
+    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects · Release: Spring");
 
     useThreadSelectionStore.getState().toggleThread(`${ENVIRONMENT_ID}:shipping` as never);
     (chip(" releases").element() as HTMLElement).focus();
@@ -379,6 +379,17 @@ describe("a plugin's field in the filter menu", () => {
     say();
     await vi.waitFor(() => expect(list()).toEqual(["dates", "invoice"]));
     await expect.element(chip(" releases")).toHaveTextContent("Show all releasesInvoices, Unplanned");
+  });
+
+  it("names the field of a section that shows one choice", async () => {
+    const twin = plugin("twin", [field({ title: "Branch", icon: ICON, singular: "branch", plural: "branches" }, ({ threadId }) => (threadId === "shipping" ? "Spring" : "Main"))], "1.3");
+    useFieldView.setState({ leftOut: { "example.releases/release": ["invoices", "none"], "twin/field": ["Main"] } });
+    await using _app = await openTeamApp({ plugins: [teamExample().definition, twin] });
+    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects · Release: Spring · Branch: Spring");
+    await filterButton().click();
+    await expect.element(section("Release: Spring")).toHaveTextContent("Spring");
+    await expect.element(section("Branch: Spring")).toHaveTextContent("Spring");
+    await expect.element(section("Spring")).not.toBeInTheDocument();
   });
 
   it("groups by any field that can, above the stock shelves", async () => {
