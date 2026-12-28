@@ -198,7 +198,11 @@ function useCollectionRows<Value>(source: unknown, values: readonly Value[], ide
       else byValue.set(key, [row]);
     }
     let nextId = tracked.nextId;
-    rows = values.map((value) => ({ id: byValue.get(identify(value))?.pop()?.id ?? nextId++, value }));
+    rows = [];
+    for (const value of values) {
+      const previous = byValue.get(identify(value))?.pop();
+      rows.push({ id: previous?.id ?? nextId++, value });
+    }
     setTracked({ source, rows, nextId });
   }
 
