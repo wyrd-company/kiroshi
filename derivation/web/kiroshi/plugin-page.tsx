@@ -2,7 +2,7 @@
 // sections, what it can do, and where it runs. The page belongs to Kiroshi, so a plugin that is off, not
 // allowed, offline or broken stays configurable.
 import { Link } from "@tanstack/react-router";
-import { CheckIcon, CircleDashedIcon, PackageIcon, ServerIcon } from "lucide-react";
+import { PackageIcon, ServerIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
@@ -15,49 +15,11 @@ import { useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
-import { grantedRequired, lockedSettingKeys, missingAccess, needsRepair, savedSettings, settingsSnapshot, shownConflicts, shownValues, suggestedSettingValue, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { accountSuggestions, grantedRequired, lockedSettingKeys, missingAccess, needsRepair, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry.ts";
-import { ConflictList, same, SettingFieldRow } from "./settings-fields.tsx";
-import { Banner, leavePluginPage, PluginMark, pluginRoute, pluginSettings, RepairBanner } from "./settings-parts.tsx";
+import { ConflictList } from "./settings-fields.tsx";
+import { Banner, BUSY, leavePluginPage, Permissions, PluginMark, pluginRoute, pluginSettings, PluginSetting, Problem, RepairBanner, useBusy } from "./settings-parts.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
-
-/** Permissions in words. `allowed` says which ones the person has allowed. */
-function Permissions({ pluginId, access, allowed }: { pluginId: string; access: readonly string[]; allowed: (name: string) => boolean }) {
-  return (
-    <ul className="space-y-2 text-sm">
-      {access.map((name) => (
-        <li key={name} className="flex items-start gap-2" data-kiroshi-access={name}>
-          {allowed(name) ? <CheckIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <CircleDashedIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
-          <span className="min-w-0 wrap-anywhere">
-            {accessText(name, pluginId)}
-            {allowed(name) ? null : <span className="sr-only"> (not allowed yet)</span>}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** Sends one change at a time and says while it is under way. */
-function useBusy(): readonly [busy: boolean, run: (task: () => Promise<void>) => void] {
-  const [busy, setBusy] = useState(false);
-  const running = useRef(false);
-  const run = (task: () => Promise<void>) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    void task().finally(() => {
-      running.current = false;
-      setBusy(false);
-    });
-  };
-  return [busy, run];
-}
-
-/** A button whose change is under way keeps the focus, so it is not disabled. */
-const BUSY = "aria-disabled:cursor-default aria-disabled:opacity-64";
-
-const Problem = ({ children }: { children: string | undefined }) => (children ? <p role="alert" className="text-xs text-destructive-foreground">{children}</p> : null);
 
 /** Asks for the permissions the plugin requires and does not have. Those it has stay under "What it can do". */
 function AccessRequest({ plugin, title, missing, disabled, error }: { plugin: InstalledPlugin; title: string; missing: readonly string[]; disabled: boolean; error: string | undefined }) {
@@ -248,9 +210,7 @@ function OwnSections({
 function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }: { pluginId: string; title: string; plugin: InstalledPlugin | undefined; activation: LiveActivationState; settings: PluginSettingsState; disabled: boolean }) {
   const configuration = settings.configuration!;
   const controls = pluginSettings();
-  const { settings: values, unsaved } = shownValues(settings, pluginId);
-  const saved = savedSettings(configuration, pluginId);
-  const inUse = Object.hasOwn(configuration.effective.plugins, pluginId) ? configuration.effective.plugins[pluginId]!.settings : {};
+  const { unsaved } = shownValues(settings, pluginId);
   const conflicts = shownConflicts(settings, pluginId);
   const draft = settings.drafts[pluginId];
   const layers = configuration.personal.layers;
@@ -270,11 +230,7 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   // A mounted section draws the settings it manages itself.
   const managed = new Set(sections.flatMap((section) => (sectionStatus[section.qualifiedId] === "mounted" ? (section.manages ?? []) : [])));
   const visible = fields.filter(([key]) => !managed.has(key));
-  const suggestions = Object.fromEntries(visible.flatMap(([key, field]) => {
-    if (lockedKeys.includes(key) || Object.hasOwn(values, key) || unsaved.resetPlugin || unsaved.resets.includes(key)) return [];
-    const suggestion = suggestedSettingValue(field, activation.user);
-    return suggestion === undefined ? [] : [[key, suggestion] as const];
-  }));
+  const suggestions = accountSuggestions(settings, pluginId, visible.map(([key]) => key), activation.user);
   const hasSuggestions = Object.keys(suggestions).length > 0;
   // A field shows its own conflicts.
   const others = conflicts.filter((conflict) => !visible.some(([key]) => key === conflict.setting));
@@ -282,39 +238,9 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   if (visible.length + sections.length + suspended.length + others.length === 0 && !resettable && !draft) return null;
   return (
     <SettingsSection title="Settings" data-kiroshi-settings-of={pluginId}>
-      {visible.map(([key, field]) => {
-        const locked = lockedKeys.includes(key);
-        const active = Object.hasOwn(inUse, key) ? inUse[key] : undefined;
-        const suggested = Object.hasOwn(suggestions, key);
-        const value = Object.hasOwn(values, key) ? values[key] : undefined;
-        const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
-        const personal = isPersonal(layers, pluginId, key);
-        const canRestoreSuggestion = !personal && !unsaved.resetPlugin && suggestedSettingValue(field, activation.user) !== undefined;
-        return (
-          <SettingFieldRow
-            key={key}
-            settingKey={key}
-            schema={field}
-            value={locked ? active : suggested ? suggestions[key] : value}
-            locked={locked}
-            suggested={suggested}
-            source={Object.hasOwn(saved.sources, key) ? saved.sources[key] : undefined}
-            severalLayers={layers.length > 1}
-            inUse={same(active, saved.settings[key]) ? null : { value: active }}
-            unsaved={changed || unsaved.resetPlugin}
-            conflicts={conflicts.filter((conflict) => conflict.setting === key)}
-            disabled={disabled}
-            onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: suggested || stage === true })}
-            onClear={() => void controls.edit(pluginId, { resets: [key] }, { stage: suggested })}
-            onReset={Object.hasOwn(unsaved.settings, key) || (canRestoreSuggestion && changed) || (personal && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
-              ? () => {
-                  if (canRestoreSuggestion) controls.undoDraftSetting(pluginId, key);
-                  else void controls.edit(pluginId, { resets: [key] });
-                }
-              : undefined}
-          />
-        );
-      })}
+      {visible.map(([key, field]) => (
+        <PluginSetting key={key} pluginId={pluginId} settingKey={key} schema={field} settings={settings} user={activation.user} suggestion={suggestions[key]} disabled={disabled} />
+      ))}
       {plugin && sections.length > 0 ? <OwnSections configuration={configuration} plugin={plugin} sections={sections} onSectionStateChange={onSectionStateChange} /> : null}
       {suspended.map((section) => (
         <SettingsRow key={section.qualifiedId} title={section.title} description={whyUnavailable(section.reason, plugin, activation)} data-kiroshi-unavailable={section.reason} />

@@ -1,13 +1,15 @@
 // What the list of plugins and a plugin's page in Settings share.
 import { Link } from "@tanstack/react-router";
-import { CircleAlertIcon } from "lucide-react";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { CheckIcon, CircleAlertIcon, CircleDashedIcon } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { cn } from "../../lib/utils";
-import { getKiroshiActivation, pluginSettingsHref } from "./activation.ts";
-import { pluginTitle } from "./plugin-status.ts";
-import { createPluginSettings, needsRepair, type PluginSettingsController, type PluginSettingsState } from "./plugin-settings.ts";
+import { getKiroshiActivation, pluginSettingsHref, type KiroshiUser } from "./activation.ts";
+import { isPersonal } from "./personal-layers.ts";
+import { accessText, pluginTitle } from "./plugin-status.ts";
+import { createPluginSettings, lockedSettingKeys, needsRepair, savedSettings, shownConflicts, shownValues, suggestedSettingValue, type PluginSettingsController, type PluginSettingsState, type SettingSchema } from "./plugin-settings.ts";
+import { same, SettingFieldRow } from "./settings-fields.tsx";
 
 let controller: PluginSettingsController | null = null;
 export function pluginSettings(): PluginSettingsController {
@@ -92,3 +94,89 @@ export function RepairBanner({ settings: { configuration } }: { settings: Plugin
     </Banner>
   );
 }
+
+/** One setting of a plugin: its value, whose choice it is and the control to change it. */
+export function PluginSetting({ pluginId, settingKey: key, schema, settings, user, suggestion, disabled }: {
+  pluginId: string;
+  settingKey: string;
+  schema: SettingSchema;
+  settings: PluginSettingsState;
+  user: KiroshiUser | null;
+  /** What the person's sign-in suggests while the setting has no value. */
+  suggestion: string | undefined;
+  disabled: boolean;
+}) {
+  const controls = pluginSettings();
+  const configuration = settings.configuration!;
+  const { layers } = configuration.personal;
+  const { settings: values, unsaved } = shownValues(settings, pluginId);
+  const saved = savedSettings(configuration, pluginId);
+  const inUse = Object.hasOwn(configuration.effective.plugins, pluginId) ? configuration.effective.plugins[pluginId]!.settings : {};
+  const active = Object.hasOwn(inUse, key) ? inUse[key] : undefined;
+  const locked = lockedSettingKeys(configuration, pluginId).includes(key);
+  const suggested = suggestion !== undefined;
+  const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
+  const personal = isPersonal(layers, pluginId, key);
+  const canRestoreSuggestion = !personal && !unsaved.resetPlugin && suggestedSettingValue(schema, user) !== undefined;
+  return (
+    <SettingFieldRow
+      settingKey={key}
+      schema={schema}
+      value={locked ? active : suggested ? suggestion : Object.hasOwn(values, key) ? values[key] : undefined}
+      locked={locked}
+      suggested={suggested}
+      source={Object.hasOwn(saved.sources, key) ? saved.sources[key] : undefined}
+      severalLayers={layers.length > 1}
+      inUse={same(active, saved.settings[key]) ? null : { value: active }}
+      unsaved={changed || unsaved.resetPlugin}
+      conflicts={shownConflicts(settings, pluginId).filter((conflict) => conflict.setting === key)}
+      disabled={disabled}
+      onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: suggested || stage === true })}
+      onClear={() => void controls.edit(pluginId, { resets: [key] }, { stage: suggested })}
+      onReset={Object.hasOwn(unsaved.settings, key) || (canRestoreSuggestion && changed) || (personal && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
+        ? () => {
+            if (canRestoreSuggestion) controls.undoDraftSetting(pluginId, key);
+            else void controls.edit(pluginId, { resets: [key] });
+          }
+        : undefined}
+    />
+  );
+}
+
+/** Permissions in words. `allowed` says which ones the person has allowed. */
+export function Permissions({ pluginId, access, allowed }: { pluginId: string; access: readonly string[]; allowed: (name: string) => boolean }) {
+  return (
+    <ul className="space-y-2 text-sm">
+      {access.map((name) => (
+        <li key={name} className="flex items-start gap-2" data-kiroshi-access={name}>
+          {allowed(name) ? <CheckIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <CircleDashedIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+          <span className="min-w-0 wrap-anywhere">
+            {accessText(name, pluginId)}
+            {allowed(name) ? null : <span className="sr-only"> (not allowed yet)</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Sends one change at a time and says while it is under way. */
+export function useBusy(): readonly [busy: boolean, run: (task: () => Promise<unknown>) => void] {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const run = (task: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    void task().finally(() => {
+      running.current = false;
+      setBusy(false);
+    });
+  };
+  return [busy, run];
+}
+
+/** A button whose change is under way keeps the focus, so it is not disabled. */
+export const BUSY = "aria-disabled:cursor-default aria-disabled:opacity-64";
+
+export const Problem = ({ children }: { children: string | undefined }) => (children ? <p role="alert" className="text-xs text-destructive-foreground">{children}</p> : null);

@@ -212,6 +212,18 @@ export function suggestedSettingValue(schema: SettingSchema, user: Pick<KiroshiU
   return (schema.suggest === "account.name" ? user.name : user.email)?.trim() || undefined;
 }
 
+/** The account's suggestions for those of the named settings that have no value and that the person did not clear. */
+export function accountSuggestions(state: PluginSettingsState, pluginId: string, keys: readonly string[], user: Pick<KiroshiUser, "name" | "email"> | null): Readonly<Record<string, string>> {
+  const configuration = state.configuration!;
+  const { settings, unsaved } = shownValues(state, pluginId);
+  const locked = lockedSettingKeys(configuration, pluginId);
+  return Object.fromEntries(keys.flatMap((key) => {
+    if (locked.includes(key) || Object.hasOwn(settings, key) || unsaved.resetPlugin || unsaved.resets.includes(key)) return [];
+    const suggestion = suggestedSettingValue(configuration.schemas[pluginId]!.settings[key]!, user);
+    return suggestion === undefined ? [] : [[key, suggestion] as const];
+  }));
+}
+
 /** Every plugin the configuration names, whether its settings are in use or were refused. */
 export function configuredPlugins({ base, personal, effective }: ConfigurationView): readonly string[] {
   return [...new Set([base.target.layer, ...personal.layers, effective].flatMap(({ plugins }) => Object.keys(plugins)))];
