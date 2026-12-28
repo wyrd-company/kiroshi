@@ -9,6 +9,7 @@ import { Input } from "../../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
+import { useCommitOnBlur } from "../../hooks/useCommitOnBlur";
 import { cn } from "../../lib/utils";
 import { FORMAT_RULES, wholeValue } from "../setting-text.ts";
 import type { Conflict, LayerSource, SettingItemSchema, SettingSchema } from "./plugin-settings.ts";
@@ -21,6 +22,7 @@ interface FieldProps {
   readonly disabled: boolean;
   readonly invalid: boolean;
   readonly conflicts?: readonly Conflict[];
+  readonly formSuggestion?: string | undefined;
   readonly onClear?: (() => void) | undefined;
   readonly onChange: (value: unknown, stage?: boolean) => void;
 }
@@ -92,7 +94,13 @@ function refusesText(schema: SettingSchema, value: string): boolean {
   return schema.pattern !== undefined && !wholeValue(schema.pattern).test(value);
 }
 
-function TextField({ label, schema, value, disabled, invalid, onChange, onClear }: FieldProps) {
+function SignInSource({ value, suggestion }: { readonly value: unknown; readonly suggestion: string | undefined }) {
+  return suggestion !== undefined && value === suggestion
+    ? <p className="text-xs text-muted-foreground" data-kiroshi-setting-source="">From your sign-in.</p>
+    : null;
+}
+
+function TextField({ label, schema, value, disabled, invalid, onChange, onClear, formSuggestion }: FieldProps) {
   const saved = value === undefined ? "" : show(value);
   const [draft, setDraft] = useState<string | null>(null);
   const commit = (text: string) => {
@@ -109,34 +117,40 @@ function TextField({ label, schema, value, disabled, invalid, onChange, onClear 
     disabled,
     spellCheck: false,
   };
+  const input = useCommitOnBlur(saved, commit);
   if (schema.format === "multiline") {
     return (
-      <Textarea
-        {...common}
-        rows={3}
-        value={draft ?? saved}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          if (draft !== null) commit(draft);
-          setDraft(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && draft !== null) {
-            event.stopPropagation();
+      <>
+        <Textarea
+          {...common}
+          rows={3}
+          value={draft ?? saved}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => {
+            if (draft !== null) commit(draft);
             setDraft(null);
-          }
-        }}
-      />
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && draft !== null) {
+              event.stopPropagation();
+              setDraft(null);
+            }
+          }}
+        />
+        <SignInSource value={draft ?? saved} suggestion={formSuggestion} />
+      </>
     );
   }
   return (
-    <DraftInput
-      {...common}
-      className="w-full @min-[32rem]/settings-row:w-72"
-      inputMode={schema.format === "email" ? "email" : schema.format === "uri" ? "url" : "text"}
-      value={saved}
-      onCommit={commit}
-    />
+    <>
+      <Input
+        {...common}
+        {...input}
+        className="w-full @min-[32rem]/settings-row:w-72"
+        inputMode={schema.format === "email" ? "email" : schema.format === "uri" ? "url" : "text"}
+      />
+      <SignInSource value={input.value} suggestion={formSuggestion} />
+    </>
   );
 }
 
@@ -588,6 +602,7 @@ export function SettingFieldRow({
   unsaved,
   locked = false,
   suggested = false,
+  formSuggestion,
   conflicts,
   disabled,
   form,
@@ -603,6 +618,7 @@ export function SettingFieldRow({
   readonly unsaved: boolean;
   readonly locked?: boolean;
   readonly suggested?: boolean;
+  readonly formSuggestion?: string | undefined;
   readonly conflicts: readonly Conflict[];
   /** Set in a form that saves as a whole: the control stands below its title, and says neither who chose the value nor that it is not saved yet. */
   readonly form?: { readonly optional: boolean } | undefined;
@@ -628,7 +644,7 @@ export function SettingFieldRow({
     const member = groupMember(conflict);
     return !member || !Array.isArray(value) || !Object.hasOwn(value, member.index) || !Object.hasOwn(schema.items!.properties!, member.key);
   }) : conflicts;
-  const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={generalConflicts.length > 0} conflicts={conflicts} onClear={onClear} onChange={onChange} />;
+  const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={generalConflicts.length > 0} conflicts={conflicts} onClear={onClear} onChange={onChange} formSuggestion={formSuggestion} />;
   const hint = schema.patternHint;
   const shownHint = hint && conflicts.every(({ message }) => !message.includes(hint)) ? hint : undefined;
   if (form) {
@@ -641,7 +657,7 @@ export function SettingFieldRow({
         {/* Too narrow for the two columns of a settings row, so each control has the whole width. */}
         <div className="@container/settings-row max-w-[30rem] space-y-1.5 pt-1.5 pb-2">
           {field}
-          {suggested ? <p className="text-xs text-muted-foreground" data-kiroshi-setting-source="">From your sign-in.</p> : null}
+          {Field !== TextField && <SignInSource value={value} suggestion={formSuggestion} />}
           <ConflictList conflicts={generalConflicts.map(withoutSubject)} />
         </div>
       </SettingsRow>

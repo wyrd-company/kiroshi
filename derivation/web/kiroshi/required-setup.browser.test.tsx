@@ -64,6 +64,15 @@ it("asks a new person, takes their details and permissions in one form, and is d
   expect(titles).toEqual(["Name", "Default email", "SSH public key", "Email for specific owners or hosts (optional)", "Sign commits (optional)"]);
   await expect.element(screen.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Ana Lee");
   expect(field("name").textContent).toContain("From your sign-in.");
+  const email = screen.getByRole("textbox", { name: "Default email" });
+  await email.fill("ana@work.example");
+  expect(field("defaultEmail").textContent).not.toContain("From your sign-in.");
+  await userEvent.tab();
+  expect(field("defaultEmail").textContent).not.toContain("From your sign-in.");
+  await email.fill("ana@example.com");
+  expect(field("defaultEmail").textContent).toContain("From your sign-in.");
+  await userEvent.tab();
+  expect(field("defaultEmail").textContent).toContain("From your sign-in.");
   await expect.element(screen.getByText("Required by your team")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Use Git Identity" }).elements()).toHaveLength(0);
   await expect.element(screen.getByText("Git Identity will be able to")).toBeVisible();

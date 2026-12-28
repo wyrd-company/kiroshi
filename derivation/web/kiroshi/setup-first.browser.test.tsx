@@ -171,6 +171,17 @@ it("signs a person in on the screen, asks whose account it is, and goes on with 
   await page.getByRole("button", { name: "Continue" }).click();
   await expect.element(heading("Set up Git Identity")).toHaveFocus();
   await expect.element(page.getByText(/Signed in as Bea Lin/u)).toBeVisible();
+  const email = screen.getByRole("textbox", { name: "Default email" });
+  const emailRow = () => email.element().closest("[data-kiroshi-setting]")!;
+  expect(emailRow().textContent).toContain("From your sign-in.");
+  await email.fill("bea@work.example");
+  expect(emailRow().textContent).not.toContain("From your sign-in.");
+  await userEvent.tab();
+  expect(emailRow().textContent).not.toContain("From your sign-in.");
+  await email.fill("bea@example.com");
+  expect(emailRow().textContent).toContain("From your sign-in.");
+  await userEvent.tab();
+  expect(emailRow().textContent).toContain("From your sign-in.");
 
   // Signing out leads back to signing in.
   await page.getByRole("button", { name: "Sign out" }).click();

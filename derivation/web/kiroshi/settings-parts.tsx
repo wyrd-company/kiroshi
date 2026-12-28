@@ -120,6 +120,10 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
   const locked = lockedSettingKeys(configuration, pluginId).includes(key);
   const suggested = suggestion !== undefined;
   const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
+  // The form can show where a suggestion came from even after the person edits back to that value.
+  const formSuggestion = form && !Object.hasOwn(saved.settings, key)
+    ? suggestion ?? (changed ? suggestedSettingValue(schema, user) : undefined)
+    : undefined;
   const personal = isPersonal(layers, pluginId, key);
   // Undoing gives up what was typed. It does not take away a detail that the team requires, nor the suggestion for an empty one.
   const required = requiredSettingKeys(configuration, pluginId).includes(key);
@@ -132,6 +136,7 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
       value={locked ? active : suggested ? suggestion : Object.hasOwn(values, key) ? values[key] : undefined}
       locked={locked}
       suggested={suggested}
+      formSuggestion={formSuggestion}
       source={Object.hasOwn(saved.sources, key) ? saved.sources[key] : undefined}
       severalLayers={layers.length > 1}
       inUse={same(active, saved.settings[key]) ? null : { value: active }}
