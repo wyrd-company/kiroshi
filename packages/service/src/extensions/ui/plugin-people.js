@@ -27,6 +27,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   let people = null;
   let failed = false;
   let readNumber = 0;
+  let reading = false;
   let saving = false;
   let message = "";
   const checks = new Map();
@@ -171,19 +172,23 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     ].filter(Boolean));
   }
 
-  async function read() {
+  async function read({ quiet = false } = {}) {
     const number = ++readNumber;
+    reading = true;
     const answer = await request(`plugins/${encodeURIComponent(pluginId)}/people`);
     const fresh = answer.ok ? answer.body.people : null;
-    if (number === readNumber) {
-      failed = !answer.ok;
-      if (fresh) people = fresh;
-    }
+    if (number !== readNumber) return quiet ? null : fresh;
+    reading = false;
+    if (quiet && (!fresh || document.activeElement?.id === "retry-people")) return null;
+    failed = !answer.ok;
+    if (fresh) people = fresh;
     return fresh;
   }
 
-  async function refreshPeople() {
-    await read();
+  async function refreshPeople({ quiet = false } = {}) {
+    if (quiet && (reading || saving || !people?.length || document.activeElement?.id === "retry-people")) return;
+    const fresh = await read({ quiet });
+    if (quiet && !fresh) return;
     drawForm();
     drawPeople();
   }

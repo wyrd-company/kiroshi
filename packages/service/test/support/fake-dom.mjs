@@ -116,4 +116,4 @@ export const fakeDocument = (getElementById) => ({
   addEventListener() {},
 });
 
-export const fakeWindow = () => ({ addEventListener() {}, scrollTo() {} });
+export const fakeWindow = () => ({ addEventListener() {}, scrollTo() {}, setInterval() {} });

@@ -745,8 +745,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         if (!plugin || now !== around) frame.draw();
         around = now;
       },
-      focus() {
-        if (installedPlugin(pluginId)) void view.refreshPeople();
+      refreshProgress(options) {
+        if (installedPlugin(pluginId)) void view.refreshPeople(options);
       },
     };
   }
@@ -801,7 +801,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     },
     /** Reads what the page shows again, after a change somewhere. */
     refresh,
-    focus: () => shown.focus?.(),
+    refreshProgress: (options) => shown.refreshProgress?.(options),
     /** Forgets everything, for the next person who signs in. */
     reset() {
       reads += 1;

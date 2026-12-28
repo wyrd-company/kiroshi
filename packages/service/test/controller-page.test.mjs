@@ -26,13 +26,14 @@ const configuration = (revision, layers = [], { owner = false, baseRevision = 1,
 
 const settle = () => new Promise((done) => setImmediate(done));
 
-async function mountControllerPage(section = "personal") {
-  const pathname = `/controller/advanced/${section}`;
+async function mountControllerPage(section = "personal", { pluginRequests = false } = {}) {
+  const pathname = section.startsWith("/") ? section : `/controller/advanced/${section}`;
   const elements = new Map();
   const element = (id) => elements.get(id) ?? elements.set(id, new FakeElement()).get(id);
   const sockets = [];
   /** Requests waiting for `answer`, oldest first. */
   const waiting = [];
+  const intervals = new Map();
 
   class FakeSocket extends FakeElement {
     constructor() {
@@ -52,7 +53,7 @@ async function mountControllerPage(section = "personal") {
   const stored = new Map([["kiroshi.controller.session", "session-1"]]);
   Object.assign(globalThis, {
     document: fakeDocument(element),
-    window: fakeWindow(),
+    window: { ...fakeWindow(), setInterval: (callback, delay) => intervals.set(delay, callback) },
     history: { pushState() {}, replaceState() {} },
     sessionStorage: {
       getItem: (key) => stored.get(key) ?? null,
@@ -62,7 +63,7 @@ async function mountControllerPage(section = "personal") {
     location: { href: `http://127.0.0.1:1${pathname}`, pathname },
     WebSocket: FakeSocket,
     fetch: (path, { method, body }) =>
-      path.startsWith("/api/configuration") || path.startsWith("/api/auth")
+      pluginRequests || path.startsWith("/api/configuration") || path.startsWith("/api/auth")
         ? new Promise((respond) => waiting.push({ path, method, body, respond }))
         : Promise.resolve({ status: 503, ok: false, json: async () => null }),
   });
@@ -92,8 +93,51 @@ async function mountControllerPage(section = "personal") {
     element("toast-dismiss").listeners.get("click")();
   };
 
-  return { element, sockets, waiting, answer, reads, put, postBase, shown, layersShown, layerButton, cleanup };
+  return { element, sockets, waiting, answer, reads, put, postBase, shown, layersShown, layerButton, cleanup, intervals };
 }
+
+test("the visible People table refreshes while the owner keeps editing", async () => {
+  const pluginId = "example.links";
+  const path = `/api/plugins/${pluginId}/people`;
+  const { element, waiting, answer, reads, intervals } = await mountControllerPage(`/controller/plugins/${pluginId}/people`, { pluginRequests: true });
+  const view = element("plugins-view");
+  const config = { ...configuration(1, [], { owner: true }), schemas: { [pluginId]: { settings: {} } } };
+  config.base.latest.required = { [pluginId]: { settings: [], first: false } };
+  const roster = (finished) => ({
+    people: [{ user: { userId: "ben", name: "Ben" }, enabled: true, finished, missing: { settings: [], access: [] }, unset: [] }],
+  });
+  const take = (path) => waiting.find((request) => request.path === path);
+  await answer(reads()[0], config);
+  await answer(take("/api/plugins"), { plugins: [{ pluginId, packageName: "example-links", configuration: { title: "Link Titles" } }] });
+  await answer(take("/api/v1/policies"), { policies: [], bindings: [] });
+  await answer(take(path), roster(false));
+  assert.match(view.textContent, /BenNeeds setup/u);
+
+  const first = [...view.all()].find(({ id }) => id === "setup-first");
+  first.focus();
+  first.choose();
+  const tick = intervals.get(30_000);
+  assert.equal(typeof tick, "function");
+  document.hidden = true;
+  tick();
+  document.hidden = false;
+  view.hidden = true;
+  tick();
+  view.hidden = false;
+  assert.equal(take(path), undefined);
+
+  tick();
+  await answer(take(path), null, 503);
+  assert.match(view.textContent, /BenNeeds setup/u);
+  assert.doesNotMatch(view.textContent, /Could not load/u);
+
+  tick();
+  await answer(take(path), roster(true));
+  assert.match(view.textContent, /BenFinished/u);
+  assert.equal(first.checked, true);
+  assert.equal(document.activeElement, first);
+  assert.equal(take("/api/configuration/base"), undefined);
+});
 
 test("the Controller page shows the newest configuration whatever order answers arrive in", async () => {
   const { element, sockets, waiting, answer, reads, put, shown, layersShown, cleanup } = await mountControllerPage();

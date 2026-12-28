@@ -90,11 +90,12 @@ const pluginPages = createPluginPages({
   showToast,
 });
 
-const refreshPluginProgress = () => {
-  if (!document.hidden && !$("plugins-view").hidden) pluginPages.focus();
+const refreshPluginProgress = (options) => {
+  if (!document.hidden && !$("plugins-view").hidden) pluginPages.refreshProgress(options);
 };
-window.addEventListener("focus", refreshPluginProgress);
-document.addEventListener("visibilitychange", refreshPluginProgress);
+window.addEventListener("focus", () => refreshPluginProgress());
+document.addEventListener("visibilitychange", () => refreshPluginProgress());
+window.setInterval(() => refreshPluginProgress({ quiet: true }), 30_000);
 
 const ADVANCED = /^\/controller\/advanced(?:\/([a-z]+))?$/u;
 const MANAGEMENT = new Set(["/controller/servers", "/controller/people", "/controller/activity", "/controller/advanced"]);
