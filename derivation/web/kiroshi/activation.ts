@@ -47,6 +47,8 @@ export interface ServiceConfiguration {
   readonly origin: string;
   readonly apiUrl: string;
   readonly eventsUrl: string;
+  /** Whether the setup of a plugin comes before everything else, so that a person who is not signed in has to sign in first. */
+  readonly signInRequired?: boolean;
 }
 
 export interface KiroshiUser {
@@ -185,6 +187,8 @@ export interface LiveActivationState {
   readonly loadDiagnostics: readonly PluginLoadDiagnostic[];
   readonly serverConnections: readonly ServerConnection[];
   readonly eventsConnected: boolean;
+  /** Whether the Controller left the last request of a window without a session unanswered. With a session, the status says it. */
+  readonly unanswered: boolean;
   readonly lastError: string | null;
 }
 
@@ -251,6 +255,8 @@ export interface LiveActivationController {
   confirmAccount(mine: boolean): Promise<void>;
   setSession(token: string): Promise<boolean>;
   signOut(): Promise<void>;
+  /** Reads the signed configuration again, because an owner can have changed what it says. */
+  readConfiguration(): Promise<void>;
   /**
    * Names the T3 Code servers of this window. The Controller says which of them the person's plugins wait
    * for, and the runtime connects those with a pairing link from `makeLink`, which uses the person's own access.
@@ -437,6 +443,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     loadDiagnostics: Object.freeze([]),
     serverConnections: Object.freeze([]),
     eventsConnected: false,
+    unanswered: false,
     lastError: null,
   });
 
@@ -730,7 +737,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   }
 
   function transitionSignedOut(reasonMessage: string | null = null): void {
-    if (sessionToken !== null) void readConfigAgain();
+    if (sessionToken !== null) void readConfiguration();
     authGeneration += 1;
     refreshSequence += 1;
     clearPolling();
@@ -950,10 +957,16 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
-  /** An owner can have changed what the signed configuration says since this window read it. */
-  async function readConfigAgain(): Promise<void> {
+  async function readConfiguration(): Promise<void> {
     const config = await discoverConfig();
-    if (!closed && config && state.status === "signed-out") adoptConfig(config);
+    if (closed || !state.config) return;
+    if (config?.origin === state.config.origin) emitState({ config, unanswered: false });
+    else if (config && state.status === "signed-out") adoptConfig(config);
+    else noteAnswer(config !== null);
+  }
+
+  function noteAnswer(answered: boolean): void {
+    if (state.unanswered === answered) emitState({ unanswered: !answered });
   }
 
   async function refresh(): Promise<void> {
@@ -1168,13 +1181,20 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         headers: { "Content-Type": "application/json", [KIROSHI_API_VERSION_HEADER]: KIROSHI_API_VERSION },
         body: JSON.stringify(body),
       });
+      noteAnswer(true);
       return { ok: response.ok, status: response.status, body: (await response.json().catch(() => null)) as Record<string, unknown> | null };
     } catch {
+      noteAnswer(false);
       return null;
     }
   }
 
-  const errorMessage = (body: Record<string, unknown> | null): string | undefined => (body?.error as { readonly message?: string } | undefined)?.message;
+  function errorMessage(body: Record<string, unknown> | null): string | undefined {
+    const error = body?.error as { readonly message?: string; readonly reason?: string } | undefined;
+    // The Controller says that T3 Code works without signing in, which is not so here.
+    if (state.config?.signInRequired && error?.reason === "identity_provider_unreachable") return "Your identity provider cannot be reached. Try again in a few minutes.";
+    return error?.message;
+  }
 
   function waitForBrowser({ attemptId, authorizationUrl }: PendingSignIn): void {
     emitState({ status: "signing-in", pendingSignIn: Object.freeze({ attemptId, authorizationUrl }), lastError: null });
@@ -1359,6 +1379,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       transitionSignedOut(null);
       if (token) await revoke(token);
     },
+
+    readConfiguration,
 
     setServers(servers, linkMaker) {
       const ids = (list: readonly WindowServer[]) => list.map(({ environmentId }) => environmentId).join();

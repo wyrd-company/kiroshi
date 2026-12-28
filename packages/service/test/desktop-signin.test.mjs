@@ -374,12 +374,12 @@ test("a session that ends stops the plugins, says so and reads the signed config
   await window.activation.confirmAccount(true);
   await waitFor(() => window.state().eventsConnected, { label: "the event connection" });
 
-  configuration = { addedLater: true };
+  configuration = { signInRequired: true };
   await service.api("auth/sign-out", { method: "POST", session: desktop.kept(service).session });
   await waitFor(() => window.state().status === "signed-out", { label: "the end of the session" });
   assert.match(window.state().lastError, /signed out|ended|expired/u);
   assert.equal(desktop.kept(service).session, undefined);
-  await waitFor(() => window.state().config.addedLater === true, { label: "the configuration of now" });
+  await waitFor(() => window.state().config.signInRequired === true, { label: "the configuration of now" });
 
   // A session that ended while Desktop was closed is reported when it opens.
   configuration = null;
@@ -389,4 +389,45 @@ test("a session that ends stops the plugins, says so and reads the signed config
   await service.api("auth/sign-out", { method: "POST", session });
   const reopened = await desktop.open(service);
   assert.deepEqual([reopened.state().status, reopened.state().lastError], ["signed-out", "Your Kiroshi session ended. Sign in again."]);
+});
+
+test("a window that waits for a sign-in learns whether it comes first, and whether the Controller answers", async (t) => {
+  const service = await startController(t);
+  let signInRequired = true;
+  let offline = false;
+  const window = await installDesktop(t).open(service, {
+    async answer(url, send) {
+      if (offline) return url.startsWith("/") ? new Response("", { status: 502 }) : Promise.reject(new TypeError("offline"));
+      const response = await send();
+      return url.endsWith("/kiroshi-config.json") ? new Response(JSON.stringify({ ...(await response.json()), signInRequired }), { headers: { "Content-Type": "application/json" } }) : response;
+    },
+  });
+  const { activation, state } = window;
+  const known = () => [state().config.signInRequired, state().unanswered];
+  assert.deepEqual(known(), [true, false]);
+
+  // T3 Code does not work without signing in now, so nothing says that it does.
+  provider.state.outage = "down";
+  await activation.beginSignIn();
+  assert.equal(state().lastError, "Your identity provider cannot be reached. Try again in a few minutes.");
+  provider.state.outage = null;
+
+  offline = true;
+  await activation.readConfiguration();
+  assert.deepEqual(known(), [true, true], "what the window knew stays");
+  offline = false;
+  await activation.readConfiguration();
+  assert.deepEqual(known(), [true, false]);
+  offline = true;
+  await activation.beginSignIn();
+  assert.deepEqual(known(), [true, true]);
+
+  // An owner takes it back while the browser is at the provider.
+  offline = false;
+  await activation.beginSignIn();
+  signInRequired = false;
+  await activation.readConfiguration();
+  assert.deepEqual([...known(), state().status], [false, false, "signing-in"]);
+  const { attemptId, returnValue } = await browse(window.opened.at(-1));
+  assert.equal(await activation.finishSignIn(attemptId, returnValue), true, "and the sign-in still finishes");
 });
