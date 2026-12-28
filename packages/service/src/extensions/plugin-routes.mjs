@@ -1,12 +1,14 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, denyUnlessOwner, isApiValue, placeOptions, policyList, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, denyUnlessOwner, errorIn, isApiValue, placeOptions, policyList, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
+import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
 import { createCatalogApi } from "./catalog-api.mjs";
 import { filterUsableToolOperations } from "./mcp.mjs";
+import { StoredSecretError } from "./stored-secrets.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 
@@ -60,6 +62,17 @@ export function createPluginRoutes({
     const denied = denyUnlessOwner(user.owner ? [user.userId] : [], { kind, userId: user.userId });
     if (denied) throw new RequestError(apiErrorHttpStatus(denied), denied);
     return user;
+  };
+
+  /** Changes a connection that every plugin can call. The request came before API 1.3 and names no version it needs, so its caller reads a refusal in the version it declares, or in the first. */
+  const changeShared = async (request, change) => {
+    try {
+      return await change();
+    } catch (error) {
+      if (!(error instanceof HostOperationConfigError || error instanceof StoredSecretError)) throw error;
+      const { status, code, message, details } = error;
+      throw new RequestError(status, errorIn({ code, message, ...details }, request.headers[VERSION_HEADER] ?? "1.0"));
+    }
   };
 
   return [
@@ -441,7 +454,7 @@ export function createPluginRoutes({
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           throw malformed("Send { name, url, allowedActions, bearerToken? or credential?, headers? }.");
         }
-        return [201, await connections.register(user, body)];
+        return [201, await changeShared(request, () => connections.register(user, body))];
       },
     ],
     [
@@ -449,7 +462,7 @@ export function createPluginRoutes({
       /^connections\/([a-z0-9][a-z0-9._-]{0,63})$/u,
       async (request, [name]) => {
         const { user } = authenticate(request);
-        return [200, await connections.remove(user, name)];
+        return [200, await changeShared(request, () => connections.remove(user, name))];
       },
     ],
     ...(jobs

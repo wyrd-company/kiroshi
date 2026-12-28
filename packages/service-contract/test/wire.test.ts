@@ -44,6 +44,7 @@ import {
   updateStageRequest,
   malformedUpdates,
   earlierPluginsCases,
+  earlierReasons,
   earlierRequests,
   malformedSources,
   sourceExamples,
@@ -271,6 +272,7 @@ describe("values from API 1.3", () => {
     for (const [, definition, value] of sourceExamples) apiValue(definition, value);
     for (const [name, definition, value] of malformedSources) assert.equal(isApiValue(definition, value), false, name);
     for (const [, error] of sourceRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
+    for (const [reason, earlier] of earlierReasons) for (const each of [reason, earlier]) apiValue(reason === "secrets_unreachable" ? "UnavailableReason" : "RefusalReason", each);
     for (const { catalog, staged } of earlierPluginsCases) {
       apiValue("PluginCatalog", catalog);
       apiValue("StagedPlugin", staged);

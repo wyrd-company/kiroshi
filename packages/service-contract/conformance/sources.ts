@@ -73,6 +73,15 @@ export const earlierPluginsCases: readonly EarlierPluginsCase[] = [
   { name: "API 1.2 reads the plugins of npm alone", apiVersion: "1.2", catalog: { sources: [{ source: "npm", state: "listed" }], plugins: published }, staged: stagedPlugin },
 ];
 
+/** Each reason of API 1.3 that can answer a request from before it, with what an earlier caller reads in its place. */
+export const earlierReasons: readonly (readonly [reason: string, earlier: string])[] = [
+  ["connection_exists", "policy_in_use"],
+  ["secret_refused", "policy_in_use"],
+  ["secret_changed", "policy_in_use"],
+  ["secret_unreadable", "policy_in_use"],
+  ["secrets_unreachable", "server_unavailable"],
+];
+
 const add = addCases[0]!.request;
 /** Requests to stage and to add, and whether API 1.2 defines them. API 1.3 defines each. */
 export const earlierRequests: readonly (readonly [name: string, request: PluginStageRequest | PluginUpdateStageRequest | PluginAddRequest, defined: boolean])[] = [

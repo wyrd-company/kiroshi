@@ -313,7 +313,7 @@ test("an owner enters the credential of a plugin's connection, which only that p
   const tokenFile = join(folder(), "token");
   writeFileSync(tokenFile, OPENBAO_TOKEN, { mode: 0o600 });
   const team = await startWithPlugins({ extraOptions: { "vault-address": bao.address, "vault-mount": "kv", "vault-auth-mode": "token", "vault-auth-token-file": tokenFile } });
-  const { owner, member, asked, send, ask } = team;
+  const { controller, owner, member, asked, send, ask } = team;
   try {
     const path = "plugins/example.tracker/connections";
     const planted = "planted-credential-7c21";
@@ -355,6 +355,31 @@ test("an owner enters the credential of a plugin's connection, which only that p
       assert.deepEqual((await send(target, { method, session: owner, body, headers: { [API_VERSION_HEADER]: "1.2" } })).body.error.code, "unsupported_version");
     }
     for (const session of [owner, member]) assert.deepEqual((await send("connections", { session })).body, { connections: [] });
+
+    // The requests for a shared connection are older than API 1.3, so an earlier caller reads a reason it knows.
+    const share = (method, target, body, version) => controller.api(target, { method, session: owner, body, headers: version ? { [API_VERSION_HEADER]: version } : {} });
+    const refusedIn = async (reason, earlier, method, target, body) => {
+      const answers = [];
+      for (const version of [undefined, "1.2", "1.3"]) answers.push(await share(method, target, body, version));
+      assert.deepEqual(answers.map(({ body: { error } }) => error.reason), [earlier, earlier, reason]);
+      assert.equal(JSON.stringify(answers).includes(planted), false);
+      const [first] = answers;
+      for (const { status, body: { error } } of answers) assert.deepEqual([status, error.code, error.message], [first.status, first.body.error.code, first.body.error.message]);
+    };
+    const other = { name: "other", url: ADDRESS, allowedActions: ["list"], bearerToken: planted };
+    await refusedIn("connection_exists", "policy_in_use", "POST", "connections", { ...other, name: NAME });
+    await refusedIn("connection_exists", "policy_in_use", "DELETE", `connections/${NAME}`);
+    await refusedIn("secret_unreadable", "policy_in_use", "POST", "connections", { ...other, bearerToken: undefined, credential: { path: "team/gone", key: "token" } });
+    bao.write("kv/kiroshi/connections/other", { credential: "theirs" });
+    await refusedIn("secret_changed", "policy_in_use", "POST", "connections", other);
+    bao.allows = () => false;
+    await refusedIn("secret_refused", "policy_in_use", "POST", "connections", other);
+    bao.allows = () => true;
+    bao.deleteLatest("kv/kiroshi/connections/other");
+    bao.loseWrites = "before";
+    await refusedIn("secrets_unreachable", "server_unavailable", "POST", "connections", other);
+    bao.loseWrites = null;
+    assert.equal((await share("DELETE", "connections/other")).status, 200);
 
     // Refusals hold no secret either.
     const put = (target, body) => send(target, { method: "PUT", session: owner, body });
