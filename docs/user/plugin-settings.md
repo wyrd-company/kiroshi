@@ -76,10 +76,13 @@ A plugin with no `frontend` gets the same page. The settings stay editable while
 | `number`, `integer` | `minimum`, `maximum` | Number field |
 | `array` of `string`, `number` or `integer` | `minItems`, `maxItems` | List with add and remove |
 | `array` whose `items` declare `enum` | `minItems`, `maxItems` | List with a menu of those values to add. It keeps their order and can repeat one |
-| any other `array`, and `object` | `minItems`, `maxItems` for an array | JSON editor |
+| `array` of objects whose `items` declare `properties` | `minItems`, `maxItems` | Labelled fields grouped by item |
+| `object` with `entries` | | Paired inputs for text keys and values |
+| Other arrays and objects | `minItems`, `maxItems` for an array | JSON editor |
 
 - Any type can declare `enum`, which renders a menu of those values.
-- `items` declares an array's item `type` and optional `enum`.
+- `items` declares an array's item `type` and optional `enum`. For object items, `items.properties` names the scalar settings inside each item.
+- `entries` gives `key` and `value` a `title` each. The `value` can also declare a string `format`.
 - `title` (at most 100 characters) labels the control, and `description` (at most 300) explains it. Without a title, the setting's key is the label.
 - A setting key starts with a letter and continues with letters, digits, `.`, `_` or `-`, at most 64 characters.
 - There is no default value in the schema. A setting no one has set is absent, so choose your fallback in code or ask the service owner to set it in the team base.
@@ -97,6 +100,8 @@ Each entry in `constraints` compares two settings after the layers combine, and 
 Staging refuses a manifest whose schema has an unknown member, limits no value can meet, or an `enum` value of another type. The [plugin package and configuration schemas](contracts-and-schemas.md) define every member.
 
 ### Check the form of a text
+
+Set `format` on a `string` to use `email`, `uri`, or `multiline`. An email needs one `@` with text on both sides. A URI needs a scheme and the rest of the address. Both forbid whitespace. Multiline shows a taller input. T3 Code trims text typed or pasted into a formatted or patterned field before checking it.
 
 A `string` can have a `pattern`: a regular expression that the whole value has to match, with a `patternHint` that people read when it does not. A package that uses it needs `backendContract` `1.4`:
 
@@ -129,8 +134,8 @@ Some settings belong to each user, such as a name, and some are nobody's busines
 }
 ```
 
-- `own` marks a setting that each user fills in. A service owner can require it, and cannot set it for others. `suggestedRequired` names the ones to ask for when an owner requires your plugin.
-- `ownerSettings` are for service owners alone. Kiroshi shows nobody else that they exist, gives no browser bundle their values, and gives them to your backend, as the next step shows. They take the members of any other setting except `own`.
+- `own` marks a setting that each user fills in. `suggestedRequired` names the ones to ask for when an owner requires your plugin. Add `suggest: "account.name"` or `suggest: "account.email"` to a personal string to fill an unset field from the user's sign-in. The suggestion takes effect when the user saves it.
+- `ownerSettings` are for service owners alone. Kiroshi shows nobody else that they exist, gives no browser bundle their values, and gives them to your backend, as the next step shows. They take the members of any other setting except `own` and `suggest`.
 
 Kiroshi keeps both as plain text, so neither is a place for a password or a token.
 
