@@ -37,7 +37,7 @@ const icon = (name: string) => page.getByRole("button", { name, exact: true });
 const filterButton = () => page.getByRole("combobox", { name: /^Projects/u });
 const section = (name: string) => page.getByRole("button", { name, exact: true });
 /** The chip below the search. Its name goes on with what it filters by, as the stock chip's does. */
-const chip = (what: string) => page.getByRole("button", { name: new RegExp(`^Show all${what}`, "u") });
+const chip = (field: string) => page.getByRole("button", { name: new RegExp(`^${field}: Show all`, "u") });
 const tick = (name: string) => page.getByRole("checkbox", { name, exact: true });
 /** The titles of the listed threads and the headings of field groups, from top to bottom. */
 const list = () =>
@@ -48,14 +48,14 @@ const onRow = (id: string) => document.querySelector<HTMLElement>(`[data-thread-
 
 const plugin = (pluginId: string, contributions: readonly unknown[], contractVersion = "1.0") => ({ pluginId, contractVersion, contributions }) as FrontendPluginDefinition;
 const pageOf = (id: string, title: string, extra: object = {}) => ({ point: "sidebar-page", id, title, mount: ({ element }: { element: HTMLElement }) => void element.append(`The ${title} page`), ...extra });
-/** `onRun` gets what makes the field read its values again. */
-const field = (extra: object, valueOf: (thread: ThreadRef) => FieldValue, onRun: (readAgain: () => void) => void = () => {}) => ({
+/** `onRun` gets what makes the field read its values again, and what makes it fail. */
+const field = (extra: object, valueOf: (thread: ThreadRef) => FieldValue, onRun: (readAgain: () => void, fail: () => void) => void = () => {}) => ({
   point: "thread-field", id: "field", title: "Reviewer", valueType: "text", capabilities: ["display", "group", "filter"], ...extra,
   observe({ threads, sink }: FieldContext) {
     let listed = threads;
     const show = () => sink.set(listed.map((entry) => ({ thread: entry, value: valueOf(entry) })));
     show();
-    onRun(show);
+    onRun(show, () => sink.fail("No answer from the tracker."));
     return {
       update(next: readonly ThreadRef[]) {
         listed = next;
@@ -251,10 +251,10 @@ describe("a plugin's field in the filter menu", () => {
     await filterButton().click();
     // The sections stand below the projects, each closed, with grouping last.
     expect(page.getByRole("button", { expanded: false }).elements().map((button) => button.textContent).slice(-3)).toEqual(["All releases", "All types of work", "Not grouped"]);
-    await section("All releases").click();
+    await section("Release: All releases").click();
     expect(page.getByRole("group", { name: "Release" }).getByRole("checkbox").elements().map((box) => box.closest("label")!.textContent)).toEqual(["All releases", "Spring", "Invoices", "Unplanned", "Show the release on each thread"]);
     await tick("Unplanned").click();
-    await expect.element(section("2 releases")).toBeVisible();
+    await expect.element(section("Release: 2 releases")).toBeVisible();
     await vi.waitFor(() => expect(list()).toEqual(["shipping", "address", "invoice"]));
     // Their shelves are closed, and still count.
     expect([shelf("working"), shelf("settled")]).toEqual(["Working 1", "Settled 2"]);
@@ -262,12 +262,12 @@ describe("a plugin's field in the filter menu", () => {
     await page.getByRole("option", { name: "billing" }).click();
     await vi.waitFor(() => expect(list()).toEqual(["invoice"]));
     expect([shelf("working"), shelf("settled")]).toEqual(["Working 1", "Settled 1"]);
-    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects: billing · 2 releases");
-    await expect.element(chip(" projects")).toBeVisible();
-    await expect.element(chip(" releases")).toHaveTextContent("Show all releasesSpring, Invoices");
+    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects: billing · Release: 2 releases");
+    await expect.element(page.getByRole("button", { name: /^Show all projects/u })).toBeVisible();
+    await expect.element(chip("Release")).toHaveTextContent("Release: Show all releasesSpring, Invoices");
 
-    await chip(" releases").click();
-    await expect.element(chip(" releases")).not.toBeInTheDocument();
+    await chip("Release").click();
+    await expect.element(chip("Release")).not.toBeInTheDocument();
     await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects: billing");
     expect(list()).toEqual(["invoice"]);
   });
@@ -276,10 +276,10 @@ describe("a plugin's field in the filter menu", () => {
     await using _app = await openTeamApp({ plugins: [teamExample().definition] });
     expect(dot()).toBeNull();
     await filterButton().click();
-    await section("All releases").click();
+    await section("Release: All releases").click();
     // All of them off, then one on: only its threads.
     await tick("All releases").click();
-    await expect.element(section("No releases")).toBeVisible();
+    await expect.element(section("Release: No releases")).toBeVisible();
     await expect.element(page.getByRole("status").getByText("No threads found")).toBeVisible();
     await tick("Spring").click();
     await vi.waitFor(() => expect(list()).toEqual(["shipping", "address"]));
@@ -289,7 +289,7 @@ describe("a plugin's field in the filter menu", () => {
     await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects · Release: Spring");
 
     useThreadSelectionStore.getState().toggleThread(`${ENVIRONMENT_ID}:shipping` as never);
-    (chip(" releases").element() as HTMLElement).focus();
+    (chip("Release").element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(list()).toHaveLength(4));
     expect(dot()).toBeNull();
@@ -302,7 +302,7 @@ describe("a plugin's field in the filter menu", () => {
     await using _app = await openTeamApp({ plugins: [example.definition] });
     await vi.waitFor(() => expect(example.threads("release")).toHaveLength(4));
     await filterButton().click();
-    await section("All releases").click();
+    await section("Release: All releases").click();
     await tick("Spring").click();
     // The closed shelves count, so the plugin is asked about their threads too.
     await vi.waitFor(() => expect(example.threads("release")).toHaveLength(TEAM.length));
@@ -319,7 +319,7 @@ describe("a plugin's field in the filter menu", () => {
     const example = teamExample();
     await using _app = await openTeamApp({ plugins: [example.definition] });
     await filterButton().click();
-    await section("All releases").click();
+    await section("Release: All releases").click();
     await tick("Unplanned").click();
     await vi.waitFor(() => expect(list()).toHaveLength(3));
     example.setReleases([{ value: "summer", label: "Summer" }, ...RELEASES.map((release) => (release.value === "spring" ? { ...release, label: "Spring fair" } : release))]);
@@ -340,22 +340,22 @@ describe("a plugin's field in the filter menu", () => {
     const example = teamExample();
     await using _app = await openTeamApp({ plugins: [example.definition] });
     await filterButton().click();
-    await section("All releases").click();
+    await section("Release: All releases").click();
     await tick("Spring").click();
-    await expect.element(chip(" releases")).toBeVisible();
+    await expect.element(chip("Release")).toBeVisible();
     for (const id of ["shipping", "address", "coupons"]) example.assign("release", id, "none");
     // No thread has it now, and it is still a choice.
-    await expect.element(chip(" releases")).toBeVisible();
+    await expect.element(chip("Release")).toBeVisible();
     expect(dot()).not.toBeNull();
     example.setReleases(RELEASES.slice(1));
-    await expect.element(chip(" releases")).not.toBeInTheDocument();
+    await expect.element(chip("Release")).not.toBeInTheDocument();
     expect(dot()).toBeNull();
     example.setReleases(RELEASES);
     example.assign("release", "shipping", "spring");
     await expect.element(tick("Spring")).toBeChecked();
     await expect.element(tick("All releases")).toBeChecked();
     await vi.waitFor(() => expect(list()).toHaveLength(4));
-    await expect.element(chip(" releases")).not.toBeInTheDocument();
+    await expect.element(chip("Release")).not.toBeInTheDocument();
   });
 
   it("shows a filter from before until the plugin has said what the choices are, and then applies it", async () => {
@@ -373,12 +373,12 @@ describe("a plugin's field in the filter menu", () => {
     } };
     useFieldView.setState({ leftOut: { "slow/release": ["spring"] } });
     await using _app = await openTeamApp({ plugins: [plugin("slow", [slow], "1.3")] });
-    await expect.element(chip(" releases")).toBeVisible();
+    await expect.element(chip("Release")).toBeVisible();
     expect(dot()).not.toBeNull();
     expect(list()).toHaveLength(4);
     say();
     await vi.waitFor(() => expect(list()).toEqual(["dates", "invoice"]));
-    await expect.element(chip(" releases")).toHaveTextContent("Show all releasesInvoices, Unplanned");
+    await expect.element(chip("Release")).toHaveTextContent("Release: Show all releasesInvoices, Unplanned");
   });
 
   it("names the field of a section that shows one choice", async () => {
@@ -390,6 +390,20 @@ describe("a plugin's field in the filter menu", () => {
     await expect.element(section("Release: Spring")).toHaveTextContent("Spring");
     await expect.element(section("Branch: Spring")).toHaveTextContent("Spring");
     await expect.element(section("Spring")).not.toBeInTheDocument();
+  });
+
+  it("begins every name with the field's title, also where two fields count the same things", async () => {
+    const reviewer = (id: string, title: string, offset: number) => field({ id, title, icon: ICON, singular: "reviewer", plural: "reviewers" }, ({ threadId }) => ["Ana", "Ben", "Cleo"][(TEAM.findIndex((entry) => entry.id === threadId) + offset) % 3]!);
+    useFieldView.setState({ leftOut: { "review/backup": ["Ana"], "review/primary": ["Ben"] } });
+    await using _app = await openTeamApp({ plugins: [plugin("review", [reviewer("backup", "Backup reviewer", 1), reviewer("primary", "Primary reviewer", 0)], "1.3")] });
+    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects · Backup reviewer: 2 reviewers · Primary reviewer: 2 reviewers");
+    await expect.element(chip("Backup reviewer")).toHaveAccessibleName("Backup reviewer: Show all reviewers Ben, Cleo");
+    await expect.element(chip("Primary reviewer")).toHaveAccessibleName("Primary reviewer: Show all reviewers Ana, Cleo");
+    await filterButton().click();
+    await expect.element(section("Backup reviewer: 2 reviewers")).toHaveTextContent("2 reviewers");
+    await expect.element(section("Primary reviewer: 2 reviewers")).toHaveTextContent("2 reviewers");
+    await page.getByRole("group", { name: "Primary reviewer" }).getByRole("checkbox", { name: "All reviewers" }).click();
+    await expect.element(section("Primary reviewer: All reviewers")).toHaveTextContent("All reviewers");
   });
 
   it("groups by any field that can, above the stock shelves", async () => {
@@ -445,11 +459,11 @@ describe("a plugin's field in the filter menu", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("combobox", { name: "Search projects" })).toHaveFocus();
     await userEvent.keyboard("{Tab}");
-    await expect.element(section("All releases")).toHaveFocus();
+    await expect.element(section("Release: All releases")).toHaveFocus();
     await userEvent.keyboard("{Enter}{Tab}{Tab}{Tab}");
     await expect.element(tick("Invoices")).toHaveFocus();
     await userEvent.keyboard(" ");
-    await expect.element(section("2 releases")).toBeVisible();
+    await expect.element(section("Release: 2 releases")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(filterButton()).toHaveFocus();
   });
@@ -489,7 +503,7 @@ describe("a plugin's field in the filter menu", () => {
     {
       await using _app = await openTeamApp({ plugins: [teamExample().definition] });
       await filterButton().click();
-      await section("All releases").click();
+      await section("Release: All releases").click();
       await tick("Invoices").click();
       await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(VIEW_KEY)!).state.leftOut).toEqual({ "example.releases/release": ["invoices"] }));
     }
@@ -520,8 +534,8 @@ describe("a field written before fields said how they are shown", () => {
     await vi.waitFor(() => expect(list()).toEqual(["shipping", "address"]));
     expect(shelf("working")).toBe("Working 1");
     await tick("Ben").click();
-    await expect.element(chip(": Reviewer")).toHaveTextContent("Show all: ReviewerAna");
-    await chip(": Reviewer").click();
+    await expect.element(chip("Reviewer")).toHaveTextContent("Reviewer: Show allAna");
+    await chip("Reviewer").click();
     await filterButton().click();
     await section("Not grouped").click();
     await page.getByRole("radio", { name: "By Reviewer" }).click();
@@ -541,13 +555,13 @@ describe("a field written before fields said how they are shown", () => {
     readAgain();
     await vi.waitFor(() => expect(list()).toHaveLength(4));
     expect(ticks("Reviewer")).toEqual(["- All", "- Ana", "x Ben", "- None", "x Show the Reviewer on each thread"]);
-    await expect.element(chip(": Reviewer")).toHaveTextContent("Show all: ReviewerBen");
+    await expect.element(chip("Reviewer")).toHaveTextContent("Reviewer: Show allBen");
     expect(dot()).not.toBeNull();
     people.set("shipping", "Ana");
     people.set("dates", null);
     readAgain();
     await vi.waitFor(() => expect(list()).toEqual(["address", "invoice"]));
-    await chip(": Reviewer").click();
+    await chip("Reviewer").click();
     await vi.waitFor(() => expect(list()).toHaveLength(4));
     expect(dot()).toBeNull();
   });
@@ -566,21 +580,33 @@ describe("a field written before fields said how they are shown", () => {
   it("keeps its section as it was when a filter is on and the values pass 50", async () => {
     let isMany = false;
     let readAgain = () => {};
-    const valueOf = ({ threadId }: ThreadRef) => (isMany && Number(threadId.slice(5)) > 2 ? threadId : ["Ana", "Ben", "Cleo"][Number(threadId.slice(5)) % 3]!);
+    // In one update, Cleo and the threads without a value are gone, and 58 new values are there.
+    const valueOf = ({ threadId }: ThreadRef) => {
+      const index = Number(threadId.slice(5));
+      return isMany && index > 1 ? threadId : ["Ana", "Ben", "Cleo", null][index % 4]!;
+    };
     await using _app = await openTeamApp({ plugins: [plugin("older", [field({}, valueOf, (next) => (readAgain = next))])], threads: many(60), at: "many-1" });
     const rows = () => document.querySelectorAll("[data-thread-item]").length;
     await filterButton().click();
     await section("Reviewer").click();
     await tick("Ana").click();
-    await expect.element(section("Reviewer: 2 of 3")).toBeVisible();
-    await vi.waitFor(() => expect(rows()).toBe(40));
+    await expect.element(section("Reviewer: 3 of 4")).toBeVisible();
+    await vi.waitFor(() => expect(rows()).toBe(45));
     isMany = true;
     readAgain();
     // Only the first thread still has Ana. The new values are not listed, and show.
     await vi.waitFor(() => expect(rows()).toBe(59));
-    expect(ticks("Reviewer")).toEqual(["- All", "- Ana", "x Ben", "x Cleo", "x Show the Reviewer on each thread"]);
+    expect(ticks("Reviewer")).toEqual(["- All", "- Ana", "x Ben", "x Cleo", "x None", "x Show the Reviewer on each thread"]);
     await expect.element(section("Reviewer: 59 of 60")).toBeVisible();
-    await expect.element(chip(": Reviewer")).toHaveTextContent("Show all: ReviewerReviewer: 59 of 60");
+    await expect.element(chip("Reviewer")).toHaveTextContent("Reviewer: Show allReviewer: 59 of 60");
+    // What is listed can still be left out, and it stays listed when it is not.
+    await tick("Cleo").click();
+    await tick("Ben").click();
+    await vi.waitFor(() => expect(rows()).toBe(58));
+    await tick("Cleo").click();
+    await tick("Ana").click();
+    await vi.waitFor(() => expect(rows()).toBe(59));
+    expect(ticks("Reviewer")).toEqual(["- All", "x Ana", "- Ben", "x Cleo", "x None", "x Show the Reviewer on each thread"]);
     await tick("All").click();
     await vi.waitFor(() => expect(rows()).toBe(60));
     await expect.element(page.getByRole("group", { name: "Reviewer" })).not.toBeInTheDocument();
@@ -599,6 +625,26 @@ describe("a field written before fields said how they are shown", () => {
 });
 
 describe("a field that stops working", () => {
+  it("keeps the dot with the chip when it was the only one", async () => {
+    let fail = () => {};
+    await using _app = await openTeamApp({ plugins: [plugin("only", [field({}, ({ threadId }) => (threadId === "shipping" ? "Ana" : "Ben"), (_, next) => (fail = next))])] });
+    await filterButton().click();
+    await section("Reviewer").click();
+    await tick("Ana").click();
+    await vi.waitFor(() => expect(list()).toHaveLength(3));
+    expect(dot()).not.toBeNull();
+    fail();
+    await vi.waitFor(() => expect(list()).toHaveLength(4));
+    expect(document.querySelector("[data-kiroshi-field-menu]")).toBeNull();
+    expect(dot()).not.toBeNull();
+    await expect.element(filterButton()).toHaveAttribute("aria-label", "Projects · Reviewer");
+    await expect.element(chip("Reviewer")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await chip("Reviewer").click();
+    await expect.element(chip("Reviewer")).not.toBeInTheDocument();
+    expect(dot()).toBeNull();
+  });
+
   it("hides no thread, and keeps its filter in sight for when it is back", async () => {
     const example = teamExample();
     await using _app = await openTeamApp({ plugins: [example.definition] });
@@ -606,10 +652,10 @@ describe("a field that stops working", () => {
     await vi.waitFor(() => expect(list()[0]).toBe("# Spring 2"));
     example.fail("release", "The plan did not load.");
     await vi.waitFor(() => expect(list()).toHaveLength(4));
-    await expect.element(chip(" releases")).toHaveTextContent("Show all releasesRelease");
+    await expect.element(chip("Release")).toHaveTextContent("Release: Show all releasesRelease");
     expect(dot()).not.toBeNull();
     await filterButton().click();
-    await expect.element(section("All types of work")).toBeVisible();
+    await expect.element(section("Type of work: All types of work")).toBeVisible();
     expect(page.getByRole("button", { expanded: false }).elements().filter((button) => /release/iu.test(button.textContent!))).toEqual([]);
   });
 });

@@ -577,11 +577,11 @@ export function groupHostedField(hosted: FieldReading, threads: readonly ThreadR
  * What a user can filter a hosted field by, each choice's `value` being its filter key: the current
  * choices of a `choice` field, yes and no for a boolean, and for a text field the values its threads
  * have, by the locale's collation. Threads without a value get a last choice of their own, once
- * others have one. What the user left out, given as filter keys in `leftOut`, stays in these two lists
- * when no thread has it at the moment. There is nothing to filter a number field by, one that is not
+ * others have one. The filter keys in `keep` stay in these two lists when no thread has them at the
+ * moment, such as the ones the user left out. There is nothing to filter a number field by, one that is not
  * mounted, or one that does not offer filtering.
  */
-export function fieldFilterChoices(hosted: FieldReading, leftOut: ReadonlySet<string> = new Set(), options: FieldGroupOptions = {}): readonly FieldChoice[] {
+export function fieldFilterChoices(hosted: FieldReading, keep: ReadonlySet<string> = new Set(), options: FieldGroupOptions = {}): readonly FieldChoice[] {
   const { valueType, capabilities } = hosted.field;
   if (hosted.state.status !== "mounted" || !capabilities.includes("filter") || valueType === "number") return [];
   const labels = { yes: "Yes", no: "No", none: "None", ...options.labels };
@@ -593,8 +593,8 @@ export function fieldFilterChoices(hosted: FieldReading, leftOut: ReadonlySet<st
       ? (hosted.current.choices ?? [])
       : valueType === "boolean"
         ? [{ value: "true", label: labels.yes }, { value: "false", label: labels.no }]
-        : [...new Set([...used, ...leftOut])].filter((value) => value !== "").sort((a, b) => collator.compare(a, b) || compareCodePoints(a, b)).map((value) => ({ value, label: value }));
-  return (without && used.size > 0) || leftOut.has("") ? [...choices, { value: "", label: labels.none }] : choices;
+        : [...new Set([...used, ...keep])].filter((value) => value !== "").sort((a, b) => collator.compare(a, b) || compareCodePoints(a, b)).map((value) => ({ value, label: value }));
+  return (without && used.size > 0) || keep.has("") ? [...choices, { value: "", label: labels.none }] : choices;
 }
 
 /**

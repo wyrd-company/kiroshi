@@ -18,25 +18,28 @@ const NOT_GROUPED = "";
 const oneOf = (field: RegisteredField) => field.singular ?? field.title;
 const allOf = (field: RegisteredField) => (field.plural === undefined ? "All" : `All ${field.plural}`);
 
-/** What a filter leaves, in words. `most` is the number of choices it names, instead of counting them. */
-function filterText({ field, leftOut, choices, kept, unlisted }: ShownField, most: number): string {
+/**
+ * What a field shows, in words, after its title. `most` is the number of choices it names, instead of
+ * counting them. `standsAlone` says that a person who sees the words knows which field they are about.
+ * Without words there is only the title.
+ */
+function summary({ field: { plural }, leftOut, now, kept }: ShownField, most: number): { readonly words: string; readonly standsAlone: boolean } {
+  if (leftOut.size === 0) return { words: plural === undefined ? "" : `All ${plural}`, standsAlone: plural !== undefined };
   // The field does not run, or has not said yet what its choices are.
-  if (choices.filter(({ value }) => leftOut.has(value)).length < leftOut.size) return field.title;
-  if (kept.length > 0 && kept.length + unlisted <= most) return kept.map(({ label }) => label).join(", ");
-  const count = kept.length + unlisted;
-  if (field.plural === undefined) return `${field.title}: ${count} of ${choices.length + unlisted}`;
-  return `${count === 0 ? "No" : count} ${field.plural}`;
+  if (now.filter(({ value }) => leftOut.has(value)).length < leftOut.size) return { words: "", standsAlone: false };
+  if (kept.length > 0 && kept.length <= most) return { words: kept.map(({ label }) => label).join(", "), standsAlone: true };
+  if (plural === undefined) return { words: `${kept.length} of ${now.length}`, standsAlone: false };
+  return { words: `${kept.length === 0 ? "No" : kept.length} ${plural}`, standsAlone: true };
 }
 
-function sectionLabel(shown: ShownField): string {
-  if (shown.leftOut.size === 0) return shown.field.plural === undefined ? shown.field.title : allOf(shown.field);
-  return filterText(shown, 1);
-}
+/** The accessible name of what is about one field. Another field can have the same words, so its title is first. */
+const named = ({ field: { title } }: ShownField, words: string) => (words === "" ? title : `${title}: ${words}`);
+const fullLabel = (shown: ShownField) => named(shown, summary(shown, 1).words);
 
-/** A section's label, with the field's name before a choice: another field can have one of the same name. */
-function fullLabel(shown: ShownField): string {
-  const label = sectionLabel(shown);
-  return shown.leftOut.size > 0 && label === shown.kept[0]?.label ? `${shown.field.title}: ${label}` : label;
+/** The same for the eye, which sees what the words are about. */
+function label(shown: ShownField, most: number): string {
+  const { words, standsAlone } = summary(shown, most);
+  return standsAlone ? words : named(shown, words);
 }
 
 /** The filters in words, for the filter button's name. */
@@ -48,7 +51,7 @@ const leaveOut = (id: string, keys: readonly string[]) =>
 function Section({ icon, label, fullLabel = label, name, startsOpen, children }: {
   readonly icon: ReactNode;
   readonly label: string;
-  /** The button's accessible name, when the label alone does not say what it is about. */
+  /** The button's accessible name, when it says more than the label. */
   readonly fullLabel?: string;
   readonly name: string;
   readonly startsOpen: boolean;
@@ -105,7 +108,7 @@ function OnRowTick({ shown: { id, field }, onRow }: { readonly shown: ShownField
 }
 
 function FieldSection({ shown, onRow, onFilterChange }: { readonly shown: ShownField; readonly onRow: string | null; readonly onFilterChange: () => void }) {
-  const { id, field, leftOut, choices, kept, unlisted } = shown;
+  const { id, field, leftOut, choices, kept } = shown;
   const isWhole = leftOut.size === 0;
   const change = (keys: readonly string[]) => {
     leaveOut(id, keys);
@@ -114,18 +117,18 @@ function FieldSection({ shown, onRow, onFilterChange }: { readonly shown: ShownF
   return (
     <Section
       icon={<ContributionIcon icon={field.icon} general={TagIcon} className="size-4 shrink-0 text-muted-foreground" />}
-      label={sectionLabel(shown)}
+      label={label(shown, 1)}
       fullLabel={fullLabel(shown)}
       name={field.title}
       startsOpen={!isWhole}
     >
-      <Tick checked={isWhole} indeterminate={!isWhole && kept.length + unlisted > 0} onChange={(checked) => change(checked ? [] : choices.map(({ value }) => value))}>
+      <Tick checked={isWhole} indeterminate={!isWhole && kept.length > 0} onChange={(checked) => change(checked ? [] : choices.map(({ value }) => value))}>
         {allOf(field)}
       </Tick>
       {choices.map((choice) => (
         <Tick
           key={choice.value}
-          checked={kept.includes(choice)}
+          checked={!leftOut.has(choice.value)}
           onChange={(checked) => change(checked ? [...leftOut].filter((value) => value !== choice.value) : [...leftOut, choice.value])}
         >
           {choice.label}
@@ -167,26 +170,23 @@ function GroupSection({ fields, groupBy }: { readonly fields: readonly ShownFiel
 }
 
 /** What the thread fields add below the stock sections of the filter menu, or null when nothing. */
-export function fieldMenu({ shown, filters, groupBy, onRow }: SidebarFields, onFilterChange: () => void) {
+export function fieldMenu({ shown, groupBy, onRow }: SidebarFields, onFilterChange: () => void) {
   const sections = shown.filter(({ choices }) => choices.length > 0);
   const groups = shown.filter(({ field }) => field.capabilities.includes("group"));
   const others = shown.filter(({ field, choices }) => choices.length === 0 && field.capabilities.includes("display"));
   if (sections.length + groups.length + others.length === 0) return null;
-  return {
-    filtering: filters.length > 0,
-    sections: (
-      // The line above stays when these scroll in a short window, so it is not the first section's.
-      <div data-kiroshi-field-menu="" className="min-h-0 overflow-y-auto border-t border-border/70 *:first:border-t-0">
-        {sections.map((field) => <FieldSection key={field.id} shown={field} onRow={onRow} onFilterChange={onFilterChange} />)}
-        {groups.length > 0 ? <GroupSection fields={groups} groupBy={groupBy} /> : null}
-        {others.length > 0 ? (
-          <div className="border-t border-border/70 p-1">
-            {others.map((field) => <OnRowTick key={field.id} shown={field} onRow={onRow} />)}
-          </div>
-        ) : null}
-      </div>
-    ),
-  };
+  return (
+    // The line above stays when these scroll in a short window, so it is not the first section's.
+    <div data-kiroshi-field-menu="" className="min-h-0 overflow-y-auto border-t border-border/70 *:first:border-t-0">
+      {sections.map((field) => <FieldSection key={field.id} shown={field} onRow={onRow} onFilterChange={onFilterChange} />)}
+      {groups.length > 0 ? <GroupSection fields={groups} groupBy={groupBy} /> : null}
+      {others.length > 0 ? (
+        <div className="border-t border-border/70 p-1">
+          {others.map((field) => <OnRowTick key={field.id} shown={field} onRow={onRow} />)}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /** The fields that filter the list, as the stock sidebar shows a chosen project. Pressing one clears it. */
@@ -219,10 +219,10 @@ export function FieldFilterChips({ fields: { filters }, onFilterChange, triggerR
               />
             }
           >
-            <span className="sr-only">{clear}</span>
+            <span className="sr-only">{named(shown, field.plural === undefined ? "Show all" : clear)}</span>
             <ListFilterIcon aria-hidden />
             <span className="truncate" dir="auto">
-              {filterText(shown, 2)}
+              {label(shown, 2)}
             </span>
             <XIcon aria-hidden />
           </SharedTooltipTrigger>

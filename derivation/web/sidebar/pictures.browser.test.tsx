@@ -51,7 +51,7 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(themes)("takes the pictures
   await take(`page-${theme}`);
 
   await filterButton().click();
-  await icon("All releases").click();
+  await icon("Release: All releases").click();
   await take(`menu-${theme}`);
   await page.getByRole("checkbox", { name: "Unplanned" }).click();
   await page.getByRole("option", { name: "billing" }).click();
@@ -68,7 +68,7 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES)("takes the pictures on a phone",
   await toggle.click();
   await take("phone-list");
   await filterButton().click();
-  await icon("All releases").click();
+  await icon("Release: All releases").click();
   await take("phone-menu");
   await userEvent.keyboard("{Escape}");
   await icon("Releases").click();
@@ -79,6 +79,6 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES)("takes the picture of the docume
   await using _app = await openTeamApp({ plugins: [teamExample().definition], width: 860, height: 640 });
   await icon("Releases").click();
   await filterButton().click();
-  await icon("All releases").click();
+  await icon("Release: All releases").click();
   await take("sidebar-plugins");
 });
