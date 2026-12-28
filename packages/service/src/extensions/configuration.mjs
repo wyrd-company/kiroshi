@@ -13,6 +13,8 @@ import {
   mergeConfigurationSchemas,
   publishBaseRevision,
   resolveEffectiveConfiguration,
+  setupProgress,
+  signInRequired,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
   teamBaseConflicts,
   updatePersonalConfiguration,
@@ -285,6 +287,20 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       const { effective } = evaluate(userId, latestBase().revision).evaluated;
       return (pluginId) => effective.plugins[pluginId]?.enabled === true;
     },
+
+    /** How far a person is with a plugin: what they have not filled in, and which of the permissions it requires they have not `granted`. It stores nothing. */
+    setup(userId, { pluginId, access, granted }) {
+      return setupProgress({ pluginId, access, granted, base: latestBase(), personal: personalEntry(userId).state, ...rules() });
+    },
+
+    /** What the team requires of each person for a plugin, or undefined. */
+    requirement(pluginId) {
+      const { required = {} } = latestBase();
+      return Object.hasOwn(required, pluginId) ? required[pluginId] : undefined;
+    },
+
+    /** Whether signing in comes before everything else in T3 Code. */
+    signInRequired: () => signInRequired(latestBase()),
 
     /** Publishes a new versioned team base layer. Owner-only; rejects invalid or stale revisions. */
     publishBase(user, request) {

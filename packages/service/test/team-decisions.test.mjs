@@ -1,0 +1,161 @@
+// What a service owner decides for a plugin holds for everyone at once: a required plugin, a locked
+// setting and the values of owner settings, also for a person whose own settings conflict with the
+// team's. What people chose themselves comes back afterwards, and nobody reads another person's.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
+
+import { add, PLUGIN, READS_SETTINGS, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
+import { openEvents } from "./support/extensions.mjs";
+import { startNpm } from "./support/npm.mjs";
+import { CONTRACT_HEADERS } from "./support/policy-helpers.mjs";
+
+const IDENTITY = "example.identity";
+const configuration = {
+  title: "Identity",
+  suggestedRequired: ["name"],
+  settings: {
+    name: { type: "string", title: "Name", own: true, suggest: "account.name", minLength: 2 },
+    email: { type: "string", own: true, format: "email" },
+    style: { type: "string", enum: ["plain", "rich"] },
+  },
+  ownerSettings: { project: { type: "string", title: "The project of the owners" } },
+};
+const identity = (scratch, more = {}) => writePlugin(scratch, "1.0.0", { name: "@example/kiroshi-identity", pluginId: IDENTITY, code: READS_SETTINGS, manifest: { configuration }, backend: { backendContract: "1.4" }, ...more });
+
+/** The requests of an owner and of people on one Controller. */
+function requests(controller, owner) {
+  const read = async (session) => (await controller.api("configuration", { session })).body;
+  let calls = 0;
+  return {
+    read,
+    plugin: async (session, id = IDENTITY) => (await controller.api("plugins", { session })).body.plugins.find(({ pluginId }) => pluginId === id),
+    people: (session, id = IDENTITY, headers = CONTRACT_HEADERS) => controller.api(`plugins/${id}/people`, { session, headers }),
+    async publish(change) {
+      const { latest } = (await read(owner)).base;
+      const published = await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: latest.revision, layer: latest.layer, ...change } });
+      assert.equal(published.status, 201, JSON.stringify(published.body));
+      return published.body.published;
+    },
+    async save(session, plugins) {
+      const { personal } = await read(session);
+      return controller.api("configuration/personal", { method: "PUT", session, body: { expectedRevision: personal.revision, layers: [{ id: "personal", name: "Personal", plugins }] } });
+    },
+    grants: (session, method, id = IDENTITY) => controller.api(`plugins/${id}/grants`, { method, session, body: { access: ["config.read"] } }),
+    call: async (session, { id = IDENTITY, target = { kind: "controller" } } = {}) => (await controller.v1("calls", { method: "POST", session, body: { callId: `call-${(calls += 1)}`, operation: `${id}/v1/where`, target, input: {} } })).body,
+  };
+}
+
+async function window(t, controller, session) {
+  const events = await openEvents(controller);
+  t.after(() => events.socket.close());
+  events.send({ type: "hello", apiVersion: "1.3", session });
+  for (const topic of ["availability", "configuration"]) events.send({ type: "subscribe", subscriptionId: topic, topic });
+  assert.ok(await events.next(({ type, subscriptionId }) => type === "subscribed" && subscriptionId === "configuration"));
+  return events;
+}
+
+test("a plugin added as required is on for everyone, and each person and the owner read what is missing and no value", async (t) => {
+  const here = await world(t);
+  const npm = await startNpm(t);
+  const controller = await here.start();
+  const [ana, ben, eva] = [await here.session(controller, "owner-1", "Ana"), await here.session(controller, "member-1", "Ben"), await here.session(controller, "member-2", "Eva")];
+  const { read, plugin, people, publish, save, grants, call } = requests(controller, ana);
+
+  npm.publish(identity(here.scratch, { keywords: ["kiroshi-plugin"] }));
+  const staged = await stage(controller, ana, { source: "npm", packageName: "@example/kiroshi-identity", version: "1.0.0" });
+  assert.ok(isApiValue("StagedPlugin", staged), JSON.stringify(staged));
+  assert.deepEqual(staged.suggestedRequired, [{ key: "name", title: "Name" }]);
+  const added = await add(controller, ana, requestFor(staged, "add-1", "everywhere", "required"));
+  assert.deepEqual([added.status, added.body.baseRevision], [201, 1], JSON.stringify(added.body));
+  const { latest } = (await read(ben)).base;
+  assert.deepEqual([latest.revision, latest.required, latest.layer.plugins], [1, { [IDENTITY]: { settings: ["name"], first: false } }, { [IDENTITY]: { enabled: true } }], "one revision holds everything");
+
+  // Turning it off changes nothing until it is not required any more.
+  assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { email: "ben@secret.example" } } })).status, 200);
+  assert.equal((await read(ben)).effective.plugins[IDENTITY].enabled, true);
+  const setup = async (session) => {
+    const { setup: own } = await plugin(session);
+    assert.ok(isApiValue("RequiredSetup", own), JSON.stringify(own));
+    return own;
+  };
+  assert.deepEqual(await setup(ben), { first: false, finished: false, missing: { settings: ["name"], access: ["config.read"] } });
+  assert.deepEqual((await setup(ana)).missing, { settings: ["name"], access: [] }, "adding it approved the owner's own permissions");
+  assert.equal((await call(ben)).error.reason, "grant_missing");
+
+  // Another window of Ben hears of a permission, and nobody else's does.
+  const [bens, evas] = [await window(t, controller, ben), await window(t, controller, eva)];
+  for (const [index, method] of ["POST", "DELETE", "POST"].entries()) {
+    assert.equal((await grants(ben, method)).status, 200);
+    assert.ok(await bens.next(({ event, seq }) => event?.topic === "availability" && seq === index + 1), `${method} reaches the window`);
+  }
+  assert.deepEqual(evas.messages.filter(({ type }) => type === "event"), []);
+
+  assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { email: "ben@secret.example", name: "Benjamin" } } })).status, 200);
+  assert.deepEqual(await setup(ben), { first: false, finished: true, missing: { settings: [], access: [] } });
+
+  // What a form refuses is refused from every client, and stays missing.
+  for (const settings of [{ name: "E" }, { name: "Eva", email: "eva" }]) assert.equal((await save(eva, { [IDENTITY]: { enabled: true, settings } })).status, 422);
+
+  const table = await people(ana);
+  assert.equal(table.status, 200);
+  assert.ok(isApiValue("PluginPeople", table.body), JSON.stringify(table.body));
+  assert.deepEqual(table.body.people.map(({ user, finished, missing, unset }) => [user.name, finished, missing.settings, missing.access, unset]), [
+    ["Ana", false, ["name"], [], ["name", "email"]],
+    ["Ben", true, [], [], []],
+    ["Eva", false, ["name"], ["config.read"], ["name", "email"]],
+  ]);
+  assert.ok(table.body.people.every(({ lastSeenAt }) => typeof lastSeenAt === "string"));
+  for (const answer of [table.body, await read(ana), await plugin(ana), await read(eva), await plugin(eva)]) assert.equal(/Benjamin|secret\.example/u.test(JSON.stringify(answer)), false, "nobody reads what Ben filled in");
+  assert.deepEqual(refusalOf(await people(ben)), [403, "not_owner", undefined]);
+  assert.deepEqual(refusalOf(await people(ana, "example.gone")), [409, "unknown_plugin", ["example.gone"]]);
+  assert.equal((await people(ana, IDENTITY, { "Kiroshi-Api-Version": "1.2" })).body.error.code, "unsupported_version");
+
+  // Lifted, it is off again for Ben alone, and goes on working for the others.
+  await grants(eva, "POST");
+  await publish({ required: null });
+  assert.deepEqual([(await read(ben)).effective.plugins[IDENTITY].enabled, (await read(eva)).effective.plugins[IDENTITY].enabled], [false, true]);
+  assert.equal((await plugin(ben)).setup, undefined);
+  assert.equal((await call(ben)).error.reason, "plugin_disabled");
+  assert.deepEqual((await call(eva)).result, { baseRevision: 2, personalRevision: 0, settings: {}, owner: {} });
+});
+
+test("a lock, a requirement and owner values reach a person whose configuration is rolled back, and the backend alone reads owner values", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const [ana, ben] = [await here.session(controller, "owner-1", "Ana"), await here.session(controller, "member-1", "Ben")];
+  const { read, plugin, publish, save, grants, call } = requests(controller, ana);
+  await here.agent(controller, ana, "a");
+  assert.equal((await controller.api("pairings", { method: "POST", session: ben, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+  // One backend of the contract that defines owner settings, and one from before it.
+  for (const directory of [identity(here.scratch), writePlugin(here.scratch, "1.0.0", { code: READS_SETTINGS })]) {
+    const staged = await stage(controller, ana, { kind: "local", directory });
+    assert.equal((await add(controller, ana, requestFor(staged, `add-${staged.manifest.pluginId}`, "everywhere", "off"))).status, 201);
+    await grants(ben, "POST", staged.manifest.pluginId);
+  }
+  assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { style: "rich", name: "Benjamin" } }, [PLUGIN]: { enabled: true, settings: { label: "Longer than the team allows" } } })).status, 200);
+
+  const layer = { id: "base", name: "Team base", plugins: { [IDENTITY]: { enabled: false, settings: { style: "plain" } }, [PLUGIN]: { enabled: false } } };
+  const project = "the-project-of-the-owners";
+  const decided = await publish({ layer, schemas: { [PLUGIN]: { settings: { label: { type: "string", maxLength: 10 } } } }, required: { [IDENTITY]: { settings: ["name"], first: true } }, locked: { [IDENTITY]: ["style"] }, owner: { [IDENTITY]: { project } } });
+  const rolledBack = await read(ben);
+  assert.deepEqual([rolledBack.session.rolledBack, rolledBack.session.activeBaseRevision, rolledBack.conflicts.map(({ pluginId, setting }) => [pluginId, setting])], [true, decided.revision - 1, [[PLUGIN, "label"]]]);
+  const own = rolledBack.effective.plugins[IDENTITY];
+  assert.deepEqual([own.enabled, own.settings, own.provenance.settings.style.layerKind], [true, { style: "plain", name: "Benjamin" }, "base"]);
+  assert.deepEqual((await plugin(ben)).setup, { first: true, finished: true, missing: { settings: [], access: [] } }, "a conflict elsewhere does not make Ben unfinished");
+
+  for (const target of [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }]) {
+    assert.deepEqual((await call(ben, { target })).result, { baseRevision: decided.revision - 1, personalRevision: 1, settings: { style: "plain", name: "Benjamin" }, owner: { project } });
+    assert.deepEqual((await call(ben, { id: PLUGIN, target })).result, { baseRevision: decided.revision - 1, personalRevision: 1, settings: { label: "Longer than the team allows" } });
+  }
+  const preview = (session, body) => controller.api("configuration/preview", { method: "POST", session, body });
+  for (const answer of [rolledBack, await plugin(ben), await controller.api("frontend/activation", { session: ben }), await preview(ben, { kind: "personal", layers: [] }), await save(ben, {})]) assert.equal(JSON.stringify(answer).includes(project), false, "no person who is no owner reads the value");
+  assert.equal((await read(ana)).base.latest.owner[IDENTITY].project, project);
+
+  // A save beneath the lock keeps the person's value, and lifting the lock brings it back.
+  assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { style: "rich" } } })).body.configuration.effective.plugins[IDENTITY].settings.style, "plain");
+  await publish({ required: null, locked: null });
+  const { enabled, settings } = (await read(ben)).effective.plugins[IDENTITY];
+  assert.deepEqual([enabled, settings], [false, { style: "rich" }]);
+});

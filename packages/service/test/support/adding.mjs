@@ -71,8 +71,11 @@ export async function world(t) {
   };
 }
 
-/** A plugin whose operation answers which version runs. `load` is code that runs when its module is loaded. */
-export function writePlugin(scratch, version, { pluginId = PLUGIN, load = "", manifest = {}, backend = {}, ...pkg } = {}) {
+/** A backend that answers what `config.read` returns to it. */
+export const READS_SETTINGS = "export const invoke = () => [1, { operation: \"config.read\", input: {} }];\nexport const resume = ({ result }) => [0, result];\n";
+
+/** A plugin whose operation answers which version runs, unless `code` is another backend. `load` is code that runs when its module is loaded. */
+export function writePlugin(scratch, version, { pluginId = PLUGIN, load = "", code = `export const invoke = () => [0, { version: ${JSON.stringify(version)} }];\nexport const resume = (outcome) => [0, outcome];\n`, manifest = {}, backend = {}, ...pkg } = {}) {
   return writePluginPackage(
     join(scratch, `links-${version}-${Math.random().toString(36).slice(2, 8)}`),
     {
@@ -90,7 +93,7 @@ export function writePlugin(scratch, version, { pluginId = PLUGIN, load = "", ma
         ...manifest,
       },
     },
-    { "backend.mjs": `${load}\nexport const invoke = () => [0, { version: ${JSON.stringify(version)} }];\nexport const resume = (outcome) => [0, outcome];\n` },
+    { "backend.mjs": `${load}\n${code}` },
   );
 }
 

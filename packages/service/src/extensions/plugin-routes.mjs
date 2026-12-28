@@ -75,6 +75,20 @@ export function createPluginRoutes({
     }
   };
 
+  /** How far a person is with an installed plugin. */
+  const setupOf = (userId, { pluginId, pinned: { manifest } }) => {
+    const access = manifest.access.required;
+    const { granted } = plugins.getUserGrants(userId, pluginId);
+    return configuration.setup(userId, { pluginId, access, granted: access.filter((name) => hasHostOperationAccess(name, granted)) });
+  };
+  /** The caller's own part of a required plugin, or nothing for another one. */
+  const ownSetup = (userId, entry) => {
+    const required = configuration.requirement(entry.pluginId);
+    if (required === undefined) return {};
+    const { finished, missing } = setupOf(userId, entry);
+    return { setup: { first: required.first, finished, missing } };
+  };
+
   return [
     // --- Service Contract v1/* endpoints ---
     [
@@ -215,6 +229,7 @@ export function createPluginRoutes({
             trust: entry.pinned.trust,
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
             assignedTargets,
+            ...ownSetup(user.userId, entry),
             // The kept versions it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
             ...(user.owner
               ? {
@@ -246,6 +261,20 @@ export function createPluginRoutes({
           };
         });
         return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed, targetReach }];
+      },
+    ],
+    [
+      "GET",
+      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/people$/u,
+      (request, [pluginId]) => {
+        enforceRead(contractCaller(request, "1.3"), "plugin-people");
+        const entry = plugins.getInstalledPlugin(pluginId);
+        if (entry === null) {
+          const error = refusal("unknown_plugin", [pluginId], "This plugin is not installed.");
+          throw new RequestError(apiErrorHttpStatus(error), error);
+        }
+        const people = accounts.people().map(({ user, lastSeenAt }) => ({ user, ...(lastSeenAt && { lastSeenAt }), ...setupOf(user.userId, entry) }));
+        return [200, { pluginId, people }];
       },
     ],
     ["GET", /^plugin-catalog$/u, catalog.list],
