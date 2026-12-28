@@ -30,15 +30,17 @@ const digestOf = (text) => createHash("sha256").update(text).digest("base64");
 const isStored = (dir) => ({ revision, at }) => readRecord(join(dir, "agents.json"), null)?.changeHistory?.some((entry) => entry.revision === revision && entry.at === at) ?? false;
 
 /**
- * Puts back what an unfinished change replaced. A file that no longer holds what the change wrote was
- * saved since from the records in memory, which never held the change, and stays.
+ * Puts back what an unfinished change replaced, from the last file to the first. The last one says that
+ * the change was finished, so once it is back, a start goes on where this stopped. A file that no longer
+ * holds what the change wrote was saved since from the records in memory, which never held the change,
+ * and stays.
  */
 export function takeBackUnfinished(dir, isFinished = isStored(dir)) {
   const journal = join(dir, ADDING_FILE);
   const change = readRecord(journal, null);
   // Kiroshi 0.4.0 recorded the change itself, which `recover` finishes.
   if (!change?.files) return;
-  for (const { file, before, written } of isFinished(change.entry) ? [] : change.files) {
+  for (const { file, before, written } of isFinished(change.entry) ? [] : change.files.toReversed()) {
     const path = join(dir, file);
     const text = textOf(path);
     if (text === null || digestOf(text) !== written) continue;

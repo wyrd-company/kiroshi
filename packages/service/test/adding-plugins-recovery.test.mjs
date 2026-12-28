@@ -85,6 +85,24 @@ test("a Controller stopped in the middle of adding, updating or removing a plugi
   }
   assert.deepEqual(PARTS.filter((write) => !updating.some(({ stopped }) => stopped === write)), [], "the update was stopped before each part");
 
+  // The disk takes the last file and does not confirm it, so the files go back, and that stops at each of them in turn.
+  for (let undone = 0; undone <= PARTS.length; undone += 1) {
+    const label = `${undone} steps of putting the files back`;
+    const controller = await here.again({ state: join(here.scratch, `undone-${undone}`), port: first.port, from: added });
+    const request = updateFor(await stage(controller, owner, { kind: "local", directory: newer }), "update-1", { base });
+    const writes = stopWritesAfter(Infinity, { before: "agents.json", removed: ["adding.json"], undone });
+    try {
+      assert.equal((await update(controller, owner, request)).status, 500, label);
+      assert.deepEqual((await controller.api("plugins", { session: owner })).body.plugins.map(({ version }) => version), ["1.0.0"], label);
+      await here.stop(controller).catch(() => {});
+    } finally {
+      writes.restore();
+    }
+    const next = await here.again(controller);
+    assert.deepEqual(await records(next, owner), undone === 0 ? updated : complete, `started again after ${label}`);
+    await here.stop(next);
+  }
+
   // The plugin that is removed is required, and has a lock and an owner's value.
   const decided = { required: { [PLUGIN]: { settings: ["name"], first: true } }, locked: { [PLUGIN]: ["label"] }, owner: { [PLUGIN]: { project: "KIR" } } };
   const controller = await here.again({ state: join(here.scratch, "required"), port: first.port, from: added });
