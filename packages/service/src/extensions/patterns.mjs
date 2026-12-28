@@ -10,8 +10,7 @@ export const PATTERN_LIMIT_MS = 100;
 const REMEMBERED = 100;
 
 const tooSlow = new Set();
-let begun;
-const context = createContext(Object.assign(Object.create(null), { begin: () => (begun = process.threadCpuUsage()) }));
+const context = createContext(Object.create(null));
 const script = new Script("for (const { expression, value } of checks) { begin(); results.push(expression.test(value)); }");
 const keyOf = ({ expression, value }) => `${expression.source}\n${value}`;
 const spent = (since) => {
@@ -29,6 +28,11 @@ export function matchPatterns(checks) {
   const open = known === -1 ? checks : checks.slice(0, known);
   const results = [];
   const started = process.threadCpuUsage();
+  // Which value is being matched, and since when. On a busy machine a match can start over.
+  let [at, begun] = [-1, started];
+  const begin = () => {
+    if (results.length !== at) [at, begun] = [results.length, process.threadCpuUsage()];
+  };
   while (results.length < open.length) {
     const left = PATTERN_LIMIT_MS - spent(started);
     if (left <= 0) {
@@ -37,13 +41,13 @@ export function matchPatterns(checks) {
       tooSlow.add(keyOf(open[results.length]));
       break;
     }
-    Object.assign(context, { checks: open.slice(results.length), results });
+    Object.assign(context, { begin, checks: open.slice(results.length), results });
     try {
       script.runInContext(context, { timeout: Math.ceil(left) });
     } catch (error) {
       if (error.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw error;
     } finally {
-      Object.assign(context, { checks: null, results: null });
+      Object.assign(context, { begin: null, checks: null, results: null });
     }
   }
   return results;
