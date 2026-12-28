@@ -389,15 +389,16 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       }
 
       const suggested = staged.suggestedRequired ?? [];
+      const { required, optional } = staged.access;
       const requiredNote = h("p", { class: "muted" }, suggested.length > 0
         ? `People are asked for ${listed(suggested.map(({ key, title }) => title ?? key))}. You can change that afterwards in People.`
-        : "You can choose what people are asked for afterwards in People.");
-      requiredNote.hidden = chosen.use !== "required";
-      const { element: users } = useChoices(chosen.use, (use) => {
+        : "People are asked to allow what it can do.");
+      const chooseUse = (use) => {
         chosen.use = use;
-        requiredNote.hidden = use !== "required";
-      });
-      const { required, optional } = staged.access;
+        requiredNote.hidden = use !== "required" || (suggested.length === 0 && required.length === 0);
+      };
+      chooseUse(chosen.use);
+      const { element: users } = useChoices(chosen.use, chooseUse);
       const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access, plugin.pluginId))));
       return h(
         "form",
@@ -601,7 +602,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),
-        h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text} `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Change who uses it"), ".")),
+        h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text}${plugin.setup?.first ? " Until they have, T3 Code shows them nothing else." : ""} `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Change who uses it"), ".")),
       ];
     });
   }
