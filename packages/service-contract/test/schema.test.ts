@@ -10,8 +10,9 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { AGENT_PROTOCOL_VERSION, API_VERSION, formatOperationName, isApiValue, parseOperationName } from "../src/index.ts";
 import { GENERATED_FILE, generate, readSchemas } from "../tools/generate-contract.ts";
 
-const { api, agent } = readSchemas();
+const { api, agent, layered } = readSchemas();
 const ajv = new Ajv2020({ strict: true, allErrors: true });
+ajv.addSchema(layered);
 ajv.addSchema(api);
 ajv.addSchema(agent);
 
@@ -27,7 +28,7 @@ const rejects = (definition: string, value: unknown): void => {
 describe("the schemas", () => {
   it("compile as strict JSON Schema 2020-12 and the generated types match them", () => {
     assert.ok(ajv.getSchema(api.$id!) && ajv.getSchema(agent.$id!));
-    assert.equal(readFileSync(GENERATED_FILE, "utf8"), generate(api, agent));
+    assert.equal(readFileSync(GENERATED_FILE, "utf8"), generate(api, agent, layered));
   });
 
   it("name the versions this package speaks, which the user documentation copies", () => {

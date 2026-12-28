@@ -7,7 +7,7 @@
 // when this module loads, a schema that uses any other keyword, so it can never pass a value by
 // ignoring a rule. The package's tests compare its answers with Ajv's on every fixture value and on
 // broken variants of them.
-import { AGENT_SCHEMA, API_SCHEMA } from "./schemas.generated.ts";
+import { AGENT_SCHEMA, API_SCHEMA, LAYERED_CONFIGURATION_SCHEMA } from "./schemas.generated.ts";
 
 type Schema = { readonly [keyword: string]: unknown };
 
@@ -22,6 +22,8 @@ const SUPPORTED = new Set([
   "properties",
   "required",
   "additionalProperties",
+  "propertyNames",
+  "dependentSchemas",
   "enum",
   "const",
   "pattern",
@@ -51,14 +53,14 @@ function audit(schema: unknown, path: string): void {
   if (!isObject(schema)) throw new Error(`${path} is not a schema`);
   for (const [keyword, value] of Object.entries(schema)) {
     if (!SUPPORTED.has(keyword)) throw new Error(`${path} uses the unsupported keyword ${keyword}`);
-    if (keyword === "properties" || keyword === "$defs") for (const [name, child] of Object.entries(value as Record<string, unknown>)) audit(child, `${path}/${keyword}/${name}`);
+    if (keyword === "properties" || keyword === "$defs" || keyword === "dependentSchemas") for (const [name, child] of Object.entries(value as Record<string, unknown>)) audit(child, `${path}/${keyword}/${name}`);
     else if (keyword === "oneOf" || keyword === "anyOf") (value as unknown[]).forEach((child, index) => audit(child, `${path}/${keyword}/${index}`));
-    else if (keyword === "items" || (keyword === "additionalProperties" && typeof value !== "boolean")) audit(value, `${path}/${keyword}`);
+    else if (keyword === "items" || keyword === "propertyNames" || (keyword === "additionalProperties" && typeof value !== "boolean")) audit(value, `${path}/${keyword}`);
   }
 }
 
 const documents = new Map<string, Schema>();
-for (const document of [API_SCHEMA, AGENT_SCHEMA]) {
+for (const document of [LAYERED_CONFIGURATION_SCHEMA, API_SCHEMA, AGENT_SCHEMA]) {
   audit(document, "#");
   documents.set((document as Schema).$id as string, document as Schema);
 }
@@ -146,6 +148,8 @@ function valid(schema: unknown, value: unknown, base: string): boolean {
   if (isObject(value)) {
     const properties = (rules.properties ?? {}) as Record<string, unknown>;
     for (const name of (rules.required ?? []) as string[]) if (!own(value, name)) return false;
+    for (const [name, dependent] of Object.entries((rules.dependentSchemas ?? {}) as Record<string, unknown>)) if (own(value, name) && !valid(dependent, value, base)) return false;
+    if (rules.propertyNames !== undefined && !Object.keys(value).every((name) => valid(rules.propertyNames, name, base))) return false;
     for (const [name, member] of Object.entries(value)) {
       if (own(properties, name)) {
         if (!valid(properties[name], member, base)) return false;

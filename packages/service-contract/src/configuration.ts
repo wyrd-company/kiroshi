@@ -221,6 +221,9 @@ export interface PublishBaseRequest extends Readonly<{ [Decision in OwnerDecisio
   readonly schemas?: Readonly<Record<string, PluginConfigurationSchema>>;
 }
 
+/** The team settings that a plugin update publishes with it. */
+export type TeamBaseCorrection = Omit<PublishBaseRequest, "expectedRevision">;
+
 export interface UpdatePersonalLayersRequest {
   readonly expectedRevision: number;
   readonly layers: readonly ConfigurationLayer[];

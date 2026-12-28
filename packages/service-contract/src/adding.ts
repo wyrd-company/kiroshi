@@ -8,7 +8,8 @@ import { denyUnlessOwner, exposure, pin, place, refusal, sameExposure, withConfi
 import type { ChangeActor } from "./changes.ts";
 import { comparePackageVersions } from "./ranges.ts";
 import type { AgentModel, ControllerModel, PluginRelease } from "./model.ts";
-import type { ApiError, BlockedTarget, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, PluginUpdateRequest, Revision, SettingsConflict } from "./schema.generated.ts";
+import type { ApiError, BlockedTarget, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, PluginUpdateRequest, Revision } from "./schema.generated.ts";
+import type { ConfigurationConflict } from "./configuration.ts";
 
 /** The records with a release trusted beside the versions kept, and the plugin's pin as it was. */
 function trusted(state: ControllerModel, pluginId: PluginId, release: PluginRelease): ControllerModel {
@@ -115,7 +116,7 @@ export function blockedTargets(state: ControllerModel, pluginId: PluginId, relea
 
 export interface UpdateContext extends AddContext {
   /** What the new version does not accept of the team settings as the request leaves them. */
-  readonly conflicts?: readonly SettingsConflict[];
+  readonly conflicts?: readonly ConfigurationConflict[];
 }
 
 /**

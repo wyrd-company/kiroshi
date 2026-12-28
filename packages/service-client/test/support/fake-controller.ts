@@ -62,11 +62,12 @@ import type {
 } from "@wyrd-company/kiroshi-service-contract";
 import { ana, ben, bound, pairings, settle, threadSession } from "@wyrd-company/kiroshi-service-contract/conformance";
 
-const schema = (name: string): { readonly $id: string } => JSON.parse(readFileSync(new URL(`../../../../docs/specifications/service-contract.${name}.schema.v1.json`, import.meta.url), "utf8"));
-const api = schema("api");
+const schema = (name: string): { readonly $id: string } => JSON.parse(readFileSync(new URL(`../../../../docs/specifications/${name}.schema.v1.json`, import.meta.url), "utf8"));
+const api = schema("service-contract.api");
 const ajv = new Ajv2020({ strict: true, allErrors: true });
+ajv.addSchema(schema("layered-configuration"));
 ajv.addSchema(api);
-ajv.addSchema(schema("agent"));
+ajv.addSchema(schema("service-contract.agent"));
 
 /** The HTTP status for each error code. The body, not the status, carries the contract. */
 export const STATUS: Readonly<Record<string, number>> = {

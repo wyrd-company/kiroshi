@@ -502,6 +502,23 @@
       "required": ["expectedRevision", "layer"],
       "additionalProperties": false
     },
+    "TeamBaseCorrection": {
+      "description": "The team settings that a plugin update publishes with it: a `PublishBaseRequest` without `expectedRevision`, which the update names itself.",
+      "type": "object",
+      "properties": {
+        "summary": { "type": "string", "maxLength": 200 },
+        "layer": { "$ref": "#/$defs/ConfigurationLayer" },
+        "schemas": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/PluginConfigurationSchema" }
+        },
+        "required": { "oneOf": [{ "$ref": "#/$defs/RequiredPlugins" }, { "type": "null" }] },
+        "locked": { "oneOf": [{ "$ref": "#/$defs/LockedSettings" }, { "type": "null" }] },
+        "owner": { "oneOf": [{ "$ref": "#/$defs/OwnerValues" }, { "type": "null" }] }
+      },
+      "required": ["layer"],
+      "additionalProperties": false
+    },
     "UpdatePersonalLayersRequest": {
       "type": "object",
       "properties": {

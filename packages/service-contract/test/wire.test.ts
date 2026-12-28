@@ -42,6 +42,7 @@ import {
   updateContext,
   updateStageRefusals,
   updateStageRequest,
+  malformedUpdates,
   earlierPluginsCases,
   earlierRequests,
   malformedSources,
@@ -99,8 +100,9 @@ import {
 import type { ApiError, RefusedError } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
 
-const { api, agent } = readSchemas();
+const { api, agent, layered } = readSchemas();
 const ajv = new Ajv2020({ strict: true, allErrors: true });
+ajv.addSchema(layered);
 ajv.addSchema(api);
 ajv.addSchema(agent);
 
@@ -252,6 +254,10 @@ describe("values from API 1.3", () => {
     for (const staged of [stagedUpdate, quietUpdate]) apiValue("StagedUpdate", staged);
     apiValue("StagedPlugin", stagedRequirable);
     for (const { expect } of blockedCases) for (const target of expect) apiValue("BlockedTarget", target);
+    for (const [name, definition, value] of malformedUpdates) {
+      assert.equal(isApiValue(definition, value), false, name);
+      assert.equal(ajv.getSchema(`${api.$id}#/$defs/${definition}`)!(value), false, `${name}, by Ajv`);
+    }
     for (const [, error] of updateStageRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
     for (const entry of updateCases) {
       apiValue("PluginUpdateRequest", entry.request);

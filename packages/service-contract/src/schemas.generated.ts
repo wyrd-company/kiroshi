@@ -817,7 +817,7 @@ export const API_SCHEMA: unknown = {
           "type": "array",
           "minItems": 1,
           "items": {
-            "$ref": "#/$defs/SettingsConflict"
+            "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/ConfigurationConflict"
           },
           "description": "API 1.3. Present when the reason is `incompatible_upgrade` because the version does not accept the team settings: what it does not accept, to correct in the same change."
         }
@@ -3528,32 +3528,6 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
-    "SettingsConflict": {
-      "description": "API 1.3. One part of the team settings that a version of a plugin does not accept.",
-      "type": "object",
-      "properties": {
-        "decision": {
-          "enum": [
-            "required",
-            "locked",
-            "owner"
-          ],
-          "description": "Which of a service owner's decisions it is in. Absent for a value the team sets and for the team's own schema."
-        },
-        "setting": {
-          "type": "string",
-          "maxLength": 64,
-          "description": "The setting it is about. Absent when it is about the plugin's whole entry."
-        },
-        "message": {
-          "$ref": "#/$defs/Message"
-        }
-      },
-      "required": [
-        "message"
-      ],
-      "additionalProperties": false
-    },
     "BlockedTarget": {
       "description": "API 1.3. A target where an installed plugin runs and a newer version of it cannot.",
       "type": "object",
@@ -3664,15 +3638,15 @@ export const API_SCHEMA: unknown = {
           "description": "The settings of each person's own that this version adds."
         },
         "configuration": {
-          "type": "object",
-          "description": "This version's settings, as the team base tightens them: a `PluginConfigurationSchema` of the layered configuration contract. Absent when it declares none."
+          "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/PluginConfigurationSchema",
+          "description": "This version's settings, as the team base tightens them. Absent when it declares none."
         },
         "conflicts": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/SettingsConflict"
+            "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/ConfigurationConflict"
           },
-          "description": "What this version does not accept of the team settings. An update with any left is refused."
+          "description": "What this version does not accept of the team settings, apart from its patterns: the Controller runs none of a package that nobody has trusted, and checks them with the update. An update with any left is refused."
         },
         "hasFrontend": {
           "type": "boolean",
@@ -3759,8 +3733,8 @@ export const API_SCHEMA: unknown = {
           "description": "Where the plugin runs from now on, to stop running it where the new version cannot run. Without it, the plugin runs where it did."
         },
         "base": {
-          "type": "object",
-          "description": "The team settings to publish with the update, to correct what the new version does not accept: the members of a `PublishBaseRequest` of the layered configuration contract, without `expectedRevision`. Without it, the team settings stay as they are."
+          "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/TeamBaseCorrection",
+          "description": "The team settings to publish with the update, to correct what the new version does not accept. Without it, the team settings stay as they are."
         },
         "confirm": {
           "type": "array",
@@ -5893,6 +5867,1110 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "#/$defs/ProtocolError"
         }
       ]
+    }
+  }
+};
+
+/** The published layered configuration schema, version 1, which the API schema refers to. */
+export const LAYERED_CONFIGURATION_SCHEMA: unknown = {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1",
+  "title": "Kiroshi layered configuration 1.0",
+  "description": "Every value for Kiroshi layered configuration: versioned base layers, ordered personal layers, plugin configuration schemas, field-level provenance, effective configurations, structured conflict details, and revisioned update requests.",
+  "$defs": {
+    "PluginId": {
+      "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+    },
+    "LayerId": {
+      "description": "A stable layer identifier: lowercase letters and digits in runs joined by single `.`, `_` or `-`, at most 64 characters.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    },
+    "SettingKey": {
+      "description": "A named plugin setting key.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
+    "Revision": {
+      "description": "A non-negative monotonic revision number. 0 is the initial empty state.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "Timestamp": {
+      "description": "An RFC 3339 timestamp in UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$"
+    },
+    "JsonValue": {
+      "description": "Any JSON value."
+    },
+    "SettingType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "number",
+        "integer",
+        "boolean",
+        "array",
+        "object"
+      ]
+    },
+    "SettingTitle": {
+      "description": "A label in settings interfaces.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "StringFormat": {
+      "description": "What a string holds. `email`: one `@` with text on both sides and no white space. `uri`: a scheme, `:` and what follows it, without white space. `multiline`: any text, entered in a taller input.",
+      "type": "string",
+      "enum": [
+        "email",
+        "uri",
+        "multiline"
+      ]
+    },
+    "ValuePattern": {
+      "description": "A JavaScript regular expression, read with the `u` flag, that the whole value matches.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "PatternHint": {
+      "description": "The sentence shown when a value does not match the pattern.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "ItemMemberSchema": {
+      "description": "Validation rules for one member of each item of a list, which is a single value.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "integer",
+            "boolean"
+          ]
+        },
+        "title": {
+          "$ref": "#/$defs/SettingTitle"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "enum": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "minItems": 1
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "format": {
+          "$ref": "#/$defs/StringFormat"
+        },
+        "pattern": {
+          "$ref": "#/$defs/ValuePattern"
+        },
+        "patternHint": {
+          "$ref": "#/$defs/PatternHint"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "dependentSchemas": {
+        "format": {
+          "$ref": "#/$defs/OnlyString"
+        },
+        "pattern": {
+          "$ref": "#/$defs/OnlyString",
+          "type": "object",
+          "properties": {
+            "enum": false
+          }
+        },
+        "patternHint": {
+          "type": "object",
+          "properties": {
+            "pattern": true
+          },
+          "required": [
+            "pattern"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "OnlyString": {
+      "description": "The rule of members that apply to a string alone.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "string"
+        }
+      }
+    },
+    "SettingItemSchema": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/SettingType"
+        },
+        "enum": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "minItems": 1
+        },
+        "properties": {
+          "description": "The members of each item of type `object`, shown as one group of inputs per item. The list itself then has no `enum`. A member that it leaves out is kept and not checked, as a setting that no schema names.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ItemMemberSchema"
+          }
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "dependentSchemas": {
+        "properties": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "object"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SettingEntries": {
+      "description": "An object that maps text to text, shown as rows of two inputs. No key is empty, and each value fits the format.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "$ref": "#/$defs/SettingTitle"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "$ref": "#/$defs/SettingTitle"
+            },
+            "format": {
+              "$ref": "#/$defs/StringFormat"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "SettingSchema": {
+      "description": "Validation rules for one named plugin setting.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/SettingType"
+        },
+        "title": {
+          "$ref": "#/$defs/SettingTitle",
+          "description": "The setting's label in settings interfaces."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "enum": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "minItems": 1
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "$ref": "#/$defs/SettingItemSchema"
+        },
+        "own": {
+          "type": "boolean",
+          "description": "Whether the setting belongs to each person, such as their name. A service owner can require it and cannot set it."
+        },
+        "suggest": {
+          "type": "string",
+          "enum": [
+            "account.name",
+            "account.email"
+          ],
+          "description": "For a string of the person's own: the value of their sign-in that an empty form starts with. It is saved only when the person saves the form."
+        },
+        "format": {
+          "$ref": "#/$defs/StringFormat"
+        },
+        "pattern": {
+          "$ref": "#/$defs/ValuePattern"
+        },
+        "patternHint": {
+          "$ref": "#/$defs/PatternHint"
+        },
+        "entries": {
+          "$ref": "#/$defs/SettingEntries"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "dependentSchemas": {
+        "enum": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "object",
+              "properties": {
+                "properties": false
+              }
+            }
+          }
+        },
+        "suggest": {
+          "$ref": "#/$defs/OnlyString",
+          "type": "object",
+          "properties": {
+            "own": {
+              "const": true
+            }
+          },
+          "required": [
+            "own"
+          ]
+        },
+        "format": {
+          "$ref": "#/$defs/OnlyString"
+        },
+        "pattern": {
+          "$ref": "#/$defs/OnlyString",
+          "type": "object",
+          "properties": {
+            "enum": false
+          }
+        },
+        "patternHint": {
+          "type": "object",
+          "properties": {
+            "pattern": true
+          },
+          "required": [
+            "pattern"
+          ]
+        },
+        "entries": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "object"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "OwnerSettingSchema": {
+      "description": "Validation rules for one setting that only service owners see and set.",
+      "$ref": "#/$defs/SettingSchema",
+      "type": "object",
+      "properties": {
+        "own": false,
+        "suggest": false
+      }
+    },
+    "InListConstraint": {
+      "description": "Requires `setting` to equal one element of `listSetting` in the merged plugin settings.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "in_list"
+        },
+        "setting": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "listSetting": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "kind",
+        "setting",
+        "listSetting"
+      ],
+      "additionalProperties": false
+    },
+    "LteConstraint": {
+      "description": "Requires numeric `setting` to be less than or equal to numeric `limitSetting` in the merged plugin settings.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "lte"
+        },
+        "setting": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "limitSetting": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "kind",
+        "setting",
+        "limitSetting"
+      ],
+      "additionalProperties": false
+    },
+    "ForbidWhenConstraint": {
+      "description": "Forbids `setting` from equaling `forbiddenValue` when `whenSetting` equals `equals`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "forbid_when"
+        },
+        "setting": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "forbiddenValue": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "whenSetting": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "equals": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "kind",
+        "setting",
+        "forbiddenValue",
+        "whenSetting",
+        "equals"
+      ],
+      "additionalProperties": false
+    },
+    "SettingConstraint": {
+      "description": "A cross-setting validation rule evaluated on a plugin's merged effective settings.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/InListConstraint"
+        },
+        {
+          "$ref": "#/$defs/LteConstraint"
+        },
+        {
+          "$ref": "#/$defs/ForbidWhenConstraint"
+        }
+      ]
+    },
+    "PluginConfigurationSchema": {
+      "description": "Schema and cross-setting constraints for one plugin's settings.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "settings": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/SettingSchema"
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SettingConstraint"
+          }
+        },
+        "suggestedRequired": {
+          "description": "The settings that a service owner is offered to require, each one the person's own. Only a plugin's manifest declares it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "uniqueItems": true
+        },
+        "ownerSettings": {
+          "description": "The settings that only service owners see and set, none with the name of one in `settings`. Only a plugin's manifest declares it. They hold no secrets.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/OwnerSettingSchema"
+          }
+        }
+      },
+      "required": [
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "PluginLayerEntry": {
+      "description": "One plugin's declaration inside a configuration layer. `enabled` is always required.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigurationLayer": {
+      "description": "A named set of plugin declarations applied together.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LayerId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "plugins": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PluginLayerEntry"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "plugins"
+      ],
+      "additionalProperties": false
+    },
+    "LayerKind": {
+      "type": "string",
+      "enum": [
+        "base",
+        "personal"
+      ]
+    },
+    "LayerSource": {
+      "description": "Provenance of one effective value: which layer and revision supplied it.",
+      "type": "object",
+      "properties": {
+        "layerId": {
+          "$ref": "#/$defs/LayerId"
+        },
+        "layerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "layerKind": {
+          "$ref": "#/$defs/LayerKind"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        }
+      },
+      "required": [
+        "layerId",
+        "layerName",
+        "layerKind",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "Publisher": {
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "email",
+        "subject"
+      ],
+      "additionalProperties": false
+    },
+    "RequiredPlugin": {
+      "description": "A plugin that is on for everyone, whatever a personal layer says.",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "description": "The settings of their own that each person must fill in.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "uniqueItems": true
+        },
+        "first": {
+          "description": "Whether setting it up comes before everything else in T3 Code. Otherwise people are reminded.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "settings",
+        "first"
+      ],
+      "additionalProperties": false
+    },
+    "RequiredPlugins": {
+      "description": "The plugins each person must use, by plugin ID. Only an installed plugin is required.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/PluginId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/RequiredPlugin"
+      }
+    },
+    "LockedSettings": {
+      "description": "The settings whose team value holds for everyone, by plugin ID. None is a person's own. A personal value stays in its layer and applies again when the lock is lifted.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/PluginId"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "uniqueItems": true
+      }
+    },
+    "OwnerValues": {
+      "description": "The values of each plugin's owner settings, by plugin ID. Only service owners and the plugin's backend read them.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/PluginId"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      }
+    },
+    "OwnerDecision": {
+      "description": "What only a service owner decides for a plugin, beside the base layer.",
+      "type": "string",
+      "enum": [
+        "required",
+        "locked",
+        "owner"
+      ]
+    },
+    "BaseConfigurationRevision": {
+      "description": "One immutable published revision of the team's base layer, with what only a service owner decides for each plugin beside it. The latest revision's `required`, `locked` and `owner` hold for everyone. A person who is not a service owner is given a revision without `owner`.",
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "publishedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publishedBy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Publisher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "layer": {
+          "$ref": "#/$defs/ConfigurationLayer"
+        },
+        "schemas": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PluginConfigurationSchema"
+          }
+        },
+        "required": {
+          "$ref": "#/$defs/RequiredPlugins"
+        },
+        "locked": {
+          "$ref": "#/$defs/LockedSettings"
+        },
+        "owner": {
+          "$ref": "#/$defs/OwnerValues"
+        }
+      },
+      "required": [
+        "revision",
+        "publishedAt",
+        "publishedBy",
+        "summary",
+        "layer",
+        "schemas"
+      ],
+      "additionalProperties": false
+    },
+    "PersonalConfigurationState": {
+      "description": "One user's ordered personal layers.",
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "updatedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConfigurationLayer"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "updatedAt",
+        "layers"
+      ],
+      "additionalProperties": false
+    },
+    "PluginProvenance": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "$ref": "#/$defs/LayerSource"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/LayerSource"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "EffectivePluginConfiguration": {
+      "description": "Resolved state of one plugin for a user, with field-level provenance and separate grants and assignments.",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        "provenance": {
+          "$ref": "#/$defs/PluginProvenance"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignedTargets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "pluginId",
+        "enabled",
+        "settings",
+        "provenance",
+        "grants",
+        "assignedTargets"
+      ],
+      "additionalProperties": false
+    },
+    "EffectiveConfiguration": {
+      "description": "A user's effective configuration after applying their active base revision and ordered personal layers.",
+      "type": "object",
+      "properties": {
+        "baseRevision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "personalRevision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "plugins": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/EffectivePluginConfiguration"
+          }
+        }
+      },
+      "required": [
+        "baseRevision",
+        "personalRevision",
+        "plugins"
+      ],
+      "additionalProperties": false
+    },
+    "ConflictCode": {
+      "type": "string",
+      "enum": [
+        "missing_enabled",
+        "invalid_enabled",
+        "invalid_plugin_id",
+        "invalid_layer",
+        "duplicate_layer_id",
+        "reserved_layer_id",
+        "invalid_setting_key",
+        "invalid_setting_type",
+        "invalid_setting_value",
+        "invalid_schema",
+        "constraint_violation",
+        "revision_conflict"
+      ]
+    },
+    "ConfigurationConflict": {
+      "description": "Visible conflict detail identifying which layer, plugin and setting failed validation or conflicted with another layer.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ConflictCode"
+        },
+        "layerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "layerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "layerKind": {
+          "$ref": "#/$defs/LayerKind"
+        },
+        "pluginId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "setting": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "relatedLayerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "relatedLayerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "relatedLayerKind": {
+          "$ref": "#/$defs/LayerKind"
+        },
+        "relatedSetting": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "decision": {
+          "$ref": "#/$defs/OwnerDecision",
+          "description": "Which of a service owner's decisions the conflict is in. Absent for a value of a layer and for a schema."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "code",
+        "layerId",
+        "layerName",
+        "layerKind",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "PublishBaseRequest": {
+      "description": "Publishes the next team base revision. `schemas`, `required`, `locked` and `owner` each hold every plugin's entry. One that is left out stays as it was, and `null` clears one of the last three.",
+      "type": "object",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "layer": {
+          "$ref": "#/$defs/ConfigurationLayer"
+        },
+        "schemas": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PluginConfigurationSchema"
+          }
+        },
+        "required": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RequiredPlugins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LockedSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/OwnerValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "expectedRevision",
+        "layer"
+      ],
+      "additionalProperties": false
+    },
+    "TeamBaseCorrection": {
+      "description": "The team settings that a plugin update publishes with it: a `PublishBaseRequest` without `expectedRevision`, which the update names itself.",
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "layer": {
+          "$ref": "#/$defs/ConfigurationLayer"
+        },
+        "schemas": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PluginConfigurationSchema"
+          }
+        },
+        "required": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RequiredPlugins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LockedSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/OwnerValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "layer"
+      ],
+      "additionalProperties": false
+    },
+    "UpdatePersonalLayersRequest": {
+      "type": "object",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConfigurationLayer"
+          }
+        }
+      },
+      "required": [
+        "expectedRevision",
+        "layers"
+      ],
+      "additionalProperties": false
     }
   }
 };

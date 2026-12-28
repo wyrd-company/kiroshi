@@ -45,10 +45,16 @@ const places: readonly PlaceOption[] = [
   { target: agentA.target, state: "incompatible", requirement: controller.requirement },
   { target: labeled("agent-b", "env-b"), state: "available", exposure: onB },
 ];
+const inTeamBase = { layerId: "base", layerName: "Team base", layerKind: "base", pluginId: "example.links" } as const;
 const conflicts = [
-  { decision: "required", setting: "email", message: "Setting \"email\" on \"example.links\" is not each person's own, so nobody can be asked for it." },
-  { setting: "preview", message: "Setting \"preview\" (\"page\") on \"example.links\" from layer \"Team base\" must be one of [\"popup\",\"none\"]." },
+  { code: "invalid_schema", ...inTeamBase, decision: "required", setting: "email", message: "Setting \"email\" on \"example.links\" is not each person's own, so nobody can be asked for it." },
+  { code: "invalid_setting_value", ...inTeamBase, setting: "preview", message: "Setting \"preview\" (\"page\") on \"example.links\" from layer \"Team base\" must be one of [\"popup\",\"none\"]." },
 ] as const;
+
+/** What an owner sends to update the plugin wherever it runs. */
+function stagedRequest(): PluginUpdateRequest {
+  return { requestId: "update-1", stagedId: "stage-2", confirm: [onController, onA, onB], expectedRevision: everywhere.revision, expectedBaseRevision: 3 };
+}
 
 export const updateStageRequest = { pluginId: "example.links", version: "1.3.0" } as const;
 export const stagedUpdate: StagedUpdate = {
@@ -79,6 +85,16 @@ export const updateStageRefusals = [
   ["the version is not newer", { code: "refused", reason: "incompatible_upgrade", names: ["example.links@1.3.0"] }],
 ] as const;
 
+/** Requests and answers with a part that the layered configuration contract refuses. */
+export const malformedUpdates: readonly (readonly [name: string, definition: string, value: unknown])[] = [
+  ["a staged update whose settings are no schema", "StagedUpdate", { ...stagedUpdate, configuration: { settings: 42 } }],
+  ["a staged update with a setting that no form can draw", "StagedUpdate", { ...stagedUpdate, configuration: { settings: { handle: { type: "integer", format: "email" } } } }],
+  ["a staged update with a setting of no name", "StagedUpdate", { ...stagedUpdate, configuration: { settings: { "": { type: "string" } } } }],
+  ["a correction without the base layer", "PluginUpdateRequest", { ...stagedRequest(), base: { required: null } }],
+  ["a correction that names a revision of its own", "PluginUpdateRequest", { ...stagedRequest(), base: { expectedRevision: 3, layer: { id: "base", name: "Team base", plugins: {} } } }],
+  ["a correction with a lock that is no list", "PluginUpdateRequest", { ...stagedRequest(), base: { layer: { id: "base", name: "Team base", plugins: {} }, locked: { "example.links": "preview" } } }],
+];
+
 export interface UpdateCase {
   readonly name: string;
   readonly state: ControllerModel;
@@ -91,7 +107,7 @@ export interface UpdateCase {
   readonly after?: Table;
 }
 
-const request: PluginUpdateRequest = { requestId: "update-1", stagedId: "stage-2", confirm: [onController, onA, onB], expectedRevision: everywhere.revision, expectedBaseRevision: 3 };
+const request: PluginUpdateRequest = stagedRequest();
 const result: PluginAddResult = { requestId: "update-1", pluginId: "example.links", version: "1.3.0", revision: everywhere.revision + 1, baseRevision: 3 };
 const refused = (reason: string, names: readonly string[], current: object = {}) => ({ error: { code: "refused", reason, names, ...current } });
 const staged = (version: PluginRelease): Partial<UpdateContext> => ({ staged: { pluginId: "example.links", release: version } });
