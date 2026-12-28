@@ -328,7 +328,7 @@ describe("an abort while the call is being sent", () => {
 describe("the client against a Controller of a later minor version", () => {
   let newer: FakeController;
   before(async () => {
-    newer = await startFakeController({ implements: "1.4" });
+    newer = await startFakeController({ implements: "1.5" });
   });
   after(async () => {
     await newer.close();
@@ -350,7 +350,7 @@ describe("the client against a Controller of a later minor version", () => {
 describe("the client against a Controller that answers in another version", () => {
   let wrong: FakeController;
   before(async () => {
-    wrong = await startFakeController({ implements: "1.4", welcomeVersion: "1.4" });
+    wrong = await startFakeController({ implements: "1.5", welcomeVersion: "1.5" });
   });
   after(async () => {
     await wrong.close();
@@ -380,9 +380,9 @@ describe("a request body of a later version", () => {
         headers: { "content-type": "application/json", authorization: "Bearer session-ana", "Kiroshi-Api-Version": version },
         body: JSON.stringify({ callId: `later-${version}`, operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" }, priority: "high" }),
       }).then(async (response) => [response.status, ((await response.json()) as { error: { code: string; reason: string } }).error] as const);
-    const [laterStatus, later] = await send("1.4");
+    const [laterStatus, later] = await send("1.5");
     assert.deepEqual([laterStatus, later.code, later.reason], [400, "unsupported_version", "api"]);
-    const [currentStatus, malformed] = await send("1.3");
+    const [currentStatus, malformed] = await send("1.4");
     assert.deepEqual([currentStatus, malformed.code, malformed.reason], [400, "invalid_input", "malformed_request"]);
     assert.deepEqual(current.ran, [], "neither request ran");
   });
@@ -431,7 +431,7 @@ describe("the client's receive boundaries", () => {
 
   // A client that read an unchecked message would wait forever for its subscription to end; the timeout makes that a failure.
   it("accept a valid welcome and refuse a welcome or event with a member the version does not define", { timeout: 5000 }, async () => {
-    const welcome = { type: "welcome", apiVersion: "1.3" };
+    const welcome = { type: "welcome", apiVersion: "1.4" };
     const event = { type: "event", subscriptionId: "sub-1", seq: 1, event: { topic: "availability", revision: 1, plugins: [] } };
     assert.equal(
       await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, { type: "subscription_ended", subscriptionId: "sub-1" }] : [])),
@@ -461,12 +461,12 @@ describe("call bodies the Controller cannot read", () => {
 
   it("are refused before any member is read or the call ID is used, and a valid call still runs", async () => {
     for (const body of ["null", "[]", "7", '"call"', "not json", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" }, priority: "high" })]) {
-      const [status, error] = await post("1.3", body);
+      const [status, error] = await post("1.4", body);
       assert.deepEqual([status, error?.code, error?.reason], [400, "invalid_input", "malformed_request"], body);
     }
-    const [later, unsupported] = await post("1.4", "null");
+    const [later, unsupported] = await post("1.5", "null");
     assert.deepEqual([later, unsupported?.code, unsupported?.reason], [400, "unsupported_version", "api"]);
-    const [ok] = await post("1.3", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" } }));
+    const [ok] = await post("1.4", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" } }));
     assert.equal(ok, 200, "the refused requests left call ID body-1 free");
     assert.deepEqual(controller.ran, ["user:ana body-1"], "only the valid call reached a backend");
   });

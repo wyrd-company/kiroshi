@@ -200,7 +200,10 @@
           "minItems": 1,
           "uniqueItems": true
         },
-        "credential": { "description": "Whether the service needs a credential.", "type": "boolean" }
+        "credential": { "description": "Whether the service needs a credential.", "type": "boolean" },
+        "signed": { "description": "Backend contract 1.5. Whether the Controller states in each call who began it, and signs the call.", "type": "boolean" },
+        "personOnly": { "description": "Backend contract 1.5. Whether the connection serves only calls that a person began.", "type": "boolean" },
+        "controllerOnly": { "description": "Backend contract 1.5. Whether the connection serves only calls that ran on the Controller all the way.", "type": "boolean" }
       },
       "required": ["name", "title", "actions", "credential"],
       "additionalProperties": false
@@ -279,7 +282,7 @@
           "uniqueItems": true
         },
         "connections": {
-          "description": "The outside services the plugin calls, each with a name of its own. A backend beside it needs `backendContract` 1.4 or a later minor version.",
+          "description": "The outside services the plugin calls, each with a name of its own. A backend beside it needs `backendContract` 1.4 or a later minor version, and 1.5 when a connection has `signed`, `personOnly` or `controllerOnly`.",
           "type": "array",
           "items": { "$ref": "#/$defs/ManifestConnection" }
         },
@@ -293,6 +296,13 @@
           "anyOf": [
             { "type": "object", "properties": { "configuration": { "$ref": "#/$defs/EarlierConfiguration" } } },
             { "type": "object", "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([4-9]|[1-9][0-9]+)$" } } } } }
+          ]
+        },
+        {
+          "$comment": "Backend contract 1.5 adds how a connection's calls are signed and limited.",
+          "anyOf": [
+            { "type": "object", "properties": { "connections": { "type": "array", "items": { "type": "object", "propertyNames": { "enum": ["name", "title", "actions", "credential"] } } } } },
+            { "type": "object", "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([5-9]|[1-9][0-9]+)$" } } } } }
           ]
         }
       ],

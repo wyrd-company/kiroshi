@@ -541,8 +541,8 @@ describe("plugin package schema and rules", () => {
     const pkg = validPkg();
     const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
     const issues = { name: "issues", title: "Issue tracker", actions: ["list"], credential: false };
-    const declares = (connections: unknown) => {
-      const kiroshi = { ...pkg.kiroshi, connections, backend: { ...pkg.kiroshi.backend, backendContract: "1.4" } };
+    const declares = (connections: unknown, backendContract = "1.4") => {
+      const kiroshi = { ...pkg.kiroshi, connections, backend: { ...pkg.kiroshi.backend, backendContract } };
       const result = validatePluginManifest({ ...pkg, kiroshi });
       return { accepted: accepts(kiroshi) === true, fields: result.ok ? [] : result.issues.map((issue) => issue.field) };
     };
@@ -557,6 +557,14 @@ describe("plugin package schema and rules", () => {
       [[{ ...issues, credential: "yes" }], "[0].credential"],
       [[{ ...issues, url: "https://issues.example.invalid" }], "[0].url"],
     ] as const) assert.deepEqual(declares(connections), { accepted: false, fields: [`kiroshi.connections${field}`] }, JSON.stringify(connections));
+    // Backend contract 1.5 adds who may begin a call, and that it is signed.
+    const rules = { signed: true, personOnly: true, controllerOnly: true };
+    assert.deepEqual(declares([issues, { ...issues, name: "votes", ...rules }], "1.5"), { accepted: true, fields: [] });
+    for (const rule of Object.keys(rules)) {
+      assert.deepEqual(declares([{ ...issues, [rule]: false }], "1.4"), { accepted: false, fields: ["kiroshi.backend.backendContract"] }, rule);
+      assert.deepEqual(declares([{ ...issues, [rule]: false }], "1.10"), { accepted: true, fields: [] }, rule);
+      assert.deepEqual(declares([{ ...issues, [rule]: "yes" }], "1.5"), { accepted: false, fields: [`kiroshi.connections[0].${rule}`] }, rule);
+    }
     // Rules the published schema cannot express.
     assert.deepEqual(declares([issues, { ...issues, title: "Other" }]), { accepted: true, fields: ["kiroshi.connections[1].name"] });
     const long = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "a".repeat(60), hostApi: "^1.0.0", connections: [issues], frontend: { module: "ui.mjs" } } });

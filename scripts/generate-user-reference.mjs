@@ -23,7 +23,7 @@ const SCHEMA_DESCRIPTIONS = {
   "frontend-extensions.schema.v1.json": "Frontend plugin declarations, the seven Desktop UI extension points, settings section scopes, lifecycle payloads, and thread field values",
   "layered-configuration.schema.v1.json": "Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics",
   "plugin-packages.schema.v1.json": "Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions",
-  "service-contract.api.schema.v1.json": "Versioned API requests and responses (`Kiroshi-Api-Version: 1.3`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records",
+  "service-contract.api.schema.v1.json": "Versioned API requests and responses (`Kiroshi-Api-Version: 1.4`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records",
   "service-contract.agent.schema.v1.json": "Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports",
 };
 
@@ -215,7 +215,7 @@ function generateContractsReference() {
     "",
     "## API versioning and authentication headers",
     "",
-    "- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header. The current version is `1.3`, and the Controller also accepts `1.2`, `1.1` and `1.0`.",
+    "- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header, except `GET /api/v1/signing-key`, which needs no token. The current version is `1.4`, and the Controller also accepts `1.3`, `1.2`, `1.1` and `1.0`.",
     "- Requests must match the Controller's configured `--origin` host and send either no `Origin` header, `t3code://app`, or the Controller's own origin. Kiroshi never sets cookies or wildcard CORS headers.",
     "- The event WebSocket at `/ws` expects an initial contract `hello` message carrying the bearer session token before subscribing to `thread` or `availability` streams, to `configuration` changes with API version `1.1` and a user session, or to `plugins`, changes of the installed plugins, with API version `1.3` and a user session.",
     "",
@@ -243,6 +243,7 @@ function generateContractsReference() {
     "| `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, `plugin.place`, `placement.confirm`, policy bindings) |",
     "| `GET /api/v1/sessions`, `POST /api/v1/sessions/mark-revoked` | Session + API version | Track ended T3 Code server pairings and mark revoked stock sessions |",
     "| `GET /api/v1/jobs/<instanceId>/records` | Session + API version | Inspect durable background job occurrence history |",
+    "| `GET /api/v1/signing-key` | Public, API version `1.4` | The public key that outside services check [signed calls](signed-calls.md) with |",
     "| `POST /mcp` | User or thread session | Streamable HTTP MCP JSON-RPC 2.0 endpoint (`tools/list`, `tools/call`) |",
     "",
   ].join("\n");
