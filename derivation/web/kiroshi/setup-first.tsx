@@ -15,10 +15,10 @@ import { cover, guardKeys, isCovered, subscribeCover } from "./cover.ts";
 import { needsSetup } from "./plugin-settings.ts";
 import { pluginRows } from "./plugin-status.ts";
 import { KiroshiSetupDialog, SetupForm } from "./required-setup.tsx";
-import { Banner, controllerPage, PluginMark, pluginSettings, usePluginSettings } from "./settings-parts.tsx";
+import { Banner, BUSY, controllerPage, PluginMark, pluginSettings, useBusy, usePluginSettings } from "./settings-parts.tsx";
 import { accountQuestion, answerAccount, KiroshiAccountDialog, nameOf, SignInCard } from "./sign-in.tsx";
 
-/** How often a window without a session asks whether signing in still comes first. */
+/** How often a window asks again what comes first, when nothing tells it. */
 const READ_AGAIN_MS = 60_000;
 
 /** Whether the person went on without a Controller that does not answer. T3 Code draws its parts anew after its welcome, and they have to know it. */
@@ -142,19 +142,23 @@ export function KiroshiSetup() {
   /** Whether something came first until now. The screen stays until an answer says that nothing does. */
   const [held, setHeld] = useState(isCovered);
 
+  const [trying, retry] = useBusy();
+  // Kiroshi can answer and still not say what is left to do.
+  const failed = !signedOut && held && settings.configuration === null && settings.error !== null;
+
   // An owner's choice reaches a window without a session through the signed configuration alone, and a
   // window that got none learns that way that Kiroshi is there.
-  const waits = signedOut || (status === "unavailable" && unanswered);
+  const again = failed ? pluginSettings().reload : signedOut || (status === "unavailable" && unanswered) ? kiroshi.readConfiguration : null;
   useEffect(() => {
-    if (!waits) return;
-    const read = () => void kiroshi.readConfiguration();
+    if (again === null) return;
+    const read = () => void again();
     const timer = setInterval(read, READ_AGAIN_MS);
     window.addEventListener("focus", read);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", read);
     };
-  }, [kiroshi, waits]);
+  }, [again]);
 
   const left = signedOut ? [] : pluginRows(settings, activation).filter(({ plugin }) => plugin?.setup?.first && needsSetup(plugin));
   const [next] = left;
@@ -174,8 +178,6 @@ export function KiroshiSetup() {
     );
   }
 
-  // Kiroshi can answer and still not say what is left to do.
-  const failed = step === "loading" && settings.error !== null;
   const silent = status === "reconnecting" || (signedOut && unanswered) || failed;
   if (!silent && wentOn) setWentOn(false);
   const notice = silent ? (
@@ -184,7 +186,7 @@ export function KiroshiSetup() {
       title={failed && status === "signed-in" ? "The plugins could not be loaded" : "Kiroshi does not answer"}
       action={
         <>
-          <Button size="sm" variant="outline" onClick={() => void (signedOut ? kiroshi.readConfiguration() : Promise.all([kiroshi.refresh(), pluginSettings().reload()]))}>
+          <Button size="sm" variant="outline" className={BUSY} aria-disabled={trying || undefined} onClick={() => retry(() => (signedOut ? kiroshi.readConfiguration() : Promise.all([kiroshi.refresh(), pluginSettings().reload()])))}>
             Try again
           </Button>
           <Button size="sm" onClick={() => setWentOn(true)}>

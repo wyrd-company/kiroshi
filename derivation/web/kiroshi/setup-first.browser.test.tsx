@@ -94,8 +94,14 @@ it("covers a window in the middle of work, keeps its keys from the app, and give
   await expect.element(heading("Set up Branch Style")).toHaveFocus();
   expect(screenOf().element().contains(document.elementFromPoint(640, 450))).toBe(true);
 
-  // Keys are for the screen, wherever the focus is.
+  // Keys are for the screen, wherever the focus is. What listens before the screen hears only those that a
+  // control can take, so an overlay of the app that Escape closes stays open.
+  const early = vi.fn();
+  const listen = ({ key }: KeyboardEvent) => void early(key);
+  document.addEventListener("keydown", listen, true);
   await userEvent.keyboard("a{Escape}{Control>}k{/Control}");
+  expect(early.mock.calls).toEqual([["a"]]);
+  document.removeEventListener("keydown", listen, true);
   (document.activeElement as HTMLElement).blur();
   await userEvent.keyboard("a{Escape}{Control>}k{/Control}");
   dispatchMenuAction("open-settings");
@@ -205,8 +211,9 @@ it("stays between two states until an answer says that it may go", async () => {
   release();
   await expect.element(page.getByText("The plugins could not be loaded")).toBeVisible();
   await expect.element(heading("Your plugins are not loaded")).toHaveFocus();
+  // It asks again by itself.
   controller.world.broken = false;
-  await page.getByRole("button", { name: "Try again" }).click();
+  window.dispatchEvent(new Event("focus"));
   await expect.element(heading("Set up Git Identity")).toHaveFocus();
   expect(watched.gaps).toEqual([]);
   expect(focused).not.toHaveBeenCalled();
@@ -409,6 +416,14 @@ it("lets a person go on while the Controller does not answer, with what they typ
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect.element(page.getByText("Kiroshi does not answer")).toBeVisible();
   expect(page.getByText(/Everything else in T3 Code works/u).elements()).toHaveLength(0);
+  controller.world.down = false;
+  const release = controller.hold("kiroshi-config.json");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByRole("button", { name: "Try again" })).toHaveAttribute("aria-disabled", "true");
+  release();
+  await expect.element(page.getByText("Kiroshi does not answer")).not.toBeInTheDocument();
+  controller.world.down = true;
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await goOn().click();
   await uncovered();
   controller.world.down = false;
