@@ -40,7 +40,7 @@ import { ContributionView, UNAVAILABLE_TEXT } from "../host/ThreadContributions.
 import { onActivation } from "./activation.ts";
 import { activeTurnOf, AFTER_WAITING } from "./delivery.ts";
 import { answerKey, pickedModel, setCheckBroken, setModelForSend, type ChosenSend, type SendOutcome } from "./send.ts";
-import { askedMessage, clearComposerState, replaceLimitNotice, useComposerMessage, type AskedMessage } from "./state.ts";
+import { askedMessage, clearComposerState, endAskedMessage, replaceLimitNotice, useComposerMessage, type AskedMessage } from "./state.ts";
 
 /** A check that answers at once shows no line, which would only flash. */
 const PROGRESS_DELAY_MS = 150;
@@ -140,7 +140,7 @@ function Choices({ target, check, asked, waiting, gone, ...composer }: ChoicesPr
   const [shown, setShown] = useState<ShowChoicesOptions | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
   const slot = useViewSlot();
-  const row = useRow(target, () => {
+  const row = useRows(target, asked, () => {
     if (!hasSoftwareKeyboard) composerRef.current?.focusAtEnd();
   });
   const works = !gone && (state.status === "mounted" || state.status === "mounting");
@@ -263,35 +263,45 @@ function OwnChoices({ check, state, gone, send, close }: {
 }
 
 /**
- * A row above the message. The focus goes back to the message when the row goes while the person is in it,
- * and with Escape, which the composer also takes for putting a kept message back.
+ * The rows above the message. The focus goes back to the message when a row goes while the person is in it,
+ * when what they were asked is over, and with Escape. The row can stay after that, as a held thread's does.
  */
-function useRow(target: string, backToMessage: () => void) {
+function useRows(target: string, asked: AskedMessage | null, backToMessage: () => void) {
   const back = useStableCallback(backToMessage);
-  return useCallback(
-    (row: HTMLDivElement | null) => {
-      if (!row) return undefined;
-      const { ownerDocument } = row;
-      /** Whether the person was last in here. A plugin that redraws takes the focus from the page, and not from them. */
-      let inside = row.contains(ownerDocument.activeElement);
-      const enter = () => void (inside = true);
+  /** The row the person was last in. A plugin that redraws takes the focus from the page, and not from them. */
+  const inside = useRef<HTMLElement | null>(null);
+  const row = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return undefined;
+      const { ownerDocument } = element;
+      if (element.contains(ownerDocument.activeElement)) inside.current = element;
+      const enter = () => void (inside.current = element);
       const leave = ({ target: from, relatedTarget }: FocusEvent) =>
         queueMicrotask(() => {
-          if (relatedTarget !== null || (from as Node).isConnected) inside = row.contains(ownerDocument.activeElement);
+          if (inside.current !== element || (relatedTarget === null && !(from as Node).isConnected)) return;
+          if (!element.contains(ownerDocument.activeElement)) inside.current = null;
         });
+      let wasAsked = false;
+      const press = () => void (wasAsked = askedMessage(target) !== null);
       const escape = (event: KeyboardEvent) => {
-        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || askedMessage(target) !== null) return;
+        // React hears a key in a plugin's view before the row does, so the composer can have put the message back already.
+        const isOver = wasAsked && askedMessage(target) === null;
+        if (event.key !== "Escape" || event.isComposing || (event.defaultPrevented && !isOver)) return;
         event.preventDefault();
+        endAskedMessage(target);
         back();
       };
-      row.addEventListener("focusin", enter);
-      row.addEventListener("focusout", leave);
-      row.addEventListener("keydown", escape);
+      element.addEventListener("focusin", enter);
+      element.addEventListener("focusout", leave);
+      element.addEventListener("keydown", press, true);
+      element.addEventListener("keydown", escape);
       return () => {
-        row.removeEventListener("focusin", enter);
-        row.removeEventListener("focusout", leave);
-        row.removeEventListener("keydown", escape);
-        if (!inside) return;
+        element.removeEventListener("focusin", enter);
+        element.removeEventListener("focusout", leave);
+        element.removeEventListener("keydown", press, true);
+        element.removeEventListener("keydown", escape);
+        if (inside.current !== element) return;
+        inside.current = null;
         // The page loses the focus with the row, and what the person focuses themselves stays.
         queueMicrotask(() => {
           if (ownerDocument.activeElement === ownerDocument.body) back();
@@ -300,6 +310,15 @@ function useRow(target: string, backToMessage: () => void) {
     },
     [back, target],
   );
+  const before = useRef(asked);
+  useEffect(() => {
+    const wasAsked = before.current !== null && asked === null;
+    before.current = asked;
+    if (!wasAsked || inside.current === null) return;
+    const { activeElement, body } = inside.current.ownerDocument;
+    if (activeElement === body) back();
+  }, [asked, back]);
+  return row;
 }
 
 /**
