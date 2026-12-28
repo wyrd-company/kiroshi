@@ -10,7 +10,7 @@ import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { createPluginUpdates } from "../src/extensions/updates.mjs";
 import { PackageSourceError } from "../src/plugins/sources.mjs";
-import { add, OPERATION, PLUGIN, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
+import { add, OPERATION, PLUGIN, records, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { API, FILES, GITHUB_TOKEN, REGISTRY, startGithub } from "./support/github.mjs";
 import { startNpm } from "./support/npm.mjs";
 import { OPENBAO_TOKEN, startOpenBao } from "./support/openbao.mjs";
@@ -61,8 +61,10 @@ async function start(t, { vault = false } = {}) {
     publishOnNpm: (version, options = {}) => npm.publish(writePlugin(here.scratch, version, { name: NAME, keywords: ["kiroshi-plugin"], ...options })),
     addSource: (body = { organization: "acme-robotics", token }) => send("plugin-sources", { method: "POST", body }),
     list: async (query = "", more = "") => (await send(`plugin-catalog?query=${encodeURIComponent(query)}${more}`)).body,
-    async restart() {
+    /** The Controller again, after `change` did something to its files. */
+    async restart(change = () => {}) {
       await here.stop(controller);
+      change();
       controller = await here.start({ stateDir: controller.state, listenPort: controller.port, clock, extraOptions });
       await waitFor(async () => (await controller.api("auth/session").catch(() => null)) !== null, { label: "the Controller answers" });
     },
@@ -267,6 +269,57 @@ test("a plugin of an organization runs on the Controller and a server, and updat
   assert.deepEqual(refusalOf(await send("plugins/stage", { method: "POST", body: { pluginId: PLUGIN, version: "1.2.0" } })), [409, "refused", "unknown_source", [GITHUB]]);
   assert.equal(github.requests.length, asked);
   assert.deepEqual(holding(GITHUB_TOKEN), []);
+});
+
+test("an installed plugin takes no version from another source, whichever request brings it, until it is removed", async (t) => {
+  const { here, controller, owner, publish, publishOnNpm, addSource, send, restart } = await start(t);
+  publish();
+  await addSource();
+  assert.equal((await add(controller(), owner, requestFor(await stage(controller(), owner, { source: GITHUB, packageName: NAME, version: "1.0.0" }), "add-1"))).status, 201);
+  const before = await records(controller(), owner);
+  const pinned = async () => (({ version, source }) => [version, source.kind])((await send("plugins")).body.plugins[0]);
+
+  publishOnNpm("2.0.0");
+  const folder = writePlugin(here.scratch, "2.0.0", { name: NAME });
+  publish("2.0.0", { name: "@acme-robotics/kiroshi-links-too" });
+  const refused = /^`example\.links` is `@acme-robotics\/kiroshi-links` from the GitHub organization `acme-robotics`, and takes no version of (.+)\. To change where it comes from, remove the plugin and add it again\.$/u;
+  const brought = {
+    "`@acme-robotics/kiroshi-links` from npm": { source: "npm", packageName: NAME, version: "2.0.0" },
+    "`@acme-robotics/kiroshi-links` from a folder": { kind: "local", directory: folder },
+    // The ID of a plugin is no name that somebody owns, so another package of the same source can carry it.
+    "`@acme-robotics/kiroshi-links-too` from the GitHub organization `acme-robotics`": { source: GITHUB, packageName: "@acme-robotics/kiroshi-links-too", version: "2.0.0" },
+  };
+  for (const [what, body] of Object.entries(brought)) {
+    const requests = {
+      update: (staged) => update(controller(), owner, updateFor(staged, `update-${what.length}`)),
+      add: (staged) => add(controller(), owner, requestFor(staged, `add-${what.length}`)),
+      // What **Advanced** sends.
+      trust: ({ stagedId, places }) => send("plugins/trust", { method: "POST", body: { stagedId, confirm: places.map(({ exposure }) => exposure) } }),
+    };
+    for (const [way, send] of Object.entries(requests)) {
+      const answer = await send(await stage(controller(), owner, body));
+      assert.deepEqual(refusalOf(answer), [409, "refused", "incompatible_upgrade", [PLUGIN]], `${what}, ${way}`);
+      assert.equal(refused.exec(answer.body.error.message)?.[1], what, answer.body.error.message);
+    }
+  }
+  assert.deepEqual([await records(controller(), owner), await pinned()], [before, ["1.0.0", "github-organization"]]);
+
+  // Its own source brings the next version, and another one does once the plugin was removed.
+  publish("1.1.0");
+  assert.equal((await update(controller(), owner, updateFor(await stage(controller(), owner, { source: GITHUB, packageName: NAME, version: "1.1.0" }), "update-own"))).status, 200);
+  // An earlier Kiroshi let an owner go back, and could keep a newer version from elsewhere.
+  const file = join(controller().state, "controller", "plugins", "plugins.json");
+  await restart(() => {
+    const kept = JSON.parse(readFileSync(file, "utf8"));
+    const { releases } = kept.plugins[PLUGIN];
+    kept.plugins[PLUGIN].version = "1.0.0";
+    releases["1.1.0"].source = { kind: "public-registry", registryUrl: "https://registry.npmjs.org", packageName: NAME, version: "1.1.0" };
+    writeFileSync(file, JSON.stringify(kept));
+  });
+  assert.deepEqual(refusalOf(await send("plugins/pin", { method: "POST", body: { pluginId: PLUGIN, version: "1.1.0" } })), [409, "refused", "incompatible_upgrade", [PLUGIN]]);
+  assert.equal((await send(`plugins/${PLUGIN}`, { method: "DELETE" })).status, 200);
+  assert.equal((await add(controller(), owner, requestFor(await stage(controller(), owner, brought["`@acme-robotics/kiroshi-links` from npm"]), "add-npm"))).status, 201);
+  assert.deepEqual(await pinned(), ["2.0.0", "public-registry"]);
 });
 
 test("a source that wants no more requests for now does not stop the look at another", async (t) => {

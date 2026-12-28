@@ -31,6 +31,14 @@ export function sourceOf({ kind, registryUrl, organization }) {
   return kind === "public-registry" && URL.parse(registryUrl)?.origin === NPM_REGISTRY ? "npm" : undefined;
 }
 
+/** Where a package came from, in words that tell every two such places apart. */
+export function placeOf({ kind, registryUrl, organization }) {
+  if (kind === "local") return "a folder";
+  if (kind === "github-organization") return `the GitHub organization \`${organization}\``;
+  const { origin, href } = new URL(registryUrl);
+  return origin === NPM_REGISTRY ? "npm" : `the registry \`${href.replace(/\/+$/u, "")}\``;
+}
+
 export function isNpmPackageName(name) {
   return typeof name === "string" && name.length <= 214 &&
     /^(?:@[a-z0-9._~'!()*-]+\/[a-z0-9_~'!()*-]|[a-z0-9~'!()*-])[a-z0-9._~'!()*-]*$/i.test(name);

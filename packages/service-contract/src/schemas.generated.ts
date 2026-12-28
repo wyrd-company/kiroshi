@@ -3761,7 +3761,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginUpdateRequest": {
-      "description": "API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that would not run on a target where the plugin does, unless `places` gives that target up, or that does not accept the team settings is refused with `incompatible_upgrade`, and the installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing.",
+      "description": "API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that would not run on a target where the plugin does, unless `places` gives that target up, or that does not accept the team settings is refused with `incompatible_upgrade`, and so is one of another package or from another source than the installed plugin. The installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing.",
       "type": "object",
       "properties": {
         "requestId": {

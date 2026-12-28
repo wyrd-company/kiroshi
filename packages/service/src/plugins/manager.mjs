@@ -39,7 +39,7 @@ import {
 
 import { privateDirectory, readRecord, savePart, writePrivateFile, writeRecord } from "../extensions/store.mjs";
 import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
-import { fetchPackageSource, PackageSourceError } from "./sources.mjs";
+import { fetchPackageSource, PackageSourceError, placeOf } from "./sources.mjs";
 import {
   extractTarball,
   integrityFileKey,
@@ -307,6 +307,17 @@ export function createPluginManager({
     const pinned = pluginStore.plugins[pluginId]?.version;
     const error = pinned === undefined ? undefined : olderVersion(pluginId, pinned, version);
     if (error !== undefined) throw new PluginLifecycleError(409, error.code, error.message, error);
+  }
+
+  /** Keeps the working pin when a request brings another package, or one from elsewhere than the installed plugin. Somebody else can own the same name there. */
+  function assertSameOrigin({ manifest: { pluginId, packageName }, source }) {
+    const record = pluginStore.plugins[pluginId];
+    if (record === undefined) return;
+    const pinned = record.releases[record.version];
+    const said = (name, from) => `\`${name}\` from ${placeOf(from)}`;
+    const [own, brought] = [said(pinned.manifest.packageName, pinned.source), said(packageName, source)];
+    if (own === brought) return;
+    throw new PluginLifecycleError(409, "refused", `\`${pluginId}\` is ${own}, and takes no version of ${brought}. To change where it comes from, remove the plugin and add it again.`, { reason: "incompatible_upgrade", names: [pluginId] });
   }
 
   /** Refuses to remove a plugin that an owner's policy includes or another installed plugin depends on. */
@@ -623,6 +634,7 @@ export function createPluginManager({
     staged: (stagedId) => staged.get(stagedId),
     beforeTrust,
     assertCompatible,
+    assertSameOrigin,
     assertConfigurationCompatible,
     loadStagedBackend,
     trustedRecord,
@@ -646,6 +658,7 @@ export function createPluginManager({
       }
 
       const { manifest } = entry;
+      assertSameOrigin(entry);
       assertNotOlder(manifest.pluginId, manifest.version);
       // Compare against the LIVE pin at commit (never stale staging state) and snapshot pin state
       // so any overlapping pin mutation while worker validation awaits is detected before writing.
@@ -798,6 +811,7 @@ export function createPluginManager({
           names: [`${pluginId}@${version}`],
         });
       }
+      assertSameOrigin(targetRelease);
       if (targetRelease.trust.revokedAt !== null) {
         throw new PluginLifecycleError(409, "refused", `Trust for \`${pluginId}@${version}\` was revoked; stage and trust a replacement.`, {
           reason: "unknown_version",

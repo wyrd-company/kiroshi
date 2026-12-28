@@ -176,7 +176,7 @@ When the new version does not fit your setup, the page says so and nothing chang
 
 ![The page for an update that the server build box cannot run, because its Node.js is too old](assets/controller-update-unfit.png)
 
-To install a package from a local folder or another registry, or a newer version of one, open **Advanced** and choose **Plugin packages**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
+To install a package from a local folder or another registry, or a newer version of a plugin that came from there, open **Advanced** and choose **Plugin packages**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
 
 ### Add a plugin through the API
 
@@ -304,6 +304,7 @@ For the Controller itself, send `{ "kind": "controller" }` as the target. Kirosh
 ### Versions Kiroshi refuses
 
 - **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
+- **A version from somewhere else than the installed plugin,** also under **Advanced** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. What you required, locked and set for owners has to be set again then.
 - **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
 - **A version that is not meant for a place it runs on,** such as one for the Controller alone while the plugin also runs on servers (`incompatible_upgrade`, naming each Agent). Choose where the plugin runs first, or update it on its page, which asks you.
 - **A version whose settings schema contradicts the latest team base** (`incompatible_upgrade`): a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer names the conflict.

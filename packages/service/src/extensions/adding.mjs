@@ -127,7 +127,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     if (outcome.outcome === "error") refuse(outcome.error);
     if (facts.earlier !== undefined) return { earlier: facts.earlier };
     const { manifest } = staged;
-    check(() => plugins.assertCompatible(manifest, model), () => plugins.assertConfigurationCompatible(manifest));
+    check(() => plugins.assertSameOrigin(staged), () => plugins.assertCompatible(manifest, model), () => plugins.assertConfigurationCompatible(manifest));
     return {
       ...outcome,
       staged,
@@ -147,7 +147,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     if (facts.earlier !== undefined) return { earlier: facts.earlier };
     const { manifest } = staged;
     // Against the places where it runs from now on, which the owner may have chosen anew.
-    check(() => plugins.assertCompatible(manifest, outcome.state));
+    check(() => plugins.assertSameOrigin(staged), () => plugins.assertCompatible(manifest, outcome.state));
     const installed = plugins.getInstalledPlugin(manifest.pluginId);
     return {
       ...outcome,

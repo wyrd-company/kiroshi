@@ -663,7 +663,7 @@ test("P1-7 & P1-12: trustAndPin compares runtime against live pin at commit and 
     mkdirSync(fe20, { recursive: true });
     writeFileSync(
       join(fe20, "package.json"),
-      JSON.stringify({ name: "@ex/live", version: "2.0.0", kiroshi: { pluginId: "ex.live", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } }),
+      JSON.stringify({ name: "@ex/remed", version: "2.0.0", kiroshi: { pluginId: "ex.live", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } }),
     );
     writeFileSync(join(fe20, "ui.mjs"), "export const ui = 2;\n");
     const sFe = await manager.stagePackage(OWNER, { kind: "local", directory: fe20 });
