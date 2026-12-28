@@ -190,6 +190,7 @@ test("permissions and publishers in words", () => {
   assert.equal(accessText("future.power", "example.notes"), "future.power");
   assert.equal(accessText("plugin.invoke:example.notes", "example.notes"), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.links", "example.notes"), "Run another plugin (example.links)");
+  assert.equal(accessText("plugin.invoke", "example.notes"), "Run any plugin you use");
   assert.equal(publisherOf(installed("notes")), "acme");
   assert.equal(publisherOf(installed("notes", { packageName: "notes" })), undefined);
   assert.equal(publisherOf(installed("notes", { packageName: "notes", source: { owner: { kind: "maintainers", names: ["mira", "sol"] } } })), "mira and sol");

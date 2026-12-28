@@ -23,6 +23,7 @@ const LISTED = "/controller/plugins/add/npm/@example/kiroshi-links";
 test("permissions distinguish calls to this plugin from calls to another one", () => {
   assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");
+  assert.equal(accessText("plugin.invoke", PLUGIN), "Run any plugin you use");
 });
 
 const publish = (npm, here, options = {}, listing = {}) => npm.publish(writePlugin(here.scratch, "1.0.0", { keywords: ["kiroshi-plugin"], ...options, manifest: { ...TITLES, ...options.manifest } }), listing);

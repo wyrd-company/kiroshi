@@ -62,6 +62,7 @@ const ACCESS = {
 
 export function accessText(access, pluginId) {
   if (access === `plugin.invoke:${pluginId}`) return "Run another part of this plugin";
+  if (access === "plugin.invoke") return "Run any plugin you use";
   const [name, ...scope] = access.split(":");
   return `${ACCESS[name] ?? name}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
 }

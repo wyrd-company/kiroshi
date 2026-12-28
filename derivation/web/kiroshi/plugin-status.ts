@@ -47,6 +47,7 @@ const ACCESS_TEXT: Readonly<Record<string, string>> = {
 export function accessText(access: string, pluginId: string): string {
   const [name = access, scope] = access.split(/:(.*)/su);
   if (name === "plugin.invoke" && scope === pluginId) return "Run another part of this plugin";
+  if (access === "plugin.invoke") return "Run any plugin you use";
   return `${ACCESS_TEXT[name] ?? name}${scope ? ` (${scope})` : ""}`;
 }
 
