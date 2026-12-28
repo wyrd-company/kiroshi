@@ -38,8 +38,11 @@ export const identitySchema: PluginConfigurationSchema = {
     name: { type: "string", title: "Name", own: true, suggest: "account.name", minLength: 2 },
     email: { type: "string", title: "Email", own: true, suggest: "account.email", format: "email" },
     hosts: { type: "object", title: "Email for a host", own: true, entries: { key: { title: "Host" }, value: { title: "Email", format: "email" } } },
+    region: { type: "string", title: "Region", own: true },
+    regions: { type: "array", title: "Regions", items: { type: "string" } },
     signed: { type: "boolean", title: "Sign commits" },
   },
+  constraints: [{ kind: "in_list", setting: "region", listSetting: "regions" }],
 };
 
 export interface SetupCase {
@@ -48,10 +51,20 @@ export interface SetupCase {
   readonly expect: SetupProgress;
 }
 
+/** The latest team base revision asks for both, with the choice of regions that the team allows. */
+const team = (required: BaseConfigurationRevision["required"], plugins: BaseConfigurationRevision["layer"]["plugins"] = {}): BaseConfigurationRevision => ({
+  revision: 4,
+  publishedAt: null,
+  publishedBy: null,
+  summary: "",
+  layer: { id: "base", name: "Team base", plugins },
+  schemas: {},
+  ...(required !== undefined && { required }),
+});
 const asks: SetupInput = {
   pluginId: "example.identity",
-  required: { settings: ["name", "email"], first: true },
-  schema: identitySchema,
+  base: team({ "example.identity": { settings: ["name", "email"], first: true } }),
+  manifestSchemas: { "example.identity": identitySchema },
   personal: { revision: 0, updatedAt: null, layers: [] },
   access: ["config.read", "thread.read"],
   granted: ["config.read", "thread.read"],
@@ -59,15 +72,21 @@ const asks: SetupInput = {
 const filled = (...layers: readonly Readonly<Record<string, unknown>>[]): Pick<SetupInput, "personal"> => ({
   personal: { revision: 1, updatedAt: null, layers: layers.map((settings, index) => ({ id: `layer-${index}`, name: "Mine", plugins: { "example.identity": { enabled: false, settings } } })) },
 });
+const complete = { name: "Ana", email: "ana@example.invalid" };
+/** The team allows some regions, and each person chooses theirs. */
+const regional: Pick<SetupInput, "base"> = { base: team({ "example.identity": { settings: ["name", "region"], first: true } }, { "example.identity": { enabled: true, settings: { regions: ["US"] } } }) };
 
 export const setupCases: readonly SetupCase[] = [
-  { name: "a new person has everything to do", input: { ...asks, granted: [] }, expect: { finished: false, missing: { settings: ["name", "email"], access: ["config.read", "thread.read"] }, unset: ["name", "email", "hosts"] } },
-  { name: "a person has finished with a value for each required setting and each required permission", input: { ...asks, ...filled({ name: "Ana", email: "ana@example.invalid" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] } },
-  { name: "a permission that was withdrawn is missing again", input: { ...asks, ...filled({ name: "Ana", email: "ana@example.invalid" }), granted: ["config.read"] }, expect: { finished: false, missing: { settings: [], access: ["thread.read"] }, unset: ["hosts"] } },
-  { name: "a value that the schema refuses, or an empty one, is missing", input: { ...asks, ...filled({ name: "A", email: "ana@example.invalid", hosts: {} }) }, expect: { finished: false, missing: { settings: ["name"], access: [] }, unset: ["name", "hosts"] } },
-  { name: "the last of the person's layers counts", input: { ...asks, ...filled({ name: "Ana", email: "ana@example.invalid" }, { email: "" }) }, expect: { finished: false, missing: { settings: ["email"], access: [] }, unset: ["email", "hosts"] } },
-  { name: "a plugin that nobody requires still says what each person has left out", input: { ...asks, required: undefined }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["name", "email", "hosts"] } },
-  { name: "a required plugin without settings needs its permissions alone", input: { ...asks, required: { settings: [], first: false }, schema: undefined, granted: ["thread.read"] }, expect: { finished: false, missing: { settings: [], access: ["config.read"] }, unset: [] } },
+  { name: "a new person has everything to do", input: { ...asks, granted: [] }, expect: { finished: false, missing: { settings: ["name", "email"], access: ["config.read", "thread.read"] }, unset: ["name", "email", "hosts", "region"] } },
+  { name: "a person has finished with a value for each required setting and each required permission", input: { ...asks, ...filled(complete) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
+  { name: "a permission that was withdrawn is missing again", input: { ...asks, ...filled(complete), granted: ["config.read"] }, expect: { finished: false, missing: { settings: [], access: ["thread.read"] }, unset: ["hosts", "region"] } },
+  { name: "a value that the schema refuses, or an empty one, is missing", input: { ...asks, ...filled({ ...complete, name: "A", hosts: {} }) }, expect: { finished: false, missing: { settings: ["name"], access: [] }, unset: ["name", "hosts", "region"] } },
+  { name: "the last of the person's layers counts", input: { ...asks, ...filled(complete, { email: "" }) }, expect: { finished: false, missing: { settings: ["email"], access: [] }, unset: ["email", "hosts", "region"] } },
+  { name: "a value that a rule between two settings refuses is missing, as a save would refuse it", input: { ...asks, ...regional, ...filled({ ...complete, region: "UK" }) }, expect: { finished: false, missing: { settings: ["region"], access: [] }, unset: ["hosts", "region"] } },
+  { name: "the same rule accepts a value the team allows", input: { ...asks, ...regional, ...filled({ ...complete, region: "US" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] } },
+  { name: "a conflict in a setting that nobody requires leaves a person finished", input: { ...asks, ...filled({ ...complete, signed: "yes" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
+  { name: "a plugin that nobody requires still says what each person has left out", input: { ...asks, base: team(undefined) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["name", "email", "hosts", "region"] } },
+  { name: "a required plugin without settings needs its permissions alone", input: { ...asks, base: team({ "example.identity": { settings: [], first: false } }), manifestSchemas: {}, granted: ["thread.read"] }, expect: { finished: false, missing: { settings: [], access: ["config.read"] }, unset: [] } },
 ];
 
 export const signInCases = [

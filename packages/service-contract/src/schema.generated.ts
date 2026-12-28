@@ -1171,7 +1171,7 @@ export interface PluginConnectionSet {
   readonly credential?: SecretEntry | null;
 }
 
-/** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */
+/** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value a save would accept now, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */
 export interface MissingSetup {
   readonly settings: readonly SettingKey[];
   readonly access: readonly AccessName[];
@@ -1196,7 +1196,7 @@ export interface PluginPeople {
     /** Whether nothing is missing. */
     readonly finished: boolean;
     readonly missing: MissingSetup;
-    /** Every setting of the person's own that has no value the latest schema accepts, required or not. It tells an owner whom a further requirement would ask. */
+    /** Every setting of the person's own that has no value a save would accept now, required or not. It tells an owner whom a further requirement would ask. */
     readonly unset: readonly SettingKey[];
   }[];
 }

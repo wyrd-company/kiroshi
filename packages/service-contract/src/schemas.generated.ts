@@ -4124,7 +4124,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "MissingSetup": {
-      "description": "API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting.",
+      "description": "API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value a save would accept now, and the permissions the plugin requires and they have not approved. It holds no value of a setting.",
       "type": "object",
       "properties": {
         "settings": {
@@ -4203,7 +4203,7 @@ export const API_SCHEMA: unknown = {
                 "items": {
                   "$ref": "#/$defs/SettingKey"
                 },
-                "description": "Every setting of the person's own that has no value the latest schema accepts, required or not. It tells an owner whom a further requirement would ask."
+                "description": "Every setting of the person's own that has no value a save would accept now, required or not. It tells an owner whom a further requirement would ask."
               }
             },
             "required": [

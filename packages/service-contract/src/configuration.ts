@@ -1175,11 +1175,6 @@ function valueProblems(value: unknown, schema: SettingSchema & Pick<SettingItemS
   return problems;
 }
 
-/** Whether a value satisfies a setting's own schema, apart from the rules it shares with other settings. */
-export function acceptsSettingValue(schema: SettingSchema, value: unknown): boolean {
-  return valueProblems(value, schema, () => "").length === 0;
-}
-
 function validateSettingValue(
   pluginId: string,
   settingKey: string,

@@ -74,7 +74,7 @@ proposed-design:
   update-notice: >-
     Only service owners are told about a new plugin version, by the notice above the list and the line in the sidebar, because only they can install it. Everyone else reads on the plugin's page that a newer version exists.
   required-setup: |-
-    A service owner requires a plugin and names the settings each person must fill in, as the [layered configuration engine](layered-configuration-engine.yml) stores it. A required plugin is on for everyone, whatever a personal layer says. A person has finished when each named setting has a value in their own layers that the latest merged schema accepts, also while their configuration is rolled back, and each permission the plugin requires is approved. The state of the plugin's targets plays no part.
+    A service owner requires a plugin and names the settings each person must fill in, as the [layered configuration engine](layered-configuration-engine.yml) stores it. A required plugin is on for everyone, whatever a personal layer says. A person has finished when each named setting has a value in their own layers that a save with the latest team base would accept, by its own schema and by the rules it shares with other settings, also while their configuration is rolled back, and each permission the plugin requires is approved. The state of the plugin's targets plays no part.
 
     For each required plugin a service owner chooses what happens until a person has finished: remind them, which is the default, or put its setup before everything else, as `setup-before-everything-else` describes. The [decision](../decisions/two-levels-of-required-plugins.yml) records why there are two levels.
 
