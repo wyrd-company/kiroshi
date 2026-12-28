@@ -72,7 +72,7 @@ proposed-design:
   sidebar-line: >-
     Outside Settings, Kiroshi says things in one place, a line above the sidebar's footer. It shows the most important of these, one at a time: a sign-in to finish or start, a required plugin to set up, and, for service owners, updates to review. Each has one button that goes where the person can act. With nothing to say, the line is absent. A widget or field that failed, or whose plugin cannot run, leaves nothing in the sidebar or the thread details. The plugin's page says why, and offers to try a failed one again. What the person opened, such as a panel tab, a page or a popup, says so in its place.
   update-notice: >-
-    Only service owners are told about a new plugin version, by the notice above the list and the line in the sidebar, because only they can install it. Everyone else reads on the plugin's page that a newer version exists.
+    Only service owners are told about a new plugin version, by the notice above the list and the line in the sidebar, because only they can install it. Nobody else is told, neither in a window nor in an answer of the Controller.
   required-setup: |-
     A service owner requires a plugin and names the settings each person must fill in, as the [layered configuration engine](layered-configuration-engine.yml) stores it. A required plugin is on for everyone, whatever a personal layer says. A person has finished when each named setting has a value in their own layers that a save with the latest team base would accept, by its own schema and by the rules it shares with other settings, also while their configuration is rolled back, and each permission the plugin requires is approved. The state of the plugin's targets plays no part.
 

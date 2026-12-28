@@ -47,7 +47,7 @@ test("the Controller finds a newer version when an owner looks and when it start
   const member = await here.session(controller, "member-1", "Ben");
   const windows = [await watching(t, controller, owner), await watching(t, controller, member)];
   npm.publish(writePlugin(here.scratch, "1.1.0"), { daysAgo: 1 });
-  assert.equal((await installed(controller, member))[0].update, null);
+  await installed(controller, member);
   assert.equal((await installed(controller, owner))[0].update, null, "the answer does not wait for npm");
   await waitFor(() => windows[0].heard().length > 0, { label: "the owner's window hears of it" });
   const [{ update }] = await installed(controller, owner);
@@ -58,7 +58,8 @@ test("the Controller finds a newer version when an owner looks and when it start
   later(HOUR);
   await installed(controller, owner);
   await waitFor(() => controller.events.some(({ event }) => event === "plugin-update-look-failed"), { label: "npm does not answer" });
-  assert.deepEqual((await installed(controller, member))[0].update, update, "everybody can read on the plugin's page that it exists");
+  assert.deepEqual((await installed(controller, owner))[0].update, update);
+  assert.equal("update" in (await installed(controller, member))[0], false, "nobody else is told, in the answer as in the event");
   npm.setDown(false);
 
   // A change that concerns everyone is the first thing that the other window hears.
@@ -73,8 +74,12 @@ test("the Controller finds a newer version when an owner looks and when it start
   assert.deepEqual(windows[1].heard()[1], [2, PLUGIN, "installed"]);
   npm.publish(writePlugin(here.scratch, "1.2.0"));
   await here.stop(controller);
+  const asked = () => globalThis.fetch.mock.calls.filter(({ arguments: [url] }) => String(url) === `https://registry.npmjs.org/${encodeURIComponent(NAME)}`).length;
+  const before = asked();
   controller = await here.start({ stateDir: controller.state, listenPort: controller.port, clock });
-  await waitFor(async () => (await installed(controller, member))[0].update?.version === "1.2.0", { label: "the newer version after a restart" });
+  await waitFor(() => asked() > before, { label: "the Controller asks npm when it starts" });
+  await waitFor(async () => (await installed(controller, owner))[0].update?.version === "1.2.0", { label: "the newer version after a restart" });
+  assert.equal(asked(), before + 1, "and an owner who reads asks it nothing more");
 });
 
 test("each package from npm is looked at every six hours, and no sooner than 15 minutes later when an owner reads", async (t) => {

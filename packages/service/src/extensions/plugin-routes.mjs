@@ -233,12 +233,12 @@ export function createPluginRoutes({
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
-            update: updates.updateOf(entry),
             assignedTargets,
             ...ownSetup(user.userId, entry),
-            // The kept versions it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
+            // A newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
             ...(user.owner
               ? {
+                  update: updates.updateOf(entry),
                   newerVersions: entry.retainedVersions.filter((version) => comparePackageVersions(version, entry.version) > 0),
                   placeKinds: manifest.release.places,
                   places: placeOptions(model, entry.pluginId, manifest.release),
