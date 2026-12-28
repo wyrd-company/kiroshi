@@ -587,7 +587,10 @@ async function people(world, ana) {
   record("a person still setting up shows missing settings and permission", oldRow.includes("Name, Default email, SSH public key") && oldRow.includes("Read your settings for this plugin"), oldRow);
   await world.finishSetup(pluginId, "ben", details("ben", { sshPublicKey: "synthetic-public-key-ben" }));
   record("the owner does not receive an event when another person finishes", (await row("ben")).includes("Needs setup"));
-  await ana.evaluate('(window.dispatchEvent(new Event("focus")), true)');
+  const { tabId } = JSON.parse(await ana.ab("tab", "list", "--json")).data.tabs.find(({ active }) => active);
+  await ana.ab("tab", "new", "--label", "other", "about:blank");
+  await ana.ab("tab", tabId);
+  await ana.ab("tab", "close", "other");
   await waitFor(async () => (await row("ben")).includes("Finished"), { label: "Ben's progress reloads when the page comes to the front" });
   record("returning to the page shows that the person has finished", !(await row("ben")).includes("SSH public key"));
   record("the page never shows a person's saved setting values", !(await ana.evaluate("document.querySelector('main').innerText")).includes("synthetic-public-key"));
