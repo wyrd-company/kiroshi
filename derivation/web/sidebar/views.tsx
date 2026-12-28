@@ -27,7 +27,7 @@ import {
 } from "../host/activation-react.ts";
 import { HIDDEN_WHEN_EMPTY, useFailureReport } from "../host/contribution-failures.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
-import { SidebarInset, SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
+import { SidebarInset, SidebarGroup } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
@@ -222,19 +222,14 @@ export function KiroshiSidebarRegion(props: SidebarRegionProps) {
   const registry = useKiroshiRegistry();
   const { hiddenContributions } = useKiroshiActivationState();
   const widgets = registry.contributions("sidebar-widget").filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
-  const pages = registry.contributions("sidebar-page");
-  if (widgets.length === 0 && pages.length === 0) return null;
-  return <SidebarRegion {...props} widgets={widgets} pages={pages} />;
+  if (widgets.length === 0) return null;
+  return <SidebarRegion {...props} widgets={widgets} />;
 }
 
-function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages }: SidebarRegionProps & {
+function SidebarRegion({ activeThread, draftProject, closeMobile, widgets }: SidebarRegionProps & {
   readonly widgets: readonly RegisteredContribution<"sidebar-widget">[];
-  readonly pages: readonly RegisteredContribution<"sidebar-page">[];
 }) {
-  const router = useRouter();
-  const href = useLocation({ select: (location) => location.href });
   const group = useRef<HTMLDivElement>(null);
-  const current = parsePageHref(href);
   const activeProject = useQuietThreadShell(activeThread) ?? draftProject;
   const threadEnvironmentId = activeThread?.environmentId;
   const threadId = activeThread?.threadId;
@@ -246,28 +241,6 @@ function SidebarRegion({ activeThread, draftProject, closeMobile, widgets, pages
   }), [threadEnvironmentId, threadId, projectEnvironmentId, projectId]);
   return (
     <SidebarGroup ref={group} className={cn("max-h-48 shrink-0 overflow-auto", HIDDEN_WHEN_EMPTY)} role="region" aria-label="Kiroshi extensions" data-kiroshi-sidebar="">
-      {pages.length > 0 ? (
-        <SidebarMenu>
-          {pages.map((page) => {
-            const active = current?.pluginId === page.pluginId && current.pageId === page.id;
-            return (
-              <SidebarMenuItem key={page.qualifiedId}>
-                <SidebarMenuButton
-                  isActive={active}
-                  aria-current={active ? "page" : undefined}
-                  data-kiroshi-page-entry={page.qualifiedId}
-                  onClick={() => {
-                    closeMobile();
-                    void router.navigate({ href: pageHref(page.pluginId, page.id) });
-                  }}
-                >
-                  {page.title}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            );
-          })}
-        </SidebarMenu>
-      ) : null}
       {widgets.map((widget) => (
         <SidebarWidget
           key={widget.qualifiedId}
@@ -305,7 +278,7 @@ function KiroshiPageView({ page, contribution }: {
       focusOnOpen
       restoreFocus={() => {
         const entry = document.querySelector<HTMLElement>(`[data-kiroshi-page-entry="${contribution.qualifiedId}"]`);
-        if (entry) entry.focus();
+        (entry ?? document.querySelector<HTMLElement>("[data-kiroshi-page-menu]"))?.focus();
       }}
     />
   );
@@ -339,8 +312,9 @@ export function KiroshiSidebarPage() {
   const suspendedReason = usePluginSuspensionReason(page?.pluginId ?? "");
   return (
     <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden" data-kiroshi-page="">
-      {isElectron ? <WorkspacePageHeader electron /> : null}
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      {/* Keeps the place of the button that opens the sidebar free, as the stock pages do. */}
+      <WorkspacePageHeader electron={isElectron} />
+      <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
         {page && contribution ? (
           <>
             <h1 className="mb-2 text-lg font-semibold">{contribution.title}</h1>

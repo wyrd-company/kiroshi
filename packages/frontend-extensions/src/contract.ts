@@ -10,6 +10,7 @@ import type {
   ComposerButtonDeclaration,
   ComposerButtonScope,
   ContractVersion,
+  FieldChoice,
   FieldEntry,
   Identifier,
   NumberFieldDeclaration,
@@ -20,6 +21,7 @@ import type {
   SettingsSectionDeclaration,
   SettingsSectionScope,
   SettingsSnapshot,
+  SidebarPageDeclaration,
   SidebarPageScope,
   SidebarWidgetScope,
   TextFieldDeclaration,
@@ -32,7 +34,7 @@ import type {
 export * from "./schema.generated.ts";
 
 /** The contract version this definition and the extension runtime built from it implement. */
-export const CONTRACT_VERSION = "1.2" satisfies ContractVersion;
+export const CONTRACT_VERSION = "1.3" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
@@ -274,7 +276,8 @@ export interface ViewContribution<P extends ViewPointId> extends Omit<ViewContri
 }
 
 export type SidebarWidgetContribution = ViewContribution<"sidebar-widget">;
-export type SidebarPageContribution = ViewContribution<"sidebar-page">;
+/** The sidebar's icon row opens it. */
+export interface SidebarPageContribution extends ViewContribution<"sidebar-page">, Pick<SidebarPageDeclaration, "icon"> {}
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
 export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
 export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
@@ -286,6 +289,11 @@ export interface ComposerButtonContribution extends ViewContribution<"composer-b
 export interface FieldSink {
   /** Sets values for listed threads. Entries for threads that are not listed are ignored. */
   set(entries: readonly FieldEntry[]): void;
+  /**
+   * Replaces the choices of a `choice` field, under the rules of its declaration. A value that is no
+   * longer a choice is dropped, so declare a new choice here before setting it. Since 1.3.
+   */
+  setChoices?(choices: readonly FieldChoice[]): void;
   /** Fails the field with `reported`. */
   fail(message: string): void;
 }

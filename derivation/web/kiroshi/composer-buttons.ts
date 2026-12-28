@@ -15,18 +15,24 @@ export interface ComposerButtonWidths {
 const SLACK_PX = 2;
 
 /**
+ * How many of `count` icons to show in `room`, with the rest in one menu that takes a place of its
+ * own. One icon always stays: a single one itself, and otherwise the menu.
+ */
+export function visibleIcons(count: number, room: number, icon: number, gap: number): number {
+  const places = Math.max(1, Math.floor((room + gap) / (icon + gap)));
+  return places >= count ? count : places - 1;
+}
+
+/**
  * How many of `count` buttons to show, with the rest in the Kiroshi menu. The region and the stock
  * controls share one row, so what one gives up the other gains: the answer does not depend on how
- * many buttons show now, and showing it cannot change it. One icon always stays, so with a single
- * contribution that is its own button, and otherwise it is the menu.
+ * many buttons show now, and showing it cannot change it.
  */
 export function visibleComposerButtons(count: number, widths: ComposerButtonWidths | null): number {
   if (count <= 1) return count;
   if (widths === null) return 0;
   const { controls, controlsNatural, region, button, gap, margins } = widths;
-  const room = controls + region - controlsNatural - margins - SLACK_PX;
-  const icons = Math.max(1, Math.floor((room + gap) / (button + gap)));
-  return icons >= count ? count : icons - 1;
+  return visibleIcons(count, controls + region - controlsNatural - margins - SLACK_PX, button, gap);
 }
 
 /** An SVG image as a CSS mask, which runs no scripts and loads nothing. */

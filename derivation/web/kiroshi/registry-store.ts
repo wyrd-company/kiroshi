@@ -20,9 +20,10 @@ function sameRegistration(
   previous: RegisteredContribution<ExtensionPointId>,
 ): boolean {
   if (current.contribution !== previous.contribution || current.source !== previous.source ||
-      current.title !== previous.title || current.order !== previous.order) return false;
+      current.title !== previous.title || current.order !== previous.order || current.icon !== previous.icon) return false;
   if (current.point === "thread-field" && previous.point === "thread-field") {
     return current.observe === previous.observe && current.valueType === previous.valueType &&
+      current.singular === previous.singular && current.plural === previous.plural &&
       JSON.stringify(current.choices) === JSON.stringify(previous.choices) &&
       JSON.stringify(current.capabilities) === JSON.stringify(previous.capabilities);
   }

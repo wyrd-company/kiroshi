@@ -5,8 +5,8 @@ import type {
   ContributionState,
   FailureCode,
   FieldContext,
+  FieldChoice,
   FieldEntry,
-  FieldFilter,
   FieldObserver,
   FieldValue,
   OperationCallOptions,
@@ -18,6 +18,7 @@ import type {
 import { codePointLength, promiseOf } from "./internal.ts";
 import { defaultErrorHandler, reportedMessage } from "./lifecycle.ts";
 import type { ContributionErrorEvent } from "./lifecycle.ts";
+import { readFieldChoices } from "./registry.ts";
 import type { RegisteredField } from "./registry.ts";
 import { createThreadRef, threadKey } from "./scope.ts";
 
@@ -110,7 +111,7 @@ export function groupThreadsByField(
         return collator.compare(a as string, b as string) || compareCodePoints(a as string, b as string);
     }
   };
-  const labels = { yes: "Yes", no: "No", none: "No value", ...options.labels };
+  const labels = { yes: "Yes", no: "No", none: "None", ...options.labels };
   return [...groups.entries()]
     .sort(([, a], [, b]) => rank(a.value, b.value))
     .map(([key, group]) =>
@@ -130,79 +131,9 @@ export function groupThreadsByField(
     );
 }
 
-const OPERATORS: Readonly<Record<RegisteredField["valueType"], readonly FieldFilter["op"][]>> = {
-  text: ["has-value", "no-value", "equals", "contains"],
-  number: ["has-value", "no-value", "eq", "lt", "lte", "gt", "gte"],
-  boolean: ["has-value", "no-value", "is"],
-  choice: ["has-value", "no-value", "in"],
-};
-
-/** The filter operators a field of this value type accepts. */
-export function fieldFilterOperators(field: Pick<RegisteredField, "valueType">): readonly FieldFilter["op"][] {
-  return OPERATORS[field.valueType];
-}
-
-export function isValidFieldFilter(field: Pick<RegisteredField, "valueType" | "choices">, filter: unknown): filter is FieldFilter {
-  if (typeof filter !== "object" || filter === null) return false;
-  const candidate = filter as Record<string, unknown>;
-  if (!OPERATORS[field.valueType].includes(candidate.op as FieldFilter["op"])) return false;
-  switch (candidate.op) {
-    case "has-value":
-    case "no-value":
-      return true;
-    case "equals":
-    case "contains":
-      return typeof candidate.value === "string";
-    case "eq":
-    case "lt":
-    case "lte":
-    case "gt":
-    case "gte":
-      return typeof candidate.value === "number" && Number.isFinite(candidate.value);
-    case "is":
-      return typeof candidate.value === "boolean";
-    case "in":
-      return Array.isArray(candidate.values) && candidate.values.every((value) => isValidFieldValue(field, value) && value !== null);
-    default:
-      return false;
-  }
-}
-
-/**
- * True when a row with `value` passes the filter. An invalid filter, or a field that is not
- * available, passes every row, so a broken field never hides stock rows.
- */
-export function matchesFieldFilter(
-  field: Pick<RegisteredField, "valueType" | "choices">,
-  value: FieldValue | undefined,
-  filter: FieldFilter,
-): boolean {
-  if (!isValidFieldFilter(field, filter)) return true;
-  const actual = value === undefined || !isValidFieldValue(field, value) ? null : value;
-  switch (filter.op) {
-    case "has-value":
-      return actual !== null;
-    case "no-value":
-      return actual === null;
-    case "equals":
-      return actual === filter.value;
-    case "contains":
-      return typeof actual === "string" && actual.toLowerCase().includes(filter.value.toLowerCase());
-    case "eq":
-      return actual === filter.value;
-    case "lt":
-      return typeof actual === "number" && actual < filter.value;
-    case "lte":
-      return typeof actual === "number" && actual <= filter.value;
-    case "gt":
-      return typeof actual === "number" && actual > filter.value;
-    case "gte":
-      return typeof actual === "number" && actual >= filter.value;
-    case "is":
-      return actual === filter.value;
-    case "in":
-      return typeof actual === "string" && filter.values.includes(actual);
-  }
+/** The filter key of a value. Threads without a value, or with an empty text, share the key `""`. */
+export function fieldFilterKey(value: FieldValue | undefined): string {
+  return value === null || value === undefined ? "" : String(value);
 }
 
 // The field host
@@ -210,7 +141,7 @@ export function matchesFieldFilter(
 export interface HostFieldOptions {
   /** The rows the sidebar lists. */
   readonly threads: readonly ThreadRef[];
-  /** Called with every value change, including clearing on failure, suspension and disposal. */
+  /** Called with every change of values or choices, including clearing on failure, suspension and disposal. */
   readonly onValues?: (values: ReadonlyMap<string, FieldValue>) => void;
   readonly onStateChange?: (state: ContributionState) => void;
   readonly onError?: (event: ContributionErrorEvent) => void;
@@ -230,7 +161,11 @@ export interface HostFieldOptions {
 
 export interface HostedField {
   readonly field: RegisteredField;
+  /** The field as values are read: with its current choices, which `setChoices` can replace. */
+  readonly current: FieldShape;
   readonly state: ContributionState;
+  /** The rows it observes. */
+  readonly threads: readonly ThreadRef[];
   /** Values keyed by `threadKey`. */
   readonly values: ReadonlyMap<string, FieldValue>;
   value(thread: ThreadRef): FieldValue | undefined;
@@ -240,6 +175,9 @@ export interface HostedField {
   retry(): void;
   dispose(): void;
 }
+
+/** What a hosted field says at one moment. The functions below take this, so a view can keep a copy. */
+export type FieldReading = Pick<HostedField, "field" | "current" | "state" | "threads" | "values">;
 
 interface Observation {
   readonly controller: AbortController;
@@ -257,6 +195,7 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
   let threads = Object.freeze(options.threads.map(createThreadRef));
   let listed = new Set(threads.map(threadKey));
   let values = new Map<string, FieldValue>();
+  let shape: FieldShape = registered;
   let state: ContributionState = { status: "mounting" };
   let observation: Observation | null = null;
   let pendingUpdate = false;
@@ -348,7 +287,7 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
             // An entry for a thread that is no longer listed is stale, whatever its value.
             if (!listed.has(key)) continue;
             const value = candidate.value;
-            if (!isValidFieldValue(registered, value)) {
+            if (!isValidFieldValue(shape, value)) {
               fail(current, "invalid-field-value");
               return;
             }
@@ -359,6 +298,23 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
           return;
         }
         values = next;
+        publish();
+      },
+      setChoices(choices: readonly FieldChoice[]): void {
+        if (!isCurrent(current)) return;
+        let next: readonly FieldChoice[] | null = null;
+        try {
+          if (registered.valueType === "choice") next = readFieldChoices(choices);
+        } catch {
+          // Reading a hostile list fails the field, as an invalid one does.
+        }
+        if (next === null) {
+          fail(current, "invalid-field-value");
+          return;
+        }
+        const replaced = { ...shape, choices: next };
+        shape = replaced;
+        values = new Map([...values].filter(([, value]) => isValidFieldValue(replaced, value)));
         publish();
       },
       fail(message: string): void {
@@ -526,6 +482,7 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
   const observe = (): void => {
     const current: Observation = { controller: new AbortController(), live: true, observer: null, timer: undefined };
     observation = current;
+    shape = registered;
     setState({ status: "mounting" });
     let result: unknown;
     try {
@@ -556,8 +513,14 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
 
   return {
     field: registered,
+    get current() {
+      return shape;
+    },
     get state() {
       return state;
+    },
+    get threads() {
+      return threads;
     },
     get values() {
       return values;
@@ -605,16 +568,39 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
  * Groups rows by a hosted field. Returns null, so the sidebar keeps its stock grouping, while the
  * field is not mounted or does not offer grouping.
  */
-export function groupHostedField(hosted: HostedField, threads: readonly ThreadRef[], options: FieldGroupOptions = {}): readonly FieldGroup[] | null {
+export function groupHostedField(hosted: FieldReading, threads: readonly ThreadRef[], options: FieldGroupOptions = {}): readonly FieldGroup[] | null {
   if (hosted.state.status !== "mounted" || !hosted.field.capabilities.includes("group")) return null;
-  return groupThreadsByField(hosted.field, threads, (thread) => hosted.value(thread), options);
+  return groupThreadsByField(hosted.current, threads, (thread) => hosted.values.get(threadKey(thread)), options);
 }
 
 /**
- * Filters rows by a hosted field. Returns every row while the field is not mounted, does not
- * offer filtering or the filter does not fit it, so a broken field never hides a stock row.
+ * What a user can filter a hosted field by, each choice's `value` being its filter key: the current
+ * choices of a `choice` field, yes and no for a boolean, and for a text field the values its threads
+ * have, by the locale's collation. Threads without a value get a last choice of their own, once
+ * others have one. There is nothing to filter a number field by, one that is not mounted, or one that
+ * does not offer filtering.
  */
-export function filterHostedField(hosted: HostedField, threads: readonly ThreadRef[], filter: FieldFilter): readonly ThreadRef[] {
-  if (hosted.state.status !== "mounted" || !hosted.field.capabilities.includes("filter") || !isValidFieldFilter(hosted.field, filter)) return threads;
-  return threads.filter((thread) => matchesFieldFilter(hosted.field, hosted.value(thread), filter));
+export function fieldFilterChoices(hosted: FieldReading, options: FieldGroupOptions = {}): readonly FieldChoice[] {
+  const { valueType, capabilities } = hosted.field;
+  if (hosted.state.status !== "mounted" || !capabilities.includes("filter") || valueType === "number") return [];
+  const labels = { yes: "Yes", no: "No", none: "None", ...options.labels };
+  const used = new Set(hosted.threads.map((thread) => fieldFilterKey(hosted.values.get(threadKey(thread)))));
+  const without = used.delete("");
+  const collator = new Intl.Collator(options.locale);
+  const choices =
+    valueType === "choice"
+      ? (hosted.current.choices ?? [])
+      : valueType === "boolean"
+        ? [{ value: "true", label: labels.yes }, { value: "false", label: labels.no }]
+        : [...used].sort((a, b) => collator.compare(a, b) || compareCodePoints(a, b)).map((value) => ({ value, label: value }));
+  return without && used.size > 0 ? [...choices, { value: "", label: labels.none }] : choices;
+}
+
+/**
+ * False for a thread whose filter key the user left out. True while the field is not mounted or does
+ * not offer filtering, so a broken field never hides a stock row.
+ */
+export function fieldKeepsThread(hosted: FieldReading, thread: ThreadRef, leftOut: ReadonlySet<string>): boolean {
+  if (hosted.state.status !== "mounted" || !hosted.field.capabilities.includes("filter")) return true;
+  return !leftOut.has(fieldFilterKey(hosted.values.get(threadKey(thread))));
 }

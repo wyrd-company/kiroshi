@@ -42,6 +42,7 @@ const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
 const MEMBER_CONSTANTS: Readonly<Record<string, string>> = {
   PluginDeclaration: "PLUGIN_DECLARATION_MEMBERS",
   ViewContributionDeclaration: "VIEW_CONTRIBUTION_MEMBERS",
+  SidebarPageDeclaration: "SIDEBAR_PAGE_MEMBERS",
   SettingsSectionDeclaration: "SETTINGS_SECTION_MEMBERS",
   ComposerButtonDeclaration: "COMPOSER_BUTTON_MEMBERS",
   ChoiceFieldDeclaration: "CHOICE_FIELD_MEMBERS",

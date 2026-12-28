@@ -145,28 +145,12 @@ export interface FieldEntry {
   readonly value: FieldValue;
 }
 
-export type FieldFilter = {
-  readonly op: "has-value" | "no-value";
-} | {
-  readonly op: "equals" | "contains";
-  readonly value: string;
-} | {
-  readonly op: "eq" | "lt" | "lte" | "gt" | "gte";
-  readonly value: number;
-} | {
-  readonly op: "is";
-  readonly value: boolean;
-} | {
-  readonly op: "in";
-  readonly values: readonly string[];
-};
-
 /** A setting key declared under `kiroshi.configuration.settings`. */
 export type SettingKey = string;
 
-/** A view contribution (other than `settings-section` and `composer-button`) without its `mount` function. */
+/** A view contribution (other than `sidebar-page`, `settings-section` and `composer-button`) without its `mount` function. */
 export interface ViewContributionDeclaration {
-  readonly point: "sidebar-widget" | "sidebar-page" | "thread-details-widget" | "right-panel-tab";
+  readonly point: "sidebar-widget" | "thread-details-widget" | "right-panel-tab";
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
@@ -185,6 +169,16 @@ export interface SettingsSectionDeclaration {
 /** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. A schema can check little of this, so the host also counts at most 8192 bytes in UTF-8, and has the browser parse the image: it must be well-formed XML with an `svg` element in the SVG namespace at its root. */
 export type SvgIcon = string;
 
+/** A sidebar page contribution without its `mount` function. */
+export interface SidebarPageDeclaration {
+  readonly point: "sidebar-page";
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  /** What opens the page in the sidebar's icon row. Required since 1.3, which added it. */
+  readonly icon?: SvgIcon;
+}
+
 /** A composer button contribution without its `mount` function, which fills the popup the button opens. */
 export interface ComposerButtonDeclaration {
   readonly point: "composer-button";
@@ -200,6 +194,12 @@ export interface TextFieldDeclaration {
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
+  /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
+  readonly icon?: SvgIcon;
+  /** One of what the field holds, as it stands within a phrase, such as `budget`. Required since 1.3, which added it. */
+  readonly singular?: Title;
+  /** Several of them, such as `budgets`. Required since 1.3, which added it. */
+  readonly plural?: Title;
   readonly valueType: "text";
   readonly capabilities: FieldCapabilities;
 }
@@ -210,6 +210,12 @@ export interface NumberFieldDeclaration {
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
+  /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
+  readonly icon?: SvgIcon;
+  /** One of what the field holds, as it stands within a phrase, such as `budget`. Required since 1.3, which added it. */
+  readonly singular?: Title;
+  /** Several of them, such as `budgets`. Required since 1.3, which added it. */
+  readonly plural?: Title;
   readonly valueType: "number";
   readonly capabilities: FieldCapabilities;
 }
@@ -220,6 +226,12 @@ export interface BooleanFieldDeclaration {
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
+  /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
+  readonly icon?: SvgIcon;
+  /** One of what the field holds, as it stands within a phrase, such as `budget`. Required since 1.3, which added it. */
+  readonly singular?: Title;
+  /** Several of them, such as `budgets`. Required since 1.3, which added it. */
+  readonly plural?: Title;
   readonly valueType: "boolean";
   readonly capabilities: FieldCapabilities;
 }
@@ -230,13 +242,19 @@ export interface ChoiceFieldDeclaration {
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
+  /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
+  readonly icon?: SvgIcon;
+  /** One of what the field holds, as it stands within a phrase, such as `budget`. Required since 1.3, which added it. */
+  readonly singular?: Title;
+  /** Several of them, such as `budgets`. Required since 1.3, which added it. */
+  readonly plural?: Title;
   readonly valueType: "choice";
   readonly capabilities: FieldCapabilities;
-  /** One to 50 choices with distinct values, in group order. */
+  /** One to 50 choices with distinct values, in group order. `FieldSink.setChoices` replaces them while the field runs. */
   readonly choices: readonly FieldChoice[];
 }
 
-export type ContributionDeclaration = ViewContributionDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
+export type ContributionDeclaration = ViewContributionDeclaration | SidebarPageDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
 
 /** A plugin definition without its functions. */
 export interface PluginDeclaration {
@@ -324,11 +342,13 @@ export const REPORTED_MESSAGE_MAX_LENGTH = 200;
 export const PLUGIN_DECLARATION_MEMBERS = ["pluginId", "contractVersion", "contributions"] as const;
 /** The members a ViewContributionDeclaration has. The schema allows no others. */
 export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "title", "order"] as const;
+/** The members a SidebarPageDeclaration has. The schema allows no others. */
+export const SIDEBAR_PAGE_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
 /** The members a SettingsSectionDeclaration has. The schema allows no others. */
 export const SETTINGS_SECTION_MEMBERS = ["point", "id", "title", "order", "manages"] as const;
 /** The members a ComposerButtonDeclaration has. The schema allows no others. */
 export const COMPOSER_BUTTON_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
 /** The members a ChoiceFieldDeclaration has. The schema allows no others. */
-export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "valueType", "capabilities", "choices"] as const;
+export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "icon", "singular", "plural", "valueType", "capabilities", "choices"] as const;
 /** The members a FieldChoice has. The schema allows no others. */
 export const FIELD_CHOICE_MEMBERS = ["value", "label"] as const;
