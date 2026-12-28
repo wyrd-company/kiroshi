@@ -99,10 +99,12 @@ T3 Code does not repeat a failed attempt by itself while nothing has changed.
 
 ![The page of the Git identity plugin, with its switch, its settings, the identities it found on your machines and what it can do](assets/settings-plugin.png)
 
-Change a value on the plugin's page and it saves at once. Under each setting, the page says who chose its value: **Your team's choice** or **Changed by you**.
+Most changes save at once. For a setting only you can set, the plugin may start with your name or email **From your sign-in.** Review or edit those details and choose **Save changes** to keep them.
 
-- Choose **Undo my change** under a setting to return it to your team's choice. **Reset to team defaults** returns the whole plugin, its switch included.
-- When a value is not allowed, the page keeps it as a draft and marks the setting. Correct it and choose **Save changes**, or choose **Discard draft**.
+- **Set by your team** marks a setting your team locked. The value appears as text.
+- **Your team's choice** marks a value you can change. When it says **Changed by you**, choose **Undo my change** to return to the team's choice. **Reset to team defaults** returns the whole plugin, its switch included.
+- Some settings take several lines, rows of two entries, or groups of fields. Use **Add an entry** or **Add an item** to extend those lists.
+- When a value is refused, the page keeps it as a draft and shows what to correct beside the setting. Correct it and choose **Save changes**, or choose **Discard draft**.
 - When another window saved first, the page loads the latest values and keeps your change as a draft, so nothing is overwritten.
 
 You can change the settings of a plugin that is off, offline or not allowed yet.
