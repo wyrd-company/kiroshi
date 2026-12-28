@@ -11,7 +11,7 @@ import { startAgent } from "../src/agent/runtime.mjs";
 import { add, PLUGIN, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { checksOn, helperOn, STEP, writeChecked } from "./support/checks.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { CONTRACT_HEADERS, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
+import { applyOwnerChange, CONTRACT_HEADERS, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
 
 const READY = { state: "ready" };
 const unknown = (reason) => ({ state: "unknown", reason });
@@ -38,7 +38,7 @@ async function start(t, agentRuntimeOptions = {}) {
     plugins,
     async install(directory) {
       const staged = await stage(controller, owner, { kind: "local", directory });
-      const added = await add(controller, owner, requestFor(staged, `add-${staged.pluginId}`));
+      const added = await add(controller, owner, requestFor(staged, `add-${staged.stagedId}`));
       assert.equal(added.status, 201, JSON.stringify(added.body));
     },
     /** What is left to do for a plugin on each target where it is active: `[label, result]`. */
@@ -270,6 +270,51 @@ test("a check that hangs, fails or answers nonsense is unknown, changes nothing 
   assert.equal((await controller.api("plugins/example.hangs", { method: "DELETE", session: owner })).status, 200);
   isOver = true;
   assert.deepEqual(refusalOf(await leaving), [503, "not_assigned", undefined]);
+});
+
+/** Keeps the checks of a worker host waiting that `isHeld` names, until the function this returns is called. */
+function hold(workerHost, isHeld = () => true) {
+  const { invoke } = workerHost;
+  const { promise, resolve } = Promise.withResolvers();
+  const held = { count: 0, release: resolve };
+  workerHost.invoke = async (work) => {
+    if (work.invocationId.startsWith("check-") && isHeld(work)) {
+      held.count += 1;
+      await promise;
+    }
+    return invoke.call(workerHost, work);
+  };
+  return held;
+}
+
+test("an answer belongs to the server and to the version that gave it", async (t) => {
+  const { controller, owner, server, scratch, servers, install, left, check } = await start(t);
+  await install(writeChecked(scratch, PLUGIN));
+  await settled(left, everywhere(STEP), "the first server says what is left");
+
+  // An owner lets the Agent run beside another server. What the first one said is not said of it.
+  const other = hold(server.agent.workerHost);
+  servers.replaceEnvironment(SERVERS.a, "env-other");
+  await server.agent.probeServer();
+  const identity = { kind: "agent.identity", agentId: server.agentId, environmentId: "env-other" };
+  await waitFor(async () => (await applyOwnerChange(controller, owner, identity)).body.outcome === "applied", { label: "the owner lets it run beside the other server", timeoutMs: 60_000 });
+  await waitFor(async () => (await controller.api("pairings", { method: "POST", session: owner, body: { link: servers.link(SERVERS.a), environmentId: "env-other" } })).status === 201, { label: "the other server is paired", timeoutMs: 60_000 });
+  await waitFor(() => other.count === 1, { label: "the other server is asked", timeoutMs: 60_000 });
+  assert.deepEqual(await left(), [["controller", STEP], ["server-a", unknown("not_checked")]]);
+  other.release();
+  await settled(left, everywhere(STEP), "the other server says what is left");
+
+  // A check of the version before an update is under way when the new version runs.
+  const before = hold(controller.extensions.controllerWorkerHost, ({ packageDir }) => packageDir.includes("1.0.0"));
+  const asked = [check({ kind: "controller" })];
+  await waitFor(() => before.count === 1, { label: "the check of the version before runs", timeoutMs: 60_000 });
+  await install(writeChecked(scratch, PLUGIN, { version: "2.0.0", body: `return [0, { state: "ready" }];` }));
+  asked.push(check({ kind: "controller" }));
+  const second = await Promise.race([asked[1].then(({ body }) => body.result), new Promise((late) => setTimeout(late, 30_000, "it waits for the version before"))]);
+  before.release();
+  assert.deepEqual(second, READY, "an owner who asks now does not get the answer of the version before");
+  assert.deepEqual((await asked[0]).body.result, READY, "and neither does the one who asked before");
+  await settled(left, everywhere(READY), "every place answers for the new version");
 });
 
 test("a check ends after ten seconds on the Controller, and an Agent that never answers holds up no other plugin", async (t) => {

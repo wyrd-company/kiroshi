@@ -23,11 +23,14 @@ export function createPluginChecks({ plugins, agents, workerHost, changed, log =
   const answers = new Map();
   /** The checks that run now. */
   const running = new Map();
-  /** For each target, the plugins that it is still asked about. */
+  /** For each place, the plugins that it is still asked about. */
   const waiting = new Map();
   const stopped = new AbortController();
 
-  const keyOf = (target, pluginId) => `${targetKey(target)} ${pluginId}`;
+  /** An owner can let an Agent run beside another server, whose answers are its own. */
+  const placeOf = (target) => `${targetKey(target)} ${target.environmentId ?? ""}`;
+  const keyOf = (target, pluginId) => `${placeOf(target)} ${pluginId}`;
+  const versionOf = (pluginId) => plugins.getInstalledPlugin(pluginId)?.version;
   const checkOf = (pluginId) => plugins.getInstalledPlugin(pluginId)?.pinned.manifest.backend?.check;
   /** The version and the connection that an answer has to come from, or the target is asked again. */
   const sourceOf = (target, version) => `${version} ${target.kind === "controller" ? "" : agents.connectionOf(target.agentId)?.connectionId}`;
@@ -63,12 +66,16 @@ export function createPluginChecks({ plugins, agents, workerHost, changed, log =
     const inactive = whyInactive(target, pluginId);
     if (inactive) return { error: inactive };
     const plugin = plugins.getInstalledPlugin(pluginId);
+    if (!checkOf(pluginId)) return { error: { code: "unknown_operation", message: "This plugin declares no check." } };
     const { version } = plugin;
     const source = sourceOf(target, version);
     const outcome = await outcomeOn(target, plugin);
     // What was known stays when the plugin or the target left meanwhile, or when the check did not run to its end.
-    const error = whyInactive(target, pluginId) ?? (NOT_ASKED.has(outcome?.error?.code) ? outcome.error : undefined);
-    if (error) return { error };
+    const left = whyInactive(target, pluginId);
+    if (left) return { error: left };
+    // It answered for a version that was replaced meanwhile. Whoever waits gets the answer of the new one.
+    if (versionOf(pluginId) !== version) return check(target, pluginId);
+    if (NOT_ASKED.has(outcome?.error?.code)) return { error: outcome.error };
     if (outcome?.error) log("plugin-check-failed", { pluginId, target: targetKey(target), code: outcome.error.code });
     const result = outcome === undefined ? unknown("agent_protocol") : resultOf(outcome);
     const before = resultFor(target, pluginId, version);
@@ -77,30 +84,33 @@ export function createPluginChecks({ plugins, agents, workerHost, changed, log =
     return { result };
   }
 
-  /** Checks a target, or takes the answer of the check that runs there for the plugin already. */
+  /** Names a check that runs: of the version of a plugin that is installed now, on a target. */
+  const runOf = (target, pluginId) => `${keyOf(target, pluginId)} ${versionOf(pluginId)}`;
+
+  /** Checks a target, or takes the answer of the check that runs there for the same version already. */
   function check(target, pluginId) {
-    const key = keyOf(target, pluginId);
+    const key = runOf(target, pluginId);
     if (!running.has(key)) running.set(key, run(target, pluginId).finally(() => running.delete(key)));
     return running.get(key);
   }
 
   /** Whether a plugin is active on a target and did not answer since it is. */
-  const isDue = (target, pluginId, model) => !whyInactive(target, pluginId, model) && answers.get(keyOf(target, pluginId))?.source !== sourceOf(target, plugins.getInstalledPlugin(pluginId).version);
+  const isDue = (target, pluginId, model) => !whyInactive(target, pluginId, model) && answers.get(keyOf(target, pluginId))?.source !== sourceOf(target, versionOf(pluginId));
 
   /** Asks a target about one plugin after another. Whatever a check does there, it is one worker at a time. */
   async function askInTurn(target, line) {
-    waiting.set(targetKey(target), line);
+    waiting.set(placeOf(target), line);
     for (const pluginId of line) {
       line.delete(pluginId);
       try {
         // One that runs already may be for the connection before.
-        await running.get(keyOf(target, pluginId));
+        await running.get(runOf(target, pluginId));
         if (!stopped.signal.aborted && isDue(target, pluginId)) await check(target, pluginId);
       } catch (error) {
         log("plugin-check-failed", { pluginId, target: targetKey(target), message: error.message });
       }
     }
-    waiting.delete(targetKey(target));
+    waiting.delete(placeOf(target));
   }
 
   /** Asks each target about the plugins that are due there, and forgets those that left it. */
@@ -116,7 +126,7 @@ export function createPluginChecks({ plugins, agents, workerHost, changed, log =
         if (answers.has(key) && whyInactive(target, pluginId, model)) answers.get(key).source = null;
       }
       const due = checked.filter((pluginId) => isDue(target, pluginId, model));
-      const line = waiting.get(targetKey(target));
+      const line = waiting.get(placeOf(target));
       if (line) for (const pluginId of due) line.add(pluginId);
       else if (due.length > 0) void askInTurn(target, new Set(due));
     }

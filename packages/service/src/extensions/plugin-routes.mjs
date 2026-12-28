@@ -307,11 +307,9 @@ export function createPluginRoutes({
         ownerOf(contractCaller(request, "1.3"));
         if (!isApiValue("PluginCheckRequest", body)) throw malformed("Send a PluginCheckRequest: { target }.");
         installedPlugin(pluginId);
-        const refuse = (error) => new RequestError(apiErrorHttpStatus(error), error);
-        if (!checks.declaresCheck(pluginId)) throw refuse({ code: "unknown_operation", message: "This plugin declares no check." });
         const { target } = body;
         const { error, result } = await checks.check(target, pluginId);
-        if (error) throw refuse(error);
+        if (error) throw new RequestError(apiErrorHttpStatus(error), error);
         const agent = agents.getControllerModel().agents.find(({ agentId }) => agentId === target.agentId);
         return [200, { target: agent ? labeledAgentTarget(agent) : target, result }];
       },
