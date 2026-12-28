@@ -15,7 +15,7 @@ import { useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
-import { grantedRequired, missingAccess, needsRepair, savedSettings, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { grantedRequired, lockedSettingKeys, missingAccess, needsRepair, savedSettings, settingsSnapshot, shownConflicts, shownValues, suggestedSettingValue, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry.ts";
 import { ConflictList, same, SettingFieldRow } from "./settings-fields.tsx";
 import { Banner, leavePluginPage, PluginMark, pluginRoute, pluginSettings, RepairBanner } from "./settings-parts.tsx";
@@ -265,7 +265,14 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   }, []);
   // A mounted section draws the settings it manages itself.
   const managed = new Set(sections.flatMap((section) => (sectionStatus[section.qualifiedId] === "mounted" ? (section.manages ?? []) : [])));
-  const visible = fields.filter(([key]) => !managed.has(key));
+  const lockedKeys = lockedSettingKeys(configuration, pluginId);
+  const visible = fields.filter(([key]) => !managed.has(key) || lockedKeys.includes(key));
+  const suggestions = Object.fromEntries(visible.flatMap(([key, field]) => {
+    if (lockedKeys.includes(key) || Object.hasOwn(values, key) || unsaved.resetPlugin || unsaved.resets.includes(key)) return [];
+    const suggestion = suggestedSettingValue(field, activation.user);
+    return suggestion === undefined ? [] : [[key, suggestion] as const];
+  }));
+  const hasSuggestions = Object.keys(suggestions).length > 0;
   // A field shows its own conflicts.
   const others = conflicts.filter((conflict) => !visible.some(([key]) => key === conflict.setting));
   const resettable = isPersonal(layers, pluginId) && !unsaved.resetPlugin;
@@ -273,21 +280,26 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   return (
     <SettingsSection title="Settings" data-kiroshi-settings-of={pluginId}>
       {visible.map(([key, field]) => {
-        const active = inUse[key];
+        const locked = lockedKeys.includes(key);
+        const active = Object.hasOwn(inUse, key) ? inUse[key] : undefined;
+        const suggested = Object.hasOwn(suggestions, key);
+        const value = Object.hasOwn(values, key) ? values[key] : undefined;
         const changed = Object.hasOwn(unsaved.settings, key) || unsaved.resets.includes(key);
         return (
           <SettingFieldRow
             key={key}
             settingKey={key}
             schema={field}
-            value={values[key]}
+            value={locked ? active : suggested ? suggestions[key] : value}
+            locked={locked}
+            suggested={suggested}
             source={Object.hasOwn(saved.sources, key) ? saved.sources[key] : undefined}
             severalLayers={layers.length > 1}
             inUse={same(active, saved.settings[key]) ? null : { value: active }}
             unsaved={changed || unsaved.resetPlugin}
             conflicts={conflicts.filter((conflict) => conflict.setting === key)}
             disabled={disabled}
-            onChange={(value) => void controls.edit(pluginId, { settings: { [key]: value } })}
+            onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: suggested || stage === true })}
             onReset={
               Object.hasOwn(unsaved.settings, key) || (isPersonal(layers, pluginId, key) && !unsaved.resets.includes(key) && !unsaved.resetPlugin)
                 ? () => void controls.edit(pluginId, { resets: [key] })
@@ -312,15 +324,17 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
           }
         />
       ) : null}
-      {draft ? (
+      {draft || hasSuggestions ? (
         <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4" data-kiroshi-draft={pluginId}>
           <p role="status" className="min-w-0 flex-1 basis-60 text-xs text-muted-foreground">
-            {draft.conflicts.length > 0 ? "Not saved. Change the marked settings, then save." : (draft.message ?? "These changes are not saved yet.")}
+            {draft?.conflicts.length ? "Not saved. Change the marked settings, then save." : (draft?.message ?? (hasSuggestions ? "Save changes to keep the suggested details." : "These changes are not saved yet."))}
           </p>
-          <Button size="sm" variant="outline" onClick={() => controls.discard(pluginId)}>
-            Discard draft
-          </Button>
-          <Button size="sm" disabled={disabled} onClick={() => void controls.save(pluginId)}>
+          {draft ? (
+            <Button size="sm" variant="outline" onClick={() => controls.discard(pluginId)}>
+              Discard draft
+            </Button>
+          ) : null}
+          <Button size="sm" disabled={disabled} onClick={() => void controls.save(pluginId, suggestions)}>
             {together ? "Save changes to all plugins" : "Save changes"}
           </Button>
         </div>

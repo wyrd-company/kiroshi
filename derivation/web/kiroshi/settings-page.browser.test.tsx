@@ -52,6 +52,9 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     off: new Set(["deploy-status"]),
     layers: [] as { id: string; name: string; plugins: Record<string, { enabled: boolean; settings?: Record<string, unknown> }> }[],
     conflicts: [] as unknown[],
+    teamSettings: {} as Record<string, Record<string, unknown>>,
+    locked: {} as Record<string, readonly string[]>,
+    validate: (_layers: { plugins: Record<string, { settings?: Record<string, unknown> }> }[]): readonly unknown[] => [],
     /** Plugins with a bundle that this window loads from the page's own server. */
     bundles: {} as Record<string, string>,
     /** The servers of this window that wait to be connected. */
@@ -62,9 +65,17 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
   };
   const configuration = () => {
     const effective = Object.fromEntries(world.plugins.map(({ pluginId }) => [pluginId, { enabled: !world.off.has(pluginId), settings: {} as Record<string, unknown>, provenance: { enabled: null, settings: {} } }]));
+    const basePlugins = Object.fromEntries(Object.entries(world.teamSettings).map(([id, settings]) => [id, { enabled: !world.off.has(id), settings }]));
+    for (const [id, entry] of Object.entries(basePlugins)) Object.assign(effective[id]!, entry);
     for (const layer of world.layers) for (const [id, entry] of Object.entries(layer.plugins)) Object.assign(effective[id]!, { enabled: entry.enabled, settings: { ...effective[id]!.settings, ...entry.settings } });
+    for (const [id, keys] of Object.entries(world.locked)) {
+      for (const key of keys) {
+        if (Object.hasOwn(world.teamSettings[id] ?? {}, key)) effective[id]!.settings[key] = world.teamSettings[id]![key];
+        else delete effective[id]!.settings[key];
+      }
+    }
     return {
-      base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } } },
+      base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: basePlugins } }, latest: { locked: world.locked } },
       session: { latestBaseRevision: 1, rolledBack: false },
       personal: { revision: world.revision, layers: world.layers },
       schemas: Object.fromEntries(world.plugins.map(({ pluginId, configuration: declared }) => [pluginId, declared])),
@@ -83,10 +94,13 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
     if (pathname === "/api/auth/sign-out") return json({});
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [], waitingServers: world.waiting });
     if (pathname === "/api/plugins") return json({ plugins: world.plugins });
-    if (pathname === "/api/configuration/preview") return json({ conflicts: [] });
-    if (pathname === "/api/configuration/personal") {
+    if (pathname === "/api/configuration/preview" || pathname === "/api/configuration/personal") {
+      const { layers } = JSON.parse(String(init?.body)) as { layers: typeof world.layers };
+      const conflicts = world.validate(layers);
+      if (pathname.endsWith("/preview")) return json({ conflicts });
+      if (conflicts.length > 0) return json({ error: { message: "The settings are not valid.", conflicts } }, 422);
       world.conflicts = [];
-      world.layers = (JSON.parse(String(init?.body)) as { layers: typeof world.layers }).layers;
+      world.layers = layers;
       world.revision += 1;
       return json({ configuration: configuration() });
     }
@@ -515,4 +529,160 @@ it("shows the line in the sidebar only while there is a sign-in to start", async
   await signIn();
   await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
   expect(line()).toBeNull();
+});
+
+const IDENTITY = "commit-identity";
+const IDENTITY_PATH = `/settings/plugins/${IDENTITY}`;
+const KEY_HINT = "Paste the public key from the file that ends in .pub.";
+const identity = {
+  pluginId: IDENTITY,
+  version: "1.0.0",
+  packageName: "@northwind/commit-identity",
+  hasFrontend: false,
+  access: { required: [], optional: [] },
+  userGrants: [],
+  trust: { revokedAt: null },
+  assignedTargets: [onController],
+  configuration: {
+    title: "Commit Identity",
+    description: "Use your own details when you commit from a thread.",
+    settings: {
+      name: { type: "string", title: "Name", own: true, suggest: "account.name" },
+      email: { type: "string", title: "Default email", own: true, suggest: "account.email", format: "email" },
+      address: { type: "string", title: "Documentation address", format: "uri" },
+      sshKey: { type: "string", title: "SSH public key", own: true, format: "multiline", pattern: "ssh-ed25519 \\S+( .*)?", patternHint: KEY_HINT },
+      aliases: { type: "object", title: "Email overrides", entries: { key: { title: "Owner or host" }, value: { title: "Email", format: "email" } } },
+      projects: { type: "array", title: "Projects", items: { type: "object", properties: {
+        project: { type: "string", title: "Project" },
+        retries: { type: "integer", title: "Retries" },
+        verify: { type: "boolean", title: "Verify commits" },
+        mode: { type: "string", title: "Mode", enum: ["Automatic", "Manual"] },
+      } } },
+      policy: { type: "boolean", title: "Always sign commits" },
+      mode: { type: "string", title: "When to choose an identity", enum: ["On open", "Manually"] },
+    },
+  },
+};
+
+async function signInWithIdentity() {
+  await signIn({ plugins: [identity] });
+  controller.world.teamSettings = { [IDENTITY]: { policy: true, mode: "On open" } };
+  controller.world.locked = { [IDENTITY]: ["policy"] };
+  controller.world.layers = [{ id: "personal", name: "Personal", plugins: { [IDENTITY]: { enabled: true, settings: { policy: false, mode: "Manually" } } } }];
+}
+
+const identityValues = () => controller.world.layers.at(-1)?.plugins[IDENTITY]?.settings;
+const writes = () => controller.world.requests.filter((request) => request.startsWith("PUT /api/configuration/personal"));
+
+it("shows account suggestions without storing them and saves them together only on request", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const name = screen.getByRole("textbox", { name: "Name", exact: true });
+  await expect.element(name).toHaveValue("Ana Lee");
+  await expect.element(screen.getByRole("textbox", { name: "Default email" })).toHaveValue("ana@example.com");
+  await expect.element(screen.getByText("From your sign-in.").first()).toBeVisible();
+  expect(writes()).toHaveLength(0);
+  await name.fill("  Ana Rivera  ");
+  await userEvent.tab();
+  await expect.element(name).toHaveValue("Ana Rivera");
+  expect(writes()).toHaveLength(0);
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()).toMatchObject({ name: "Ana Rivera", email: "ana@example.com" }));
+  expect(writes()).toHaveLength(1);
+});
+
+it("shows a current lock as the team's effective value and undoes an unlocked personal change", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const locked = screen.getByText("Set by your team", { exact: true });
+  await expect.element(locked).toBeVisible();
+  const row = locked.element().closest("[data-kiroshi-setting]")!;
+  expect(row.textContent).toContain("On");
+  expect(row.querySelector("input, button, textarea, [role=switch]")).toBeNull();
+  const undo = screen.getByRole("button", { name: "Undo my change: When to choose an identity" });
+  await expect.element(undo).toBeVisible();
+  await undo.click();
+  await expect.element(screen.getByText("Your team's choice", { exact: true })).toBeVisible();
+  expect(identityValues()).toEqual({ policy: false });
+});
+
+it("checks text formats and a whole-value pattern, keeps the Controller message at the field, and trims pasted text", async () => {
+  await signInWithIdentity();
+  const problems = { email: "Enter an email address.", address: "Enter an address with its scheme.", sshKey: KEY_HINT };
+  controller.world.validate = (layers) => {
+    const values = layers.at(-1)?.plugins[IDENTITY]?.settings ?? {};
+    return Object.entries(problems).filter(([key]) => typeof values[key] === "string" && values[key].startsWith("bad"))
+      .map(([setting, message]) => ({ code: "invalid_setting_value", layerName: "Personal", pluginId: IDENTITY, setting, message }));
+  };
+  await using screen = await openSettings(IDENTITY_PATH);
+  const email = screen.getByRole("textbox", { name: "Default email" });
+  const address = screen.getByRole("textbox", { name: "Documentation address" });
+  const key = screen.getByRole("textbox", { name: "SSH public key" });
+  await email.fill("bad address");
+  await userEvent.tab();
+  await address.fill("bad address");
+  await userEvent.tab();
+  await key.fill("bad prefix ssh-ed25519 AAAA sample");
+  await userEvent.tab();
+
+  await expect.element(screen.getByRole("alert").filter({ hasText: KEY_HINT })).toBeVisible();
+  for (const [setting, message] of Object.entries(problems)) {
+    const row = screen.container.querySelector(`[data-kiroshi-setting="${setting}"]`)!;
+    expect(row.querySelector("[role=alert]")?.textContent).toContain(message);
+    expect(row.querySelector("[aria-invalid=true]")).not.toBeNull();
+  }
+  expect(key.element().tagName).toBe("TEXTAREA");
+  expect(writes()).toHaveLength(0);
+  // The Controller also refuses the draft if a person tries to save it.
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.element(screen.getByRole("alert").filter({ hasText: KEY_HINT })).toBeVisible();
+  expect(identityValues()).toEqual({ policy: false, mode: "Manually" });
+
+  await email.fill("  ana@work.example  ");
+  await userEvent.tab();
+  await address.fill("  https://example.com/docs  ");
+  await userEvent.tab();
+  await key.fill("  ssh-ed25519 AAAA sample\n");
+  await userEvent.tab();
+  await screen.getByRole("button", { name: "Save changes", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()).toMatchObject({
+    email: "ana@work.example", address: "https://example.com/docs", sshKey: "ssh-ed25519 AAAA sample",
+  }));
+});
+
+it("adds, renames and removes a row in an object with named text entries", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  await screen.getByRole("button", { name: "Add an entry to Email overrides" }).click();
+  const host = screen.getByRole("textbox", { name: "Owner or host", exact: true });
+  const email = screen.getByRole("textbox", { name: "Email", exact: true });
+  await host.fill("northwind");
+  await email.fill("ana@northwind.example");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({ northwind: "ana@northwind.example" }));
+  await host.fill("git.example.com");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({ "git.example.com": "ana@northwind.example" }));
+  await screen.getByRole("button", { name: "Remove git.example.com from Email overrides" }).click();
+  await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({}));
+});
+
+it("edits scalar members in each array item as a group and removes only the chosen item", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const add = screen.getByRole("button", { name: "Add an item to Projects" });
+  await add.click();
+  await add.click();
+  const project = screen.getByRole("textbox", { name: "Project, item 1" });
+  await project.fill("Northwind");
+  await userEvent.keyboard("{Enter}");
+  const retries = screen.getByRole("textbox", { name: "Retries, item 1" });
+  await retries.fill("3");
+  await userEvent.keyboard("{Enter}");
+  await screen.getByRole("switch", { name: "Verify commits, item 1" }).click();
+  await screen.getByRole("combobox", { name: "Mode, item 1" }).click();
+  await screen.getByRole("option", { name: "Manual", exact: true }).click();
+  await vi.waitFor(() => expect(identityValues()?.projects).toEqual([{ project: "Northwind", retries: 3, verify: true, mode: "Manual" }, {}]));
+  await screen.getByRole("button", { name: "Remove item 2 from Projects" }).click();
+  await vi.waitFor(() => expect(identityValues()?.projects).toEqual([{ project: "Northwind", retries: 3, verify: true, mode: "Manual" }]));
 });

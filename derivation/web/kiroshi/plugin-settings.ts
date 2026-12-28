@@ -3,12 +3,14 @@
 // write, unsaved drafts, permission grants, and the host calls and scope of each plugin's
 // `settings-section`. Every write goes through `PUT /api/configuration/personal`.
 import type { ActiveTarget, SettingsSnapshot, SettingsUpdateOptions, SettingsUpdateResult } from "../frontend-extensions/index.ts";
-import { KiroshiOperationError, type LiveActivationController } from "./activation.ts";
+import type { StringFormat } from "../setting-text.ts";
+import { KiroshiOperationError, type KiroshiUser, type LiveActivationController } from "./activation.ts";
 import { applyEdit, editedParts, isEmptyEdit, mergeEdits, NO_EDIT, RESET_PART, settleEdit, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
 
 export interface SettingItemSchema {
   readonly type: "string" | "number" | "integer" | "boolean" | "array" | "object";
   readonly enum?: readonly unknown[];
+  readonly properties?: Readonly<Record<string, SettingSchema>>;
 }
 
 export interface SettingSchema extends SettingItemSchema {
@@ -21,6 +23,15 @@ export interface SettingSchema extends SettingItemSchema {
   readonly minItems?: number;
   readonly maxItems?: number;
   readonly items?: SettingItemSchema;
+  readonly own?: boolean;
+  readonly suggest?: "account.name" | "account.email";
+  readonly format?: StringFormat;
+  readonly pattern?: string;
+  readonly patternHint?: string;
+  readonly entries?: {
+    readonly key: { readonly title: string };
+    readonly value: { readonly title: string; readonly format?: StringFormat };
+  };
 }
 
 export interface PluginSchema {
@@ -41,7 +52,10 @@ export interface Conflict {
 
 /** The parts of `GET /api/configuration` this page reads. */
 export interface ConfigurationView {
-  readonly base: { readonly target: { readonly revision: number; readonly layer: ConfigurationLayer } };
+  readonly base: {
+    readonly target: { readonly revision: number; readonly layer: ConfigurationLayer };
+    readonly latest?: { readonly locked?: Readonly<Record<string, readonly string[]>> };
+  };
   readonly session: {
     readonly latestBaseRevision: number;
     readonly rolledBack: boolean;
@@ -120,8 +134,9 @@ export interface PluginSettingsController {
   follow(): () => void;
   reload(): Promise<void>;
   /** Saves at once, or adds to the plugin's draft while it has one or conflicts need repair. */
-  edit(pluginId: string, change: Partial<PluginEdit>): Promise<void>;
-  save(pluginId: string): Promise<void>;
+  edit(pluginId: string, change: Partial<PluginEdit>, options?: { readonly stage?: boolean }): Promise<void>;
+  /** Saves drafts and any still-unset suggestions the user was shown. */
+  save(pluginId: string, suggestions?: Readonly<Record<string, string>>): Promise<void>;
   discard(pluginId: string): void;
   /** Approves permissions for the user, or takes the approval back, all in one request. */
   setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<void>;
@@ -159,6 +174,18 @@ export function savedSettings(configuration: ConfigurationView, pluginId: string
   add(base.target.layer, "base", base.target.revision);
   for (const layer of personal.layers) add(layer, "personal", personal.revision);
   return { settings, sources };
+}
+
+/** Current locks apply even while the rest of the configuration is rolled back. */
+export function lockedSettingKeys(configuration: ConfigurationView, pluginId: string): readonly string[] {
+  const locked = configuration.base.latest?.locked;
+  return locked && Object.hasOwn(locked, pluginId) ? locked[pluginId]! : [];
+}
+
+/** The account's suggestion for an unset field, never part of the saved settings by itself. */
+export function suggestedSettingValue(schema: SettingSchema, user: Pick<KiroshiUser, "name" | "email"> | null): string | undefined {
+  if (!schema.own || !schema.suggest || !user) return undefined;
+  return (schema.suggest === "account.name" ? user.name : user.email)?.trim() || undefined;
 }
 
 /** Every plugin the configuration names, whether its settings are in use or were refused. */
@@ -434,11 +461,11 @@ export function createPluginSettings(activation: LiveActivationController): Plug
 
     reload,
 
-    async edit(pluginId, change) {
+    async edit(pluginId, change, { stage = false } = {}) {
       const edit = mergeEdits(NO_EDIT, change);
       clock += 1;
       for (const part of editedParts(edit)) editedAt.set(`${pluginId}/${part}`, clock);
-      if (state.drafts[pluginId] || needsRepair(state.configuration)) {
+      if (stage || state.drafts[pluginId] || needsRepair(state.configuration)) {
         const conflicts = shownConflicts(state, pluginId);
         addToDraft(pluginId, change, { conflicts, message: null });
         await preview();
@@ -471,11 +498,15 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       if (joined) await preview();
     },
 
-    async save(pluginId) {
+    async save(pluginId, suggestions = {}) {
       const session = sessionSequence;
       await enqueue(async () => {
         // A write before this one can have changed or settled the drafts.
-        if (session !== sessionSequence) return;
+        if (session !== sessionSequence || state.configuration === null) return;
+        const { settings, unsaved } = shownValues(state, pluginId);
+        const locked = lockedSettingKeys(state.configuration, pluginId);
+        const missing = Object.entries(suggestions).filter(([key]) => !Object.hasOwn(settings, key) && !locked.includes(key) && !unsaved.resets.includes(key));
+        if (missing.length > 0) addToDraft(pluginId, { settings: Object.fromEntries(missing) });
         const saved = savedTogether(pluginId).flatMap((id) => (state.drafts[id] ? [[id, state.drafts[id].edit] as const] : []));
         if (saved.length === 0) return;
         const began = clock;

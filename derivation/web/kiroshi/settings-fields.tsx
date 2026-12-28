@@ -1,6 +1,6 @@
 // One native settings row for each setting a plugin's schema declares.
-import { PlusIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { LockIcon, PlusIcon, XIcon } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { Button, InlineButton } from "../../components/ui/button";
@@ -10,6 +10,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
+import { FORMAT_RULES, wholeValue } from "../setting-text.ts";
 import type { Conflict, LayerSource, SettingItemSchema, SettingSchema } from "./plugin-settings.ts";
 
 interface FieldProps {
@@ -19,7 +20,7 @@ interface FieldProps {
   readonly value: unknown;
   readonly disabled: boolean;
   readonly invalid: boolean;
-  readonly onChange: (value: unknown) => void;
+  readonly onChange: (value: unknown, stage?: boolean) => void;
 }
 
 const show = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
@@ -50,8 +51,8 @@ function limits(schema: SettingSchema): string | null {
   return range(schema.minimum, schema.maximum, "") ?? range(schema.minLength, schema.maxLength, " characters") ?? range(schema.minItems, schema.maxItems, " items");
 }
 
-function SwitchField({ label, value, disabled, onChange }: FieldProps) {
-  return <Switch aria-label={label} disabled={disabled} checked={value === true} onCheckedChange={(checked) => onChange(checked)} />;
+function SwitchField({ label, value, disabled, invalid, onChange }: FieldProps) {
+  return <Switch aria-label={label} aria-invalid={invalid || undefined} disabled={disabled} checked={value === true} onCheckedChange={(checked) => onChange(checked)} />;
 }
 
 function ScalarField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
@@ -76,6 +77,59 @@ function ScalarField({ label, schema, value, disabled, invalid, onChange }: Fiel
       />
       {error ? <p role="alert" className="text-xs text-destructive-foreground">{error}</p> : null}
     </div>
+  );
+}
+
+/** Values that need a correction stay in the form's draft and get the Controller's preview message. */
+function refusesText(schema: SettingSchema, value: string): boolean {
+  const format = schema.format && FORMAT_RULES[schema.format];
+  if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? Infinity)) return true;
+  if (format && !format.pattern.test(value)) return true;
+  return schema.pattern !== undefined && !wholeValue(schema.pattern).test(value);
+}
+
+function TextField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+  const saved = value === undefined ? "" : show(value);
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const next = text.trim();
+    if (next !== saved) onChange(next, refusesText(schema, next));
+  };
+  const common = {
+    size: "sm" as const,
+    "aria-label": label,
+    "aria-invalid": invalid || undefined,
+    disabled,
+    spellCheck: false,
+  };
+  if (schema.format === "multiline") {
+    return (
+      <Textarea
+        {...common}
+        rows={3}
+        value={draft ?? saved}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          if (draft !== null) commit(draft);
+          setDraft(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && draft !== null) {
+            event.stopPropagation();
+            setDraft(null);
+          }
+        }}
+      />
+    );
+  }
+  return (
+    <DraftInput
+      {...common}
+      className="w-full @min-[32rem]/settings-row:w-72"
+      inputMode={schema.format === "email" ? "email" : schema.format === "uri" ? "url" : "text"}
+      value={saved}
+      onCommit={commit}
+    />
   );
 }
 
@@ -191,13 +245,197 @@ function JsonField({ label, schema, value, disabled, invalid, onChange }: FieldP
   );
 }
 
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
+  readonly names: NonNullable<SettingSchema["entries"]>;
+  readonly entry: readonly [string, unknown] | undefined;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly invalid: boolean;
+  readonly rename: (key: string, value: string) => boolean;
+  readonly remove: () => void;
+}) {
+  const keyId = useId();
+  const valueId = useId();
+  const keyInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (entry === undefined) keyInput.current?.focus();
+  }, [entry]);
+  const [draft, setDraft] = useState<readonly [string, string] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const key = draft?.[0] ?? entry?.[0] ?? "";
+  const text = draft?.[1] ?? (entry === undefined ? "" : show(entry[1]));
+  const set = (next: readonly [string, string]) => {
+    setDraft(next);
+    setProblem(null);
+  };
+  const commit = () => {
+    if (draft === null) return;
+    const name = draft[0].trim();
+    const value = draft[1].trim();
+    if (name === "") {
+      if (entry !== undefined || value !== "") setProblem(`Enter a value for “${names.key.title}”.`);
+    } else if (entry !== undefined || value !== "" || !names.value.format || names.value.format === "multiline") {
+      if (rename(name, value)) setDraft(null);
+      else setProblem("Use a different name. This one is already in the list.");
+    }
+  };
+  const valueProps = {
+    id: valueId, value: text, disabled, size: "sm" as const, spellCheck: false,
+    "aria-invalid": invalid || undefined,
+  };
+  return (
+    <div
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 @min-[25rem]/settings-row:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) commit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          commit();
+        }
+        if (event.key === "Escape" && draft !== null) {
+          event.stopPropagation();
+          setDraft(null);
+          setProblem(null);
+        }
+      }}
+    >
+      <div className="col-start-1 flex min-w-0 flex-col gap-1">
+        <label htmlFor={keyId} className="text-xs">{names.key.title}</label>
+        <Input
+          ref={keyInput}
+          id={keyId}
+          size="sm"
+          spellCheck={false}
+          value={key}
+          disabled={disabled}
+          aria-invalid={!!problem || undefined}
+          aria-describedby={problem ? `${keyId}-error` : undefined}
+          onChange={(event) => set([event.target.value, text])}
+        />
+      </div>
+      <div className="col-start-1 flex min-w-0 flex-col gap-1 @min-[25rem]/settings-row:col-start-2">
+        <label htmlFor={valueId} className="text-xs">{names.value.title}</label>
+        {names.value.format === "multiline" ? (
+          <Textarea {...valueProps} rows={2} onChange={(event) => set([key, event.target.value])} />
+        ) : (
+          <Input {...valueProps} inputMode={names.value.format === "email" ? "email" : names.value.format === "uri" ? "url" : "text"} onChange={(event) => set([key, event.target.value])} />
+        )}
+      </div>
+      <Button type="button" size="icon-sm" variant="ghost-muted" aria-label={key ? `Remove ${key} from ${label}` : `Remove new entry from ${label}`} disabled={disabled} onClick={remove}>
+        <XIcon className="size-4" />
+      </Button>
+      {problem ? <p id={`${keyId}-error`} className="col-span-full text-xs text-destructive-foreground" role="alert">{problem}</p> : null}
+    </div>
+  );
+}
+
+function EntriesField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+  const names = schema.entries!;
+  const entries = Object.entries(record(value));
+  const [adding, setAdding] = useState(false);
+  const rename = (previous: string | undefined, key: string, text: string): boolean => {
+    if (key !== previous && entries.some(([name]) => name === key)) return false;
+    const row = [key, text] as const;
+    const next = previous === undefined ? [...entries, row] : entries.map((entry) => entry[0] === previous ? row : entry);
+    onChange(Object.fromEntries(next), refusesText({ type: "string", ...(names.value.format && { format: names.value.format }) }, text));
+    return true;
+  };
+  return (
+    <div className="space-y-3 pb-2">
+      {entries.map((entry) => (
+        <EntryRow
+          key={entry[0]}
+          names={names}
+          entry={entry}
+          label={label}
+          disabled={disabled}
+          invalid={invalid}
+          rename={(key, text) => rename(entry[0], key, text)}
+          remove={() => onChange(Object.fromEntries(entries.filter(([key]) => key !== entry[0])))}
+        />
+      ))}
+      {adding ? (
+        <EntryRow
+          names={names}
+          entry={undefined}
+          label={label}
+          disabled={disabled}
+          invalid={invalid}
+          rename={(key, text) => {
+            if (!rename(undefined, key, text)) return false;
+            setAdding(false);
+            return true;
+          }}
+          remove={() => setAdding(false)}
+        />
+      ) : (
+        <Button type="button" size="sm" variant="outline" aria-label={`Add an entry to ${label}`} disabled={disabled} onClick={() => setAdding(true)}>
+          <PlusIcon /> Add an entry
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ItemGroupsField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+  const items: readonly unknown[] = Array.isArray(value) ? value : [];
+  const members = Object.entries(schema.items!.properties!);
+  return (
+    <div className="space-y-3 pb-2">
+      {items.map((item, index) => (
+        <fieldset key={index} className="min-w-0 space-y-2 rounded-md border p-2.5">
+          <legend className="px-1 text-xs font-medium">{`Item ${index + 1}`}</legend>
+          {members.map(([key, rules]) => {
+            const memberLabel = rules.title ?? key;
+            const fields = record(item);
+            const { Field } = fieldFor(rules);
+            const hint = [rules.description, limits(rules), rules.patternHint].filter(Boolean).join(" ");
+            return (
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2" key={key}>
+                <div className="min-w-0 grow basis-24 wrap-anywhere text-sm">
+                  <p>{memberLabel}</p>
+                  {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+                </div>
+                <Field
+                  label={`${memberLabel}, item ${index + 1}`}
+                  schema={rules}
+                  value={Object.hasOwn(fields, key) ? fields[key] : undefined}
+                  disabled={disabled}
+                  invalid={invalid}
+                  onChange={(next, stage) => onChange(items.with(index, { ...fields, [key]: next }), stage)}
+                />
+              </div>
+            );
+          })}
+          <Button type="button" size="sm" variant="ghost-muted" aria-label={`Remove item ${index + 1} from ${label}`} disabled={disabled} onClick={() => onChange(items.filter((_, at) => index !== at))}>
+            <XIcon className="size-4" /> Remove item
+          </Button>
+        </fieldset>
+      ))}
+      <Button type="button" size="sm" variant="outline" aria-label={`Add an item to ${label}`} disabled={disabled} onClick={() => onChange([...items, {}])}>
+        <PlusIcon /> Add an item
+      </Button>
+    </div>
+  );
+}
+
 const isScalar = (type: string | undefined): boolean => type === "string" || type === "number" || type === "integer";
 
 /** The editor for a setting: beside its title when it is one value, below it when it is a list or JSON. */
 function fieldFor(schema: SettingSchema): { readonly Field: (props: FieldProps) => ReactNode; readonly below: boolean } {
   if (schema.enum !== undefined) return { Field: ChoiceField, below: false };
   if (schema.type === "boolean") return { Field: SwitchField, below: false };
+  if (schema.type === "string" && (schema.format || schema.pattern !== undefined || schema.suggest)) {
+    return { Field: TextField, below: schema.format === "multiline" };
+  }
   if (isScalar(schema.type)) return { Field: ScalarField, below: false };
+  if (schema.entries) return { Field: EntriesField, below: true };
+  if (schema.items?.properties) return { Field: ItemGroupsField, below: true };
   if (schema.type === "array" && (schema.items?.enum !== undefined || isScalar(schema.items?.type))) return { Field: ListField, below: true };
   return { Field: JsonField, below: true };
 }
@@ -223,6 +461,8 @@ export function SettingFieldRow({
   severalLayers,
   inUse,
   unsaved,
+  locked = false,
+  suggested = false,
   conflicts,
   disabled,
   onChange,
@@ -234,15 +474,30 @@ export function SettingFieldRow({
   /** What applies instead of the saved value while layers need repair, or null when the saved value does. */
   readonly inUse: { readonly value: unknown } | null;
   readonly unsaved: boolean;
+  readonly locked?: boolean;
+  readonly suggested?: boolean;
   readonly conflicts: readonly Conflict[];
   /** Absent when the user has nothing of their own to reset. */
   readonly onReset: (() => void) | undefined;
 }) {
   const label = schema.title ?? settingKey;
   const { Field, below } = fieldFor(schema);
+  if (locked) {
+    return (
+      <SettingsRow
+        title={label}
+        description={schema.description}
+        data-kiroshi-setting={settingKey}
+        status={<span className="inline-flex items-center gap-1" data-kiroshi-setting-source=""><LockIcon aria-hidden="true" className="size-3" /> Set by your team</span>}
+      >
+        <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm" dir="auto">{value === undefined ? "Not set" : typeof value === "boolean" ? value ? "On" : "Off" : show(value)}</p>
+        <ConflictList conflicts={conflicts} />
+      </SettingsRow>
+    );
+  }
   const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={conflicts.length > 0} onChange={onChange} />;
-  const from = unsaved ? "Not saved yet" : source ? sourceLabel(source, severalLayers) : null;
-  const description = [schema.description, limits(schema)].filter(Boolean).join(" ");
+  const from = unsaved ? "Not saved yet" : suggested ? "From your sign-in." : source ? sourceLabel(source, severalLayers) : null;
+  const description = [schema.description, schema.own && "Only you can set this.", limits(schema), schema.patternHint].filter(Boolean).join(" ");
   return (
     <SettingsRow
       title={label}
