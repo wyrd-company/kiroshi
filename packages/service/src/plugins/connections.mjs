@@ -128,6 +128,11 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
 
   const actionsOf = ({ name, pluginId, allowedActions }) => (pluginId === undefined ? allowedActions : (declaredBy(pluginId).get(name)?.actions ?? []));
   const rulesOf = (connection) => rulesIn(connection.pluginId === undefined ? connection : (declaredBy(connection.pluginId).get(connection.name) ?? {}));
+  /**
+   * Whether calls on a connection carry its credential. A plugin's pinned version says so for its own
+   * connections. A credential that is kept for one that declares none stays kept, and is neither read nor sent.
+   */
+  const takesCredential = (connection) => connection.pluginId === undefined || declaredBy(connection.pluginId).get(connection.name)?.credential === true;
 
   /** Why a connection does not serve a call as everything is now, or undefined when it does. */
   function unserved(connection, pluginId, action, { origin, place }) {
@@ -182,18 +187,21 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       return refusal(`Destination for connection \`${input.connection}\` is not permitted by service policy.`);
     }
     let bearerToken;
-    if (secrets.describe(conn.credential) !== null) {
+    if (takesCredential(conn) && secrets.describe(conn.credential) !== null) {
       const read = await secrets.read("connections", conn.name, conn.credential).then((value) => ({ value }), (error) => ({ error }));
       // While OpenBao answered, an owner may have changed the address along with the credential.
       if (connections.get(input.connection) !== conn) return authorize(pluginId, input, begun);
       // An update of the plugin may have changed what its connection serves, and the person what they allow.
       const since = unserved(conn, pluginId, input.action, begun);
       if (since !== undefined) return refusal(since);
-      if (read.error) {
-        log("connection-credential-unreadable", { name: conn.name, message: read.error.message });
-        return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
+      // The update may also have dropped the credential, and then neither it nor a failed read counts.
+      if (takesCredential(conn)) {
+        if (read.error) {
+          log("connection-credential-unreadable", { name: conn.name, message: read.error.message });
+          return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
+        }
+        bearerToken = read.value;
       }
-      bearerToken = read.value;
     }
     return {
       ok: true,

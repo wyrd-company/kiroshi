@@ -150,6 +150,60 @@ test("a call follows the connection as it is once its credential is read", async
   assert.match(await callDuring(NAME, async () => declare(undefined)), /is not allowed/u, "a version that no longer declares it");
 });
 
+test("a plugin's connection has a credential only while the pinned version declares one, and keeps it meanwhile", async (t) => {
+  const { bao, installed, connections, saved } = await open(t);
+  await enter(connections, "old");
+  const kept = saved().credential;
+  const declare = (rules) => (installed["example.tracker"] = { connections: [{ ...manifest.connections[0], ...rules }] });
+  const ask = () => connections.authorize("example.tracker", { connection: NAME, action: "list" }, { origin: () => "person", place: "controller" });
+  /** What a call takes along, and whether OpenBao was asked for it. */
+  const taken = async () => {
+    const asked = bao.requests.length;
+    const { authorization } = await ask();
+    return [authorization.url, authorization.bearerToken, authorization.signed === true, bao.requests.length > asked];
+  };
+  // The token is retired, as the version that follows needs none, with signed calls or without.
+  bao.deleteLatest(PLACE);
+  assert.equal((await ask()).outcome.error.code, "backend_failed");
+  for (const signed of [true, false]) {
+    declare({ credential: false, signed });
+    assert.deepEqual(await taken(), ["https://old.example/", undefined, signed, false]);
+  }
+  // It stays stored, also when an owner saves another address, and a version that asks for one again gets it.
+  await connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://new.example/" });
+  assert.deepEqual(saved().credential, kept);
+  bao.write(PLACE, { credential: "put back" });
+  declare({});
+  assert.deepEqual(await taken(), ["https://new.example/", "put back", false, true]);
+  // An owner can still take it away, also while none is declared.
+  declare({ credential: false });
+  await connections.setOfPlugin(OWNER, "example.tracker", "issues", { url: "https://new.example/", credential: null });
+  assert.equal(saved().credential, undefined);
+});
+
+test("a call leaves without the credential when the plugin stops declaring one while it is read", async (t) => {
+  const { bao, installed, connections } = await open(t);
+  await enter(connections, "old");
+  const declare = (credential) => (installed["example.tracker"] = { connections: [{ ...manifest.connections[0], credential }] });
+  /** What a call gets when the plugin is updated while OpenBao is asked for the credential. */
+  const updatedMeanwhile = async () => {
+    declare(true);
+    let isAsked = false;
+    bao.onRequest = async () => {
+      isAsked = true;
+      declare(false);
+    };
+    const answer = await call(connections);
+    bao.onRequest = async () => {};
+    assert.ok(isAsked);
+    return [answer.ok, answer.authorization?.bearerToken];
+  };
+  assert.deepEqual(await updatedMeanwhile(), [true, undefined]);
+  // Then it does not matter either that the secret cannot be read.
+  bao.deleteLatest(PLACE);
+  assert.deepEqual(await updatedMeanwhile(), [true, undefined]);
+});
+
 test("a call of a plugin on an Agent is signed or ends when an owner changes signing while its credential is read", async (t) => {
   const bao = await startOpenBao();
   t.after(() => bao.close());
