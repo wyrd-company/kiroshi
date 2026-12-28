@@ -493,6 +493,25 @@ describe("the settings controller", () => {
     assert.equal(server.requests.length, seen, "a closed page loads nothing");
   });
 
+  test("settings followers share one reload and stop following only after the last one leaves", async () => {
+    const { settings, activation, server, stop } = await start();
+    const stopSearch = settings.follow();
+    const seen = server.requests.length;
+    server.revision = 2;
+    activation.changed();
+    await until(() => settings.getState().configuration.personal.revision === 2);
+    assert.equal(server.requests.length - seen, 2, "load configuration and installed plugins once");
+
+    stop();
+    server.revision = 3;
+    activation.changed();
+    await until(() => settings.getState().configuration.personal.revision === 3);
+    stopSearch();
+    const afterSearch = server.requests.length;
+    activation.changed();
+    assert.equal(server.requests.length, afterSearch);
+  });
+
   test("a base grant covers its scoped access", () => {
     const access = { required: ["config.read", "connection.call:issues"], optional: ["state.read"] };
     assert.deepEqual(missingAccess({ access, userGrants: [] }), access.required);

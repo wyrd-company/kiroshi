@@ -388,6 +388,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
   }
 
   let followers = 0;
+  let stopFollowing: (() => void) | null = null;
   let lastStatus: string | null = null;
   activation.subscribe(sync);
   sync();
@@ -418,12 +419,16 @@ export function createPluginSettings(activation: LiveActivationController): Plug
 
     follow() {
       followers += 1;
-      const stop = activation.onServiceChange(() => void reload());
-      // The first one loads, and the changes it follows keep the others current.
-      if (followers === 1 && lastStatus === "signed-in") void reload();
+      if (followers === 1) {
+        stopFollowing = activation.onServiceChange(reload);
+        if (lastStatus === "signed-in") void reload();
+      }
       return () => {
         followers -= 1;
-        stop();
+        if (followers === 0) {
+          stopFollowing?.();
+          stopFollowing = null;
+        }
       };
     },
 
