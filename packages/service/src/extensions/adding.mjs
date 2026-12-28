@@ -1,13 +1,15 @@
 // Adding a plugin in one request: the owner's trust in a staged release and its pin, where it runs,
-// who uses it and the owner's own permissions, as one change.
+// who uses it and the owner's own permissions, as one change. Removing one is one change as well:
+// where it ran, what the team decided for it, and the plugin itself.
 //
-// The change touches four records, so it is written whole to `adding.json` before the first of them
+// Each touches several records, so it is written whole to `adding.json` before the first of them
 // and applied without a pause. A Controller that stops before that file is complete has changed
 // nothing, and one that stops after it completes the change when it starts. When a save fails
 // without a stop, the next request to add completes the change, and so does any other change of
-// these records before its own, which fails when that is not possible. The placement is written
+// these records before its own, which fails when that is not possible. Adding writes the placement
 // last, so an assignment at the change's revision says that everything was applied. Its entry in
-// the history keeps the result under the owner's request ID.
+// the history keeps the result under the owner's request ID. Removing takes the plugin away last,
+// and doing any of its steps again changes nothing.
 import { join } from "node:path";
 
 import { addPlugin, placeOptions, refusal } from "@wyrd-company/kiroshi-service-contract";
@@ -26,16 +28,31 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
   const file = join(dir, ADDING_FILE);
   let last = Promise.resolve();
 
-  function apply(change) {
-    const { owner, result } = change.placement.entry;
+  function applyAdded(change) {
+    const { owner, kind, result } = change.placement.entry;
     if (agents.getControllerModel().revision < result.revision) {
       plugins.installRecord(change.plugin);
       const { required } = change.plugin.releases[change.plugin.version].manifest.access;
       if (required.length > 0) plugins.grantUserAccess(owner, { userId: owner.userId, pluginId: result.pluginId, access: required });
       configuration.publish(change.base);
-      agents.commitAdded(change.placement);
+      agents.commitPlacement(change.placement);
+      agents.syncAfterPluginMutation(owner, kind, result.pluginId);
       log("plugin-added", { owner: owner.userId, pluginId: result.pluginId, version: result.version, revision: result.revision, baseRevision: result.baseRevision });
     }
+  }
+
+  function applyRemoved({ base, placement }) {
+    const { owner, kind, revision, change: { pluginId } } = placement.entry;
+    if (agents.getControllerModel().revision < revision) agents.commitPlacement(placement);
+    if (base !== null) configuration.publish(base);
+    plugins.uninstallRecord(pluginId);
+    agents.syncAfterPluginMutation(owner, kind, pluginId);
+    log("plugin-removed", { owner: owner.userId, pluginId });
+  }
+
+  function apply(change) {
+    if (change.placement.entry.kind === "plugin.remove") applyRemoved(change);
+    else applyAdded(change);
     deleteRecord(file);
   }
 
@@ -82,7 +99,8 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       if (!(error instanceof PluginLifecycleError)) throw error;
       refuse(refusal("invalid_package", [first.result.pluginId], error.message));
     }
-    // Other changes went on in between. From here on nothing waits.
+    // Other changes went on in between, and a removal can have stopped half way. From here on nothing waits.
+    recover();
     const { staged, result, state } = decide(user, callerKind, request);
     const { userId, name = null, email = null, subject } = user;
     const change = {
@@ -115,6 +133,13 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
 
   return {
     recover,
+
+    /** Removes the plugin that `placement` is without, with what the team decided for it, as one change. */
+    remove(user, placement) {
+      const change = { base: configuration.withoutPlugin(user, placement.entry.change.pluginId), placement };
+      writeRecord(file, change);
+      apply(change);
+    },
 
     /** Where a staged plugin can run and what it exposes there, with the revisions that a request to add it names. */
     review(user, stagedId) {

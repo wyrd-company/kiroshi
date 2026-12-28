@@ -350,7 +350,6 @@ export function createPluginRoutes({
       async (request, [pluginId]) => {
         const { user } = authenticate(request);
         await agents.applyOwnerChange(user, { change: { kind: "plugin.remove", pluginId } });
-        agents.syncAfterPluginMutation(user, "plugin.remove", pluginId);
         return [200, { removed: pluginId }];
       },
     ],

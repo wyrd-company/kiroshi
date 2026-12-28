@@ -62,7 +62,7 @@ const historySummary = (entry) => ({
  * - `log` records structured service events (never secrets or tokens).
  * - `manifestSchemas` returns the installed plugins' own `kiroshi.configuration` schemas by plugin ID.
  * - `installed` returns the ID of every installed plugin, also of those without settings.
- * - `completeAdding` completes an unfinished Add before a base revision is published, or throws.
+ * - `completeAdding` completes an unfinished Add or removal before a base revision is published, or throws.
  */
 export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}), installed = () => Object.keys(manifestSchemas()), completeAdding = () => {} }) {
   const file = join(dir, CONFIGURATION_FILE);
@@ -247,22 +247,23 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     },
 
     /**
-     * Publishes a revision without what an owner decided for a plugin that is being removed. Only an
-     * installed plugin is required or locked or has owner settings, so the next publish would be refused.
+     * The next team base revision without what an owner decided for a plugin that is being removed, or
+     * null when nothing was. Only an installed plugin is required or locked or has owner settings, so
+     * with it the next publish would be refused. It is not published yet.
      */
-    forgetPlugin(user, pluginId) {
+    withoutPlugin(user, pluginId) {
       const current = latestBase();
       const decided = ["required", "locked", "owner"].filter((decision) => Object.hasOwn(current[decision] ?? {}, pluginId));
-      if (decided.length === 0) return;
+      if (decided.length === 0) return null;
       const without = ({ [pluginId]: _removed, ...others }) => others;
-      publish({
+      return {
         ...current,
         ...Object.fromEntries(decided.map((decision) => [decision, without(current[decision])])),
         revision: current.revision + 1,
         publishedAt: new Date(clock()).toISOString(),
         publishedBy: publisherOf(user),
         summary: `Removed ${pluginId}`,
-      });
+      };
     },
 
     /** Latest published team base revision number. */

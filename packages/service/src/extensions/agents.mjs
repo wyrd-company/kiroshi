@@ -113,6 +113,7 @@ export function createAgents({
   combined = false,
   localAgentKeyFile = null,
   completeAdding = () => {},
+  removePlugin = () => {},
   heartbeatMs = AGENT_HEARTBEAT_MS,
   handshakeMs = DEFAULT_HANDSHAKE_MS,
   pairTimeoutMs = DEFAULT_PAIR_TIMEOUT_MS,
@@ -1110,12 +1111,11 @@ export function createAgents({
       return stored.changeHistory.find(({ kind, owner, result }) => kind === "plugin.add" && owner.userId === userId && result.requestId === requestId)?.result;
     },
 
-    /** Writes where an added plugin runs, with the change's entry in the history, and tells every target. A save that fails leaves the records in memory as they are on the disk. */
-    commitAdded({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
+    /** Writes where plugins run once one was added or removed, with the change's entry in the history. A save that fails leaves the records in memory as they are on the disk. */
+    commitPlacement({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
       const next = { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach, changeHistory: [...stored.changeHistory, entry] };
       writeRecord(agentsFile, { ...stored, ...next });
       Object.assign(stored, next);
-      this.syncAfterPluginMutation(entry.owner, entry.kind, entry.pluginId);
     },
 
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
@@ -1249,8 +1249,7 @@ export function createAgents({
         if (outcome.result.outcome !== "applied") return outcome.result;
 
         // The plugin manager checks what the contract's rules do not know, and moves a pin before
-        // the new assignment revision is written. A removed plugin goes after it: a Controller that
-        // stops in between then has a plugin it runs nowhere, and never a policy without its plugin.
+        // the new assignment revision is written.
         if (pluginsBridge) {
           if (request.change.kind === "plugin.pin") {
             pluginsBridge.pinVersion(user, {
@@ -1266,6 +1265,13 @@ export function createAgents({
         }
 
         const after = outcome.state;
+        // A removal also changes the installed plugins and the team settings, as one change with the assignment.
+        if (request.change.kind === "plugin.remove") {
+          const { revision, policies, bindings, confirmedPlaces, confirmedReach } = after;
+          removePlugin(user, { policies, bindings, confirmedPlaces, confirmedReach, entry: { revision, kind: request.change.kind, change: request.change, owner: activityOwner(user), at: new Date(clock()).toISOString(), exposure: [] } });
+          log("change-applied", { kind: request.change.kind, revision, user: user.userId });
+          return outcome.result;
+        }
         const revokedAgents = [];
         const reidentifiedAgents = [];
 
@@ -1303,7 +1309,6 @@ export function createAgents({
           exposure: request.change.kind === "placement.confirm" ? [request.change] : (request.confirm ?? []),
         });
         saveAgents();
-        if (request.change.kind === "plugin.remove") pluginsBridge?.removePlugin(user, { pluginId: request.change.pluginId, policies: stored.policies });
 
         for (const { agent, wasApproved } of revokedAgents) {
           // Mark the Agent's active invocations revoked BEFORE ending pairings so pairing-ended

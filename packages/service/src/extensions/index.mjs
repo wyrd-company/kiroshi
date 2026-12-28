@@ -62,7 +62,7 @@ export function createExtensions({
   const resolvedSecretProvider = clientSecretProvider ?? (secretSource ? createSecretProvider(secretSource, { name: "oidc.client-secret", clock }) : null);
   // The plugin manager starts after configuration, which reads its schemas only when it answers a request.
   let plugins;
-  // Every other change of the records that adding a plugin writes completes an unfinished Add first.
+  // Every other change of the records that adding and removing a plugin write completes an unfinished one of those first.
   let adding;
   const completeAdding = () => adding.recover();
   const configuration = createConfiguration({ dir, completeAdding, log, manifestSchemas: () => plugins.configurationSchemas(), installed: () => plugins.listInstalledPlugins().map(({ pluginId }) => pluginId) });
@@ -82,7 +82,7 @@ export function createExtensions({
     ...(discover ? { discover } : {}),
   });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
-  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, completeAdding, log, ...agentOptions });
+  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, completeAdding, removePlugin: (user, placement) => adding.remove(user, placement), log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
   const controllerWorkerHost = createWorkerHost({
@@ -98,7 +98,6 @@ export function createExtensions({
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
-    forgetConfiguration: (owner, pluginId) => configuration.forgetPlugin(owner, pluginId),
     completeAdding,
     log,
   });

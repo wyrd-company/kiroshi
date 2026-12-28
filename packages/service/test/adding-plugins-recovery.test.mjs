@@ -11,20 +11,21 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
   const here = await world(t);
   const first = await here.start();
   const owner = await here.session(first, "owner-1", "Ana");
-  const directory = writePlugin(here.scratch, "1.0.0");
+  const configuration = { settings: { label: { type: "string" }, name: { type: "string", own: true } }, ownerSettings: { project: { type: "string" } } };
+  const directory = writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } });
   const before = await records(first, owner);
   await here.stop(first);
   const empty = join(here.scratch, "empty");
   cpSync(first.state, empty, { recursive: true });
 
   /** Runs one request on a copy of a store, stopped before each of its writes in turn, and reads what the next start finds. */
-  const atEveryStop = async (template, prepare, removed) => {
+  const atEveryStop = async (template, prepare, read = records) => {
     const outcomes = [];
     for (let count = 0; ; count += 1) {
       const state = mkdtempSync(join(here.scratch, "run-"));
       const controller = await here.again({ state, port: first.port, from: template });
       const send = await prepare(controller);
-      const writes = stopWritesAfter(count, { removed });
+      const writes = stopWritesAfter(count, { removed: ["adding.json"] });
       let answer;
       try {
         answer = await send(controller);
@@ -33,7 +34,7 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
         writes.restore();
       }
       const next = await here.again(controller);
-      outcomes.push({ stopped: writes.stopped(), passed: writes.passed, status: answer.status, records: await records(next, owner), repeated: await send(next), once: await records(next, owner) });
+      outcomes.push({ stopped: writes.stopped(), passed: writes.passed, status: answer.status, records: await read(next, owner), repeated: await send(next), once: await read(next, owner) });
       await here.stop(next);
       if (writes.stopped() === null) return { outcomes, state };
     }
@@ -42,7 +43,7 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
   const { outcomes: adding, state: added } = await atEveryStop(empty, async (controller) => {
     const request = requestFor(await stage(controller, owner, { kind: "local", directory }), "add-1");
     return (running) => add(running, owner, request);
-  }, ["adding.json"]);
+  });
   const complete = { pins: [[PLUGIN, "1.0.0", ["config.read"]]], bindings: ["managed-1:everywhere"], revision: before.revision + 1, base: [1, { [PLUGIN]: true }], added: 1 };
   const result = { requestId: "add-1", pluginId: PLUGIN, version: "1.0.0", revision: before.revision + 1, baseRevision: 1 };
   for (const { stopped, passed, status, ...outcome } of adding) {
@@ -76,9 +77,44 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
     await here.stop(next);
   }
 
-  const { outcomes: removing } = await atEveryStop(added, async () => (running) => running.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner }));
-  const gone = ({ pins, bindings }) => [pins, bindings];
-  const found = Object.fromEntries(removing.map(({ stopped, records: left }) => [stopped, gone(left)]));
-  assert.deepEqual([found["agents.json"], found["plugins.json"], found.null], [[complete.pins, complete.bindings], [complete.pins, []], [[], []]], "a plugin can be left that runs nowhere, and never a policy without its plugin");
-  for (const { stopped, once } of removing) assert.deepEqual(gone(once), [[], []], `removed again after a stop before ${stopped}`);
+  // The plugin that is removed is required, and has a lock and an owner's value.
+  const decided = { required: { [PLUGIN]: { settings: ["name"], first: true } }, locked: { [PLUGIN]: ["label"] }, owner: { [PLUGIN]: { project: "KIR" } } };
+  const controller = await here.again({ state: join(here.scratch, "required"), port: first.port, from: added });
+  const { layer } = (await controller.api("configuration", { session: owner })).body.base.latest;
+  assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, layer, ...decided } })).status, 201);
+  await here.stop(controller);
+  const remove = (running) => running.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner });
+  const read = async (running) => {
+    const { pins, bindings } = await records(running, owner);
+    const { required, locked, owner: values } = (await running.api("configuration", { session: owner })).body.base.latest;
+    return { pins, bindings, decided: { required, locked, owner: values } };
+  };
+  const [everything, nothing] = [{ pins: complete.pins, bindings: complete.bindings, decided }, { pins: [], bindings: [], decided: { required: {}, locked: {}, owner: {} } }];
+  const { outcomes: removing } = await atEveryStop(controller.state, async () => remove, read);
+  for (const { stopped, passed, status, records: left, once } of removing) {
+    assert.equal(status, stopped === null ? 200 : 500, stopped);
+    assert.deepEqual(left, passed.includes("adding.json") ? nothing : everything, `stopped before ${stopped}`);
+    assert.deepEqual(once, nothing, `removed again after a stop before ${stopped}`);
+  }
+  const parts = ["agents.json", "configuration.json", "plugins.json"];
+  assert.deepEqual(removing.map(({ stopped }) => stopped), ["adding.json", ...parts, "jobs.json", "removal of adding.json", null], "it was stopped before each part");
+
+  // After a full disk failed one save, the next change completes the removal without a restart.
+  for (const file of parts) {
+    const failing = await here.again({ state: join(here.scratch, `removing-${file}`), port: first.port, from: controller.state });
+    const writes = stopWritesAfter(Infinity, { before: file });
+    try {
+      assert.equal((await remove(failing)).status, 500);
+      assert.equal(writes.stopped(), file);
+    } finally {
+      writes.restore();
+    }
+    assert.deepEqual(await pinned(failing), [["1.0.0", ["config.read"]]], `memory is as the disk after ${file} was not saved`);
+    assert.equal((await remove(failing)).body.error.reason, "unknown_plugin", "it is gone by the time the request is read again");
+    assert.deepEqual(await read(failing), nothing);
+    await here.stop(failing);
+    const next = await here.again(failing);
+    assert.deepEqual(await read(next), nothing, `started again after ${file} was not saved at first`);
+    await here.stop(next);
+  }
 });

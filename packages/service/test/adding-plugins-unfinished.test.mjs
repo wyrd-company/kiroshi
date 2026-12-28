@@ -1,11 +1,11 @@
 // What an owner changes after a save failed while adding a plugin, and before the request is sent again.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { add, PLUGIN, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
-import { installLocalPlugin } from "./support/policy-helpers.mjs";
+import { installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
 test("an unfinished Add is completed before another change, which is kept", async (t) => {
@@ -144,4 +144,34 @@ test("an unfinished Add is completed before another change, which is kept", asyn
       await here.stop(controller);
     });
   }
+});
+
+test("a removal that failed half way while another plugin was being added is completed first", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const session = await here.session(controller, "owner-1", "Ana");
+  const send = async (directory, requestId, use) => add(controller, session, requestFor(await stage(controller, session, { kind: "local", directory }), requestId, "everywhere", use));
+  assert.equal((await send(writePlugin(here.scratch, "1.0.0"), "add-1", "required")).status, 201);
+
+  // The Controller loads the other plugin's code until the test lets it go on.
+  const [loading, loaded] = ["loading", "loaded"].map((name) => join(here.scratch, name));
+  const load = `import { existsSync, writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(loading)}, "");\nwhile (!existsSync(${JSON.stringify(loaded)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`;
+  const other = await stage(controller, session, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { name: "@example/other", pluginId: "example.other", load }) });
+  const adding = add(controller, session, requestFor(other, "add-2"));
+  await waitFor(() => existsSync(loading), { label: "the Controller loads the other plugin" });
+  const writes = stopWritesAfter(Infinity, { before: "plugins.json" });
+  try {
+    assert.equal((await controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session })).status, 500);
+    assert.equal(writes.stopped(), "plugins.json");
+  } finally {
+    writes.restore();
+  }
+  writeFileSync(loaded, "");
+  // What the owner read before the removal is out of date.
+  const late = await adding;
+  assert.deepEqual([late.status, late.body.error?.reason], [409, "revision_conflict"], JSON.stringify(late.body));
+  const left = async () => (await controller.api("plugins", { session })).body.plugins.map(({ pluginId }) => pluginId);
+  assert.deepEqual(await left(), []);
+  assert.equal((await send(writePlugin(here.scratch, "1.0.0", { name: "@example/other", pluginId: "example.other" }), "add-3")).status, 201);
+  assert.deepEqual(await left(), ["example.other"]);
 });

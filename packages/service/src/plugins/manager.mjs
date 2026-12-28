@@ -156,7 +156,6 @@ export function createPluginManager({
   onAccessRevoked = null,
   onTrustRevoked = null,
   configurationConflicts = () => [],
-  forgetConfiguration = () => {},
   completeAdding = () => {},
 }) {
   if (!controllerRuntime || typeof controllerRuntime.hostApi !== "string") {
@@ -387,6 +386,18 @@ export function createPluginManager({
     pinEpoch += 1;
   }
 
+  /**
+   * Takes a plugin's record and its files away. Doing it again changes nothing. Memory follows the
+   * disk, so a save that fails leaves the plugin installed.
+   */
+  function uninstallRecord(pluginId) {
+    const { [pluginId]: _removed, ...plugins } = pluginStore.plugins;
+    writeRecord(pluginsFile, { plugins });
+    pluginStore.plugins = plugins;
+    pinEpoch += 1;
+    rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
+  }
+
   function clearStagedEntry(stagedId) {
     const entry = staged.get(stagedId);
     if (!entry) return;
@@ -554,6 +565,7 @@ export function createPluginManager({
     loadStagedBackend,
     trustedRecord,
     installRecord,
+    uninstallRecord,
 
     /**
      * Phase 2 (owner-only): trusts and pins a staged package release. Recomputes runtime transitions
@@ -817,12 +829,7 @@ export function createPluginManager({
     removePlugin(actor, { pluginId, policies = [] } = {}) {
       assertOwner(actor, "remove an installed plugin");
       assertRemovable({ pluginId, policies });
-      // First, because the team settings can require only what is installed.
-      forgetConfiguration(actor, pluginId);
-      delete pluginStore.plugins[pluginId];
-      pinEpoch += 1;
-      savePlugins();
-      rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
+      uninstallRecord(pluginId);
       log("plugin-removed", { owner: actor.userId, pluginId });
       return { removed: pluginId };
     },

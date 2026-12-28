@@ -34,6 +34,8 @@ Send the result's `source`, `packageName` and `version` to `POST /api/plugins/st
 
 The change touches `plugins.json`, `grants.json`, `configuration.json` and `agents.json`. The Controller first keeps the package's tarballs and writes the whole change to `<state>/controller/adding.json`, then writes the four records without a pause, the placement last, and deletes the file. When it finds the file at startup, it completes the change before it validates its plugins or listens. A Controller that stops before the file is written has changed nothing. When a save fails while the Controller goes on running, sending the request again completes the change. Any other change of these records completes it first as well, and fails without changing anything when that is not possible. The change's entry in the history keeps the result under the owner's request ID, which answers a repeated request.
 
+Removing a plugin works the same way. The change says where plugins run without it and holds the team base without what an owner decided for it. The Controller writes it to `adding.json`, then writes `agents.json`, `configuration.json` and `plugins.json`, the plugin last, and deletes the file. So a plugin is installed with its placement, requirement, locks and owner settings, or all of them are gone.
+
 A plugin with only a browser bundle has a placement like any other, which decides who loads the bundle. No code of it runs on a target, so placing it exposes nothing, an Agent receives no package for it, and only its host API range counts as a runtime requirement.
 
 ## Owner trust, user grants and actual OS account access
