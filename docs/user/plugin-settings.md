@@ -76,6 +76,7 @@ A plugin with no `frontend` gets the same page. The settings stay editable while
 | `number`, `integer` | `minimum`, `maximum` | Number field |
 | `array` of `string`, `number` or `integer` | `minItems`, `maxItems` | List with add and remove |
 | `array` whose `items` declare `enum` | `minItems`, `maxItems` | List with a menu of those values to add. It keeps their order and can repeat one |
+| `array` of `boolean` | `minItems`, `maxItems` | The same list, with a menu of **On** and **Off** |
 | `array` of objects whose `items` declare `properties` | `minItems`, `maxItems` | Labelled fields grouped by item |
 | `object` with `entries` | | Paired inputs for text keys and values |
 | Other arrays and objects | `minItems`, `maxItems` for an array | JSON editor |

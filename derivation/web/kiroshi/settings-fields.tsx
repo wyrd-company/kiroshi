@@ -26,6 +26,8 @@ interface FieldProps {
 }
 
 const show = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
+/** An item of a list. A switch is on or off. */
+const showItem = (value: unknown): string => (typeof value === "boolean" ? (value ? "On" : "Off") : show(value));
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** Who chose a value. The layer's name helps only people who keep several. */
@@ -167,7 +169,7 @@ function ItemPicker({ label, choices, disabled, invalid, onAdd }: Pick<FieldProp
       <SelectPopup align="start" alignItemWithTrigger={false}>
         {choices.map((choice, index) => (
           <SelectItem key={show(choice)} value={String(index)}>
-            {show(choice)}
+            {showItem(choice)}
           </SelectItem>
         ))}
       </SelectPopup>
@@ -218,9 +220,10 @@ function useCollectionRows<Value>(source: unknown, values: readonly Value[], ide
   };
 }
 
-/** A list in its own order: known values come from a picker, others are typed. */
+/** A list in its own order: known values, and On and Off, come from a picker, others are typed. */
 function ListField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
-  const { type, enum: choices } = schema.items!;
+  const { type, enum: declared } = schema.items!;
+  const choices = declared ?? (type === "boolean" ? [true, false] : undefined);
   const { rows, allocate, track } = useCollectionRows<unknown>(value, Array.isArray(value) ? value : [], JSON.stringify);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -243,8 +246,8 @@ function ListField({ label, schema, value, disabled, invalid, onChange }: FieldP
         <ul aria-label={label} className="flex flex-wrap gap-1.5">
           {rows.map(({ id, value: item }) => (
             <li key={id} className="flex items-center gap-1 rounded-md border bg-muted/40 ps-2 text-xs">
-              <span className="max-w-64 truncate">{show(item)}</span>
-              <Button size="icon-micro" variant="ghost-muted" disabled={disabled} aria-label={`Remove ${show(item)}`} onClick={() => change(rows.filter((row) => row.id !== id))}>
+              <span className="max-w-64 truncate">{showItem(item)}</span>
+              <Button size="icon-micro" variant="ghost-muted" disabled={disabled} aria-label={`Remove ${showItem(item)}`} onClick={() => change(rows.filter((row) => row.id !== id))}>
                 <XIcon className="size-3" />
               </Button>
             </li>
@@ -550,7 +553,7 @@ function fieldFor(schema: SettingSchema): { readonly Field: (props: FieldProps) 
   if (isScalar(schema.type)) return { Field: ScalarField, below: false };
   if (schema.entries) return { Field: EntriesField, below: true };
   if (schema.type === "array") {
-    if (schema.items?.enum !== undefined || isScalar(schema.items?.type)) return { Field: ListField, below: true };
+    if (schema.items?.enum !== undefined || schema.items?.type === "boolean" || isScalar(schema.items?.type)) return { Field: ListField, below: true };
     if (schema.items?.properties) return { Field: ItemGroupsField, below: true };
   }
   return { Field: JsonField, below: true };

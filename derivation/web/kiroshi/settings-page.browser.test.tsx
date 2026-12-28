@@ -563,6 +563,7 @@ const identity = {
         mode: { type: "string", title: "Mode", enum: ["Automatic", "Manual"] },
       } } },
       topics: { type: "array", title: "Topics", items: { type: "string" } },
+      checks: { type: "array", title: "Checks", items: { type: "boolean" } },
       policy: { type: "boolean", title: "Always sign commits" },
       mode: { type: "string", title: "When to choose an identity", enum: ["On open", "Manually"] },
     },
@@ -778,6 +779,22 @@ it("removes only the selected occurrence of a repeated scalar item", async () =>
   await vi.waitFor(() => expect(identityValues()?.topics).toEqual(["Build", "Deploy"]));
   await expect.element(entries.first()).toBeVisible();
   expect(entries.first().element()).toBe(second);
+});
+
+it("adds switches to a list as On and Off, in their order, and removes one by its place", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const add = screen.getByRole("combobox", { name: "Add to Checks" });
+  for (const choice of ["Off", "On", "Off"]) {
+    await add.click();
+    await screen.getByRole("option", { name: choice, exact: true }).click();
+  }
+  await vi.waitFor(() => expect(identityValues()?.checks).toEqual([false, true, false]));
+  const items = () => [...document.querySelectorAll('[data-kiroshi-setting="checks"] li')].map((item) => item.textContent);
+  expect(items()).toEqual(["Off", "On", "Off"]);
+  await screen.getByRole("button", { name: "Remove Off", exact: true }).first().click();
+  await vi.waitFor(() => expect(identityValues()?.checks).toEqual([true, false]));
+  expect(items()).toEqual(["On", "Off"]);
 });
 
 it("edits scalar members in each array item as a group and removes only the chosen item", async () => {
