@@ -13,7 +13,7 @@ import "../../index.css";
 import { AlertDialog, AlertDialogClose, AlertDialogPopup, AlertDialogTitle } from "../../components/ui/alert-dialog";
 import { render } from "../../../test/render";
 import { dispatchMenuAction, registerCommands, registerMenuAction } from "../../shortcuts/dispatcher";
-import { activation, announce, CODE, controller, ID, KEY, plugin, startOver } from "./setup.fixture.ts";
+import { activation, announce, CODE, controller, ended, ID, KEY, plugin, startOver } from "./setup.fixture.ts";
 import { pluginSettings } from "./settings-parts.tsx";
 import { KiroshiPopoutCover, KiroshiSetup } from "./setup-first.tsx";
 
@@ -287,6 +287,108 @@ it("takes a Controller that hangs for one that does not answer, on every step", 
   release();
   releaseActivation();
   await expect.element(page.getByRole("textbox", { name: "SSH public key" })).toHaveValue(KEY);
+});
+
+/** Everything that happens to a request when the Controller is away. The last five are what a gateway before it says. */
+const SILENCES: Record<string, (signal?: AbortSignal | null) => Response | Promise<Response>> = {
+  "no network": () => Promise.reject(new TypeError("Failed to fetch")),
+  "a request that hangs": ended,
+  "a 502 with a page": () => new Response("<h1>Bad Gateway</h1>", { status: 502, headers: { "Content-Type": "text/html" } }),
+  "a 503 without a body": () => new Response(null, { status: 503 }),
+  "a 504 in JSON": () => new Response('{"message":"Endpoint request timed out"}', { status: 504, headers: { "Content-Type": "application/json" } }),
+  "an answer that is cut off": () => new Response('{"revision":1,"plugins":[', { headers: { "Content-Type": "application/json" } }),
+  "a page of somebody else": () => new Response("<!doctype html><title>Back soon</title>", { headers: { "Content-Type": "text/html" } }),
+};
+
+it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what was typed on every step: %s", async (kind, silence) => {
+  const userId = `eva-${Object.keys(SILENCES).indexOf(kind)}`;
+  await startOver((world) => {
+    Object.assign(world, { required: { [ID]: setFirst }, signInRequired: true });
+    Object.assign(world.user, { userId, name: "Eva Sand", email: "eva@example.com" });
+  }, { signedIn: false });
+  await using _screen = await showWindow();
+  using watched = watchGaps();
+  using _hurried = hurry();
+  using stops = new DisposableStack();
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  stops.defer(() => open.mockRestore());
+  /** From now on, the named requests get this instead of an answer, and all others an answer. */
+  const silent = (...names: string[]) => (controller.world.instead = Object.fromEntries(names.map((name) => [name, silence])));
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  const back = async () => {
+    silent();
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect.element(goOn()).not.toBeInTheDocument();
+  };
+
+  silent("kiroshi-config.json");
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(goOn()).toBeVisible();
+  // A press that nobody answers either does not take the way out away.
+  silent("kiroshi-config.json", "sign-in");
+  await signIn.click();
+  await expect.element(signIn).not.toHaveAttribute("aria-disabled");
+  await expect.element(goOn()).toBeVisible();
+  silent("sign-in");
+  await signIn.click();
+  await expect.element(signIn).not.toHaveAttribute("aria-disabled");
+  await expect.element(goOn()).toBeVisible();
+  await back();
+
+  await signIn.click();
+  await page.getByRole("button", { name: /Enter a code/u }).click();
+  const code = page.getByRole("textbox", { name: "Code from the browser" });
+  await code.fill(CODE);
+  silent("attempt");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(goOn()).toBeVisible();
+  await expect.element(code).toHaveValue(CODE);
+  await back();
+  await code.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(heading("Continue as Eva Sand?")).toBeVisible();
+
+  // What the person has to do is not known yet.
+  silent("activation", "configuration", "plugins");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect.element(goOn()).toBeVisible();
+  silent("configuration");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByText("The plugins could not be loaded")).toBeVisible();
+  await expect.element(goOn()).toBeVisible();
+  await back();
+
+  // The form is open. Its list, what it saves and what it allows fail, one after another.
+  const key = page.getByRole("textbox", { name: "SSH public key" });
+  await key.fill(KEY);
+  silent("plugins");
+  announce("configuration");
+  await expect.element(goOn()).toBeVisible();
+  await expect.element(key).toHaveValue(KEY);
+  expect(watched.gaps).toEqual([]);
+  await goOn().click();
+  await uncovered();
+  silent();
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(key).toHaveValue(KEY);
+  for (const name of ["personal", "grants"]) {
+    // Alone, the form says so.
+    silent(name);
+    await finish().click();
+    await expect.element(page.getByText("The Kiroshi service could not be reached.")).toBeVisible();
+    expect(isOpen()).toBe(true);
+    await activation.refresh();
+    await expect.element(finish()).toBeEnabled();
+    silent(name, "activation");
+    await finish().click();
+    await expect.element(goOn()).toBeVisible();
+    await expect.element(key).toHaveValue(KEY);
+    await back();
+    await expect.element(finish()).toBeEnabled();
+  }
+  await finish().click();
+  await uncovered();
+  expect(controller.settingsOf(ID)).toMatchObject({ sshPublicKey: KEY });
 });
 
 it("lets no answer from before a change undo it", async () => {

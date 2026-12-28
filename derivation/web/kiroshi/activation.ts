@@ -459,14 +459,24 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     lastError: null,
   });
 
-  /** Sends one request to the Controller. Rejects when the whole answer does not come, or not in time. */
+  /**
+   * Sends one request to the Controller. Rejects when the whole answer does not come, not in time, or not from the
+   * Controller: while that is away, a gateway before it can answer with an error or a page of its own. The Controller
+   * answers with a JSON object, and gives a code with each failure of its own.
+   */
   async function send(url: URL | string, init: RequestInit, limited = true): Promise<{ readonly ok: boolean; readonly status: number; readonly type: string; readonly body: unknown }> {
     const response = await doFetch!(url, limited ? { ...init, signal: AbortSignal.timeout(answerMs) } : init);
     const body: unknown = await response.json().catch((error: unknown) => {
       if (error instanceof SyntaxError) return null;
       throw error;
     });
-    return { ok: response.ok, status: response.status, type: response.headers?.get?.("content-type") ?? "", body };
+    const { ok, status } = response;
+    const type = response.headers?.get?.("content-type") ?? "";
+    const failure = (body as { readonly error?: { readonly code?: unknown } } | null)?.error;
+    // The signed configuration is a file, and a folder without Kiroshi answers for it with a page.
+    const own = status >= 500 ? typeof failure?.code === "string" : (typeof body === "object" && body !== null) || (url === configUrl && !type.includes("json"));
+    if (!own) throw new TypeError(`The Kiroshi Controller did not answer (HTTP ${status}).`);
+    return { ok, status, type, body };
   }
 
   function emitState(patch: Partial<LiveActivationState>): void {
@@ -978,8 +988,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   async function discoverConfig(): Promise<{ readonly answered: boolean; readonly config: ServiceConfiguration | null }> {
     if (!doFetch) return { answered: true, config: null };
     try {
-      const { ok, status, type, body } = await send(configUrl, { cache: "no-store" });
-      return { answered: status < 500, config: ok && (!type || type.includes("json")) && isServiceConfiguration(body) ? body : null };
+      const { ok, type, body } = await send(configUrl, { cache: "no-store" });
+      return { answered: true, config: ok && (!type || type.includes("json")) && isServiceConfiguration(body) ? body : null };
     } catch {
       return { answered: false, config: null };
     }

@@ -480,6 +480,61 @@ test("a Controller that hangs is one that does not answer, and a late failure do
   assert.deepEqual([state().unanswered, state().outdated], [false, false]);
 });
 
+test("only the Controller itself starts, ends or refuses a session, and no gateway before it", async (t) => {
+  const service = await startController(t);
+  const desktop = installDesktop(t);
+  let window = await desktop.open(service);
+  await signIn(window);
+  await window.activation.confirmAccount(true);
+  const { session } = desktop.kept(service);
+  window.close();
+  const says = (status, type, body) => () => new Response(body, { status, headers: { "Content-Type": type } });
+  const gateways = [
+    says(502, "text/html", "<h1>Bad Gateway</h1>"),
+    says(503, "text/plain", ""),
+    says(504, "application/json", '{"message":"Endpoint request timed out"}'),
+    says(401, "text/html", "<!doctype html><title>Sign in to the network</title>"),
+    says(200, "text/html", "<!doctype html><title>Back soon</title>"),
+    says(200, "application/json", '{"user":{"name":'),
+  ];
+  for (const gateway of gateways) {
+    let silent = "/auth/session";
+    window = await desktop.open(service, { answer: async (url, send) => (silent && url.endsWith(silent) ? gateway() : send()) });
+    const { activation, state } = window;
+    assert.deepEqual([state().status, desktop.kept(service).session], ["reconnecting", session]);
+    await waitFor(() => state().status === "signed-in", { label: "the session is taken up again" });
+    // The activation is what says that a window with a session gets no answer.
+    silent = "/frontend/activation";
+    await activation.refresh();
+    assert.deepEqual([state().status, desktop.kept(service).session], ["reconnecting", session]);
+    window.close();
+  }
+
+  window = await desktop.open(service);
+  await window.activation.signOut();
+  window.close();
+  let silent = null;
+  window = await desktop.open(service, { answer: async (url, send) => (silent?.path.test(url) ? silent.gateway() : send()) });
+  const { activation, state } = window;
+  for (const gateway of gateways) {
+    silent = { gateway, path: /\/auth\/sign-in$/u };
+    await activation.beginSignIn();
+    assert.deepEqual([state().status, state().unanswered], ["signed-out", true]);
+    silent = null;
+    await activation.beginSignIn();
+    assert.deepEqual([state().status, state().unanswered], ["signing-in", false]);
+    silent = { gateway, path: /\/auth\/sign-in\/./u };
+    await activation.enterSignInCode("ABCD-EFGH");
+    assert.deepEqual([state().status, state().unanswered], ["signing-in", true], "and the sign-in goes on");
+    silent = null;
+    activation.cancelSignIn();
+  }
+  // The Controller's own word about the identity provider is an answer.
+  provider.state.outage = "down";
+  await activation.beginSignIn();
+  assert.deepEqual([state().unanswered, /identity provider/u.test(state().lastError)], [false, true]);
+});
+
 test("a window that started without the Controller takes it up when it answers, with what it kept", async (t) => {
   const service = await startController(t);
   const desktop = installDesktop(t);
@@ -502,13 +557,15 @@ test("a window that started without the Controller takes it up when it answers, 
   window.close();
 
   // Without a session it waits for the sign-in, and a folder that serves no Kiroshi is not asked again.
-  instead = () => Promise.resolve(new Response("", { status: 503 }));
-  window = await desktop.open(service, { answer });
-  assert.equal(window.state().unanswered, true);
-  instead = null;
-  await window.activation.readConfiguration();
-  assert.equal(window.state().status, "signed-out");
-  window.close();
+  for (const [status, body] of [[503, ""], [200, '{"kind":"kiroshi-service-']]) {
+    instead = () => Promise.resolve(new Response(body, { status, headers: { "Content-Type": "application/json" } }));
+    window = await desktop.open(service, { answer });
+    assert.equal(window.state().unanswered, true);
+    instead = null;
+    await window.activation.readConfiguration();
+    assert.equal(window.state().status, "signed-out");
+    window.close();
+  }
   for (const [status, type, body] of [[404, "text/plain", ""], [200, "text/html", "<!doctype html>"]]) {
     instead = () => Promise.resolve(new Response(body, { status, headers: { "Content-Type": type } }));
     window = await desktop.open(service, { answer });
