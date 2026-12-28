@@ -102,11 +102,12 @@ Retention keeps the loaded document working. A new document request, such as Rel
 
 ### Settings → Plugins
 
-[`settings-changes.mjs`](settings-changes.mjs) attaches `/settings/plugins`, and `/settings/plugins/<pluginId>` for each plugin's page, to the stock Settings layout. It places the entry after the stock ones, names a plugin's page in the breadcrumb after the way back to the list, and counts both with the pages that no machine or project scope applies to. It edits no generated route file and none of the stock section lists. The entry renders nothing unless `/kiroshi-config.json` names a Kiroshi service, so Settings is stock without one.
+[`settings-changes.mjs`](settings-changes.mjs) attaches `/settings/plugins`, and `/settings/plugins/<pluginId>` for each plugin's page, to the stock Settings layout. It places the entry after the stock ones, names a plugin's page in the breadcrumb after the way back to the list, and counts both with the pages that no machine or project scope applies to. It also connects the Plugins pages to the stock Settings search, so searching for Plugins, Kiroshi or an installed plugin’s title finds the page. It edits no generated route file and none of the stock section lists. The entry and its search results appear only when `/kiroshi-config.json` names a Kiroshi service.
 
 | File | Holds |
 | --- | --- |
 | [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The entry, the breadcrumb, the list of plugins and the account |
+| [`web/kiroshi/settings-search.ts`](web/kiroshi/settings-search.ts) | The Plugins list and installed plugin titles in Settings search |
 | [`web/kiroshi/plugin-page.tsx`](web/kiroshi/plugin-page.tsx) | A plugin's page: its switch, what it waits for, its settings, what it can do and where it runs |
 | [`web/kiroshi/settings-parts.tsx`](web/kiroshi/settings-parts.tsx) | What the list and a plugin's page share |
 | [`web/kiroshi/contribution-failures.ts`](web/kiroshi/contribution-failures.ts) | The widgets and thread fields that failed, for the plugin's page |
