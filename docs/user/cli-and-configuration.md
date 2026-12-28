@@ -134,6 +134,7 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `vault.address` | URL or `unix://` path | Unset | `KIROSHI_VAULT_ADDRESS` (aliases: `BAO_ADDR`, `VAULT_ADDR`) | `--vault-address` | OpenBao/Vault server URL (`https://`, `http://`) or Unix socket (`unix:///path/to/socket` or relative `unix://./bao.sock`). |
 | `vault.mount` | string | `secret` | `KIROSHI_VAULT_MOUNT` | `--vault-mount` | KV secrets engine mount path. |
 | `vault.kv-version` | integer | `2` | `KIROSHI_VAULT_KV_VERSION` | `--vault-kv-version` | KV secrets engine version (`1` or `2`). |
+| `vault.write-path` | string | `kiroshi` | `KIROSHI_VAULT_WRITE_PATH` | `--vault-write-path` | Path inside `vault.mount` below which the Controller writes the secrets that service owners enter on its page. Needs KV version 2. |
 | `vault.namespace` | string | Unset | `KIROSHI_VAULT_NAMESPACE` | `--vault-namespace` | Optional OpenBao/Vault namespace sent in `X-Vault-Namespace`. |
 | `vault.timeout` | duration (`ms`/`s`/`m`/`h`/`d`) | `10s` | `KIROSHI_VAULT_TIMEOUT` | `--vault-timeout` | Request timeout for OpenBao/Vault HTTP and Unix-socket API calls. |
 | `vault.ca-cert` | path | Unset | `KIROSHI_VAULT_CA_CERT` | `--vault-ca-cert` | PEM CA certificate bundle for verifying the OpenBao/Vault HTTPS server (ignored for `unix://` sockets). |

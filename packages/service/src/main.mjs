@@ -48,6 +48,13 @@ function wrapConfigError(error) {
 }
 
 /**
+ * The OpenBao/Vault connection for the secrets that owners enter: the top-level one, when it has a
+ * login that belongs to its server. An address alone, such as an exported `BAO_ADDR`, is none.
+ */
+const storedSecretsVault = ({ config: { vault }, vaultMeta }) =>
+  vault.auth && vaultMeta.topServer !== null && vaultMeta.topAuthBoundServer === vaultMeta.topServer ? vault : null;
+
+/**
  * Validates and builds the Controller / combined runtime configuration from a pre-loaded
  * layered configuration object without resolving any external secrets.
  */
@@ -150,6 +157,7 @@ export function resolveServiceFromLayered(loaded, { rollback = false, forbidLoca
     staging,
     holdListen,
     signIn,
+    vault: storedSecretsVault(loaded),
     combinedAgent,
     layered: loaded,
   };

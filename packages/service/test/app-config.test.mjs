@@ -305,6 +305,36 @@ test("precedence ladder, explicit zero/false/empty-list overrides, cross-tool al
   assert.equal(derivedWins.provenance.get("vault.auth.token"), "env (KIROSHI_VAULT_AUTH_TOKEN)");
 });
 
+test("vault.write-path has a default, a file setting, a variable and a flag, and belongs to the top-level vault alone", () => {
+  const root = join(scratch, "write-path");
+  mkdirSync(root, { recursive: true });
+  const config = join(root, "config.yml");
+  writeFileSync(config, "vault:\n  write-path: from-file\n");
+  const writePath = (cliOptions, env) => {
+    const loaded = loadLayeredConfig({ cliOptions, env, skipDefaultDiscovery: true });
+    return [loaded.config.vault["write-path"], loaded.provenance.get("vault.write-path")];
+  };
+  assert.deepEqual(writePath({}, {}), ["kiroshi", "default"]);
+  assert.deepEqual(writePath({ config }, {}), ["from-file", `file (${config})`]);
+  assert.deepEqual(writePath({ config }, { KIROSHI_VAULT_WRITE_PATH: "from/env" }), ["from/env", "env (KIROSHI_VAULT_WRITE_PATH)"]);
+  assert.deepEqual(writePath({ config, "vault-write-path": "from-flag" }, { KIROSHI_VAULT_WRITE_PATH: "from/env" }), ["from-flag", "cli (--vault-write-path)"]);
+  assert.match(formatConfigShowYaml(loadLayeredConfig({ cliOptions: { config }, env: {} })), /write-path: from-file/u);
+
+  writeFileSync(config, "oidc:\n  client-secret:\n    vault: { path: apps/kiroshi, key: secret, write-path: nowhere }\n");
+  assert.throws(() => loadLayeredConfig({ cliOptions: { config }, env: {} }), /oidc\.client-secret\.vault\.write-path .*unknown Vault configuration key/u);
+});
+
+test("secrets that owners enter go to the top-level vault only with a login for its own server", () => {
+  const vaultOf = (options, env = {}) => resolveConfiguration({ state: "/tmp/s", ...options }, env).vault;
+  const login = { KIROSHI_VAULT_AUTH_TOKEN: "made-up-token" };
+  assert.equal(vaultOf({}), null);
+  assert.equal(vaultOf({}, { BAO_ADDR: "https://bao.example" }), null, "an exported address alone sends nothing there");
+  assert.equal(vaultOf({}, { BAO_TOKEN: "made-up-token" }), null);
+  assert.equal(vaultOf({}, { BAO_ADDR: "https://bao.example", ...login }).address, "https://bao.example");
+  assert.equal(vaultOf({ "vault-address": "https://other.example" }, { BAO_ADDR: "https://bao.example", ...login }), null, "the login belongs to another server");
+  assert.equal(vaultOf({ "vault-address": "unix:///run/bao.sock", "vault-auth-mode": "none" })["write-path"], "kiroshi");
+});
+
 test("strict per-layer validation rejects unknown keys, duplicate YAML keys, partial secret fragments, and conflicting sources before merging", () => {
   const root = join(scratch, "strict");
   mkdirSync(root, { recursive: true });

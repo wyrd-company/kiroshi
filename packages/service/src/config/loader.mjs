@@ -224,7 +224,7 @@ function validateVaultBlock(raw, path, sourceLabel, issues, { isSecretBlock, bas
     "tls-skip-verify",
     "proxy",
     "auth",
-    ...(isSecretBlock ? ["path", "key"] : []),
+    ...(isSecretBlock ? ["path", "key"] : ["write-path"]),
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowedKeys.has(key)) {
@@ -267,7 +267,7 @@ function validateVaultBlock(raw, path, sourceLabel, issues, { isSecretBlock, bas
       }
     }
   }
-  for (const key of ["mount", "namespace", "tls-server-name", "proxy"]) {
+  for (const key of ["mount", "write-path", "namespace", "tls-server-name", "proxy"]) {
     if (Object.hasOwn(raw, key)) {
       const val = requireString(key);
       if (val !== null) {
@@ -930,6 +930,7 @@ function buildDefaults(schema) {
     vault: {
       mount: schema.$defs.vaultDefaults.properties.mount.default,
       "kv-version": schema.$defs.vaultDefaults.properties["kv-version"].default,
+      "write-path": schema.$defs.vaultDefaults.properties["write-path"].default,
       timeout: schema.$defs.vaultDefaults.properties.timeout.default,
       "tls-skip-verify": schema.$defs.vaultDefaults.properties["tls-skip-verify"].default,
     },
@@ -1315,6 +1316,7 @@ function redactVaultBlock(vault) {
     "address",
     "mount",
     "kv-version",
+    "write-path",
     "path",
     "key",
     "namespace",
