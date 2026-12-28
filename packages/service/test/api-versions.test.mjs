@@ -17,11 +17,11 @@ test("a caller of API 1.2 goes on as before, and only service owners read owner 
   const configuration = { settings: { label: { type: "string" }, name: { type: "string", own: true, suggest: "account.name" } }, suggestedRequired: ["name"], ownerSettings: { project: { type: "string", title: SETTING, minLength: 2 } } };
   const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } }) });
 
-  // API 1.2 defines neither a required plugin nor another source than npm, and this Controller serves no other source to anyone.
+  // API 1.2 defines neither a required plugin nor another source than npm. In API 1.3 a source is served once an owner added it.
   assert.deepEqual(refusalOf(await add(controller, owner, requestFor(staged, "add-1", "everywhere", "required"), as("1.2"))), [400, "malformed_request", undefined], "a requirement is never dropped without a word");
-  for (const version of ["1.2", "1.3"]) {
+  for (const [version, refusal] of [["1.2", [400, "malformed_request", undefined]], ["1.3", [409, "unknown_source", ["github:acme-robotics"]]]]) {
     const listed = await controller.api("plugins/stage", { method: "POST", session: owner, headers: as(version), body: { source: "github:acme-robotics", packageName: "@example/kiroshi-links", version: "1.0.0" } });
-    assert.deepEqual(refusalOf(listed), [400, "malformed_request", undefined], "a package of another source is never looked for on npm");
+    assert.deepEqual(refusalOf(listed), refusal, "a package of another source is never looked for on npm");
   }
   assert.deepEqual((await controller.api("plugins", { session: owner })).body.plugins, []);
   assert.equal((await add(controller, owner, requestFor(staged, "add-1"), as("1.3"))).status, 201);
