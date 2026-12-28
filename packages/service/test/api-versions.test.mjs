@@ -16,20 +16,19 @@ test("a caller of API 1.2 goes on as before, and only service owners read owner 
   const member = await here.session(controller, "member-1", "Ben");
   const configuration = { settings: { label: { type: "string" }, name: { type: "string", own: true, suggest: "account.name" } }, suggestedRequired: ["name"], ownerSettings: { project: { type: "string", title: SETTING, minLength: 2 } } };
   const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } }) });
-  const required = requestFor(staged, "add-1", "everywhere", "required");
 
-  // API 1.2 defines neither a required plugin nor another source than npm.
-  assert.deepEqual(refusalOf(await add(controller, owner, required, as("1.2"))), [400, "malformed_request", undefined]);
+  // API 1.2 defines neither a required plugin nor another source than npm, and this Controller serves neither to anyone.
   for (const version of ["1.2", "1.3"]) {
+    assert.deepEqual(refusalOf(await add(controller, owner, requestFor(staged, "add-1", "everywhere", "required"), as(version))), [400, "malformed_request", undefined], "a requirement is never dropped without a word");
     const listed = await controller.api("plugins/stage", { method: "POST", session: owner, headers: as(version), body: { source: "github:acme-robotics", packageName: "@example/kiroshi-links", version: "1.0.0" } });
     assert.deepEqual(refusalOf(listed), [400, "malformed_request", undefined], "a package of another source is never looked for on npm");
   }
-  assert.equal((await add(controller, owner, required, as("1.3"))).status, 201);
+  assert.deepEqual((await controller.api("plugins", { session: owner })).body.plugins, []);
+  assert.equal((await add(controller, owner, requestFor(staged, "add-1"), as("1.3"))).status, 201);
 
   const publish = (body) => controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, ...body } });
   const read = async (session) => (await controller.api("configuration", { session })).body;
   const { layer } = (await read(owner)).base.latest;
-  assert.equal(layer.plugins[PLUGIN].enabled, true, "a required plugin is on for everyone");
   const refused = await publish({ layer, owner: { [PLUGIN]: { project: "x" } } });
   assert.deepEqual([refused.status, refused.body.error.conflicts.map(({ code, decision, setting }) => [code, decision, setting])], [422, [["invalid_schema", "owner", "project"]]]);
   assert.equal((await publish({ layer, owner: { [PLUGIN]: { project: PROJECT } }, locked: { [PLUGIN]: ["label"] } })).status, 201);
@@ -45,13 +44,13 @@ test("a caller of API 1.2 goes on as before, and only service owners read owner 
   for (const answer of [await read(owner), await plugins(owner)]) assert.equal(JSON.stringify(answer).includes(SETTING), true, "an owner reads what the settings are");
   assert.deepEqual((await read(member)).base.latest.locked, { [PLUGIN]: ["label"] }, "a person reads what is locked");
 
-  for (const [version, answer] of [["1.2", ["subscription_ended", "malformed_request"]], ["1.3", ["subscribed", undefined]]]) {
+  for (const version of ["1.2", "1.3"]) {
     const { socket, send, next } = await openEvents(controller);
     t.after(() => socket.close());
     send({ type: "hello", apiVersion: version, session: member });
     assert.equal((await next(({ type }) => type === "welcome")).apiVersion, version);
     send({ type: "subscribe", subscriptionId: "plugins", topic: "plugins" });
     const { type, error } = await next(({ subscriptionId }) => subscriptionId === "plugins");
-    assert.deepEqual([type, error?.reason], answer);
+    assert.deepEqual([type, error?.reason], ["subscription_ended", "malformed_request"], "nobody waits for events that nothing sends");
   }
 });

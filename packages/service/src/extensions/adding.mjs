@@ -87,7 +87,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     const { userId, name = null, email = null, subject } = user;
     const change = {
       plugin: plugins.trustedRecord(staged, user),
-      base: configuration.withPlugin(user, staged.manifest, request.use !== "off"),
+      base: configuration.withPlugin(user, staged.manifest, request.use === "on"),
       placement: {
         policies: state.policies,
         bindings: state.bindings,

@@ -228,6 +228,8 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           return;
         }
       }
+      // Nothing sends on this topic, and a subscriber would take silence for no change.
+      if (message.topic === "plugins") return send({ type: "subscription_ended", subscriptionId: message.subscriptionId, error: { code: "invalid_input", message: "This Controller sends no events on the `plugins` topic.", reason: "malformed_request" } });
       const sub = { abort: new AbortController(), seq: 0 };
       subscriptions.set(message.subscriptionId, sub);
       if (message.topic === "availability") {
@@ -271,7 +273,6 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         configurationSubs.add(configSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
-      if (message.topic === "plugins") return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       void subscribeThread(message);
     }
 
