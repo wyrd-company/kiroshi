@@ -280,6 +280,8 @@ const SETTING_TYPES = new Set<SettingType>(["string", "number", "integer", "bool
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const own = (object: object, key: string): boolean => Object.hasOwn(object, key);
+/** What a map from plugin IDs holds for one plugin. */
+const entryOf = <T>(map: Readonly<Record<string, T>> | undefined, pluginId: string): T | undefined => (map !== undefined && own(map, pluginId) ? map[pluginId] : undefined);
 
 function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -1359,6 +1361,9 @@ interface LayerEvaluation {
   readonly conflictsByPlugin: ReadonlyMap<string, readonly ConfigurationConflict[]>;
 }
 
+/** A team base revision as the source of a value. */
+const baseSource = ({ layer, revision }: BaseConfigurationRevision): LayerSource => ({ layerId: BASE_LAYER_ID, layerName: layer.name, layerKind: "base", revision });
+
 /** Combines the layers and validates each plugin on its own, or returns the conflicts in the layers' structure. */
 function evaluateLayers({
   base,
@@ -1438,10 +1443,13 @@ function evaluateLayers({
     };
     for (const [pluginId, entry] of Object.entries(layer.plugins)) {
       const existing = merged.get(pluginId);
+      // What an owner locked holds for everyone. A person's own value stays in their layer, unread, until the lock is lifted.
+      const locked = kind === "personal" ? (entryOf(base.locked, pluginId) ?? []) : [];
+      const declared = Object.entries(entry.settings ?? {}).filter(([settingKey]) => !locked.includes(settingKey));
       if (!existing) {
         const settings: Record<string, unknown> = {};
         const settingSources: Record<string, LayerSource> = {};
-        for (const [settingKey, settingValue] of Object.entries(entry.settings ?? {})) {
+        for (const [settingKey, settingValue] of declared) {
           settings[settingKey] = cloneJson(settingValue);
           settingSources[settingKey] = source;
         }
@@ -1456,12 +1464,17 @@ function evaluateLayers({
         existing.enabled = entry.enabled;
         existing.enabledSource = source;
         // Omission inherits previous settings; declaring a setting replaces the value as a whole (including lists).
-        for (const [settingKey, settingValue] of Object.entries(entry.settings ?? {})) {
+        for (const [settingKey, settingValue] of declared) {
           existing.settings[settingKey] = cloneJson(settingValue);
           existing.settingSources[settingKey] = source;
         }
       }
     }
+  }
+
+  // A required plugin is on for everyone, whatever any layer says.
+  for (const pluginId of Object.keys(base.required ?? {})) {
+    merged.set(pluginId, { settings: {}, settingSources: {}, ...merged.get(pluginId), enabled: true, enabledSource: baseSource(base) });
   }
 
   const { schemas, contradictions } = mergeConfigurationSchemas(manifestSchemas, base.schemas);
@@ -1491,7 +1504,8 @@ function evaluateLayers({
 /**
  * Applies `base` first, then `personal.layers` in listed order. Validates explicit enablement,
  * whole-value setting replacement, setting schemas, and cross-setting constraints across the
- * combined result, recording provenance for every value.
+ * combined result, recording provenance for every value. A plugin that `base` requires is on, and
+ * a setting that it locks has the value of its layer.
  */
 export function resolveEffectiveConfiguration(input: ResolveEffectiveInput): ResolveConfigurationResult {
   const evaluated = evaluateLayers(input);
@@ -1536,12 +1550,45 @@ function isolateConflictingPlugins(input: ResolveEffectiveInput): EffectiveConfi
       enabled: false,
       settings: {},
       provenance: {
-        enabled: { layerId: BASE_LAYER_ID, layerName: input.base.layer.name, layerKind: "base", revision: input.base.revision },
+        enabled: baseSource(input.base),
         settings: {},
       },
     };
   }
   return { baseRevision: input.base.revision, personalRevision: input.personal.revision, plugins };
+}
+
+/**
+ * A configuration from before `base`, with what `base` requires and locks for everyone. A plugin has
+ * all of the team's settings when it is not in that configuration, and when a rule between two
+ * settings refuses a locked value beside the others there.
+ */
+function withOwnerDecisions(effective: EffectiveConfiguration, base: BaseConfigurationRevision, rules: Pick<ResolveEffectiveInput, "manifestSchemas" | "matchPatterns">): EffectiveConfiguration {
+  const team = evaluateLayers({ ...rules, base, personal: emptyPersonalState() });
+  if (!("plugins" in team)) return effective;
+  const { schemas } = mergeConfigurationSchemas(rules.manifestSchemas ?? {}, base.schemas);
+  const plugins: Record<string, EffectivePluginConfiguration> = { ...effective.plugins };
+  for (const pluginId of new Set([...Object.keys(base.required ?? {}), ...Object.keys(base.locked ?? {})])) {
+    const teams = team.conflictsByPlugin.has(pluginId) ? undefined : entryOf(team.plugins, pluginId);
+    const before = entryOf(plugins, pluginId) ?? teams;
+    if (before === undefined) continue;
+    const locked = entryOf(base.locked, pluginId) ?? [];
+    const withLocked = <T>(theirs: Readonly<Record<string, T>>, ours: Readonly<Record<string, T>> = {}): Record<string, T> =>
+      Object.fromEntries([...Object.entries(theirs).filter(([key]) => !locked.includes(key)), ...Object.entries(ours).filter(([key]) => locked.includes(key))]);
+    let settings: EffectivePluginConfiguration["settings"] = withLocked(before.settings, teams?.settings);
+    let sources: PluginProvenance["settings"] = withLocked(before.provenance.settings, teams?.provenance.settings);
+    const refused: ConfigurationConflict[] = [];
+    validateConstraints(pluginId, settings, sources, entryOf(schemas, pluginId)?.constraints ?? [], refused);
+    if (teams !== undefined && refused.some(({ setting, relatedSetting }) => locked.includes(setting!) || locked.includes(relatedSetting!))) ({ settings, provenance: { settings: sources } } = teams);
+    const required = own(base.required ?? {}, pluginId);
+    plugins[pluginId] = { ...before, enabled: required || before.enabled, settings, provenance: { enabled: required ? baseSource(base) : before.provenance.enabled, settings: sources } };
+  }
+  return { ...effective, plugins };
+}
+
+/** Whether a later revision still requires and locks everything that `base` does. */
+function stillDecided({ required = {}, locked = {} }: BaseConfigurationRevision, later: BaseConfigurationRevision): boolean {
+  return Object.keys(required).every((pluginId) => own(later.required ?? {}, pluginId)) && Object.entries(locked).every(([pluginId, settings]) => settings.every((key) => entryOf(later.locked, pluginId)?.includes(key)));
 }
 
 /** A team base revision as a person reads it. The values of owner settings are for service owners alone. */
@@ -1802,6 +1849,7 @@ export function updatePersonalConfiguration(input: {
 /**
  * Evaluates a user's active session configuration:
  * - Uses `targetBase` (the base revision pinned when this session signed in).
+ * - What `targetBase` requires and locks holds also while the configuration is rolled back.
  * - If `(targetBase + personal)` fails combined validation (for instance after a team base update
  *   tightened a constraint that conflicts with an existing personal layer, or after a newer session
  *   saved personal settings that only validate on a newer base), rolls back the active effective
@@ -1853,91 +1901,51 @@ export function evaluateSessionConfiguration(input: {
     };
   }
 
-  // Combined validation failed on targetBase. Keep the user's last valid configuration without
-  // ever advancing an older session past its pinned base revision (`targetBase.revision`).
+  // Combined validation failed on targetBase. What an owner requires and locks there holds all the same.
+  const rolledBackTo = (effective: EffectiveConfiguration): SessionConfigurationEvaluation => ({
+    activeBaseRevision: effective.baseRevision,
+    targetBaseRevision: targetBase.revision,
+    latestBaseRevision: latestBase.revision,
+    updatePending,
+    rolledBack: true,
+    effective: withOwnerDecisions(effective, targetBase, rules),
+    conflicts: attempt.conflicts,
+    pendingConflicts,
+  });
+  /** The person's layers on an earlier revision, without what only that one requires and locks. */
+  const onEarlier = (base: BaseConfigurationRevision) => resolveEffectiveConfiguration({ ...rules, base: { ...base, required: {}, locked: targetBase.locked ?? {} }, personal });
+
+  // Keep the user's last valid configuration without ever advancing an older session past its
+  // pinned base revision (`targetBase.revision`).
   if (lastValidBase !== undefined && lastValidBase.revision <= targetBase.revision) {
-    const fallbackAttempt = resolveEffectiveConfiguration({
-      base: lastValidBase,
-      personal,
-      ...rules,
-    });
-    if (fallbackAttempt.outcome === "valid") {
-      return {
-        activeBaseRevision: lastValidBase.revision,
-        targetBaseRevision: targetBase.revision,
-        latestBaseRevision: latestBase.revision,
-        updatePending,
-        rolledBack: true,
-        effective: fallbackAttempt.effective,
-        conflicts: attempt.conflicts,
-        pendingConflicts,
-      };
-    }
+    const fallbackAttempt = onEarlier(lastValidBase);
+    if (fallbackAttempt.outcome === "valid") return rolledBackTo(fallbackAttempt.effective);
   }
 
   // The conflicting plugins that declare their own schema. A snapshot saved before one of them was
   // configured holds nothing to roll it back to, and would take every other plugin back with it.
   const refusedByManifest = [...new Set(attempt.conflicts.flatMap(({ pluginId }) => (pluginId !== undefined && own(manifestSchemas, pluginId) ? [pluginId] : [])))];
+  // One saved under a requirement or a lock that is gone does not say what the person chose themselves.
   const snapshot = rollbackSnapshots.find(
     (candidate) =>
       candidate.effective.baseRevision <= targetBase.revision &&
       refusedByManifest.every((pluginId) => own(candidate.effective.plugins, pluginId)) &&
+      stillDecided(candidate.base, targetBase) &&
       stillValid(candidate, rules),
   )?.effective;
-  if (snapshot !== undefined) {
-    return {
-      activeBaseRevision: snapshot.baseRevision,
-      targetBaseRevision: targetBase.revision,
-      latestBaseRevision: latestBase.revision,
-      updatePending,
-      rolledBack: true,
-      effective: cloneJson(snapshot),
-      conflicts: attempt.conflicts,
-      pendingConflicts,
-    };
-  }
+  if (snapshot !== undefined) return rolledBackTo(cloneJson(snapshot));
 
-  // Only a plugin's own schema can invalidate every saved configuration. Without one, a user with
-  // nothing saved starts from the empty revision.
-  const isolated = refusedByManifest.length === 0 ? undefined : isolateConflictingPlugins({
+  // A plugin's own schema can invalidate every saved configuration, and so can the end of a lock. A
+  // user with nothing saved starts from the empty revision.
+  const isolated = refusedByManifest.length === 0 && rollbackSnapshots.length === 0 ? undefined : isolateConflictingPlugins({
     base: targetBase,
     personal,
     ...rules,
   });
-  if (isolated !== undefined) {
-    return {
-      activeBaseRevision: targetBase.revision,
-      targetBaseRevision: targetBase.revision,
-      latestBaseRevision: latestBase.revision,
-      updatePending,
-      rolledBack: true,
-      effective: isolated,
-      conflicts: attempt.conflicts,
-      pendingConflicts,
-    };
-  }
+  if (isolated !== undefined) return rolledBackTo(isolated);
 
-  const emptyBase = emptyBaseRevision();
-  const emptyAttempt = resolveEffectiveConfiguration({
-    base: emptyBase,
-    personal,
-    ...rules,
-  });
-  const effective: EffectiveConfiguration =
-    emptyAttempt.outcome === "valid"
-      ? emptyAttempt.effective
-      : { baseRevision: emptyBase.revision, personalRevision: personal.revision, plugins: {} };
-
-  return {
-    activeBaseRevision: emptyBase.revision,
-    targetBaseRevision: targetBase.revision,
-    latestBaseRevision: latestBase.revision,
-    updatePending,
-    rolledBack: true,
-    effective,
-    conflicts: attempt.conflicts,
-    pendingConflicts,
-  };
+  const emptyAttempt = onEarlier(emptyBaseRevision());
+  return rolledBackTo(emptyAttempt.outcome === "valid" ? emptyAttempt.effective : { baseRevision: 0, personalRevision: personal.revision, plugins: {} });
 }
 
 /** Synthetic plugin schemas and example layers aligned with the Kiroshi walkthrough (`example.notes`, `example.probe`). */

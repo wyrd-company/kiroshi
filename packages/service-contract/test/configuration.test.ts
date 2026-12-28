@@ -1038,6 +1038,101 @@ describe("plugin manifest schemas", () => {
   });
 });
 
+describe("what an owner decides, applied to a person", () => {
+  const notes: PluginConfigurationSchema = {
+    settings: { format: { type: "string", enum: ["plain", "rich"] }, limit: { type: "integer" }, ceiling: { type: "integer" }, name: { type: "string", own: true } },
+    constraints: [{ kind: "lte", setting: "limit", limitSetting: "ceiling" }],
+  };
+  const manifestSchemas: Readonly<Record<string, PluginConfigurationSchema>> = { "example.notes": notes, "example.links": { settings: { label: { type: "string", maxLength: 20 } } } };
+  type Plugins = ConfigurationLayer["plugins"];
+  const team = (revision: number, plugins: Plugins, more: Partial<BaseConfigurationRevision> = {}): BaseConfigurationRevision => ({ ...emptyBaseRevision(), revision, layer: { id: BASE_LAYER_ID, name: "Team base", plugins }, ...more });
+  const mine = (plugins: Plugins) => ({ revision: 1, updatedAt: null, layers: [{ id: "personal", name: "Personal", plugins }] });
+  const evaluate = (targetBase: BaseConfigurationRevision, plugins: Plugins, more: Partial<Parameters<typeof evaluateSessionConfiguration>[0]> = {}) => {
+    const evaluated = evaluateSessionConfiguration({ targetBase, latestBase: targetBase, personal: mine(plugins), manifestSchemas, ...more });
+    assertSchema("EffectiveConfiguration", evaluated.effective);
+    /** Each plugin as whether it is on, its settings and which of those are the person's own. */
+    const seen = Object.fromEntries(Object.values(evaluated.effective.plugins).map(({ pluginId, enabled, settings, provenance }) => [pluginId, [enabled, settings, Object.keys(settings).filter((key) => provenance.settings[key]!.layerKind === "personal")]]));
+    return { ...evaluated, seen };
+  };
+  const required = { "example.notes": { settings: ["name"], first: false } };
+  /** What a save of theirs with the next revision refuses, so that the person stays on the one before. */
+  const long = { "example.links": { enabled: true, settings: { label: "Longer than the team allows" } } };
+  const shorter = { "example.links": { settings: { label: { type: "string", maxLength: 10 } } } } satisfies BaseConfigurationRevision["schemas"];
+  const wide = { ...manifestSchemas, "example.links": { settings: { label: { type: "string" } } } } satisfies Record<string, PluginConfigurationSchema>;
+  const rolledBack = (before: BaseConfigurationRevision, latest: BaseConfigurationRevision, plugins: Plugins) => {
+    const evaluated = evaluate({ ...latest, schemas: shorter }, { ...long, ...plugins }, { lastValidBase: before, manifestSchemas: wide });
+    assert.deepEqual([evaluated.rolledBack, evaluated.activeBaseRevision, evaluated.conflicts.map(({ pluginId }) => pluginId)], [true, before.revision, ["example.links"]]);
+    return evaluated.seen["example.notes"];
+  };
+
+  it("keeps a required plugin on, and a person's own choice for when it is not required any more", () => {
+    const off = { "example.notes": { enabled: false, settings: { name: "Ana" } } };
+    for (const plugins of [{}, { "example.notes": { enabled: false } }]) {
+      const { seen, conflicts, effective } = evaluate(team(1, plugins, { required }), off);
+      assert.deepEqual([seen["example.notes"], conflicts], [[true, { name: "Ana" }, ["name"]], []]);
+      assert.deepEqual(effective.plugins["example.notes"]!.provenance.enabled, { layerId: "base", layerName: "Team base", layerKind: "base", revision: 1 });
+      assert.deepEqual(evaluate(team(1, plugins, { required }), {}).seen["example.notes"], [true, {}, []]);
+      assert.deepEqual(evaluate(team(2, plugins), off).seen["example.notes"], [false, { name: "Ana" }, ["name"]]);
+    }
+  });
+
+  it("holds a locked setting to the team's value, and a person's own for when the lock is lifted", () => {
+    const plugins = { "example.notes": { enabled: true, settings: { format: "plain", limit: 5 } } };
+    const locked = { "example.notes": ["format", "ceiling"] };
+    const own = (format: string) => ({ "example.notes": { enabled: true, settings: { format, ceiling: 1, limit: 7 } } });
+    const { seen, conflicts, rolledBack: back } = evaluate(team(1, plugins, { locked }), own("rich"));
+    assert.deepEqual([seen["example.notes"], conflicts, back], [[true, { format: "plain", limit: 7 }, ["limit"]], [], false], "the team has no value for one of them, and neither has the person");
+    assert.deepEqual(evaluate(team(1, plugins, { locked }), own("html")).conflicts, [], "a value that is not used is no conflict");
+    assert.deepEqual(evaluate(team(2, plugins), { "example.notes": { enabled: true, settings: { format: "rich" } } }).seen["example.notes"], [true, { format: "rich", limit: 5 }, ["format"]]);
+    // A plugin ID can be a name that every object has.
+    assert.deepEqual(evaluate(team(1, plugins, { locked }), { constructor: { enabled: true, settings: { a: 1 } } }).seen.constructor, [true, { a: 1 }, ["a"]]);
+  });
+
+  it("applies the latest decisions to a person whose configuration is rolled back", () => {
+    const before = team(1, { "example.notes": { enabled: true, settings: { format: "plain", limit: 5 } } });
+    const off = { "example.notes": { enabled: false, settings: { format: "rich", name: "Ana" } } };
+    const now = { "example.notes": { enabled: true, settings: { format: "plain", limit: 50 } } };
+    assert.deepEqual(rolledBack(before, team(2, now), off), [false, { format: "rich", limit: 5, name: "Ana" }, ["format", "name"]]);
+    assert.deepEqual(rolledBack(before, team(2, now, { required, locked: { "example.notes": ["format"] } }), off), [true, { format: "plain", limit: 5, name: "Ana" }, ["name"]]);
+    assert.deepEqual(rolledBack(before, team(2, now, { locked: { "example.notes": ["limit"] } }), off), [false, { format: "rich", limit: 50, name: "Ana" }, ["format", "name"]], "the value is the latest one");
+    // What only the earlier revision required and locked does not hold any more.
+    assert.deepEqual(rolledBack({ ...before, required, locked: { "example.notes": ["format"] } }, team(2, now), off), [false, { format: "rich", limit: 5, name: "Ana" }, ["format", "name"]]);
+    assert.deepEqual(rolledBack(emptyBaseRevision(), team(2, now, { required }), {}), [true, { format: "plain", limit: 50 }, []], "a plugin that is new to the person comes with the team's settings");
+  });
+
+  it("never combines a locked value with an earlier one that a rule refuses beside it", () => {
+    const before = team(1, { "example.notes": { enabled: true, settings: { limit: 5, ceiling: 100 } } });
+    const own = { "example.notes": { enabled: true, settings: { limit: 40, format: "rich" } } };
+    const next = (ceiling: number) => team(2, { "example.notes": { enabled: true, settings: { limit: 3, ceiling } } }, { locked: { "example.notes": ["ceiling"] } });
+    assert.deepEqual(rolledBack(before, next(50), own), [true, { limit: 40, format: "rich", ceiling: 50 }, ["limit", "format"]]);
+    const evaluated = evaluate(next(10), own, { lastValidBase: before });
+    assert.deepEqual([evaluated.seen["example.notes"], evaluated.conflicts.map(({ setting }) => setting)], [[true, { limit: 3, ceiling: 10 }, []], ["limit"]]);
+  });
+
+  it("takes no saved configuration that hides what a person chose beneath a lock", () => {
+    // The lock hid a value that is refused once it is lifted.
+    const own = { "example.notes": { enabled: false, settings: { format: "html" } }, "example.links": { enabled: true, settings: { label: "Mine" } } };
+    const plugins = { "example.notes": { enabled: true, settings: { format: "plain" } }, "example.links": { enabled: false } };
+    const saved = team(1, plugins, { required, locked: { "example.notes": ["format"] } });
+    const { effective } = evaluate(saved, own);
+    const lifted = evaluate(team(2, plugins), own, { lastValidBase: saved, rollbackSnapshots: [{ effective, base: saved }] });
+    assert.deepEqual([lifted.activeBaseRevision, lifted.conflicts.map(({ setting }) => setting)], [2, ["format"]]);
+    assert.deepEqual(lifted.seen, { "example.notes": [true, { format: "plain" }, []], "example.links": [true, { label: "Mine" }, ["label"]] });
+    // The same with a schema that the team alone wrote.
+    const schemas = { "example.notes": { settings: { format: notes.settings.format! } } };
+    const [first, second] = [{ ...saved, schemas }, { ...team(2, plugins), schemas }];
+    const without = { manifestSchemas: {} };
+    const again = evaluate(second, own, { lastValidBase: first, rollbackSnapshots: [{ effective: evaluate(first, own, without).effective, base: first }], ...without });
+    assert.deepEqual(again.seen, lifted.seen, "and nobody loses the settings of the other plugins");
+  });
+
+  it("keeps a required plugin on without settings when its version accepts neither the person's nor the team's", () => {
+    const narrow = { "example.notes": { settings: { limit: { type: "integer", maximum: 1 } } } } satisfies Record<string, PluginConfigurationSchema>;
+    const { seen, rolledBack: back } = evaluate(team(1, { "example.notes": { enabled: true, settings: { limit: 5 } } }, { required, locked: { "example.notes": ["limit"] } }), {}, { manifestSchemas: narrow });
+    assert.deepEqual([seen["example.notes"], back], [[true, {}, []], true]);
+  });
+});
+
 describe("what an owner decides beside the base layer", () => {
   const manifestSchemas = { "example.identity": identity, "example.trackers": trackers, "example.notes": { settings: { format: { type: "string" } } } } satisfies Record<string, PluginConfigurationSchema>;
   // `example.theme` declares no settings, and is installed all the same.
