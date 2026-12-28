@@ -11,12 +11,12 @@
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
     },
     "ExtensionPointId": {
-      "description": "Where a contribution appears. `settings-section` arrived with contract version 1.1, and `composer-button` with 1.2.",
-      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button"]
+      "description": "Where a contribution appears. `settings-section` arrived with contract version 1.1, `composer-button` with 1.2 and `message-check` with 1.3.",
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button", "message-check"]
     },
     "ViewPointId": {
       "description": "Extension points whose contributions mount a view into a host element.",
-      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button"]
+      "enum": ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button", "message-check"]
     },
     "PluginId": {
       "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
@@ -113,6 +113,67 @@
     },
     "ThreadDetailsWidgetScope": { "$ref": "#/$defs/ThreadScope" },
     "ComposerButtonScope": { "$ref": "#/$defs/ThreadScope" },
+    "MessageDelivery": {
+      "description": "What a message does in its thread: it begins a turn, it waits in the thread's queue for a turn of its own, or it joins the turn in progress.",
+      "enum": ["new-turn", "queue", "running-turn"]
+    },
+    "CheckedMessage": {
+      "description": "A message a person sends from the composer. It says where the message goes and nothing of what it says.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "description": "The ID the message has in its thread once it is sent.",
+          "$ref": "#/$defs/Identifier"
+        },
+        "thread": {
+          "description": "The thread the message goes to. A new thread already has the ID it keeps.",
+          "$ref": "#/$defs/ThreadRef"
+        },
+        "project": { "$ref": "#/$defs/ProjectRef" },
+        "isServerThread": {
+          "description": "False when the message begins its thread.",
+          "type": "boolean"
+        },
+        "providerInstanceId": { "$ref": "#/$defs/Identifier" },
+        "model": { "$ref": "#/$defs/Identifier" },
+        "delivery": { "$ref": "#/$defs/MessageDelivery" }
+      },
+      "required": ["messageId", "thread", "project", "isServerThread", "providerInstanceId", "model", "delivery"],
+      "additionalProperties": false
+    },
+    "MessageVerdict": {
+      "description": "What a check says of a message. `send` lets it go. `ask` shows the plugin's choices, and keeps the draft in the composer unless the message joins the turn in progress.",
+      "type": "object",
+      "properties": {
+        "action": { "enum": ["send", "ask"] }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "MessageCheckScope": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "description": "The thread the composer is for.",
+          "$ref": "#/$defs/ThreadRef"
+        },
+        "project": { "oneOf": [{ "$ref": "#/$defs/ProjectRef" }, { "type": "null" }] },
+        "isServerThread": {
+          "description": "False for a draft that has no server thread yet.",
+          "type": "boolean"
+        },
+        "limitReached": {
+          "description": "True while T3 Code says that the thread's last turn ended at a usage limit.",
+          "type": "boolean"
+        },
+        "message": {
+          "description": "The message the check asked about, until it is sent, edited or closed. One whose delivery is `running-turn` has gone already, and is here while that turn runs.",
+          "oneOf": [{ "$ref": "#/$defs/CheckedMessage" }, { "type": "null" }]
+        }
+      },
+      "required": ["thread", "project", "isServerThread", "limitReached", "message"],
+      "additionalProperties": false
+    },
     "RightPanelTabScope": {
       "type": "object",
       "properties": {
@@ -269,7 +330,7 @@
       "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
     },
     "ViewContributionDeclaration": {
-      "description": "A view contribution (other than `sidebar-page`, `settings-section` and `composer-button`) without its `mount` function.",
+      "description": "A view contribution (other than `sidebar-page`, `settings-section`, `composer-button` and `message-check`) without its `mount` function.",
       "type": "object",
       "properties": {
         "point": { "enum": ["sidebar-widget", "thread-details-widget", "right-panel-tab"] },
@@ -332,6 +393,30 @@
         "icon": { "$ref": "#/$defs/SvgIcon" }
       },
       "required": ["point", "id", "title", "icon"],
+      "additionalProperties": false
+    },
+    "ChoicesTone": {
+      "description": "How the choices look: as T3 Code's own neutral notices above the composer, or as its warnings.",
+      "enum": ["neutral", "warning"]
+    },
+    "MessageCheckDeclaration": {
+      "description": "A message check contribution without its `check` function and its `mount` function, which draws the choices.",
+      "type": "object",
+      "properties": {
+        "point": { "const": "message-check" },
+        "id": { "$ref": "#/$defs/ContributionId" },
+        "title": { "$ref": "#/$defs/Title" },
+        "order": { "$ref": "#/$defs/Order" },
+        "progress": {
+          "description": "What the composer says while the check runs, such as `Checking the budget`.",
+          "$ref": "#/$defs/Title"
+        },
+        "tone": {
+          "description": "Defaults to `neutral`.",
+          "$ref": "#/$defs/ChoicesTone"
+        }
+      },
+      "required": ["point", "id", "title", "progress"],
       "additionalProperties": false
     },
     "TextFieldDeclaration": {
@@ -451,6 +536,7 @@
         { "$ref": "#/$defs/SidebarPageDeclaration" },
         { "$ref": "#/$defs/SettingsSectionDeclaration" },
         { "$ref": "#/$defs/ComposerButtonDeclaration" },
+        { "$ref": "#/$defs/MessageCheckDeclaration" },
         { "$ref": "#/$defs/TextFieldDeclaration" },
         { "$ref": "#/$defs/NumberFieldDeclaration" },
         { "$ref": "#/$defs/BooleanFieldDeclaration" },
@@ -508,6 +594,7 @@
               "contributions": {
                 "type": "array",
                 "items": {
+                  "not": { "type": "object", "properties": { "point": { "const": "message-check" } }, "required": ["point"] },
                   "if": { "type": "object", "properties": { "point": { "enum": ["sidebar-page", "thread-field"] } }, "required": ["point"] },
                   "then": { "type": "object", "properties": { "icon": false, "singular": false, "plural": false } }
                 }

@@ -12,6 +12,7 @@ import type {
   OperationCallOptions,
   OperationCallResult,
   ScopeByPoint,
+  SendMessageResult,
   SettingsSnapshot,
   SettingsUpdateResult,
   UnavailableReason,
@@ -24,7 +25,7 @@ import type { RegisteredContribution } from "./registry.ts";
 export interface ContributionErrorEvent {
   readonly qualifiedId: string;
   /** `host` is an error thrown by the integration's own implementation of a host call. */
-  readonly phase: "mount" | "update" | "focus" | "dispose" | "observe" | "host";
+  readonly phase: "mount" | "update" | "focus" | "dispose" | "observe" | "check" | "host";
   readonly error: unknown;
 }
 
@@ -72,7 +73,7 @@ interface Attempt<P extends ViewPointId> {
 }
 
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
-const HOST_CALLS = ["openThread", "openPage", "openSettings", "openPanelTab", "openFile", "notify", "navigate", "close"] as const;
+const HOST_CALLS = ["openThread", "openPage", "openSettings", "openPanelTab", "openFile", "notify", "navigate", "show", "close"] as const;
 
 /** The settings writes a settings section can make. They answer with a result and never throw. */
 const SETTINGS_CALLS = ["updateSettings", "resetSetting"] as const;
@@ -260,6 +261,18 @@ export function hostView<P extends ViewPointId>(
         } catch (error) {
           raise("host", error);
           return { ok: false, reason: "failed" };
+        }
+      };
+    }
+    const send = host.send;
+    if (typeof send === "function") {
+      guarded.send = async (...args: unknown[]): Promise<SendMessageResult> => {
+        if (!isCurrent(current)) return { ok: false, reason: "disposed" };
+        try {
+          return (await send.apply(host, args)) as SendMessageResult;
+        } catch (error) {
+          raise("host", error);
+          return { ok: false, reason: "not-sent" };
         }
       };
     }

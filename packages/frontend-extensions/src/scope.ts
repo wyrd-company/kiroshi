@@ -2,8 +2,11 @@
 // contract names, as strings and booleans, and freezes the result, so stock objects,
 // credentials, the desktop bridge and clients never reach a contribution through a scope.
 import type {
+  CheckedMessage,
   ComposerButtonScope,
   ActiveTarget,
+  MessageCheckScope,
+  MessageDelivery,
   PageLocation,
   ProjectRef,
   RightPanelTabScope,
@@ -110,6 +113,30 @@ export function createThreadDetailsWidgetScope(input: unknown): ThreadDetailsWid
 
 export const createComposerButtonScope: (input: unknown) => ComposerButtonScope = createThreadDetailsWidgetScope;
 
+export function createCheckedMessage(input: unknown): CheckedMessage {
+  const source = record(input, "message");
+  const delivery = text(source.delivery, "message.delivery");
+  if (delivery !== "new-turn" && delivery !== "queue" && delivery !== "running-turn") throw new TypeError("message.delivery must be new-turn, queue or running-turn");
+  return Object.freeze({
+    messageId: text(source.messageId, "message.messageId"),
+    thread: createThreadRef(source.thread),
+    project: createProjectRef(source.project),
+    isServerThread: flag(source.isServerThread, "message.isServerThread"),
+    providerInstanceId: text(source.providerInstanceId, "message.providerInstanceId"),
+    model: text(source.model, "message.model"),
+    delivery: delivery satisfies MessageDelivery,
+  });
+}
+
+export function createMessageCheckScope(input: unknown): MessageCheckScope {
+  const source = record(input, "scope");
+  return Object.freeze({
+    ...threadScope(source),
+    limitReached: flag(source.limitReached, "scope.limitReached"),
+    message: optional(source.message, createCheckedMessage),
+  });
+}
+
 export function createRightPanelTabScope(input: unknown): RightPanelTabScope {
   const source = record(input, "scope");
   return Object.freeze({ ...threadScope(source), visible: flag(source.visible, "scope.visible") });
@@ -208,6 +235,7 @@ const builders: { readonly [P in ViewPointId]: (input: unknown) => ScopeByPoint[
   "right-panel-tab": createRightPanelTabScope,
   "settings-section": createSettingsSectionScope,
   "composer-button": createComposerButtonScope,
+  "message-check": createMessageCheckScope,
 };
 
 export function createScope<P extends ViewPointId>(point: P, input: unknown): ScopeByPoint[P] {

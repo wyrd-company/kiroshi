@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createRegistry, createSettingsSectionScope, hostView } from "../src/index.ts";
+import { createRegistry, createScope, createSettingsSectionScope, hostView } from "../src/index.ts";
 import type {
   ContributionErrorEvent,
   ContributionHost,
@@ -719,6 +719,52 @@ describe("app actions", () => {
     view.dispose();
     assert.deepEqual(await act(), [{ ok: false, reason: "disposed" }, { ok: false, reason: "disposed" }]);
     assert.equal(calls.length, 5);
+  });
+});
+
+describe("a message check's calls", () => {
+  it("answer with the host's result, contain its errors and do nothing once the contribution ends", async () => {
+    let host: MountContext<"message-check">["host"] | undefined;
+    const calls: unknown[][] = [];
+    const errors: ContributionErrorEvent[] = [];
+    let broken = false;
+    const definition = {
+      pluginId: "test.plugin",
+      contractVersion: "1.3",
+      contributions: [{ point: "message-check", id: "check", title: "Check", progress: "Checking", check: () => ({ action: "ask" }), mount: (context: MountContext<"message-check">) => void (host = context.host) }],
+    };
+    const { element } = fakeContainer();
+    const view = hostView(createRegistry([{ source: "test", definition, granted: ["message.check"] }]).contributions("message-check")[0]!, {
+      element,
+      scope: createScope("message-check", { thread: { environmentId: "env", threadId: "thread" }, project: null, isServerThread: true, limitReached: false, message: null }),
+      host: {
+        reportError() {},
+        openThread() {},
+        openPage() {},
+        show: (...args) => void calls.push(["show", ...args]),
+        close: () => void calls.push(["close"]),
+        send: async (options) => {
+          if (broken) throw new Error("synthetic");
+          calls.push(["send", options]);
+          return { ok: false, reason: "no-message" };
+        },
+      },
+      onError: (event) => errors.push(event),
+    });
+    const act = () => {
+      host!.show({ replacesLimitNotice: true });
+      host!.close();
+      return host!.send({ messageId: "m1" });
+    };
+    const expected = [["show", { replacesLimitNotice: true }], ["close"], ["send", { messageId: "m1" }]];
+    assert.deepEqual(await act(), { ok: false, reason: "no-message" });
+    assert.deepEqual(calls, expected);
+    broken = true;
+    assert.deepEqual(await host!.send({ messageId: "m1" }), { ok: false, reason: "not-sent" });
+    assert.deepEqual(errors.map(({ phase }) => phase), ["host"]);
+    view.dispose();
+    assert.deepEqual(await act(), { ok: false, reason: "disposed" });
+    assert.deepEqual(calls, expected);
   });
 });
 

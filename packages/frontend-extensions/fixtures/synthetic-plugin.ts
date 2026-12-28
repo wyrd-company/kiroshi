@@ -5,6 +5,7 @@ import type {
   ContributionHost,
   FieldEntry,
   FrontendPluginDefinition,
+  MessageCheckScope,
   PageLocation,
   ProjectRef,
   SettingsSectionScope,
@@ -192,6 +193,28 @@ export default {
           },
           focus() {
             insert.focus();
+          },
+        };
+      },
+    },
+    {
+      point: "message-check",
+      id: "gate",
+      title: "Synthetic check",
+      progress: "Checking",
+      tone: "warning",
+      check: ({ messageId }) => ({ action: messageId.endsWith("ask") ? "ask" : "send" }),
+      mount({ element, scope, signal, host }) {
+        const describe = ({ message, limitReached, ...thread }: MessageCheckScope) =>
+          `${describeThreadScope(thread)}; ${message === null ? "no message" : `${message.delivery} ${message.messageId}`}${limitReached ? "; limit" : ""}`;
+        const rendered = view(element, "message-check", describe(scope));
+        let { message } = scope;
+        actionButton(element, "Send", () => void (message && host.send({ messageId: message.messageId })), signal);
+        actionButton(element, "Close", () => host.close(), signal);
+        return {
+          update(next) {
+            message = next.message;
+            rendered.show(describe(next));
           },
         };
       },
