@@ -222,6 +222,19 @@ The default build has an empty registry and no synthetic fixture API. `node --te
 
 One of the [composer edits](composer-changes.mjs) places [`ComposerButtons.tsx`](web/kiroshi/ComposerButtons.tsx) after the stock attach button. It draws the `composer-button` contributions, the Kiroshi menu for those that do not fit, and their popup. It reads the width the stock controls need with the stock `measureRestingComposerControls`, so review that function and `useRestingComposerControlsLayout.ts` when a new release changes them. [`composer-buttons.ts`](web/kiroshi/composer-buttons.ts) decides how many buttons show, and `node --test scripts/composer-buttons.test.mjs` verifies that the answer leaves the stock controls their room and cannot oscillate. Three edits to the stock `composerEventScope.ts` keep drops on a plugin's popup in a popped-out window away from the message. With no such contribution the composer renders no Kiroshi element.
 
+### Checking a message
+
+[`message-check-changes.mjs`](message-check-changes.mjs) asks plugins about a message in the stock send, and the [runtime design](../docs/technical-designs/frontend-extension-runtime.yml) gives the rules in its `message-checks` section. The check stands in `useComposerSend.ts` after everything that can refuse the message and before `declinePendingApprovals` and the dispatch, so look at that order when a new release changes the file. The other edits carry the ID and the model of a choice into a side chat and a send to several models, hold the composer as the stock app does while images are being prepared, and leave the stock limit notice out while a plugin stands in for it. Without a registered check, none of them waits or draws.
+
+| File | Holds |
+| --- | --- |
+| [`web/message-check/send.ts`](web/message-check/send.ts) | The questions of a send, the watch over the draft, and what sends a kept message as it was pressed |
+| [`web/message-check/state.ts`](web/message-check/state.ts) | What each composer knows of its messages, outside the composer so that it survives a visit to another thread |
+| [`web/message-check/MessageChecks.tsx`](web/message-check/MessageChecks.tsx) | The line while a message is checked, the choices, and the row that stands in for choices that are not drawn |
+| [`web/message-check/example.fixture.ts`](web/message-check/example.fixture.ts) | The example plugin, a daily allowance for each coding agent |
+
+[`web/message-check/message-check.browser.test.tsx`](web/message-check/message-check.browser.test.tsx) walks all of it in the whole app, and runs with upstream's `browser` suite. When the look changes, take the pictures again, as for the [sidebar](#sidebar-extensions), with `src/kiroshi/message-check/pictures.browser.test.tsx`. `kept-light.png` is `message-check.png` in `docs/user/assets/`.
+
 ### Composer text and app actions
 
 The [composer edits](composer-changes.mjs) add `refuses` and `insertTextAtCursor` to the handle the stock composer shares with the views beside it. `refuses` answers for another thread, and while Settings, a maximized panel, or a dialog or sheet covers the composer. `insertTextAtCursor` takes no text during dictation and for questions without a typed answer, as stock insertions do. [`composer.ts`](web/kiroshi/composer.ts) answers the `insertComposerText` and `readComposerText` host calls through that handle. [`app-actions.ts`](web/kiroshi/app-actions.ts) checks what plugins pass to `openFile`, `notify` and `startThread`. `useContributionHostBridge` connects these and `openPanelTab` to the stock right panel, notifications and new-thread handler, and gives them to every view contribution. `node --test scripts/composer-insert.test.mjs scripts/app-actions.test.mjs` verifies the refusals, spacing and argument rules.
