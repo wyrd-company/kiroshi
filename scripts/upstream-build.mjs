@@ -176,6 +176,11 @@ export function runStep(report, logs, name, command, { cwd, env }) {
     process.exit(130);
   }
   progress(`    ${step.exitCode === 0 ? "done" : `failed with exit code ${step.exitCode}`} in ${Math.round(step.durationMs / 1000)}s`);
+  if (step.exitCode !== 0) {
+    if (step.error) progress(step.error);
+    const logTail = readFileSync(log, "utf8").trimEnd().split("\n").slice(-80).join("\n");
+    if (logTail) progress(`    Last lines of ${name}.log:\n${logTail}`);
+  }
   return step;
 }
 
