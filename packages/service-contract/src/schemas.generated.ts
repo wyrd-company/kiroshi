@@ -4202,6 +4202,10 @@ export const API_SCHEMA: unknown = {
                 "$ref": "#/$defs/Timestamp",
                 "description": "When a session of the person last made a request. Absent when none was recorded."
               },
+              "enabled": {
+                "type": "boolean",
+                "description": "Whether the plugin is on for this person, including when the service owner requires it."
+              },
               "finished": {
                 "type": "boolean",
                 "description": "Whether nothing is missing."
@@ -4220,6 +4224,7 @@ export const API_SCHEMA: unknown = {
             },
             "required": [
               "user",
+              "enabled",
               "finished",
               "missing",
               "unset"

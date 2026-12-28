@@ -282,7 +282,12 @@ export function createPluginRoutes({
           const error = refusal("unknown_plugin", [pluginId], "This plugin is not installed.");
           throw new RequestError(apiErrorHttpStatus(error), error);
         }
-        const people = accounts.people().map(({ user, lastSeenAt }) => ({ user, ...(lastSeenAt && { lastSeenAt }), ...setupOf(user.userId, entry) }));
+        const people = accounts.people().map(({ user, lastSeenAt }) => ({
+          user,
+          ...(lastSeenAt && { lastSeenAt }),
+          enabled: configuration.isEnabledFor(user.userId)(pluginId),
+          ...setupOf(user.userId, entry),
+        }));
         return [200, { pluginId, people }];
       },
     ],

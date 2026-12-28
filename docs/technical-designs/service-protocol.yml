@@ -49,7 +49,7 @@ proposed-design:
     | `POST plugins/add` | `PluginAddRequest` | `PluginAddResult` |
     | `POST plugins/stage`, since `1.3` | `PluginUpdateStageRequest` | `StagedUpdate`: a newer version of an installed plugin, checked, with what it changes |
     | `POST plugins/update`, since `1.3` | `PluginUpdateRequest` | `PluginAddResult` |
-    | `GET plugins/{pluginId}/people`, since `1.3` | | `PluginPeople`: how far each person is with the plugin |
+    | `GET plugins/{pluginId}/people`, since `1.3` | | `PluginPeople`: whether the plugin is on for each person and how far they are with setup |
     | `POST plugins/{pluginId}/check`, since `1.3` | `PluginCheckRequest` | `PluginCheck`: what is left to do on one target |
     | `GET plugins/{pluginId}/connections`, since `1.3` | | `PluginConnectionList` |
     | `PUT plugins/{pluginId}/connections/{name}`, since `1.3` | `PluginConnectionSet` | `PluginConnection` |

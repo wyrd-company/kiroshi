@@ -1646,11 +1646,12 @@
             "properties": {
               "user": { "$ref": "#/$defs/Account" },
               "lastSeenAt": { "$ref": "#/$defs/Timestamp", "description": "When a session of the person last made a request. Absent when none was recorded." },
+              "enabled": { "type": "boolean", "description": "Whether the plugin is on for this person, including when the service owner requires it." },
               "finished": { "type": "boolean", "description": "Whether nothing is missing." },
               "missing": { "$ref": "#/$defs/MissingSetup" },
               "unset": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/SettingKey" }, "description": "Every setting of the person's own that has no value a save would accept now, required or not. It tells an owner whom a further requirement would ask." }
             },
-            "required": ["user", "finished", "missing", "unset"],
+            "required": ["user", "enabled", "finished", "missing", "unset"],
             "additionalProperties": false
           }
         }

@@ -103,10 +103,10 @@ test("a plugin added as required is on for everyone, and each person and the own
   const table = await people(ana);
   assert.equal(table.status, 200);
   assert.ok(isApiValue("PluginPeople", table.body), JSON.stringify(table.body));
-  assert.deepEqual(table.body.people.map(({ user, finished, missing, unset }) => [user.name, finished, missing.settings, missing.access, unset]), [
-    ["Ana", false, ["name"], [], ["name", "email"]],
-    ["Ben", true, [], [], []],
-    ["Eva", false, ["name"], ["config.read"], ["name", "email"]],
+  assert.deepEqual(table.body.people.map(({ user, enabled, finished, missing, unset }) => [user.name, enabled, finished, missing.settings, missing.access, unset]), [
+    ["Ana", true, false, ["name"], [], ["name", "email"]],
+    ["Ben", true, true, [], [], []],
+    ["Eva", true, false, ["name"], ["config.read"], ["name", "email"]],
   ]);
   assert.ok(table.body.people.every(({ lastSeenAt }) => typeof lastSeenAt === "string"));
   for (const answer of [table.body, await read(ana), await plugin(ana), await read(eva), await plugin(eva)]) assert.equal(/Benjamin|secret\.example/u.test(JSON.stringify(answer)), false, "nobody reads what Ben filled in");

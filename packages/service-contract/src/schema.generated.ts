@@ -1196,6 +1196,8 @@ export interface PluginPeople {
     readonly user: Account;
     /** When a session of the person last made a request. Absent when none was recorded. */
     readonly lastSeenAt?: Timestamp;
+    /** Whether the plugin is on for this person, including when the service owner requires it. */
+    readonly enabled: boolean;
     /** Whether nothing is missing. */
     readonly finished: boolean;
     readonly missing: MissingSetup;

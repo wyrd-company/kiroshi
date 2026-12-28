@@ -106,9 +106,13 @@ export const teamExamples: readonly (readonly [name: string, definition: string,
   ["the owner's table names what is missing and no value", "PluginPeople", {
     pluginId: "example.identity",
     people: [
-      { user: account("ana", "Ana", true), lastSeenAt, finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] },
-      { user: account("ben", "Ben"), finished: false, missing: { settings: ["name", "email"], access: ["config.read"] }, unset: ["name", "email", "hosts"] },
+      { user: account("ana", "Ana", true), lastSeenAt, enabled: true, finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] },
+      { user: account("ben", "Ben"), enabled: true, finished: false, missing: { settings: ["name", "email"], access: ["config.read"] }, unset: ["name", "email", "hosts"] },
     ],
+  }],
+  ["the owner's table distinguishes a person who turned the plugin off", "PluginPeople", {
+    pluginId: "example.identity",
+    people: [{ user: account("ben", "Ben"), enabled: false, finished: true, missing: { settings: [], access: [] }, unset: [] }],
   }],
   ["a person reads how far they are themselves", "RequiredSetup", { first: true, finished: false, missing: { settings: ["name"], access: [] } }],
   ["the signed configuration of a team with a plugin that comes first", "ServiceConfiguration", { ...service, signInRequired: true }],
@@ -123,7 +127,7 @@ export const teamExamples: readonly (readonly [name: string, definition: string,
 
 /** Values the definitions above refuse. */
 export const malformedTeam: readonly (readonly [name: string, definition: string, value: unknown])[] = [
-  ["the owner's table with a person's value", "PluginPeople", { pluginId: "example.identity", people: [{ user: account("ana", "Ana"), finished: true, missing: { settings: [], access: [] }, unset: [], values: { name: "Ana" } }] }],
+  ["the owner's table with a person's value", "PluginPeople", { pluginId: "example.identity", people: [{ user: account("ana", "Ana"), enabled: true, finished: true, missing: { settings: [], access: [] }, unset: [], values: { name: "Ana" } }] }],
   ["a request that names the operation of a check", "PluginCheckRequest", { target: { kind: "controller" }, operation: "example.identity/v1/helper" }],
   ["a step without its command", "CheckAnswer", { state: "action-needed", title: "One step left", text: "Install the helper." }],
   ["an answer with more than the contract shows", "CheckAnswer", { state: "ready", html: "<b>Ready</b>" }],
