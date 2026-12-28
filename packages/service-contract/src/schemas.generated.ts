@@ -3496,7 +3496,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginUpdate": {
-      "description": "API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` of each plugin in `GET /plugins`, which is null when there is none.",
+      "description": "API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` that a service owner gets with each plugin in `GET /plugins`, which is null when there is none. Nobody else is told of a newer version.",
       "type": "object",
       "properties": {
         "version": {
@@ -3553,13 +3553,42 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/Name"
           },
-          "description": "The owner's own policies that keep the plugin there, which the owner changes first. Without any, the update can stop running the plugin there."
+          "description": "The owner's own policies that keep the plugin there, which the owner changes first: no update is taken before. Without any, the update can stop running the plugin there."
         }
       },
       "required": [
         "target",
         "reason",
         "policies"
+      ],
+      "additionalProperties": false
+    },
+    "UpdateOffer": {
+      "description": "API 1.3. What an update does to where a plugin runs unless its owner chooses other places. It holds for a plugin with only a browser bundle too, which runs no code on its targets.",
+      "type": "object",
+      "properties": {
+        "places": {
+          "$ref": "#/$defs/Places",
+          "description": "What to send as `places`. Present when the plugin has to leave a target."
+        },
+        "adds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LabeledTarget"
+          },
+          "description": "Each target where the plugin does not run now and the update starts it, such as a server when the version is also meant for servers."
+        },
+        "confirm": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExposureItem"
+          },
+          "description": "What to send as `confirm`."
+        }
+      },
+      "required": [
+        "adds",
+        "confirm"
       ],
       "additionalProperties": false
     },
@@ -3681,7 +3710,10 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/BlockedTarget"
           },
-          "description": "Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on."
+          "description": "Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on, and one that an owner's own policy keeps refuses the update until that policy changes."
+        },
+        "offer": {
+          "$ref": "#/$defs/UpdateOffer"
         },
         "placeKinds": {
           "type": "array",
@@ -3720,6 +3752,7 @@ export const API_SCHEMA: unknown = {
         "hasFrontend",
         "grows",
         "blocked",
+        "offer",
         "placeKinds",
         "places",
         "revision",

@@ -4,7 +4,7 @@ import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
 import { advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { accessText, counted, exposureOf, lacks, listed, nameOf, placeName, targetKey, whyNot } from "./words.js";
+import { accessText, counted, lacks, listed, nameOf, placeName, targetKey, whyNot } from "./words.js";
 
 /**
  * - `installed` gives the plugin as the Controller last said, and `absent` what the page shows without one.
@@ -83,26 +83,12 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     await (staging ??= stage(plugin.update.version).finally(() => (staging = null)));
   }
 
-  /** Where the plugin runs after the update: as the request names it when that changes, which targets that are, and whether any remains. */
-  function placesAfter(plugin) {
-    const chosen = placesOf(pluginId);
-    const everywhere = chosen === "everywhere";
-    const left = staged.blocked.map(({ target }) => targetKey(target));
-    const remains = plugin.assignedTargets.some(({ target }) => !left.includes(targetKey(target)));
-    // A version that is not meant for one kind of place still runs everywhere it can.
-    if (everywhere && staged.blocked.every(({ reason }) => reason === "not_meant")) return { ...(left.length > 0 && { places: "everywhere" }), runs: () => true, remains };
-    const keys = (everywhere ? plugin.assignedTargets.map(({ target }) => target) : chosen).map(targetKey).filter((key) => !left.includes(key));
-    return {
-      ...(left.length > 0 && { places: keys.map((key) => (key === "controller" ? { kind: "controller" } : { kind: "agent", agentId: key })) }),
-      runs: ({ target }) => keys.includes(targetKey(target)),
-      remains,
-      narrowed: everywhere,
-    };
-  }
-
   /** The places that the new version leaves, why, and what an owner can do about each. */
-  function blockedBox(name, version, { remains, narrowed }) {
-    const { blocked } = staged;
+  function blockedBox(plugin, version) {
+    const { blocked, offer } = staged;
+    const name = nameOf(plugin);
+    const remains = plugin.assignedTargets.length + offer.adds.length > blocked.length;
+    const narrowed = placesOf(pluginId) === "everywhere" && offer.places !== "everywhere";
     const names = listed(blocked.map(({ target }) => placeName(target)));
     const why = ({ target, reason, requirement }) => (reason === "not_meant" ? whyNot({ target, state: reason }) : lacks(requirement));
     const fixes = blocked.flatMap(({ target, requirement }) => {
@@ -133,15 +119,17 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     );
   }
 
-  /** What changes for people, and what the new version's code can read. */
-  function changesPanel(name, runs) {
-    const { installed: before, access, settings, peopleToAsk, grows, places } = staged;
+  /** What changes for people and where the plugin runs, and what the new version's code can read. */
+  function changesPanel(name) {
+    const { installed: before, access, settings, peopleToAsk, grows, blocked, offer, places } = staged;
     const line = (symbol, label, text) => h("li", {}, icon(symbol), h("span", {}, h("b", {}, label), " ", text));
     const changes = [
       ...access.required.map((permission) => line("add", "New:", accessText(permission, pluginId))),
       ...access.optional.map((permission) => line("add", "New, only if they also allow it:", accessText(permission, pluginId))),
       ...settings.map(({ key, title }) => line("add", "Each person can fill in:", title ?? key)),
       ...access.removed.map((permission) => line("remove", "No longer:", accessText(permission, pluginId))),
+      ...offer.adds.map((target) => line("add", "Starts to run on:", placeName(target))),
+      ...blocked.map(({ target }) => line("remove", "Stops running on:", placeName(target))),
     ];
     const asked = peopleToAsk > 0 ? ` ${counted(peopleToAsk, "other person is", "other people are")} asked to allow it, and ${name} waits for each of them until then.` : "";
     const more = [...(grows.includes("browser-bundle") ? [`${before} had no part in T3 Code.`] : []), ...(grows.includes("javascript") ? [`${before} could read only what each person allowed it.`] : [])];
@@ -153,15 +141,14 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       access.required.length > 0 && h("p", { class: "muted" }, `Updating allows it for you.${asked}`),
       h("h3", {}, "What its code can read"),
       more.length > 0 && box("warning", "More than before", more.join(" ")),
-      readable(codeWords(staged, exposureOf(places, runs), places)),
+      readable(codeWords(staged, offer.confirm, places)),
     );
   }
 
   function makeForm(plugin) {
     const name = nameOf(plugin);
-    const { plugin: published, blocked } = staged;
+    const { plugin: published, blocked, offer } = staged;
     const { version } = published;
-    const after = placesAfter(plugin);
     const stops = blocked.length > 0;
     const isKept = blocked.some(({ policies }) => policies.length > 0);
     const label = stops ? `Stop on ${listed(blocked.map(({ target }) => placeName(target)))} and update` : `Update to ${version}`;
@@ -179,9 +166,9 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       }
       const body = {
         stagedId: staged.stagedId,
-        ...(after.places && { places: after.places }),
+        ...(offer.places && { places: offer.places }),
         ...(base && { base }),
-        confirm: exposureOf(staged.places, after.runs),
+        confirm: offer.confirm,
         expectedRevision: staged.revision,
         expectedBaseRevision: base ? corrections.revision : staged.baseRevision,
       };
@@ -227,9 +214,9 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     return h(
       "form",
       { class: "stack", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void submit(); } },
-      stops && blockedBox(name, version, after),
+      stops && blockedBox(plugin, version),
       newsPanel(published),
-      changesPanel(name, after.runs),
+      changesPanel(name),
       corrections && h("section", { class: "panel" }, corrections.element),
       problem,
       h("div", { class: "actions" }, !isKept && button, h("a", { class: "btn", href: pluginAddress(pluginId) }, stops ? `Keep ${plugin.version}` : "Not now"), !isKept && h("span", { class: "muted" }, `You cannot go back to ${plugin.version} afterwards.`)),

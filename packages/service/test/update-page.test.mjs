@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { notes } from "../src/extensions/ui/notes.js";
-import { PLUGIN, records, reportPlatforms, writePlugin } from "./support/adding.mjs";
+import { add, PLUGIN, records, refusalOf, reportPlatforms, requestFor, stage, update, updateFor, writePlugin } from "./support/adding.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
 import { openWindow } from "./support/pages.mjs";
-import { applyOwnerChange, waitFor } from "./support/policy-helpers.mjs";
+import { applyOwnerChange, CONTRACT_HEADERS, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 import { HOUR, withPlugin } from "./support/updating.mjs";
 
 const configuration = { title: "Link Titles", settings: { label: { type: "string" } } };
@@ -127,10 +127,13 @@ test("a server that cannot run the new version is named with what to do, and the
 });
 
 test("a plugin that runs everywhere goes on doing so when the new version is only meant for fewer kinds of place", async (t) => {
+  const platforms = reportPlatforms(t);
+  platforms.report(platforms.other);
   const setup = await withPlugin(t, { manifest: { configuration } }, (here, controller, owner) => here.agent(controller, owner, "a"));
   const { here, controller, owner } = setup;
   const window = await openWindow(t, controller, owner);
-  await released(setup, window, writePlugin(here.scratch, "1.1.0", { manifest: { configuration, places: ["controller"] } }));
+  // It names the Controller's system too, which the server does not have. That plays no part where it is not meant to run.
+  await released(setup, window, writePlugin(here.scratch, "1.1.0", { os: [platforms.here], manifest: { configuration, places: ["controller"] } }));
   await window.follow("Update ");
   await window.says("1.1.0 cannot run on server-a", "Stop using Link Titles on server-a. It keeps working everywhere else.");
   assert.doesNotMatch(window.text(), /servers you add later/u);
@@ -139,9 +142,10 @@ test("a plugin that runs everywhere goes on doing so when the new version is onl
   assert.equal(lastUpdate(window).places, "everywhere");
   assert.deepEqual((await records(controller, owner)).bindings, ["managed-1:everywhere"]);
 
-  // The same when an owner's own policy is what runs it everywhere, which stays as it is.
+  // So a later version that is meant for servers again reaches them by itself. The same holds when an owner's own policy is what runs it everywhere.
   await released(setup, window, writePlugin(here.scratch, "1.2.0", { manifest: { configuration } }));
   await window.follow("Update ");
+  await window.says("Starts to run on: server-a");
   window.press("Update to 1.2.0");
   await window.says("Link Titles 1.2.0 is installed", "server-a");
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "all", plugins: [PLUGIN] });
@@ -153,6 +157,56 @@ test("a plugin that runs everywhere goes on doing so when the new version is onl
   window.press("Stop on server-a and update");
   await window.says("Link Titles 1.3.0 is installed", "Kiroshi Controller");
   assert.deepEqual((await records(controller, owner)).bindings, ["all:everywhere"]);
+});
+
+test("a server that an owner's own policy names is kept until that policy changes, also when the version could run there", async (t) => {
+  const agents = {};
+  const setup = await withPlugin(t, { manifest: { configuration } }, async (here, controller, owner) => (agents.a = await here.agent(controller, owner, "a")));
+  const { here, controller, owner } = setup;
+  await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "links", plugins: [PLUGIN] });
+  await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "links", selector: { kind: "agent", agentId: agents.a.agentId } });
+  const window = await openWindow(t, controller, owner);
+  await released(setup, window, writePlugin(here.scratch, "2.0.0", { manifest: { configuration, places: ["controller"] } }));
+  await window.follow("Update ");
+  await window.says("2.0.0 cannot run on server-a", "Your own choices under Advanced also run it there: links.");
+  assert.equal(window.byId("update"), null);
+
+  // The request says no more than the page does.
+  const staged = (await controller.api("plugins/stage", { method: "POST", session: owner, headers: CONTRACT_HEADERS, body: { pluginId: PLUGIN, version: "2.0.0" } })).body;
+  assert.deepEqual(staged.blocked.map(({ reason, policies }) => [reason, policies]), [["not_meant", ["links"]]]);
+  for (const places of ["everywhere", [{ kind: "controller" }]]) assert.deepEqual(refusalOf(await update(controller, owner, { ...updateFor(staged, "update-1"), places, confirm: staged.offer.confirm })), [409, "incompatible_upgrade", [agents.a.agentId]]);
+  assert.deepEqual((await records(controller, owner)).pins.map(([, version]) => version), ["1.0.0"]);
+  await applyOwnerChange(controller, owner, { kind: "binding.remove", id: `links:agent:${agents.a.agentId}` });
+  await window.go(UPDATE);
+  window.press("Stop on server-a and update");
+  await window.says("Link Titles 2.0.0 is installed");
+});
+
+test("the page names each server that the new version starts on, also for a plugin with only a part in T3 Code", async (t) => {
+  const setup = await withPlugin(t, { manifest: { configuration } }, (here, controller, owner) => here.agent(controller, owner, "a"));
+  const { here, npm, controller, owner, later } = setup;
+  assert.equal((await controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner })).status, 200);
+  const browserOnly = (version, places) => {
+    const directory = writePluginPackage(join(here.scratch, `browser-${version}`), { name: "@example/kiroshi-links", version, keywords: ["kiroshi-plugin"], kiroshi: { pluginId: PLUGIN, hostApi: "^1.0.0", places, configuration, frontend: { module: "ui.mjs" } } }, { "ui.mjs": "export default {};\n" });
+    npm.publish(directory);
+    later(HOUR);
+  };
+  browserOnly("3.0.0", ["controller"]);
+  const first = await stage(controller, owner, { source: "npm", packageName: "@example/kiroshi-links", version: "3.0.0" });
+  assert.equal((await add(controller, owner, requestFor(first, "add-3"))).status, 201);
+  const runsOn = async () => (await controller.v1("assignment", { session: owner })).body.targets.filter(({ plugins }) => plugins.length > 0).map(({ target }) => target.label ?? target.kind);
+  assert.deepEqual(await runsOn(), ["controller"]);
+
+  const window = await openWindow(t, controller, owner);
+  browserOnly("3.1.0", ["controller", "server"]);
+  await window.go("/controller");
+  await waitFor(async () => (await window.refresh(), window.find("a", "Update ")), { label: "the page knows the newer version" });
+  await window.follow("Update ");
+  await window.says("Starts to run on: server-a");
+  assert.doesNotMatch(window.text(), /Nobody has to do anything/u);
+  window.press("Update to 3.1.0");
+  await window.says("Link Titles 3.1.0 is installed", "server-a");
+  assert.deepEqual(await runsOn(), ["controller", "server-a"], "and it starts there and nowhere else");
 });
 
 test("the team settings that the new version does not accept are removed or corrected on the page, in the same change", async (t) => {

@@ -202,7 +202,7 @@ export function olderVersion(pluginId: string, pinned: string, candidate: string
 }
 
 /** Refuses a version that is not meant to run any more where the plugin runs, while nobody said where it runs from now on. Every request that moves a pin asks this. */
-export const leavesTargets = (left: readonly BlockedTarget[]): RefusedError => refusal("incompatible_upgrade", left.map(({ target }) => targetKey(target)), "The new version is not meant to run on these targets, so the plugin would leave them. Choose where it runs from now on. The installed version stays.");
+export const leavesTargets = (left: readonly BlockedTarget[]): RefusedError => refusal("incompatible_upgrade", left.map(({ target }) => targetKey(target)), "The new version is not meant to run on these targets, so the plugin would leave them. Change where it runs first. The installed version stays.");
 
 /**
  * Runs a plugin in exactly the places an owner chose, through the policy the Controller manages
@@ -235,27 +235,33 @@ export function trusted(state: ControllerModel, pluginId: PluginId, release: Plu
   return { ...state, plugins: state.plugins.map((plugin) => (plugin === installed ? { ...plugin, releases } : plugin)) };
 }
 
+/** The same with the release pinned, and nothing checked. */
+export function repinned(state: ControllerModel, pluginId: PluginId, release: PluginRelease): ControllerModel {
+  const known = trusted(state, pluginId, release);
+  return { ...known, plugins: known.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version: release.version } : plugin)) };
+}
+
 /**
  * Each target where an installed plugin runs and a newer release would not, with the owner's own
- * policies that keep it there. A release that is not meant to run on a kind of target any more
- * leaves each of them, apart from one that an owner's own policy names. Every request that moves a
- * pin has to give them up, or it is refused.
+ * policies that keep it there. Whether the release is still meant for the kind of target is asked
+ * first, because one that is not leaves an `everywhere` binding by itself, whatever the target can
+ * run. A policy that names the target, or a tag of it, would keep it there. Every request that moves
+ * a pin has to give up each of these targets, or it is refused.
  */
 export function blockedTargets(state: ControllerModel, pluginId: PluginId, release: PluginRelease): readonly BlockedTarget[] {
-  const known = trusted(state, pluginId, release);
-  const after: ControllerModel = { ...known, plugins: known.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version: release.version } : plugin)) };
-  const withdrawn = place(after, pluginId, []);
-  const byOwner = withdrawn === "unchanged" || "outcome" in withdrawn ? after : withdrawn;
   return targetsOf(state).flatMap(({ agent }): readonly BlockedTarget[] => {
-    const bindings = assignedPlugins(state, agent).get(pluginId);
-    if (bindings === undefined) return [];
-    const target: BlockedTarget["target"] = agent === undefined ? { kind: "controller" } : labeledAgentTarget(agent);
+    const assigning = assignedPlugins(state, agent).get(pluginId);
+    if (assigning === undefined) return [];
+    const kind = agent === undefined ? "controller" : "server";
+    const { places } = pinnedRelease(state.plugins.find((plugin) => plugin.pluginId === pluginId)!);
+    const leaves = places.includes(kind) && !release.places.includes(kind);
     const { runtime } = agent ?? state.controller;
     const requirement = runtime === undefined ? undefined : failedRequirement(release, runtime, agent !== undefined);
-    const isKept = release.places.includes(agent === undefined ? "controller" : "server") || assignedPlugins(byOwner, agent).has(pluginId);
-    if (runtime !== undefined && requirement === undefined) return isKept ? [] : [{ target, reason: "not_meant", policies: [] }];
-    const placing = new Set(state.bindings.filter(({ id }) => bindings.includes(id)).map(({ policy }) => policy));
-    const policies = state.policies.filter(({ name, managedFor }) => placing.has(name) && managedFor !== pluginId).map(({ name }) => name);
+    if (!leaves && runtime !== undefined && requirement === undefined) return [];
+    const keeping = new Set(state.bindings.filter(({ id, selector }) => assigning.includes(id) && !(leaves && selector.kind === "everywhere")).map(({ policy }) => policy));
+    const policies = state.policies.filter(({ name, managedFor }) => keeping.has(name) && managedFor !== pluginId).map(({ name }) => name);
+    const target: BlockedTarget["target"] = agent === undefined ? { kind: "controller" } : labeledAgentTarget(agent);
+    if (leaves) return [{ target, reason: "not_meant", policies }];
     return [{ target, ...(requirement === undefined ? { reason: "runtime_unknown" } : { reason: "incompatible", requirement }), policies }];
   });
 }

@@ -995,7 +995,7 @@ export interface NamedSetting {
   readonly title?: string;
 }
 
-/** API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` of each plugin in `GET /plugins`, which is null when there is none. */
+/** API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` that a service owner gets with each plugin in `GET /plugins`, which is null when there is none. Nobody else is told of a newer version. */
 export interface PluginUpdate {
   readonly version: PackageVersion;
   readonly publishedAt: Timestamp;
@@ -1013,8 +1013,18 @@ export interface BlockedTarget {
   readonly reason: "incompatible" | "runtime_unknown" | "not_meant";
   /** What the target lacks. Present exactly when the reason is `incompatible`. */
   readonly requirement?: Requirement;
-  /** The owner's own policies that keep the plugin there, which the owner changes first. Without any, the update can stop running the plugin there. */
+  /** The owner's own policies that keep the plugin there, which the owner changes first: no update is taken before. Without any, the update can stop running the plugin there. */
   readonly policies: readonly Name[];
+}
+
+/** API 1.3. What an update does to where a plugin runs unless its owner chooses other places. It holds for a plugin with only a browser bundle too, which runs no code on its targets. */
+export interface UpdateOffer {
+  /** What to send as `places`. Present when the plugin has to leave a target. */
+  readonly places?: Places;
+  /** Each target where the plugin does not run now and the update starts it, such as a server when the version is also meant for servers. */
+  readonly adds: readonly LabeledTarget[];
+  /** What to send as `confirm`. */
+  readonly confirm: readonly ExposureItem[];
 }
 
 /** API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it. */
@@ -1051,8 +1061,9 @@ export interface StagedUpdate {
   readonly controllerReach?: Reach;
   /** What lets its code read more than the installed version's: a first browser bundle, or a JavaScript backend in place of WebAssembly or of none. */
   readonly grows: readonly ("browser-bundle" | "javascript")[];
-  /** Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on. */
+  /** Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on, and one that an owner's own policy keeps refuses the update until that policy changes. */
   readonly blocked: readonly BlockedTarget[];
+  readonly offer: UpdateOffer;
   /** The kinds of target `everywhere` reaches, also for a server that joins later. */
   readonly placeKinds: readonly PlaceKind[];
   /** Where this version can run, as for a staged package from the list. */

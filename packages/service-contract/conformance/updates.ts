@@ -1,6 +1,6 @@
 // Updating an installed plugin: what an owner reads of a staged newer version, the targets that
 // cannot run it, and one request that pins it, answered once.
-import type { BlockedTarget, ChangeActor, ControllerModel, ExposureItem, PlaceOption, PluginAddResult, PluginRelease, PluginUpdateRequest, StagedUpdate, UpdateContext } from "../src/index.ts";
+import type { BlockedTarget, ChangeActor, ControllerModel, ExposureItem, PlaceOption, PluginAddResult, PluginRelease, PluginUpdateRequest, StagedUpdate, UpdateContext, UpdateOffer } from "../src/index.ts";
 import type { Table } from "./assignment.ts";
 import { agent, bound, change } from "./world.ts";
 
@@ -20,6 +20,13 @@ const neverReported = change({ ...installed, agents: [...installed.agents, unrep
 
 /** A newer version that is meant for the Controller alone. */
 const withdrawn: PluginRelease = { ...newer, places: ["controller"] };
+/** The same, and it does not run on macOS, where only `agent-b` is. */
+const withdrawnFromMac: PluginRelease = { ...withdrawn, requirements: { ...withdrawn.requirements, os: ["linux"] } };
+/** A version for the Controller alone runs everywhere it can, and an owner's own policy also put it on a server. */
+const elsewhere = change({ ...installed, plugins: [...bound.plugins, { pluginId: "example.links", version: "1.2.0", releases: [{ ...release, places: ["controller"] }] }] }, { kind: "plugin.place", pluginId: "example.links", places: "everywhere" }, { kind: "policy.put", policy: "links", plugins: ["example.links"] }, { kind: "binding.create", policy: "links", selector: { kind: "agent", agentId: "agent-a" } });
+/** A plugin with only a browser bundle, for the Controller alone, that runs everywhere it can. */
+const bare: PluginRelease = { ...release, runtime: null, places: ["controller"] };
+const browserOnly = change({ ...installed, plugins: [...bound.plugins, { pluginId: "example.links", version: "1.2.0", releases: [bare] }] }, { kind: "plugin.place", pluginId: "example.links", places: "everywhere" });
 /** The Controller's policy for it names each place where it runs. */
 const chosen = change(installed, { kind: "plugin.place", pluginId: "example.links", places: [{ kind: "controller" }, { kind: "agent", agentId: "agent-a" }] });
 /** An owner's own policy runs it everywhere, and the Controller's policy for it nowhere. */
@@ -44,7 +51,9 @@ export const blockedCases: readonly BlockedCase[] = [
   { name: "an Agent that never reported a runtime cannot be checked", state: neverReported, release: newer, expect: [{ target: labeled("agent-c", "env-c"), reason: "runtime_unknown", policies: ["links"] }] },
   { name: "a version that is not meant for servers any more leaves each one it runs on", state: everywhere, release: withdrawn, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
   { name: "it leaves a server too that an owner chose for it", state: chosen, release: withdrawn, expect: [notMeant("agent-a", "env-a")] },
-  { name: "it stays on a server where an owner's own policy places it by name", state: alsoOwned, release: withdrawn, expect: [notMeant("agent-b", "env-b")] },
+  { name: "a server where an owner's own policy places it by name is named with that policy", state: alsoOwned, release: withdrawn, expect: [{ ...notMeant("agent-a", "env-a"), policies: ["links"] }, notMeant("agent-b", "env-b")] },
+  { name: "whether it is meant for a server is asked before whether that server can run it", state: everywhere, release: withdrawnFromMac, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
+  { name: "a server that neither version is meant for keeps the plugin that an owner's policy put there", state: elsewhere, release: withdrawn, expect: [] },
   { name: "it leaves them too when an owner's own policy runs it everywhere", state: ownEverywhere, release: withdrawn, expect: [notMeant("agent-a", "env-a"), notMeant("agent-b", "env-b")] },
   { name: "a target that does not run the plugin is none", state: installed, release: narrower, expect: [] },
 ];
@@ -68,6 +77,27 @@ function stagedRequest(): PluginUpdateRequest {
   return { requestId: "update-1", stagedId: "stage-2", confirm: [onController, onA, onB], expectedRevision: everywhere.revision, expectedBaseRevision: 3 };
 }
 
+export interface OfferCase {
+  readonly name: string;
+  readonly state: ControllerModel;
+  readonly release: PluginRelease;
+  readonly expect: UpdateOffer;
+}
+
+const named = [{ kind: "controller" }, { kind: "agent", agentId: "agent-a" }] as const;
+export const offerCases: readonly OfferCase[] = [
+  { name: "a version that runs wherever the installed one does changes no place", state: everywhere, release: newer, expect: { adds: [], confirm: [onController, onA, onB] } },
+  { name: "a server that cannot run it is left, and the places that remain are named", state: everywhere, release: { ...newer, requirements: { ...newer.requirements, os: ["linux"] } }, expect: { places: named, adds: [], confirm: [onController, onA] } },
+  { name: "a version that is only meant for the Controller goes on running everywhere it can", state: everywhere, release: withdrawn, expect: { places: "everywhere", adds: [], confirm: [onController] } },
+  { name: "it does so too when it could not run on a server that it is not meant for", state: everywhere, release: withdrawnFromMac, expect: { places: "everywhere", adds: [], confirm: [onController] } },
+  { name: "a server that an owner chose is left out of the places that remain", state: chosen, release: withdrawn, expect: { places: [named[0]], adds: [], confirm: [onController] } },
+  { name: "a version that is also meant for servers starts on each, although a browser bundle exposes nothing there", state: browserOnly, release: { ...bare, version: "1.3.0", places: ["controller", "server"] }, expect: { adds: [labeled("agent-a", "env-a"), labeled("agent-b", "env-b")], confirm: [] } },
+  { name: "it starts on no server while an owner chose the places", state: change(browserOnly, { kind: "plugin.place", pluginId: "example.links", places: [named[0]] }), release: { ...bare, version: "1.3.0", places: ["controller", "server"] }, expect: { adds: [], confirm: [] } },
+];
+/** What is offered is what the update does, whatever the records and the version are. */
+export const offerStates: readonly (readonly [name: string, state: ControllerModel])[] = [["everywhere", everywhere], ["everywhere, and in an owner's policy", alsoOwned], ["in chosen places", chosen], ["everywhere by an owner's policy", ownEverywhere], ["where neither version is meant to", elsewhere], ["with only a browser bundle", browserOnly], ["nowhere", installed], ["on a server of which nothing is known", neverReported]];
+export const offerReleases: readonly PluginRelease[] = [newer, narrower, withdrawn, withdrawnFromMac, { ...newer, places: ["server"] }, { ...bare, version: "1.3.0", places: ["controller", "server"] }];
+
 export const updateStageRequest = { pluginId: "example.links", version: "1.3.0" } as const;
 export const stagedUpdate: StagedUpdate = {
   stagedId: "stage-2",
@@ -83,13 +113,14 @@ export const stagedUpdate: StagedUpdate = {
   controllerReach: { kind: "account", stores: ["controller"] },
   grows: ["browser-bundle"],
   blocked: blockedCases[1]!.expect,
+  offer: { places: [{ kind: "agent", agentId: "agent-b" }], adds: [], confirm: [onB] },
   placeKinds: ["controller", "server"],
   places,
   revision: everywhere.revision,
   baseRevision: 3,
 };
 /** The least a staged update holds: the same as before, for a package without a changelog. */
-export const quietUpdate: StagedUpdate = { stagedId: "stage-3", plugin: stagedUpdate.plugin, installed: "1.2.0", notes: [], access: { required: [], optional: [], removed: [] }, peopleToAsk: 0, settings: [], conflicts: [], hasFrontend: false, grows: [], blocked: [], placeKinds: ["controller"], places: [], revision: 9, baseRevision: 3 };
+export const quietUpdate: StagedUpdate = { stagedId: "stage-3", plugin: stagedUpdate.plugin, installed: "1.2.0", notes: [], access: { required: [], optional: [], removed: [] }, peopleToAsk: 0, settings: [], conflicts: [], hasFrontend: false, grows: [], blocked: [], offer: { adds: [], confirm: [] }, placeKinds: ["controller"], places: [], revision: 9, baseRevision: 3 };
 
 /** What staging a newer version is refused with, beside what staging a listed package is. */
 export const updateStageRefusals = [
@@ -160,6 +191,7 @@ export const updateCases: readonly UpdateCase[] = [
     after: { controller: { "example.notes": others.notes, "example.links": "active (managed-1:everywhere)" }, "agent-a": { "example.probe": others.a }, "agent-b": { "example.probe": others.b } },
   },
   { name: "an owner's own policy still places it on one, and is changed first", state: alsoOwned, request: { ...onlyB, expectedRevision: alsoOwned.revision }, context: staged(narrower), expect: refused("incompatible_upgrade", ["agent-a"]) },
+  { name: "the same holds for a server that the version is not meant for, whatever places the owner chooses", state: alsoOwned, request: { ...request, places: [{ kind: "controller" }], confirm: [onController], expectedRevision: alsoOwned.revision }, context: staged(withdrawn), expect: refused("incompatible_upgrade", ["agent-a"]) },
   { name: "an Agent that never reported a runtime is refused with its name", state: neverReported, request: { ...request, expectedRevision: neverReported.revision }, expect: refused("runtime_unknown", ["agent-c"]) },
   { name: "a version that does not accept the team settings is refused with what it does not accept", state: everywhere, request, context: { conflicts }, expect: refused("incompatible_upgrade", ["example.links"], { conflicts }) },
   { name: "team settings corrected with the update are published with it", state: everywhere, request: corrected, context: { conflicts: [] }, expect: { result: { ...result, baseRevision: 4 } } },

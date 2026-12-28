@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { addPlugin, assessTrustChange, blockedTargets, hasHostOperationAccess, placeOptions, refusal, updatePlugin } from "@wyrd-company/kiroshi-service-contract";
+import { addPlugin, assessTrustChange, blockedTargets, hasHostOperationAccess, placeOptions, refusal, updateOffer, updatePlugin } from "@wyrd-company/kiroshi-service-contract";
 
 import { releaseNotes } from "../plugins/changelog.mjs";
 import { apiErrorHttpStatus, PluginLifecycleError } from "../plugins/index.mjs";
@@ -216,6 +216,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       const before = pinned.manifest.configuration?.settings ?? {};
       const own = Object.entries(manifest.configuration?.settings ?? {}).filter(([key, { own: isOwn }]) => isOwn && !before[key]?.own);
       const schema = configuration.schemaWith(manifest);
+      const model = plugins.beforeTrust(agents.getControllerModel(user.userId), manifest);
       return {
         installed,
         notes: existsSync(changelog) ? releaseNotes(readFileSync(changelog, "utf8"), installed, version) : [],
@@ -225,7 +226,8 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
         ...(schema && { configuration: schema }),
         conflicts: configuration.untrustedConflicts(manifest),
         grows: [...(manifest.frontend && !pinned.manifest.frontend ? ["browser-bundle"] : []), ...(runtimeChanged && nextRuntime === "javascript" ? ["javascript"] : [])],
-        blocked: blockedTargets(agents.getControllerModel(user.userId), pluginId, manifest.release),
+        blocked: blockedTargets(model, pluginId, manifest.release),
+        offer: updateOffer(model, pluginId, manifest.release),
         ...review(user, stagedId),
       };
     },

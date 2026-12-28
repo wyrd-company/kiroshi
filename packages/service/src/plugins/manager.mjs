@@ -253,9 +253,10 @@ export function createPluginManager({
    * The records as they are before a release is trusted. While trust in the pinned version is
    * revoked it runs nowhere, so trusting even the same version again lists each of its places.
    */
-  const beforeTrust = (model, { pluginId, release }) => {
+  const beforeTrust = (model, { pluginId }) => {
     const record = pluginStore.plugins[pluginId];
     if (!record || record.releases[record.version].trust.revokedAt === null) return model;
+    const { release } = record.releases[record.version].manifest;
     const version = "0.0.0-revoked";
     return { ...model, plugins: model.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version, releases: [...plugin.releases, { ...release, version, operations: [] }] } : plugin)) };
   };

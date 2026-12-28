@@ -53,6 +53,8 @@ import type {
   UpdateContext,
   SetupInput,
   SetupProgress,
+  LabeledTarget,
+  UpdateOffer,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
 import { addCases, addContext, confirmationStates, placeOptionCases, stagedRequirable } from "./adding.ts";
@@ -61,7 +63,7 @@ import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { configRead, configReadCases, decidedBase, identitySchema, setupCases, signInCases } from "./team.ts";
 import { earlierPluginsCases, earlierReasons, earlierRequests, sourceRefusals, teamCatalog } from "./sources.ts";
-import { blockedCases, updateCases, updateContext } from "./updates.ts";
+import { blockedCases, offerCases, offerReleases, offerStates, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
 import { ana, settle } from "./world.ts";
@@ -91,6 +93,7 @@ export interface DecisionRules {
   placeOptions(state: ControllerModel, pluginId: string, release: PluginRelease): readonly PlaceOption[];
   addPlugin(state: ControllerModel, actor: ChangeActor, request: PluginAddRequest, context: AddContext): AddOutcome;
   blockedTargets(state: ControllerModel, pluginId: string, release: PluginRelease): readonly BlockedTarget[];
+  updateOffer(state: ControllerModel, pluginId: string, release: PluginRelease): UpdateOffer;
   updatePlugin(state: ControllerModel, actor: ChangeActor, request: PluginUpdateRequest, context: UpdateContext): AddOutcome;
   finishSignIn(attempt: SignInAttempt | undefined, proof: SignInProof, now: number): SignInStep;
   signOutPerson(owners: readonly Identifier[], accounts: readonly Identifier[], sessions: readonly LiveSession[], actor: ChangeActor, userId: Identifier): SignOutOutcome;
@@ -196,6 +199,22 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
     });
   }
   for (const entry of blockedCases) register(`update: ${entry.name}`, () => assert.deepEqual(implementation.blockedTargets(entry.state, "example.links", entry.release), entry.expect));
+  for (const entry of offerCases) register(`update: ${entry.name}`, () => assert.deepEqual(implementation.updateOffer(entry.state, "example.links", entry.release), entry.expect));
+  for (const [name, state] of offerStates) {
+    for (const [index, release] of offerReleases.entries()) {
+      register(`update: what is offered is what the update does, for a plugin that runs ${name}, version ${index + 1}`, () => {
+        const { places, adds, confirm } = implementation.updateOffer(state, "example.links", release);
+        const blocked = implementation.blockedTargets(state, "example.links", release);
+        const outcome = implementation.updatePlugin(state, { userId: "ana" }, { requestId: "update-1", stagedId: "stage-2", ...(places !== undefined && { places }), confirm, expectedRevision: state.revision, expectedBaseRevision: 3 }, { ...updateContext, staged: { pluginId: "example.links", release } });
+        const keys = (targets: readonly { readonly target: LabeledTarget }[]): readonly string[] => targets.map(({ target }) => (target.kind === "controller" ? "controller" : target.agentId));
+        const kept = blocked.filter(({ policies }) => policies.length > 0);
+        if (outcome.outcome === "error") return assert.deepEqual(["names" in outcome.error && outcome.error.names, kept.length > 0], [keys(kept), true], JSON.stringify(outcome.error));
+        const runsOn = (model: ControllerModel): readonly string[] => Object.entries(table(implementation.computeAssignment(model))).flatMap(([target, plugins]) => ("example.links" in plugins ? [target] : []));
+        const [before, after] = [runsOn(state), runsOn(outcome.state)];
+        assert.deepEqual([after.filter((target) => !before.includes(target)), before.filter((target) => !after.includes(target))], [keys(adds.map((target) => ({ target }))), keys(blocked)]);
+      });
+    }
+  }
   for (const { name, state, pluginId, release } of confirmationStates.filter(({ state, pluginId }) => state.plugins.some((plugin) => plugin.pluginId === pluginId))) {
     register(`update: the exposure listed for each place where the plugin runs is what updating confirms: ${name}`, () => {
       const newer = { ...release, version: "9.0.0" };

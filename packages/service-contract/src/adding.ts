@@ -4,11 +4,11 @@
 // who uses an added plugin or with what an update corrects, and approves the permissions it newly
 // requires for the owner who sent the request.
 import { assignedPlugins, failedRequirement, labeledAgentTarget, targetKey, targetsOf } from "./assignment.ts";
-import { blockedTargets, denyUnlessOwner, exposure, leavesTargets, pin, place, refusal, sameExposure, trusted, withConfirmed } from "./changes.ts";
-import type { ChangeActor } from "./changes.ts";
+import { blockedTargets, denyUnlessOwner, exposure, leavesTargets, pin, place, refusal, repinned, sameExposure, trusted, withConfirmed } from "./changes.ts";
+import type { ChangeActor, ChangeOutcome } from "./changes.ts";
 import { comparePackageVersions } from "./ranges.ts";
 import type { AgentModel, ControllerModel, PluginRelease } from "./model.ts";
-import type { ApiError, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, PluginUpdateRequest, Revision } from "./schema.generated.ts";
+import type { ApiError, BlockedTarget, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, PluginUpdateRequest, Revision, UpdateOffer } from "./schema.generated.ts";
 import type { ConfigurationConflict } from "./configuration.ts";
 
 /**
@@ -18,8 +18,7 @@ import type { ConfigurationConflict } from "./configuration.ts";
  * approval is no choice, and is listed only when an owner's own policy places the plugin on it.
  */
 export function placeOptions(state: ControllerModel, pluginId: PluginId, release: PluginRelease): readonly PlaceOption[] {
-  const known = trusted(state, pluginId, release);
-  const pinned: ControllerModel = { ...known, plugins: known.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, version: release.version } : plugin)) };
+  const pinned = repinned(state, pluginId, release);
   const placed = (places: Places): ControllerModel => {
     const outcome = place(pinned, pluginId, places);
     return outcome === "unchanged" || "outcome" in outcome ? pinned : outcome;
@@ -88,6 +87,37 @@ export function addPlugin(state: ControllerModel, actor: ChangeActor, request: P
   return commit(state, placed === "unchanged" ? base : placed, request, context, { pluginId, version, baseRevision: context.baseRevision + 1 });
 }
 
+/** The records with a staged release trusted and the plugin placed as an update asks, before the pin moves. */
+function placedAt(state: ControllerModel, pluginId: PluginId, release: PluginRelease, places: Places | undefined): ControllerModel | ChangeOutcome {
+  const known = trusted(state, pluginId, release);
+  const placed = places === undefined ? "unchanged" : place(known, pluginId, places);
+  return placed === "unchanged" ? known : placed;
+}
+
+/**
+ * What an update does to where a plugin runs unless its owner chooses otherwise, from the records
+ * that the update itself would leave: the `places` to send when it has to leave a target, each target
+ * it starts on, and what to confirm. A plugin that runs everywhere goes on doing so while the release
+ * is only meant for fewer kinds of target. Once a target cannot run it, the places that remain are named.
+ */
+export function updateOffer(state: ControllerModel, pluginId: PluginId, release: PluginRelease): UpdateOffer {
+  const blocked = blockedTargets(state, pluginId, release);
+  const left = new Set(blocked.map(({ target }) => targetKey(target)));
+  const policy = state.policies.find(({ managedFor }) => managedFor === pluginId)?.name;
+  const managed = state.bindings.filter((binding) => binding.policy === policy);
+  const everywhere = managed.some(({ selector }) => selector.kind === "everywhere");
+  const remaining = (): Places =>
+    targetsOf(state)
+      .filter(({ target, agent }) => !left.has(targetKey(target)) && managed.some(({ id }) => assignedPlugins(state, agent).get(pluginId)?.includes(id)))
+      .map(({ agent }) => (agent === undefined ? { kind: "controller" } : { kind: "agent", agentId: agent.agentId }));
+  const places = blocked.length === 0 ? undefined : everywhere && blocked.every(({ reason }) => reason === "not_meant") ? "everywhere" : remaining();
+  const base = placedAt(state, pluginId, release, places);
+  if ("outcome" in base) throw new Error(`the places that remain for ${pluginId} name an unknown Agent`);
+  const after = repinned(base, pluginId, release);
+  const adds = targetsOf(state).filter(({ agent }) => assignedPlugins(after, agent).has(pluginId) && !assignedPlugins(state, agent).has(pluginId)).map(({ agent }) => (agent === undefined ? ({ kind: "controller" } as const) : labeledAgentTarget(agent)));
+  return { ...(places !== undefined && { places }), adds, confirm: exposure(state, after) };
+}
+
 export interface UpdateContext extends AddContext {
   /** What the new version does not accept of the team settings as the request leaves them. */
   readonly conflicts?: readonly ConfigurationConflict[];
@@ -109,18 +139,18 @@ export function updatePlugin(state: ControllerModel, actor: ChangeActor, request
   if (installed === undefined) return fail(refusal("unknown_plugin", [pluginId], "This plugin is not installed any more."));
   if (comparePackageVersions(version, installed.version) <= 0) return fail(refusal("incompatible_upgrade", [`${pluginId}@${installed.version}`], `Version ${version} is not newer than the installed version ${installed.version}, which stays.`));
 
-  // The plugin first leaves the targets the owner gives up, and the pin is checked against the rest.
-  const known = trusted(state, pluginId, release);
-  const placed = request.places === undefined ? "unchanged" : place(known, pluginId, request.places);
-  if (placed !== "unchanged" && "outcome" in placed) return placed as AddOutcome;
-  const base = placed === "unchanged" ? known : placed;
-  const pinned = pin(base, pluginId, version);
-  if (pinned !== "unchanged" && "outcome" in pinned) return pinned as AddOutcome;
-  // Without a choice of places the plugin runs where it did, and this version would leave some of them.
-  const left = request.places === undefined ? blockedTargets(state, pluginId, release) : [];
+  // The plugin first leaves the targets the owner gives up, and the version is checked against the rest.
+  const base = placedAt(state, pluginId, release, request.places);
+  if ("outcome" in base) return base as AddOutcome;
+  const blocked = blockedTargets(base, pluginId, release);
+  const names = (reason: BlockedTarget["reason"]): readonly string[] => blocked.filter((entry) => entry.reason === reason).map(({ target }) => targetKey(target));
+  if (names("runtime_unknown").length > 0) return fail(refusal("runtime_unknown", names("runtime_unknown"), "These Agents have never reported a runtime, so the update cannot be checked."));
+  if (names("incompatible").length > 0) return fail(refusal("incompatible_upgrade", names("incompatible"), "The new version cannot run on these targets. The installed version stays."));
+  // Without a choice of places the plugin runs where it did, and this version would leave some of them. No choice takes it off a target where an owner's own policy keeps it.
+  const left = blocked.filter(({ policies }) => request.places === undefined || policies.length > 0);
   if (left.length > 0) return fail(leavesTargets(left));
   if (context.conflicts !== undefined && context.conflicts.length > 0) {
     return fail(refusal("incompatible_upgrade", [pluginId], "The new version does not accept some of the team settings. Correct them with the update.", { conflicts: context.conflicts }));
   }
-  return commit(state, pinned === "unchanged" ? base : pinned, request, context, { pluginId, version, baseRevision: context.baseRevision + (request.base === undefined ? 0 : 1) });
+  return commit(state, repinned(base, pluginId, release), request, context, { pluginId, version, baseRevision: context.baseRevision + (request.base === undefined ? 0 : 1) });
 }

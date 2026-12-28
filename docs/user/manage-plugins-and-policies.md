@@ -61,12 +61,12 @@ A plugin waits for you in a place that begins to fit it later, such as after you
 
 The recording chooses **Update to 1.3.0** beside Issue Links on the start page, reads what is new and what the new version can do, and chooses **Update to 1.3.0** below it. The plugin's page then shows the new version running on the Kiroshi Controller and on two servers.
 
-Kiroshi looks for a newer version of each plugin that came from npm when it starts, every six hours, and when a service owner opens the start page. Only service owners are told.
+Kiroshi looks for a newer version of each plugin that came from npm when it starts, every six hours, and when a service owner opens the start page. When npm asks Kiroshi to wait, it waits for as long as npm says. Only service owners are told.
 
 ![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
 
 1. On **Plugins**, choose **Update to** with the version beside the plugin.
-2. Read **What's new**, which the plugin's author wrote, and **What it can do**. A new permission is asked of each user who uses the plugin. The plugin waits for each of them until they approve it, and updating approves it for you.
+2. Read **What's new**, which the plugin's author wrote, and **What it can do**. It also names each server that the new version starts on. A new permission is asked of each user who uses the plugin. The plugin waits for each of them until they approve it, and updating approves it for you.
 3. Choose **Update to** with the version. Each place installs the new version, and calls that are running finish on the old one. There is no way back to the version before.
 
 ![The page for an update, with what is new, a new permission and what the code can read](assets/controller-update-plugin.png)
@@ -130,9 +130,9 @@ A plugin that begins to fit an Agent later waits there as `exposure_unconfirmed`
 
 ### Update a plugin through the API
 
-`GET /api/plugins` gives each plugin its `update`, the newer version and when it was published, or `null`. On the event WebSocket, an API `1.3` connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when a newer version is found.
+`GET /api/plugins` gives a service owner the `update` of each plugin, the newer version and when it was published, or `null`. On the event WebSocket, an API `1.3` connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when a newer version is found.
 
-1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}` with `Kiroshi-Api-Version: 1.3`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the permissions it adds and removes, how many people have to approve something, what its code can read, the places it cannot run in as `blocked`, and the team settings it does not accept as `conflicts`.
+1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}` with `Kiroshi-Api-Version: 1.3`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the permissions it adds and removes, how many people have to approve something, what its code can read, the places it has to leave as `blocked`, and the team settings it does not accept as `conflicts`. Its `offer` holds the `places` and `confirm` to send when you leave everything as Kiroshi suggests, and names each place that the update starts the plugin on.
 2. **Install it (`POST /api/plugins/update`):** send the members of the table. The version is trusted and pinned, and its added required permissions are approved for you, as one change.
 
 ```sh
@@ -158,7 +158,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
 | Member | What to send |
 | --- | --- |
 | `requestId`, `stagedId` | As for adding a plugin. Use a `requestId` for one request only, whether it adds or updates |
-| `places` | Where the plugin runs from now on, as for adding a plugin. Needed when the staged version has a `blocked` place. Without it, the plugin runs where it did |
+| `places` | Where the plugin runs from now on, as for adding a plugin. Needed when the staged version has a `blocked` place. Without it, the plugin runs where it did. No choice gives up a place that lists one of your own `policies`: change that policy first |
 | `base` | The team settings to publish with the update: `layer`, and `schemas`, `required`, `locked` and `owner` when they change. Without it, they stay |
 | `confirm` | The `exposure` of each of the staged version's `places` where the plugin will run, in their order |
 | `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
