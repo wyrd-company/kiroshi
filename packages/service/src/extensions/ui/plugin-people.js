@@ -197,7 +197,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   function showNewerChoices() {
     newerChoices.replaceChildren(box("warning", "Another owner saved first", [
       h("p", {}, "Your changes are still here and not saved yet. Look at the current choices, then save again."),
-      h("p", {}, describe(saved)),
+      h("p", {}, h("strong", {}, "In force now."), " ", describe(saved)),
     ]));
   }
 

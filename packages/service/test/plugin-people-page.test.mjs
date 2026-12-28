@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { world, writePlugin } from "./support/adding.mjs";
+import { openEvents } from "./support/extensions.mjs";
 import { openWindow } from "./support/pages.mjs";
 import { installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 
@@ -96,4 +97,57 @@ test("the People form keeps concurrent edits and sends a required map only when 
 
   const member = await controller.api("plugins/example.links/people", { session: ben, headers: { "Kiroshi-Api-Version": "1.3" } });
   assert.equal(member.status, 403);
+});
+
+test("live changes by another owner show what is in force without losing the open draft", async (t) => {
+  const here = await world(t);
+  const controller = await here.start({ owners: ["owner-1", "owner-2"] });
+  const ana = await here.session(controller, "owner-1", "Ana");
+  const dev = await here.session(controller, "owner-2", "Dev");
+  await installLocalPlugin(controller, ana, writePlugin(here.scratch, "1.0.0", { manifest: { configuration }, backend: { backendContract: "1.4" } }));
+
+  const latest = async () => (await controller.api("configuration", { session: ana })).body.base.latest;
+  async function publishUse(session, enabled, requirement) {
+    const { layer, revision, required } = await latest();
+    const requirements = { ...required };
+    if (requirement) requirements[PLUGIN] = requirement;
+    else delete requirements[PLUGIN];
+    const publication = await controller.api("configuration/base", {
+      method: "POST",
+      session,
+      body: {
+        expectedRevision: revision,
+        layer: { ...layer, plugins: { ...layer.plugins, [PLUGIN]: { ...layer.plugins[PLUGIN], enabled } } },
+        required: requirements,
+      },
+    });
+    assert.equal(publication.status, 201, JSON.stringify(publication.body));
+    return publication.body.published.revision;
+  }
+
+  await publishUse(ana, true, { settings: ["name"], first: true });
+  const window = await openWindow(t, controller, ana);
+  await window.go(`${ADDRESS}/people`);
+  const events = await openEvents(controller, { origin: controller.origin });
+  t.after(() => events.socket.close());
+  events.send({ type: "hello", apiVersion: "1.3", session: ana });
+  events.send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
+  assert.ok(await events.next(({ type, subscriptionId }) => type === "subscribed" && subscriptionId === "configuration"));
+
+  const at = (id) => window.byId(id);
+  at("require-email").choose();
+  for (const [enabled, shown] of [[true, "On for everyone."], [false, "People turn it on."]]) {
+    const revision = await publishUse(dev, enabled);
+    // The Controller page reloads configuration when its WebSocket announces a new team revision.
+    assert.ok(await events.next(({ event }) => event?.topic === "configuration" && event.baseRevision === revision));
+    await window.refresh();
+    await window.says("Another owner saved first", `In force now. ${shown}`, "then save again.");
+    assert.ok(at("use-required").checked && at("require-email").checked && at("setup-first").checked);
+    assert.equal((await latest()).required?.[PLUGIN], undefined);
+  }
+
+  at("save-people").press();
+  await window.says("see the setup now, or when they open T3 Code.");
+  assert.deepEqual((await latest()).required[PLUGIN], { settings: ["name", "email"], first: true });
+  assert.doesNotMatch(window.text(), /Another owner saved first/u);
 });
