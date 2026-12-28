@@ -6,7 +6,7 @@ export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
   "title": "Kiroshi service API 1.3",
-  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins and adding one, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins, adding one and updating it, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
       "$ref": "#/$defs/CallRequest"
@@ -91,6 +91,15 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/PluginAddResult"
+    },
+    {
+      "$ref": "#/$defs/PluginUpdateStageRequest"
+    },
+    {
+      "$ref": "#/$defs/StagedUpdate"
+    },
+    {
+      "$ref": "#/$defs/PluginUpdateRequest"
     },
     {
       "$ref": "#/$defs/PluginPeople"
@@ -774,6 +783,14 @@ export const API_SCHEMA: unknown = {
         "revision": {
           "$ref": "#/$defs/Revision",
           "description": "API 1.2. The assignment revision `exposure` was listed at."
+        },
+        "conflicts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/SettingsConflict"
+          },
+          "description": "API 1.3. Present when the reason is `incompatible_upgrade` because the version does not accept the team settings: what it does not accept, to correct in the same change."
         }
       },
       "required": [
@@ -3283,6 +3300,13 @@ export const API_SCHEMA: unknown = {
           ],
           "additionalProperties": false
         },
+        "suggestedRequired": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedSetting"
+          },
+          "description": "API 1.3. The settings that each person is asked for when the plugin is added as `required`."
+        },
         "hasFrontend": {
           "type": "boolean",
           "description": "Whether it has a browser bundle, whose code can read what the T3 Code window shows."
@@ -3345,9 +3369,10 @@ export const API_SCHEMA: unknown = {
         "use": {
           "enum": [
             "on",
-            "off"
+            "off",
+            "required"
           ],
-          "description": "`on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`."
+          "description": "`on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`. API 1.3 adds `required`: on for everyone, and nobody turns it off. People are reminded to fill in the settings that the plugin suggests."
         },
         "confirm": {
           "type": "array",
@@ -3377,7 +3402,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginAddResult": {
-      "description": "API 1.2. The plugin is added. Its targets install it afterwards, as `GET /v1/assignment` shows.",
+      "description": "API 1.2. The plugin is added, or, since API 1.3, updated. Its targets install it afterwards, as `GET /v1/assignment` shows.",
       "type": "object",
       "properties": {
         "requestId": {
@@ -3395,7 +3420,7 @@ export const API_SCHEMA: unknown = {
         },
         "baseRevision": {
           "$ref": "#/$defs/Revision",
-          "description": "The new team base revision."
+          "description": "The team base revision afterwards. An update without `base` leaves it as it was."
         }
       },
       "required": [
@@ -3413,6 +3438,318 @@ export const API_SCHEMA: unknown = {
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
+    "NamedSetting": {
+      "description": "API 1.3. A setting with its label.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Absent when the plugin gives it none."
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpdate": {
+      "description": "API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` of each plugin in `GET /plugins`, which is null when there is none.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "publishedAt": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "version",
+        "publishedAt"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpdateStageRequest": {
+      "description": "API 1.3. `POST /plugins/stage` for a newer version of an installed plugin, for a service owner: fetches it from the source the plugin came from and checks it, and runs nothing. Refused as staging a listed package is, and with `unknown_plugin` when the plugin is not installed and `incompatible_upgrade` when the version is not newer.",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        }
+      },
+      "required": [
+        "pluginId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "SettingsConflict": {
+      "description": "API 1.3. One part of the team settings that a version of a plugin does not accept.",
+      "type": "object",
+      "properties": {
+        "decision": {
+          "enum": [
+            "required",
+            "locked",
+            "owner"
+          ],
+          "description": "Which of a service owner's decisions it is in. Absent for a value the team sets and for the team's own schema."
+        },
+        "setting": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The setting it is about. Absent when it is about the plugin's whole entry."
+        },
+        "message": {
+          "$ref": "#/$defs/Message"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "BlockedTarget": {
+      "description": "API 1.3. A target where an installed plugin runs and a newer version of it cannot.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LabeledTarget"
+        },
+        "requirement": {
+          "$ref": "#/$defs/Requirement",
+          "description": "What the target lacks. Absent when the Agent never reported a runtime."
+        },
+        "policies": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "description": "The owner's own policies that place the plugin there, which the owner changes first. Without any, the update can stop running the plugin there."
+        }
+      },
+      "required": [
+        "target",
+        "policies"
+      ],
+      "additionalProperties": false
+    },
+    "StagedUpdate": {
+      "description": "API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it.",
+      "type": "object",
+      "properties": {
+        "stagedId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PublishedPlugin"
+        },
+        "installed": {
+          "$ref": "#/$defs/PackageVersion",
+          "description": "The pinned version. There is no way back to it afterwards."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "$ref": "#/$defs/PackageVersion"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 20000,
+                "description": "Markdown the package's author wrote."
+              }
+            },
+            "required": [
+              "version",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "description": "What is new: the sections of the package's `CHANGELOG.md` after the installed version, up to this one, the newest first. Empty when it has none, and the caller then links to `plugin.repository` or to the package at its source."
+        },
+        "access": {
+          "type": "object",
+          "description": "How the permissions each person is asked for change.",
+          "properties": {
+            "required": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/AccessName"
+              },
+              "description": "Newly required. The plugin waits for each person until they approve them."
+            },
+            "optional": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/AccessName"
+              },
+              "description": "Newly offered."
+            },
+            "removed": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/AccessName"
+              }
+            }
+          },
+          "required": [
+            "required",
+            "optional",
+            "removed"
+          ],
+          "additionalProperties": false
+        },
+        "peopleToAsk": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many people who use the plugin have to approve something, besides this owner, for whom the update approves it."
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedSetting"
+          },
+          "description": "The settings of each person's own that this version adds."
+        },
+        "configuration": {
+          "type": "object",
+          "description": "This version's settings, as the team base tightens them: a `PluginConfigurationSchema` of the layered configuration contract. Absent when it declares none."
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SettingsConflict"
+          },
+          "description": "What this version does not accept of the team settings. An update with any left is refused."
+        },
+        "hasFrontend": {
+          "type": "boolean",
+          "description": "Whether it has a browser bundle, whose code can read what the T3 Code window shows."
+        },
+        "controllerReach": {
+          "$ref": "#/$defs/Reach",
+          "description": "What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend."
+        },
+        "grows": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "browser-bundle",
+              "javascript"
+            ]
+          },
+          "description": "What lets its code read more than the installed version's: a first browser bundle, or a JavaScript backend in place of WebAssembly or of none."
+        },
+        "blocked": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BlockedTarget"
+          }
+        },
+        "placeKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/PlaceKind"
+          },
+          "description": "The kinds of target `everywhere` reaches, also for a server that joins later."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceOption"
+          },
+          "description": "Where this version can run, as for a staged package from the list."
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The assignment revision `places` and `blocked` were read at."
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The latest team base revision, which `conflicts` was read at."
+        }
+      },
+      "required": [
+        "stagedId",
+        "plugin",
+        "installed",
+        "notes",
+        "access",
+        "peopleToAsk",
+        "settings",
+        "conflicts",
+        "hasFrontend",
+        "grows",
+        "blocked",
+        "placeKinds",
+        "places",
+        "revision",
+        "baseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpdateRequest": {
+      "description": "API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that cannot run on a target where the plugin stays, or that does not accept the team settings is refused with `incompatible_upgrade`, and the installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Identifier",
+          "description": "Chosen by the caller, unique among its requests to add and to update."
+        },
+        "stagedId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "places": {
+          "$ref": "#/$defs/Places",
+          "description": "Where the plugin runs from now on, to stop running it where the new version cannot run. Without it, the plugin runs where it did."
+        },
+        "base": {
+          "type": "object",
+          "description": "The team settings to publish with the update, to correct what the new version does not accept: the members of a `PublishBaseRequest` of the layered configuration contract, without `expectedRevision`. Without it, the team settings stay as they are."
+        },
+        "confirm": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExposureItem"
+          },
+          "description": "The `exposure` of each of the staged version's `places` where the plugin will run, in their order."
+        },
+        "expectedRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The assignment revision `confirm` was listed at."
+        },
+        "expectedBaseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The team base revision the caller read."
+        }
+      },
+      "required": [
+        "requestId",
+        "stagedId",
+        "confirm",
+        "expectedRevision",
+        "expectedBaseRevision"
+      ],
+      "additionalProperties": false
     },
     "MissingSetup": {
       "description": "API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting.",

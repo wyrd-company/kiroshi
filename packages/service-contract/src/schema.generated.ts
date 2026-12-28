@@ -227,6 +227,8 @@ export interface RefusedError {
   readonly exposure?: readonly ExposureItem[];
   /** API 1.2. The assignment revision `exposure` was listed at. */
   readonly revision?: Revision;
+  /** API 1.3. Present when the reason is `incompatible_upgrade` because the version does not accept the team settings: what it does not accept, to correct in the same change. */
+  readonly conflicts?: readonly SettingsConflict[];
 }
 
 /** An error. `code` selects the shape. */
@@ -939,6 +941,8 @@ export interface StagedPlugin {
     readonly required: readonly AccessName[];
     readonly optional: readonly AccessName[];
   };
+  /** API 1.3. The settings that each person is asked for when the plugin is added as `required`. */
+  readonly suggestedRequired?: readonly NamedSetting[];
   /** Whether it has a browser bundle, whose code can read what the T3 Code window shows. */
   readonly hasFrontend: boolean;
   /** What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend. */
@@ -959,8 +963,8 @@ export interface PluginAddRequest {
   readonly requestId: Identifier;
   readonly stagedId: Identifier;
   readonly places: Places;
-  /** `on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`. */
-  readonly use: "on" | "off";
+  /** `on` for everyone until a person turns it off, or `off` until a person turns it on. The team base records it as the plugin's `enabled`. API 1.3 adds `required`: on for everyone, and nobody turns it off. People are reminded to fill in the settings that the plugin suggests. */
+  readonly use: "on" | "off" | "required";
   /** The `exposure` of each place that is chosen or marked `byPolicy`, in the order of the staged plugin's `places`; for `everywhere`, of each available one. */
   readonly confirm: readonly ExposureItem[];
   /** The assignment revision `confirm` was listed at. */
@@ -969,19 +973,118 @@ export interface PluginAddRequest {
   readonly expectedBaseRevision: Revision;
 }
 
-/** API 1.2. The plugin is added. Its targets install it afterwards, as `GET /v1/assignment` shows. */
+/** API 1.2. The plugin is added, or, since API 1.3, updated. Its targets install it afterwards, as `GET /v1/assignment` shows. */
 export interface PluginAddResult {
   readonly requestId: Identifier;
   readonly pluginId: PluginId;
   readonly version: PackageVersion;
   /** The new assignment revision. */
   readonly revision: Revision;
-  /** The new team base revision. */
+  /** The team base revision afterwards. An update without `base` leaves it as it was. */
   readonly baseRevision: Revision;
 }
 
 /** The name of a plugin's setting, in the form the layered configuration contract gives it. */
 export type SettingKey = string;
+
+/** API 1.3. A setting with its label. */
+export interface NamedSetting {
+  readonly key: SettingKey;
+  /** Absent when the plugin gives it none. */
+  readonly title?: string;
+}
+
+/** API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` of each plugin in `GET /plugins`, which is null when there is none. */
+export interface PluginUpdate {
+  readonly version: PackageVersion;
+  readonly publishedAt: Timestamp;
+}
+
+/** API 1.3. `POST /plugins/stage` for a newer version of an installed plugin, for a service owner: fetches it from the source the plugin came from and checks it, and runs nothing. Refused as staging a listed package is, and with `unknown_plugin` when the plugin is not installed and `incompatible_upgrade` when the version is not newer. */
+export interface PluginUpdateStageRequest {
+  readonly pluginId: PluginId;
+  readonly version: PackageVersion;
+}
+
+/** API 1.3. One part of the team settings that a version of a plugin does not accept. */
+export interface SettingsConflict {
+  /** Which of a service owner's decisions it is in. Absent for a value the team sets and for the team's own schema. */
+  readonly decision?: "required" | "locked" | "owner";
+  /** The setting it is about. Absent when it is about the plugin's whole entry. */
+  readonly setting?: string;
+  readonly message: Message;
+}
+
+/** API 1.3. A target where an installed plugin runs and a newer version of it cannot. */
+export interface BlockedTarget {
+  readonly target: LabeledTarget;
+  /** What the target lacks. Absent when the Agent never reported a runtime. */
+  readonly requirement?: Requirement;
+  /** The owner's own policies that place the plugin there, which the owner changes first. Without any, the update can stop running the plugin there. */
+  readonly policies: readonly Name[];
+}
+
+/** API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it. */
+export interface StagedUpdate {
+  readonly stagedId: Identifier;
+  readonly plugin: PublishedPlugin;
+  /** The pinned version. There is no way back to it afterwards. */
+  readonly installed: PackageVersion;
+  /** What is new: the sections of the package's `CHANGELOG.md` after the installed version, up to this one, the newest first. Empty when it has none, and the caller then links to `plugin.repository` or to the package at its source. */
+  readonly notes: readonly {
+    readonly version: PackageVersion;
+    /** Markdown the package's author wrote. */
+    readonly text: string;
+  }[];
+  /** How the permissions each person is asked for change. */
+  readonly access: {
+    /** Newly required. The plugin waits for each person until they approve them. */
+    readonly required: readonly AccessName[];
+    /** Newly offered. */
+    readonly optional: readonly AccessName[];
+    readonly removed: readonly AccessName[];
+  };
+  /** How many people who use the plugin have to approve something, besides this owner, for whom the update approves it. */
+  readonly peopleToAsk: number;
+  /** The settings of each person's own that this version adds. */
+  readonly settings: readonly NamedSetting[];
+  /** This version's settings, as the team base tightens them: a `PluginConfigurationSchema` of the layered configuration contract. Absent when it declares none. */
+  readonly configuration?: Readonly<Record<string, unknown>>;
+  /** What this version does not accept of the team settings. An update with any left is refused. */
+  readonly conflicts: readonly SettingsConflict[];
+  /** Whether it has a browser bundle, whose code can read what the T3 Code window shows. */
+  readonly hasFrontend: boolean;
+  /** What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend. */
+  readonly controllerReach?: Reach;
+  /** What lets its code read more than the installed version's: a first browser bundle, or a JavaScript backend in place of WebAssembly or of none. */
+  readonly grows: readonly ("browser-bundle" | "javascript")[];
+  readonly blocked: readonly BlockedTarget[];
+  /** The kinds of target `everywhere` reaches, also for a server that joins later. */
+  readonly placeKinds: readonly PlaceKind[];
+  /** Where this version can run, as for a staged package from the list. */
+  readonly places: readonly PlaceOption[];
+  /** The assignment revision `places` and `blocked` were read at. */
+  readonly revision: Revision;
+  /** The latest team base revision, which `conflicts` was read at. */
+  readonly baseRevision: Revision;
+}
+
+/** API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that cannot run on a target where the plugin stays, or that does not accept the team settings is refused with `incompatible_upgrade`, and the installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing. */
+export interface PluginUpdateRequest {
+  /** Chosen by the caller, unique among its requests to add and to update. */
+  readonly requestId: Identifier;
+  readonly stagedId: Identifier;
+  /** Where the plugin runs from now on, to stop running it where the new version cannot run. Without it, the plugin runs where it did. */
+  readonly places?: Places;
+  /** The team settings to publish with the update, to correct what the new version does not accept: the members of a `PublishBaseRequest` of the layered configuration contract, without `expectedRevision`. Without it, the team settings stay as they are. */
+  readonly base?: Readonly<Record<string, unknown>>;
+  /** The `exposure` of each of the staged version's `places` where the plugin will run, in their order. */
+  readonly confirm: readonly ExposureItem[];
+  /** The assignment revision `confirm` was listed at. */
+  readonly expectedRevision: Revision;
+  /** The team base revision the caller read. */
+  readonly expectedBaseRevision: Revision;
+}
 
 /** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */
 export interface MissingSetup {

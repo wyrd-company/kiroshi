@@ -106,6 +106,9 @@ export const stagedPlugin: StagedPlugin = {
   baseRevision: 3,
 };
 
+/** The same package when it suggests what each person fills in, which an owner reads since API 1.3. */
+export const stagedRequirable: StagedPlugin = { ...stagedPlugin, suggestedRequired: [{ key: "name", title: "Name" }, { key: "email" }] };
+
 /**
  * What a staged plugin lists is what adding it compares: for every choice of its places, the
  * exposure of each place that is chosen or `byPolicy` adds the plugin when nothing changed since.
@@ -174,6 +177,7 @@ export const addCases: readonly AddCase[] = [
     expect: { result },
     after: { controller: others.controller, "agent-a": { "example.probe": others.a }, "agent-b": { "example.probe": others.b, "example.links": "active (managed-1:agent:agent-b)" } },
   },
+  { name: "a plugin is added as required", state: bound, request: { ...request, use: "required" }, expect: { result } },
   {
     name: "in combined mode the one list, which names both stores, turns the plugin on",
     state: combined,

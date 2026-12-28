@@ -1,12 +1,14 @@
-// Adding a published plugin in one request: where a plugin can run and what its code can
-// reach there, and the one change that pins it and places it. The Controller also trusts the
+// Adding a published plugin, and updating one, in one request: where a plugin can run and what its
+// code can reach there, and the one change that pins it and places it. The Controller also trusts the
 // package, checks it as any upgrade (`checkPinCompatibility`), publishes a team base revision with
-// the plugin's `enabled`, and approves its required permissions for the owner who added it.
+// who uses an added plugin or with what an update corrects, and approves the permissions it newly
+// requires for the owner who sent the request.
 import { assignedPlugins, failedRequirement, labeledAgentTarget, targetKey, targetsOf } from "./assignment.ts";
 import { denyUnlessOwner, exposure, pin, place, refusal, sameExposure, withConfirmed } from "./changes.ts";
 import type { ChangeActor } from "./changes.ts";
+import { comparePackageVersions } from "./ranges.ts";
 import type { AgentModel, ControllerModel, PluginRelease } from "./model.ts";
-import type { ApiError, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, Revision } from "./schema.generated.ts";
+import type { ApiError, BlockedTarget, PlaceOption, Places, PluginAddRequest, PluginAddResult, PluginId, PluginUpdateRequest, Revision, SettingsConflict } from "./schema.generated.ts";
 
 /** The records with a release trusted beside the versions kept, and the plugin's pin as it was. */
 function trusted(state: ControllerModel, pluginId: PluginId, release: PluginRelease): ControllerModel {
@@ -61,10 +63,21 @@ export type AddOutcome =
   | { readonly outcome: "error"; readonly error: ApiError };
 
 /**
- * Pins and places a staged plugin as one revision, or answers why not. What the change exposes is
- * compared before the assignment revision, so an owner whose list is out of date receives the
- * current one.
+ * The records with a changed pin and placement as one revision, once nothing changed since the owner
+ * read them. What the change exposes is compared before the assignment revision, so an owner whose
+ * list is out of date receives the current one.
  */
+function commit(state: ControllerModel, after: ControllerModel, request: PluginAddRequest | PluginUpdateRequest, context: Pick<AddContext, "baseRevision">, change: Pick<PluginAddResult, "pluginId" | "version" | "baseRevision">): AddOutcome {
+  const fail = (error: ApiError): AddOutcome => ({ outcome: "error", error });
+  if (request.expectedBaseRevision !== context.baseRevision) return fail(refusal("revision_conflict", ["team-base"], "The team settings changed since you opened this plugin. Review it again."));
+  const current = exposure(state, after);
+  if (!sameExposure(request.confirm, current)) return fail(refusal("exposure_unconfirmed", [change.pluginId], "What this plugin's code can reach changed since you opened it. Review it again.", { exposure: current, revision: state.revision }));
+  if (request.expectedRevision !== state.revision) return fail(refusal("revision_conflict", ["assignment"], "Where plugins run changed since you opened this plugin. Review it again."));
+  const revision = state.revision + 1;
+  return { outcome: "result", result: { requestId: request.requestId, ...change, revision }, state: withConfirmed(state, { ...after, revision }, current) };
+}
+
+/** Pins and places a staged plugin as one revision, or answers why not. */
 export function addPlugin(state: ControllerModel, actor: ChangeActor, request: PluginAddRequest, context: AddContext): AddOutcome {
   const fail = (error: ApiError): AddOutcome => ({ outcome: "error", error });
   const denied = denyUnlessOwner(state.owners, actor);
@@ -80,12 +93,56 @@ export function addPlugin(state: ControllerModel, actor: ChangeActor, request: P
   const base = pinned === "unchanged" ? known : pinned;
   const placed = place(base, pluginId, request.places);
   if (placed !== "unchanged" && "outcome" in placed) return placed as AddOutcome;
-  const after = placed === "unchanged" ? base : placed;
+  return commit(state, placed === "unchanged" ? base : placed, request, context, { pluginId, version, baseRevision: context.baseRevision + 1 });
+}
 
-  if (request.expectedBaseRevision !== context.baseRevision) return fail(refusal("revision_conflict", ["team-base"], "The team settings changed since you opened this plugin. Review it again."));
-  const current = exposure(state, after);
-  if (!sameExposure(request.confirm, current)) return fail(refusal("exposure_unconfirmed", [pluginId], "What this plugin's code can reach changed since you opened it. Review it again.", { exposure: current, revision: state.revision }));
-  if (request.expectedRevision !== state.revision) return fail(refusal("revision_conflict", ["assignment"], "Where plugins run changed since you opened this plugin. Review it again."));
-  const revision = state.revision + 1;
-  return { outcome: "result", result: { requestId: request.requestId, pluginId, version, revision, baseRevision: context.baseRevision + 1 }, state: withConfirmed(state, { ...after, revision }, current) };
+/**
+ * Each target where an installed plugin runs and a newer release cannot, with the owner's own
+ * policies that place it there. An update has to stop running it on every one of them.
+ */
+export function blockedTargets(state: ControllerModel, pluginId: PluginId, release: PluginRelease): readonly BlockedTarget[] {
+  return targetsOf(state).flatMap(({ agent }): readonly BlockedTarget[] => {
+    const bindings = assignedPlugins(state, agent).get(pluginId);
+    if (bindings === undefined) return [];
+    const { runtime } = agent ?? state.controller;
+    const requirement = runtime === undefined ? undefined : failedRequirement(release, runtime, agent !== undefined);
+    if (runtime !== undefined && requirement === undefined) return [];
+    const placing = new Set(state.bindings.filter(({ id }) => bindings.includes(id)).map(({ policy }) => policy));
+    const policies = state.policies.filter(({ name, managedFor }) => placing.has(name) && managedFor !== pluginId).map(({ name }) => name);
+    return [{ target: agent === undefined ? { kind: "controller" } : labeledAgentTarget(agent), ...(requirement !== undefined && { requirement }), policies }];
+  });
+}
+
+export interface UpdateContext extends AddContext {
+  /** What the new version does not accept of the team settings as the request leaves them. */
+  readonly conflicts?: readonly SettingsConflict[];
+}
+
+/**
+ * Pins a staged newer version of an installed plugin, and runs it from now on where the request
+ * says, as one revision, or answers why not and leaves the installed version running.
+ */
+export function updatePlugin(state: ControllerModel, actor: ChangeActor, request: PluginUpdateRequest, context: UpdateContext): AddOutcome {
+  const fail = (error: ApiError): AddOutcome => ({ outcome: "error", error });
+  const denied = denyUnlessOwner(state.owners, actor);
+  if (denied !== undefined) return fail(denied);
+  if (context.earlier !== undefined) return { outcome: "result", result: context.earlier, state };
+  if (context.staged === undefined) return fail(refusal("unknown_version", [request.stagedId], "No such staged package. Open the update again."));
+  const { pluginId, release } = context.staged;
+  const { version } = release;
+  const installed = state.plugins.find((plugin) => plugin.pluginId === pluginId);
+  if (installed === undefined) return fail(refusal("unknown_plugin", [pluginId], "This plugin is not installed any more."));
+  if (comparePackageVersions(version, installed.version) <= 0) return fail(refusal("incompatible_upgrade", [`${pluginId}@${installed.version}`], `Version ${version} is not newer than the installed version ${installed.version}, which stays.`));
+
+  // The plugin first leaves the targets the owner gives up, and the pin is checked against the rest.
+  const known = trusted(state, pluginId, release);
+  const placed = request.places === undefined ? "unchanged" : place(known, pluginId, request.places);
+  if (placed !== "unchanged" && "outcome" in placed) return placed as AddOutcome;
+  const base = placed === "unchanged" ? known : placed;
+  const pinned = pin(base, pluginId, version);
+  if (pinned !== "unchanged" && "outcome" in pinned) return pinned as AddOutcome;
+  if (context.conflicts !== undefined && context.conflicts.length > 0) {
+    return fail(refusal("incompatible_upgrade", [pluginId], "The new version does not accept some of the team settings. Correct them with the update.", { conflicts: context.conflicts }));
+  }
+  return commit(state, pinned === "unchanged" ? base : pinned, request, context, { pluginId, version, baseRevision: context.baseRevision + (request.base === undefined ? 0 : 1) });
 }

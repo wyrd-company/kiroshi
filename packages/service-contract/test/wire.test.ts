@@ -35,6 +35,13 @@ import {
   subscriptionCases,
   teamExamples,
   teamRefusals,
+  blockedCases,
+  quietUpdate,
+  stagedUpdate,
+  updateCases,
+  updateContext,
+  updateStageRefusals,
+  updateStageRequest,
   addCases,
   addContext,
   catalogs,
@@ -49,6 +56,7 @@ import {
   signOutState,
   placeOptionCases,
   stagedPlugin,
+  stagedRequirable,
   stageRefusals,
   stageRequest,
 } from "../conformance/index.ts";
@@ -80,6 +88,7 @@ import {
   authorizeRead,
   deliverAvailability,
   deliverPluginsEvent,
+  updatePlugin,
   openAvailability,
 } from "../src/index.ts";
 import type { ApiError, RefusedError } from "../src/index.ts";
@@ -230,6 +239,21 @@ describe("values from API 1.3", () => {
     for (const [name, definition, value] of malformedTeam) assert.equal(isApiValue(definition, value), false, name);
     for (const [, error] of teamRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
     for (const { expect } of setupCases) apiValue("RequiredSetup", { first: false, finished: expect.finished, missing: expect.missing });
+  });
+
+  it("validate a staged update with its refusals, and every request to update", () => {
+    apiValue("PluginUpdate", { version: "1.3.0", publishedAt: "2026-12-27T08:00:00Z" });
+    apiValue("PluginUpdateStageRequest", updateStageRequest);
+    for (const staged of [stagedUpdate, quietUpdate]) apiValue("StagedUpdate", staged);
+    apiValue("StagedPlugin", stagedRequirable);
+    for (const { expect } of blockedCases) for (const target of expect) apiValue("BlockedTarget", target);
+    for (const [, error] of updateStageRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
+    for (const entry of updateCases) {
+      apiValue("PluginUpdateRequest", entry.request);
+      const outcome = updatePlugin(entry.state, entry.actor ?? { userId: "ana" }, entry.request, { ...updateContext, ...entry.context });
+      if (outcome.outcome === "error") apiValue("ErrorResponse", { error: outcome.error });
+      else apiValue("PluginAddResult", outcome.result);
+    }
   });
 
   it("validate each subscription and each change of a plugin", () => {

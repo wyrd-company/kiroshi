@@ -43,6 +43,9 @@ import type {
   PlaceOption,
   ConfigReadResult,
   BaseConfigurationRevision,
+  BlockedTarget,
+  PluginUpdateRequest,
+  UpdateContext,
   SetupInput,
   SetupProgress,
 } from "../src/index.ts";
@@ -52,6 +55,7 @@ import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
 import { configRead, configReadCases, setupCases, signInCases } from "./team.ts";
+import { blockedCases, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
 import { ana, settle } from "./world.ts";
@@ -76,6 +80,8 @@ export interface DecisionRules {
   assignmentIn(view: AssignmentView, apiVersion: string): AssignmentView;
   placeOptions(state: ControllerModel, pluginId: string, release: PluginRelease): readonly PlaceOption[];
   addPlugin(state: ControllerModel, actor: ChangeActor, request: PluginAddRequest, context: AddContext): AddOutcome;
+  blockedTargets(state: ControllerModel, pluginId: string, release: PluginRelease): readonly BlockedTarget[];
+  updatePlugin(state: ControllerModel, actor: ChangeActor, request: PluginUpdateRequest, context: UpdateContext): AddOutcome;
   finishSignIn(attempt: SignInAttempt | undefined, proof: SignInProof, now: number): SignInStep;
   signOutPerson(owners: readonly Identifier[], accounts: readonly Identifier[], sessions: readonly LiveSession[], actor: ChangeActor, userId: Identifier): SignOutOutcome;
   configReadResult(values: Required<ConfigReadResult>, backendContract: string): ConfigReadResult;
@@ -152,6 +158,27 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   for (const entry of addCases) {
     register(`add: ${entry.name}`, () => {
       const outcome = implementation.addPlugin(entry.state, entry.actor ?? { userId: "ana" }, entry.request, { ...addContext, ...entry.context });
+      if (outcome.outcome === "error") assert.deepEqual({ error: errorShape(outcome.error) }, entry.expect);
+      else {
+        assert.deepEqual({ result: outcome.result }, entry.expect);
+        if (entry.context?.earlier !== undefined) assert.equal(outcome.state, entry.state, "a repeated request leaves the records as they were");
+        if (entry.after !== undefined) assert.deepEqual(table(implementation.computeAssignment(settle(outcome.state))), entry.after);
+      }
+    });
+  }
+  for (const entry of blockedCases) register(`update: ${entry.name}`, () => assert.deepEqual(implementation.blockedTargets(entry.state, "example.links", entry.release), entry.expect));
+  for (const { name, state, pluginId, release } of confirmationStates.filter(({ state, pluginId }) => state.plugins.some((plugin) => plugin.pluginId === pluginId))) {
+    register(`update: the exposure listed for each place where the plugin runs is what updating confirms: ${name}`, () => {
+      const newer = { ...release, version: "9.0.0" };
+      const runs = Object.entries(table(implementation.computeAssignment(state))).flatMap(([target, plugins]) => (pluginId in plugins ? [target] : []));
+      const confirm = implementation.placeOptions(state, pluginId, newer).flatMap((option) => (option.state === "available" && option.exposure && runs.includes(option.target.kind === "controller" ? "controller" : option.target.agentId) ? [option.exposure] : []));
+      const outcome = implementation.updatePlugin(state, { userId: "ana" }, { requestId: "update-1", stagedId: "stage-2", confirm, expectedRevision: state.revision, expectedBaseRevision: 3 }, { ...updateContext, staged: { pluginId, release: newer } });
+      assert.equal(outcome.outcome, "result", JSON.stringify(outcome));
+    });
+  }
+  for (const entry of updateCases) {
+    register(`update: ${entry.name}`, () => {
+      const outcome = implementation.updatePlugin(entry.state, entry.actor ?? { userId: "ana" }, entry.request, { ...updateContext, ...entry.context });
       if (outcome.outcome === "error") assert.deepEqual({ error: errorShape(outcome.error) }, entry.expect);
       else {
         assert.deepEqual({ result: outcome.result }, entry.expect);

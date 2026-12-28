@@ -14,7 +14,7 @@ export type ChangeOutcome =
   | { readonly outcome: "result"; readonly result: ChangeResult; readonly state: ControllerModel }
   | { readonly outcome: "error"; readonly error: ApiError };
 
-export const refusal = (reason: RefusalReason, names: readonly string[], message: string, current: Pick<RefusedError, "exposure" | "revision"> = {}): RefusedError => ({ code: "refused", message, reason, names, ...current });
+export const refusal = (reason: RefusalReason, names: readonly string[], message: string, current: Pick<RefusedError, "exposure" | "revision" | "conflicts"> = {}): RefusedError => ({ code: "refused", message, reason, names, ...current });
 const refuse = (...parts: Parameters<typeof refusal>): ChangeOutcome => ({ outcome: "error", error: refusal(...parts) });
 
 /** What a plugin's backend can reach on a target, as the confirmation states it. */
