@@ -42,13 +42,16 @@ import type {
   SignOutOutcome,
   PlaceOption,
   ConfigReadResult,
+  BaseConfigurationRevision,
+  SetupInput,
+  SetupProgress,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
 import { addCases, addContext, confirmationStates, placeOptionCases } from "./adding.ts";
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
-import { configRead, configReadCases } from "./team.ts";
+import { configRead, configReadCases, setupCases, signInCases } from "./team.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
 import { callCases } from "./calls.ts";
 import { ana, settle } from "./world.ts";
@@ -76,6 +79,8 @@ export interface DecisionRules {
   finishSignIn(attempt: SignInAttempt | undefined, proof: SignInProof, now: number): SignInStep;
   signOutPerson(owners: readonly Identifier[], accounts: readonly Identifier[], sessions: readonly LiveSession[], actor: ChangeActor, userId: Identifier): SignOutOutcome;
   configReadResult(values: Required<ConfigReadResult>, backendContract: string): ConfigReadResult;
+  setupProgress(input: SetupInput): SetupProgress;
+  signInRequired(base: Pick<BaseConfigurationRevision, "required">): boolean;
   authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
   visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[];
   visibleAgents(state: ControllerModel, caller: CallerModel): readonly AgentModel[];
@@ -175,6 +180,8 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   for (const entry of configReadCases) {
     register(`config.read: ${entry.name}`, () => assert.deepEqual(implementation.configReadResult(configRead, entry.backendContract), entry.expect));
   }
+  for (const entry of setupCases) register(`setup: ${entry.name}`, () => assert.deepEqual(implementation.setupProgress(entry.input), entry.expect));
+  for (const { name, required, expect } of signInCases) register(`setup: ${name}`, () => assert.equal(implementation.signInRequired(required === undefined ? {} : { required }), expect));
   for (const entry of visibilityCases) {
     register(`visibility: ${entry.name}`, () => {
       const view = implementation.visibleAssignment(placementState, entry.userId, entry.pairings);

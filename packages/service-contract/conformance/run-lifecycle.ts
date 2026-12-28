@@ -31,6 +31,9 @@ import type {
   SourceLoss,
   SubscribeAvailability,
   SubscribeConfiguration,
+  SubscribePlugins,
+  PluginsEvent,
+  PluginsSubscription,
   SubscribeThread,
   SubscriptionDecision,
   SubscriptionEnded,
@@ -58,13 +61,14 @@ import {
 } from "./lifecycle.ts";
 import { transcripts } from "./transcripts.ts";
 import { availabilityEventCase } from "./scope.ts";
+import { pluginsEventCases, pluginsSubscriptions } from "./team.ts";
 import { errorShape } from "./run-decisions.ts";
 import type { Register } from "./run-decisions.ts";
 import { pairings } from "./world.ts";
 
 /** The protocol and lifecycle rules an implementation provides. */
 export interface LifecycleRules {
-  decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration, options?: { readonly apiVersion: string }): SubscriptionDecision;
+  decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins, options?: { readonly apiVersion: string }): SubscriptionDecision;
   classifyServerFailure(failure: ServerFailure): ServerFailureEffect;
   observeServer(approved: string, sessions: readonly HeldSession[]): ServerObservation;
   recordSession(current: SessionState | undefined, event: SessionEvent): SessionState;
@@ -79,6 +83,7 @@ export interface LifecycleRules {
   endSubscriptions(subscriptions: readonly ThreadSubscription[], pairings: readonly PairingModel[], loss: SourceLoss): { readonly ended: readonly SubscriptionEnded[]; readonly subscriptions: readonly ThreadSubscription[] };
   openAvailability(state: ControllerModel, subscriptionId: string, enabled: readonly string[], pairings: readonly PairingModel[]): AvailabilitySubscription;
   deliverAvailability(state: ControllerModel, subscriptions: readonly AvailabilitySubscription[]): { readonly messages: readonly EventMessage[]; readonly subscriptions: readonly AvailabilitySubscription[] };
+  deliverPluginsEvent(subscriptions: readonly PluginsSubscription[], event: PluginsEvent): { readonly messages: readonly EventMessage[]; readonly subscriptions: readonly PluginsSubscription[] };
   connectAgent(router: Router, agentId: string, connectionId: string): ConnectionChange;
   disconnectAgent(router: Router, connectionId: string): ConnectionChange;
   dispatchTo(router: Router, agentId: string, invocationId: string): { readonly router: Router; readonly connectionId: string } | { readonly refused: "agent_disconnected" };
@@ -254,6 +259,14 @@ export function runLifecycle(implementation: LifecycleRules, register: Register)
       assert.deepEqual(seen, step.expect, step.name);
     }
   });
+
+  for (const entry of pluginsEventCases) {
+    register(`events: ${entry.name}`, () => {
+      const { messages, subscriptions: after } = implementation.deliverPluginsEvent(pluginsSubscriptions, { topic: "plugins", pluginId: "example.identity", change: entry.change });
+      assert.deepEqual(messages.map(({ subscriptionId, seq }) => ({ subscriptionId, seq })), entry.expect);
+      for (const { subscriptionId, seq } of messages) assert.equal(after.find((subscription) => subscription.subscriptionId === subscriptionId)?.seq, seq, "the next event takes the next number");
+    });
+  }
 
   register("routing: a dispatch goes only on the Agent's live connection, and results only come back on it", () => {
     const { agentId, first, second, invocationId } = routing;

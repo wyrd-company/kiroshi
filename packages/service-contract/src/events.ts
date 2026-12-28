@@ -2,7 +2,7 @@
 // observed it, for that server and, when the subscription names one, that thread. Each
 // subscription numbers its events from 1 without gaps, and ends with an error when its access
 // or its source is lost, so a subscriber never mistakes silence for an idle thread.
-import type { ApiError, EventMessage, Identifier, InterruptionReason, NamedTarget, SubscriptionEnded, ThreadEvent } from "./schema.generated.ts";
+import type { ApiError, EventMessage, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent } from "./schema.generated.ts";
 import type { ControllerModel, PairingModel } from "./model.ts";
 import { availability } from "./assignment.ts";
 
@@ -95,6 +95,27 @@ export function deliverAvailability(state: ControllerModel, subscriptions: reado
     const seq = subscription.seq + 1;
     messages.push({ type: "event", subscriptionId: subscription.subscriptionId, seq, event: { topic: "availability", revision: view.revision, plugins: view.plugins } });
     return { ...subscription, seq, last };
+  });
+  return { messages, subscriptions: next };
+}
+
+/** An open subscription to changes of the installed plugins. */
+export interface PluginsSubscription {
+  readonly subscriptionId: Identifier;
+  /** Whether the subscriber is a service owner. */
+  readonly owner: boolean;
+  readonly seq: number;
+}
+
+/** Tells each subscriber that a plugin changed. A newer version and what is left to do on a target concern service owners alone. */
+export function deliverPluginsEvent(subscriptions: readonly PluginsSubscription[], event: PluginsEvent): { readonly messages: readonly EventMessage[]; readonly subscriptions: readonly PluginsSubscription[] } {
+  const forOwners = event.change === "update_changed" || event.change === "check_changed";
+  const messages: EventMessage[] = [];
+  const next = subscriptions.map((subscription) => {
+    if (forOwners && !subscription.owner) return subscription;
+    const seq = subscription.seq + 1;
+    messages.push({ type: "event", subscriptionId: subscription.subscriptionId, seq, event });
+    return { ...subscription, seq };
   });
   return { messages, subscriptions: next };
 }

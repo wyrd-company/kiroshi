@@ -1,5 +1,7 @@
-// What an owner decides for a team: what a backend reads of it.
-import type { ConfigReadResult } from "../src/index.ts";
+// What an owner decides for a team, and what each side reads of it: the values a backend reads,
+// who has set up a required plugin, whether signing in comes first, and what is left to do on a
+// target.
+import type { ConfigReadResult, EventMessage, PluginChange, PluginConfigurationSchema, PluginsSubscription, SetupInput, SetupProgress } from "../src/index.ts";
 
 /** What applied to an invocation when it was dispatched. */
 export const configRead: Required<ConfigReadResult> = { baseRevision: 4, personalRevision: 2, settings: { format: "plain" }, owner: { project: "KIR" } };
@@ -13,4 +15,101 @@ export interface ConfigReadCase {
 export const configReadCases: readonly ConfigReadCase[] = [
   { name: "a backend of contract 1.4 reads the plugin's owner settings beside the person's", backendContract: "1.4", expect: configRead },
   { name: "a backend of contract 1.1 is given what 1.1 defines", backendContract: "1.1", expect: { baseRevision: 4, personalRevision: 2, settings: { format: "plain" } } },
+];
+
+/** A plugin that asks each person who they are, and has one setting of the team. */
+export const identitySchema: PluginConfigurationSchema = {
+  title: "Identity",
+  suggestedRequired: ["name", "email"],
+  settings: {
+    name: { type: "string", title: "Name", own: true, suggest: "account.name", minLength: 2 },
+    email: { type: "string", title: "Email", own: true, suggest: "account.email", format: "email" },
+    hosts: { type: "object", title: "Email for a host", own: true, entries: { key: { title: "Host" }, value: { title: "Email", format: "email" } } },
+    signed: { type: "boolean", title: "Sign commits" },
+  },
+};
+
+export interface SetupCase {
+  readonly name: string;
+  readonly input: SetupInput;
+  readonly expect: SetupProgress;
+}
+
+const asks: SetupInput = {
+  pluginId: "example.identity",
+  required: { settings: ["name", "email"], first: true },
+  schema: identitySchema,
+  personal: { revision: 0, updatedAt: null, layers: [] },
+  access: ["config.read", "thread.read"],
+  granted: ["config.read", "thread.read"],
+};
+const filled = (...layers: readonly Readonly<Record<string, unknown>>[]): Pick<SetupInput, "personal"> => ({
+  personal: { revision: 1, updatedAt: null, layers: layers.map((settings, index) => ({ id: `layer-${index}`, name: "Mine", plugins: { "example.identity": { enabled: false, settings } } })) },
+});
+
+export const setupCases: readonly SetupCase[] = [
+  { name: "a new person has everything to do", input: { ...asks, granted: [] }, expect: { finished: false, missing: { settings: ["name", "email"], access: ["config.read", "thread.read"] }, unset: ["name", "email", "hosts"] } },
+  { name: "a person has finished with a value for each required setting and each required permission", input: { ...asks, ...filled({ name: "Ana", email: "ana@example.invalid" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] } },
+  { name: "a permission that was withdrawn is missing again", input: { ...asks, ...filled({ name: "Ana", email: "ana@example.invalid" }), granted: ["config.read"] }, expect: { finished: false, missing: { settings: [], access: ["thread.read"] }, unset: ["hosts"] } },
+  { name: "a value that the schema refuses, or an empty one, is missing", input: { ...asks, ...filled({ name: "A", email: "ana@example.invalid", hosts: {} }) }, expect: { finished: false, missing: { settings: ["name"], access: [] }, unset: ["name", "hosts"] } },
+  { name: "the last of the person's layers counts", input: { ...asks, ...filled({ name: "Ana", email: "ana@example.invalid" }, { email: "" }) }, expect: { finished: false, missing: { settings: ["email"], access: [] }, unset: ["email", "hosts"] } },
+  { name: "a plugin that nobody requires still says what each person has left out", input: { ...asks, required: undefined }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["name", "email", "hosts"] } },
+  { name: "a required plugin without settings needs its permissions alone", input: { ...asks, required: { settings: [], first: false }, schema: undefined, granted: ["thread.read"] }, expect: { finished: false, missing: { settings: [], access: ["config.read"] }, unset: [] } },
+];
+
+export const signInCases = [
+  { name: "a plugin that comes before everything else needs people to sign in first", required: { "example.identity": { settings: ["name"], first: true }, "example.theme": { settings: [], first: false } }, expect: true },
+  { name: "a plugin whose setup people are reminded of does not", required: { "example.identity": { settings: ["name"], first: false } }, expect: false },
+  { name: "a team that requires nothing does not", required: undefined, expect: false },
+] as const;
+
+const account = (userId: string, name: string, owner = false) => ({ userId, name, email: `${userId}@example.invalid`, issuer: "https://id.example.invalid", subject: userId, owner });
+const service = { kind: "kiroshi-service-configuration", version: 1, origin: "https://kiroshi.example.invalid", apiUrl: "https://kiroshi.example.invalid/api/", eventsUrl: "wss://kiroshi.example.invalid/ws" } as const;
+const onServer = { kind: "agent", agentId: "agent-a", environmentId: "env-a", label: "Server env-a" } as const;
+const checkedAt = "2026-12-27T10:00:00Z";
+
+/** Each request and answer about a required plugin and what is left to do, by the definition it is valid against. */
+export const teamExamples: readonly (readonly [name: string, definition: string, value: unknown])[] = [
+  ["the owner's table names what is missing and no value", "PluginPeople", {
+    pluginId: "example.identity",
+    people: [
+      { user: account("ana", "Ana", true), lastSeenAt: checkedAt, finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] },
+      { user: account("ben", "Ben"), finished: false, missing: { settings: ["name", "email"], access: ["config.read"] }, unset: ["name", "email", "hosts"] },
+    ],
+  }],
+  ["a person reads how far they are themselves", "RequiredSetup", { first: true, finished: false, missing: { settings: ["name"], access: [] } }],
+  ["the signed configuration of a team with a plugin that comes first", "ServiceConfiguration", { ...service, signInRequired: true }],
+  ["the signed configuration of an earlier Controller", "ServiceConfiguration", service],
+  ["an owner has one server checked again", "PluginCheckRequest", { target: { kind: "agent", agentId: "agent-a", environmentId: "env-a" } }],
+  ["nothing is left to do on the Controller", "PluginCheck", { target: { kind: "controller" }, checkedAt, result: { state: "ready" } }],
+  ["one step is left on a server", "PluginCheck", { target: onServer, checkedAt, result: { state: "action-needed", title: "One step left", text: "The helper that signs commits is not installed on this server.", command: "sudo example-identity install" } }],
+  ["a server whose check has not answered yet", "PluginCheck", { target: onServer, result: { state: "unknown", reason: "not_checked" } }],
+  ["an Agent of an earlier protocol is not asked", "PluginCheck", { target: onServer, result: { state: "unknown", reason: "agent_protocol" } }],
+  ["a check that hung", "PluginCheck", { target: onServer, checkedAt, result: { state: "unknown", reason: "timeout" } }],
+];
+
+/** Values the definitions above refuse. */
+export const malformedTeam: readonly (readonly [name: string, definition: string, value: unknown])[] = [
+  ["the owner's table with a person's value", "PluginPeople", { pluginId: "example.identity", people: [{ user: account("ana", "Ana"), finished: true, missing: { settings: [], access: [] }, unset: [], values: { name: "Ana" } }] }],
+  ["a request that names the operation of a check", "PluginCheckRequest", { target: { kind: "controller" }, operation: "example.identity/v1/helper" }],
+  ["a step without its command", "CheckAnswer", { state: "action-needed", title: "One step left", text: "Install the helper." }],
+  ["an answer with more than the contract shows", "CheckAnswer", { state: "ready", html: "<b>Ready</b>" }],
+];
+
+/** What reading the table and asking for a check are refused with. */
+export const teamRefusals = [
+  ["a user who is not a service owner reads and checks nothing", { code: "denied", reason: "not_owner" }],
+  ["the plugin is not installed", { code: "refused", reason: "unknown_plugin", names: ["example.identity"] }],
+  ["the plugin declares no check", { code: "unknown_operation" }],
+  ["the plugin is not active on the target", { code: "unavailable", reason: "reconciling", target: { kind: "server", environmentId: "env-a" } }],
+] as const;
+
+export const pluginsSubscriptions: readonly PluginsSubscription[] = [
+  { subscriptionId: "ana-plugins", owner: true, seq: 0 },
+  { subscriptionId: "ben-plugins", owner: false, seq: 2 },
+];
+export const pluginsEventCases: readonly { readonly name: string; readonly change: PluginChange; readonly expect: readonly Pick<EventMessage, "subscriptionId" | "seq">[] }[] = [
+  ...(["installed", "updated", "removed"] as const).map((change) => ({ name: `everyone is told that a plugin was ${change}`, change, expect: [{ subscriptionId: "ana-plugins", seq: 1 }, { subscriptionId: "ben-plugins", seq: 3 }] })),
+  { name: "a newer version is news for service owners alone", change: "update_changed", expect: [{ subscriptionId: "ana-plugins", seq: 1 }] },
+  { name: "what is left to do on a server is too", change: "check_changed", expect: [{ subscriptionId: "ana-plugins", seq: 1 }] },
 ];

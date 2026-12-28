@@ -18,12 +18,12 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | Kiroshi frontend extension contract 1.2 | [frontend-extensions.schema.v1.json](schemas/frontend-extensions.schema.v1.json) | 48 | Frontend plugin declarations, the seven Desktop UI extension points, settings section scopes, lifecycle payloads, and thread field values |
 | Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 41 | Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
 | Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 30 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
-| Kiroshi service API 1.2 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 151 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.2`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
+| Kiroshi service API 1.3 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 163 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.3`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
 | Kiroshi Agent protocol 1.4 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 57 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
 
 ## API versioning and authentication headers
 
-- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header. The current version is `1.2`, and the Controller also accepts `1.1` and `1.0`.
+- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header. The current version is `1.3`, and the Controller also accepts `1.2`, `1.1` and `1.0`.
 - Requests must match the Controller's configured `--origin` host and send either no `Origin` header, `t3code://app`, or the Controller's own origin. Kiroshi never sets cookies or wildcard CORS headers.
 - The event WebSocket at `/ws` expects an initial contract `hello` message carrying the bearer session token before subscribing to `thread` or `availability` streams, or to `configuration` changes with API version `1.1` and a user session.
 

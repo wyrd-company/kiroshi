@@ -5,8 +5,8 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.2",
-  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins and adding one, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "title": "Kiroshi service API 1.3",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins and adding one, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
       "$ref": "#/$defs/CallRequest"
@@ -91,6 +91,15 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/PluginAddResult"
+    },
+    {
+      "$ref": "#/$defs/PluginPeople"
+    },
+    {
+      "$ref": "#/$defs/PluginCheckRequest"
+    },
+    {
+      "$ref": "#/$defs/PluginCheck"
     }
   ],
   "$defs": {
@@ -1060,6 +1069,27 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "SubscribePlugins": {
+      "description": "API 1.3. Subscribes to changes of the installed plugins. Only a user session may subscribe.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "subscribe"
+        },
+        "subscriptionId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "topic": {
+          "const": "plugins"
+        }
+      },
+      "required": [
+        "type",
+        "subscriptionId",
+        "topic"
+      ],
+      "additionalProperties": false
+    },
     "Unsubscribe": {
       "type": "object",
       "properties": {
@@ -1090,6 +1120,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/SubscribeConfiguration"
+        },
+        {
+          "$ref": "#/$defs/SubscribePlugins"
         },
         {
           "$ref": "#/$defs/Unsubscribe"
@@ -1227,6 +1260,37 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "PluginChange": {
+      "description": "API 1.3. What changed about a plugin. `update_changed` (a newer version was found, or the one found is gone) and `check_changed` (a target answered what is left to do there) reach service owners alone.",
+      "enum": [
+        "installed",
+        "updated",
+        "removed",
+        "update_changed",
+        "check_changed"
+      ]
+    },
+    "PluginsEvent": {
+      "description": "API 1.3. An installed plugin changed. It carries no detail; the caller reloads `GET /plugins`.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "const": "plugins"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "change": {
+          "$ref": "#/$defs/PluginChange"
+        }
+      },
+      "required": [
+        "topic",
+        "pluginId",
+        "change"
+      ],
+      "additionalProperties": false
+    },
     "Event": {
       "oneOf": [
         {
@@ -1237,6 +1301,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/ConfigurationEvent"
+        },
+        {
+          "$ref": "#/$defs/PluginsEvent"
         }
       ]
     },
@@ -3337,6 +3404,263 @@ export const API_SCHEMA: unknown = {
         "version",
         "revision",
         "baseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "SettingKey": {
+      "description": "The name of a plugin's setting, in the form the layered configuration contract gives it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
+    "MissingSetup": {
+      "description": "API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting.",
+      "type": "object",
+      "properties": {
+        "settings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          }
+        },
+        "access": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/AccessName"
+          }
+        }
+      },
+      "required": [
+        "settings",
+        "access"
+      ],
+      "additionalProperties": false
+    },
+    "RequiredSetup": {
+      "description": "API 1.3. How far the caller is with a required plugin: the `setup` of each one in `GET /plugins`, which leaves it out for a plugin that is not required.",
+      "type": "object",
+      "properties": {
+        "first": {
+          "type": "boolean",
+          "description": "Whether setting it up comes before everything else in T3 Code. Otherwise the caller is reminded."
+        },
+        "finished": {
+          "type": "boolean",
+          "description": "Whether nothing is missing."
+        },
+        "missing": {
+          "$ref": "#/$defs/MissingSetup"
+        }
+      },
+      "required": [
+        "first",
+        "finished",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "PluginPeople": {
+      "description": "API 1.3. `GET /plugins/{pluginId}/people`, for a service owner: everyone who has an account, and how far each is with the plugin. It holds no value of a setting. Refused with `unknown_plugin` when the plugin is not installed.",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/Account"
+              },
+              "lastSeenAt": {
+                "$ref": "#/$defs/Timestamp",
+                "description": "When a session of the person last made a request. Absent when none was recorded."
+              },
+              "finished": {
+                "type": "boolean",
+                "description": "Whether nothing is missing."
+              },
+              "missing": {
+                "$ref": "#/$defs/MissingSetup"
+              },
+              "unset": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/SettingKey"
+                },
+                "description": "Every setting of the person's own that has no value the latest schema accepts, required or not. It tells an owner whom a further requirement would ask."
+              }
+            },
+            "required": [
+              "user",
+              "finished",
+              "missing",
+              "unset"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "pluginId",
+        "people"
+      ],
+      "additionalProperties": false
+    },
+    "ServiceConfiguration": {
+      "description": "The signed asset `/kiroshi-config.json`, which tells a T3 Code window where the service is. A window reads it before it agrees on a version with the Controller, so it takes the members it knows.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "kiroshi-service-configuration"
+        },
+        "version": {
+          "const": 1
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "apiUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "eventsUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "signInRequired": {
+          "type": "boolean",
+          "description": "API 1.3. Whether people have to sign in before everything else: true while the setup of any required plugin comes first. It names no plugin."
+        }
+      },
+      "required": [
+        "kind",
+        "version",
+        "origin",
+        "apiUrl",
+        "eventsUrl"
+      ],
+      "additionalProperties": false
+    },
+    "CheckAnswer": {
+      "description": "API 1.3. What a plugin's check returns: nothing is left to do on the target's host, or one step is. All of it is plain text, and Kiroshi never runs the command.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "action-needed"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "What a person runs on the host."
+            }
+          },
+          "required": [
+            "state",
+            "title",
+            "text",
+            "command"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "UnknownCheckReason": {
+      "description": "API 1.3. Why it is not known what is left to do on a target: no check has answered yet, the target's Agent speaks an Agent protocol without checks, the check failed, it gave no answer in ten seconds, or its answer is no `CheckAnswer`.",
+      "enum": [
+        "not_checked",
+        "agent_protocol",
+        "failed",
+        "timeout",
+        "invalid_answer"
+      ]
+    },
+    "PluginCheck": {
+      "description": "API 1.3. What is left to do for a plugin on one target. For a service owner, `GET /plugins` gives a plugin that declares a check one for each target where it is active, as `checks`, and `POST /plugins/{pluginId}/check` answers with one.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LabeledTarget"
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the target was last asked. Absent when it never was."
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CheckAnswer"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/UnknownCheckReason"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "PluginCheckRequest": {
+      "description": "API 1.3. `POST /plugins/{pluginId}/check`, for a service owner: asks the Controller to check one target again now. It names no operation and no input. Refused with `unknown_plugin` when the plugin is not installed, `unknown_operation` when it declares no check, and `unavailable` with a call's reasons when it is not active on the target.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/ResolvedTarget"
+        }
+      },
+      "required": [
+        "target"
       ],
       "additionalProperties": false
     }

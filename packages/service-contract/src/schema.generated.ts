@@ -312,13 +312,20 @@ export interface SubscribeConfiguration {
   readonly topic: "configuration";
 }
 
+/** API 1.3. Subscribes to changes of the installed plugins. Only a user session may subscribe. */
+export interface SubscribePlugins {
+  readonly type: "subscribe";
+  readonly subscriptionId: Identifier;
+  readonly topic: "plugins";
+}
+
 export interface Unsubscribe {
   readonly type: "unsubscribe";
   readonly subscriptionId: Identifier;
 }
 
 /** A message a caller sends on the event WebSocket. */
-export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | Unsubscribe;
+export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | Unsubscribe;
 
 export interface ServerWelcome {
   readonly type: "welcome";
@@ -362,7 +369,17 @@ export interface ConfigurationEvent {
   readonly personalRevision: Revision;
 }
 
-export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent;
+/** API 1.3. What changed about a plugin. `update_changed` (a newer version was found, or the one found is gone) and `check_changed` (a target answered what is left to do there) reach service owners alone. */
+export type PluginChange = "installed" | "updated" | "removed" | "update_changed" | "check_changed";
+
+/** API 1.3. An installed plugin changed. It carries no detail; the caller reloads `GET /plugins`. */
+export interface PluginsEvent {
+  readonly topic: "plugins";
+  readonly pluginId: PluginId;
+  readonly change: PluginChange;
+}
+
+export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent | PluginsEvent;
 
 /** One event. `seq` starts at 1 for each subscription and increases by one, so a gap cannot pass unnoticed. */
 export interface EventMessage {
@@ -961,6 +978,80 @@ export interface PluginAddResult {
   readonly revision: Revision;
   /** The new team base revision. */
   readonly baseRevision: Revision;
+}
+
+/** The name of a plugin's setting, in the form the layered configuration contract gives it. */
+export type SettingKey = string;
+
+/** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value the latest schema accepts, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */
+export interface MissingSetup {
+  readonly settings: readonly SettingKey[];
+  readonly access: readonly AccessName[];
+}
+
+/** API 1.3. How far the caller is with a required plugin: the `setup` of each one in `GET /plugins`, which leaves it out for a plugin that is not required. */
+export interface RequiredSetup {
+  /** Whether setting it up comes before everything else in T3 Code. Otherwise the caller is reminded. */
+  readonly first: boolean;
+  /** Whether nothing is missing. */
+  readonly finished: boolean;
+  readonly missing: MissingSetup;
+}
+
+/** API 1.3. `GET /plugins/{pluginId}/people`, for a service owner: everyone who has an account, and how far each is with the plugin. It holds no value of a setting. Refused with `unknown_plugin` when the plugin is not installed. */
+export interface PluginPeople {
+  readonly pluginId: PluginId;
+  readonly people: readonly {
+    readonly user: Account;
+    /** When a session of the person last made a request. Absent when none was recorded. */
+    readonly lastSeenAt?: Timestamp;
+    /** Whether nothing is missing. */
+    readonly finished: boolean;
+    readonly missing: MissingSetup;
+    /** Every setting of the person's own that has no value the latest schema accepts, required or not. It tells an owner whom a further requirement would ask. */
+    readonly unset: readonly SettingKey[];
+  }[];
+}
+
+/** The signed asset `/kiroshi-config.json`, which tells a T3 Code window where the service is. A window reads it before it agrees on a version with the Controller, so it takes the members it knows. */
+export interface ServiceConfiguration {
+  readonly kind: "kiroshi-service-configuration";
+  readonly version: 1;
+  readonly origin: string;
+  readonly apiUrl: string;
+  readonly eventsUrl: string;
+  /** API 1.3. Whether people have to sign in before everything else: true while the setup of any required plugin comes first. It names no plugin. */
+  readonly signInRequired?: boolean;
+}
+
+/** API 1.3. What a plugin's check returns: nothing is left to do on the target's host, or one step is. All of it is plain text, and Kiroshi never runs the command. */
+export type CheckAnswer = {
+  readonly state: "ready";
+} | {
+  readonly state: "action-needed";
+  readonly title: string;
+  readonly text: string;
+  /** What a person runs on the host. */
+  readonly command: string;
+};
+
+/** API 1.3. Why it is not known what is left to do on a target: no check has answered yet, the target's Agent speaks an Agent protocol without checks, the check failed, it gave no answer in ten seconds, or its answer is no `CheckAnswer`. */
+export type UnknownCheckReason = "not_checked" | "agent_protocol" | "failed" | "timeout" | "invalid_answer";
+
+/** API 1.3. What is left to do for a plugin on one target. For a service owner, `GET /plugins` gives a plugin that declares a check one for each target where it is active, as `checks`, and `POST /plugins/{pluginId}/check` answers with one. */
+export interface PluginCheck {
+  readonly target: LabeledTarget;
+  /** When the target was last asked. Absent when it never was. */
+  readonly checkedAt?: Timestamp;
+  readonly result: CheckAnswer | {
+    readonly state: "unknown";
+    readonly reason: UnknownCheckReason;
+  };
+}
+
+/** API 1.3. `POST /plugins/{pluginId}/check`, for a service owner: asks the Controller to check one target again now. It names no operation and no input. Refused with `unknown_plugin` when the plugin is not installed, `unknown_operation` when it declares no check, and `unavailable` with a call's reasons when it is not active on the target. */
+export interface PluginCheckRequest {
+  readonly target: ResolvedTarget;
 }
 
 /** Unpadded base64url. */

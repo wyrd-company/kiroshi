@@ -190,7 +190,7 @@ describe("the client", () => {
     const thread = client("session-thread");
     const own = thread.subscribe({ topic: "thread", environmentId: "env-a", threadId: "thread-1" }, { event: () => {} });
     await own.ready;
-    for (const request of [{ topic: "thread", environmentId: "env-a", threadId: "thread-2" }, { topic: "thread", environmentId: "env-a" }, { topic: "availability" }, { topic: "configuration" }] as const) {
+    for (const request of [{ topic: "thread", environmentId: "env-a", threadId: "thread-2" }, { topic: "thread", environmentId: "env-a" }, { topic: "availability" }, { topic: "configuration" }, { topic: "plugins" }] as const) {
       const end = await thread.subscribe(request, { event: () => assert.fail("no event") }).ended;
       assert.deepEqual(end.kind === "error" && [end.error.code, "reason" in end.error && end.error.reason], ["denied", "outside_session_scope"]);
     }
@@ -206,6 +206,17 @@ describe("the client", () => {
     assert.deepEqual(received, [[1, event]]);
     subscription.unsubscribe();
     await subscription.ended;
+  });
+
+  it("tells a user that a plugin changed, and a service owner alone about a newer version", async () => {
+    const [ana, ben]: [unknown[], unknown[]] = [[], []];
+    const subscriptions = ([["session-ana", ana], ["session-ben", ben]] as const).map(([session, received]) => client(session).subscribe({ topic: "plugins" }, { event: (event, seq) => received.push([seq, "change" in event && event.change]) }));
+    await Promise.all(subscriptions.map((subscription) => subscription.ready));
+    for (const change of ["update_changed", "updated"] as const) fake.changePlugin({ topic: "plugins", pluginId: "example.notes", change });
+    await until(() => ana.length === 2 && ben.length === 1, "the plugin events");
+    assert.deepEqual([ana, ben], [[[1, "update_changed"], [2, "updated"]], [[1, "updated"]]]);
+    for (const subscription of subscriptions) subscription.unsubscribe();
+    await Promise.all(subscriptions.map((subscription) => subscription.ended));
   });
 
   it("reads where plugins are active for each caller, and what each may see", async () => {
@@ -317,7 +328,7 @@ describe("an abort while the call is being sent", () => {
 describe("the client against a Controller of a later minor version", () => {
   let newer: FakeController;
   before(async () => {
-    newer = await startFakeController({ implements: "1.3" });
+    newer = await startFakeController({ implements: "1.4" });
   });
   after(async () => {
     await newer.close();
@@ -339,7 +350,7 @@ describe("the client against a Controller of a later minor version", () => {
 describe("the client against a Controller that answers in another version", () => {
   let wrong: FakeController;
   before(async () => {
-    wrong = await startFakeController({ implements: "1.3", welcomeVersion: "1.3" });
+    wrong = await startFakeController({ implements: "1.4", welcomeVersion: "1.4" });
   });
   after(async () => {
     await wrong.close();
@@ -369,9 +380,9 @@ describe("a request body of a later version", () => {
         headers: { "content-type": "application/json", authorization: "Bearer session-ana", "Kiroshi-Api-Version": version },
         body: JSON.stringify({ callId: `later-${version}`, operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" }, priority: "high" }),
       }).then(async (response) => [response.status, ((await response.json()) as { error: { code: string; reason: string } }).error] as const);
-    const [laterStatus, later] = await send("1.3");
+    const [laterStatus, later] = await send("1.4");
     assert.deepEqual([laterStatus, later.code, later.reason], [400, "unsupported_version", "api"]);
-    const [currentStatus, malformed] = await send("1.2");
+    const [currentStatus, malformed] = await send("1.3");
     assert.deepEqual([currentStatus, malformed.code, malformed.reason], [400, "invalid_input", "malformed_request"]);
     assert.deepEqual(current.ran, [], "neither request ran");
   });
@@ -420,7 +431,7 @@ describe("the client's receive boundaries", () => {
 
   // A client that read an unchecked message would wait forever for its subscription to end; the timeout makes that a failure.
   it("accept a valid welcome and refuse a welcome or event with a member the version does not define", { timeout: 5000 }, async () => {
-    const welcome = { type: "welcome", apiVersion: "1.2" };
+    const welcome = { type: "welcome", apiVersion: "1.3" };
     const event = { type: "event", subscriptionId: "sub-1", seq: 1, event: { topic: "availability", revision: 1, plugins: [] } };
     assert.equal(
       await events((sent) => (sent.type === "hello" ? [welcome] : sent.type === "subscribe" ? [{ type: "subscribed", subscriptionId: "sub-1" }, { type: "subscription_ended", subscriptionId: "sub-1" }] : [])),
@@ -450,12 +461,12 @@ describe("call bodies the Controller cannot read", () => {
 
   it("are refused before any member is read or the call ID is used, and a valid call still runs", async () => {
     for (const body of ["null", "[]", "7", '"call"', "not json", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" }, priority: "high" })]) {
-      const [status, error] = await post("1.2", body);
+      const [status, error] = await post("1.3", body);
       assert.deepEqual([status, error?.code, error?.reason], [400, "invalid_input", "malformed_request"], body);
     }
-    const [later, unsupported] = await post("1.3", "null");
+    const [later, unsupported] = await post("1.4", "null");
     assert.deepEqual([later, unsupported?.code, unsupported?.reason], [400, "unsupported_version", "api"]);
-    const [ok] = await post("1.2", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" } }));
+    const [ok] = await post("1.3", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" } }));
     assert.equal(ok, 200, "the refused requests left call ID body-1 free");
     assert.deepEqual(controller.ran, ["user:ana body-1"], "only the valid call reached a backend");
   });

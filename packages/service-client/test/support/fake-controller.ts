@@ -31,6 +31,7 @@ import {
   markSessionRevoked,
   mayReadJob,
   admitCall,
+  deliverPluginsEvent,
   openAvailability,
   policyList,
   releaseOutcome,
@@ -56,6 +57,8 @@ import type {
   SourceLoss,
   ThreadEvent,
   ThreadSubscription,
+  PluginsEvent,
+  PluginsSubscription,
 } from "@wyrd-company/kiroshi-service-contract";
 import { ana, ben, bound, pairings, settle, threadSession } from "@wyrd-company/kiroshi-service-contract/conformance";
 
@@ -98,6 +101,8 @@ export interface FakeController {
   state: ControllerModel;
   /** Sends every configuration subscription its next event. */
   changeConfiguration(event: ConfigurationEvent): void;
+  /** Tells each subscriber to the installed plugins that one changed. */
+  changePlugin(event: PluginsEvent): void;
   /** Delivers a thread event observed through a pairing to the subscriptions it reaches. */
   emit(pairingId: string, event: ThreadEvent): void;
   /** Sends a raw message on every event connection, to test the client's own checks. */
@@ -170,6 +175,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
   let ledger: CallLedger = emptyLedger;
   let threads: ThreadSubscription[] = [];
   let availabilities: AvailabilitySubscription[] = [];
+  let plugins: PluginsSubscription[] = [];
   const configurations = new Map<string, number>();
   const owners = new Map<string, WebSocket>();
 
@@ -204,6 +210,11 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
         configurations.set(subscriptionId, seq + 1);
         send(owners.get(subscriptionId), { type: "event", subscriptionId, seq: seq + 1, event });
       }
+    },
+    changePlugin(event) {
+      const result = deliverPluginsEvent(plugins, event);
+      plugins = [...result.subscriptions];
+      for (const message of result.messages) send(owners.get(message.subscriptionId), message);
     },
     emit(pairingId, event) {
       const pairing = pairings.find((candidate) => candidate.pairingId === pairingId)!;
@@ -387,6 +398,8 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
           threads.push({ subscriptionId: message.subscriptionId, userId: caller.userId, environmentId: message.environmentId, ...(message.threadId !== undefined && { threadId: message.threadId }), seq: 0 });
         } else if (message.topic === "configuration") {
           configurations.set(message.subscriptionId, 0);
+        } else if (message.topic === "plugins") {
+          plugins.push({ subscriptionId: message.subscriptionId, owner: fake.state.owners.includes(caller.userId), seq: 0 });
         } else {
           availabilities.push(openAvailability(fake.state, message.subscriptionId, caller.enabled, caller.pairings));
         }
@@ -394,6 +407,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
       }
       if (message.type === "unsubscribe") {
         configurations.delete(message.subscriptionId);
+        plugins = plugins.filter((subscription) => subscription.subscriptionId !== message.subscriptionId);
         threads = threads.filter((subscription) => subscription.subscriptionId !== message.subscriptionId);
         availabilities = availabilities.filter((subscription) => subscription.subscriptionId !== message.subscriptionId);
         return send(socket, { type: "subscription_ended", subscriptionId: message.subscriptionId });

@@ -28,6 +28,7 @@ import type {
   ResolvedTarget,
   SubscribeAvailability,
   SubscribeConfiguration,
+  SubscribePlugins,
   SubscribeThread,
   Target,
   ThreadRef,
@@ -201,13 +202,13 @@ export type SubscriptionDecision = { readonly outcome: "subscribed" } | { readon
 /**
  * Decides a subscription. Thread events come only through the caller's own pairing with the
  * server, from whichever of the Controller or the server's Agent holds it, and only while that
- * holder is ready. The `configuration` topic arrived with API 1.1, so a connection that declared
- * 1.0 cannot name it.
+ * holder is ready. The `configuration` topic arrived with API 1.1 and `plugins` with 1.3, so a
+ * connection that declared an earlier version cannot name them.
  */
 export function decideSubscription(
   state: ControllerModel,
   caller: CallerModel,
-  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration,
+  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins,
   options: { readonly apiVersion: string } = { apiVersion: API_VERSION },
 ): SubscriptionDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
@@ -216,10 +217,11 @@ export function decideSubscription(
     const inside = request.topic === "thread" && own !== undefined && request.environmentId === own.environmentId && request.threadId === own.threadId;
     if (!inside) return { outcome: "error", error: { code: "denied", message: message("outside_session_scope"), reason: "outside_session_scope" } };
   }
-  if (request.topic === "configuration" && !acceptsVersion(options.apiVersion, "1.1")) {
-    return { outcome: "error", error: { code: "invalid_input", message: "The `configuration` topic needs API 1.1.", reason: "malformed_request" } };
+  const since = request.topic === "configuration" ? "1.1" : request.topic === "plugins" ? "1.3" : "1.0";
+  if (!acceptsVersion(options.apiVersion, since)) {
+    return { outcome: "error", error: { code: "invalid_input", message: `The \`${request.topic}\` topic needs API ${since}.`, reason: "malformed_request" } };
   }
-  if (request.topic === "availability" || request.topic === "configuration") return { outcome: "subscribed" };
+  if (request.topic !== "thread") return { outcome: "subscribed" };
   const pairing = caller.pairings.find((candidate) => candidate.environmentId === request.environmentId);
   if (pairing === undefined) return { outcome: "error", error: { code: "denied", message: message("no_pairing"), reason: "no_pairing" } };
   if (pairing.holder === "controller") return { outcome: "subscribed" };

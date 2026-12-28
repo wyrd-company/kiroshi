@@ -28,6 +28,13 @@ import {
   releaseCases,
   availabilityEventCase,
   configReadCases,
+  malformedTeam,
+  pluginsEventCases,
+  pluginsSubscriptions,
+  setupCases,
+  subscriptionCases,
+  teamExamples,
+  teamRefusals,
   addCases,
   addContext,
   catalogs,
@@ -72,6 +79,7 @@ import {
   emptyLedger,
   authorizeRead,
   deliverAvailability,
+  deliverPluginsEvent,
   openAvailability,
 } from "../src/index.ts";
 import type { ApiError, RefusedError } from "../src/index.ts";
@@ -213,6 +221,20 @@ describe("values from API 1.2", () => {
       if (outcome.outcome !== "error" || outcome.error.code !== "refused") continue;
       assert.deepEqual([(outcome.error as RefusedError).reason, "exposure" in outcome.error], ["policy_in_use", false], entry.name);
     }
+  });
+});
+
+describe("values from API 1.3", () => {
+  it("validate who has set up a plugin, what is left to do on a target, and what each is refused with", () => {
+    for (const [, definition, value] of teamExamples) apiValue(definition, value);
+    for (const [name, definition, value] of malformedTeam) assert.equal(isApiValue(definition, value), false, name);
+    for (const [, error] of teamRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
+    for (const { expect } of setupCases) apiValue("RequiredSetup", { first: false, finished: expect.finished, missing: expect.missing });
+  });
+
+  it("validate each subscription and each change of a plugin", () => {
+    for (const { request } of subscriptionCases) apiValue("ClientMessage", request);
+    for (const { change } of pluginsEventCases) for (const message of deliverPluginsEvent(pluginsSubscriptions, { topic: "plugins", pluginId: "example.identity", change }).messages) apiValue("ServerMessage", message);
   });
 });
 
