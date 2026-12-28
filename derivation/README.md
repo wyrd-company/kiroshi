@@ -228,6 +228,24 @@ The [composer edits](composer-changes.mjs) add `refuses` and `insertTextAtCursor
 
 ### Sidebar extensions
 
-The sidebar mounts registered widgets and page entries after the stock navigation. Plugin pages use the stock router and history inside the authenticated layout. The thread field controls display, group and filter the rows selected by stock project, shelf and search rules. Field grouping uses a single list of the threads the stock sidebar currently shows and preserves their stock order within each field group. In that view, **Stock list controls** keeps the original thread group, project folder and shelf controls available below the rows. Collapsing a group or folder omits its hidden threads from the field view, and expanding it or choosing **Show more** adds the rows stock would show. Search observes the stock result list for its query before the field filter runs. Reordering by drag uses the stock list view. The empty registry renders no extension controls.
+[`sidebar-changes.mjs`](sidebar-changes.mjs) places what plugins add to the sidebar in the stock controls, and the [runtime design](../docs/technical-designs/frontend-extension-runtime.yml) gives the rules in its `page-icons` and `thread-fields` sections. Plugin pages use the stock router and history inside the authenticated layout. With an empty registry, the sidebar is the stock one.
 
-The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
+| File | Holds |
+| --- | --- |
+| [`web/sidebar/views.tsx`](web/sidebar/views.tsx) | The widgets after the stock navigation, and the page a plugin's icon opens |
+| [`web/sidebar/PageIcons.tsx`](web/sidebar/PageIcons.tsx) | The icons in the footer's row, and the menu for those that do not fit |
+| [`web/sidebar/fields.tsx`](web/sidebar/fields.tsx) | The fields that run, what the user chose, and the filter and groups that follow from it |
+| [`web/sidebar/FieldMenu.tsx`](web/sidebar/FieldMenu.tsx) | The sections in the filter menu and the chips below the search. They copy the look of the stock `SidebarEnvironmentFilter.tsx` and of the chip for chosen projects, so compare them when a new release changes either |
+| [`web/sidebar/example.fixture.ts`](web/sidebar/example.fixture.ts) | The example plugin, with a page and two fields |
+| [`web/sidebar/app.fixture.ts`](web/sidebar/app.fixture.ts), [`web/sidebar/team.fixture.ts`](web/sidebar/team.fixture.ts) | The whole app with a made-up team's threads, for the browser tests |
+
+The filter applies in the stock `useSidebarThreads`, right after the stock partition by project, so shelves, counts and search follow it. [`web/sidebar/sidebar.browser.test.tsx`](web/sidebar/sidebar.browser.test.tsx) walks all of it in the whole app, and runs with upstream's `browser` suite. When the look changes, take the pictures again, `sidebar-plugins.png` in `docs/user/assets/` among them, from an applied checkout with its dependencies installed:
+
+```sh
+cd <checkout>/apps/web
+VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/sidebar/pictures.browser.test.tsx
+```
+
+They are in `src/kiroshi/sidebar/pictures/` of that checkout.
+
+The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output, which has the example plugin and a widget. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.

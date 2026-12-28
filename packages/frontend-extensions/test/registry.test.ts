@@ -148,9 +148,9 @@ describe("duplicates", () => {
 });
 
 describe("contract versions", () => {
-  it("implements 1.2 and also supports 1.0 and 1.1", () => {
-    assert.equal(CONTRACT_VERSION, "1.2");
-    assert.deepEqual(SUPPORTED_CONTRACT_VERSIONS, ["1.0", "1.1", "1.2"]);
+  it("implements 1.3 and also supports 1.0 to 1.2", () => {
+    assert.equal(CONTRACT_VERSION, "1.3");
+    assert.deepEqual(SUPPORTED_CONTRACT_VERSIONS, ["1.0", "1.1", "1.2", "1.3"]);
     for (const version of SUPPORTED_CONTRACT_VERSIONS) assert.deepEqual(checkContractVersion(version), { ok: true });
   });
 
@@ -173,6 +173,39 @@ describe("contract versions", () => {
     const registry = createRegistry([{ source: "test", definition: plugin("p", [button], "1.2") }]);
     button.icon = "changed";
     assert.equal(registry.contributions("composer-button")[0]?.icon, icon);
+  });
+
+  it("asks how a page and a field are shown from 1.3, and loads the ones written before it as they are", () => {
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
+    const page = { point: "sidebar-page", id: "page", title: "Page", mount() {} };
+    const field = { point: "thread-field", id: "field", title: "Field", valueType: "text", capabilities: ["filter"], observe() {} };
+    const load = (contributions: unknown[], version: string) => createRegistry([{ source: "test", definition: plugin("p", contributions, version) }]);
+    const messages = (contributions: unknown[], version: string) => load(contributions, version).diagnostics.map(({ message }) => message);
+
+    for (const version of ["1.0", "1.1", "1.2"]) {
+      const earlier = load([page, field], version);
+      assert.deepEqual(earlier.diagnostics, [], version);
+      assert.equal(earlier.contributions("sidebar-page")[0]?.icon, undefined);
+      assert.equal(earlier.contributions("thread-field")[0]?.singular, undefined);
+    }
+    assert.deepEqual(messages([{ ...page, icon }, { ...field, plural: "fields" }], "1.2"), [
+      'contribution "page" icon needs contractVersion 1.3',
+      'contribution "field" plural needs contractVersion 1.3',
+    ]);
+
+    const shown = load([{ ...page, icon }, { ...field, icon, singular: "field", plural: "fields" }], "1.3");
+    assert.deepEqual(shown.diagnostics, []);
+    assert.equal(shown.contributions("sidebar-page")[0]?.icon, icon);
+    assert.deepEqual(
+      (({ icon, singular, plural }) => ({ icon, singular, plural }))(shown.contributions("thread-field")[0]!),
+      { icon, singular: "field", plural: "fields" },
+    );
+    assert.deepEqual(messages([page, { ...field, icon: "+", singular: " " }], "1.3").map((message) => message.replace(/ must be a standalone.*/, " is no image")), [
+      'contribution "page" icon is no image',
+      'contribution "field" icon is no image',
+      'contribution "field" singular must not be blank',
+      'contribution "field" plural must be a string',
+    ]);
   });
 
   it("checks what the schema cannot say about an icon", (t) => {
@@ -198,7 +231,7 @@ describe("contract versions", () => {
     assert.equal(accepts(image("whole").replace("xmlns", "data-xmlns")), false, "the root is not in the SVG namespace");
   });
 
-  for (const version of ["2.0", "1.3", "0.9", "0.0"]) {
+  for (const version of ["2.0", "1.4", "0.9", "0.0"]) {
     it(`rejects incompatible ${version} and registers nothing from that plugin`, () => {
       const registry = createRegistry([
         { source: "newer", definition: plugin("versioned", [widget("one")], version) },
@@ -209,7 +242,7 @@ describe("contract versions", () => {
           code: "incompatible-contract-version",
           source: "newer",
           pluginId: "versioned",
-          message: `contract version ${version} is not supported by runtime 1.2`,
+          message: `contract version ${version} is not supported by runtime 1.3`,
         },
       ]);
       assert.deepEqual(registry.plugins.map((entry) => entry.pluginId), [SYNTHETIC_PLUGIN_ID]);
@@ -293,7 +326,7 @@ describe("malformed bundles", () => {
         throw new Error("a future definition shape");
       },
     });
-    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.2"]]);
+    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.3"]]);
     assert.equal(reads, 0, "the contributions getter never runs");
   });
 
@@ -361,14 +394,14 @@ describe("declaration members", () => {
 
 describe("integration declarations", () => {
   it("accepts each extension point at the supported version", () => {
-    for (const point of EXTENSION_POINTS) assert.deepEqual(checkIntegration({ point, contractVersion: "1.2" }), { ok: true });
+    for (const point of EXTENSION_POINTS) assert.deepEqual(checkIntegration({ point, contractVersion: "1.3" }), { ok: true });
   });
 
   it("names the point and reason for an unsupported declaration", () => {
     assert.deepEqual(checkIntegration({ point: "right-panel-tab", contractVersion: "2.0" }), {
       ok: false,
       code: "incompatible-contract-version",
-      message: "right-panel-tab: contract version 2.0 is not supported by runtime 1.2",
+      message: "right-panel-tab: contract version 2.0 is not supported by runtime 1.3",
     });
     assert.deepEqual(checkIntegration({ point: "sidebar-page", contractVersion: "1" }), {
       ok: false,

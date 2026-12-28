@@ -13,6 +13,7 @@ import { SettingsBreadcrumb } from "../../components/settings/SettingsBreadcrumb
 import { SettingsSidebarNav } from "../../components/settings/SettingsSidebarNav";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { render, stubGlobal } from "../../../test/render";
+import type { FieldContext } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation } from "./activation.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 import { pluginSettings } from "./settings-parts.tsx";
@@ -21,7 +22,7 @@ import { KiroshiPluginsNavItem, KiroshiPluginsSettingsPage } from "./settings-pa
 import { KiroshiSidebarLine } from "./sign-in.tsx";
 import { KiroshiSetup } from "./setup-first.tsx";
 import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
-import { useSidebarFields } from "../sidebar/fields.tsx";
+import { SidebarFieldText, useObservedThreads, useSidebarFields } from "../sidebar/fields.tsx";
 import { KiroshiSidebarRegion } from "../sidebar/views.tsx";
 
 const CONTROLLER = "http://127.0.0.1:3780";
@@ -350,7 +351,11 @@ it("leaves a failed widget and field to the plugin's page, which tries again", a
     if (broken) throw new Error("broken");
     element.textContent = text;
   };
-  const observe = ({ sink }: { sink: { fail: (message: string) => void } }) => void (broken && sink.fail("No answer from the tracker."));
+  const row = { environmentId: "env-studio", id: "thread-1" };
+  const observe = ({ threads, sink }: FieldContext) => {
+    if (broken) sink.fail("No answer from the tracker.");
+    else sink.set(threads.map((thread) => ({ thread, value: "ISSUE-7" })));
+  };
   setKiroshiDefinitions([
     {
       source: "issue-links@1.2.0",
@@ -365,7 +370,11 @@ it("leaves a failed widget and field to the plugin's page, which tries again", a
       },
     },
   ]);
-  const Fields = () => useSidebarFields(() => []).controls;
+  const Fields = () => {
+    const fields = useSidebarFields();
+    useObservedThreads(fields, () => ({ listed: [row], inScope: [row] }));
+    return <SidebarFieldText field={fields.value(row)} />;
+  };
   const beside = (
     <aside data-testid="outside-settings" className="self-start">
       <KiroshiSidebarRegion activeThread={null} draftProject={null} closeMobile={() => undefined} />
@@ -387,7 +396,7 @@ it("leaves a failed widget and field to the plugin's page, which tries again", a
   await expect.element(screen.getByText("Some of what it adds to T3 Code does not work")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Three recent issues")).toBeVisible();
   await expect.element(screen.getByText("The linked issue")).toBeVisible();
-  expect(outside.innerText).toContain("Thread fields");
+  await expect.element(screen.getByText("Issue ISSUE-7")).toBeVisible();
 });
 
 it("turns a plugin off instead, and takes a permission back", async () => {

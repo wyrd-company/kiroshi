@@ -17,7 +17,7 @@ test("the sidebar fixture overlay adds no code to the production change set", ()
   assert.deepEqual(fixtureChangeSet.changes.filter(({ id }) => !id.startsWith("fixture/")), changeSet.changes);
 });
 
-for (const id of ["sidebar-widget/region", "sidebar-page/route", "thread-field/list"]) {
+for (const id of ["sidebar-widget/region", "sidebar-page/route", "sidebar-page/icons", "thread-field/filter", "thread-field/menu-sections"]) {
   test(`a dropped upstream sidebar hook rejects ${id}`, (t) => {
     const checkout = mkdtempSync(join(tmpdir(), "kiroshi-sidebar-anchor-"));
     t.after(() => rmSync(checkout, { recursive: true, force: true }));

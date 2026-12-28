@@ -59,14 +59,77 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 | Point | Placement | Scope / context | Instance lifetime |
 | --- | --- | --- | --- |
 | `sidebar-widget` | Stacked in the Kiroshi sidebar region after stock navigation | `activeThread`, `activeProject` | One per sidebar; updated when active thread or project changes |
-| `sidebar-page` | Navigation entry opening `/kiroshi/<pluginId>/<pageId>` in the main area | `location` (`path`, `search`) | One per page visit; updated when route path or search changes |
+| `sidebar-page` | Icon in the sidebar's row of icons, opening `/kiroshi/<pluginId>/<pageId>` in the main area | `location` (`path`, `search`) | One per page visit; updated when route path or search changes |
 | `thread-details-widget` | Block inside the stock thread details card | `thread`, `project`, `isServerThread` | One per card; updated when the active thread changes |
 | `right-panel-tab` | Tab in the stock right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` | One per open tab and thread; disposed when switching threads |
-| `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks | One per field while the sidebar lists threads |
+| `thread-field` | Value for each listed thread, on its row and in T3 Code's filter menu | `threads`, `sink`, `signal`, operation hooks | One per field while the sidebar lists threads |
 | `settings-section` | Panel on the plugin's page in **Settings → Plugins**, after its schema-driven settings | `pluginId`, `settings`, `targets` | One while the page is open; updated when the plugin's settings, conflicts or targets change |
 | `composer-button` | Button beside the attach button of the message box, or an entry in the Kiroshi menu there | `thread`, `project`, `isServerThread` | One per opening of its popup; updated when the message box moves to another thread |
 
 `settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"` or later. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
+
+## Opening a page from the sidebar
+
+A `sidebar-page` gets an icon after T3 Code's own in the row at the bottom of the sidebar. Since contract version `1.3` it declares the icon:
+
+```ts
+{
+  point: "sidebar-page",
+  id: "plan",
+  title: "Releases",
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 5h16v3H4zm0 5h16v3H4zm0 5h10v3H4z"/></svg>',
+  mount({ element }) {
+    element.append("What goes out when");
+  },
+}
+```
+
+- **Icon:** the same kind of SVG as for a [message box button](#adding-a-button-to-the-message-box). Draw it on a 24 by 24 grid with lines 2 wide, as T3 Code's icons are, and Kiroshi gives it their size and color.
+- **Title:** it is the icon's tooltip and accessible name, and the page's heading.
+- **Opening and leaving:** Kiroshi marks the icon while your page is open. Pressing it again returns the user to their last thread.
+- **Placement:** users can always reach your page from the row, but its icon is not always visible. When there are more pages than fit, Kiroshi moves the last ones by `order` into one menu.
+
+## Adding a field to the threads
+
+A `thread-field` gives each thread a value. T3 Code's filter menu, beside the thread search, then has a section to filter by it, and one to group by it. Since contract version `1.3` a field also says how it is shown:
+
+```ts
+{
+  point: "thread-field",
+  id: "release",
+  title: "Release",
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l8 14h-5v6H9v-6H4z"/></svg>',
+  singular: "release",
+  plural: "releases",
+  valueType: "choice",
+  choices: [{ value: "none", label: "Unplanned" }],
+  capabilities: ["display", "group", "filter"],
+  observe({ threads, sink, signal, callOperation }) {
+    let listed = threads;
+    const show = async () => {
+      const { result } = await callOperation!<{ releases: { value: string; label: string }[]; byThread: Record<string, string> }>(
+        "example.releases/v1/plan", { target: { kind: "controller" }, input: {}, signal });
+      sink.setChoices!([...result.releases, { value: "none", label: "Unplanned" }]);
+      sink.set(listed.map((thread) => ({ thread, value: result.byThread[thread.threadId] ?? "none" })));
+    };
+    void show();
+    return {
+      update(next) {
+        listed = next;
+        void show();
+      },
+    };
+  },
+}
+```
+
+- **Names:** Kiroshi puts `singular` and `plural` into phrases such as "All releases", "Grouped by release" and "Show the release on each thread". Write them as they stand within a sentence.
+- **Choices:** `sink.setChoices(choices)` replaces them while the field runs. Declare a new choice before you give it to a thread, because a value that is not a choice fails the field. A thread whose choice is gone has no value until you give it one.
+- **Which threads:** you get the threads the sidebar lists. While the user filters by your field, you get every thread the filter decides on, which can be many more. `update` tells you of each change.
+- **Values:** users filter by the choices of a `choice`, by yes and no of a `boolean`, and by the values their threads have of a `text`, up to 50 of them. A `number` can show and group, and has no filter.
+- **On each row:** a row has room for one field. The first one by `order` shows until the user chooses another.
+
+A page or field written for an earlier version works as it is. It has a general icon, and its `title` stands in for the names.
 
 ## Adding a button to the message box
 

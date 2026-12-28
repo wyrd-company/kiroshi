@@ -12,10 +12,11 @@ import {
   VIEW_POINTS,
   createRegistry,
   createScope,
+  fieldFilterChoices,
+  fieldKeepsThread,
   groupThreadsByField,
   hostThreadField,
   hostView,
-  matchesFieldFilter,
   threadKey,
 } from "../src/index.ts";
 import type { ComposerButtonHost, ContributionHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
@@ -132,7 +133,8 @@ describe("pinned synthetic contribution", () => {
         rows.filter((row) => syntheticStatus(row) === status).map((row) => [field.choices?.find((choice) => choice.value === status)?.label, threadKey(row)]),
       ),
     );
-    const open = rows.filter((row) => matchesFieldFilter(field, hosted.value(row), { op: "in", values: ["open"] }));
+    assert.deepEqual(fieldFilterChoices(hosted), field.choices);
+    const open = rows.filter((row) => fieldKeepsThread(hosted, row, new Set(["review", "done"])));
     assert.deepEqual(open, rows.filter((row) => syntheticStatus(row) === "open"));
     hosted.dispose();
     assert.equal(hosted.values.size, 0);

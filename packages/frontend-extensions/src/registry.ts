@@ -25,6 +25,7 @@ import {
   ICON_PATTERN,
   SETTINGS_MANAGES_MAX,
   SETTINGS_SECTION_MEMBERS,
+  SIDEBAR_PAGE_MEMBERS,
   TITLE_MAX_LENGTH,
   VIEW_CONTRIBUTION_MEMBERS,
   VIEW_POINTS,
@@ -72,16 +73,20 @@ export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P>
   readonly mount: ViewContribution<P>["mount"];
   /** For `settings-section`, setting keys the section renders itself (frozen, empty when omitted). */
   readonly manages?: readonly string[];
-  /** For `composer-button`, the validated SVG image. */
+  /** For `composer-button` and `sidebar-page`, the validated SVG image. A page written before 1.3 has none. */
   readonly icon?: string;
 }
 
 export interface RegisteredField extends RegisteredBase<"thread-field"> {
   /** The `observe` the registry validated. Call it with `contribution` as `this`. */
   readonly observe: ThreadFieldContribution["observe"];
+  /** How the filter menu shows the field. A field written before 1.3 has none of the three. */
+  readonly icon?: string;
+  readonly singular?: string;
+  readonly plural?: string;
   readonly valueType: FieldValueType;
   readonly capabilities: readonly FieldCapability[];
-  /** Present when `valueType` is `choice`. */
+  /** The declared choices, present when `valueType` is `choice`. `hostThreadField` keeps the current ones. */
   readonly choices: readonly FieldChoice[] | null;
 }
 
@@ -119,11 +124,23 @@ export type VersionCheck =
 /** Extension points a later minor version than 1.0 added, and that version. */
 const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1", "composer-button": "1.2" };
 
+/** The members that say how a page or a field is shown, and the version that added and requires them. */
+const APPEARANCE_VERSION: ContractVersion = "1.3";
+const APPEARANCE_MEMBERS: Partial<Record<ExtensionPointId, readonly ("icon" | "singular" | "plural")[]>> = {
+  "sidebar-page": ["icon"],
+  "thread-field": ["icon", "singular", "plural"],
+};
+
+/** True when `declared`, a version the runtime accepts, is older than `since`. */
+function predates(declared: unknown, since: ContractVersion): boolean {
+  const minor = (version: unknown): number => parseVersion(String(version))?.[1] ?? 0;
+  return minor(declared) < minor(since);
+}
+
 /** The version `point` needs when `declared`, a version the runtime accepts, predates it. */
 function laterVersionOf(point: ExtensionPointId, declared: unknown): ContractVersion | undefined {
   const since = POINT_VERSIONS[point];
-  const minor = (version: unknown): number => parseVersion(String(version))?.[1] ?? 0;
-  return since !== undefined && minor(declared) < minor(since) ? since : undefined;
+  return since !== undefined && predates(declared, since) ? since : undefined;
 }
 
 function parseVersion(version: string): readonly [number, number] | null {
@@ -212,6 +229,8 @@ function titleProblem(value: unknown): string | null {
   return null;
 }
 
+const ICON_PROBLEM = `icon must be a standalone, well-formed <svg> image with its xmlns, at most ${ICON_MAX_BYTES} bytes in UTF-8`;
+
 function isSvgIcon(value: unknown): value is string {
   if (typeof value !== "string" || /\p{Surrogate}/u.test(value) || new TextEncoder().encode(value).length > ICON_MAX_BYTES || !ICON_PATTERN.test(value)) return false;
   // A browser draws nothing for an image it cannot parse. Outside a browser there is no parser to ask, and nothing is drawn.
@@ -285,6 +304,8 @@ interface ContributionSnapshot {
   readonly choices: unknown;
   readonly manages: unknown;
   readonly icon: unknown;
+  readonly singular: unknown;
+  readonly plural: unknown;
   readonly mount: unknown;
   readonly observe: unknown;
   /** Own enumerable members whose values are not functions: the members of its declaration. */
@@ -316,9 +337,50 @@ function copyArray(value: unknown, max: number): unknown[] | "not-array" | "too-
   return copy;
 }
 
+type ChoiceSnapshot = { readonly isObject: boolean; readonly value?: unknown; readonly label?: unknown; readonly members?: readonly string[] };
+
+/** A copy of a list of choices, or what says that it is not one. Each member is read once. */
+function snapshotChoices(value: unknown): readonly ChoiceSnapshot[] | "not-array" | "too-long" {
+  const copy = copyArray(value, FIELD_CHOICES_MAX);
+  return typeof copy === "string"
+    ? copy
+    : copy.map((choice) =>
+        isRecord(choice)
+          ? { isObject: true, value: choice.value, label: choice.label, members: Object.keys(choice) }
+          : { isObject: false },
+      );
+}
+
+function choicesProblem(choices: unknown): string | null {
+  if (!Array.isArray(choices) || choices.length === 0) return `choices must list 1 to ${FIELD_CHOICES_MAX} choices`;
+  const seen = new Set<string>();
+  for (const choice of choices as readonly ChoiceSnapshot[]) {
+    if (!choice.isObject || typeof choice.value !== "string" || choice.value.length === 0 || codePointLength(choice.value) > FIELD_TEXT_MAX_LENGTH) {
+      return `each choice value must be a string of 1 to ${FIELD_TEXT_MAX_LENGTH} characters`;
+    }
+    const label = titleProblem(choice.label);
+    if (label !== null) return `choice ${describeValue(choice.value)} label ${label}`;
+    if (seen.has(choice.value)) return `choice value ${describeValue(choice.value)} repeats`;
+    const unknown = (choice.members ?? []).find((member) => !(FIELD_CHOICE_MEMBERS as readonly string[]).includes(member));
+    if (unknown !== undefined) return `choice ${describeValue(choice.value)} has unknown member ${describeValue(unknown)}`;
+    seen.add(choice.value);
+  }
+  return null;
+}
+
+function freezeChoices(choices: readonly ChoiceSnapshot[]): readonly FieldChoice[] {
+  return Object.freeze(choices.map((choice) => Object.freeze({ value: choice.value as string, label: choice.label as string })));
+}
+
+/** A frozen copy of choices that follow the rules of a declaration, or null for any others. */
+export function readFieldChoices(value: unknown): readonly FieldChoice[] | null {
+  const choices = snapshotChoices(value);
+  return typeof choices === "string" || choicesProblem(choices) !== null ? null : freezeChoices(choices);
+}
+
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, mount: undefined, observe: undefined, dataMembers: [] };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, singular: undefined, plural: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -331,6 +393,8 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     choices: value.choices,
     manages: value.manages,
     icon: value.icon,
+    singular: value.singular,
+    plural: value.plural,
     mount: value.mount,
     observe: value.observe,
   };
@@ -342,8 +406,6 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
   const capabilities = copyArray(read.capabilities, FIELD_CAPABILITIES.length);
   const managesRaw = read.manages;
   const managesCopy = managesRaw === undefined ? undefined : copyArray(managesRaw, SETTINGS_MANAGES_MAX);
-  const choices = read.choices;
-  const choiceCopy = choices === undefined ? undefined : copyArray(choices, FIELD_CHOICES_MAX);
   return {
     isObject: true,
     object: value,
@@ -353,18 +415,11 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     order: read.order,
     valueType: read.valueType,
     capabilities: capabilities === "not-array" ? read.capabilities : capabilities,
-    choices:
-      choiceCopy === undefined || typeof choiceCopy === "string"
-        ? choiceCopy === "too-long"
-          ? "too-long"
-          : choices
-        : choiceCopy.map((choice) =>
-            isRecord(choice)
-              ? { isObject: true, value: choice.value, label: choice.label, members: Object.keys(choice) }
-              : { isObject: false },
-          ),
+    choices: read.choices === undefined ? undefined : snapshotChoices(read.choices),
     manages: managesCopy === undefined ? undefined : managesCopy === "not-array" ? managesRaw : managesCopy,
     icon: read.icon,
+    singular: read.singular,
+    plural: read.plural,
     mount: read.mount,
     observe: read.observe,
     dataMembers,
@@ -388,8 +443,6 @@ function snapshotContributions(definition: Record<string, unknown>): Contributio
   };
 }
 
-type ChoiceSnapshot = { readonly isObject: boolean; readonly value?: unknown; readonly label?: unknown; readonly members?: readonly string[] };
-
 function fieldProblems(value: ContributionSnapshot): string[] {
   const problems: string[] = [];
   const valueType = value.valueType;
@@ -406,33 +459,8 @@ function fieldProblems(value: ContributionSnapshot): string[] {
     problems.push(`capabilities must list one or more distinct values of ${FIELD_CAPABILITIES.join(", ")}`);
   }
   if (valueType === "choice") {
-    const choices = value.choices;
-    if (!Array.isArray(choices) || choices.length === 0) {
-      problems.push(`choices must list 1 to ${FIELD_CHOICES_MAX} choices`);
-    } else {
-      const seen = new Set<string>();
-      for (const choice of choices as readonly ChoiceSnapshot[]) {
-        if (!choice.isObject || typeof choice.value !== "string" || choice.value.length === 0 || codePointLength(choice.value) > FIELD_TEXT_MAX_LENGTH) {
-          problems.push(`each choice value must be a string of 1 to ${FIELD_TEXT_MAX_LENGTH} characters`);
-          break;
-        }
-        const label = titleProblem(choice.label);
-        if (label !== null) {
-          problems.push(`choice ${describeValue(choice.value)} label ${label}`);
-          break;
-        }
-        if (seen.has(choice.value)) {
-          problems.push(`choice value ${describeValue(choice.value)} repeats`);
-          break;
-        }
-        const unknown = (choice.members ?? []).find((member) => !(FIELD_CHOICE_MEMBERS as readonly string[]).includes(member));
-        if (unknown !== undefined) {
-          problems.push(`choice ${describeValue(choice.value)} has unknown member ${describeValue(unknown)}`);
-          break;
-        }
-        seen.add(choice.value);
-      }
-    }
+    const problem = choicesProblem(value.choices);
+    if (problem !== null) problems.push(problem);
   } else if (value.choices !== undefined) {
     problems.push("choices is only allowed when valueType is choice");
   }
@@ -479,11 +507,19 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
         invalid(`manages must list at most ${SETTINGS_MANAGES_MAX} distinct valid setting keys`);
       }
     }
-    if (value.point === "composer-button" && !isSvgIcon(value.icon)) {
-      invalid(`icon must be a standalone, well-formed <svg> image with its xmlns, at most ${ICON_MAX_BYTES} bytes in UTF-8`);
-    }
+    if (value.point === "composer-button" && !isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
   } else {
     for (const problem of fieldProblems(value)) invalid(problem);
+  }
+  for (const member of APPEARANCE_MEMBERS[value.point] ?? []) {
+    if (predates(contractVersion, APPEARANCE_VERSION)) {
+      if (value[member] !== undefined) invalid(`${member} needs contractVersion ${APPEARANCE_VERSION}`);
+    } else if (member === "icon") {
+      if (!isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
+    } else {
+      const problem = titleProblem(value[member]);
+      if (problem !== null) invalid(`${member} ${problem}`);
+    }
   }
   // A definition is its declaration plus functions: any other data member is one the schema does
   // not define. A non-function `mount` or `observe` and a misplaced `choices` have their own diagnostics.
@@ -492,9 +528,11 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
       ? [...SETTINGS_SECTION_MEMBERS, "mount"]
       : value.point === "composer-button"
         ? [...COMPOSER_BUTTON_MEMBERS, "mount"]
-        : isViewPoint(value.point)
-          ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
-          : [...CHOICE_FIELD_MEMBERS, "observe"];
+        : value.point === "sidebar-page"
+          ? [...SIDEBAR_PAGE_MEMBERS, "mount"]
+          : isViewPoint(value.point)
+            ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
+            : [...CHOICE_FIELD_MEMBERS, "observe"];
   for (const member of value.dataMembers) {
     if (members.includes(member)) continue;
     invalid(`has unknown member ${describeValue(member)}`);
@@ -518,13 +556,12 @@ function register(source: string, pluginId: string, contributions: readonly Cont
     };
     if (point !== "thread-field") {
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
-      return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }), ...(point === "composer-button" ? { icon: value.icon } : {}) }) as unknown as RegisteredContribution<ExtensionPointId>;
+      return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }), ...(value.icon === undefined ? {} : { icon: value.icon }) }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
-    const choices = Array.isArray(value.choices)
-      ? Object.freeze((value.choices as readonly ChoiceSnapshot[]).map((choice) => Object.freeze({ value: choice.value as string, label: choice.label as string })))
-      : null;
+    const choices = Array.isArray(value.choices) ? freezeChoices(value.choices as readonly ChoiceSnapshot[]) : null;
     return Object.freeze({
       ...base,
+      ...(value.icon === undefined ? {} : { icon: value.icon, singular: value.singular, plural: value.plural }),
       observe: value.observe,
       valueType: value.valueType as FieldValueType,
       capabilities: Object.freeze([...(value.capabilities as readonly FieldCapability[])]),

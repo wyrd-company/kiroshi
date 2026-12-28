@@ -69,10 +69,22 @@ describe("registry and schema agreement", () => {
   const button = { ...widget, point: "composer-button", icon };
   const field = { point: "thread-field", id: "field", title: "Field", valueType: "text", capabilities: ["display"], observe };
   const choice = { ...field, valueType: "choice", choices: [{ value: "a", label: "A" }] };
+  const page = { ...widget, point: "sidebar-page" };
+  const shown = { icon, singular: "field", plural: "fields" };
   const plugin = (contributions: unknown[], extra: Record<string, unknown> = {}) => ({ pluginId: "agree.probe", contractVersion: "1.0", contributions, ...extra });
   const cases: readonly (readonly [string, unknown])[] = [
     ["a widget", plugin([widget])],
     ["every view point", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" ? { icon } : {}) })), { contractVersion: "1.2" })],
+    ["every view point under 1.3", plugin(VIEW_POINTS.map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" || point === "sidebar-page" ? { icon } : {}) })), { contractVersion: "1.3" })],
+    ["a page with an icon under 1.2", plugin([{ ...page, icon }], { contractVersion: "1.2" })],
+    ["a page without an icon under 1.3", plugin([page], { contractVersion: "1.3" })],
+    ["names on a page", plugin([{ ...page, ...shown }], { contractVersion: "1.3" })],
+    ...["text", "number", "boolean"].map((valueType) => [`a ${valueType} field that says how it is shown`, plugin([{ ...field, valueType, ...shown }], { contractVersion: "1.3" })] as const),
+    ["a choice field that says how it is shown", plugin([{ ...choice, ...shown }], { contractVersion: "1.3" })],
+    ["a field that says how it is shown under 1.2", plugin([{ ...field, ...shown }], { contractVersion: "1.2" })],
+    ["a field with only a singular under 1.0", plugin([{ ...field, singular: "field" }])],
+    ...["icon", "singular", "plural"].map((member) => [`a field without its ${member} under 1.3`, plugin([{ ...field, ...shown, [member]: undefined }], { contractVersion: "1.3" })] as const),
+    ["a field with a blank plural", plugin([{ ...field, ...shown, plural: " " }], { contractVersion: "1.3" })],
     ["a composer button without an icon", plugin([{ ...widget, point: "composer-button" }], { contractVersion: "1.2" })],
     ["a composer button with text for an icon", plugin([{ ...button, icon: "+" }], { contractVersion: "1.2" })],
     ["a composer button whose icon has no xmlns", plugin([{ ...button, icon: "<svg viewBox=\"0 0 1 1\"></svg>" }], { contractVersion: "1.2" })],
@@ -252,6 +264,7 @@ describe("values the package produces", () => {
       [{ point: "thread-field", contractVersion: "1.0" }, true],
       [{ point: "settings-section", contractVersion: "1.1" }, true],
       [{ point: "composer-button", contractVersion: "1.2" }, true],
+      [{ point: "thread-field", contractVersion: "1.3" }, true],
       [{ point: "composer", contractVersion: "1.0" }, false],
       [{ point: "sidebar-page", contractVersion: "1" }, false],
       [{ point: "sidebar-page" }, false],

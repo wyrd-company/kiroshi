@@ -4,14 +4,13 @@ import { describe, it } from "node:test";
 import {
   createRegistry,
   fieldDisplayText,
-  fieldFilterOperators,
-  filterHostedField,
+  fieldFilterChoices,
+  fieldFilterKey,
+  fieldKeepsThread,
   groupHostedField,
   groupThreadsByField,
   hostThreadField,
-  isValidFieldFilter,
   isValidFieldValue,
-  matchesFieldFilter,
   threadKey,
 } from "../src/index.ts";
 import type { FieldContext, FieldValue, RegisteredField, ThreadRef } from "../src/index.ts";
@@ -111,7 +110,7 @@ describe("grouping", () => {
     assert.deepEqual(groups(choice, values), [
       ['value:"open"', "Open", [threadKey(a2)]],
       ['value:"done"', "Done", [threadKey(a1), threadKey(a3)]],
-      ["none", "No value", [threadKey(b1)]],
+      ["none", "None", [threadKey(b1)]],
     ]);
   });
 
@@ -151,49 +150,8 @@ describe("grouping", () => {
   });
 
   it("treats missing and invalid values as no value", () => {
-    assert.deepEqual(groups(choice, new Map<ThreadRef, FieldValue>([[a1, "bogus"]])), [["none", "No value", [threadKey(a1)]]]);
+    assert.deepEqual(groups(choice, new Map<ThreadRef, FieldValue>([[a1, "bogus"]])), [["none", "None", [threadKey(a1)]]]);
     assert.deepEqual(groupThreadsByField(choice, [a1], () => undefined).map((group) => group.key), ["none"]);
-  });
-});
-
-describe("filters", () => {
-  it("offer operators by value type", () => {
-    assert.deepEqual(fieldFilterOperators(text), ["has-value", "no-value", "equals", "contains"]);
-    assert.deepEqual(fieldFilterOperators(number), ["has-value", "no-value", "eq", "lt", "lte", "gt", "gte"]);
-    assert.deepEqual(fieldFilterOperators(boolean), ["has-value", "no-value", "is"]);
-    assert.deepEqual(fieldFilterOperators(choice), ["has-value", "no-value", "in"]);
-  });
-
-  it("validate the filter against the field", () => {
-    assert.equal(isValidFieldFilter(text, { op: "contains", value: "x" }), true);
-    assert.equal(isValidFieldFilter(text, { op: "lt", value: 3 }), false);
-    assert.equal(isValidFieldFilter(number, { op: "gt", value: Number.NaN }), false);
-    assert.equal(isValidFieldFilter(choice, { op: "in", values: ["open", "done"] }), true);
-    assert.equal(isValidFieldFilter(choice, { op: "in", values: ["missing"] }), false);
-    assert.equal(isValidFieldFilter(boolean, { op: "is", value: "yes" }), false);
-    assert.equal(isValidFieldFilter(boolean, null), false);
-  });
-
-  it("match values", () => {
-    assert.equal(matchesFieldFilter(text, "Synthetic Notes", { op: "contains", value: "notes" }), true);
-    assert.equal(matchesFieldFilter(text, "Synthetic", { op: "equals", value: "synthetic" }), false);
-    assert.equal(matchesFieldFilter(text, null, { op: "contains", value: "" }), false);
-    assert.equal(matchesFieldFilter(number, 3, { op: "lte", value: 3 }), true);
-    assert.equal(matchesFieldFilter(number, 3, { op: "lt", value: 3 }), false);
-    assert.equal(matchesFieldFilter(number, 4, { op: "gt", value: 3 }), true);
-    assert.equal(matchesFieldFilter(number, 3, { op: "gte", value: 4 }), false);
-    assert.equal(matchesFieldFilter(number, 3, { op: "eq", value: 3 }), true);
-    assert.equal(matchesFieldFilter(boolean, true, { op: "is", value: true }), true);
-    assert.equal(matchesFieldFilter(boolean, undefined, { op: "is", value: false }), false);
-    assert.equal(matchesFieldFilter(choice, "review", { op: "in", values: ["open", "review"] }), true);
-    assert.equal(matchesFieldFilter(choice, "done", { op: "in", values: ["open"] }), false);
-    assert.equal(matchesFieldFilter(choice, null, { op: "no-value" }), true);
-    assert.equal(matchesFieldFilter(choice, "done", { op: "has-value" }), true);
-  });
-
-  it("pass every row for a filter that does not fit the field", () => {
-    assert.equal(matchesFieldFilter(choice, null, { op: "lt", value: 3 }), true);
-    assert.equal(matchesFieldFilter(number, 3, { op: "contains", value: "3" }), true);
   });
 });
 
@@ -353,42 +311,123 @@ describe("validated observe", () => {
 
 describe("hosted field grouping and filtering", () => {
   const rows = [a1, b1, a2];
-  const start = (capabilities: string[], observe: (context: FieldContext) => unknown) =>
-    hostThreadField(field({ valueType: "choice", choices: [{ value: "open", label: "Open" }, { value: "done", label: "Done" }], capabilities, observe }), {
+  const start = (extra: Record<string, unknown>, observe: (context: FieldContext) => unknown) =>
+    hostThreadField(field({ valueType: "choice", choices: [{ value: "open", label: "Open" }, { value: "done", label: "Done" }], ...extra, observe }), {
       threads: rows,
       onError: () => {},
     });
   const supply = ({ sink }: FieldContext) => sink.set([{ thread: a1, value: "open" }, { thread: b1, value: "done" }]);
-  const openOnly = { op: "in", values: ["open"] } as const;
+  const kept = (hosted: ReturnType<typeof start>, leftOut: readonly string[]) => rows.filter((row) => fieldKeepsThread(hosted, row, new Set(leftOut)));
+  const labels = (hosted: ReturnType<typeof start>) => fieldFilterChoices(hosted, { locale: "en-US" }).map((choice) => [choice.value, choice.label]);
 
   it("groups and filters while the field is mounted", () => {
-    const hosted = start(["group", "filter"], supply);
+    const hosted = start({}, supply);
     assert.deepEqual(groupHostedField(hosted, rows)?.map((group) => [group.label, group.threads.map(threadKey)]), [
       ["Open", [threadKey(a1)]],
       ["Done", [threadKey(b1)]],
-      ["No value", [threadKey(a2)]],
+      ["None", [threadKey(a2)]],
     ]);
-    assert.deepEqual(filterHostedField(hosted, rows, openOnly), [a1]);
+    assert.deepEqual(labels(hosted), [["open", "Open"], ["done", "Done"], ["", "None"]]);
+    assert.deepEqual(kept(hosted, []), rows);
+    assert.deepEqual(kept(hosted, ["open"]), [b1, a2]);
+    assert.deepEqual(kept(hosted, ["done", ""]), [a1]);
+  });
+
+  it("offers yes and no for a boolean, and what the threads have for a text", () => {
+    const flagged = start({ valueType: "boolean", choices: undefined }, ({ sink }) => sink.set(rows.map((thread) => ({ thread, value: thread !== b1 }))));
+    assert.deepEqual(labels(flagged), [["true", "Yes"], ["false", "No"]]);
+    assert.deepEqual(kept(flagged, ["true"]), [b1]);
+    const named = start({ valueType: "text", choices: undefined }, ({ sink }) => sink.set([{ thread: a1, value: "Zoe" }, { thread: b1, value: "alex" }, { thread: a2, value: "" }]));
+    assert.deepEqual(labels(named), [["alex", "alex"], ["Zoe", "Zoe"], ["", "None"]]);
+    assert.deepEqual(kept(named, ["Zoe", fieldFilterKey(null)]), [b1]);
+  });
+
+  it("offers no choice for threads without a value until one has a value", () => {
+    assert.deepEqual(labels(start({}, () => {})), [["open", "Open"], ["done", "Done"]]);
+    assert.deepEqual(labels(start({ valueType: "text", choices: undefined }, () => {})), []);
   });
 
   it("keeps stock grouping and every row while the field is failed, unavailable or disposed", () => {
-    const failed = start(["group", "filter"], ({ sink }) => sink.fail("synthetic"));
-    const suspended = start(["group", "filter"], supply);
+    const failed = start({}, ({ sink }) => sink.fail("synthetic"));
+    const suspended = start({}, supply);
     suspended.suspend("grant-revoked");
-    const disposed = start(["group", "filter"], supply);
+    const disposed = start({}, supply);
     disposed.dispose();
     for (const hosted of [failed, suspended, disposed]) {
       assert.equal(groupHostedField(hosted, rows), null, hosted.state.status);
-      assert.deepEqual(filterHostedField(hosted, rows, openOnly), rows, hosted.state.status);
+      assert.deepEqual(labels(hosted), [], hosted.state.status);
+      assert.deepEqual(kept(hosted, ["open", "done", ""]), rows, hosted.state.status);
     }
   });
 
-  it("ignores capabilities the field does not offer and filters that do not fit it", () => {
-    const displayOnly = start(["display"], supply);
+  it("offers nothing for a number, or for a capability the field does not have", () => {
+    const displayOnly = start({ capabilities: ["display"] }, supply);
     assert.equal(groupHostedField(displayOnly, rows), null);
-    assert.deepEqual(filterHostedField(displayOnly, rows, openOnly), rows);
-    const filtering = start(["filter"], supply);
-    assert.deepEqual(filterHostedField(filtering, rows, { op: "lt", value: 3 }), rows);
+    assert.deepEqual(labels(displayOnly), []);
+    assert.deepEqual(kept(displayOnly, ["open"]), rows);
+    assert.deepEqual(labels(start({ valueType: "number", choices: undefined }, ({ sink }) => sink.set([{ thread: a1, value: 3 }]))), []);
+  });
+});
+
+describe("changing choices", () => {
+  const declared = [{ value: "open", label: "Open" }, { value: "done", label: "Done" }];
+  const running = (extra: Record<string, unknown> = {}) => {
+    let sink: FieldContext["sink"] | undefined;
+    let published = 0;
+    const hosted = hostThreadField(field({ valueType: "choice", choices: declared, ...extra, observe: (context: FieldContext) => {
+      sink = context.sink;
+      return { update() {} };
+    } }), { threads: [a1, b1], onError: () => {}, onValues: () => (published += 1) });
+    return { hosted, sink: () => sink!, published: () => published };
+  };
+  const groups = (hosted: ReturnType<typeof running>["hosted"]) => groupHostedField(hosted, [a1, b1])?.map((group) => [group.label, group.threads.length]);
+
+  it("replaces the choices while the field runs, and drops the values that are gone", () => {
+    const { hosted, sink, published } = running();
+    sink().set([{ thread: a1, value: "open" }, { thread: b1, value: "done" }]);
+    const before = published();
+    sink().setChoices!([{ value: "next", label: "Next" }, { value: "open", label: "In progress" }]);
+    assert.equal(published(), before + 1, "the sidebar hears of it");
+    assert.deepEqual(groups(hosted), [["In progress", 1], ["None", 1]]);
+    assert.equal(fieldDisplayText(hosted.current, hosted.value(a1)), "In progress");
+    sink().set([{ thread: b1, value: "next" }]);
+    assert.deepEqual(groups(hosted), [["Next", 1], ["In progress", 1]]);
+    sink().set([{ thread: b1, value: "done" }]);
+    assert.deepEqual(hosted.state, { status: "failed", code: "invalid-field-value" });
+    hosted.retry();
+    assert.deepEqual(hosted.current.choices, declared, "a new observation starts from the declaration");
+  });
+
+  it("copies the list, so the plugin's later changes to it change nothing", () => {
+    const { hosted, sink } = running();
+    const list = [{ value: "one", label: "One" }];
+    sink().setChoices!(list);
+    list[0]!.label = "Changed";
+    list.push({ value: "two", label: "Two" });
+    assert.deepEqual(hosted.current.choices, [{ value: "one", label: "One" }]);
+  });
+
+  for (const [label, choices, extra] of [
+    ["an empty list", []],
+    ["51 choices", Array.from({ length: 51 }, (_, index) => ({ value: `v${index}`, label: `V${index}` }))],
+    ["a repeated value", [{ value: "a", label: "A" }, { value: "a", label: "B" }]],
+    ["a blank label", [{ value: "a", label: " " }]],
+    ["something else than a list", "open"],
+    ["a list that throws", new Proxy([], { get() { throw new Error("synthetic"); } })],
+    ["choices of a text field", declared, { valueType: "text", choices: undefined }],
+  ] as const) {
+    it(`fails the field on ${label}`, () => {
+      const { hosted, sink } = running(extra);
+      sink().setChoices!(choices as never);
+      assert.deepEqual(hosted.state, { status: "failed", code: "invalid-field-value" });
+    });
+  }
+
+  it("does nothing once the observation has ended", () => {
+    const { hosted, sink } = running();
+    hosted.suspend("signed-out");
+    sink().setChoices!([{ value: "late", label: "Late" }]);
+    assert.deepEqual(hosted.current.choices, declared);
   });
 });
 
