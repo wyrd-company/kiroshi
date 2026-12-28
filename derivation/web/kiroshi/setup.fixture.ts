@@ -142,6 +142,26 @@ function fakeController() {
   return { world, answer, settingsOf, hold };
 }
 
+let served = 0;
+/**
+ * Gives the window the frontend of each of these plugins, as the Controller does: only once the person has
+ * allowed all that the plugin requires, and anew when that changes. The window loads it as it would a plugin's.
+ */
+export function serveFrontends(world: ReturnType<typeof fakeController>["world"], definitions: Readonly<Record<string, unknown>>): void {
+  (globalThis as { kiroshiFrontends?: unknown }).kiroshiFrontends = definitions;
+  // A browser keeps a module by its address, so each of these gets one of its own.
+  const release = `${(served += 1)}`;
+  world.instead.activation = () => {
+    const plugins = world.plugins.flatMap(({ pluginId, version, access, userGrants }) =>
+      Object.hasOwn(definitions, pluginId) && access.required.every((name) => userGrants.includes(name))
+        ? [{ pluginId, version, integrity: release, bundlePath: `data:text/javascript,export default globalThis.kiroshiFrontends[${JSON.stringify(pluginId)}]//`, apiBundlePath: "", runtime: null, activeTargets: [{ kind: "controller" }], grants: { ...access, granted: userGrants, missingRequired: [] } }]
+        : [],
+    );
+    return json({ revision: 1, user: world.user, plugins, suspended: [] });
+  };
+  world.after["POST grants"] = () => announce("availability");
+}
+
 export let controller = fakeController();
 /** Tells the open window about a change on the Controller. */
 export let announce = (_topic: string): void => {};
