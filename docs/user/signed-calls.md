@@ -109,24 +109,39 @@ export function createCallCheck({ kiroshi, connection }) {
 }
 ```
 
-Refuse a call that fails the check, and then one that your service does not serve:
+Put the rest of the service into the same file, `service.mjs`. It refuses a call that fails the check, then one that it does not serve, and it refuses calls while Kiroshi does not give its key:
 
 ```js
 import { createServer } from "node:http";
 import { buffer } from "node:stream/consumers";
 
-const checkCall = createCallCheck({ kiroshi: "https://kiroshi.example.com", connection: "example.team.votes" });
+const checkCall = createCallCheck({ kiroshi: process.env.KIROSHI_URL, connection: "example.team.votes" });
+
+async function answer(request) {
+  const call = await checkCall(request.headers, await buffer(request));
+  if (call === null) return [401, { error: "This is no call that Kiroshi signed for this service in the last minute." }];
+  const { origin, place, pluginId, user } = call.caller;
+  if (origin !== "person" || place !== "controller" || pluginId !== "example.team") return [403, { error: "This service does not serve this call." }];
+  // The call is this person's. `user.issuer` and `user.subject` identify them.
+  return [200, { votedBy: user.name }];
+}
 
 createServer(async (request, response) => {
-  const call = await checkCall(request.headers, await buffer(request));
-  if (call === null) return response.writeHead(401).end();
-  if (call.caller.origin !== "person" || call.caller.place !== "controller") return response.writeHead(403).end();
-  // The call is this person's.
-  const { issuer, subject, name } = call.caller.user;
-  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ votedBy: name }));
-});
+  const [status, body] = await answer(request).catch((error) => {
+    console.error(error);
+    return [503, { error: "This service cannot check calls at the moment." }];
+  });
+  response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+}).listen(process.env.PORT ?? 8080);
 ```
 
+Start it with your Controller's address:
+
+```sh
+KIROSHI_URL=https://kiroshi.example.com PORT=8080 node service.mjs
+```
+
+- **Check `caller.pluginId`.** The connection's name does not say which plugin calls. A service owner can register a connection of any name for every plugin, and each plugin that calls it gets a valid signature with its own ID. Name the plugin that your service is for, also when the connection belongs to that plugin or has `onlyPlugin`.
 - **Check `caller.origin` in your service too,** also when the connection has `personOnly`. Then a plugin that leaves it out changes nothing.
 - **Do each thing once.** The same signed call can reach your service twice within the minute. Have the plugin put an ID of its own into the `payload` of each change, and do nothing when you have seen the ID.
 - **Limit how often you ask for the key.** Anyone who reaches your service can name a key that you do not know.
@@ -151,7 +166,7 @@ createServer(async (request, response) => {
 
 A plugin that asks for the access `plugin.invoke:<plugin ID>`, and whose user allows it, can run the operations of that plugin with everything the user allowed that plugin to do. What it does there is the person's own act for your service: when the person began the call, `origin` is `person`, and `pluginId` is the plugin that was called.
 
-A plugin can also ask for `plugin.invoke` without a name, and may then run every plugin that the person uses. The person was never told which, so Kiroshi states no person for a call that came through this access. A connection with `signed` or `personOnly` refuses it. The same happens as soon as the person takes the named permission back. Ask for each plugin by its name.
+A plugin can also ask for `plugin.invoke` without a name, and may then run every plugin that the person uses. The person was never told which, so Kiroshi states no person for a call that came through this access. A connection with `signed` or `personOnly` refuses it. Kiroshi looks at this when one plugin begins to call the other. A permission that the person gives in the middle of that call counts from the next one, and one that they take back ends it at once. Ask for each plugin by its name.
 
 ## Use it without a plugin of your own
 
