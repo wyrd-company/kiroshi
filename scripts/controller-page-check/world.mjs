@@ -46,6 +46,7 @@ const REVIEW_DESK = {
     notice: { type: "string", title: "Notice above each review", format: "multiline" },
     labels: { type: "array", title: "Labels", description: "Added to each new review.", items: { type: "string" }, maxItems: 8 },
     days: { type: "array", title: "Review days", items: { type: "string", enum: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] } },
+    meetings: { type: "array", title: "Rounds with a meeting", description: "One for each round, in order.", items: { type: "boolean" } },
     owners: { type: "object", title: "Reviewers for folders", entries: { key: { title: "Folder" }, value: { title: "Email", format: "email" } } },
     queues: {
       type: "array",
@@ -207,6 +208,12 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
         const { layer, revision } = (await controller.api("configuration", { session: sessions[who] })).body.base.latest;
         const { status, body } = await controller.api("configuration/base", { method: "POST", session: sessions[who], body: { expectedRevision: revision, layer: { ...layer, plugins: { ...layer.plugins, [id]: { ...layer.plugins[id], settings } } } } });
         if (status !== 201) throw new Error(`The team settings were not published: ${JSON.stringify(body)}`);
+      },
+      /** Changes what one plugin's settings take, as another owner. */
+      async describe(id, settings, who) {
+        const { layer, revision } = (await controller.api("configuration", { session: sessions[who] })).body.base.latest;
+        const { status, body } = await controller.api("configuration/base", { method: "POST", session: sessions[who], body: { expectedRevision: revision, layer, schemas: { [id]: { settings } } } });
+        if (status !== 201) throw new Error(`The settings were not described: ${JSON.stringify(body)}`);
       },
       /** A fresh Agent asks to join and waits for the owner to compare its fingerprint. */
       async requestServer(name) {

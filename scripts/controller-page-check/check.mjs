@@ -405,6 +405,7 @@ const EVERY_KIND = {
   notice: "Be kind.\nSay what to do next.",
   labels: ["needs review", "storefront"],
   days: ["Monday", "Thursday"],
+  meetings: [true, false],
   owners: { "storefront/": "chloe@example.com", "payments/": "dev@example.com" },
   queues: [{ title: "Security", hours: 4, order: "oldest first", urgent: true }, { title: "Everything else", hours: 48 }],
   advancedRules: { skip: ["docs"] },
@@ -492,6 +493,23 @@ async function settings(world, ana) {
   await ana.press("button", "Save", "Saved. It applies to everyone now.");
   const merged = (await team()).layer.plugins[desk].settings;
   record("saving again keeps what the other owner changed", merged.greeting.startsWith("Hello.") && merged.reviewers === 3 && merged.share === 0.5, merged);
+
+  // Another owner changes what the setting takes while this one is typing in it.
+  await ana.ab("fill", "#team-reviewers", "5");
+  await ana.ab("click", "#team-labels");
+  await ana.ab("keyboard", "type", "half ty");
+  await world.describe(desk, { reviewers: { type: "integer", maximum: 4 } }, "ben");
+  await ana.settled("What this setting takes has changed meanwhile.");
+  await ana.ab("keyboard", "type", "ped");
+  record("an edit and what is half typed stay when a setting takes something else", (await valueOf("team-reviewers")) === "5" && (await valueOf("team-labels")) === "half typed", [await valueOf("team-reviewers"), await valueOf("team-labels")]);
+  await ana.ab("fill", "#team-labels", "");
+  await ana.press("button", "Save", "Correct what is marked above, then save again.");
+  record("the Controller's refusal is beside the setting, and nothing says that it was saved", (await ana.evaluate(`document.getElementById("team-reviewers-problem").textContent`)) === "This value must be at most 4." && !(await ana.evaluate("document.body.innerText")).includes("Saved. It applies"));
+  await ana.ab("press", "Tab");
+  await ana.evaluate("(document.activeElement.blur(), true)");
+  record("the refusal stays when the owner goes on", (await ana.evaluate(`document.getElementById("team-reviewers-problem").textContent`)) === "This value must be at most 4.");
+  await ana.shoot("settings-changed-meanwhile");
+  await ana.press("button", "Drop my change of Reviewers for each change", "1 to 4.");
 
   await ana.ab("fill", "#owner-project", "kiroshi");
   await ana.ab("fill", "#team-contact", "ben");
