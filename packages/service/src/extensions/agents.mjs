@@ -1538,7 +1538,8 @@ export function createAgents({
           const effect = { requestId, operation: hostOpName, status: "in_flight", startedAt: new Date().toISOString() };
           effects.push(effect);
 
-          const agentAuth = authorizeAgentHostOp({ operation: hostOpName, input: hostInput });
+          const agentAuth = await authorizeAgentHostOp({ operation: hostOpName, input: hostInput });
+          if (settled || withdrawn || serverLost || revoked || conn.revoking || cancelSent) return;
           if (agentAuth !== null) {
             if (agentAuth.perform) {
               conn.sendFrame({ type: "host_perform", invocationId, requestId, authorization: agentAuth.authorization });

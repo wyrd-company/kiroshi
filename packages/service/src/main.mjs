@@ -312,6 +312,7 @@ export async function startService(
       boundAddress: () => service?.server?.address?.() ?? null,
       settings: configuration.signIn,
       clientSecretProvider,
+      vault: configuration.vault,
       combined: Boolean(configuration.combinedAgent),
       localAgentKeyFile: configuration.combinedAgent ? join(configuration.combinedAgent.state, AGENT_KEY_FILE) : null,
       agentOptions,

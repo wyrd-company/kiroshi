@@ -1,6 +1,9 @@
 // The outside services that plugins call with `connection.call`: where each one is, what it may be
-// asked and with which credential. A service owner configures them, and no answer holds a credential.
+// asked and with which credential. A service owner configures them, for every plugin or for the one
+// that declares the connection, and no answer holds a credential.
 import { join } from "node:path";
+
+import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { DestinationError } from "../extensions/transport.mjs";
@@ -18,15 +21,80 @@ export class HostOperationConfigError extends Error {
   }
 }
 
-/** Creates the registry of external connections, which decides what each `connection.call` may reach. */
-export function createConnections({ dir, pairingPolicy = null, log = () => {} }) {
-  const connectionsFile = join(dir, CONNECTIONS_FILE);
-  const connectionStore = readRecord(connectionsFile, { connections: {} });
-  if (!connectionStore.connections || typeof connectionStore.connections !== "object" || Array.isArray(connectionStore.connections)) {
-    connectionStore.connections = {};
+/** Kiroshi 0.4.0 and earlier kept a connection's credential as its `bearerToken`. */
+const upgraded = ({ bearerToken, ...connection }) => (bearerToken ? { ...connection, credential: { value: bearerToken } } : connection);
+
+/**
+ * Creates the registry of external connections, which decides what each `connection.call` may reach.
+ * - `secrets` keeps the credentials, as createStoredSecrets makes it.
+ * - `manifestOf` gives the pinned manifest of an installed plugin, or null.
+ */
+export function createConnections({ dir, secrets, manifestOf = () => null, pairingPolicy = null, log = () => {} }) {
+  const file = join(dir, CONNECTIONS_FILE);
+  // A map, because a plugin names the connection it calls and can name one an object inherits.
+  let connections = new Map(Object.entries(readRecord(file, {}).connections ?? {}).map(([name, connection]) => [name, upgraded(connection)]));
+
+  /** Saves a connection, or removes it when it is undefined. It counts once it is on disk. */
+  function save(name, connection) {
+    const next = new Map(connections);
+    if (connection === undefined) next.delete(name);
+    else next.set(name, connection);
+    writeRecord(file, { connections: Object.fromEntries(next) });
+    connections = next;
   }
-  const saveConnections = () => writeRecord(connectionsFile, connectionStore);
+
+  let turn = Promise.resolve();
+  /** One change at a time, because each reads what OpenBao holds before it writes there. */
+  function inTurn(change) {
+    const done = turn.then(change);
+    turn = done.catch(() => {});
+    return done;
+  }
+
+  /** Saves a connection with another credential, with none when `entry` is null, or with the one it has. */
+  const put = (next, entry) =>
+    inTurn(async () => {
+      const before = connections.get(next.name);
+      let credential = before?.credential;
+      if (entry === null) {
+        await secrets.remove("connections", next.name, credential);
+        credential = undefined;
+      } else if (entry !== undefined) {
+        const saveRecord = (record) => save(next.name, record === undefined ? before : { ...(before ?? { ...next, url: null }), credential: record });
+        credential = await secrets.keep("connections", next.name, entry, credential, saveRecord);
+      }
+      save(next.name, { ...next, ...(credential && { credential }) });
+    });
+
+  const drop = (name) =>
+    inTurn(async () => {
+      await secrets.remove("connections", name, connections.get(name)?.credential);
+      save(name, undefined);
+    });
+
   const refusal = (message) => ({ ok: false, outcome: { error: { code: "denied", message, reason: "grant_missing" } } });
+  const malformed = (message) => new HostOperationConfigError(400, "invalid_input", message, { reason: "malformed_request" });
+  const unknown = (reason, name, message) => new HostOperationConfigError(409, "refused", message, { reason, names: [name] });
+
+  /** The connections that the pinned version of a plugin declares, by their full names. */
+  const declaredBy = (pluginId) => new Map((manifestOf(pluginId)?.connections ?? []).map((declared) => [`${pluginId}.${declared.name}`, declared]));
+
+  /** A connection a plugin declares, by its own name for it. */
+  function declaration(pluginId, name) {
+    if (manifestOf(pluginId) === null) throw unknown("unknown_plugin", pluginId, `Plugin \`${pluginId}\` is not installed.`);
+    const fullName = `${pluginId}.${name}`;
+    const declared = declaredBy(pluginId).get(fullName);
+    if (declared === undefined) throw unknown("unknown_connection", fullName, `Plugin \`${pluginId}\` declares no connection \`${name}\`.`);
+    return { fullName, declared };
+  }
+
+  /** A plugin's connection as the contract's `PluginConnection`. */
+  function shown(fullName, { name, title, actions, credential: needsCredential }) {
+    const connection = connections.get(fullName);
+    return { name, title, actions, needsCredential, url: connection?.url ?? null, credential: secrets.describe(connection?.credential), keepsCredential: secrets.destination("connections", fullName) };
+  }
+
+  const actionsOf = ({ name, pluginId, allowedActions }) => (pluginId === undefined ? allowedActions : (declaredBy(pluginId).get(name)?.actions ?? []));
 
   /**
    * Validates destination URL against `pairingPolicy` when present.
@@ -34,7 +102,7 @@ export function createConnections({ dir, pairingPolicy = null, log = () => {} })
   const checkDestination = (url) => {
     const parsed = URL.parse(String(url ?? ""));
     if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
-      throw new HostOperationConfigError(400, "invalid_input", "Connection destination must be a valid http or https URL without embedded credentials.", { reason: "malformed_request" });
+      throw malformed("Connection destination must be a valid http or https URL without embedded credentials.");
     }
     if (pairingPolicy) {
       try {
@@ -50,21 +118,35 @@ export function createConnections({ dir, pairingPolicy = null, log = () => {} })
   };
 
   /**
-   * Authorizes a `connection.call` request and returns its one-shot execution authorization
+   * Authorizes a `connection.call` of a plugin and returns its one-shot execution authorization
    * (containing destination URL, action, payload, and credentials) or a caller-safe error.
    */
-  const authorize = (input) => {
-    const conn = connectionStore.connections[input.connection];
-    if (!conn) {
+  async function authorize(pluginId, input) {
+    const conn = connections.get(input.connection);
+    if (!conn || conn.url === null) {
       return refusal(`External connection \`${input.connection}\` is not configured.`);
     }
-    if (!Array.isArray(conn.allowedActions) || !conn.allowedActions.includes(input.action)) {
+    if (conn.pluginId !== undefined && conn.pluginId !== pluginId) {
+      return refusal(`External connection \`${input.connection}\` belongs to another plugin.`);
+    }
+    if (!actionsOf(conn).includes(input.action)) {
       return refusal(`Action \`${input.action}\` is not allowed on connection \`${input.connection}\`.`);
     }
     try {
       checkDestination(conn.url);
     } catch {
       return refusal(`Destination for connection \`${input.connection}\` is not permitted by service policy.`);
+    }
+    let bearerToken;
+    if (secrets.describe(conn.credential) !== null) {
+      try {
+        bearerToken = await secrets.read("connections", conn.name, conn.credential);
+      } catch (error) {
+        log("connection-credential-unreadable", { name: conn.name, message: error.message });
+        return { ok: false, outcome: { error: { code: "backend_failed", message: `Kiroshi cannot read the credential of external connection \`${conn.name}\`.` } } };
+      }
+      // While OpenBao answered, an owner may have changed the address along with the credential.
+      if (connections.get(input.connection) !== conn) return authorize(pluginId, input);
     }
     return {
       ok: true,
@@ -75,26 +157,40 @@ export function createConnections({ dir, pairingPolicy = null, log = () => {} })
         action: input.action,
         payload: input.payload ?? null,
         headers: { ...(conn.headers ?? {}) },
-        ...(conn.bearerToken ? { bearerToken: conn.bearerToken } : {}),
+        ...(bearerToken !== undefined ? { bearerToken } : {}),
       },
     };
-  };
+  }
+
+  /** A configured connection without its credential and its headers. */
+  const listed = (connection) => ({
+    name: connection.name,
+    url: connection.url,
+    allowedActions: [...actionsOf(connection)],
+    hasCredentials: secrets.describe(connection.credential) !== null || Object.keys(connection.headers ?? {}).length > 0,
+  });
 
   return {
-    /** Registers or replaces a named external connection (owner-only). Credentials stay private on disk. */
-    register(actor, { name, url, allowedActions, bearerToken, headers = {} } = {}) {
+    /**
+     * Registers or replaces a named external connection that every plugin can call (owner-only). Its
+     * credential is a `bearerToken`, or a `credential` as the contract's `SecretEntry`.
+     */
+    async register(actor, { name, url, allowedActions, bearerToken, credential = bearerToken ? { value: bearerToken } : null, headers = {} } = {}) {
       if (!actor || actor.owner !== true) {
         throw new HostOperationConfigError(403, "denied", "Only a service owner can configure external connections.", { reason: "not_owner" });
       }
       if (typeof name !== "string" || !CONNECTION_NAME_PATTERN.test(name)) {
-        throw new HostOperationConfigError(400, "invalid_input", "Connection `name` must be lowercase alphanumeric with . _ - (1..64 chars).", { reason: "malformed_request" });
+        throw malformed("Connection `name` must be lowercase alphanumeric with . _ - (1..64 chars).");
       }
       const normalizedUrl = checkDestination(url);
       if (!Array.isArray(allowedActions) || allowedActions.length === 0 || allowedActions.some((a) => typeof a !== "string" || a.length === 0 || a.length > 128)) {
-        throw new HostOperationConfigError(400, "invalid_input", "Provide a non-empty list of allowed action names.", { reason: "malformed_request" });
+        throw malformed("Provide a non-empty list of allowed action names.");
       }
       if (bearerToken !== undefined && typeof bearerToken !== "string") {
-        throw new HostOperationConfigError(400, "invalid_input", "bearerToken must be a string when provided.", { reason: "malformed_request" });
+        throw malformed("bearerToken must be a string when provided.");
+      }
+      if (credential !== null && !isApiValue("SecretEntry", credential)) {
+        throw malformed("credential must be { value }, or { path, key } with an optional mount.");
       }
       const safeHeaders = {};
       if (headers && typeof headers === "object" && !Array.isArray(headers)) {
@@ -102,46 +198,53 @@ export function createConnections({ dir, pairingPolicy = null, log = () => {} })
           if (typeof v === "string") safeHeaders[k] = v;
         }
       }
-      connectionStore.connections[name] = {
-        name,
-        url: normalizedUrl,
-        allowedActions: [...new Set(allowedActions)],
-        ...(bearerToken !== undefined ? { bearerToken } : {}),
-        headers: safeHeaders,
-      };
-      saveConnections();
-      log("connection-configured", { owner: actor.userId, name, url: normalizedUrl, actions: connectionStore.connections[name].allowedActions.length });
-      return {
-        name,
-        url: normalizedUrl,
-        allowedActions: [...connectionStore.connections[name].allowedActions],
-        hasCredentials: Boolean(bearerToken || Object.keys(safeHeaders).length > 0),
-      };
+      await put({ name, url: normalizedUrl, allowedActions: [...new Set(allowedActions)], headers: safeHeaders }, credential);
+      log("connection-configured", { owner: actor.userId, name, url: normalizedUrl, actions: connections.get(name).allowedActions.length });
+      return listed(connections.get(name));
     },
 
-    /** Lists configured connections WITHOUT credentials or secret headers. */
-    list() {
-      return Object.values(connectionStore.connections)
-        .map((conn) => ({
-          name: conn.name,
-          url: conn.url,
-          allowedActions: [...conn.allowedActions],
-          hasCredentials: Boolean(conn.bearerToken || Object.keys(conn.headers ?? {}).length > 0),
-        }))
+    /** Lists configured connections WITHOUT credentials or secret headers. Only an owner sees those that belong to one plugin. */
+    list(actor) {
+      return [...connections.values()]
+        .filter(({ pluginId, url }) => url !== null && (pluginId === undefined || actor.owner === true))
+        .map(listed)
         .sort((a, b) => a.name.localeCompare(b.name));
     },
 
     /** Removes a configured connection (owner-only). */
-    remove(actor, name) {
+    async remove(actor, name) {
       if (!actor || actor.owner !== true) {
         throw new HostOperationConfigError(403, "denied", "Only a service owner can remove external connections.", { reason: "not_owner" });
       }
-      if (!Object.hasOwn(connectionStore.connections, name)) {
+      if (!connections.has(name)) {
         throw new HostOperationConfigError(404, "refused", `External connection \`${name}\` does not exist.`, { reason: "unknown_plugin", names: [name] });
       }
-      delete connectionStore.connections[name];
-      saveConnections();
+      await drop(name);
+      log("connection-removed", { owner: actor.userId, name });
       return { removed: name };
+    },
+
+    /** What a plugin connects to, as the contract's `PluginConnectionList`. */
+    ofPlugin(pluginId) {
+      if (manifestOf(pluginId) === null) throw unknown("unknown_plugin", pluginId, `Plugin \`${pluginId}\` is not installed.`);
+      return { pluginId, connections: [...declaredBy(pluginId)].map(([fullName, declared]) => shown(fullName, declared)) };
+    },
+
+    /** Enters the address of a plugin's connection and, unless it stays as it is, its credential. The caller has checked for an owner. */
+    async setOfPlugin(actor, pluginId, name, { url, credential }) {
+      const { fullName, declared } = declaration(pluginId, name);
+      const normalizedUrl = checkDestination(url);
+      await put({ name: fullName, pluginId, url: normalizedUrl }, credential);
+      log("connection-configured", { owner: actor.userId, name: fullName, url: normalizedUrl, actions: declared.actions.length });
+      return shown(fullName, declared);
+    },
+
+    /** Removes the address and the credential of a plugin's connection. The caller has checked for an owner. */
+    async removeOfPlugin(actor, pluginId, name) {
+      const { fullName, declared } = declaration(pluginId, name);
+      await drop(fullName);
+      log("connection-removed", { owner: actor.userId, name: fullName });
+      return shown(fullName, declared);
     },
 
     authorize,

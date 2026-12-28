@@ -22,6 +22,7 @@ import { PairingError } from "./pairings.mjs";
 import { createPluginRoutes } from "./plugin-routes.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
 import { SignInError } from "./signin.mjs";
+import { StoredSecretError } from "./stored-secrets.mjs";
 
 export const API_PREFIX = "/api/";
 const MAX_BODY = 64 * 1024;
@@ -343,7 +344,7 @@ export function createApi({ origin, callbackHost, accounts, signIn, pairings, ag
           } else if (error instanceof PairingError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof ConfigurationRequestError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
           else if (error instanceof JobError) send(response, error.status, { error: { code: error.code, message: error.message, ...error.details } }, cors, request);
-          else if (error instanceof PluginLifecycleError || error instanceof PackageSourceError || error instanceof HostOperationConfigError) {
+          else if (error instanceof PluginLifecycleError || error instanceof PackageSourceError || error instanceof HostOperationConfigError || error instanceof StoredSecretError) {
             send(response, error.status ?? 400, { error: { code: error.code ?? "invalid_input", message: error.message, ...(error.details ?? {}) } }, cors, request);
           } else {
             log("request-error", { url: url.pathname, message: error.message });

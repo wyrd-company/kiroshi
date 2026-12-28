@@ -69,7 +69,7 @@ test("a secret that somebody else replaced is used at once, and Kiroshi neither 
   await assert.rejects(user.enter({ value: "again" }), fails("refused", "secret_changed"));
   assert.equal(await user.read(), "theirs");
   await user.remove();
-  assert.deepEqual(bao.latest(PLACE), { credential: "theirs" });
+  assert.deepEqual(bao.versions(PLACE), [{ credential: "ours" }, { credential: "theirs" }]);
 
   // One that was there before Kiroshi wrote anything is no different, and one deleted by hand makes room.
   user.held = undefined;

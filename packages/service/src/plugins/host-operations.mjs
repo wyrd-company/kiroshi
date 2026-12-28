@@ -143,11 +143,11 @@ export function createHostOperations({
   return {
     /**
      * Authorizes a host operation that an Agent will perform locally (`thread.read`, `thread.command`,
-     * or `connection.call`). Returns `{ perform: true, authorization }` when the Agent should execute
+     * or `connection.call`). Resolves to `{ perform: true, authorization }` when the Agent should execute
      * it via `host_perform`, `{ perform: false, outcome }` when it failed authorization/validation or
      * should be answered directly by the Controller.
      */
-    authorizeForAgent({ operation, input, userId, target, thread }) {
+    async authorizeForAgent({ operation, input, userId, pluginId, target, thread }) {
       if (operation === "thread.read" || operation === "thread.command") {
         const ctx = validateThreadHostContext(thread, input);
         if (!ctx.ok) return { perform: false, outcome: ctx.outcome };
@@ -177,7 +177,7 @@ export function createHostOperations({
         };
       }
       if (operation === "connection.call") {
-        const check = connections.authorize(input);
+        const check = await connections.authorize(pluginId, input);
         if (!check.ok) return { perform: false, outcome: check.outcome };
         return { perform: true, authorization: check.authorization };
       }
@@ -284,8 +284,8 @@ export function createHostOperations({
           }
         },
 
-        async "connection.call"({ input, signal, deadlineAt }) {
-          const check = connections.authorize(input);
+        async "connection.call"({ pluginId, input, signal, deadlineAt }) {
+          const check = await connections.authorize(pluginId, input);
           if (!check.ok) return check.outcome;
           return executeConnectionCall(check.authorization, { signal, deadlineAt });
         },

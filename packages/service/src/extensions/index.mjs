@@ -23,6 +23,7 @@ import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
 import { createSignIn } from "./signin.mjs";
 import { acquireStoreLock, privateDirectory } from "./store.mjs";
+import { createStoredSecrets } from "./stored-secrets.mjs";
 import { createTriggerRunner } from "./triggers.mjs";
 
 /** The folder in the service state that holds the Controller's accounts, sessions and pairings. */
@@ -31,6 +32,7 @@ export const CONTROLLER_STORE = "controller";
 /**
  * - `state` is the service's state folder and `origin` its external origin.
  * - `settings` comes from resolveSignIn.
+ * - `vault` is the OpenBao/Vault connection for secrets that owners enter, or null to keep them here.
  * - `connector` and `discover` replace the T3 Code and identity provider clients in tests.
  */
 export function createExtensions({
@@ -40,6 +42,7 @@ export function createExtensions({
   boundAddress = () => null,
   settings,
   clientSecretProvider = null,
+  vault = null,
   combined = false,
   localAgentKeyFile = null,
   agentOptions = {},
@@ -98,7 +101,13 @@ export function createExtensions({
     completeAdding,
     log,
   });
-  const connections = createConnections({ dir, pairingPolicy, log });
+  const connections = createConnections({
+    dir,
+    secrets: createStoredSecrets({ vault, log }),
+    manifestOf: (pluginId) => plugins.getInstalledPlugin(pluginId)?.pinned.manifest ?? null,
+    pairingPolicy,
+    log,
+  });
   const hostOperations = createHostOperations({
     dir,
     pairings,

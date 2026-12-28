@@ -667,6 +667,7 @@ export function createOperationDispatcher({
               operation: hostOpName,
               input: hostInput,
               userId: callerModel.userId,
+              pluginId: plugin.pluginId,
               target,
               thread: verifiedThread,
             }),

@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, isApiValue, placeOptions, policyList, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, denyUnlessOwner, isApiValue, placeOptions, policyList, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
@@ -53,6 +53,13 @@ export function createPluginRoutes({
       throw new RequestError(apiErrorHttpStatus(decision.error), decision.error);
     }
     return { model, caller, scope: decision.scope };
+  };
+
+  /** The signed-in user of a request that only a service owner makes. */
+  const ownerOf = ({ kind, user }) => {
+    const denied = denyUnlessOwner(user.owner ? [user.userId] : [], { kind, userId: user.userId });
+    if (denied) throw new RequestError(apiErrorHttpStatus(denied), denied);
+    return user;
   };
 
   return [
@@ -396,10 +403,33 @@ export function createPluginRoutes({
     ],
     [
       "GET",
+      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/connections$/u,
+      (request, [pluginId]) => {
+        enforceRead(contractCaller(request, "1.3"), "plugin-connections");
+        return [200, connections.ofPlugin(pluginId)];
+      },
+    ],
+    [
+      "PUT",
+      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/connections\/([a-z0-9-]{1,48})$/u,
+      async (request, [pluginId, name]) => {
+        const body = await readJson(request);
+        const user = ownerOf(contractCaller(request, "1.3"));
+        if (!isApiValue("PluginConnectionSet", body)) throw malformed("Send a PluginConnectionSet: { url, credential? }.");
+        return [200, await connections.setOfPlugin(user, pluginId, name, body)];
+      },
+    ],
+    [
+      "DELETE",
+      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/connections\/([a-z0-9-]{1,48})$/u,
+      async (request, [pluginId, name]) => [200, await connections.removeOfPlugin(ownerOf(contractCaller(request, "1.3")), pluginId, name)],
+    ],
+    [
+      "GET",
       /^connections$/u,
       (request) => {
-        authenticate(request);
-        return [200, { connections: connections.list() }];
+        const { user } = authenticate(request);
+        return [200, { connections: connections.list(user) }];
       },
     ],
     [
@@ -409,17 +439,17 @@ export function createPluginRoutes({
         const { user } = authenticate(request);
         const body = await readJson(request);
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
-          throw malformed("Send { name, url, allowedActions, bearerToken?, headers? }.");
+          throw malformed("Send { name, url, allowedActions, bearerToken? or credential?, headers? }.");
         }
-        return [201, connections.register(user, body)];
+        return [201, await connections.register(user, body)];
       },
     ],
     [
       "DELETE",
       /^connections\/([a-z0-9][a-z0-9._-]{0,63})$/u,
-      (request, [name]) => {
+      async (request, [name]) => {
         const { user } = authenticate(request);
-        return [200, connections.remove(user, name)];
+        return [200, await connections.remove(user, name)];
       },
     ],
     ...(jobs
