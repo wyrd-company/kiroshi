@@ -54,3 +54,31 @@ test("a caller of API 1.2 goes on as before, and only service owners read owner 
     assert.deepEqual([type, error?.reason], ["subscription_ended", "malformed_request"], "nobody waits for events that nothing sends");
   }
 });
+
+test("a caller of API 1.2 that adds a newer version leaves what the team requires, and one of API 1.3 says what it wants", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const member = await here.session(controller, "member-1", "Ben");
+  const own = { type: "string", own: true };
+  const configuration = { settings: { label: { type: "string" }, name: own, email: own }, suggestedRequired: ["name"] };
+  const update = async (version, use, apiVersion) => {
+    const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, version, { manifest: { configuration }, backend: { backendContract: "1.4" } }) });
+    const added = await add(controller, owner, requestFor(staged, `add-${version}`, "everywhere", use), as(apiVersion));
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    const { base } = (await controller.api("configuration", { session: member })).body;
+    const [plugin] = (await controller.api("plugins", { session: member })).body.plugins;
+    assert.equal(plugin.version, version);
+    return [base.latest.required?.[PLUGIN], base.latest.locked, plugin.setup];
+  };
+  assert.deepEqual((await update("1.0.0", "required", "1.3"))[0], { settings: ["name"], first: false });
+  const [required, locked] = [{ settings: ["name", "email"], first: true }, { [PLUGIN]: ["label"] }];
+  const { layer } = (await controller.api("configuration", { session: owner })).body.base.latest;
+  assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, layer, required: { [PLUGIN]: required }, locked } })).status, 201);
+
+  const setup = { first: true, finished: false, missing: { settings: ["name", "email"], access: ["config.read"] } };
+  for (const [version, use, apiVersion] of [["1.1.0", "on", "1.2"], ["1.2.0", "off", "1.2"], ["1.3.0", "required", "1.3"]]) {
+    assert.deepEqual(await update(version, use, apiVersion), [required, locked, setup], `${use} from API ${apiVersion}`);
+  }
+  assert.deepEqual(await update("1.4.0", "on", "1.3"), [undefined, locked, undefined], "it says that people can turn it off again");
+});

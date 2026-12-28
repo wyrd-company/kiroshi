@@ -7,6 +7,7 @@
 import { join } from "node:path";
 
 import {
+  acceptsVersion,
   emptyBaseRevision,
   emptyPersonalState,
   evaluateSessionConfiguration,
@@ -222,21 +223,22 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
 
     /**
      * The next team base revision with an added plugin as the owner chose who uses it: `on`, `off` or
-     * `required`, which asks each person for what the plugin suggests and reminds them. It is not
-     * published yet.
+     * `required`, which asks each person for what the plugin suggests and reminds them. A plugin that
+     * is required already keeps its requirement when the owner chose that again, and when their
+     * program is from before API 1.3, which cannot say anything about it. It is not published yet.
      */
-    withPlugin(user, { pluginId, version, configuration }, use) {
+    withPlugin(user, { pluginId, version, configuration }, use, apiVersion) {
       const current = latestBase();
       const { plugins } = current.layer;
       const { [pluginId]: before, ...others } = current.required ?? {};
-      const required = use === "required" ? { ...others, [pluginId]: { settings: configuration?.suggestedRequired ?? [], first: false } } : others;
+      const requirement = use === "required" ? (before ?? { settings: configuration?.suggestedRequired ?? [], first: false }) : acceptsVersion(apiVersion, "1.3") ? undefined : before;
       const result = publishBaseRevision({
         current,
         request: {
           expectedRevision: current.revision,
           summary: `Added ${pluginId} ${version}, ${USES[use]}`,
           layer: { ...current.layer, plugins: { ...plugins, [pluginId]: { ...plugins[pluginId], enabled: use !== "off" } } },
-          ...((use === "required" || before !== undefined) && { required }),
+          ...(requirement !== before && { required: requirement === undefined ? others : { ...others, [pluginId]: requirement } }),
         },
         publisher: publisherOf(user),
         now: new Date(clock()).toISOString(),

@@ -302,7 +302,7 @@ export function createPluginRoutes({
           throw malformed("Send a PluginAddRequest: { requestId, stagedId, places, use, confirm, expectedRevision, expectedBaseRevision }.");
         }
         if (!definesPluginRequest(request.headers[VERSION_HEADER], body)) throw malformed("Adding a plugin as `required` needs Kiroshi API 1.3.");
-        return [201, await adding.add(user, body, kind)];
+        return [201, await adding.add(user, body, kind, request.headers[VERSION_HEADER])];
       },
     ],
     [

@@ -88,7 +88,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     return { staged, result: outcome.result, state: outcome.state };
   }
 
-  async function addNow(user, callerKind, request) {
+  async function addNow(user, callerKind, request, apiVersion) {
     recover();
     const first = decide(user, callerKind, request);
     if (first.earlier !== undefined) return first.earlier;
@@ -105,7 +105,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     const { userId, name = null, email = null, subject } = user;
     const change = {
       plugin: plugins.trustedRecord(staged, user),
-      base: configuration.withPlugin(user, staged.manifest, request.use),
+      base: configuration.withPlugin(user, staged.manifest, request.use, apiVersion),
       placement: {
         policies: state.policies,
         bindings: state.bindings,
@@ -155,11 +155,11 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     },
 
     /**
-     * Contract `POST /plugins/add`: adds a staged plugin as one change, or answers a repeated request
-     * with its first result. Requests wait for each other, so a repeated one finds that result.
+     * Contract `POST /plugins/add`: adds a staged plugin as one change, as the caller's API version
+     * means it, or answers a repeated request with its first result. Requests wait for each other, so a repeated one finds that result.
      */
-    add(user, request, callerKind = "user") {
-      const next = last.then(() => addNow(user, callerKind, request));
+    add(user, request, callerKind, apiVersion) {
+      const next = last.then(() => addNow(user, callerKind, request, apiVersion));
       last = next.catch(() => {});
       return next;
     },
