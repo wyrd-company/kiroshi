@@ -3,7 +3,7 @@
 //
 //   node scripts/capture-docs/required-setup.mjs --build <out>
 //
-// It needs what capture.mjs needs, and takes the same options. The service owner adds a plugin as required
+// It takes what capture.mjs takes, except `--git-identity`. The service owner adds a plugin as required
 // while Ben writes a message, and Ben sets it up. The people, the identity provider and the plugin are made up.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

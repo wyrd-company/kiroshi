@@ -4,8 +4,9 @@
 //   node scripts/capture-docs/capture.mjs --build <out> --git-identity <package folder>
 //
 // writes settings-plugins.png, settings-plugins.gif and settings-plugin.png in docs/user/assets/. <out> is
-// the `--out` folder of a finished `node scripts/kiroshi-build.mjs build`. The package folder is what
-// `npm pack @wyrd-company/kiroshi-plugin-git-identity` holds. It needs Docker and ffmpeg.
+// the `--out` folder of a finished `node scripts/kiroshi-build.mjs build`. The package folder is an
+// unpacked `npm pack` of Git Identity 0.3.0 or later; derivation/README.md shows how to get it. This needs
+// Docker and ffmpeg.
 // Desktop starts a T3 Code server of its own on the host's network. Beside another one, run this in a
 // container and name that container's network with `--network container:<id>`.
 //
@@ -27,7 +28,7 @@ import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startContr
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({ strict: false, options: { build: { type: "string" }, "git-identity": { type: "string" }, input: { type: "string", default: join(root, "release-inputs/v0.1.18.json") }, network: { type: "string", default: "host" } } });
-if (!values.build) throw new Error("usage: capture.mjs --build <out> [--input <release input>] [--network <docker network>]");
+if (!values.build) throw new Error("usage: capture.mjs --build <out> --git-identity <package folder> [--input <release input>] [--network <docker network>]");
 const web = join(resolve(values.build), "source/apps/web");
 const { chromium } = createRequire(join(web, "package.json"))("playwright");
 const assets = join(root, "docs/user/assets");

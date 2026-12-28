@@ -126,13 +126,13 @@ When the look of the list or of a plugin's page changes, capture the documentati
 
 ```sh
 node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <out>
-npm pack @wyrd-company/kiroshi-plugin-git-identity --pack-destination <out> && tar -xzf <out>/wyrd-company-kiroshi-plugin-git-identity-*.tgz -C <out>
+npm pack @wyrd-company/kiroshi-plugin-git-identity@^0.3.0 --pack-destination <out> && tar -xzf <out>/wyrd-company-kiroshi-plugin-git-identity-*.tgz -C <out>
 node scripts/capture-docs/capture.mjs --build <out> --git-identity <out>/package
 ```
 
-[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and shows the page of the real Git Identity, which the guide uses as its example, with a person's details. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
+[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and shows the page of the real Git Identity, which the guide uses as its example, with a person's details. The picture needs the settings that Git Identity has since 0.3.0. To show a version that npm does not have, run `npm pack` with the path of `packages/git-identity` in a checkout of [kiroshi-plugins](https://github.com/wyrd-company/kiroshi-plugins) instead. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
 
-When the question, the line or the form changes, capture `required-plugin.gif` and `required-plugin.png` again with [`required-setup.mjs`](../scripts/capture-docs/required-setup.mjs), which takes the same options. It adds a required plugin while a person writes a message in Desktop, sets the plugin up, and checks that the window stays as it was:
+When the question, the line or the form changes, capture `required-plugin.gif` and `required-plugin.png` again with [`required-setup.mjs`](../scripts/capture-docs/required-setup.mjs), which takes the same options except `--git-identity`. It adds a required plugin while a person writes a message in Desktop, sets the plugin up, and checks that the window stays as it was:
 
 ```sh
 node scripts/capture-docs/required-setup.mjs --build <out>
@@ -155,7 +155,7 @@ When the screen that comes before everything else changes, do the same with [`se
 
 [`web/kiroshi/servers.tsx`](web/kiroshi/servers.tsx) tells Kiroshi's runtime which T3 Code servers this window has, and makes the pairing link for one that a plugin of the signed-in person waits for. It stands beside the question about the account in `__root.tsx`, draws nothing, and is the only file that uses the person's own access to a server: it calls the stock `createPairingCredential` command once for each link. [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) asks the Controller which servers wait, decides when to try, and sends the link. The [service roles](../docs/technical-designs/service-roles.yml) `connecting-servers` section gives the rules.
 
-`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and writes the recording of the user documentation. It takes the same options as `capture.mjs` above:
+`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and writes the recording of the user documentation. It takes the same options as `capture.mjs` above, except `--git-identity`:
 
 ```sh
 node scripts/capture-docs/connect-server.mjs --build <out>

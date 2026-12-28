@@ -3,7 +3,7 @@
 //
 //   node scripts/capture-docs/setup-first.mjs --build <out>
 //
-// It needs what capture.mjs needs, and takes the same options. The service owner puts the setup of a plugin
+// It takes what capture.mjs takes, except `--git-identity`. The service owner puts the setup of a plugin
 // before everything else while Ben writes a message, and Ben finishes it. The people, the identity provider
 // and the plugin are made up.
 import { join } from "node:path";

@@ -3,7 +3,7 @@
 //
 //   node scripts/capture-docs/connect-server.mjs --build <out>
 //
-// It needs what capture.mjs needs, and takes the same options. The T3 Code server is Desktop's own, a real
+// It takes what capture.mjs takes, except `--git-identity`. The T3 Code server is Desktop's own, a real
 // Kiroshi Agent runs beside it, and the window connects the two when Ben turns Host Monitor on. The people,
 // the identity provider and the plugin are made up.
 import { mkdtempSync, rmSync } from "node:fs";
