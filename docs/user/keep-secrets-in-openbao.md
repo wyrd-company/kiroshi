@@ -31,10 +31,10 @@ EOF
 bao auth enable approle
 bao write auth/approle/role/kiroshi token_policies=kiroshi token_ttl=1h
 bao read auth/approle/role/kiroshi/role-id
-bao write -force -field=secret_id auth/approle/role/kiroshi/secret-id > kiroshi-openbao-secret-id
+(umask 077; bao write -force -field=secret_id auth/approle/role/kiroshi/secret-id > kiroshi-openbao-secret-id)
 ```
 
-Move `kiroshi-openbao-secret-id` to where the Controller can read it, such as `/etc/kiroshi/openbao-secret-id`, make the Controller's account its owner and run `chmod 600` on it.
+The last command writes the login's secret to a file that only your account can read. Move `kiroshi-openbao-secret-id` to where the Controller can read it, such as `/etc/kiroshi/openbao-secret-id`, make the Controller's account its owner and keep its mode at 600.
 
 ## 2. Connect the Controller
 
@@ -59,13 +59,13 @@ A credential that the Controller kept before stays in its file and keeps working
 
 ## 3. Check it
 
-After a service owner enters the credential of a connection, it is in OpenBao under the connection's name:
+After a service owner enters the credential of a connection, it is in OpenBao under the connection's name. This shows its versions and not the credential:
 
 ```sh
-bao kv get -mount=kv kiroshi/connections/<connection>
+bao kv metadata get -mount=kv kiroshi/connections/<connection>
 ```
 
-The key is `credential`. Kiroshi never shows a credential after it was entered.
+The credential has the key `credential`. The key `kiroshi-write` beside it holds a random ID, by which Kiroshi recognizes what it wrote itself. Kiroshi never shows a credential after it was entered.
 
 ## Use a secret that is already in OpenBao
 
@@ -81,17 +81,19 @@ A policy that only reads is enough when every secret is entered this way.
 
 ## Replace or withdraw a credential
 
-Write the new value to the same path and key:
+Write the new value to the same path and key. In Bash or Zsh, run this, paste the credential and press **Enter**. The terminal does not show it, and it is in no command line and no history:
 
 ```sh
-bao kv put -mount=kv kiroshi/connections/<connection> credential=<new-credential>
+read -rs credential
+printf %s "$credential" | bao kv put -mount=kv kiroshi/connections/<connection> credential=-
+unset credential
 ```
 
 Kiroshi reads a credential each time it uses it, so the next call has the new one and nothing needs a restart. When you delete the credential in OpenBao, calls that need it fail until there is another one.
 
 Kiroshi replaces and deletes only what it wrote itself. After you change a credential in OpenBao, go on changing it there. To let Kiroshi write it again, delete it with `bao kv delete` and have a service owner enter it.
 
-Removing a connection deletes its credential in OpenBao when Kiroshi wrote the latest version. OpenBao keeps the versions before it, as it does for every secret in KV version 2. `bao kv metadata delete` removes all of them.
+Entering another path deletes the credential that Kiroshi wrote before, once the new one is in use. When OpenBao does not allow that, the Controller's log says so, and Kiroshi deletes it with the connection. Removing a connection deletes its credential in OpenBao when Kiroshi wrote the latest version. OpenBao keeps the versions before it, as it does for every secret in KV version 2. `bao kv metadata delete` removes all of them.
 
 ## When Kiroshi refuses a credential
 
@@ -102,4 +104,4 @@ Removing a connection deletes its credential in OpenBao when Kiroshi wrote the l
 | `secret_unreadable` | Kiroshi can read no secret at the path and key you entered. Check both, and that the policy allows reading the path |
 | `secrets_unreachable` | OpenBao does not answer, or refuses Kiroshi's login. Check the address and the login in the Controller's log, then enter the credential again |
 
-The credential that was in use before stays in use, except when OpenBao stopped answering while Kiroshi was writing. Calls can then fail until the credential is entered again.
+The address and the credential that were in use before stay in use.
