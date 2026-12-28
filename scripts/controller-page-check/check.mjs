@@ -551,6 +551,14 @@ async function people(world, ana) {
   record("the keyboard can choose Required when adding a plugin", await checked("use-required"));
   await ana.shoot("add-required");
 
+  await ana.ab("open", `${world.origin}/controller/plugins/add/npm/@acme-robotics/kiroshi-release-train`);
+  await ana.settled("What it can do");
+  await ana.ab("click", "#use-required");
+  await ana.settled("People are asked to allow what it can do.");
+  record("adding a plugin without suggested settings makes no promise about choosing settings",
+    !(await ana.evaluate("document.querySelector('main').innerText")).includes("You can choose what people are asked for"));
+  await ana.ab("screenshot", join(out, "add-required-permissions.png"), "--full");
+
   await recordWalk(ana, "requiring", [add, "What it can do"], async (press) => {
     await press("#use-required", "People are asked for Name and Default email.");
     await pause(1200);
@@ -573,7 +581,11 @@ async function people(world, ana) {
     await press("#setup-first", "The bundled frontend, the mobile app and other clients never show it.");
     await pause(1800);
     await ana.ab("scrollintoview", "#save-people");
-    await press("#save-people", "Saved. It applies to everyone now.");
+    await press("#save-people", "see the setup now, or when they open T3 Code.");
+    const saved = await ana.evaluate("document.getElementById('people-save-status').textContent");
+    record("saving setup-first names the people it asks immediately",
+      ["Ben Ortiz", "Chloe Park", "Dev Rao"].every((name) => saved.includes(name)),
+      saved);
     await ana.settled("Needs setup");
     await waitFor(async () => (await row("chloe")).includes("SSH public key"), { label: "Chloe needs to add her public key" });
     const after = await requirement();
@@ -584,7 +596,8 @@ async function people(world, ana) {
 
   await ana.shoot("plugin-people");
   const oldRow = await row("ben");
-  record("a person still setting up shows missing settings and permission", oldRow.includes("Name, Default email, SSH public key") && oldRow.includes("Read your settings for this plugin"), oldRow);
+  record("a person still setting up shows separate missing settings and permissions",
+    oldRow.includes("Still needs to fill in Name, Default email") && oldRow.includes("Still needs to allow Read your settings for this plugin"), oldRow);
   await world.finishSetup(pluginId, "ben", details("ben", { sshPublicKey: "synthetic-public-key-ben" }));
   record("the owner does not receive an event when another person finishes", (await row("ben")).includes("Needs setup"));
   const { tabId } = JSON.parse(await ana.ab("tab", "list", "--json")).data.tabs.find(({ active }) => active);
@@ -597,10 +610,58 @@ async function people(world, ana) {
   await ana.ab("open", address);
   await ana.settled("Put it before everything else");
   record("reopening the page keeps the owner's level", await checked("setup-first"));
+  await ana.ab("open", address.replace(/\/people$/u, ""));
+  await ana.settled("Until they have, T3 Code shows them nothing else.");
+  record("Overview says that setup comes first", (await ana.evaluate("document.querySelector('main').innerText")).includes("Until they have, T3 Code shows them nothing else."));
+  await ana.ab("screenshot", join(out, "plugin-people-overview.png"), "--full");
+  await ana.ab("click", '.tabs-line a[href$="/people"]');
+  await ana.settled("What each person must fill in");
+
+  const newerChoices = () => ana.evaluate("document.querySelector('.box-warning')?.innerText ?? ''");
+  await ana.ab("click", "#require-defaultEmail");
+  await world.makeOptional(pluginId, "ben", true);
+  await ana.settled("Another owner saved first");
+  record("a live save lifting a requirement keeps the unsaved settings and shows the newer choice",
+    (await newerChoices()).includes("On for everyone.") && await checked("use-required") && !(await checked("require-defaultEmail")) && await checked("setup-first"));
+  await ana.ab("screenshot", join(out, "plugin-people-concurrent.png"), "--full");
+  await ana.press("button", "Save", "see the setup now, or when they open T3 Code.");
+  record("the second save publishes the draft and clears the warning", (await requirement()).settings.join() === "name,sshPublicKey" && !(await newerChoices()));
+
+  await world.makeOptional(pluginId, "ben", true);
+  await waitFor(() => checked("use-on"), { label: "a clean form takes the other owner's choice by itself" });
+  record("the clean form takes a live change without a warning", !(await newerChoices()));
+  await ana.ab("click", "#use-required");
+  await ana.ab("click", "#require-sshPublicKey");
+  await world.makeOptional(pluginId, "ben", false);
+  await ana.settled("Another owner saved first");
+  record("a live save turning the plugin off shows what is in force while keeping the draft",
+    (await newerChoices()).includes("People turn it on.") && await checked("use-required") && await checked("require-sshPublicKey") && await checked("setup-remind"));
+
+  // Throw away the answer to one successful publication. The page has to read back the result.
+  await ana.evaluate(`(() => {
+    const own = window.fetch;
+    window.fetch = async (path, options) => {
+      const response = await own(path, options);
+      if (path === "/api/configuration/base" && response.ok) {
+        window.fetch = own;
+        throw new TypeError("The response was lost");
+      }
+      return response;
+    };
+    return true;
+  })()`);
+  await ana.ab("focus", "#save-people");
+  await ana.ab("press", "Enter");
+  await ana.settled("will be asked when they open T3 Code.");
+  const reminderStatus = await ana.evaluate("document.getElementById('people-save-status').textContent");
+  record("a lost save answer is recovered and the reminder names who will be asked when they open T3 Code",
+    reminderStatus.includes("Saved. Chloe Park") && reminderStatus.includes("Dev Rao") && !(await ana.evaluate("document.querySelector('.box-error') !== null")) && (await requirement()).first === false,
+    reminderStatus);
+  record("focus stays beside Save on its result after saving by keyboard", (await ana.evaluate("document.activeElement.id")) === "people-save-status");
 }
 
 /** Each walk with the world that it starts in. */
-const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }] };
+const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {

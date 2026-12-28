@@ -217,6 +217,15 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
         const granted = await controller.api(`plugins/${id}/grants`, { method: "POST", session, body: { access } });
         if (granted.status !== 200) throw new Error(`Could not approve permissions: ${JSON.stringify(granted.body)}`);
       },
+      /** Makes a plugin optional as another owner while the first owner's page is still open. */
+      async makeOptional(id, who, enabled) {
+        const session = sessions[who];
+        const { latest } = (await controller.api("configuration", { session })).body.base;
+        const { [id]: previous, ...required } = latest.required ?? {};
+        const layer = { ...latest.layer, plugins: { ...latest.layer.plugins, [id]: { ...latest.layer.plugins[id], enabled } } };
+        const { status, body } = await controller.api("configuration/base", { method: "POST", session, body: { expectedRevision: latest.revision, layer, ...(previous && { required }) } });
+        if (status !== 201) throw new Error(`The plugin could not be made optional: ${JSON.stringify(body)}`);
+      },
       /** Changes the team settings of one plugin, as another owner when one is named. */
       async setForEveryone(id, settings, who = "ana") {
         const { layer, revision } = (await controller.api("configuration", { session: sessions[who] })).body.base.latest;
