@@ -114,6 +114,22 @@ export const requestFor = (staged, requestId, places = "everywhere", use = "on")
   expectedRevision: staged.revision,
   expectedBaseRevision: staged.baseRevision,
 });
+/** What the update page sends for a plugin that runs everywhere, or in the `places` it names from now on. */
+export const updateFor = (staged, requestId, more = {}) => {
+  const { places: _places, use: _use, ...request } = requestFor(staged, requestId, more.places);
+  return { ...request, ...more };
+};
+export const update = (controller, session, body, headers = CONTRACT_HEADERS) => controller.api("plugins/update", { method: "POST", session, body, headers });
+
+/** Makes each Agent of this process that starts from now on report the platform it is given, and nothing else read it. */
+export function reportPlatforms(t) {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  let reported = platform.value;
+  Object.defineProperty(process, "platform", { configurable: true, get: () => (new Error().stack.includes("/src/agent/runtime.mjs") ? reported : platform.value) });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  return { here: platform.value, other: platform.value === "darwin" ? "linux" : "darwin", report: (name) => (reported = name) };
+}
+
 export const refusalOf = ({ status, body }) => [status, body.error?.reason, body.error?.names];
 
 /** Everything adding a plugin changes, as the owner's page reads it. */

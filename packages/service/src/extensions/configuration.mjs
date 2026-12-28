@@ -218,8 +218,37 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     notify(basePublishListeners, base.revision);
   }
 
+  /** The next team base revision as an owner's request makes it, held to a release that is not installed yet, or its conflicts. It is not published. */
+  function propose(user, manifest, request) {
+    const current = latestBase();
+    return publishBaseRevision({
+      current,
+      request: { ...request, expectedRevision: current.revision },
+      publisher: publisherOf(user),
+      now: new Date(clock()).toISOString(),
+      ...baseRules(manifest),
+    });
+  }
+
+  /** What stops a plugin release from being pinned: everything of the latest team base about the plugin that a publish with it would refuse. */
+  const pinConflicts = (manifest, more = {}) => teamBaseConflicts(latestBase(), { ...baseRules(manifest), ...more }).filter(({ pluginId }) => pluginId === manifest.pluginId);
+
   return {
     publish,
+    pinConflicts,
+
+    /** The same for a release that nobody has trusted. None of its patterns runs, so a value that only a pattern refuses is not named. */
+    untrustedConflicts: (manifest) => pinConflicts(manifest, { matchPatterns: (checks) => checks.map(() => true) }),
+
+    /** A release's settings as the latest team base tightens them, or undefined when it declares none. */
+    schemaWith: (manifest) => manifest.configuration && mergeConfigurationSchemas(baseRules(manifest).manifestSchemas, latestBase().schemas).schemas[manifest.pluginId],
+
+    /** What an update to a release leaves of the team settings: the `base` revision that corrects them when the owner sent one, and the `conflicts` that are left. */
+    withUpdate(user, manifest, correction) {
+      if (correction === undefined) return { conflicts: pinConflicts(manifest) };
+      const result = propose(user, manifest, { summary: `Updated ${manifest.pluginId} to ${manifest.version}`, ...correction });
+      return result.outcome === "published" ? { base: result.base, conflicts: [] } : { conflicts: result.conflicts };
+    },
 
     /**
      * The next team base revision with an added plugin as the owner chose who uses it: `on`, `off` or
@@ -227,22 +256,15 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
      * is required already keeps its requirement when the owner chose that again, and when their
      * program is from before API 1.3, which cannot say anything about it. It is not published yet.
      */
-    withPlugin(user, { pluginId, version, configuration }, use, apiVersion) {
-      const current = latestBase();
-      const { plugins } = current.layer;
-      const { [pluginId]: before, ...others } = current.required ?? {};
+    withPlugin(user, manifest, use, apiVersion) {
+      const { pluginId, version, configuration } = manifest;
+      const { layer, required } = latestBase();
+      const { [pluginId]: before, ...others } = required ?? {};
       const requirement = use === "required" ? (before ?? { settings: configuration?.suggestedRequired ?? [], first: false }) : acceptsVersion(apiVersion, "1.3") ? undefined : before;
-      const result = publishBaseRevision({
-        current,
-        request: {
-          expectedRevision: current.revision,
-          summary: `Added ${pluginId} ${version}, ${USES[use]}`,
-          layer: { ...current.layer, plugins: { ...plugins, [pluginId]: { ...plugins[pluginId], enabled: use !== "off" } } },
-          ...(requirement !== before && { required: requirement === undefined ? others : { ...others, [pluginId]: requirement } }),
-        },
-        publisher: publisherOf(user),
-        now: new Date(clock()).toISOString(),
-        ...baseRules({ pluginId, configuration }),
+      const result = propose(user, manifest, {
+        summary: `Added ${pluginId} ${version}, ${USES[use]}`,
+        layer: { ...layer, plugins: { ...layer.plugins, [pluginId]: { ...layer.plugins[pluginId], enabled: use !== "off" } } },
+        ...(requirement !== before && { required: requirement === undefined ? others : { ...others, [pluginId]: requirement } }),
       });
       if (result.outcome !== "published") throw new ConfigurationRequestError(422, "invalid_configuration", result.conflicts[0].message, { conflicts: result.conflicts });
       return result.base;
@@ -292,11 +314,6 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       const { owner = {} } = baseAt(revision);
       const of = (map) => (Object.hasOwn(map, pluginId) ? map[pluginId] : undefined);
       return { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision, settings: structuredClone(of(effective.plugins)?.settings ?? {}), owner: structuredClone(of(owner) ?? {}) };
-    },
-
-    /** What stops a plugin release from being pinned: everything of the latest team base about the plugin that a publish with it would refuse. */
-    pinConflicts(manifest) {
-      return teamBaseConflicts(latestBase(), baseRules(manifest)).filter(({ pluginId }) => pluginId === manifest.pluginId);
     },
 
     /** Returns the caller's configuration view, effective values, provenance, timing and conflicts. */

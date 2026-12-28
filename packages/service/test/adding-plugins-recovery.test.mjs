@@ -1,13 +1,13 @@
-// A Controller that stops in the middle of adding or removing a plugin, before each of its writes in turn.
+// A Controller that stops in the middle of adding, updating or removing a plugin, before each of its writes in turn.
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { add, PLUGIN, records, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
+import { add, PLUGIN, records, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
-test("a Controller stopped in the middle of adding or removing a plugin starts with all of it or none of it", async (t) => {
+test("a Controller stopped in the middle of adding, updating or removing a plugin starts with all of it or none of it", async (t) => {
   const here = await world(t);
   const first = await here.start();
   const owner = await here.session(first, "owner-1", "Ana");
@@ -76,6 +76,36 @@ test("a Controller stopped in the middle of adding or removing a plugin starts w
     assert.deepEqual([await records(next, owner), (await add(next, owner, request)).body], [complete, result], `started again after ${file} was not saved at first`);
     await here.stop(next);
   }
+
+  // An Add that Kiroshi 0.4.0 recorded names no permissions, and is completed with each required one.
+  const interrupted = await here.again({ state: join(here.scratch, "interrupted"), port: first.port, from: empty });
+  const earlier = requestFor(await stage(interrupted, owner, { kind: "local", directory }), "add-1");
+  const writes = stopWritesAfter(adding.findIndex(({ stopped }) => stopped === "plugins.json"));
+  assert.equal((await add(interrupted, owner, earlier)).status, 500);
+  await here.stop(interrupted).catch(() => {});
+  writes.restore();
+  const file = join(interrupted.state, "controller", "adding.json");
+  const { grants, ...recorded } = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(grants, ["config.read"]);
+  writeFileSync(file, JSON.stringify(recorded));
+  const upgraded = await here.again(interrupted);
+  assert.deepEqual(await records(upgraded, owner), complete);
+  await here.stop(upgraded);
+
+  // An update that also corrects the team settings and approves what the new version asks for.
+  const newer = writePlugin(here.scratch, "1.1.0", { manifest: { access: { required: ["config.read", "state.read"] } } });
+  const base = { layer: { id: "base", name: "Team base", plugins: { [PLUGIN]: { enabled: true, settings: { label: "Ours" } } } } };
+  const { outcomes: updating } = await atEveryStop(added, async (controller) => {
+    const request = updateFor(await stage(controller, owner, { kind: "local", directory: newer }), "update-1", { base });
+    return (running) => update(running, owner, request);
+  });
+  const updated = { ...complete, pins: [[PLUGIN, "1.1.0", ["config.read", "state.read"]]], revision: complete.revision + 1, base: [2, { [PLUGIN]: true }] };
+  for (const { stopped, passed, status, ...outcome } of updating) {
+    const recorded = passed.includes("adding.json");
+    assert.deepEqual([status, outcome.records], [stopped === null ? 200 : 500, recorded ? updated : complete], `updating stopped before ${stopped}`);
+    assert.deepEqual([outcome.repeated.status, outcome.once], recorded ? [200, updated] : [409, complete], `updated again after a stop before ${stopped}`);
+  }
+  assert.deepEqual(["plugins.json", "grants.json", "configuration.json", "agents.json", "removal of adding.json"].filter((write) => !updating.some(({ stopped }) => stopped === write)), [], "the update was stopped before each part");
 
   // The plugin that is removed is required, and has a lock and an owner's value.
   const decided = { required: { [PLUGIN]: { settings: ["name"], first: true } }, locked: { [PLUGIN]: ["label"] }, owner: { [PLUGIN]: { project: "KIR" } } };

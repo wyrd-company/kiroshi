@@ -1,5 +1,6 @@
 // A newer version of an installed plugin on a running Controller: how the Controller finds it and whom it
-// tells, and what every way of moving to it keeps true of the places where the plugin runs.
+// tells, what an owner reads before the update, the update as one change, every refusal, which leaves the
+// installed version running, and what every way of moving to it keeps true of where the plugin runs.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,14 +8,15 @@ import { test } from "node:test";
 
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
+import { startAgent } from "../src/agent/runtime.mjs";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
 import { createPluginUpdates } from "../src/extensions/updates.mjs";
 import { PackageSourceError } from "../src/plugins/sources.mjs";
-import { add, PLUGIN, records, refusalOf, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
+import { add, OPERATION, PLUGIN, records, refusalOf, reportPlatforms, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
 import { startNpm } from "./support/npm.mjs";
-import { applyOwnerChange, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
+import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 
 const NAME = "@example/kiroshi-links";
 const HOUR = 60 * 60 * 1000;
@@ -141,6 +143,227 @@ test("each package from npm is looked at every six hours, and no sooner than 15 
   answer = async () => ({ version: "0.9.0", publishedAt: "2026-12-27T08:00:00.000Z" });
   t.mock.timers.tick(6 * HOUR);
   assert.deepEqual(await since(), [["a"], [], [undefined, undefined, undefined, undefined]]);
+});
+
+const CHANGELOG = `# Changelog
+
+## [2.0.0] - 2026-12-26
+
+### Breaking
+
+- Links open in a **panel**.
+
+## v1.1.0
+
+- Titles load faster.
+
+### 1.0.1
+
+## 1.0.0
+
+- The first version.
+`;
+const stageUpdate = (controller, session, version, { pluginId = PLUGIN, headers = CONTRACT_HEADERS } = {}) => controller.api("plugins/stage", { method: "POST", session, headers, body: { pluginId, version } });
+
+test("an owner reads what a newer version changes and installs it as one change, and people approve what it adds", async (t) => {
+  const { here, npm, controller: first, owner } = await withPlugin(t, { manifest: { access: { required: ["config.read"], optional: ["state.write", "state.read"] } } });
+  let controller = first;
+  const ben = await here.session(controller, "member-1", "Ben");
+  await here.session(controller, "member-2", "Chloe");
+  const a = await here.agent(controller, owner, "a");
+  await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: ben, body: { access: ["config.read"] } });
+  let calls = 0;
+  const answer = async (session) => {
+    const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `call-${(calls += 1)}`, operation: OPERATION, target: { kind: "controller" }, input: {} } });
+    return body.result?.version ?? body.error.reason;
+  };
+
+  const directory = writePlugin(here.scratch, "2.0.0", {
+    manifest: {
+      access: { required: ["config.read", "state.read"], optional: ["thread.read"] },
+      configuration: { settings: { label: { type: "string" }, handle: { type: "string", title: "Your handle", own: true } } },
+      frontend: { module: "ui.mjs" },
+    },
+    backend: { backendContract: "1.4" },
+  });
+  writeFileSync(join(directory, "CHANGELOG.md"), CHANGELOG);
+  writeFileSync(join(directory, "ui.mjs"), "export default {};\n");
+  npm.publish(directory, { repository: "https://github.com/example/links" });
+  const answered = await stageUpdate(controller, owner, "2.0.0");
+  assert.equal(answered.status, 201, JSON.stringify(answered.body));
+  const staged = answered.body;
+  assert.ok(isApiValue("StagedUpdate", staged), JSON.stringify(staged));
+  const { plugin, installed: from, notes, access, peopleToAsk, settings, configuration, conflicts, hasFrontend, grows, blocked, places, revision } = staged;
+  assert.deepEqual([plugin.version, plugin.repository, from], ["2.0.0", "https://github.com/example/links", "1.0.0"]);
+  assert.deepEqual(notes, [{ version: "2.0.0", text: "### Breaking\n\n- Links open in a **panel**." }, { version: "1.1.0", text: "- Titles load faster." }]);
+  assert.deepEqual(access, { required: ["state.read"], optional: ["thread.read"], removed: ["state.write"] });
+  assert.equal(peopleToAsk, 1, "Ben uses it. Ana approves it with the update, and Chloe does not use it");
+  assert.deepEqual([settings, configuration.settings.handle.own, conflicts, hasFrontend, grows, blocked], [[{ key: "handle", title: "Your handle" }], true, [], true, ["browser-bundle"], []]);
+  assert.deepEqual(places.map(({ target, exposure }) => [target.label ?? target.kind, exposure.version]), [["controller", "2.0.0"], ["server-a", "2.0.0"]]);
+
+  const window = await watching(t, controller, ben);
+  const before = await records(controller, owner);
+  const request = updateFor(staged, "update-1");
+  const updated = await update(controller, owner, request);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.deepEqual(updated.body, { requestId: "update-1", pluginId: PLUGIN, version: "2.0.0", revision: revision + 1, baseRevision: before.base[0] });
+  const after = { ...before, pins: [[PLUGIN, "2.0.0", ["config.read", "state.read"]]], revision: revision + 1 };
+  assert.deepEqual(await records(controller, owner), after);
+  assert.deepEqual([await answer(owner), await answer(ben)], ["2.0.0", "grant_missing"], "the plugin waits for Ben until he approves what it adds");
+  assert.deepEqual(window.heard(), [[1, PLUGIN, "updated"]]);
+  await waitFor(() => a.agent.status().activePlugins[0]?.version === "2.0.0", { label: "the new version on the server" });
+  const [entry] = (await controller.api("controller/history", { session: owner })).body.history;
+  assert.deepEqual([entry.kind, entry.from, entry.version, entry.exposure], ["plugin.update", "1.0.0", "2.0.0", request.confirm]);
+
+  // The same request changes nothing more, also after a restart, when its staged package is gone.
+  await here.stop(controller);
+  controller = await here.again(controller);
+  assert.deepEqual([(await update(controller, owner, request)).body, await records(controller, owner)], [updated.body, after]);
+});
+
+test("an update that is refused or whose code does not start leaves the installed version running", async (t) => {
+  const { here, npm, controller, owner } = await withPlugin(t);
+  const member = await here.session(controller, "member-1", "Ben");
+  await installLocalPlugin(controller, owner, writePlugin(here.scratch, "1.0.0", { name: "@example/folder", pluginId: "example.folder" }));
+  const before = await records(controller, owner);
+
+  // What cannot be staged. Nothing is asked of npm for a plugin that did not come from there.
+  npm.publish(writePlugin(here.scratch, "2.0.0", { pluginId: "example.other" }));
+  const stagings = [
+    [{ session: member, version: "2.0.0" }, [403, "not_owner", undefined]],
+    [{ version: "2.0.0", headers: { "Kiroshi-Api-Version": "1.2" } }, [400, "api", undefined]],
+    [{ version: "2.0.0", pluginId: "example.absent" }, [409, "unknown_plugin", ["example.absent"]]],
+    [{ version: "2.0.0", pluginId: "example.folder" }, [409, "unknown_version", ["example.folder@2.0.0"]]],
+    [{ version: "1.0.0" }, [409, "incompatible_upgrade", [`${PLUGIN}@1.0.0`]]],
+    [{ version: "3.0.0" }, [409, "unknown_version", [`${NAME}@3.0.0`]]],
+    [{ version: "2.0.0" }, [409, "invalid_package", [NAME]]],
+  ];
+  for (const [{ session = owner, version, ...more }, expected] of stagings) assert.deepEqual(refusalOf(await stageUpdate(controller, session, version, more)), expected);
+  npm.setDown(true);
+  assert.deepEqual(refusalOf(await stageUpdate(controller, owner, "4.0.0")), [503, "source_unreachable", undefined]);
+  npm.setDown(false);
+
+  const publish = async (version, options) => {
+    npm.publish(writePlugin(here.scratch, version, options));
+    const { status, body } = await stageUpdate(controller, owner, version);
+    assert.equal(status, 201, JSON.stringify(body));
+    return body;
+  };
+  const broken = await publish("2.1.0", { load: "throw new Error('no');" });
+  const needy = await publish("2.2.0", { manifest: { dependencies: { "example.core": "^1.0.0" } } });
+  const good = updateFor(await publish("2.3.0"), "update-3");
+  const updates = [
+    [updateFor(broken, "update-1"), {}, [409, "invalid_package", [PLUGIN]]],
+    [updateFor(needy, "update-2"), {}, [409, "incompatible_upgrade", [PLUGIN, "example.core"]]],
+    [good, { session: member }, [403, "not_owner", undefined]],
+    [good, { headers: { "Kiroshi-Api-Version": "1.2" } }, [400, "api", undefined]],
+    [{ ...good, places: "somewhere" }, {}, [400, "malformed_request", undefined]],
+    [{ ...good, stagedId: "stage-0" }, {}, [409, "unknown_version", ["stage-0"]]],
+    [{ ...good, confirm: [] }, {}, [409, "exposure_unconfirmed", [PLUGIN]]],
+    [{ ...good, expectedRevision: good.expectedRevision - 1 }, {}, [409, "revision_conflict", ["assignment"]]],
+    [{ ...good, expectedBaseRevision: good.expectedBaseRevision - 1 }, {}, [409, "revision_conflict", ["team-base"]]],
+  ];
+  for (const [body, { session = owner, headers }, expected] of updates) assert.deepEqual(refusalOf(await update(controller, session, body, headers)), expected);
+  assert.deepEqual(await records(controller, owner), before);
+  const call = await controller.v1("calls", { method: "POST", session: owner, body: { callId: "call-1", operation: OPERATION, target: { kind: "controller" }, input: {} } });
+  assert.deepEqual(call.body.result, { version: "1.0.0" });
+  assert.equal((await update(controller, owner, good)).status, 200);
+
+  // A plugin that is stopped because nobody trusts its version any more runs again with a newer one.
+  assert.equal((await controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session: owner, body: {} })).status, 200);
+  const again = await update(controller, owner, updateFor(await publish("2.4.0"), "update-4"));
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.deepEqual((await controller.v1("assignment", { session: owner })).body.targets[0].plugins.map(({ pluginId, version, status }) => [pluginId, version, status]), [[PLUGIN, "2.4.0", "active"]]);
+});
+
+test("a server that cannot run the new version is named, also while it is offline, and the update leaves it when the owner says so", async (t) => {
+  const platforms = reportPlatforms(t);
+  const { here, npm, controller, owner } = await withPlugin(t);
+  const a = await here.agent(controller, owner, "a");
+  platforms.report(platforms.other);
+  const b = await here.agent(controller, owner, "b");
+  const runs = (agent, version) => waitFor(() => agent.status().activePlugins[0]?.version === version, { label: `${version ?? "no plugin"} on an Agent` });
+  await runs(b.agent, "1.0.0");
+  npm.publish(writePlugin(here.scratch, "2.0.0", { os: [platforms.here] }));
+
+  const before = await records(controller, owner);
+  const staged = async () => (await stageUpdate(controller, owner, "2.0.0")).body;
+  const requirement = { kind: "os", required: platforms.here, actual: platforms.other };
+  const named = async (requestId, policies = []) => {
+    const body = await staged();
+    assert.ok(isApiValue("StagedUpdate", body), JSON.stringify(body));
+    assert.deepEqual(body.blocked.map(({ target, ...why }) => ({ name: target.label, ...why })), [{ name: "server-b", reason: "incompatible", requirement, policies }]);
+    assert.deepEqual(refusalOf(await update(controller, owner, updateFor(body, requestId))), [409, "incompatible_upgrade", [b.agentId]]);
+    assert.deepEqual((await records(controller, owner)).pins, before.pins);
+    return body;
+  };
+  await named("update-1");
+  await here.stop(b.agent);
+  await named("update-2");
+  const back = await startAgent(b.config, { connector: here.servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  here.running.add(back);
+  await runs(back, "1.0.0");
+
+  // An owner's own policy keeps it there, whatever places the update names.
+  await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "team", plugins: [PLUGIN] });
+  await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "team", selector: { kind: "agent", agentId: b.agentId } });
+  const places = [{ kind: "controller" }, { kind: "agent", agentId: a.agentId }];
+  const kept = updateFor(await named("update-3", ["team"]), "update-4", { places });
+  assert.deepEqual(refusalOf(await update(controller, owner, kept)), [409, "incompatible_upgrade", [b.agentId]]);
+  await applyOwnerChange(controller, owner, { kind: "binding.remove", id: `team:agent:${b.agentId}` });
+
+  const updated = await update(controller, owner, updateFor(await staged(), "update-5", { places }));
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  await Promise.all([runs(a.agent, "2.0.0"), runs(back, undefined)]);
+  const { pins, bindings } = await records(controller, owner);
+  assert.deepEqual([pins, bindings], [[[PLUGIN, "2.0.0", ["config.read"]]], ["managed-1:controller", `managed-1:agent:${a.agentId}`]]);
+});
+
+test("a version that leaves a requirement, a lock, an owner value or a team value invalid is installed once the same request corrects them", async (t) => {
+  const settings = { label: { type: "string" }, mode: { enum: ["popup", "page"], type: "string" }, code: { type: "string" }, name: { type: "string", own: true } };
+  const { here, npm, controller, owner } = await withPlugin(t, { manifest: { configuration: { settings, ownerSettings: { project: { type: "string" } } } }, backend: { backendContract: "1.4" } });
+  const read = async () => (await controller.api("configuration", { session: owner })).body.base.latest;
+  const publishTeam = async (body) => {
+    const { revision } = await read();
+    const { status, body: answer } = await controller.api("configuration/base", { method: "POST", session: owner, body: { ...body, expectedRevision: revision } });
+    assert.equal(status, 201, JSON.stringify(answer));
+  };
+  const layer = (values) => ({ id: "base", name: "Team base", plugins: { [PLUGIN]: { enabled: true, settings: values } } });
+  await publishTeam({
+    layer: layer({ label: "Ours", mode: "page", code: "abc" }),
+    schemas: { [PLUGIN]: { settings: { code: { type: "string", maxLength: 5 } } } },
+    required: { [PLUGIN]: { settings: ["name"], first: true } },
+    locked: { [PLUGIN]: ["label", "mode"] },
+    owner: { [PLUGIN]: { project: "links" } },
+  });
+
+  // Every setting changes so that what the team decided for it does not fit, `code` by a pattern alone.
+  const changed = { label: { type: "string", own: true }, mode: { enum: ["popup", "none"], type: "string" }, code: { type: "string", pattern: "[0-9]+" }, name: { type: "string" } };
+  npm.publish(writePlugin(here.scratch, "2.0.0", { manifest: { configuration: { settings: changed, ownerSettings: { project: { type: "integer" } } } }, backend: { backendContract: "1.4" } }));
+  const staged = (await stageUpdate(controller, owner, "2.0.0")).body;
+  assert.ok(isApiValue("StagedUpdate", staged), JSON.stringify(staged));
+  const which = (conflicts) => conflicts.map(({ decision, setting }) => `${decision ?? "value"} ${setting}`).sort();
+  const seen = ["locked label", "owner project", "required name", "value label", "value mode"];
+  assert.deepEqual(which(staged.conflicts), seen, "a pattern of a version that nobody trusts does not run");
+  const before = [await records(controller, owner), await read()];
+  /** Refuses the update with what is still not accepted, and changes nothing. */
+  const refused = async (more, conflicts) => {
+    const answer = await update(controller, owner, updateFor(staged, "update-1", more));
+    assert.ok(isApiValue("ApiError", answer.body.error), JSON.stringify(answer.body));
+    assert.deepEqual([...refusalOf(answer), which(answer.body.error.conflicts)], [409, "incompatible_upgrade", [PLUGIN], conflicts]);
+    assert.deepEqual([await records(controller, owner), await read()], before);
+  };
+  await refused({}, [...seen, "value code"].sort());
+  const correction = { layer: layer({ mode: "none", code: "abc" }), required: { [PLUGIN]: { settings: [], first: true } }, locked: { [PLUGIN]: ["mode"] }, owner: { [PLUGIN]: { project: 7 } } };
+  await refused({ base: correction }, ["value code"]);
+
+  const base = { ...correction, layer: layer({ mode: "none", code: "123" }) };
+  assert.deepEqual(refusalOf(await update(controller, owner, updateFor(staged, "update-2", { base, expectedBaseRevision: staged.baseRevision - 1 }))), [409, "revision_conflict", ["team-base"]]);
+  const updated = await update(controller, owner, updateFor(staged, "update-1", { base }));
+  assert.deepEqual([updated.status, updated.body.baseRevision], [200, staged.baseRevision + 1], JSON.stringify(updated.body));
+  const { revision, summary, layer: kept, schemas, required, locked, owner: values } = await read();
+  assert.deepEqual({ layer: kept, required, locked, owner: values }, base);
+  assert.deepEqual([revision, summary, schemas[PLUGIN].settings.code.maxLength], [staged.baseRevision + 1, `Updated ${PLUGIN} to 2.0.0`, 5], "what the request leaves out stays");
 });
 
 test("under Advanced, a version that would leave a server is refused with that server until an owner says where the plugin runs", async (t) => {

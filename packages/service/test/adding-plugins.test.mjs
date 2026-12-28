@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { startAgent } from "../src/agent/runtime.mjs";
-import { add, OPERATION, PLUGIN, records, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
+import { add, OPERATION, PLUGIN, records, refusalOf, reportPlatforms, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { startNpm } from "./support/npm.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
@@ -312,23 +312,19 @@ test("in combined mode one confirmation is enough, and a plugin that a change of
 });
 
 test("a version that an offline server cannot run is refused with that server, which runs the working one when it returns", async (t) => {
-  // The Agents of this process report the platform that `reported` names, and nothing else reads it.
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  let reported = platform.value;
-  Object.defineProperty(process, "platform", { configurable: true, get: () => (new Error().stack.includes("/src/agent/runtime.mjs") ? reported : platform.value) });
-  t.after(() => Object.defineProperty(process, "platform", platform));
+  const platforms = reportPlatforms(t);
   const here = await world(t);
   const controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
   const a = await here.agent(controller, owner, "a");
-  reported = platform.value === "darwin" ? "linux" : "darwin";
+  platforms.report(platforms.other);
   const b = await here.agent(controller, owner, "b");
   assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-1"))).status, 201);
   const runs = (agent, version) => waitFor(() => agent.status().activePlugins[0]?.version === version, { label: `${version} on an Agent` });
   await runs(b.agent, "1.0.0");
 
   const upgrade = async (requestId, places) => {
-    const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "2.0.0", { os: [platform.value] }) });
+    const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "2.0.0", { os: [platforms.here] }) });
     return add(controller, owner, requestFor(staged, requestId, places));
   };
   const before = await records(controller, owner);

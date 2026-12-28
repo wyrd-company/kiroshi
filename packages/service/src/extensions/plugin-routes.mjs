@@ -47,7 +47,11 @@ export function createPluginRoutes({
   RequestError,
 }) {
   if (!plugins || !dispatcher || !agents) return [];
-  const catalog = createCatalogApi({ npm, adding, plugins, authenticate, malformed, RequestError });
+  /** Everyone who has an account, with whether a plugin is on for them and what they approved. */
+  const people = () => accounts.people().map(({ user: { userId } }) => ({ userId, isOn: configuration.isEnabledFor(userId), grants: plugins.getUserGrantMap(userId) }));
+  // A person uses a plugin that is on for them once they allow what it requires.
+  const uses = ({ pluginId, pinned }) => ({ isOn, grants }) => isOn(pluginId) && pinned.manifest.access.required.every((access) => grants[pluginId]?.includes(access));
+  const catalog = createCatalogApi({ npm, adding, plugins, peopleUsing: (entry) => people().filter(uses(entry)), authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);
@@ -206,9 +210,7 @@ export function createPluginRoutes({
         // A service owner sees every Agent, including those whose server they have not paired and cannot call.
         const paired = (target) =>
           target.kind === "controller" || userPairings.some((pairing) => pairing.holder === target.agentId && pairing.environmentId === target.environmentId);
-        // A person uses a plugin that is on for them once they allow what it requires.
-        const people = user.owner ? accounts.people().map(({ user: { userId } }) => ({ isOn: configuration.isEnabledFor(userId), grants: plugins.getUserGrantMap(userId) })) : [];
-        const uses = ({ pluginId, pinned }) => ({ isOn, grants }) => isOn(pluginId) && pinned.manifest.access.required.every((access) => grants[pluginId]?.includes(access));
+        const everyone = user.owner ? people() : [];
         const installed = plugins.listInstalledPlugins().map((entry) => {
           const manifest = entry.pinned.manifest;
           const assignedTargets = assignment.targets.flatMap(({ target, plugins: placed }) => {
@@ -241,7 +243,7 @@ export function createPluginRoutes({
                   placeKinds: manifest.release.places,
                   places: placeOptions(model, entry.pluginId, manifest.release),
                   source: entry.pinned.source,
-                  people: { using: people.filter(uses(entry)).length, total: people.length },
+                  people: { using: everyone.filter(uses(entry)).length, total: everyone.length },
                 }
               : {}),
           };
@@ -292,6 +294,7 @@ export function createPluginRoutes({
           throw malformed("Send a plugin source object, such as { kind: 'local', directory } or { kind: 'public-registry', packageName, version, registryUrl }.");
         }
         if (Object.hasOwn(body, "source")) return catalog.stage(request, user, body);
+        if (Object.hasOwn(body, "pluginId")) return catalog.stageUpdate(request, user, body);
         const report = await plugins.stagePackage(user, body, { controllerModel: agents.getControllerModel(user.userId) });
         return [201, { ...report, ...adding.review(user, report.stagedId) }];
       },
@@ -307,6 +310,18 @@ export function createPluginRoutes({
         }
         if (!definesPluginRequest(request.headers[VERSION_HEADER], body)) throw malformed("Adding a plugin as `required` needs Kiroshi API 1.3.");
         return [201, await adding.add(user, body, kind, request.headers[VERSION_HEADER])];
+      },
+    ],
+    [
+      "POST",
+      /^plugins\/update$/u,
+      async (request) => {
+        const { user, kind } = contractCaller(request, "1.3");
+        const body = await readJson(request);
+        if (!isApiValue("PluginUpdateRequest", body)) {
+          throw malformed("Send a PluginUpdateRequest: { requestId, stagedId, places?, base?, confirm, expectedRevision, expectedBaseRevision }.");
+        }
+        return [200, await adding.update(user, body, kind)];
       },
     ],
     [

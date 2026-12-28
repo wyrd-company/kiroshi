@@ -1106,12 +1106,12 @@ export function createAgents({
       eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
     },
 
-    /** The result of an owner's earlier request to add a plugin, which its entry in the history keeps. */
-    addResult(userId, requestId) {
-      return stored.changeHistory.find(({ kind, owner, result }) => kind === "plugin.add" && owner.userId === userId && result.requestId === requestId)?.result;
+    /** The result of an owner's earlier request to add or update a plugin, which its entry in the history keeps. */
+    resultOf(userId, requestId) {
+      return stored.changeHistory.find(({ owner, result }) => result?.requestId === requestId && owner.userId === userId)?.result;
     },
 
-    /** Writes where plugins run once one was added or removed, with the change's entry in the history. A save that fails leaves the records in memory as they are on the disk. */
+    /** Writes where plugins run once one was added, updated or removed, with the change's entry in the history. A save that fails leaves the records in memory as they are on the disk. */
     commitPlacement({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
       const next = { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach, changeHistory: [...stored.changeHistory, entry] };
       writeRecord(agentsFile, { ...stored, ...next });
