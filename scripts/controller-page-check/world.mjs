@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { resolveAgentConfiguration } from "../../packages/service/src/agent/config.mjs";
+import { KIROSHI_BACKEND_CONTRACTS } from "../../packages/service/src/agent/crypto.mjs";
 import { startAgent } from "../../packages/service/src/agent/runtime.mjs";
 import { signIn } from "../../packages/service/test/support/extensions.mjs";
 import { createFakeServers } from "../../packages/service/test/support/fake-t3.mjs";
@@ -26,7 +27,7 @@ export const PEOPLE = {
   dev: { sub: "dev", name: "Dev Rao", email: "dev@example.com" },
 };
 const environment = (name) => `env-${name.replace(" ", "-")}`;
-const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203", "test rig": "http://127.0.0.1:46204", "render farm": "http://127.0.0.1:46205" };
+const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203", "test rig": "http://127.0.0.1:46204", "render farm": "http://127.0.0.1:46205", "old mill": "http://127.0.0.1:46206" };
 const KIROSHI = fileURLToPath(new URL("../../packages/service/bin/kiroshi-service.mjs", import.meta.url));
 
 /** The program that Commit Identity needs on each server, and the check that looks for it there. */
@@ -185,11 +186,12 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
 
     const pair = (name, who) => controller.api("pairings", { method: "POST", session: sessions[who], body: { link: fake.link(SERVERS[name]), environmentId: environment(name) } });
 
-    /** A T3 Code server joins: an owner approves it, and somebody pairs it. `node` is the Node.js that it says it has, and `agentRuntimeOptions` are of its Agent. */
-    async function addServer(name, { paired = true, node = process.versions.node, agentRuntimeOptions } = {}) {
+    /** A T3 Code server joins: an owner approves it, and somebody pairs it. `node` is the Node.js that it says it has, `contract` the newest backend contract of its Kiroshi, and `agentRuntimeOptions` are of its Agent. */
+    async function addServer(name, { paired = true, node = process.versions.node, contract = KIROSHI_BACKEND_CONTRACTS[0], agentRuntimeOptions } = {}) {
       const own = Object.getOwnPropertyDescriptor(process.versions, "node");
       Object.defineProperty(process.versions, "node", { ...own, value: node });
-      const { agent } = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVERS[name], connector: fake.connector, name, agentRuntimeOptions }).finally(() => Object.defineProperty(process.versions, "node", own));
+      const contracts = KIROSHI_BACKEND_CONTRACTS.splice(0, 1, contract);
+      const { agent } = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVERS[name], connector: fake.connector, name, agentRuntimeOptions }).finally(() => (Object.defineProperty(process.versions, "node", own), KIROSHI_BACKEND_CONTRACTS.splice(0, 1, ...contracts)));
       t.after(() => agent.stop());
       if (!paired) return agent;
       await pair(name, "ana");
@@ -199,16 +201,17 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
 
     /**
      * A T3 Code server joins that has a home folder and programs of its own, with the `kiroshi agent` program
-     * running beside it. `run` runs a command there, as somebody at its terminal does.
+     * running beside it, or the `program` of another Kiroshi. `run` runs a command there, as somebody at its
+     * terminal does.
      */
-    async function addMachine(name) {
+    async function addMachine(name, { program = KIROSHI } = {}) {
       const home = join(scratch, name);
       const programs = join(home, "programs");
       mkdirSync(join(programs, "bin"), { recursive: true });
       const server = await startSyntheticT3Server({ environmentId: environment(name), label: name });
       t.after(() => server.close());
       const env = { HOME: home, PATH: [join(programs, "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), npm_config_prefix: programs, npm_config_registry: npm.address, npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
-      const agent = spawn(process.execPath, [KIROSHI, "agent", "--state", join(home, "agent"), "--agent-controller", controller.origin, "--agent-server", server.url], { env, stdio: "ignore" });
+      const agent = spawn(process.execPath, [program, "agent", "--state", join(home, "agent"), "--agent-controller", controller.origin, "--agent-server", server.url], { env, stdio: "ignore" });
       t.after(() => agent.kill());
       const joined = await waitFor(async () => (await controller.v1("agents", { session: sessions.ana })).body.agents?.find(({ server: { environmentId } }) => environmentId === server.environmentId), { label: `${name} asks to join`, timeoutMs: 20_000 });
       await applyOwnerChange(controller, sessions.ana, { kind: "agent.approve", agentId: joined.agentId });

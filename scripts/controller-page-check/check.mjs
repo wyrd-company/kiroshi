@@ -727,7 +727,9 @@ async function checks(world, ana) {
   await ana.shoot("step-done");
 
   // The other answers, each on a server of its own. One Agent speaks the protocol from before checks.
-  for (const name of ["build box", "render farm"]) await world.addServer(name);
+  const buildBox = await world.addServer("build box");
+  await world.addServer("render farm");
+  await world.addServer("old mill", { contract: "1.3" });
   await world.addServer("lab-pc", { agentRuntimeOptions: { protocolVersion: "1.3" } });
   await world.addServer("test rig");
   await world.install("acme.tool-shelf", ["ana"]);
@@ -739,16 +741,24 @@ async function checks(world, ana) {
   await ana.look("light", "computer");
   await ana.settled("gave no answer in 10 seconds");
   const answers = await places();
-  record("each place says why it is not known", ["The plugin's check failed.", "gave no answer in 10 seconds", "does not understand the answer of the plugin's check", "too old for it"].every((why) => answers.includes(why)) && answers.match(/Running/gu).length === 6, answers);
+  record("a server whose Kiroshi is too old is named with what helps", answers.includes("The plugin needs another version of Kiroshi than this place has. Update Kiroshi on old mill."), answers);
+  record("each place says why it is not known", ["The plugin's check failed.", "gave no answer in 10 seconds", "does not understand the answer of the plugin's check", "too old for it"].every((why) => answers.includes(why)) && answers.match(/Running, not checked/gu)?.length === 4, answers);
   await ana.shoot("step-not-known");
   await ana.evaluate(`(() => { const own = window.fetch; window.fetch = (path, options) => (path.endsWith("/check") ? new Promise(() => {}) : own(path, options)); return true; })()`);
   await ana.press("button", "Check again test rig", "Checking…");
   await ana.shoot("step-checking");
   await go("/controller/plugins/acme.tool-shelf", "gave no answer in 10 seconds");
+  await go("/controller", "Kiroshi cannot tell what is left to do on");
+  await ana.shoot("start-not-known");
+  await go("/controller/plugins/acme.tool-shelf", "gave no answer in 10 seconds");
   await byKeyboard(ana, "Check again build box");
   await ana.settled("Kiroshi cannot tell what is left to do here. The plugin's check failed.");
   await waitFor(() => ana.evaluate(`document.activeElement.textContent === "Check again build box"`), { label: "the button keeps the focus" });
   record("a place is checked again with the keyboard, and the focus stays", true);
+  await buildBox.stop();
+  await go("/controller", "build box is offline. One step is left on");
+  record("an outage comes before a step that is left, and hides it no more", true);
+  await ana.shoot("start-outage-and-step");
 }
 
 /** Each walk with the world that it starts in. */
