@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, hasHostOperationAccess, isApiValue, placeOptions, policyList, refusal, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, hasHostOperationAccess, isApiValue, labeledAgentTarget, placeOptions, policyList, refusal, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
@@ -35,6 +35,7 @@ export function createPluginRoutes({
   plugins,
   npm,
   updates,
+  checks,
   adding,
   configuration,
   dispatcher,
@@ -82,6 +83,14 @@ export function createPluginRoutes({
       const { status, code, message, details } = error;
       throw new RequestError(status, errorIn({ code, message, ...details }, request.headers[VERSION_HEADER] ?? "1.0"));
     }
+  };
+
+  /** The installed plugin that a request names. */
+  const installedPlugin = (pluginId) => {
+    const entry = plugins.getInstalledPlugin(pluginId);
+    if (entry !== null) return entry;
+    const error = refusal("unknown_plugin", [pluginId], "This plugin is not installed.");
+    throw new RequestError(apiErrorHttpStatus(error), error);
   };
 
   /** How far a person is with an installed plugin. */
@@ -238,9 +247,12 @@ export function createPluginRoutes({
             userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
             assignedTargets,
             ...ownSetup(user.userId, entry),
-            // A newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
+            // What is left to do where it is active, a newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
             ...(user.owner
               ? {
+                  ...(checks.declaresCheck(entry.pluginId) && {
+                    checks: assignedTargets.filter(({ status }) => status === "active").map(({ target }) => ({ target, result: checks.resultFor(target, entry.pluginId, entry.version) })),
+                  }),
                   update: updates.updateOf(entry),
                   newerVersions: entry.retainedVersions.filter((version) => comparePackageVersions(version, entry.version) > 0),
                   placeKinds: manifest.release.places,
@@ -277,11 +289,7 @@ export function createPluginRoutes({
       /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/people$/u,
       (request, [pluginId]) => {
         enforceRead(contractCaller(request, "1.3"), "plugin-people");
-        const entry = plugins.getInstalledPlugin(pluginId);
-        if (entry === null) {
-          const error = refusal("unknown_plugin", [pluginId], "This plugin is not installed.");
-          throw new RequestError(apiErrorHttpStatus(error), error);
-        }
+        const entry = installedPlugin(pluginId);
         const people = accounts.people().map(({ user, lastSeenAt }) => ({
           user,
           ...(lastSeenAt && { lastSeenAt }),
@@ -289,6 +297,23 @@ export function createPluginRoutes({
           ...setupOf(user.userId, entry),
         }));
         return [200, { pluginId, people }];
+      },
+    ],
+    [
+      "POST",
+      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/check$/u,
+      async (request, [pluginId]) => {
+        const body = await readJson(request);
+        ownerOf(contractCaller(request, "1.3"));
+        if (!isApiValue("PluginCheckRequest", body)) throw malformed("Send a PluginCheckRequest: { target }.");
+        installedPlugin(pluginId);
+        const refuse = (error) => new RequestError(apiErrorHttpStatus(error), error);
+        if (!checks.declaresCheck(pluginId)) throw refuse({ code: "unknown_operation", message: "This plugin declares no check." });
+        const { target } = body;
+        const { error, result } = await checks.check(target, pluginId);
+        if (error) throw refuse(error);
+        const agent = agents.getControllerModel().agents.find(({ agentId }) => agentId === target.agentId);
+        return [200, { target: agent ? labeledAgentTarget(agent) : target, result }];
       },
     ],
     ["GET", /^plugin-catalog$/u, catalog.list],

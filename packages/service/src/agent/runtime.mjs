@@ -12,6 +12,7 @@ import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
 import { createPairingPolicy, createSafeFetch } from "../extensions/transport.mjs";
 import { connectionFailure } from "../plugins/connections.mjs";
 import { createAgentPackageStore } from "../plugins/manager.mjs";
+import { runCheck } from "../runtime/check.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
@@ -647,6 +648,36 @@ export async function startAgent(
       })();
     };
 
+    /** Why this Agent runs nothing for a dispatch or a check, or null when it does. */
+    const whyRefused = (message) => {
+      if (message.agentId !== enrollment.agentId) return "wrong_agent";
+      if (message.environmentId !== enrollment.approvedEnvironmentId) return "wrong_server";
+      if (!conn.activePlugins.has(pluginVersionKey(message.plugin))) return "not_assigned";
+      const { state, environmentId } = serverSessions.observation();
+      return state !== "confirmed" || environmentId !== enrollment.approvedEnvironmentId ? "server_not_confirmed" : null;
+    };
+
+    /** Answers what is left to do on this host for a plugin. Only the operation that its manifest names as its check runs. */
+    const answerCheck = async (message) => {
+      const { invocationId, plugin, operation } = message;
+      const backend = packageStore.resolveBackend(plugin.pluginId, plugin.version);
+      const refused = whyRefused(message) ?? (backend?.manifest.backend.check === operation ? null : "not_assigned");
+      const answer = (outcome) => {
+        if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) conn.sendFrame({ type: "check_result", invocationId, outcome });
+      };
+      if (refused !== null) {
+        const reason = refused === "server_not_confirmed" ? "server_unconfirmed" : "not_assigned";
+        return answer({ error: { code: "unavailable", reason, target: { kind: "server", environmentId: message.environmentId }, message: `The Agent refused the check (${refused}).` } });
+      }
+      const target = { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId };
+      const running = runCheck(workerHost, { invocationId, pluginId: plugin.pluginId, backend, target }).catch(() => ({ error: { code: "backend_failed", message: "The plugin backend failed." } }));
+      // It stops with every other worker when the Agent is revoked, or loses its server or the connection.
+      conn.invocations.set(invocationId, { finishedPromise: running, triggerStop: (reason) => workerHost.interrupt(invocationId, reason) });
+      const outcome = await running;
+      conn.invocations.delete(invocationId);
+      answer(outcome);
+    };
+
     conn.handshakeTimer = setTimeout(() => {
       if (conn.phase !== "reconciled" && conn.phase !== "closed") {
         ws.terminate();
@@ -987,17 +1018,7 @@ export async function startAgent(
           return;
         }
         case "dispatch": {
-          const obs = serverSessions.observation();
-          const reason =
-            message.agentId !== enrollment.agentId
-              ? "wrong_agent"
-              : message.environmentId !== enrollment.approvedEnvironmentId
-                ? "wrong_server"
-                : !conn.activePlugins.has(pluginVersionKey(message.plugin))
-                  ? "not_assigned"
-                  : obs.state !== "confirmed" || obs.environmentId !== enrollment.approvedEnvironmentId
-                    ? "server_not_confirmed"
-                    : null;
+          const reason = whyRefused(message);
           if (reason !== null) {
             conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason });
             return;
@@ -1005,6 +1026,8 @@ export async function startAgent(
           runDispatchedInvocation(message);
           return;
         }
+        case "check":
+          return answerCheck(message);
         case "host_perform": {
           const inv = conn.invocations.get(message.invocationId);
           inv?.onHostPerform(message.requestId, message.authorization);

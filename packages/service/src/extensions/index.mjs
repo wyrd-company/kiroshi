@@ -14,6 +14,7 @@ import { createAccounts } from "./accounts.mjs";
 import { createPluginAdding, takeBackUnfinished } from "./adding.mjs";
 import { AGENT_WS_PATH, createAgents } from "./agents.mjs";
 import { createApi } from "./api.mjs";
+import { createPluginChecks } from "./checks.mjs";
 import { createConfiguration } from "./configuration.mjs";
 import { createControllerUi } from "./controller-ui.mjs";
 import { createEvents, EVENTS_PATH } from "./events.mjs";
@@ -175,6 +176,7 @@ export function createExtensions({
   });
   const npm = createNpmCatalog({ clock });
   const updates = createPluginUpdates({ plugins, npm, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
+  const checks = createPluginChecks({ plugins, agents, workerHost: controllerWorkerHost, changed: (pluginId) => events.notifyPluginChanged(pluginId, "check_changed"), log });
   const unsubPlugins = plugins.onPluginChanged((pluginId, change) => events.notifyPluginChanged(pluginId, change));
   const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
     events.notifyAvailabilityChanged(null, { force: true });
@@ -207,6 +209,7 @@ export function createExtensions({
     plugins,
     npm,
     updates,
+    checks,
     adding,
     dispatcher,
     connections,
@@ -283,6 +286,7 @@ export function createExtensions({
       unsubTrustAvailability?.();
       unsubPlugins();
       updates.close();
+      checks.close();
       triggers.close();
       jobs.close();
       dispatcher.close();

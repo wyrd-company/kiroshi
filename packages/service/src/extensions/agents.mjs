@@ -153,6 +153,7 @@ export function createAgents({
   let pluginsBridge = null;
   let dispatcherBridge = null;
   const assignmentListeners = new Set();
+  const activeListeners = new Set();
   const reportListeners = new Set();
 
   // The Agent of this installation shares its account with the Controller, so its code can read both stores.
@@ -316,6 +317,45 @@ export function createAgents({
     return entries;
   };
 
+  /** Tells who listens that a plugin may have become active on a target, or have stopped being active while an Agent stays connected. */
+  const activeChanged = () => {
+    for (const listener of activeListeners) listener();
+  };
+
+  /** The live connection that takes work for a plugin's version on a target, with its Agent, or the reason none does. */
+  const connectionFor = (target, plugin) => {
+    const refuse = (reason, message) => ({ error: { code: "unavailable", reason, target: { kind: "server", environmentId: target.environmentId }, message } });
+    const agent = findStored(target.agentId);
+    if (!agent || agent.state !== "approved" || agent.server.environmentId !== target.environmentId) {
+      return refuse(agent?.state === "revoked" ? "agent_revoked" : "no_agent", "No approved Agent is registered for this server.");
+    }
+    const conn = connections.get(agent.agentId);
+    const rt = getRuntime(agent.agentId);
+    if (!conn || conn.socket.readyState !== conn.socket.OPEN) {
+      return refuse("agent_disconnected", "The server's Kiroshi Agent is disconnected.");
+    }
+    if (conn.phase !== "reconciled") {
+      return refuse("reconciling", "The server's Kiroshi Agent is still reconciling.");
+    }
+    if (conn.revoking) {
+      return refuse("agent_revoked", "The server's Kiroshi Agent was revoked.");
+    }
+    if (rt.serverState !== "confirmed") {
+      const reason = rt.serverState === "changed" ? "server_changed" : rt.serverState === "unavailable" ? "server_unavailable" : "server_unconfirmed";
+      return refuse(reason, "The server alongside this Kiroshi Agent is not confirmed.");
+    }
+    const pvKey = pluginVersionKey(plugin);
+    const currentEntry = conn.sentAssignment.find((entry) => pluginVersionKey(entry) === pvKey);
+    const ackedEntry = conn.acknowledgedAssignment.some((entry) => pluginVersionKey(entry) === pvKey);
+    if (!currentEntry || !ackedEntry || !conn.activePlugins.has(pvKey)) {
+      return refuse(currentEntry ? "reconciling" : "not_assigned", "This plugin version is not active on the target Agent.");
+    }
+    if (!currentEntry.reachConfirmed) {
+      return refuse("exposure_unconfirmed", "This plugin's reach on the target Agent awaits owner confirmation.");
+    }
+    return { agent, conn, rt };
+  };
+
   /** Pushes updated assignments to connected, reconciled Agents whose effective assignment changed. */
   const syncConnectedAgents = () => {
     recomputeControllerActive();
@@ -342,6 +382,7 @@ export function createAgents({
         listener(snapshot);
       } catch {}
     }
+    activeChanged();
   };
 
   const wsServer = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
@@ -386,6 +427,7 @@ export function createAgents({
       acknowledgedAssignment: [],
       activePlugins: new Set(),
       invocations: new Map(), // invocationId -> remote invocation state
+      checks: new Map(), // invocationId -> what takes the answer
       expectedEndPairings: new Set(),
       heldPairings: new Set(),
       pendingPairs: new Map(), // pairingId -> { resolve, reject, timer }
@@ -489,11 +531,15 @@ export function createAgents({
           pending.reject(new PairingError(503, "unavailable", "The server alongside this Agent became unavailable.", { reason: "server_unavailable", target: { kind: "server", environmentId: agent.server.environmentId } }));
         }
         eventsBridge?.notifyAvailabilityChanged?.();
+        activeChanged();
       }
       if (observation.state === "confirmed" && observation.environmentId === agent.server.environmentId) {
         for (const waiter of [...conn.confirmWaiters]) waiter();
         // Forced for the people whose windows wait to connect this server.
-        if (!wasConfirmed) eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+        if (!wasConfirmed) {
+          eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+          activeChanged();
+        }
       }
     };
 
@@ -829,6 +875,7 @@ export function createAgents({
         }
         // Forced so an owner's open Agents page shows a newly approved Agent connecting even before it runs any plugin.
         eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
+        activeChanged();
         log("agent-reconciled", { agentId: agent.agentId, revision: message.revision, serverState: rt.serverState, active: message.active.length });
         return;
       }
@@ -853,6 +900,7 @@ export function createAgents({
           conn.activePlugins = new Set(message.active.map(pluginVersionKey));
           saveAgents();
           eventsBridge?.notifyAvailabilityChanged?.();
+          activeChanged();
           log("agent-assignment-ack", { agentId: agent.agentId, revision: message.revision, active: message.active.length });
           return;
         }
@@ -904,6 +952,10 @@ export function createAgents({
           router = endInvocation(router, message.invocationId);
           inv?.onTerminated(message.progress);
           checkRevokeDone();
+          return;
+        }
+        case "check_result": {
+          conn.checks.get(message.invocationId)?.(message.outcome);
           return;
         }
         case "paired": {
@@ -1000,6 +1052,9 @@ export function createAgents({
       for (const [invocationId, inv] of [...conn.invocations.entries()]) {
         conn.invocations.delete(invocationId);
         inv.onConnectionLost();
+      }
+      for (const answer of [...conn.checks.values()]) {
+        answer({ error: { code: "unavailable", reason: "agent_disconnected", target: { kind: "server", environmentId: conn.environmentId }, message: "The server's Kiroshi Agent disconnected during the check." } });
       }
       for (const [requestId, pending] of [...conn.pendingThreadOps.entries()]) {
         conn.pendingThreadOps.delete(requestId);
@@ -1398,34 +1453,9 @@ export function createAgents({
         }),
       });
 
-      const agent = findStored(target.agentId);
-      if (!agent || agent.state !== "approved" || agent.server.environmentId !== target.environmentId) {
-        return failNow(agent?.state === "revoked" ? "agent_revoked" : "no_agent", "No approved Agent is registered for this server.");
-      }
-      const conn = connections.get(agent.agentId);
-      const rt = getRuntime(agent.agentId);
-      if (!conn || conn.socket.readyState !== conn.socket.OPEN) {
-        return failNow("agent_disconnected", "The server's Kiroshi Agent is disconnected.");
-      }
-      if (conn.phase !== "reconciled") {
-        return failNow("reconciling", "The server's Kiroshi Agent is still reconciling.");
-      }
-      if (conn.revoking) {
-        return failNow("agent_revoked", "The server's Kiroshi Agent was revoked.");
-      }
-      if (rt.serverState !== "confirmed") {
-        const reason = rt.serverState === "changed" ? "server_changed" : rt.serverState === "unavailable" ? "server_unavailable" : "server_unconfirmed";
-        return failNow(reason, "The server alongside this Kiroshi Agent is not confirmed.");
-      }
-      const pvKey = pluginVersionKey(plugin);
-      const currentEntry = conn.sentAssignment.find((entry) => pluginVersionKey(entry) === pvKey);
-      const ackedEntry = conn.acknowledgedAssignment.some((entry) => pluginVersionKey(entry) === pvKey);
-      if (!currentEntry || !ackedEntry || !conn.activePlugins.has(pvKey)) {
-        return failNow(currentEntry ? "reconciling" : "not_assigned", "This plugin version is not active on the target Agent.");
-      }
-      if (!currentEntry.reachConfirmed) {
-        return failNow("exposure_unconfirmed", "This plugin's reach on the target Agent awaits owner confirmation.");
-      }
+      const ready = connectionFor(target, plugin);
+      if (ready.error) return failNow(ready.error.reason, ready.error.message);
+      const { agent, conn, rt } = ready;
       if (conn.protocol !== null && !protocolDefinesCallerKind(conn.protocol, caller.kind)) {
         return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which does not support ${caller.kind} invocations.`);
       }
@@ -1649,6 +1679,44 @@ export function createAgents({
       return { stop: inv.stop, promise };
     },
 
+    /**
+     * Asks an Agent of a protocol with checks to run the operation that a plugin's manifest names as its
+     * `check`. Answers what the operation returned or the error it ended with, at the latest at `deadlineAt`.
+     */
+    askCheck({ target, plugin, operation, deadlineAt }) {
+      const { error, conn } = connectionFor(target, plugin);
+      if (error) return Promise.resolve({ error });
+      const invocationId = `check-${randomUUID()}`;
+      ({ router } = dispatchTo(router, target.agentId, invocationId));
+      return new Promise((resolve) => {
+        const answer = (outcome) => {
+          clearTimeout(timer);
+          conn.checks.delete(invocationId);
+          router = endInvocation(router, invocationId);
+          resolve(outcome);
+        };
+        // An answer that comes later still is discarded, as one to an unknown invocation.
+        const timer = setTimeout(() => answer({ error: timeoutError() }), deadlineAt - Date.now()).unref();
+        conn.checks.set(invocationId, answer);
+        conn.sendFrame({
+          type: "check",
+          invocationId,
+          agentId: target.agentId,
+          environmentId: target.environmentId,
+          revision: conn.acknowledgedRevision,
+          plugin,
+          operation,
+          deadlineAt: new Date(deadlineAt).toISOString(),
+        });
+      });
+    },
+
+    /** An Agent's live connection and the protocol version it speaks, or undefined when it has none. */
+    connectionOf(agentId) {
+      const conn = connections.get(agentId);
+      return conn && { connectionId: conn.connectionId, protocol: conn.protocol };
+    },
+
     /** Returns the approved Agent record for `environmentId`, or null. */
     approvedForServer(environmentId) {
       const agent = approvedForServer(environmentId);
@@ -1798,6 +1866,12 @@ export function createAgents({
     onAssignmentChanged(listener) {
       assignmentListeners.add(listener);
       return () => assignmentListeners.delete(listener);
+    },
+
+    /** Registers a listener invoked whenever a plugin may have become active on a target, or have stopped being active while an Agent stays connected. */
+    onActiveChanged(listener) {
+      activeListeners.add(listener);
+      return () => activeListeners.delete(listener);
     },
 
     /** Registers a listener invoked whenever an Agent delivers a journal or termination report. */
