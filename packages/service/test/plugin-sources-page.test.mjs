@@ -129,6 +129,32 @@ test("an owner adds an organization from its address and one of its plugins, and
   await window.says("Robot Links 1.1.0 is installed");
 });
 
+test("the page shows the plugin that the package holds, and says so when the list showed another", async (t) => {
+  const window = await start(t);
+  await window.addOrganization();
+  await window.says("Robot Links");
+  // The same version again with another plugin in it, while the Controller still has what it read before.
+  window.publish("1.0.0", { pluginId: "acme.tools", manifest: { configuration: { title: "Robot Tools", settings: {} } } });
+  await window.go(`${ADD}/github:acme-robotics/${NAME}`);
+  await window.says("Look at this once more", "The list showed Robot Links 1.0.0 (example.links) here. The package now holds Robot Tools 1.0.0 (acme.tools), and so does this page. Nothing was added yet.");
+  assert.equal(window.byId("page-title").textContent, "Robot Tools");
+  assert.equal(window.find("button", "Add Robot Links"), undefined);
+  assert.equal(window.sent.some(({ path }) => path === "plugins/add"), false);
+  window.press("Add Robot Tools");
+  await window.says("Robot Tools is added");
+  assert.equal(location.pathname, "/controller/plugins/acme.tools");
+
+  // Another plugin that is installed already has its own page.
+  window.publish("1.0.0", { name: "@acme-robotics/more", pluginId: "acme.more" });
+  window.later();
+  await window.go(ADD);
+  await window.says("Robot Links");
+  window.publish("1.0.0", { name: "@acme-robotics/more", pluginId: "acme.tools" });
+  await window.go(`${ADD}/github:acme-robotics/@acme-robotics/more`);
+  await window.says("Another package is installed as acme.tools");
+  assert.equal(window.find("button", "Add"), undefined);
+});
+
 test("the page says which source fails, takes another token for it, and lists the others", async (t) => {
   const window = await start(t);
   await window.addOrganization();

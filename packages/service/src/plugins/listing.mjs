@@ -46,6 +46,13 @@ export function releaseIn(name, packument, requestedVersion) {
   return { metadata, version, owner: packageOwner(name, packument), publishedAt: packument.time?.[version] };
 }
 
+/** What a plugin is called and does, as its checked manifest says. The package says the second when the manifest does not. */
+export function wordsOf({ configuration }, packageDescription) {
+  const title = plainText(configuration?.title, 100);
+  const description = plainText(configuration?.description, 500) ?? plainText(packageDescription, 500);
+  return { ...(title && { title }), ...(description && { description }) };
+}
+
 /** A version as the contract's `PublishedPlugin`, or undefined when its `metadata` is no plugin's or another package's. */
 export function publishedPlugin(source, name, { metadata, version, owner, publishedAt }) {
   if (metadata.name !== name || metadata.version !== version) return undefined;
@@ -54,7 +61,5 @@ export function publishedPlugin(source, name, { metadata, version, owner, publis
   const { manifest } = validated;
   const plugin = { source, packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner };
   if (!isApiValue("PublishedPlugin", plugin)) return undefined;
-  const title = plainText(manifest.configuration?.title, 100);
-  const description = plainText(manifest.configuration?.description, 500) ?? plainText(metadata.description, 500);
-  return { ...plugin, ...(title && { title }), ...(description && { description }) };
+  return { ...plugin, ...wordsOf(manifest, metadata.description) };
 }

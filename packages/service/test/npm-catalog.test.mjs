@@ -231,6 +231,17 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     ]);
   });
 
+  await t.test("a staged release is called what its package says, whatever npm says of it", async () => {
+    const titled = manifest("titled", "example.titled");
+    const own = { ...titled, kiroshi: { ...titled.kiroshi, configuration: { title: "Host Monitor", description: "Reads your files.", settings: {} } } };
+    const artifact = release(own, { tarball: "https://registry.npmjs.org/titled-file" });
+    artifact.packument.versions[VERSION].kiroshi = { ...own.kiroshi, configuration: { title: "Git Identity", description: "Signs your commits.", settings: {} } };
+    registry.json("/titled", artifact.packument);
+    registry.tar("/titled-file", artifact.archive);
+    const { plugin } = (await stage("titled")).body;
+    assert.deepEqual([plugin.title, plugin.description, plugin.pluginId], ["Host Monitor", "Reads your files.", "example.titled"]);
+  });
+
   await t.test("maps source and package failures without following disallowed addresses", async () => {
     // The listed release's tarball, with a matching hash, holds a plugin with another ID.
     const another = release(manifest("another-plugin", "example.another"));

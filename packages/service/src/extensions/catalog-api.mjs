@@ -1,6 +1,7 @@
 import { acceptsVersion, API_VERSION, API_VERSION_HEADER, comparePackageVersions, definesPluginRequest, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
+import { wordsOf } from "../plugins/listing.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
 import { GITHUB, isNpmPackageName, NPM, NPM_REGISTRY, PackageSourceError, sourceOf } from "../plugins/sources.mjs";
 
@@ -56,12 +57,12 @@ export function createCatalogApi({ sources, adding, plugins, peopleUsing, authen
   /** Stages a version from a source and answers the part that adding and updating it share. A package that must hold a certain plugin is refused when it holds another. */
   async function stageFrom(source, user, packageName, version, pluginId) {
     let staged;
-    let plugin;
+    let release;
     try {
       const catalog = sources.catalogOf(source);
       if (!catalog) throw new PackageSourceError("unknown_source", `\`${organizationOf(source)}\` is none of the sources that plugins come from.`);
-      const release = await catalog.get(packageName, version);
-      plugin = release.plugin;
+      release = await catalog.get(packageName, version);
+      const { plugin } = release;
       if (pluginId !== undefined && plugin.pluginId !== pluginId) throw new PackageSourceError("invalid_package", "That version holds another plugin.");
       const from = isOrganization(source) ? { kind: "github-organization", organization: organizationOf(source) } : { kind: "public-registry", registryUrl: NPM_REGISTRY };
       const published = { owner: plugin.owner, ...(plugin.repository && { repository: plugin.repository }) };
@@ -76,6 +77,9 @@ export function createCatalogApi({ sources, adding, plugins, peopleUsing, authen
     }
 
     const { stagedId, manifest, exposure } = staged;
+    // The package is what gets installed, so it says what the plugin is called, whatever its source says of it.
+    const { title: _title, description: _description, ...published } = release.plugin;
+    const plugin = { ...published, ...wordsOf(manifest, release.metadata.description) };
     const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
     return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }), access: manifest.access };
   }

@@ -362,12 +362,17 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     };
     const refused = (error) => (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
 
+    const calls = (one) => `${nameOf(one)} ${one.version} (${one.pluginId})`;
+
     async function stage() {
-      const { version } = plugin;
-      const answer = await request("plugins/stage", { method: "POST", body: { source, packageName, version } });
+      const shown = plugin;
+      const answer = await request("plugins/stage", { method: "POST", body: { source, packageName, version: shown.version } });
       staged = answer.ok ? answer.body : null;
       form = null;
-      if (staged === null) notice = refused(errorOf(answer));
+      if (staged === null) return void (notice = refused(errorOf(answer)));
+      // From here on the page says what the checked package says, which is what gets installed.
+      plugin = staged.plugin;
+      if (calls(plugin) !== calls(shown)) notice = box("warning", "Look at this once more", `The list showed ${calls(shown)} here. The package now holds ${calls(plugin)}, and so does this page. Nothing was added yet.`);
     }
 
     async function readOnce() {
