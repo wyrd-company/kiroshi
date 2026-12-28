@@ -529,7 +529,13 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         for (const [id] of saved) {
           const current = drafts[id];
           if (originalDrafts[id] && !current) continue;
-          drafts[id] = { edit: current?.edit ?? NO_EDIT, message: result.message, conflicts: result.conflicts ? ownConflicts(id, result.conflicts) : (current?.conflicts ?? []) };
+          const edit = current?.edit ?? NO_EDIT;
+          // A revision reload already refreshed the suggestions. An empty edit has nothing to retry.
+          if (result.code === "revision_conflict" && isEmptyEdit(edit)) {
+            delete drafts[id];
+            continue;
+          }
+          drafts[id] = { edit, message: result.message, conflicts: result.conflicts ? ownConflicts(id, result.conflicts) : (current?.conflicts ?? []) };
         }
         emit({ drafts });
       });

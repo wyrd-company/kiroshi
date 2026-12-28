@@ -707,6 +707,79 @@ it("adds, renames and removes a row in an object with named text entries", async
   await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({}));
 });
 
+it("keeps a refused rename on its original entry when the earlier entry is removed", async () => {
+  await signInWithIdentity();
+  Object.assign(identityValues()!, { aliases: { "old-org": "old@x.y", "my-org": "my@x.y", contoso: "contoso@x.y" } });
+  await using screen = await openSettings(IDENTITY_PATH);
+  const hosts = screen.getByRole("textbox", { name: "Owner or host", exact: true });
+  const myHost = hosts.nth(1);
+  await expect.element(myHost).toHaveValue("my-org");
+  const original = myHost.element();
+  await myHost.fill("old-org");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Use a different name. This one is already in the list.")).toBeVisible();
+  await screen.getByRole("button", { name: "Remove old-org from Email overrides" }).first().click();
+  await expect.element(hosts.first()).toHaveValue("old-org");
+  expect(hosts.first().element()).toBe(original);
+  await expect.element(hosts.nth(1)).toHaveValue("contoso");
+  await hosts.first().click();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({ "old-org": "my@x.y", contoso: "contoso@x.y" }));
+  await expect.element(hosts.first()).toHaveFocus();
+});
+
+it("keeps an unfinished new entry when an earlier entry is removed", async () => {
+  await signInWithIdentity();
+  Object.assign(identityValues()!, { aliases: { "old-org": "old@x.y", contoso: "contoso@x.y" } });
+  await using screen = await openSettings(IDENTITY_PATH);
+  await screen.getByRole("button", { name: "Add an entry to Email overrides" }).click();
+  const host = screen.getByRole("textbox", { name: "Owner or host", exact: true }).last();
+  const email = screen.getByRole("textbox", { name: "Email", exact: true }).last();
+  const original = host.element();
+  await host.fill("new-org");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Enter a value for “Email”.")).toBeVisible();
+  await screen.getByRole("button", { name: "Remove old-org from Email overrides" }).click();
+  await expect.element(host).toHaveValue("new-org");
+  expect(host.element()).toBe(original);
+  await email.fill("new@x.y");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(identityValues()?.aliases).toEqual({ contoso: "contoso@x.y", "new-org": "new@x.y" }));
+  expect(host.element()).toBe(original);
+  await expect.element(email).toHaveFocus();
+});
+
+it("keeps grouped controls with their item when an earlier item is removed", async () => {
+  await signInWithIdentity();
+  Object.assign(identityValues()!, { projects: [{ project: "Retired" }, { project: "Storefront", retries: 2 }] });
+  await using screen = await openSettings(IDENTITY_PATH);
+  const original = screen.getByRole("textbox", { name: "Retries, item 2" });
+  await expect.element(original).toHaveValue("2");
+  const input = original.element();
+  await original.fill("not a number");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText(/Enter a whole number/)).toBeVisible();
+  await screen.getByRole("button", { name: "Remove item 1 from Projects" }).click();
+  const remaining = screen.getByRole("textbox", { name: "Retries, item 1" });
+  await expect.element(remaining).toHaveValue("2");
+  expect(remaining.element()).toBe(input);
+  await expect.element(screen.getByText(/Enter a whole number/)).toBeVisible();
+  await vi.waitFor(() => expect(identityValues()?.projects).toEqual([{ project: "Storefront", retries: 2 }]));
+});
+
+it("removes only the selected occurrence of a repeated scalar item", async () => {
+  await signInWithIdentity();
+  Object.assign(identityValues()!, { topics: ["Build", "Build", "Deploy"] });
+  await using screen = await openSettings(IDENTITY_PATH);
+  const entries = screen.getByRole("button", { name: "Remove Build", exact: true });
+  await expect.element(entries.last()).toBeVisible();
+  const second = entries.last().element();
+  await entries.first().click();
+  await vi.waitFor(() => expect(identityValues()?.topics).toEqual(["Build", "Deploy"]));
+  await expect.element(entries.first()).toBeVisible();
+  expect(entries.first().element()).toBe(second);
+});
+
 it("edits scalar members in each array item as a group and removes only the chosen item", async () => {
   await signInWithIdentity();
   await using screen = await openSettings(IDENTITY_PATH);
@@ -779,6 +852,23 @@ it("keeps an untouched suggestion out of the draft after a revision conflict", a
   await expect.element(name).toHaveValue("Ana Rivera");
   await save.click();
   await vi.waitFor(() => expect(identityValues()).toMatchObject({ name: "Ana Rivera", email: "ana@example.com" }));
+});
+
+it("closes the suggestion save form when another window saved every suggested setting", async () => {
+  await signInWithIdentity();
+  await using screen = await openSettings(IDENTITY_PATH);
+  const name = screen.getByRole("textbox", { name: "Name", exact: true });
+  const email = screen.getByRole("textbox", { name: "Default email" });
+  const save = screen.getByRole("button", { name: "Save changes", exact: true });
+  await expect.element(name).toHaveValue("Ana Lee");
+  Object.assign(identityValues()!, { name: "Ana Rivera", email: "ana@work.example" });
+  controller.world.revision += 1;
+  await save.click();
+  await expect.element(name).toHaveValue("Ana Rivera");
+  await expect.element(email).toHaveValue("ana@work.example");
+  await expect.element(save).not.toBeInTheDocument();
+  expect(screen.container.querySelector("[data-kiroshi-draft]")).toBeNull();
+  expect(writes()).toHaveLength(1);
 });
 
 it("names and marks only the refused member of the second item", async () => {

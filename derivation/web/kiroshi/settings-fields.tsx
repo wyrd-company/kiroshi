@@ -175,28 +175,72 @@ function ItemPicker({ label, choices, disabled, invalid, onAdd }: Pick<FieldProp
   );
 }
 
+interface CollectionRow<Value> {
+  readonly id: number;
+  readonly value: Value;
+}
+
+/** Keep local input state with its row through edits and through a fresh Controller response. */
+function useCollectionRows<Value>(source: unknown, values: readonly Value[], identify: (value: Value) => string) {
+  const [tracked, setTracked] = useState(() => ({
+    source,
+    rows: values.map((value, id): CollectionRow<Value> => ({ id, value })),
+    nextId: values.length,
+  }));
+  let rows = tracked.rows;
+  if (source !== tracked.source) {
+    const byValue = new Map<string, CollectionRow<Value>[]>();
+    // Match repeated items in their original order. A changed external value gets a fresh row.
+    for (const row of rows.toReversed()) {
+      const key = identify(row.value);
+      const matches = byValue.get(key);
+      if (matches) matches.push(row);
+      else byValue.set(key, [row]);
+    }
+    let nextId = tracked.nextId;
+    rows = values.map((value) => ({ id: byValue.get(identify(value))?.pop()?.id ?? nextId++, value }));
+    setTracked({ source, rows, nextId });
+  }
+
+  return {
+    rows,
+    allocate() {
+      setTracked((current) => ({ ...current, nextId: current.nextId + 1 }));
+      return tracked.nextId;
+    },
+    track(source: unknown, rows: CollectionRow<Value>[]) {
+      setTracked((current) => ({ ...current, source, rows }));
+    },
+  };
+}
+
 /** A list in its own order: known values come from a picker, others are typed. */
 function ListField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
   const { type, enum: choices } = schema.items!;
-  const items = Array.isArray(value) ? value : [];
+  const { rows, allocate, track } = useCollectionRows<unknown>(value, Array.isArray(value) ? value : [], JSON.stringify);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const change = (next: CollectionRow<unknown>[]) => {
+    const values = next.map((row) => row.value);
+    track(values, next);
+    onChange(values);
+  };
+  const addItem = (value: unknown) => change([...rows, { id: allocate(), value }]);
   const add = () => {
     const parsed = parseScalar(type, text);
     if ("error" in parsed || text === "") return setError("error" in parsed ? parsed.error : "Enter a value to add.");
     setError(null);
     setText("");
-    onChange([...items, parsed.value]);
+    addItem(parsed.value);
   };
   return (
     <div className="space-y-2 pb-2">
-      {items.length > 0 ? (
+      {rows.length > 0 ? (
         <ul aria-label={label} className="flex flex-wrap gap-1.5">
-          {items.map((item, index) => (
-            // Items can repeat, so their position is part of what identifies them.
-            <li key={`${index}:${show(item)}`} className="flex items-center gap-1 rounded-md border bg-muted/40 ps-2 text-xs">
+          {rows.map(({ id, value: item }) => (
+            <li key={id} className="flex items-center gap-1 rounded-md border bg-muted/40 ps-2 text-xs">
               <span className="max-w-64 truncate">{show(item)}</span>
-              <Button size="icon-micro" variant="ghost-muted" disabled={disabled} aria-label={`Remove ${show(item)}`} onClick={() => onChange(items.filter((_, position) => position !== index))}>
+              <Button size="icon-micro" variant="ghost-muted" disabled={disabled} aria-label={`Remove ${show(item)}`} onClick={() => change(rows.filter((row) => row.id !== id))}>
                 <XIcon className="size-3" />
               </Button>
             </li>
@@ -204,7 +248,7 @@ function ListField({ label, schema, value, disabled, invalid, onChange }: FieldP
         </ul>
       ) : null}
       {choices ? (
-        <ItemPicker label={label} choices={choices} disabled={disabled} invalid={invalid} onAdd={(item) => onChange([...items, item])} />
+        <ItemPicker label={label} choices={choices} disabled={disabled} invalid={invalid} onAdd={addItem} />
       ) : (
         <form
           className="flex max-w-sm gap-2"
@@ -346,38 +390,40 @@ function EntryRow({ names, entry, label, disabled, invalid, rename, remove }: {
 
 function EntriesField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
   const names = schema.entries!;
-  const entries = Object.entries(record(value));
-  const [adding, setAdding] = useState(false);
-  const rename = (previous: string | undefined, key: string, text: string): boolean => {
-    if (key !== previous && entries.some(([name]) => name === key)) return false;
-    const row = [key, text] as const;
-    const next = previous === undefined ? [...entries, row] : entries.map((entry) => entry[0] === previous ? row : entry);
-    onChange(Object.fromEntries(next), refusesText({ type: "string", ...(names.value.format && { format: names.value.format }) }, text));
+  const { rows, allocate, track } = useCollectionRows(value, Object.entries(record(value)), ([key]) => key);
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const change = (next: CollectionRow<[string, unknown]>[], stage?: boolean) => {
+    const values = Object.fromEntries(next.map((row) => row.value));
+    track(values, next);
+    onChange(values, stage);
+  };
+  const rename = (id: number, name: string, text: string): boolean => {
+    if (rows.some((row) => row.id !== id && row.value[0] === name)) return false;
+    const updated: CollectionRow<[string, unknown]> = { id, value: [name, text] };
+    const next = id === pendingId ? [...rows, updated] : rows.map((row) => row.id === id ? updated : row);
+    change(next, refusesText({ type: "string", ...(names.value.format && { format: names.value.format }) }, text));
+    if (id === pendingId) setPendingId(null);
     return true;
   };
   return (
     <div className="space-y-3 pb-2">
-      {(adding ? [...entries, undefined] : entries).map((entry, index) => (
+      {(pendingId === null ? rows : [...rows, { id: pendingId, value: undefined }]).map(({ id, value: entry }) => (
         <EntryRow
-          key={index}
+          key={id}
           names={names}
           entry={entry}
           label={label}
           disabled={disabled}
           invalid={invalid}
-          rename={(key, text) => {
-            if (!rename(entry?.[0], key, text)) return false;
-            if (entry === undefined) setAdding(false);
-            return true;
-          }}
+          rename={(key, text) => rename(id, key, text)}
           remove={() => {
-            if (entry === undefined) setAdding(false);
-            else onChange(Object.fromEntries(entries.filter((_, at) => at !== index)));
+            if (id === pendingId) setPendingId(null);
+            else change(rows.filter((row) => row.id !== id));
           }}
         />
       ))}
-      {adding ? null : (
-        <Button type="button" size="sm" variant="outline" aria-label={`Add an entry to ${label}`} disabled={disabled} onClick={() => setAdding(true)}>
+      {pendingId !== null ? null : (
+        <Button type="button" size="sm" variant="outline" aria-label={`Add an entry to ${label}`} disabled={disabled} onClick={() => setPendingId(allocate())}>
           <PlusIcon /> Add an entry
         </Button>
       )}
@@ -393,16 +439,29 @@ function groupMember(conflict: Conflict): { key: string; index: number } | null 
 }
 
 function ItemGroupsField({ label, schema, value, disabled, conflicts = [], onChange }: FieldProps) {
-  const items: readonly unknown[] = Array.isArray(value) ? value : [];
+  const { rows, allocate, track } = useCollectionRows<unknown>(value, Array.isArray(value) ? value : [], JSON.stringify);
   const members = Object.entries(schema.items!.properties!);
-  const [adding, setAdding] = useState(false);
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const change = (next: CollectionRow<unknown>[], stage?: boolean) => {
+    const values = next.map((row) => row.value);
+    track(values, next);
+    onChange(values, stage);
+  };
   return (
     <div className="space-y-3 pb-2">
-      {(adding ? [...items, {}] : items).map((item, index) => {
-        const pending = index === items.length;
+      {(pendingId === null ? rows : [...rows, { id: pendingId, value: {} }]).map(({ id, value: item }, index) => {
+        const pending = id === pendingId;
         const fields = record(item);
+        const update = (value: unknown, stage?: boolean) => {
+          if (pending) {
+            change([...rows, { id, value }], true);
+            setPendingId(null);
+          } else {
+            change(rows.map((row) => row.id === id ? { id, value } : row), stage);
+          }
+        };
         return (
-          <fieldset key={index} className="min-w-0 space-y-2 rounded-md border p-2.5">
+          <fieldset key={id} className="min-w-0 space-y-2 rounded-md border p-2.5">
             <legend className="px-1 text-xs font-medium">{`Item ${index + 1}`}</legend>
             {members.map(([key, rules]) => {
               const memberLabel = rules.title ?? key;
@@ -425,16 +484,8 @@ function ItemGroupsField({ label, schema, value, disabled, conflicts = [], onCha
                       value={Object.hasOwn(fields, key) ? fields[key] : undefined}
                       disabled={disabled}
                       invalid={problems.length > 0}
-                      onClear={() => onChange(items.with(index, Object.fromEntries(Object.entries(fields).filter(([member]) => member !== key))))}
-                      onChange={(next, stage) => {
-                        const updated = { ...fields, [key]: next };
-                        if (pending) {
-                          onChange([...items, updated], true);
-                          setAdding(false);
-                        } else {
-                          onChange(items.with(index, updated), stage);
-                        }
-                      }}
+                      onClear={() => update(Object.fromEntries(Object.entries(fields).filter(([member]) => member !== key)))}
+                      onChange={(next, stage) => update({ ...fields, [key]: next }, stage)}
                     />
                   </div>
                   <ConflictList conflicts={problems} />
@@ -442,15 +493,15 @@ function ItemGroupsField({ label, schema, value, disabled, conflicts = [], onCha
               );
             })}
             <Button type="button" size="sm" variant="ghost-muted" aria-label={`Remove item ${index + 1} from ${label}`} disabled={disabled} onClick={() => {
-              if (pending) setAdding(false);
-              else onChange(items.filter((_, at) => index !== at));
+              if (pending) setPendingId(null);
+              else change(rows.filter((row) => row.id !== id));
             }}>
               <XIcon className="size-4" /> Remove item
             </Button>
           </fieldset>
         );
       })}
-      <Button type="button" size="sm" variant="outline" aria-label={`Add an item to ${label}`} disabled={disabled || adding} onClick={() => setAdding(true)}>
+      <Button type="button" size="sm" variant="outline" aria-label={`Add an item to ${label}`} disabled={disabled || pendingId !== null} onClick={() => setPendingId(allocate())}>
         <PlusIcon /> Add an item
       </Button>
     </div>
