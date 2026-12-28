@@ -16,6 +16,7 @@ import { configReadResult } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { createSafeFetch } from "../extensions/transport.mjs";
+import { connectionFailure } from "./connections.mjs";
 import { createSharedStore } from "./shared-store.mjs";
 
 export const PLUGIN_STATE_FILE = "plugin-state.json";
@@ -44,7 +45,7 @@ export function createHostOperations({
   }
 
   const saveState = () => writeRecord(stateFile, stateStore);
-  const safeFetch = pairingPolicy ? createSafeFetch(pairingPolicy, { defaultTimeoutMs: 10_000 }) : null;
+  const safeFetch = pairingPolicy ? createSafeFetch(pairingPolicy.forConnections, { defaultTimeoutMs: 10_000 }) : null;
 
   const sanitizeError = (code, message, extra = {}) => ({
     error: {
@@ -109,11 +110,11 @@ export function createHostOperations({
       }
       const data = await response.json().catch(() => null);
       return { result: data };
-    } catch {
+    } catch (error) {
       if (signal?.aborted) return sanitizeError("cancelled", "The connection call was cancelled.");
       if (timeoutSignal.aborted) return sanitizeError("timeout", "The invocation deadline has passed.");
       // Never leak raw exception messages, stack traces, or credentials from upstream failures.
-      return sanitizeError("backend_failed", `External connection \`${authorization.connection}\` failed to answer.`);
+      return sanitizeError("backend_failed", connectionFailure(authorization.connection, error));
     }
   }
 

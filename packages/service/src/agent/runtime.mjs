@@ -10,6 +10,7 @@ import WebSocket from "ws";
 
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
 import { createPairingPolicy, createSafeFetch } from "../extensions/transport.mjs";
+import { connectionFailure } from "../plugins/connections.mjs";
 import { createAgentPackageStore } from "../plugins/manager.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
@@ -461,10 +462,10 @@ export async function startAgent(
           return { error: { code: "backend_failed", message: `External connection answered with status ${response.status}.` } };
         }
         return { result: await response.json().catch(() => null) };
-      } catch {
+      } catch (error) {
         if (signal?.aborted) return { error: { code: "cancelled", message: "The connection call was cancelled." } };
         if (timeoutSignal.aborted) return { error: { code: "timeout", message: "The invocation deadline has passed." } };
-        return { error: { code: "backend_failed", message: "External connection failed to answer." } };
+        return { error: { code: "backend_failed", message: connectionFailure(authorization.connection, error) } };
       }
     };
 

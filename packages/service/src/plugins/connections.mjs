@@ -21,6 +21,20 @@ export class HostOperationConfigError extends Error {
   }
 }
 
+/** Why Kiroshi calls an address for nobody, for the owner who enters it. */
+const NEVER_CALLED = {
+  destination_invalid: "This is no address of a service. Enter one such as https://issues.example.com.",
+  destination_unsafe: "Kiroshi never connects to this kind of address, such as a link-local one. Enter another address.",
+  destination_self: "This is the address of Kiroshi itself. Enter the address of the service.",
+};
+
+/** What a call answers when its connection failed. An owner reads from it when the address is what is wrong. */
+export function connectionFailure(name, error) {
+  const failed = `External connection \`${name}\` failed to answer.`;
+  if (!(error instanceof DestinationError)) return failed;
+  return error.reason === "redirect_not_allowed" ? `External connection \`${name}\` answered with a redirect, which Kiroshi does not follow.` : `The address of external connection \`${name}\` leads to where Kiroshi never connects.`;
+}
+
 /** Kiroshi 0.4.0 and earlier kept a connection's credential as its `bearerToken`. */
 const upgraded = ({ bearerToken, ...connection }) => (bearerToken ? { ...connection, credential: { value: bearerToken } } : connection);
 
@@ -109,19 +123,20 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
   const actionsOf = ({ name, pluginId, allowedActions }) => (pluginId === undefined ? allowedActions : (declaredBy(pluginId).get(name)?.actions ?? []));
 
   /**
-   * Validates destination URL against `pairingPolicy` when present.
+   * Checks a connection's address and returns it as it is saved. An owner's own choice allows any that
+   * `pairingPolicy` does not refuse in every case.
    */
   const checkDestination = (url) => {
     const parsed = URL.parse(String(url ?? ""));
     if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
-      throw malformed("Connection destination must be a valid http or https URL without embedded credentials.");
+      throw malformed("Enter an address that starts with http:// or https:// and has no name or password in it.");
     }
     if (pairingPolicy) {
       try {
-        pairingPolicy.authorizeUrl(parsed.href);
+        pairingPolicy.forConnections.authorizeUrl(parsed.href);
       } catch (error) {
         if (error instanceof DestinationError) {
-          throw new HostOperationConfigError(403, "denied", error.message, { reason: error.reason });
+          throw new HostOperationConfigError(403, "denied", NEVER_CALLED[error.reason], { reason: error.reason });
         }
         throw error;
       }

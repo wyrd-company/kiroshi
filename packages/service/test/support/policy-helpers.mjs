@@ -48,6 +48,7 @@ export async function startController({
   jobOptions = {},
   workerLimits = {},
   connectionExecutor = null,
+  resolver,
   clock = Date.now,
   stateDir = null,
   buildDir = null,
@@ -79,6 +80,7 @@ export async function startController({
     jobOptions,
     workerLimits,
     connectionExecutor,
+    resolver,
     clock,
     log: (event, fields) => events.push({ event, ...fields }),
   });

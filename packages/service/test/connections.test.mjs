@@ -2,7 +2,8 @@
 // kept, who can use it, and that nothing else gets to see it.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
@@ -241,13 +242,16 @@ export const resume = (...given) => {
 const filesBelow = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 
 /** A Controller with an owner, a member and two plugins that are on for both, and all that came out of it. */
-async function startWithPlugins({ stateDir, extraOptions = {} } = {}) {
+async function startWithPlugins({ stateDir, extraOptions = {}, resolver } = {}) {
   const asked = [];
   const answers = [];
-  const connectionExecutor = async ({ url, action, headers }) => {
-    asked.push([url, action, headers.authorization]);
-    return { items: ["ISSUE-1"] };
-  };
+  /** With a `resolver`, calls leave this process instead. */
+  const connectionExecutor = resolver
+    ? null
+    : async ({ url, action, headers }) => {
+        asked.push([url, action, headers.authorization]);
+        return { items: ["ISSUE-1"] };
+      };
   const servers = createFakeServers();
   servers.add("http://127.0.0.1:41811", "env-a");
   const controller = await startController({
@@ -255,8 +259,9 @@ async function startWithPlugins({ stateDir, extraOptions = {} } = {}) {
     provider,
     connector: servers.connector,
     stateDir,
-    extraOptions: { "pairing-origins": JSON.stringify(["https://tracker.example"]), ...extraOptions },
+    extraOptions,
     connectionExecutor,
+    resolver,
   });
   const sessionOf = async (user) => (provider.setUser(user), (await signIn(controller, provider)).done.body.session);
   const owner = await sessionOf({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
@@ -283,7 +288,7 @@ async function startWithPlugins({ stateDir, extraOptions = {} } = {}) {
     /** Runs both plugins on an Agent too, whose server the owner paired. */
     async addAgent() {
       const log = (event, fields) => controller.events.push({ event, ...fields });
-      const added = await enrollAndApproveAgent({ scratch, controller, ownerSession: owner, serverUrl: "http://127.0.0.1:41811", connector: servers.connector, name: "studio", agentRuntimeOptions: { connectionExecutor, log } });
+      const added = await enrollAndApproveAgent({ scratch, controller, ownerSession: owner, serverUrl: "http://127.0.0.1:41811", connector: servers.connector, name: "studio", agentRuntimeOptions: { connectionExecutor, resolver, log } });
       agents.push(added);
       assert.equal((await controller.api("pairings", { method: "POST", session: owner, body: { link: servers.link("http://127.0.0.1:41811"), environmentId: "env-a" } })).status, 201);
       await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "team", selector: { kind: "agent", agentId: added.agentId } });
@@ -385,7 +390,7 @@ test("an owner enters the credential of a plugin's connection, which only that p
     const put = (target, body) => send(target, { method: "PUT", session: owner, body });
     assert.equal((await put(`${path}/builds`, { url: ADDRESS, credential: { value: planted } })).body.error.reason, "unknown_connection");
     assert.equal((await put("plugins/example.gone/connections/issues", { url: ADDRESS, credential: { value: planted } })).body.error.reason, "unknown_plugin");
-    assert.equal((await put(`${path}/issues`, { url: "https://elsewhere.invalid/", credential: { value: planted } })).body.error.code, "denied");
+    assert.equal((await put(`${path}/issues`, { url: "http://169.254.169.254/", credential: { value: planted } })).body.error.reason, "destination_unsafe");
     assert.equal((await put(`${path}/issues`, { url: ADDRESS, credential: { secret: planted } })).body.error.code, "invalid_input");
     bao.write(PLACE, { credential: "planted-by-hand-90ab" });
     assert.equal((await put(`${path}/issues`, { url: ADDRESS, credential: { value: planted } })).body.error.reason, "secret_changed");
@@ -402,6 +407,48 @@ test("an owner enters the credential of a plugin's connection, which only that p
     for (const secret of [planted, "planted-by-hand-90ab", OPENBAO_TOKEN]) assert.equal(everything.includes(secret), false, secret);
   } finally {
     await team.stop();
+  }
+});
+
+test("a call goes only to the address that an owner saved, and never where Kiroshi does not connect, on the Controller and on an Agent", async () => {
+  const received = [];
+  const service = createServer((request, response) => {
+    received.push([request.url, request.headers.authorization]);
+    if (request.url === "/moved") return response.writeHead(302, { Location: "/elsewhere" }).end();
+    return response.writeHead(200, { "Content-Type": "application/json" }).end('{"items":["ISSUE-1"]}');
+  });
+  await new Promise((done) => service.listen(0, "0.0.0.0", done));
+  const { port } = service.address();
+  const outside = Object.values(networkInterfaces()).flat().find(({ family, internal }) => family === "IPv4" && !internal).address;
+  const team = await startWithPlugins({ resolver: async (host) => [{ address: { "metadata.example": "169.254.169.254", "tracker.example": outside }[host] ?? "127.0.0.1", family: 4 }] });
+  const { controller, owner, send, ask } = team;
+  const save = (url) => send("plugins/example.tracker/connections/issues", { method: "PUT", session: owner, body: { url, credential: { value: "the-credential" } } });
+  try {
+    await team.addAgent();
+    for (const target of [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }]) {
+      const answerOf = async () => JSON.stringify(await ask("example.tracker", { connection: NAME }, owner, target));
+      for (const host of ["127.0.0.1", "localhost", "tracker.example"]) {
+        assert.equal((await save(`http://${host}:${port}/rpc`)).status, 200);
+        assert.match(await answerOf(), /ISSUE-1/u, host);
+        assert.deepEqual(received.splice(0), [["/rpc", "Bearer the-credential"]]);
+      }
+      // Names that lead there, or to a link-local address, only once somebody asks where they lead.
+      for (const name of ["rebound.example", "metadata.example"]) {
+        assert.equal((await save(`http://${name}:${port}/rpc`)).status, 200);
+        assert.match(await answerOf(), /leads to where Kiroshi never connects/u);
+      }
+      assert.deepEqual(received, []);
+      assert.equal((await save(`http://127.0.0.1:${port}/moved`)).status, 200);
+      assert.match(await answerOf(), /a redirect, which Kiroshi does not follow/u);
+      assert.deepEqual(received.splice(0).map(([path]) => path), ["/moved"]);
+    }
+    for (const [url, reason] of [[controller.origin, "destination_self"], ["http://169.254.169.254/", "destination_unsafe"], [`http://ana:secret@127.0.0.1:${port}/`, "malformed_request"]]) {
+      const { status, body } = await save(url);
+      assert.deepEqual([body.error.reason, /pairing/iu.test(body.error.message)], [reason, false], `${status} ${body.error.message}`);
+    }
+  } finally {
+    await team.stop();
+    await new Promise((done) => service.close(done));
   }
 });
 

@@ -146,6 +146,41 @@ test("shared Controller fails closed by default and allows only exact configured
   assert.throws(() => personal.authorizeUrl("http://10.0.0.12:3773"), (error) => error instanceof DestinationError && error.reason === "destination_not_allowed");
 });
 
+test("an address that an owner saves in a connection gets what a listed one gets, and pairing with it stays refused", async () => {
+  const shared = (allowedOrigins = []) =>
+    createPairingPolicy({ origin: new URL("https://kiroshi.lan:8443"), listen: { host: "0.0.0.0", port: 8443 }, allowedOrigins, getInterfaces: () => ({ eth0: [{ address: "10.0.0.5" }] }), resolver: async (host) => [{ address: { "tracker.lan": "10.0.0.9", "rebound.example": "127.0.0.1", "metadata.example": "169.254.169.254", "kiroshi-again.example": "10.0.0.5" }[host] ?? "127.0.0.1", family: 4 }] });
+  /** What becomes of an address: the ones it leads to, or why not. */
+  const outcome = async (makePolicy, address) => {
+    try {
+      const policy = makePolicy();
+      const authorized = policy.authorizeUrl(address);
+      return await new Promise((done, failed) => policy.createLookup(authorized)(authorized.httpUrl.hostname, { all: true }, (error, addresses) => (error ? failed(error) : done(addresses))));
+    } catch (error) {
+      return error.reason ?? "refused in the list";
+    }
+  };
+  const policy = shared();
+  for (const [address, expected] of [
+    ["https://tracker.lan/rpc", [{ address: "10.0.0.9", family: 4 }]],
+    ["http://127.0.0.1:4000/", [{ address: "127.0.0.1", family: 4 }]],
+    ["http://localhost:4000/", [{ address: "127.0.0.1", family: 4 }]],
+    ["http://rebound.example:4000/", "destination_unsafe"],
+    ["https://metadata.example/", "destination_unsafe"],
+    ["https://kiroshi-again.example:8443/", "destination_self"],
+    ["http://10.0.0.5:8443/", "destination_self"],
+    ["http://localhost:8443/", "destination_self"],
+  ]) {
+    assert.deepEqual(await outcome(() => policy.forConnections, address), expected, address);
+    assert.deepEqual(await outcome(() => shared([new URL(address).origin]), address), expected, `${address}, listed`);
+    assert.throws(() => policy.authorizeUrl(address), DestinationError, `${address}, to pair with`);
+  }
+  // The list itself refuses these before anything asks for them.
+  for (const [address, reason] of [["http://169.254.169.254/", "destination_unsafe"], ["https://kiroshi.lan:8443/api", "destination_self"]]) {
+    assert.equal(await outcome(() => policy.forConnections, address), reason);
+    assert.equal(await outcome(() => shared([new URL(address).origin]), address), "refused in the list");
+  }
+});
+
 test("safeFetch and SafeWebSocket enforce no redirects, single pinned DNS lookup, and reject unsafe/rebinding resolutions", async () => {
   let redirectTargetHits = 0;
   const target = await listenHttp((_req, res) => {

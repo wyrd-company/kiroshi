@@ -273,13 +273,13 @@ test("unified dispatcher verifies credentials, schemas, state isolation, configu
     assert.equal(listConn.status, 200);
     assert.equal(JSON.stringify(listConn.body).includes("super-secret-api-token-999"), false);
 
-    // Disallowed destination is rejected by destination policy.
+    // An address that Kiroshi never connects to is refused from an owner too.
     const badDest = await controller.api("connections", {
       method: "POST",
       session: anaSession,
-      body: { name: "evil", url: "https://unapproved.invalid/rpc", allowedActions: ["list"] },
+      body: { name: "evil", url: "http://169.254.169.254/rpc", allowedActions: ["list"] },
     });
-    assert.equal(badDest.status, 403);
+    assert.deepEqual([badDest.status, badDest.body.error.reason], [403, "destination_unsafe"]);
 
     // Stale/missing/invalid credentials and unsupported API version fail in contract order.
     const badVer = await controller.api("v1/calls", {

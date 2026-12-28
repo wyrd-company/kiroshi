@@ -228,10 +228,11 @@ export function createPairingPolicy({ origin, listen = null, boundAddress = () =
   };
 
   /**
-   * Authorizes a target HTTP/HTTPS/WS/WSS URL before any DNS lookup or socket connection.
+   * Authorizes a target HTTP/HTTPS/WS/WSS URL before any DNS lookup or socket connection. `isListed` says
+   * that its origin is allowed as one of `allowedOrigins` is.
    * Returns `{ url, httpUrl, expectLoopback, port }` or throws `DestinationError`.
    */
-  function authorizeUrl(rawUrl) {
+  function authorize(rawUrl, isListed) {
     const url = rawUrl instanceof URL ? new URL(rawUrl.href) : URL.parse(String(rawUrl ?? ""));
     if (!url || !["http:", "https:", "ws:", "wss:"].includes(url.protocol) || url.username || url.password || url.port === "0") {
       throw new DestinationError("destination_invalid", "The pairing destination URL is not valid.");
@@ -252,8 +253,7 @@ export function createPairingPolicy({ origin, listen = null, boundAddress = () =
     }
 
     const hostIsLoopback = host === "localhost" || ip?.kind === "loopback";
-    const explicitlyAllowed = allowed.has(httpUrl.origin);
-    if (!explicitlyAllowed && !(personalLoopback && hostIsLoopback)) {
+    if (!isListed && !allowed.has(httpUrl.origin) && !(personalLoopback && hostIsLoopback)) {
       throw new DestinationError(
         "destination_not_allowed",
         personalLoopback
@@ -331,5 +331,13 @@ export function createPairingPolicy({ origin, listen = null, boundAddress = () =
     };
   }
 
-  return { personalLoopback, allowedOrigins: [...allowed], authorizeUrl, validateResolvedAddress, createLookup };
+  return {
+    personalLoopback,
+    allowedOrigins: [...allowed],
+    authorizeUrl: (rawUrl) => authorize(rawUrl, false),
+    validateResolvedAddress,
+    createLookup,
+    /** The same policy for the address of a connection. The owner who saved it allowed it, for the calls of that connection alone. */
+    forConnections: { authorizeUrl: (rawUrl) => authorize(rawUrl, true), createLookup },
+  };
 }
