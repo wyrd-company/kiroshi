@@ -1286,7 +1286,7 @@ textarea {
   color: var(--text-muted);
 }
 
-.nested > :is(input, select, textarea) {
+.nested :is(input:not([type="checkbox"]), select, textarea) {
   inline-size: 100%;
   max-inline-size: 28rem;
 }

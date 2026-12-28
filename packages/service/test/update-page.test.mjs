@@ -245,17 +245,21 @@ test("the team settings that the new version does not accept are removed or corr
   assert.doesNotMatch(window.text(), /“abc”/u, "nobody has checked the pattern yet");
 
   window.byId("correct-value-mode-replace").choose();
-  window.byId("correct-value-mode-value").value = "1";
+  window.press("Update to");
+  assert.equal(document.activeElement, window.byId("correct-value-mode-value"));
+  await window.says("Set a value, or remove it.");
+  window.byId("correct-value-mode-value").pick("none");
   window.byId("correct-owner-project-replace").choose();
-  window.byId("correct-owner-project-value").value = "7";
+  window.byId("correct-owner-project-value").type("7");
   window.press("Update to 2.0.0");
   await window.says("Some of your team settings still do not fit", "You set it to “abc” for everyone, which 2.0.0 does not accept.");
   window.byId("correct-value-code-replace").choose();
-  window.byId("correct-value-code-value").value = "12a";
+  window.byId("correct-value-code-value").type("12a");
   window.press("Update to 2.0.0");
-  await window.says("2.0.0 does not accept this value. Write digits alone.");
+  await window.says("Write digits alone.");
+  assert.equal(document.activeElement, window.byId("correct-value-code-value"));
   assert.equal((await records(controller, owner)).pins[0][1], "1.0.0");
-  window.byId("correct-value-code-value").value = "12";
+  window.byId("correct-value-code-value").type("12");
 
   // Another owner saved something else meanwhile. That stays, and so does what was chosen here.
   await publish({ layer: { ...layer, plugins: { ...layer.plugins, "example.other": { enabled: true } } } });

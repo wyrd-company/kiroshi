@@ -1,41 +1,9 @@
 // The team settings that a newer version of a plugin does not accept, with what the update makes of each:
 // it goes, or an owner gives a value that the version accepts.
 import { choice, h } from "./dom.js";
+import { settingControl } from "./setting-controls.js";
 
 const shown = (value) => (typeof value === "string" ? `“${value}”` : JSON.stringify(value));
-
-/** An input for a value of a setting. `read` gives the value, and throws when the text is none. */
-function valueInput(schema, attributes) {
-  const { type, enum: choices } = schema;
-  if (choices || type === "boolean") {
-    const values = choices ?? [true, false];
-    const label = (value) => (typeof value === "boolean" && !choices ? (value ? "On" : "Off") : typeof value === "string" ? value : JSON.stringify(value));
-    const element = h("select", attributes, values.map((value, index) => h("option", { value: String(index) }, label(value))));
-    return { element, read: () => values[Number(element.value || 0)] };
-  }
-  if (type === "number" || type === "integer") {
-    const element = h("input", { ...attributes, type: "number", step: type === "integer" ? "1" : "any", min: schema.minimum, max: schema.maximum });
-    return { element, read: () => Number(element.value) };
-  }
-  if (type === "string") {
-    const limits = { minlength: schema.minLength, maxlength: schema.maxLength };
-    const element = schema.format === "multiline" ? h("textarea", { ...attributes, ...limits, rows: "3" }) : h("input", { ...attributes, ...limits, type: { email: "email", uri: "url" }[schema.format] ?? "text" });
-    return { element, read: () => element.value };
-  }
-  const element = h("textarea", { ...attributes, rows: "4", spellcheck: "false", oninput: () => element.setCustomValidity("") });
-  return {
-    element,
-    read() {
-      try {
-        return JSON.parse(element.value);
-      } catch (error) {
-        element.setCustomValidity(`Write it as JSON, such as ${type === "array" ? '["one", "two"]' : '{ "name": "value" }'}.`);
-        element.reportValidity();
-        throw error;
-      }
-    },
-  };
-}
 
 /**
  * - `team` is the latest team settings, `schema` the new version's settings and `version` its number.
@@ -75,17 +43,15 @@ export function createCorrections({ pluginId, version, schema = { settings: {} }
     const { text, accepts, without } = WORDS[part](setting);
     const id = `correct-${part}-${setting}`;
     const problem = h("p", { class: "tone-error", role: "alert", id: `${id}-problem` });
-    if (!accepts) return { part, setting, text, problem, element: h("div", {}, h("p", {}, text), problem), chosen: () => undefined };
+    if (!accepts) return { part, setting, text, problem, element: h("div", {}, h("p", {}, text), problem), chosen: () => undefined, check: () => null };
     const title = accepts.title ?? setting;
-    const input = valueInput(accepts, { id: `${id}-value`, "aria-label": title, "aria-describedby": `${id}-problem`, required: true, disabled: true });
-    input.element.hidden = true;
-    let replaced = false;
-    const pick = (value) => () => {
-      replaced = value;
-      input.element.hidden = !value;
-      input.element.disabled = !value;
+    let value;
+    const control = settingControl({ id: `${id}-value`, label: title, schema: accepts, by: `${id}-problem`, changed: (next) => ((value = next), problem.replaceChildren()) });
+    const holder = h("div", { class: "nested", hidden: true }, h("label", { class: "visually-hidden", id: `${id}-value-label`, for: `${id}-value` }, title), control.element, problem);
+    const pick = (isReplaced) => () => {
+      holder.hidden = !isReplaced;
       problem.replaceChildren();
-      if (value) input.element.focus();
+      if (isReplaced) control.input.focus();
     };
     return {
       part,
@@ -99,9 +65,10 @@ export function createCorrections({ pluginId, version, schema = { settings: {} }
         h("p", {}, text),
         choice("radio", { id: `${id}-drop`, name: id, checked: true, onchange: pick(false) }, "Remove it", without),
         choice("radio", { id: `${id}-replace`, name: id, onchange: pick(true) }, "Set another value", accepts.description ?? ""),
-        h("div", { class: "nested" }, input.element, problem),
+        holder,
       ),
-      chosen: () => (replaced ? { value: input.read() } : undefined),
+      chosen: () => (holder.hidden ? undefined : { value }),
+      check: () => (holder.hidden ? null : (control.check() ?? (value === undefined ? control.say("Set a value, or remove it.") : null))),
     };
   }
 
@@ -141,7 +108,9 @@ export function createCorrections({ pluginId, version, schema = { settings: {} }
       for (const { problem } of rows.values()) problem.replaceChildren();
       add(refused, ({ problem, hint }) => problem.replaceChildren(`${version} does not accept this value. ${hint ?? "Set another one, or remove it."}`));
     },
-    /** The team settings with every correction, as the update publishes them. Throws when a value is not readable, once the form says so. */
+    /** Says what is wrong with the values that an owner set, and answers the first input that is. */
+    check: () => [...rows.values()].map((row) => row.check()).find(Boolean),
+    /** The team settings with every correction, as the update publishes them. */
     base() {
       const next = structuredClone({ layer: team.layer, schemas: team.schemas, required: team.required, locked: team.locked, owner: team.owner });
       const changed = new Set(["layer"]);

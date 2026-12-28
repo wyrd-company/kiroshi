@@ -157,13 +157,9 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     const problem = h("div", {}, notice);
 
     async function submit() {
-      let base;
-      try {
-        base = corrections?.base();
-      } catch (error) {
-        if (error instanceof SyntaxError) return;
-        throw error;
-      }
+      const wrong = corrections?.check();
+      if (wrong) return wrong.focus();
+      const base = corrections?.base();
       const body = {
         stagedId: staged.stagedId,
         ...(offer.places && { places: offer.places }),
@@ -190,7 +186,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       if (corrections) corrections.element.disabled = false;
       await takeRefusal(errorOf(answer));
       draw();
-      document.getElementById("update")?.focus();
+      return document.getElementById("update")?.focus();
     }
 
     /** Shows what an update was refused for, and what is true now. */
