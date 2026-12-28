@@ -33,15 +33,23 @@ function sectionLabel(shown: ShownField): string {
   return filterText(shown, 1);
 }
 
+/** A section's label, with the field's name before a choice: another field can have one of the same name. */
+function fullLabel(shown: ShownField): string {
+  const label = sectionLabel(shown);
+  return shown.leftOut.size > 0 && label === shown.kept[0]?.label ? `${shown.field.title}: ${label}` : label;
+}
+
 /** The filters in words, for the filter button's name. */
-export const filterLabel = ({ filters }: SidebarFields): string => filters.map(sectionLabel).join(" · ");
+export const filterLabel = ({ filters }: SidebarFields): string => filters.map(fullLabel).join(" · ");
 
 const leaveOut = (id: string, keys: readonly string[]) =>
   useFieldView.setState(({ leftOut }) => ({ leftOut: { ...leftOut, [id]: keys } }));
 
-function Section({ icon, label, name, startsOpen, children }: {
+function Section({ icon, label, fullLabel = label, name, startsOpen, children }: {
   readonly icon: ReactNode;
   readonly label: string;
+  /** The button's accessible name, when the label alone does not say what it is about. */
+  readonly fullLabel?: string;
   readonly name: string;
   readonly startsOpen: boolean;
   readonly children: ReactNode;
@@ -53,6 +61,7 @@ function Section({ icon, label, name, startsOpen, children }: {
     <div className="shrink-0 border-t border-border/70 p-1">
       <button
         type="button"
+        aria-label={fullLabel}
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
@@ -106,6 +115,7 @@ function FieldSection({ shown, onRow, onFilterChange }: { readonly shown: ShownF
     <Section
       icon={<ContributionIcon icon={field.icon} general={TagIcon} className="size-4 shrink-0 text-muted-foreground" />}
       label={sectionLabel(shown)}
+      fullLabel={fullLabel(shown)}
       name={field.title}
       startsOpen={!isWhole}
     >

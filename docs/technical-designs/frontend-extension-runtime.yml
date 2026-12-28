@@ -223,7 +223,7 @@ proposed-design:
 
     The user's controls are in the stock filter menu beside the thread search, below the stock sections:
 
-    - **A section for each field that offers `filter`,** built as the stock section for environments: closed until a filter is on, with all choices ticked. The user unticks what to leave out, so a choice the plugin adds later shows. Threads without a value have the choice **None** at the end, once other threads have a value.
+    - **A section for each field that offers `filter`,** built as the stock section for environments: closed until a filter is on, with all choices ticked. The user unticks what to leave out, so a choice the plugin adds later shows. Threads without a value have the choice **None** at the end, once other threads have a value. A section that shows a single choice has the field's name before it as its accessible name.
     - **One section to group by any field that offers `group`.** The groups take the place of the pinned and active threads, with the stock section header, and of the Working shelf, project folders and the user's thread groups, which would divide the same threads again. The Snoozed and Settled shelves stay below. Rows keep their stock order within a group, rows without a value form the last group, and a search shows its results in the same groups. While a field groups or filters the list, a drag does not reorder it.
     - **One field on each row.** A row has room for one. It is the first field that offers `display` until the user chooses another, or none, with the tick at the end of the field's section. A field without a section has its tick at the end of the menu. A row does not repeat the value it is grouped by.
 
