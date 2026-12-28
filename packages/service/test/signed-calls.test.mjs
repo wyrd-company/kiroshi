@@ -2,9 +2,12 @@
 // learns who began each one, that nothing but the Controller can say so, and that a limited
 // connection refuses the others before they leave.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign, verify } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -14,7 +17,7 @@ import { pathToFileURL } from "node:url";
 import { API_VERSION_HEADER, isApiValue, validatePluginManifest } from "@wyrd-company/kiroshi-service-contract";
 
 import { formatMcpToolName, MCP_PATH } from "../src/mcp/index.mjs";
-import { signIn } from "./support/extensions.mjs";
+import { freePort, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, enrollAndApproveAgent, installLocalPlugin, setPersonalPluginEnabled, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
@@ -110,6 +113,24 @@ async function documentedCheck() {
   const file = join(scratch, "documented-check.mjs");
   writeFileSync(file, codeOnPage()[0]);
   return (await import(pathToFileURL(file))).createCallCheck;
+}
+
+/** The whole service of the guide, in one file as the page says, as a process of its own. */
+async function startDocumentedService(t, kiroshi) {
+  const file = join(scratch, "service.mjs");
+  writeFileSync(file, codeOnPage().join("\n"));
+  const port = await freePort();
+  const running = spawn(process.execPath, [file], { env: { PATH: process.env.PATH, KIROSHI_URL: kiroshi, PORT: String(port) }, stdio: "ignore" });
+  const isRunning = () => running.exitCode === null && running.signalCode === null;
+  t.after(async () => {
+    if (!isRunning()) return;
+    running.kill();
+    await once(running, "exit");
+  });
+  const isListening = () => new Promise((done) => { const socket = connect(port, "127.0.0.1", () => done(socket.end())).on("error", () => done(null)); });
+  await waitFor(async () => !isRunning() || (await isListening()), { label: "the guide's service to listen", timeoutMs: 30_000 });
+  assert.ok(isRunning(), "the guide's service ended by itself");
+  return { url: `http://127.0.0.1:${port}/`, isRunning };
 }
 
 /** An outside service that records every request, and what the documented check makes of it. */
@@ -462,6 +483,44 @@ test("an owner limits a connection for every plugin to one plugin, to people and
   await register({ ...all, onlyPlugin: "example.front" });
   const [wrongPlugin] = outcomesOf(await send(ana, TEAM, vote));
   assert.match(wrongPlugin.error.message, /serves only the plugin `example\.front`/u);
+});
+
+test("the guide's service runs as the page shows it, serves only its own plugin, and goes on when Kiroshi gives no key", async (t) => {
+  let isKeyThere = false;
+  const kiroshi = createServer(async (request, response) => {
+    if (!isKeyThere) return response.writeHead(503).end();
+    const key = await controller.api(request.url.replace("/api/", ""), { headers: { [API_VERSION_HEADER]: request.headers[API_VERSION_HEADER.toLowerCase()] } });
+    response.writeHead(key.status, { "Content-Type": "application/json" }).end(JSON.stringify(key.body));
+  });
+  await new Promise((done) => kiroshi.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    kiroshi.closeAllConnections();
+    return new Promise((done) => kiroshi.close(done));
+  });
+  const documented = await startDocumentedService(t, `http://127.0.0.1:${kiroshi.address().port}`);
+  const own = `plugins/${TEAM}/connections/votes`;
+  const enter = (url) => controller.api(own, { method: "PUT", session: ana, body: { url }, headers: CONTRACT_HEADERS });
+  t.after(async () => {
+    await controller.api(`connections/${TEAM}.votes`, { method: "DELETE", session: ana });
+    await enter(service.url);
+  });
+  const outcome = async (session, pluginId) => outcomesOf(await send(session, pluginId, [ask("votes")]))[0];
+  const refusedWith = (status) => ({ error: { code: "backend_failed", message: `External connection \`${TEAM}.votes\` answered with status ${status}.` } });
+
+  assert.equal((await enter(documented.url)).status, 200);
+  assert.deepEqual(await outcome(ana, TEAM), refusedWith(503));
+  assert.ok(documented.isRunning(), "a key that it cannot read ended the service");
+  isKeyThere = true;
+  assert.deepEqual(await outcome(ana, TEAM), { result: { votedBy: "Ana" } });
+  assert.equal((await fetch(documented.url, { method: "POST", body: "{}" })).status, 401);
+
+  // An owner gives the plugin's connection up and registers one of the same name for every plugin.
+  assert.equal((await controller.api(own, { method: "DELETE", session: ana, headers: CONTRACT_HEADERS })).status, 200);
+  const shared = await controller.api("connections", { method: "POST", session: ana, body: { name: `${TEAM}.votes`, url: documented.url, allowedActions: ["vote"], signed: true } });
+  assert.equal(shared.status, 201, JSON.stringify(shared.body));
+  assert.deepEqual(await outcome(ana, TEAM), { result: { votedBy: "Ana" } });
+  assert.deepEqual(await outcome(ana, "example.front"), refusedWith(403), "the signature is valid, and another plugin's");
+  assert.deepEqual(await outcome(thread, TEAM), refusedWith(403), "an agent's");
 });
 
 test("a permission from before an update counts only while the plugin still asks for it", async () => {
