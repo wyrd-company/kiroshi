@@ -10,6 +10,7 @@ vi.mock(import("../../state/environments"), async (original) => ({ ...(await ori
 
 import "../../index.css";
 import { SettingsBreadcrumb } from "../../components/settings/SettingsBreadcrumb";
+import { SettingsSidebarNav } from "../../components/settings/SettingsSidebarNav";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { render, stubGlobal } from "../../../test/render";
 import { getKiroshiActivation } from "./activation.ts";
@@ -103,15 +104,17 @@ function fakeController({ owner = false, plugins = team() as Installed[] } = {})
 }
 
 /** Settings as the window frames it: the entry in the navigation, the breadcrumb and the page. */
-function openSettings(path = "/settings/plugins", { beside = null, bare = false }: { beside?: ReactNode; bare?: boolean } = {}) {
+function openSettings(path = "/settings/plugins", { beside = null, bare = false, searchNav = false }: { beside?: ReactNode; bare?: boolean; searchNav?: boolean } = {}) {
   const Frame = () => {
     const pathname = useLocation({ select: (location) => location.pathname });
     return (
       <SidebarProvider className="bg-background text-foreground">
-        <nav aria-label="Settings sections" className="w-56" hidden={bare}>
-          <KiroshiPluginsNavItem labelHidden={false} onOpen={() => undefined} />
-        </nav>
-        <main className="flex h-52 min-w-0 flex-1 flex-col">
+        {searchNav ? <SettingsSidebarNav pathname={pathname} /> : (
+          <nav aria-label="Settings sections" className="w-56" hidden={bare}>
+            <KiroshiPluginsNavItem labelHidden={false} onOpen={() => undefined} />
+          </nav>
+        )}
+        <main className={`flex min-w-0 flex-1 flex-col ${searchNav ? "" : "h-52"}`}>
           <SettingsBreadcrumb pathname={pathname} />
           <Outlet />
         </main>
@@ -122,7 +125,8 @@ function openSettings(path = "/settings/plugins", { beside = null, bare = false 
   };
   const root = createRootRoute({ component: Frame });
   const routes = ["/settings/plugins", "/settings/plugins/$pluginId"].map((route) => createRoute({ getParentRoute: () => root, path: route, component: KiroshiPluginsSettingsPage }));
-  const router = createRouter({ routeTree: root.addChildren(routes), history: createMemoryHistory({ initialEntries: [path] }) });
+  const general = createRoute({ getParentRoute: () => root, path: "/settings/general" });
+  const router = createRouter({ routeTree: root.addChildren([...routes, general]), history: createMemoryHistory({ initialEntries: [path] }), disableGlobalCatchBoundary: true });
   return render(<RouterProvider router={router as never} />, { router: false });
 }
 
@@ -147,6 +151,39 @@ async function signIn(options?: Parameters<typeof fakeController>[0], bundles: R
 afterEach(async () => {
   controller.world.down = false;
   await activation.signOut();
+});
+
+it.each(["plugins", "kiroshi"])("opens the Plugins list from the %s search", async (query) => {
+  await signIn();
+  await using screen = await openSettings("/settings/general", { searchNav: true });
+  const search = screen.getByRole("combobox", { name: "Search settings" });
+  await search.fill(query);
+  await screen.getByRole("option", { name: /^Plugins\s*Kiroshi$/ }).click();
+  await expect.element(screen.getByRole("link", { name: "Settings: Issue Links" })).toBeVisible();
+});
+
+it("opens an installed plugin with the keyboard and shows its title as text", async () => {
+  const example = team()[0]!;
+  const title = "<b>Theme</b> Notes";
+  await signIn({ plugins: [{ ...example, title, configuration: { ...example.configuration, title } }] });
+  await using screen = await openSettings("/settings/general", { searchNav: true });
+  const search = screen.getByRole("combobox", { name: "Search settings" });
+  const plugin = screen.getByRole("option", { name: /<b>Theme<\/b> Notes/ });
+  await search.fill(title);
+  await expect.element(plugin).toBeVisible();
+  expect(plugin.element().querySelector("b")).toBeNull();
+
+  await search.fill("theme");
+  const stock = screen.getByRole("option", { name: /^Themes\s*Appearance$/ });
+  await expect.element(stock).toHaveAttribute("aria-selected", "true");
+
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(plugin).toHaveAttribute("aria-selected", "true");
+  await expect.element(search).toHaveAttribute("aria-activedescendant", plugin.element().id);
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(stock).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowUp}{Enter}");
+  await expect.element(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
 });
 
 const listed = (container: HTMLElement) =>

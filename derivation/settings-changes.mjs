@@ -25,9 +25,30 @@ const kiroshiPluginsPages = ["/plugins", "/plugins/$pluginId"].map((path) =>
     settingsLayout.addChildren([...stockSettingsChildren, ...kiroshiPluginsPages]);
   }
 `),
-  hook("nav-import", NAV, "Import the Plugins entry.",
+  hook("nav-import", NAV, "Import the Plugins entry and search.",
     'import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n', "after",
-    'import { KiroshiPluginsNavItem } from "../../kiroshi/host/settings-page";\n'),
+    'import { KiroshiPluginsNavItem } from "../../kiroshi/host/settings-page";\nimport { usePluginSearch } from "../../kiroshi/host/settings-search";\n'),
+  hook("search-icon", NAV, "Use the Plugins sidebar icon in its search results.",
+    "  ArchiveIcon,\n", "after", "  BlocksIcon,\n"),
+  hook("search-results", NAV, "Add matching Plugins pages to the stock list and its keyboard navigation.",
+    "  const results = searchSettings(query, searchableItems, m);\n", "replace",
+    "  const results = [...searchSettings(query, searchableItems, m), ...usePluginSearch(query)];\n"),
+  hook("search-open", NAV, "Open Plugins results at the page itself, without a row anchor.",
+    "  const handleSearchResultClick = (item: SettingsSearchItem) => {\n", "replace",
+    `  const handleSearchResultClick = (item: SettingsSearchItem | ReturnType<typeof usePluginSearch>[number]) => {
+    if ("sectionLabel" in item) {
+      handleSectionClick(item.to);
+      return;
+    }
+`),
+  hook("search-result-icon", NAV, "Draw the Plugins icon for results outside the stock section list.",
+    "icon={<SettingsSectionIcon to={item.to} />}", "replace",
+    'icon={"sectionLabel" in item ? <BlocksIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" /> : <SettingsSectionIcon to={item.to} />}'),
+  hook("search-result-title", NAV, "Render plugin titles as text using the stock result row.",
+    "{m(item.title)}", "replace", '{"sectionLabel" in item ? item.title : m(item.title)}'),
+  hook("search-result-section", NAV, "Name each Plugins result’s section in the stock result row.",
+    "{m(SETTINGS_SECTION_LABELS[item.to])}", "replace",
+    '{"sectionLabel" in item ? item.sectionLabel : m(SETTINGS_SECTION_LABELS[item.to])}'),
   hook("nav", NAV, "Place the entry after the stock groups, inside the list the arrow keys move through. It renders nothing without a Kiroshi service.",
     "                      </div>\n                    </div>\n                  ))}\n                </div>\n", "replace",
     "                      </div>\n                    </div>\n                  ))}\n                  <KiroshiPluginsNavItem labelHidden={!compactSearchOpen} onOpen={() => setCompactSearchOpen(false)} />\n                </div>\n"),
