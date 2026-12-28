@@ -224,11 +224,13 @@ One of the [composer edits](composer-changes.mjs) places [`ComposerButtons.tsx`]
 
 ### Checking a message
 
-[`message-check-changes.mjs`](message-check-changes.mjs) asks plugins about a message in the stock send, and the [runtime design](../docs/technical-designs/frontend-extension-runtime.yml) gives the rules in its `message-checks` section. The check stands in `useComposerSend.ts` after everything that can refuse the message and before `declinePendingApprovals` and the dispatch, so look at that order when a new release changes the file. The other edits carry the ID and the model of a choice into a side chat and a send to several models, hold the composer as the stock app does while images are being prepared, and leave the stock limit notice out while a plugin stands in for it. Without a registered check, none of them waits or draws.
+[`message-check-changes.mjs`](message-check-changes.mjs) asks plugins about a message in the stock send, and the [runtime design](../docs/technical-designs/frontend-extension-runtime.yml) gives the rules in its `message-checks` section. The check stands in `useComposerSend.ts` after everything that can refuse the message and before `declinePendingApprovals` and the dispatch, so look at that order when a new release changes the file. Then go through the table in its `ways-out-of-the-composer` section: a release that adds a way to send, or changes what decides the turn or the thread, needs a row and a test there. The other edits carry the ID and the model of a choice into a side chat and a send to several models, hold the composer as the stock app does while images are being prepared, and leave the stock limit notice out while a plugin stands in for it. Without a registered check, none of them waits or draws.
 
 | File | Holds |
 | --- | --- |
 | [`web/message-check/send.ts`](web/message-check/send.ts) | The questions of a send, the watch over the draft, and what sends a kept message as it was pressed |
+| [`web/message-check/delivery.ts`](web/message-check/delivery.ts) | Which turn a message goes to, and how one that waited is sent |
+| [`web/message-check/activation.ts`](web/message-check/activation.ts) | What counts as the person's choice in a view that a plugin draws |
 | [`web/message-check/state.ts`](web/message-check/state.ts) | What each composer knows of its messages, outside the composer so that it survives a visit to another thread |
 | [`web/message-check/MessageChecks.tsx`](web/message-check/MessageChecks.tsx) | The line while a message is checked, the choices, and the row that stands in for choices that are not drawn |
 | [`web/message-check/example.fixture.ts`](web/message-check/example.fixture.ts) | The example plugin, a daily allowance for each coding agent |
