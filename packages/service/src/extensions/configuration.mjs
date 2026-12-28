@@ -24,7 +24,7 @@ import {
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { matchPatterns } from "./patterns.mjs";
-import { readRecord, writeRecord } from "./store.mjs";
+import { readRecord, savePart, writeRecord } from "./store.mjs";
 
 export const CONFIGURATION_FILE = "configuration.json";
 
@@ -63,9 +63,8 @@ const historySummary = (entry) => ({
  * - `log` records structured service events (never secrets or tokens).
  * - `manifestSchemas` returns the installed plugins' own `kiroshi.configuration` schemas by plugin ID.
  * - `installed` returns the ID of every installed plugin, also of those without settings.
- * - `completeAdding` completes an unfinished Add or removal before a base revision is published, or throws.
  */
-export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}), installed = () => Object.keys(manifestSchemas()), completeAdding = () => {} }) {
+export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}), installed = () => Object.keys(manifestSchemas()) }) {
   const file = join(dir, CONFIGURATION_FILE);
   const initial = readRecord(file, null);
   const store = {
@@ -196,14 +195,14 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
   }
 
   /**
-   * Makes a validated revision the latest one. Publishing it again changes nothing, and a save that
-   * fails leaves the store in memory as it is on the disk. Everyone whose own settings are valid
-   * with the revision keeps it as the one to fall back to, whether or not they read it before the next.
+   * A validated revision as the latest one, as a part of a change that also installs `manifest` when
+   * there is one, or null when it is published already. Everyone whose own settings are valid with
+   * the revision keeps it as the one to fall back to, whether or not they read it before the next.
    */
-  function publish(base) {
-    if (latestBase().revision >= base.revision) return;
+  function basePart(base, manifest) {
+    if (latestBase().revision >= base.revision) return null;
     const personal = { ...store.personal };
-    const checked = rules();
+    const checked = baseRules(manifest);
     for (const userId of Object.keys(personal)) {
       const entry = personalEntry(userId);
       const resolved = resolveEffectiveConfiguration({ base, personal: entry.state, ...checked, grantsByPlugin: {}, assignedTargetsByPlugin: {} });
@@ -212,10 +211,15 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       }
     }
     const next = { baseHistory: [...store.baseHistory, base], personal };
-    writeRecord(file, next);
-    Object.assign(store, next);
-    log("configuration-base-published", { user: base.publishedBy.userId, revision: base.revision, plugins: Object.keys(base.layer.plugins).length });
-    notify(basePublishListeners, base.revision);
+    return {
+      file,
+      content: next,
+      done() {
+        Object.assign(store, next);
+        log("configuration-base-published", { user: base.publishedBy.userId, revision: base.revision, plugins: Object.keys(base.layer.plugins).length });
+        notify(basePublishListeners, base.revision);
+      },
+    };
   }
 
   /** The next team base revision as an owner's request makes it, held to a release that is not installed yet, or its conflicts. It is not published. */
@@ -234,7 +238,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
   const pinConflicts = (manifest, more = {}) => teamBaseConflicts(latestBase(), { ...baseRules(manifest), ...more }).filter(({ pluginId }) => pluginId === manifest.pluginId);
 
   return {
-    publish,
+    basePart,
     pinConflicts,
 
     /** The same for a release that nobody has trusted. None of its patterns runs, so a value that only a pattern refuses is not named. */
@@ -346,7 +350,6 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       if (!user.owner) {
         throw new ConfigurationRequestError(403, "denied", "Only a service owner can publish the team base configuration.", { reason: "not_owner" });
       }
-      completeAdding();
       const current = latestBase();
       const now = new Date(clock()).toISOString();
       const result = publishBaseRevision({
@@ -371,7 +374,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
           conflicts: result.conflicts,
         });
       }
-      publish(result.base);
+      savePart(basePart(result.base));
       return {
         published: result.base,
         configuration: getForSession(user, result.base.revision),

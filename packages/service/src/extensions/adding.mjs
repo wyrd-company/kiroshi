@@ -3,67 +3,93 @@
 // change. Removing one is one change as well: where it ran, what the team decided for it, and the plugin
 // itself.
 //
-// Each touches several records, so it is written whole to `adding.json` before the first of them
-// and applied without a pause. A Controller that stops before that file is complete has changed
-// nothing, and one that stops after it completes the change when it starts. When a save fails
-// without a stop, the next request to add or update completes the change, and so does any other
-// change of these records before its own, which fails when that is not possible. Adding and updating
-// write the placement last, so an assignment at the change's revision says that everything was applied.
-// Its entry in the history keeps the result under the owner's request ID. Removing takes the plugin
-// away last, and doing any of its steps again changes nothing.
+// Each replaces up to four files. What each file held is written to `adding.json` before the first of
+// them, and nothing holds in memory before the last of them is written. So a save that fails changes
+// nothing: the files are put back, and the version that ran runs on. A Controller that stops in between
+// puts them back when it starts. The placement is written last. Its entry in the history says
+// that the change was finished, and keeps the result under the owner's request ID.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { addPlugin, assessTrustChange, blockedTargets, hasHostOperationAccess, placeOptions, refusal, updateOffer, updatePlugin } from "@wyrd-company/kiroshi-service-contract";
 
 import { releaseNotes } from "../plugins/changelog.mjs";
 import { apiErrorHttpStatus, PluginLifecycleError } from "../plugins/index.mjs";
 import { AgentApiError } from "./agents.mjs";
-import { deleteRecord, readRecord, writeRecord } from "./store.mjs";
+import { deleteRecord, readRecord, recordText, writePrivateFile, writeRecord } from "./store.mjs";
 
 export const ADDING_FILE = "adding.json";
 
 const refuse = (error) => {
   throw new AgentApiError(apiErrorHttpStatus(error), error);
 };
+const textOf = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
+const digestOf = (text) => createHash("sha256").update(text).digest("base64");
+/** Whether the stored history holds a change, which its last file says. */
+const isStored = (dir) => ({ revision, at }) => readRecord(join(dir, "agents.json"), null)?.changeHistory?.some((entry) => entry.revision === revision && entry.at === at) ?? false;
+
+/**
+ * Puts back what an unfinished change replaced. A file that no longer holds what the change wrote was
+ * saved since from the records in memory, which never held the change, and stays.
+ */
+export function takeBackUnfinished(dir, isFinished = isStored(dir)) {
+  const journal = join(dir, ADDING_FILE);
+  const change = readRecord(journal, null);
+  // Kiroshi 0.4.0 recorded the change itself, which `recover` finishes.
+  if (!change?.files) return;
+  for (const { file, before, written } of isFinished(change.entry) ? [] : change.files) {
+    const path = join(dir, file);
+    const text = textOf(path);
+    if (text === null || digestOf(text) !== written) continue;
+    if (before === null) deleteRecord(path);
+    else writePrivateFile(path, before);
+  }
+  deleteRecord(journal);
+}
 
 export function createPluginAdding({ dir, plugins, agents, configuration, clock = Date.now, log = () => {} }) {
   const file = join(dir, ADDING_FILE);
   let last = Promise.resolve();
 
-  function applyInstalled(change) {
-    const { kind, owner, result } = change.placement.entry;
-    if (agents.getControllerModel().revision < result.revision) {
-      plugins.installRecord(change.plugin);
-      // An Add that Kiroshi 0.4.0 recorded names no permissions, and approves each required one.
-      const { grants = change.plugin.releases[change.plugin.version].manifest.access.required } = change;
-      if (grants.length > 0) plugins.grantUserAccess(owner, { userId: owner.userId, pluginId: result.pluginId, access: grants });
-      if (change.base) configuration.publish(change.base);
-      agents.commitPlacement(change.placement);
-      agents.syncAfterPluginMutation(owner, kind, result.pluginId);
-      log(kind === "plugin.add" ? "plugin-added" : "plugin-updated", { owner: owner.userId, pluginId: result.pluginId, version: result.version, revision: result.revision, baseRevision: result.baseRevision });
+  /** Writes every part of a change and at last its placement, and then lets them hold together, or changes nothing. */
+  function commit(placement, ...others) {
+    const { revision, at } = placement.entry;
+    const parts = [...others, agents.placementPart(placement)].flatMap((part) => (part ? [{ ...part, text: recordText(part.content) }] : []));
+    // What an earlier change left on the disk goes back first, so that the note says what holds now.
+    takeBackUnfinished(dir, agents.isRecorded);
+    writeRecord(file, { entry: { revision, at }, files: parts.map((part) => ({ file: relative(dir, part.file), before: textOf(part.file), written: digestOf(part.text) })) });
+    try {
+      for (const part of parts) writePrivateFile(part.file, part.text);
+    } catch (error) {
+      try {
+        takeBackUnfinished(dir, () => false);
+      } catch ({ message }) {
+        // The disk takes nothing at all. What was written goes back with the next change or start.
+        log("plugin-change-left", { revision, message });
+      }
+      throw error;
+    }
+    for (const { done } of parts) done();
+    try {
+      deleteRecord(file);
+    } catch ({ message }) {
+      log("plugin-change-left", { revision, message });
     }
   }
 
-  function applyRemoved({ base, placement }) {
-    const { owner, kind, revision, change: { pluginId } } = placement.entry;
-    if (agents.getControllerModel().revision < revision) agents.commitPlacement(placement);
-    if (base !== null) configuration.publish(base);
-    plugins.uninstallRecord(pluginId);
-    agents.syncAfterPluginMutation(owner, kind, pluginId);
-    log("plugin-removed", { owner: owner.userId, pluginId });
+  function install({ plugin, grants, base, placement }) {
+    const { kind, owner, result } = placement.entry;
+    commit(placement, plugins.recordPart(plugin), grants.length > 0 && plugins.grantsPart(owner.userId, result.pluginId, grants), base && configuration.basePart(base, plugin.releases[plugin.version].manifest));
+    log(kind === "plugin.add" ? "plugin-added" : "plugin-updated", { owner: owner.userId, pluginId: result.pluginId, version: result.version, revision: result.revision, baseRevision: result.baseRevision });
   }
 
-  function apply(change) {
-    if (change.placement.entry.kind === "plugin.remove") applyRemoved(change);
-    else applyInstalled(change);
-    deleteRecord(file);
-  }
-
-  /** Completes a change that was recorded and not finished. */
+  /** Finishes an Add that Kiroshi 0.4.0 recorded and did not finish. It names no permissions, and approves each required one. */
   function recover() {
-    const change = readRecord(file, null);
-    if (change !== null) apply(change);
+    const earlier = readRecord(file, null);
+    if (earlier === null) return;
+    if (agents.getControllerModel().revision >= earlier.placement.entry.revision) return deleteRecord(file);
+    install({ ...earlier, grants: earlier.plugin.releases[earlier.plugin.version].manifest.access.required });
   }
 
   /** The records and the staged release that a request is decided on, as they are now. */
@@ -133,7 +159,6 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
 
   /** Runs one request. `decide` says what it does to the records as they are when it is called. */
   async function run(user, request, decide) {
-    recover();
     const first = decide();
     if (first.earlier !== undefined) return first.earlier;
     // The owner's request is the trust that lets the release's code run, for the first time here.
@@ -143,11 +168,10 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       if (!(error instanceof PluginLifecycleError)) throw error;
       refuse(refusal("invalid_package", [first.result.pluginId], error.message));
     }
-    // Other changes went on in between, and a removal can have stopped half way. From here on nothing waits.
-    recover();
+    // Other changes went on in between. From here on nothing waits.
     const { staged, result, state, kind, grants, base, chosen } = decide();
     const { userId, name = null, email = null, subject } = user;
-    const change = {
+    install({
       plugin: plugins.trustedRecord(staged, user),
       grants,
       base: base(),
@@ -168,9 +192,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
           result,
         },
       },
-    };
-    writeRecord(file, change);
-    apply(change);
+    });
     plugins.discardStaged(request.stagedId);
     return result;
   }
@@ -201,9 +223,10 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
 
     /** Removes the plugin that `placement` is without, with what the team decided for it, as one change. */
     remove(user, placement) {
-      const change = { base: configuration.withoutPlugin(user, placement.entry.change.pluginId), placement };
-      writeRecord(file, change);
-      apply(change);
+      const { pluginId } = placement.entry.change;
+      const base = configuration.withoutPlugin(user, pluginId);
+      commit(placement, plugins.removalPart(pluginId), base && configuration.basePart(base));
+      log("plugin-removed", { owner: user.userId, pluginId });
     },
 
     /** What a staged newer version changes, for an owner to read before the update. `using` are the people who use the plugin now, with what each approved. */

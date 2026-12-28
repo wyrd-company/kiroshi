@@ -37,7 +37,7 @@ import {
   validatePluginManifest,
 } from "@wyrd-company/kiroshi-service-contract";
 
-import { privateDirectory, readRecord, writePrivateFile, writeRecord } from "../extensions/store.mjs";
+import { privateDirectory, readRecord, savePart, writePrivateFile, writeRecord } from "../extensions/store.mjs";
 import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
 import { fetchPackageSource, PackageSourceError } from "./sources.mjs";
 import {
@@ -158,7 +158,6 @@ export function createPluginManager({
   onAccessRevoked = null,
   onTrustRevoked = null,
   configurationConflicts = () => [],
-  completeAdding = () => {},
 }) {
   if (!controllerRuntime || typeof controllerRuntime.hostApi !== "string") {
     throw new Error("createPluginManager requires controllerRuntime.");
@@ -371,7 +370,7 @@ export function createPluginManager({
     return check;
   }
 
-  /** Keeps a staged release's packages and returns its plugin's record with the release trusted and pinned, for `installRecord` to write. */
+  /** Keeps a staged release's packages and returns its plugin's record with the release trusted and pinned, for `recordPart` to write. */
   function trustedRecord({ manifest, integrity, source, primaryBytes, dependencies, packages }, actor) {
     persistTarball(integrity, primaryBytes);
     for (const dep of dependencies) persistTarball(dep.integrity, dep.tarballBytes);
@@ -393,31 +392,64 @@ export function createPluginManager({
   }
 
   /**
-   * Writes a plugin's record with the executable tree of its pinned release, from the kept packages
-   * and with lifecycle scripts disabled. Writing the same record again changes nothing. Memory
-   * follows the disk, so a save that fails leaves both as they were.
+   * A plugin's record as a part of a change, with the executable tree of its pinned release beside
+   * the one that runs, from the kept packages and with lifecycle scripts disabled. Nothing runs it
+   * before the part is written and done.
    */
-  function installRecord(record) {
+  function recordPart(record) {
     const loaded = loadVerifiedReleaseTarballs(record.releases[record.version]);
     if (!loaded.ok) throw new Error(`The kept package ${loaded.ref.name}@${loaded.ref.version} failed verification (${loaded.status}).`);
     extractPackageWithDependencies(releaseDir(record.pluginId, record.version), loaded.primaryBytes, loaded.depEntries);
     const change = pluginStore.plugins[record.pluginId] ? "updated" : "installed";
     const plugins = { ...pluginStore.plugins, [record.pluginId]: record };
-    writeRecord(pluginsFile, { plugins });
-    pluginStore.plugins = plugins;
-    notifyChanged(record.pluginId, change);
+    return {
+      file: pluginsFile,
+      content: { plugins },
+      done() {
+        pluginStore.plugins = plugins;
+        notifyChanged(record.pluginId, change);
+      },
+    };
   }
 
-  /**
-   * Takes a plugin's record and its files away. Doing it again changes nothing. Memory follows the
-   * disk, so a save that fails leaves the plugin installed.
-   */
-  function uninstallRecord(pluginId) {
-    const { [pluginId]: removed, ...plugins } = pluginStore.plugins;
-    writeRecord(pluginsFile, { plugins });
-    pluginStore.plugins = plugins;
-    rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
-    if (removed) notifyChanged(pluginId, "removed");
+  /** The permissions that a person has approved for a plugin with `access` added, as a part of a change. */
+  function grantsPart(userId, pluginId, access) {
+    const userBucket = grantStore.users[userId] ?? {};
+    const granted = [...new Set([...(userBucket[pluginId]?.granted ?? []), ...access])].sort();
+    const updated = { userId, pluginId, granted, updatedAt: nowIso() };
+    const users = { ...grantStore.users, [userId]: { ...userBucket, [pluginId]: updated } };
+    return {
+      file: grantsFile,
+      content: { users },
+      updated,
+      done() {
+        grantStore.users = users;
+        for (const listener of [...grantChangedListeners]) {
+          try {
+            listener(userId, pluginId, granted);
+          } catch {}
+        }
+        log("plugin-user-grant-updated", { actor: userId, userId, pluginId, granted });
+      },
+    };
+  }
+
+  /** The installed plugins without one, as a part of a change. Its files go once it is done. */
+  function removalPart(pluginId) {
+    const { [pluginId]: _removed, ...plugins } = pluginStore.plugins;
+    return {
+      file: pluginsFile,
+      content: { plugins },
+      done() {
+        pluginStore.plugins = plugins;
+        notifyChanged(pluginId, "removed");
+        try {
+          rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
+        } catch ({ message }) {
+          log("plugin-files-left", { pluginId, message });
+        }
+      },
+    };
   }
 
   function clearStagedEntry(stagedId) {
@@ -593,8 +625,9 @@ export function createPluginManager({
     assertConfigurationCompatible,
     loadStagedBackend,
     trustedRecord,
-    installRecord,
-    uninstallRecord,
+    recordPart,
+    removalPart,
+    grantsPart,
 
     /**
      * Phase 2 (owner-only): trusts and pins a staged package release. Recomputes runtime transitions
@@ -669,7 +702,6 @@ export function createPluginManager({
       // Now that the owner explicitly trusted this package (and confirmed any runtime transition),
       // validate backend exports inside the disposable worker BEFORE replacing the working pin.
       const backendValidation = await loadStagedBackend(entry, deadlineMs);
-      completeAdding();
 
       // Re-check live pin, target exposure, and compatibility synchronously after the async worker
       // await so an overlapping re-pin, removal, stage discard, or newly added target can
@@ -719,7 +751,7 @@ export function createPluginManager({
 
       const record = trustedRecord(entry, actor);
       const { trust } = record.releases[manifest.version];
-      installRecord(record);
+      savePart(recordPart(record));
       clearStagedEntry(stagedId);
 
       log("plugin-trusted-and-pinned", {
@@ -752,7 +784,6 @@ export function createPluginManager({
      */
     pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = () => controllerModel } = {}) {
       assertOwner(actor, "change a plugin version pin");
-      completeAdding();
       const model = getControllerModel();
       const record = pluginStore.plugins[pluginId];
       if (!record) {
@@ -844,7 +875,7 @@ export function createPluginManager({
     removePlugin(actor, { pluginId, policies = [] } = {}) {
       assertOwner(actor, "remove an installed plugin");
       assertRemovable({ pluginId, policies });
-      uninstallRecord(pluginId);
+      savePart(removalPart(pluginId));
       log("plugin-removed", { owner: actor.userId, pluginId });
       return { removed: pluginId };
     },
@@ -855,7 +886,6 @@ export function createPluginManager({
      */
     revokeTrust(actor, { pluginId, version } = {}) {
       assertOwner(actor, "revoke trust in a plugin package");
-      completeAdding();
       const record = pluginStore.plugins[pluginId];
       if (!record) {
         throw new PluginLifecycleError(404, "refused", `Plugin \`${pluginId}\` is not installed.`, { reason: "unknown_plugin", names: [pluginId] });
@@ -912,25 +942,9 @@ export function createPluginManager({
         });
       }
 
-      const userBucket = grantStore.users[userId] ?? {};
-      const current = new Set(userBucket[pluginId]?.granted ?? []);
-      for (const item of access) current.add(item);
-      const updated = {
-        userId,
-        pluginId,
-        granted: [...current].sort(),
-        updatedAt: nowIso(),
-      };
-      const users = { ...grantStore.users, [userId]: { ...userBucket, [pluginId]: updated } };
-      writeRecord(grantsFile, { users });
-      grantStore.users = users;
-      for (const listener of [...grantChangedListeners]) {
-        try {
-          listener(userId, pluginId, updated.granted);
-        } catch {}
-      }
-      log("plugin-user-grant-updated", { actor: actor.userId, userId, pluginId, granted: updated.granted });
-      return updated;
+      const part = grantsPart(userId, pluginId, access);
+      savePart(part);
+      return part.updated;
     },
 
     /**
@@ -942,7 +956,6 @@ export function createPluginManager({
       if (!actor || (!actor.owner && actor.userId !== userId)) {
         throw new PluginLifecycleError(403, "denied", "Users can revoke only their own permission grants.", { reason: "not_owner" });
       }
-      completeAdding();
       const userBucket = grantStore.users[userId] ?? {};
       const existing = userBucket[pluginId]?.granted ?? [];
       const toRevoke = access === undefined ? [...existing] : existing.filter((item) => access.includes(item));

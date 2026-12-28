@@ -112,7 +112,6 @@ export function createAgents({
   accounts,
   combined = false,
   localAgentKeyFile = null,
-  completeAdding = () => {},
   removePlugin = () => {},
   heartbeatMs = AGENT_HEARTBEAT_MS,
   handshakeMs = DEFAULT_HANDSHAKE_MS,
@@ -1111,11 +1110,20 @@ export function createAgents({
       return stored.changeHistory.find(({ owner, result }) => result?.requestId === requestId && owner.userId === userId)?.result;
     },
 
-    /** Writes where plugins run once one was added, updated or removed, with the change's entry in the history. A save that fails leaves the records in memory as they are on the disk. */
-    commitPlacement({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
+    /** Whether the history holds an entry, by its revision and time. */
+    isRecorded: ({ revision, at }) => stored.changeHistory.some((entry) => entry.revision === revision && entry.at === at),
+
+    /** Where plugins run once one was added, updated or removed, with the change's entry in the history, as a part of a change. Every target hears of it once it is done. */
+    placementPart({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
       const next = { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach, changeHistory: [...stored.changeHistory, entry] };
-      writeRecord(agentsFile, { ...stored, ...next });
-      Object.assign(stored, next);
+      return {
+        file: agentsFile,
+        content: { ...stored, ...next },
+        done: () => {
+          Object.assign(stored, next);
+          this.syncAfterPluginMutation(entry.owner, entry.kind, entry.pluginId ?? entry.change.pluginId);
+        },
+      };
     },
 
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
@@ -1238,7 +1246,6 @@ export function createAgents({
     /** Contract `POST /v1/changes`: applies owner placement/Agent lifecycle changes through `applyChange`. */
     applyOwnerChange(user, request, callerKind = "user", apiVersion = API_VERSION, reviewedRevision) {
       const run = async () => {
-        completeAdding();
         const owners = user.owner ? [user.userId] : [];
         const before = controllerModel(owners);
         const outcome = checkedChange(before, { userId: user.userId, kind: callerKind }, request, apiVersion);

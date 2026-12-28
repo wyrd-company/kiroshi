@@ -1,157 +1,114 @@
-// What an owner changes after a save failed while adding a plugin, and before the request is sent again.
+// A save that fails in the middle of adding, updating or removing a plugin: the request answers with an error, and
+// what ran before runs on without a restart, whatever changes next and whether the disk recovers.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { add, PLUGIN, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
-import { installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
+import { add, OPERATION, PLUGIN, requestFor, SERVERS, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
+import { applyOwnerChange, waitFor } from "./support/policy-helpers.mjs";
 import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
-test("an unfinished Add is completed before another change, which is kept", async (t) => {
-  const here = await world(t);
-  const local = (version) => ({ kind: "local", directory: writePlugin(here.scratch, version) });
+const FILES = ["plugins.json", "grants.json", "configuration.json", "agents.json"];
 
-  /** The plugin, the assignment's revision and what an owner confirmed for it. None of these reads a person's settings, because that can save them. */
+test("a save that fails while a plugin is added, updated or removed changes nothing, and what ran before runs on without a restart", async (t) => {
+  const here = await world(t);
+  const local = (version, more) => ({ kind: "local", directory: writePlugin(here.scratch, version, more) });
+  const newer = { manifest: { access: { required: ["config.read", "state.read"] } } };
+  let calls = 0;
+
+  /** Everything the change would touch, as an owner reads it, and what the plugin answers on the Controller and on the server. */
   const read = async (controller, session) => {
-    const [plugins, history] = await Promise.all([controller.api("plugins", { session }), controller.api("controller/history", { session })]);
+    const [plugins, configuration, policies, history] = await Promise.all([controller.api("plugins", { session }), controller.api("configuration", { session }), controller.v1("policies", { session }), controller.api("controller/history", { session })]);
+    const answer = async (target) => {
+      const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `call-${(calls += 1)}`, operation: OPERATION, target, input: {} } });
+      return body.result?.version ?? body.error.reason ?? body.error.code;
+    };
+    const { layer, revision, required } = configuration.body.base.latest;
     return {
-      plugins: plugins.body.plugins.map(({ version, retainedVersions, trust, userGrants, assignedTargets }) => ({ version, retainedVersions, trusted: trust.revokedAt === null, userGrants, places: assignedTargets.flatMap(({ bindings }) => bindings) })),
-      revision: history.body.revision,
-      confirmed: history.body.history[0]?.exposure.map(({ version }) => version) ?? [],
+      plugins: plugins.body.plugins.map(({ version, retainedVersions, trust, userGrants, assignedTargets }) => ({ version, retainedVersions, trusted: trust.revokedAt === null, userGrants, places: assignedTargets.map(({ status, bindings }) => [status, ...bindings]) })),
+      team: [revision, layer.plugins, required ?? {}],
+      placement: [history.body.revision, history.body.history.map(({ kind }) => kind), policies.body.bindings.map(({ id }) => id)],
+      answers: [await answer({ kind: "controller" }), await answer({ kind: "server", environmentId: "env-a" })],
     };
   };
-  const base = async (controller, session) => (await controller.api("configuration", { session })).body.base.latest;
 
-  /**
-   * Each case fails one save of an Add, and has another change ready to send. `expect` is where the
-   * result differs from what a complete Add leaves: version 1.0.0 trusted and placed everywhere, on for everyone, with its permission.
-   */
-  const cases = {
-    "a team base is published": {
-      fails: "configuration.json",
-      async prepare(controller, session) {
-        return async () => {
-          // The page reads the latest revision again when it was refused for an older one.
-          const send = async (expectedRevision, { layer }) => controller.api("configuration/base", { method: "POST", session, body: { expectedRevision, layer: { ...layer, plugins: { ...layer.plugins, "example.other": { enabled: true } } } } });
-          const first = await send(0, { layer: { id: "base", name: "Team base", plugins: {} } });
-          if (first.status !== 409) return first;
-          const latest = await base(controller, session);
-          return send(latest.revision, latest);
-        };
-      },
-      expect: { base: [PLUGIN, "example.other"] },
+  /** The request that fails, for a Controller where version 1.0.0 runs and for one without the plugin. */
+  const requests = {
+    update: async (controller, session) => {
+      const body = updateFor(await stage(controller, session, local("1.1.0", newer)), "change-1", { base: { layer: { id: "base", name: "Team base", plugins: { [PLUGIN]: { enabled: true, settings: { label: "Ours" } } } } } });
+      return () => update(controller, session, body);
     },
-    "a policy is changed": {
-      fails: "agents.json",
-      prepare: async (controller, session) => () => controller.v1("changes", { method: "POST", session, body: { change: { kind: "policy.put", policy: "other", plugins: [] } } }),
-      expect: { policies: ["managed-1", "other"], revision: 2, confirmed: [] },
+    add: async (controller, session) => {
+      const body = requestFor(await stage(controller, session, local("1.1.0", newer)), "change-1");
+      return () => add(controller, session, body);
     },
-    "a newer version is trusted": {
-      fails: "configuration.json",
-      async prepare(controller, session) {
-        const { stagedId } = await stage(controller, session, local("2.0.0"));
-        return async () => {
-          const send = (confirm) => controller.api("plugins/trust", { method: "POST", session, body: { stagedId, confirm } });
-          const first = await send([]);
-          return first.body.error?.exposure ? send(first.body.error.exposure) : first;
-        };
-      },
-      expect: { plugin: { version: "2.0.0", retainedVersions: ["1.0.0", "2.0.0"] }, revision: 2, confirmed: ["2.0.0"] },
-    },
-    "a kept version is pinned": {
-      fails: "configuration.json",
-      // An earlier Kiroshi let an owner go back, so a newer version than the pinned one can be kept.
-      async before(controller, session) {
-        await installLocalPlugin(controller, session, local("0.9.0").directory);
-        await installLocalPlugin(controller, session, local("2.0.0").directory);
-        return (records) => (records.plugins[PLUGIN].version = "0.9.0");
-      },
-      async prepare(controller, session) {
-        return async () => {
-          const send = (confirm) => controller.api("plugins/pin", { method: "POST", session, body: { pluginId: PLUGIN, version: "2.0.0", ...(confirm && { confirm }) } });
-          const first = await send();
-          return first.body.error?.exposure ? send(first.body.error.exposure) : first;
-        };
-      },
-      expect: { plugin: { version: "2.0.0", retainedVersions: ["0.9.0", "1.0.0", "2.0.0"] }, revision: 2, confirmed: ["2.0.0"] },
-    },
-    "trust is revoked": {
-      fails: "configuration.json",
-      prepare: async (controller, session) => () => controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session, body: {} }),
-      expect: { plugin: { trusted: false }, revision: 2, confirmed: [] },
-    },
-    "a permission is revoked": {
-      fails: "configuration.json",
-      prepare: async (controller, session) => () => controller.api(`plugins/${PLUGIN}/grants`, { method: "DELETE", session, body: {} }),
-      expect: { plugin: { userGrants: [] } },
-    },
+    remove: async (controller, session) => () => controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session }),
   };
 
-  /** A Controller whose Add of version 1.0.0 failed at one save, and what to send next. `meanwhile` runs before the disk takes saves again. */
-  const failed = async ({ fails, before, prepare }, meanwhile = async () => {}) => {
+  for (const [kind, prepare] of Object.entries(requests)) {
     let controller = await here.start();
     const session = await here.session(controller, "owner-1", "Ana");
-    if (before) {
-      const edit = await before(controller, session);
-      await here.stop(controller);
-      const file = join(controller.state, "controller", "plugins", "plugins.json");
-      const records = JSON.parse(readFileSync(file, "utf8"));
-      edit(records);
-      writeFileSync(file, JSON.stringify(records));
-      controller = await here.again(controller);
+    const { agent } = await here.agent(controller, session, "a");
+    assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+    if (kind !== "add") {
+      // A plugin that is required has something in the team settings that goes with it.
+      assert.equal((await add(controller, session, requestFor(await stage(controller, session, local("1.0.0")), "add-1", "everywhere", "required"))).status, 201);
+      await waitFor(() => agent.status().activePlugins[0]?.version === "1.0.0", { label: "the plugin on the server" });
     }
-    const request = requestFor(await stage(controller, session, local("1.0.0")), "add-1");
-    const change = await prepare(controller, session);
-    const writes = stopWritesAfter(Infinity, { before: fails });
-    try {
-      assert.equal((await add(controller, session, request)).status, 500);
-      assert.equal(writes.stopped(), fails);
-      await meanwhile({ controller, session, change });
-    } finally {
-      writes.restore();
+    const before = await read(controller, session);
+    if (kind !== "add") assert.deepEqual(before.answers, ["1.0.0", "1.0.0"]);
+
+    for (const file of FILES.filter((name) => kind !== "remove" || name !== "grants.json")) {
+      for (const recovers of [true, false]) {
+        const label = `${kind}, ${file} is not saved, and the disk ${recovers ? "takes the next one" : "takes nothing more"}`;
+        const send = await prepare(controller, session);
+        const writes = stopWritesAfter(Infinity, { before: file, once: recovers });
+        try {
+          assert.equal((await send()).status, 500, label);
+          assert.equal(writes.stopped(), file, label);
+        } finally {
+          writes.restore();
+        }
+        if (recovers) assert.equal(existsSync(join(controller.state, "controller", "adding.json")), false, `${label}: the files are put back at once`);
+        assert.deepEqual(await read(controller, session), before, label);
+      }
     }
-    return { controller, session, request, change };
-  };
 
-  for (const [name, { expect, ...setup }] of Object.entries(cases)) {
-    await t.test(name, async () => {
-      let { controller, session, request, change } = await failed(setup);
-      const changed = await change();
-      assert.ok([200, 201].includes(changed.status), JSON.stringify(changed.body));
-      const repeated = await add(controller, session, request);
-      await here.stop(controller);
-      controller = await here.again(controller);
-      const complete = {
-        plugins: [{ version: "1.0.0", retainedVersions: ["1.0.0"], trusted: true, userGrants: ["config.read"], places: ["managed-1:everywhere"], ...expect.plugin }],
-        revision: expect.revision ?? 1,
-        confirmed: expect.confirmed ?? ["1.0.0"],
-      };
-      assert.deepEqual(await read(controller, session), complete, "what is left after Add was sent again and the Controller started again");
-      const { layer } = await base(controller, session);
-      assert.deepEqual(Object.keys(layer.plugins).filter((pluginId) => layer.plugins[pluginId].enabled).sort(), expect.base ?? [PLUGIN], "the team base after that");
-      assert.deepEqual((await controller.v1("policies", { session })).body.policies.map((policy) => policy.name), expect.policies ?? ["managed-1"], "the policies after that");
-      assert.deepEqual([repeated.status, repeated.body.requestId, repeated.body.version], [201, "add-1", "1.0.0"], "the answer to Add when it was sent again");
-      await here.stop(controller);
-    });
+    // What an owner changes next holds, although the last failure left files behind, and a restart finds both.
+    await applyOwnerChange(controller, session, { kind: "policy.put", policy: "other", plugins: [] });
+    const { layer, revision } = (await controller.api("configuration", { session })).body.base.latest;
+    assert.equal((await controller.api("configuration/base", { method: "POST", session, body: { expectedRevision: revision, layer: { ...layer, plugins: { ...layer.plugins, "example.other": { enabled: true } } } } })).status, 201);
+    const changed = await read(controller, session);
+    assert.deepEqual([changed.plugins, changed.answers], [before.plugins, before.answers]);
+    await here.stop(controller);
+    controller = await here.again(controller);
+    await waitFor(() => agent.status().reconciled, { label: "the server is back" });
+    await waitFor(async () => (await read(controller, session)).answers.join() === before.answers.join(), { label: "the plugin answers as before the restart" });
+    assert.deepEqual(await read(controller, session), changed, `${kind}: after a restart`);
 
-    await t.test(`${name} while the disk is still full`, async () => {
-      const { controller } = await failed(setup, async ({ controller: running, session, change }) => {
-        const left = await read(running, session);
-        assert.equal((await change()).status, 500);
-        assert.deepEqual(await read(running, session), left, "a change that cannot be saved changes nothing");
-      });
-      await here.stop(controller);
-    });
+    // The same change is made once the disk takes it.
+    const done = await (await prepare(controller, session))();
+    assert.ok([200, 201].includes(done.status), JSON.stringify(done.body));
+    if (kind === "remove") {
+      await waitFor(() => agent.status().activePlugins.length === 0, { label: "the plugin leaves the server" });
+      const { plugins, team } = await read(controller, session);
+      assert.deepEqual([plugins, team[2]], [[], {}]);
+      continue;
+    }
+    await waitFor(() => agent.status().activePlugins[0]?.version === "1.1.0", { label: "the new version on the server" });
+    const after = await read(controller, session);
+    assert.deepEqual([after.plugins[0].version, after.plugins[0].userGrants, after.answers], ["1.1.0", ["config.read", "state.read"], ["1.1.0", "1.1.0"]]);
+    await here.stop(agent);
+    await here.stop(controller);
   }
 });
 
-test("a removal that failed half way while another plugin was being added is completed first", async (t) => {
+test("a removal that failed while another plugin was being added leaves both", async (t) => {
   const here = await world(t);
-  const controller = await here.start();
+  let controller = await here.start();
   const session = await here.session(controller, "owner-1", "Ana");
-  const send = async (directory, requestId, use) => add(controller, session, requestFor(await stage(controller, session, { kind: "local", directory }), requestId, "everywhere", use));
-  assert.equal((await send(writePlugin(here.scratch, "1.0.0"), "add-1", "required")).status, 201);
+  assert.equal((await add(controller, session, requestFor(await stage(controller, session, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") }), "add-1", "everywhere", "required"))).status, 201);
 
   // The Controller loads the other plugin's code until the test lets it go on.
   const [loading, loaded] = ["loading", "loaded"].map((name) => join(here.scratch, name));
@@ -159,19 +116,19 @@ test("a removal that failed half way while another plugin was being added is com
   const other = await stage(controller, session, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { name: "@example/other", pluginId: "example.other", load }) });
   const adding = add(controller, session, requestFor(other, "add-2"));
   await waitFor(() => existsSync(loading), { label: "the Controller loads the other plugin" });
-  const writes = stopWritesAfter(Infinity, { before: "plugins.json" });
+  // The disk takes the plugin away and nothing after that, so the removal leaves a file behind.
+  const writes = stopWritesAfter(Infinity, { before: "agents.json" });
   try {
     assert.equal((await controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session })).status, 500);
-    assert.equal(writes.stopped(), "plugins.json");
+    assert.equal(writes.stopped(), "agents.json");
   } finally {
     writes.restore();
   }
   writeFileSync(loaded, "");
-  // What the owner read before the removal is out of date.
-  const late = await adding;
-  assert.deepEqual([late.status, late.body.error?.reason], [409, "revision_conflict"], JSON.stringify(late.body));
-  const left = async () => (await controller.api("plugins", { session })).body.plugins.map(({ pluginId }) => pluginId);
-  assert.deepEqual(await left(), []);
-  assert.equal((await send(writePlugin(here.scratch, "1.0.0", { name: "@example/other", pluginId: "example.other" }), "add-3")).status, 201);
-  assert.deepEqual(await left(), ["example.other"]);
+  assert.equal((await adding).status, 201);
+  const installed = async () => [(await controller.api("plugins", { session })).body.plugins.map(({ pluginId }) => pluginId), Object.keys((await controller.api("configuration", { session })).body.base.latest.required)];
+  assert.deepEqual(await installed(), [[PLUGIN, "example.other"], [PLUGIN]]);
+  await here.stop(controller);
+  controller = await here.again(controller);
+  assert.deepEqual(await installed(), [[PLUGIN, "example.other"], [PLUGIN]]);
 });

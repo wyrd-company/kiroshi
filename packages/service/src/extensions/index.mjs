@@ -11,7 +11,7 @@ import { createConnections, createHostOperations, createOperationDispatcher, cre
 import { createNpmCatalog } from "../plugins/npm-catalog.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { createAccounts } from "./accounts.mjs";
-import { createPluginAdding } from "./adding.mjs";
+import { createPluginAdding, takeBackUnfinished } from "./adding.mjs";
 import { AGENT_WS_PATH, createAgents } from "./agents.mjs";
 import { createApi } from "./api.mjs";
 import { createConfiguration } from "./configuration.mjs";
@@ -60,14 +60,13 @@ export function createExtensions({
   const dir = privateDirectory(join(state, CONTROLLER_STORE));
   const storeLock = acquireStoreLock(dir);
   try {
+  // Before anything reads the records.
+  takeBackUnfinished(dir);
   const secretSource = settings.oidc.clientSecretSource ?? (settings.oidc.clientSecretFile ? { kind: "file", file: settings.oidc.clientSecretFile } : null);
   const resolvedSecretProvider = clientSecretProvider ?? (secretSource ? createSecretProvider(secretSource, { name: "oidc.client-secret", clock }) : null);
   // The plugin manager starts after configuration, which reads its schemas only when it answers a request.
   let plugins;
-  // Every other change of the records that adding and removing a plugin write completes an unfinished one of those first.
-  let adding;
-  const completeAdding = () => adding.recover();
-  const configuration = createConfiguration({ dir, completeAdding, log, manifestSchemas: () => plugins.configurationSchemas(), installed: () => plugins.listInstalledPlugins().map(({ pluginId }) => pluginId) });
+  const configuration = createConfiguration({ dir, log, manifestSchemas: () => plugins.configurationSchemas(), installed: () => plugins.listInstalledPlugins().map(({ pluginId }) => pluginId) });
   const accounts = createAccounts({
     dir,
     issuer: settings.oidc.issuer,
@@ -84,7 +83,7 @@ export function createExtensions({
     ...(discover ? { discover } : {}),
   });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
-  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, completeAdding, removePlugin: (user, placement) => adding.remove(user, placement), log, ...agentOptions });
+  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, removePlugin: (user, placement) => adding.remove(user, placement), log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
   const controllerWorkerHost = createWorkerHost({
@@ -100,7 +99,6 @@ export function createExtensions({
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
-    completeAdding,
     log,
   });
   const connections = createConnections({
@@ -156,7 +154,7 @@ export function createExtensions({
   });
   pairings.attachEvents(events);
   agents.attach({ pairings, events, plugins, dispatcher });
-  adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
+  const adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
   adding.recover();
   const unsubConfigAvailability = configuration.onPersonalChange((userId, { plugins: now }, { plugins: before }) => {
     const turnedOn = Object.keys(now).filter((pluginId) => now[pluginId].enabled && before[pluginId]?.enabled !== true);

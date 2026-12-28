@@ -419,9 +419,18 @@ export function readRecord(file, fallback) {
   return JSON.parse(text);
 }
 
+/** What a private JSON record holds as a file. */
+export const recordText = (value) => `${JSON.stringify(value, null, 2)}\n`;
+
 /** Replaces a private JSON record. */
 export function writeRecord(file, value) {
-  writePrivateFile(file, `${JSON.stringify(value, null, 2)}\n`);
+  writePrivateFile(file, recordText(value));
+}
+
+/** Writes one part of a change, and then lets it hold in memory as well. */
+export function savePart({ file, content, done }) {
+  writeRecord(file, content);
+  done();
 }
 
 /** Replaces a private file: writes a new one with mode 600, syncs it, then renames it over the old one. */
