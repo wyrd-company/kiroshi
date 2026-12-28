@@ -55,6 +55,17 @@ export default { pluginId: "${ID}", contractVersion: "1.1", contributions: [{ po
   });
 }
 
+/** Opens a new thread in a fresh Desktop and writes a message there that is not sent. */
+export async function writeMessage(page) {
+  await page.getByText("Skip for now").click();
+  await page.getByText("Start without an agent").click();
+  await page.getByRole("button", { name: "Start without a project" }).click();
+  const message = page.locator("[contenteditable=true]").last();
+  await message.click();
+  await page.keyboard.type(MESSAGE);
+  return message;
+}
+
 /** Desktop on a new thread with a message that is not sent, and a Controller with an Agent beside Desktop's own server. */
 export async function startHere() {
   const scratch = mkdtempSync(join(tmpdir(), "kiroshi-connect-"));
@@ -88,12 +99,7 @@ export async function startHere() {
       return readCallbackPage(await (await fetch(await provider.authorize(authorizationUrl))).text()).typedCode;
     },
   };
-  await page.getByText("Skip for now").click();
-  await page.getByText("Start without an agent").click();
-  await page.getByRole("button", { name: "Start without a project" }).click();
-  const message = page.locator("[contenteditable=true]").last();
-  await message.click();
-  await page.keyboard.type(MESSAGE);
+  const message = await writeMessage(page);
   return { page, message, controller, owner, agentId, agent, install, signIn: (who) => signInFromSettings(page, team, who) };
 }
 
