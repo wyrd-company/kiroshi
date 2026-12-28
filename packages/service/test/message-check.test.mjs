@@ -9,13 +9,13 @@ import { pathToFileURL } from "node:url";
 
 import WebSocket from "ws";
 
-import { accessText } from "../src/extensions/ui/words.js";
+import { accessText, codeCanRead } from "../src/extensions/ui/words.js";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { APP, signIn } from "./support/extensions.mjs";
 import { applyOwnerChange, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const PLUGIN = "example.freeze";
-const WORDS = "See when you send a message, and hold it back. It does not see the message";
+const WORDS = "See when you send a message, and hold it back. Kiroshi does not give it the message";
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-message-check-"));
 const repository = new URL("../../../", import.meta.url);
 let provider;
@@ -53,14 +53,16 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-test("the owner's pages and the user's settings say what the plugin sees, in the same words", async () => {
+test("the owner's pages and the user's settings say what Kiroshi gives the plugin, in the same words, and the owner's what its code can do", async () => {
   const { body } = await controller.api("plugins", { session: owner });
-  const { access } = body.plugins.find(({ pluginId }) => pluginId === PLUGIN);
+  const plugin = body.plugins.find(({ pluginId }) => pluginId === PLUGIN);
+  const { access } = plugin;
   assert.deepEqual(access.required.map((name) => accessText(name, PLUGIN)), [WORDS]);
   assert.deepEqual(access.required.map((name) => runtime.wordsInSettings(name, PLUGIN)), [WORDS]);
+  assert.match(JSON.stringify(codeCanRead(plugin, [])), /In T3 Code, it can do everything that T3 Code's own window can do\./u);
 });
 
-test("the plugin sees a message only while the user allows it", async (t) => {
+test("the plugin is asked about a message only while the user allows it", async (t) => {
   const watch = await openWatch(controller.origin);
   t.after(() => watch.close());
   const view = await controller.api("configuration", { session: member });
