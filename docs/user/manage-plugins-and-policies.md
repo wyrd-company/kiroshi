@@ -154,6 +154,8 @@ You need no other setting for the address: saving it allows Kiroshi to call it f
 
 To change the credential, choose **Replace it**. **Remove** ends the connection and deletes the credential that Kiroshi keeps.
 
+A plugin can have Kiroshi sign the calls of a connection. The service then learns who uses the plugin, by their name and by how your sign-in provider identifies them, and whether a person, an agent, a job or a trigger began each call. The form does not say which connections are signed, so ask the plugin's author or read `kiroshi.connections` in its `package.json`. [Check who began a call to your service](signed-calls.md) says what is sent.
+
 ### Update a plugin
 
 ![Updating the plugin Issue Links: choosing Update to 1.3.0 on the start page, reading what is new, and choosing Update to 1.3.0, until the new version runs on the Controller and two servers](assets/controller-update-plugin.gif)

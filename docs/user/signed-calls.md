@@ -32,7 +32,7 @@ Declare the service in `kiroshi.connections` of the plugin's `package.json`, wit
 | `personOnly` | The connection serves only calls that a person began. Others are refused before they leave Kiroshi |
 | `controllerOnly` | The connection serves only calls that ran on the Controller all the way, and not on a T3 Code server, where coding agents run too |
 
-Each is optional and works without the others. A signed call needs no credential: a service owner enters the service's address and nothing else. The Controller sends every signed call itself, also for a plugin that runs on a T3 Code server, so the Controller has to reach that address. The plugin asks for the access `connection.call:<plugin ID>.<name>` and makes the call as [every connection](author-plugins.md#keep-secrets-out-of-settings-and-stored-data) does. When the connection does not serve a call, the plugin gets the error `denied` with a message that says why.
+Each is optional and works without the others. A signed call needs no credential: a service owner [enters the service's address](manage-plugins-and-policies.md#connect-a-plugin-to-a-service) and nothing else. The Controller sends every signed call itself, also for a plugin that runs on a T3 Code server, so the Controller has to reach that address. The plugin asks for the access `connection.call:<plugin ID>.<name>` and makes the call as [every connection](author-plugins.md#keep-secrets-out-of-settings-and-stored-data) does. When the connection does not serve a call, the plugin gets the error `denied` with a message that says why.
 
 ## 2. Read the call
 

@@ -82,7 +82,7 @@ T3 Code asks once on each computer, however many windows you have open. It asks 
 
 ![A form covers a thread with an unsent message. It takes an SSH public key, and after Allow and finish the thread is there again with the message](assets/setup-first.gif)
 
-A service owner can put a plugin's setup before everything else in T3 Code. A screen then covers the window until you have finished. It can come while you work. Everything beneath goes on: turns and terminals run, unsent messages stay, and an approval or a question waits for you.
+A service owner can put a plugin's setup before everything else in T3 Code. A screen then covers the window until you have finished. It can come while you work. Everything beneath goes on: turns and terminals run, unsent messages stay, and an approval, a question or a plugin's choice about a message waits for you.
 
 1. When you are not signed in, choose **Sign in**. Your browser opens your identity provider and brings you back.
 2. Fill in **Your details** and choose **Allow and finish**, as [above](#set-up-a-plugin-that-your-team-requires). With several plugins, the next one follows, and the screen says how many are left.
@@ -109,7 +109,7 @@ A plugin that is on also needs your permission before it runs. Its page asks for
 
 **See when you send a message, and hold it back** lets a plugin [ask about a message](#when-a-plugin-asks-about-your-message) before it goes.
 
-**Run another plugin** lets a plugin use another one as you do, with everything you allowed that one, and what it does there counts as done by you. With a name in brackets, such as **Run another plugin (example.votes)**, it is that plugin alone. Without a name it is every plugin you use, also those that you turn on later.
+**Run another plugin (example.votes)** lets a plugin use the one in brackets as you do, with everything you allowed that one, and what it does there counts as done by you. **Run any plugin you use** is every plugin you use, also those that you turn on later. What comes this way does not count as done by you, so a service that keeps some actions for people refuses them.
 
 **About** names the version, who published it and every place it runs. A place where it does not run says why.
 
