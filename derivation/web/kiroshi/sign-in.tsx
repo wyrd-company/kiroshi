@@ -2,7 +2,7 @@
 // sidebar's footer, the question whose account it is, and the link that comes back from the browser.
 // The runtime in activation.ts does the work.
 import { useNavigate } from "@tanstack/react-router";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { DialogWindow } from "../../components/DialogWindow";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
@@ -23,11 +23,12 @@ import { Spinner } from "../../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
+import { isCovered, subscribeCover } from "./cover.ts";
 import { SetupLine } from "./required-setup.tsx";
 
 const LINK_PREFIX = "kiroshi-signin:";
 
-const nameOf = (user: KiroshiUser) => user.name || user.email || user.userId;
+export const nameOf = (user: KiroshiUser) => user.name || user.email || user.userId;
 
 /** Says who signed in, because the window otherwise only stops asking. */
 function greet() {
@@ -97,21 +98,23 @@ function CodeForm({ error }: { error: string | null }) {
   );
 }
 
-export function SignInCard({ state }: { state: LiveActivationState }) {
+/** Everything a sign-in needs, on the page in Settings or, with `first`, on the screen that comes before everything else. */
+export function SignInCard({ state, first = false }: { state: LiveActivationState; first?: boolean }) {
   const activation = getKiroshiActivation();
   const pending = state.pendingSignIn;
   const [typingFor, setTypingFor] = useState<string | null>(null);
-  const error = state.lastError ? (
+  // That screen says itself that Kiroshi does not answer.
+  const error = state.lastError && !(first && state.unanswered) ? (
     <span role="alert" className="text-destructive-foreground">
       {state.lastError}
     </span>
   ) : null;
   if (!pending) {
     return (
-      <SettingsSection title="Plugins" data-kiroshi-account-panel="signed-out">
+      <SettingsSection title={first ? "Sign in" : "Plugins"} hideTitle={first} data-kiroshi-account-panel="signed-out">
         <SettingsRow
-          title="Sign in to use plugins"
-          description="Your plugins and your settings for them load after you sign in. Everything else in T3 Code works without it."
+          title={first ? "Sign in to Kiroshi" : "Sign in to use plugins"}
+          description={first ? "Your browser opens the sign-in page and brings you back here." : "Your plugins and your settings for them load after you sign in. Everything else in T3 Code works without it."}
           status={error}
           control={
             <Button size="sm" data-kiroshi-signin-button="" onClick={() => void activation.beginSignIn()}>
@@ -124,7 +127,7 @@ export function SignInCard({ state }: { state: LiveActivationState }) {
   }
   const typing = typingFor === pending.attemptId;
   return (
-    <SettingsSection title="Plugins" data-kiroshi-account-panel="signing-in">
+    <SettingsSection title={first ? "Sign in" : "Plugins"} hideTitle={first} data-kiroshi-account-panel="signing-in">
       <SettingsRow
         title={
           <span className="inline-flex items-center gap-2">
@@ -185,32 +188,38 @@ export function KiroshiSidebarLine() {
   );
 }
 
-/** Asks whether the account a sign-in ended with is the person's own, before anything uses it. */
+/** The question whether the account that a sign-in ended with is the person's own. */
+export const accountQuestion = (user: KiroshiUser, { config }: LiveActivationState) => ({
+  title: `Continue as ${nameOf(user)}?`,
+  text: `${user.email ?? user.userId} signed in to ${config ? new URL(config.origin).host : "Kiroshi"}. T3 Code asks when the account changes, so that you never work in someone else's.`,
+});
+export const answerAccount = (mine: boolean) => void getKiroshiActivation().confirmAccount(mine).then(greet);
+
+/** Asks whose account it is before anything uses it. The screen that comes before everything else asks on its own. */
 export function KiroshiAccountDialog() {
-  const { accountToConfirm, config } = useKiroshiActivationState();
+  const activation = useKiroshiActivationState();
+  const covered = useSyncExternalStore(subscribeCover, isCovered);
+  const accountToConfirm = covered ? null : activation.accountToConfirm;
   // The account stays in the dialog while it closes.
   const [shown, setShown] = useState<KiroshiUser | null>(null);
   if (accountToConfirm !== null && accountToConfirm !== shown) setShown(accountToConfirm);
-  const answer = (mine: boolean) => void getKiroshiActivation().confirmAccount(mine).then(greet);
   return (
-    <DialogWindow open={accountToConfirm !== null} onWindowClosed={() => answer(false)}>
+    <DialogWindow open={accountToConfirm !== null} onWindowClosed={() => answerAccount(false)}>
       <AlertDialog
         open={accountToConfirm !== null}
         onOpenChange={(open) => {
-          if (!open) answer(false);
+          if (!open) answerAccount(false);
         }}
       >
         {shown ? (
           <AlertDialogPopup data-kiroshi-account-dialog="">
             <AlertDialogHeader>
-              <AlertDialogTitle>Continue as {nameOf(shown)}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                {shown.email ?? shown.userId} signed in to {config ? new URL(config.origin).host : "Kiroshi"}. T3 Code asks when the account changes, so that you never work in someone else's.
-              </AlertDialogDescription>
+              <AlertDialogTitle>{accountQuestion(shown, activation).title}</AlertDialogTitle>
+              <AlertDialogDescription>{accountQuestion(shown, activation).text}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogClose render={<Button variant="outline" />}>That's not me</AlertDialogClose>
-              <AlertDialogAction onClick={() => answer(true)}>Continue</AlertDialogAction>
+              <AlertDialogAction onClick={() => answerAccount(true)}>Continue</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogPopup>
         ) : null}

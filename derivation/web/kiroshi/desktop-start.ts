@@ -1,6 +1,8 @@
 // Document entry point. Keep stock bootstrap and the extension runtime behind the version check.
 import "@fontsource-variable/inter";
 import { RELEASE_VERSION } from "../release-version.ts";
+// Before the app, so that a covered window keeps its keys from the app.
+import "./cover.ts";
 import "./desktop-start.css";
 
 const VERSION_READ_TIMEOUT_MS = 5_000;

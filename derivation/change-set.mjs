@@ -142,6 +142,7 @@ export default {
       text: [
         '      "src/kiroshi/release-version.ts",',
         '      "src/kiroshi/host/desktop-start.ts",',
+        '      "src/kiroshi/host/cover.ts",',
         '      "src/kiroshi/host/desktop-start.css",',
         '      "src/kiroshi/host/brand.ts",',
         "",
