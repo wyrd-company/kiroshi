@@ -93,6 +93,7 @@ function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & Compose
     navigate: (location, options) => log.push(`navigate ${JSON.stringify(location)} ${JSON.stringify(options ?? {})}`),
     close: () => log.push("close"),
     show: (options) => log.push(`show ${JSON.stringify(options ?? {})}`),
+    modelName: () => null,
     send: async (options) => {
       log.push(`send ${JSON.stringify(options)}`);
       return { ok: true };

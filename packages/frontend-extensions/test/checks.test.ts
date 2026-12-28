@@ -96,6 +96,23 @@ describe("askMessageChecks", () => {
     await Promise.resolve();
   });
 
+  it("ignores an answer that comes too late because a check held up the window", async () => {
+    const work = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end);
+    };
+    let next = false;
+    const held = [
+      [() => (work(40), asks())],
+      [async () => (work(40), asks())],
+      [async () => (await Promise.resolve(), work(40), asks())],
+      [() => (work(40), send()), () => ((next = true), asks())],
+    ];
+    for (const checks of held) assert.deepEqual(await ask(checks, { timeoutMs: 20 }), { asks: null, errors: [] });
+    assert.equal(next, false, "a check that could only answer too late is not asked");
+    assert.equal((await ask([() => (work(5), asks())], { timeoutMs: 60_000 })).asks, "check-0");
+  });
+
   it("stops asking when the user takes the message back, and does not report what that ends", async () => {
     const back = new AbortController();
     const asked = ask([(_, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))))], { signal: back.signal, timeoutMs: 60_000 });
