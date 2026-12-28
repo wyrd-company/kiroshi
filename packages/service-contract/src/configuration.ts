@@ -1137,7 +1137,7 @@ export interface PatternCheck {
 }
 
 /**
- * Matches each value in turn. A pattern can take longer than anybody can wait for, so a
+ * Matches the values of one plugin in turn. A pattern can take longer than anybody can wait for, so a
  * Controller gives up after a while and returns the answers it has, in order.
  */
 export type PatternMatcher = (checks: readonly PatternCheck[]) => readonly boolean[];
@@ -1582,7 +1582,6 @@ export interface InstalledSettings extends Pick<ResolveEffectiveInput, "manifest
  * setting or a value of the base layer that is, and an owner value that does not fit its schema.
  */
 function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchemas = {}, installed, matchPatterns }: InstalledSettings): readonly ConfigurationConflict[] {
-  const patterns: (PendingPattern & { readonly at: Pick<ConfigurationConflict, "decision" | "pluginId" | "setting"> })[] = [];
   const conflicts: ConfigurationConflict[] = [];
   const refuse = (message: string, at: Pick<ConfigurationConflict, "decision" | "pluginId" | "setting">): void => {
     conflicts.push({ code: "invalid_schema", layerId: BASE_LAYER_ID, layerName: base.layer.name, layerKind: "base", ...at, message });
@@ -1610,17 +1609,18 @@ function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchem
         else for (const setting of decided) if (isOwn(settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is each person's own, so the team cannot lock it.`, { ...at, setting });
       } else if (!isRecord(decided)) refuse(`The owner settings of "${pluginId}" must be an object keyed by setting name.`, at);
       else {
+        const patterns: (PendingPattern & { readonly setting: string })[] = [];
         for (const [setting, value] of Object.entries(decided)) {
           if (!own(ownerSettings, setting)) refuse(`"${setting}" is no owner setting of "${pluginId}".`, { ...at, setting: setting.slice(0, 64) });
-          else for (const { message } of valueProblems(value, ownerSettings[setting]!, (shown) => `Owner setting "${setting}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}"`, (check) => patterns.push({ ...check, at: { ...at, setting } }))) refuse(message, { ...at, setting });
+          else for (const { message } of valueProblems(value, ownerSettings[setting]!, (shown) => `Owner setting "${setting}"${shown === undefined ? "" : ` (${JSON.stringify(shown)})`} on "${pluginId}"`, (check) => patterns.push({ ...check, setting }))) refuse(message, { ...at, setting });
         }
+        settlePatterns(patterns, (message, { setting }) => refuse(message, { ...at, setting }), matchPatterns);
       }
     }
   }
   for (const [pluginId, entry] of Object.entries(base.layer.plugins)) {
     for (const setting of Object.keys(entry.settings ?? {})) if (isOwn(schemaOf(pluginId).settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is each person's own, so the team cannot set it.`, { pluginId, setting });
   }
-  settlePatterns(patterns, (message, { at }) => refuse(message, at), matchPatterns);
   return conflicts;
 }
 

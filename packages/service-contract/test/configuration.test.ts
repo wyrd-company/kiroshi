@@ -840,10 +840,18 @@ describe("plugin manifest schemas", () => {
     assert.deepEqual(late.conflicts.map(({ code, setting, layerKind }) => [code, setting, layerKind]), [["invalid_setting_value", "short", "personal"], ["invalid_setting_value", "code", "personal"], ["invalid_setting_value", "list", "personal"]]);
     for (const [index, message] of [/at most 3/u, /does not have the form/u, /^"name" of item 0 of setting "list" .* could not be checked in time\. Use a shorter value\.$/u].entries()) assert.match(late.conflicts[index]!.message, message);
     assert.deepEqual(asked, [["abc"], ["ABC", "abc"]], "a value that a cheaper rule refuses is not matched");
-    const publish = (project: string) => publishBase({ current: emptyBaseRevision(), request: { expectedRevision: 0, layer: { id: "base", name: "Team base", plugins: {} }, owner: { "example.plugin": { project } } }, publisher: owner, now: "2026-12-27T10:00:00Z", manifestSchemas: { "example.plugin": configuration }, installed: ["example.plugin"], matchPatterns: () => [] });
-    const refused = publish("KIR");
+    // Two plugins, and no time for the value of the first one.
+    const refused = publishBase({
+      current: emptyBaseRevision(),
+      request: { expectedRevision: 0, layer: { id: "base", name: "Team base", plugins: {} }, owner: { "example.plugin": { project: "SLOW" }, "example.other": { project: "KIR" } } },
+      publisher: owner,
+      now: "2026-12-27T10:00:00Z",
+      manifestSchemas: { "example.plugin": configuration, "example.other": configuration },
+      installed: ["example.plugin", "example.other"],
+      matchPatterns: (checks) => (checks.some(({ value }) => value === "SLOW") ? [] : checks.map(({ expression, value }) => expression.test(value))),
+    });
     assert.ok(refused.outcome === "invalid");
-    assert.deepEqual(refused.conflicts.map(({ code, decision, setting }) => [code, decision, setting]), [["invalid_schema", "owner", "project"]]);
+    assert.deepEqual(refused.conflicts.map(({ code, decision, pluginId, setting }) => [code, decision, pluginId, setting]), [["invalid_schema", "owner", "example.plugin", "project"]], "a slow value of one plugin takes no time from another");
     assert.match(refused.conflicts[0]!.message, /could not be checked in time/u);
   });
 
