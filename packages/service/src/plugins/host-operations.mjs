@@ -12,6 +12,8 @@
 //   shared remaining deadline, and nesting depth limits with zero privilege escalation.
 import { join } from "node:path";
 
+import { configReadResult } from "@wyrd-company/kiroshi-service-contract";
+
 import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { createSafeFetch } from "../extensions/transport.mjs";
 import { createSharedStore } from "./shared-store.mjs";
@@ -194,7 +196,7 @@ export function createHostOperations({
         // `userId`, `pluginId` and the base revision come from the authorized invocation, never the worker.
         async "config.read"({ userId, pluginId }) {
           if (typeof readSettings !== "function") return sanitizeError("backend_failed", "Plugin configuration is not available.");
-          return { result: readSettings({ userId, pluginId, baseRevision: callerContext?.baseRevision }) };
+          return { result: configReadResult(readSettings({ userId, pluginId, baseRevision: callerContext?.baseRevision }), callerContext?.backendContract) };
         },
 
         async "state.read"({ userId, pluginId, input }) {

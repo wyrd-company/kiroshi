@@ -554,6 +554,7 @@ export function createOperationDispatcher({
           sessionKey: originSessionKey,
           sessionExpiresAtMs: originThreadSessionId === null ? sessionExpiresAtMs : null,
           baseRevision: caller.baseRevision,
+          backendContract: manifest.backend.backendContract,
           threadSessionId: originThreadSessionId,
           threadSessionExpiresAtMs: originThreadSessionId !== null ? sessionExpiresAtMs : null,
           nestedFromApprovedTool: nestedFromApprovedTool || callerModel.kind === "thread-session",

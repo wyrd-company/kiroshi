@@ -261,11 +261,13 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return () => basePublishListeners.delete(listener);
     },
 
-    /** One plugin's resolved settings for a user, as `config.read` returns them. */
+    /** One plugin's resolved settings for a user and the values of its owner settings, for `config.read`. */
     effectiveSettings(user, sessionBaseRevision, pluginId) {
-      const { effective } = getForSession(user, sessionBaseRevision ?? latestBase().revision);
-      const plugin = Object.hasOwn(effective.plugins, pluginId) ? effective.plugins[pluginId] : null;
-      return { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision, settings: structuredClone(plugin?.settings ?? {}) };
+      const revision = sessionBaseRevision ?? latestBase().revision;
+      const { effective } = getForSession(user, revision);
+      const { owner = {} } = baseAt(revision);
+      const of = (map) => (Object.hasOwn(map, pluginId) ? map[pluginId] : undefined);
+      return { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision, settings: structuredClone(of(effective.plugins)?.settings ?? {}), owner: structuredClone(of(owner) ?? {}) };
     },
 
     /** What stops a plugin release from being pinned: everything of the latest team base about the plugin that a publish with it would refuse. */
