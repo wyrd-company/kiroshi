@@ -212,8 +212,8 @@ export interface ComposerButtonHost extends ContributionHost {
 
 export interface ShowChoicesOptions {
   /**
-   * Takes away T3 Code's own notice of a reached usage limit while the choices show. Set it when your
-   * service refused the thread's last turn, and leave it out when the provider itself did.
+   * Takes away T3 Code's own notice of a reached usage limit for as long as your view shows something. Set it
+   * when your service refused the thread's last turn, and leave it out when the provider itself did.
    */
   readonly replacesLimitNotice?: boolean;
 }
@@ -227,7 +227,7 @@ export interface ModelChoice {
 export interface SendMessageOptions {
   /** The message the user chose for. The host refuses when the composer no longer keeps that one. */
   readonly messageId: Identifier;
-  /** The model to send it with instead. Name it, or its provider, in the choice the user presses. */
+  /** The model to send it with instead. The choice the user presses names it, as `modelName` gives it. */
   readonly model?: ModelChoice;
 }
 
@@ -238,23 +238,31 @@ export type SendMessageResult =
       readonly reason:
         /** The composer no longer keeps this message: it was sent, edited, closed or sent again. */
         | "no-message"
-        /** The user has pressed nothing in the choices since the message was kept, so nobody chose this. */
+        /** The user has activated nothing in the choices for this send, so nobody chose it. */
         | "no-choice"
+        /** Another check keeps the message now and asks the user. The draft is still kept. */
+        | "kept"
         /** T3 Code cannot send the message with that model. The draft is still kept. */
         | "model-unavailable"
-        /** T3 Code took no message, as while its server is away, and says why. The draft is still kept. */
+        /** T3 Code did not take the message, or cannot tell, and says why. The draft is still in the composer. */
         | "not-sent"
         /** The contribution was no longer mounted. */
         | "disposed";
     };
 
-/** It has no call that reads or changes the message, because a check learns nothing of what a message says. */
+/** It has no call that reads or changes the message: the host gives a check where a message goes, not what it says. */
 export interface MessageCheckHost extends Omit<ContributionHost, "readComposerText" | "insertComposerText"> {
   /** Shows the choices without a message, as for a thread whose last turn your service refused. */
   show(options?: ShowChoicesOptions): void;
   /** Takes the choices away. A kept message stays in the composer, unsent. */
   close(): void;
-  /** Sends the kept message, with the ID the check got, for what the user pressed in the choices. Never rejects. */
+  /** The name T3 Code shows for a model of the thread's server, or null when that server does not have it. */
+  modelName(model: ModelChoice): string | null;
+  /**
+   * Sends the kept message, with the ID the check got. Call it for what the user activated in your view: a
+   * click, or Enter or Space, on a button, a link or an element with such a role. Each allows one send. It
+   * answers once T3 Code has taken or refused the message, or another check keeps it. Never rejects.
+   */
   send(options: SendMessageOptions): Promise<SendMessageResult>;
 }
 

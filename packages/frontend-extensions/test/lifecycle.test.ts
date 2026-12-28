@@ -743,6 +743,10 @@ describe("a message check's calls", () => {
         openPage() {},
         show: (...args) => void calls.push(["show", ...args]),
         close: () => void calls.push(["close"]),
+        modelName: ({ model }) => {
+          if (broken) throw new Error("synthetic");
+          return `The ${model}`;
+        },
         send: async (options) => {
           if (broken) throw new Error("synthetic");
           calls.push(["send", options]);
@@ -759,10 +763,15 @@ describe("a message check's calls", () => {
     const expected = [["show", { replacesLimitNotice: true }], ["close"], ["send", { messageId: "m1" }]];
     assert.deepEqual(await act(), { ok: false, reason: "no-message" });
     assert.deepEqual(calls, expected);
+    const model = { providerInstanceId: "codex", model: "gpt" };
+    assert.equal(host!.modelName(model), "The gpt");
     broken = true;
     assert.deepEqual(await host!.send({ messageId: "m1" }), { ok: false, reason: "not-sent" });
-    assert.deepEqual(errors.map(({ phase }) => phase), ["host"]);
+    assert.equal(host!.modelName(model), null);
+    assert.deepEqual(errors.map(({ phase }) => phase), ["host", "host"]);
+    broken = false;
     view.dispose();
+    assert.equal(host!.modelName(model), null);
     assert.deepEqual(await act(), { ok: false, reason: "disposed" });
     assert.deepEqual(calls, expected);
   });

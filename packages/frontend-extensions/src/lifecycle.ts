@@ -264,6 +264,18 @@ export function hostView<P extends ViewPointId>(
         }
       };
     }
+    const modelName = host.modelName;
+    if (typeof modelName === "function") {
+      guarded.modelName = (...args: unknown[]): string | null => {
+        if (!isCurrent(current)) return null;
+        try {
+          return modelName.apply(host, args) as string | null;
+        } catch (error) {
+          raise("host", error);
+          return null;
+        }
+      };
+    }
     const send = host.send;
     if (typeof send === "function") {
       guarded.send = async (...args: unknown[]): Promise<SendMessageResult> => {

@@ -1,5 +1,6 @@
 // Asks message checks about the messages a person sends. A slow or broken check never keeps a message:
-// without an answer in time, or with a wrong one, the message goes.
+// without an answer in time, or with a wrong one, the message goes. A check that works without a pause also
+// holds up the timer, so an answer is measured when it comes.
 import { MESSAGE_CHECK_TIMEOUT_MS } from "./contract.ts";
 import type { CheckedMessage, MessageCheckContext } from "./contract.ts";
 import { promiseOf } from "./internal.ts";
@@ -32,6 +33,8 @@ function actionOf(verdict: unknown): "send" | "ask" {
 export function askMessageChecks(questions: readonly MessageQuestion[], options: AskMessageChecksOptions): Promise<MessageQuestion | null> {
   const { contextFor, signal, timeoutMs = MESSAGE_CHECK_TIMEOUT_MS, onError = defaultErrorHandler } = options;
   const controller = new AbortController();
+  const deadline = performance.now() + timeoutMs;
+  const isLate = (): boolean => performance.now() >= deadline;
   return new Promise((resolve) => {
     let open = questions.length;
     const settle = (answer: MessageQuestion | null): void => {
@@ -61,6 +64,7 @@ export function askMessageChecks(questions: readonly MessageQuestion[], options:
       if (open === 0) settle(null);
     };
     const take = (question: MessageQuestion, verdict: unknown): void => {
+      if (isLate()) return stop();
       try {
         if (actionOf(verdict) === "ask") settle(question);
         else pass();
@@ -69,6 +73,7 @@ export function askMessageChecks(questions: readonly MessageQuestion[], options:
       }
     };
     for (const question of questions) {
+      if (isLate()) stop();
       if (controller.signal.aborted) break;
       const { check, message } = question;
       try {

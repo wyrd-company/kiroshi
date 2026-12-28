@@ -90,7 +90,7 @@ export function ContributionView<P extends Point>({
   /** The settings writes only a settings section can make. */
   settingsCalls?: PluginSettingsHostCalls | undefined;
   /** What only a message check can do with its choices and the kept message. */
-  checkCalls?: Pick<HostByPoint["message-check"], "show" | "send"> | undefined;
+  checkCalls?: Pick<HostByPoint["message-check"], "show" | "modelName" | "send"> | undefined;
   /** Leaves a failure to the plugin's page in Settings, for what shows without the person opening it. */
   quiet?: boolean;
 }) {
@@ -114,9 +114,9 @@ export function ContributionView<P extends Point>({
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
         ...settingsCalls,
-        // What a message says is not the business of the plugin that checks it.
+        // Kiroshi gives a plugin that checks messages no call for what they say.
         ...(checkCalls ? { ...checkCalls, readComposerText: undefined, insertComposerText: undefined } : {}),
-      } as HostByPoint[P],
+      } as unknown as HostByPoint[P],
       onStateChange: (next) => {
         latestState = next;
         pendingFailureFocus.current = null;
