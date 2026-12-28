@@ -272,6 +272,48 @@ test("the second of two owners who save at once keeps their edits, sees the newe
   await first.save("Kiroshi does not answer", "Your changes are still here. Save again.");
 });
 
+test("what an owner is changing stays when the plugin asks for something else meanwhile, and is saved or refused as it is then", async (t) => {
+  const { here, controller, owner, base } = await start(t);
+  const other = await here.session(controller, "owner-2", "Ben");
+  const describe = async (settings) => {
+    const { revision, layer } = await base();
+    const answer = await controller.api("configuration/base", { method: "POST", session: other, body: { expectedRevision: revision, layer, schemas: { [PLUGIN]: { settings } } } });
+    assert.equal(answer.status, 201, JSON.stringify(answer.body));
+  };
+  await describe({ extra: { type: "string", title: "Extra" } });
+  const window = await openSettings(t, controller, owner);
+  window.at("team-greeting").type("From Ana");
+  window.at("team-labels").type("half typed");
+  await describe({ extra: { type: "string", title: "Extra" }, greeting: { type: "string", description: "Shown first." }, labels: { type: "array", description: "On each message." } });
+  await window.save("Choose Add, or leave this empty.");
+  window.at("team-labels").type("");
+  await window.save("Another owner saved first", "Your changes are still here and not saved yet.");
+  assert.equal(window.at("team-greeting").value, "From Ana");
+  assert.doesNotMatch(window.shown(), /Saved\. It applies|has changed meanwhile/u);
+  await window.save("Saved. It applies to everyone now.", "Shown first.", "On each message.");
+  assert.equal((await base()).layer.plugins[PLUGIN].settings.greeting, "From Ana");
+
+  // A value that does not suit it any more is refused by what holds now, and not by what the form knew.
+  window.at("team-limit").type("8");
+  window.at("team-extra").type("Mine");
+  await describe({ limit: { type: "integer", maximum: 3 } });
+  await window.refresh();
+  await window.says("What this setting takes has changed meanwhile. Your change is still here.", "You cannot set this any more, so your change cannot be saved.");
+  assert.deepEqual([window.at("team-limit").value, window.at("team-extra").value], ["8", "Mine"]);
+  const sent = window.published().length;
+  window.at("save-settings").press();
+  assert.deepEqual([window.problem("team-extra"), document.activeElement, window.published().length], ["Drop this change to save the others.", window.at("team-extra"), sent]);
+  window.buttonIn("team-extra", "Drop my change").press();
+  assert.equal(window.byId("team-extra"), null);
+  await window.save("Correct what is marked above, then save again.");
+  assert.equal(window.problem("team-limit"), "This value must be at most 3.");
+  window.at("team-limit").type("2");
+  await window.save("Saved. It applies to everyone now.", "1 to 3.");
+  assert.doesNotMatch(window.shown(), /meanwhile/u);
+  const { layer } = await base();
+  assert.deepEqual(layer.plugins[PLUGIN].settings, { greeting: "From Ana", limit: 2 });
+});
+
 test("a save sends back what nobody touched exactly as it was: entries, locks and what is required", async (t) => {
   const { controller, owner, base } = await start(t);
   const { revision, layer } = await base();

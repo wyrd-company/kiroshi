@@ -13,11 +13,16 @@ const RULES = {
   forbid_when: ({ whenSetting }, title) => `This value cannot be used with the one of “${title(whenSetting)}”.`,
 };
 
+/** What a setting takes, without the words about it. */
+const takes = ({ title: _title, description: _description, ...rules }) => JSON.stringify(rules);
+
 /** `installed` gives the plugin as the Controller last said. The rest is what `createPluginPages` has for each of its pages. */
 export function createSettings({ pluginId, installed, configuration, request, errorOf }) {
   /** The team settings that the form shows, and what the plugin says about each setting. */
   let team = null;
   let schema = null;
+  /** The schema that the form was laid out for. */
+  let laidOut = null;
   const rows = new Map();
   let isSaving = false;
   let hasRead = false;
@@ -51,6 +56,9 @@ export function createSettings({ pluginId, installed, configuration, request, er
     const holder = h("div", {});
     const state = h("p", { class: "setting-state muted" });
     const note = h("div", { class: "setting-note", role: "status" });
+    const ruleNote = h("div", { class: "setting-note", role: "status" });
+    /** What became of the setting while this owner was changing it: it takes something else now, or it is gone. */
+    let became = null;
     const lockProblem = h("p", { class: "problem tone-error", id: `${id}-lock-problem`, role: "alert" });
     const lock = h("select", { id: `${id}-lock`, "aria-describedby": `${id}-lock-problem`, onchange: () => ((now.locked = lock.value === "no"), changedHere()) }, h("option", { value: "yes" }, "Yes"), h("option", { value: "no" }, "No, same for all"));
 
@@ -95,6 +103,13 @@ export function createSettings({ pluginId, installed, configuration, request, er
       control.input.focus();
     }
 
+    function discard() {
+      show(saved.value);
+      now.locked = saved.locked;
+      lockProblem.replaceChildren();
+      draw();
+    }
+
     show(saved.value);
     draw();
     const name = control.isGroup ? h("b", { class: "label", id: `${id}-label` }, title) : h("label", { for: id, id: `${id}-label` }, title);
@@ -109,7 +124,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
         "div",
         { class: `setting${part === "owner" ? " setting-owner" : ""}${isWide(rules) ? " setting-wide" : ""}` },
         h("div", {}, name, hint && h("span", { class: "hint", id: `${id}-hint` }, hint)),
-        h("div", { class: "setting-value" }, holder, state, note),
+        h("div", { class: "setting-value" }, holder, state, note, ruleNote),
         part === "team" && h("div", { class: "setting-lock" }, lockLabel, lock, lockProblem),
       ),
       now: () => now,
@@ -124,14 +139,23 @@ export function createSettings({ pluginId, installed, configuration, request, er
         }
         draw();
       },
-      discard() {
-        show(saved.value);
-        now.locked = saved.locked;
-        lockProblem.replaceChildren();
-        draw();
+      discard,
+      /** Keeps what the owner is changing beside what the plugin says of the setting now, or undefined when it has none of the name. */
+      follow(next) {
+        const is = !next ? "gone" : takes(next) === takes(rules) ? null : "changed";
+        if (is === became) return;
+        became = is;
+        if (is === null) return void ruleNote.replaceChildren();
+        const drop = small("Drop my change", `of ${title}`, { onclick: () => (discard(), layOut(), drawBar(), document.getElementById(document.getElementById(id) ? id : "page-title").focus()) });
+        ruleNote.replaceChildren(h("p", {}, is === "gone" ? "You cannot set this any more, so your change cannot be saved." : "What this setting takes has changed meanwhile. Your change is still here."), drop);
       },
       /** Says what is wrong, and answers the first input that is. */
-      check: () => control.check() ?? (lacksValue() ? (sayLack(), lock) : null),
+      check() {
+        if (became === "gone") return control.say("Drop this change to save the others.");
+        // What the row knows of the setting is out of date then, and the Controller says what is wrong.
+        const wrong = became === "changed" && now.value !== UNREADABLE ? null : control.check();
+        return wrong ?? (lacksValue() ? (sayLack(), lock) : null);
+      },
       say: (why) => control.say(why),
     };
   }
@@ -140,15 +164,13 @@ export function createSettings({ pluginId, installed, configuration, request, er
   function take({ base: { latest }, schemas } = configuration()) {
     if (isSaving || latest.revision < team?.revision) return;
     team = latest;
-    const next = schemas[pluginId] ?? { settings: {} };
-    if (!same(schema, next)) {
-      schema = next;
-      layOut();
-    }
+    schema = schemas[pluginId] ?? { settings: {} };
     for (const row of rows.values()) row.take();
+    layOut();
     drawBar();
   }
 
+  /** Lays out a row for each setting. One that the owner is changing stays as it is, whatever became of the setting. */
   function layOut() {
     const before = new Map(rows);
     rows.clear();
@@ -156,14 +178,27 @@ export function createSettings({ pluginId, installed, configuration, request, er
     const everyone = Object.entries(schema.settings).filter(([, rules]) => !rules.own).map(([key, rules]) => ["team", key, rules]);
     for (const [part, key, rules] of [...owned, ...everyone]) {
       const row = before.get(`${part} ${key}`);
-      rows.set(`${part} ${key}`, row && same(row.rules, rules) ? row : makeRow(part, key, rules));
+      const stays = row && (row.isChanged() || same(row.rules, rules));
+      rows.set(`${part} ${key}`, stays ? row : makeRow(part, key, rules));
+      if (stays) row.follow(rules);
     }
+    for (const [name, row] of before) {
+      if (rows.has(name) || !row.isChanged()) continue;
+      rows.set(name, row);
+      row.follow();
+    }
+    if (same(laidOut, schema) && rows.size === before.size && [...rows].every(([name, row]) => before.get(name) === row)) return;
+    laidOut = schema;
+    const focused = document.activeElement;
     const elementsOf = (part) => [...rows.values()].filter((row) => row.part === part).map((row) => row.element);
+    const [ownerRows, teamRows] = [elementsOf("owner"), elementsOf("team")];
     const columns = h("div", { class: "setting setting-head", "aria-hidden": "true" }, ["Setting", "Value", "Can people change it?"].map((text) => h("span", {}, text)));
     fields.replaceChildren(
-      ...(owned.length > 0 ? [h("section", { class: "panel" }, h("h2", {}, "Only for owners"), h("p", { class: "muted" }, "People never see these."), elementsOf("owner"))] : []),
-      ...(everyone.length > 0 ? [h("section", { class: "panel" }, h("h2", {}, "For everyone"), columns, elementsOf("team"))] : []),
+      ...(ownerRows.length > 0 ? [h("section", { class: "panel" }, h("h2", {}, "Only for owners"), h("p", { class: "muted" }, "People never see these."), ownerRows)] : []),
+      ...(teamRows.length > 0 ? [h("section", { class: "panel" }, h("h2", {}, "For everyone"), columns, teamRows)] : []),
     );
+    // A row that stays had to be put in again, which takes the focus from its input.
+    if (document.activeElement !== focused) focused?.focus({ preventScroll: true });
     const personal = Object.entries(schema.settings).filter(([, rules]) => rules.own);
     own.replaceChildren(h("h2", {}, "Each person's own"), h("p", {}, `${listed(personal.map(([key, { title }]) => title ?? key))}. Each person fills these in for themselves, in T3 Code under Settings, Plugins.`));
     own.hidden = personal.length === 0;
@@ -181,6 +216,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
 
   function discardAll() {
     for (const row of rows.values()) row.discard();
+    layOut();
     problem.replaceChildren();
     drawBar();
     document.getElementById("page-title")?.focus({ preventScroll: true });
@@ -246,7 +282,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
     else if (isOutdated && newest.ok) take(newest.body);
     drawBar();
     // Nothing is left to save also when the answer to an earlier try was lost, or another owner chose the same.
-    if (changed().length === 0) {
+    if (answer.ok || changed().length === 0) {
       status.replaceChildren("Saved. It applies to everyone now.");
       return focused?.focus();
     }

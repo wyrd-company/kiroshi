@@ -73,7 +73,7 @@ The recording opens **Settings** on the page of Review Desk. It enters the addre
 
 The page says beside a setting what is wrong with it, and saves nothing until it is right. A setting whose plugin does not say what belongs in it takes JSON.
 
-When another owner saves while you are editing, your changes stay and the other settings show the newest values. A setting that you both changed shows the other owner's value below yours. Choose **Use it** to take that one, or save again to keep yours:
+When another owner saves while you are editing, your changes stay and the other settings show the newest values. A setting that you both changed shows the other owner's value below yours. Choose **Use it** to take that one, or save again to keep yours. When a setting takes something else since you started, such as after an update of the plugin, your change stays and the page says so. **Drop my change** shows the setting as it is now.
 
 ![The Settings view after another owner saved first, with their value shown below the edited one](assets/controller-plugin-settings-two-owners.png)
 

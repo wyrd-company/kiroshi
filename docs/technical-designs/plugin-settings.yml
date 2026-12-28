@@ -155,7 +155,7 @@ proposed-design:
     - **Settings** shows the same controls people get. Each setting that is not `own` has the value for everyone and whether people can change it. Owner settings come first, under **Only for owners**.
     - **Versions** shows the installed version and a newer one when there is one, shows where the package comes from and removes the plugin.
 
-    Every form saves one team base revision with the `expectedRevision` it loaded. When another owner saved first, the form keeps the edits, shows the newer values and asks the owner to save again. An open form also takes a change of another owner as soon as the Controller announces it, without disturbing what the owner is typing. A saved change reaches everyone at once.
+    Every form saves one team base revision with the `expectedRevision` it loaded. When another owner saved first, the form keeps the edits, shows the newer values and asks the owner to save again. An open form also takes a change of another owner as soon as the Controller announces it, without disturbing what the owner is typing. When what a setting takes has changed meanwhile, or the setting is gone, the owner's edit stays with a note that says so, and the Controller decides by what holds then. What the owner did not touch is sent back exactly as it was. A saved change reaches everyone at once.
 
     A setting that has no value for everyone says **Not set**, and an emptied input makes it so. A list, a map or a switch has **Clear** for it, because an empty list and **Off** are values. **Can people change it?** offers **Yes** and **No, same for all**. The form does not save **No, same for all** without a value, because nobody would have one, not even their own.
 
