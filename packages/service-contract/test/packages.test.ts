@@ -506,6 +506,83 @@ describe("plugin package schema and rules", () => {
     assert.deepEqual([pin.error.reason, pin.error.names], ["incompatible_upgrade", ["released"]]);
   });
 
+  it("needs backend contract 1.4 for each member that an Agent of an earlier one rejects", () => {
+    const pkg = validPkg();
+    const { backend } = pkg.kiroshi;
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    const check = { name: "example.notes/v1/helper", input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" };
+    const setting = (rules: Record<string, unknown>) => ({ configuration: { settings: { one: rules } } });
+    for (const [manifest, inBackend] of [
+      [{ connections: [{ name: "issues", title: "Issue tracker", actions: ["list", "read"], credential: true }] }, {}],
+      [{}, { operations: [...backend.operations, check], check: check.name }],
+      [setting({ type: "string", own: true }), {}],
+      [setting({ type: "string", pattern: "[a-z]+" }), {}],
+      [setting({ type: "object", entries: { key: { title: "Host" }, value: { title: "Email" } } }), {}],
+      [setting({ type: "array", items: { type: "object", properties: {} } }), {}],
+      [{ configuration: { settings: {}, suggestedRequired: [] } }, {}],
+      [{ configuration: { settings: {}, ownerSettings: { project: { type: "string" } } } }, {}],
+    ] as const) {
+      for (const [backendContract, valid] of [["1.3", false], ["1.4", true], ["1.10", true]] as const) {
+        const kiroshi = { ...pkg.kiroshi, ...manifest, backend: { ...backend, ...inBackend, backendContract } };
+        const result = validatePluginManifest({ ...pkg, kiroshi });
+        assert.deepEqual([result.ok, accepts(kiroshi)], [valid, valid], `${backendContract} ${JSON.stringify([manifest, inBackend])}`);
+        if (!result.ok) assert.deepEqual(result.issues.map((issue) => issue.field), ["kiroshi.backend.backendContract"]);
+        else assert.deepEqual([result.manifest.connections, result.manifest.backend!.check], ["connections" in manifest ? manifest.connections : undefined, "check" in inBackend ? inBackend.check : undefined]);
+      }
+    }
+    // A package without a backend is installed on no Agent, and one with the members of before needs nothing new.
+    const bundle = { pluginId: "example.notes", hostApi: "^1.0.0", ...setting({ type: "string", own: true }), frontend: { module: "ui.mjs" } };
+    const earlier = { ...pkg.kiroshi, ...setting({ type: "array", title: "Tags", maxItems: 3, items: { type: "string", enum: ["a"] } }) };
+    for (const kiroshi of [bundle, earlier]) assert.deepEqual([validatePluginManifest({ ...pkg, kiroshi }).ok, accepts(kiroshi)], [true, true]);
+  });
+
+  it("describes the outside services a plugin calls", () => {
+    const pkg = validPkg();
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    const issues = { name: "issues", title: "Issue tracker", actions: ["list"], credential: false };
+    const declares = (connections: unknown) => {
+      const kiroshi = { ...pkg.kiroshi, connections, backend: { ...pkg.kiroshi.backend, backendContract: "1.4" } };
+      const result = validatePluginManifest({ ...pkg, kiroshi });
+      return { accepted: accepts(kiroshi) === true, fields: result.ok ? [] : result.issues.map((issue) => issue.field) };
+    };
+    for (const connections of [[], [issues], [issues, { ...issues, name: "build-log", credential: true }]]) assert.deepEqual(declares(connections), { accepted: true, fields: [] });
+    for (const [connections, field] of [
+      [{ issues }, ""],
+      [["issues"], "[0]"],
+      [[{ ...issues, name: "issues.main" }], "[0].name"],
+      [[{ ...issues, title: "" }], "[0].title"],
+      [[{ ...issues, actions: [] }], "[0].actions"],
+      [[{ ...issues, actions: ["list", "list"] }], "[0].actions"],
+      [[{ ...issues, credential: "yes" }], "[0].credential"],
+      [[{ ...issues, url: "https://issues.example.invalid" }], "[0].url"],
+    ] as const) assert.deepEqual(declares(connections), { accepted: false, fields: [`kiroshi.connections${field}`] }, JSON.stringify(connections));
+    // Rules the published schema cannot express.
+    assert.deepEqual(declares([issues, { ...issues, title: "Other" }]), { accepted: true, fields: ["kiroshi.connections[1].name"] });
+    const long = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "a".repeat(60), hostApi: "^1.0.0", connections: [issues], frontend: { module: "ui.mjs" } } });
+    assert.deepEqual(long.ok ? [] : long.issues.map((issue) => issue.field), ["kiroshi.connections[0].name"]);
+  });
+
+  it("keeps the operation that checks a target for the Controller alone", () => {
+    const pkg = validPkg();
+    const [echo] = pkg.kiroshi.backend.operations;
+    const helper = { name: "example.notes/v1/helper", input: { type: "object" }, result: { type: "object" }, access: [] as string[], thread: "none" };
+    const checks = (operation: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+      validatePluginManifest({ ...pkg, kiroshi: { ...pkg.kiroshi, backend: { ...pkg.kiroshi.backend, backendContract: "1.4", operations: [echo, operation], check: helper.name, ...more } } });
+    const valid = checks(helper);
+    assert.ok(valid.ok);
+    assert.deepEqual(valid.manifest.backend!.operations.map(({ name }) => name), ["example.notes/v1/echo", helper.name]);
+    assert.deepEqual(valid.manifest.release.operations.map(({ name }) => name), ["example.notes/v1/echo"], "no caller can name it");
+    for (const refused of [
+      checks({ ...helper, access: ["state.read"] }),
+      checks({ ...helper, thread: "required" }),
+      checks({ ...helper, tool: { name: "helper", target: "controller" } }),
+      checks(helper, { check: "example.notes/v1/other" }),
+      checks(helper, { check: true }),
+      checks(helper, { jobs: [{ name: "hourly", operation: helper.name, schedule: { intervalMs: 3_600_000 }, scope: "shared", target: "controller" }] }),
+      checks(helper, { triggers: [{ name: "created", event: "thread.created", operation: helper.name, target: "controller" }] }),
+    ]) assert.deepEqual(refused.ok ? [] : refused.issues.filter(({ field }) => field === "kiroshi.backend.check").length, 1);
+  });
+
   it("refuses a candidate older than the pinned version before it checks anything else", () => {
     const candidate = validatePluginManifest({ ...validPkg({ version: "1.4.0" }), kiroshi: { ...validPkg().kiroshi, hostApi: "^9.0.0" } });
     assert.ok(candidate.ok);

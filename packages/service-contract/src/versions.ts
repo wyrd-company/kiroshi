@@ -7,7 +7,7 @@ export const API_VERSION = "1.2";
 /** The Agent protocol version this contract defines. */
 export const AGENT_PROTOCOL_VERSION = "1.3";
 /** The backend contract version this contract's host operations implement. */
-export const BACKEND_CONTRACT_VERSION = "1.3";
+export const BACKEND_CONTRACT_VERSION = "1.4";
 
 /** The header that carries a caller's API version on every HTTP request. */
 export const API_VERSION_HEADER = "Kiroshi-Api-Version";

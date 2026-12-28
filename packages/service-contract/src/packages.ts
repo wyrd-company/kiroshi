@@ -45,7 +45,7 @@ import type {
   ToolDeclaration,
   VersionRange,
 } from "./schema.generated.ts";
-import { pluginConfigurationSchemaProblems } from "./configuration.ts";
+import { earlierConfigurationSchema, pluginConfigurationSchemaProblems } from "./configuration.ts";
 import type { PluginConfigurationSchema } from "./configuration.ts";
 import { acceptsVersion, BACKEND_CONTRACT_VERSION } from "./versions.ts";
 
@@ -83,6 +83,11 @@ export interface AccessDeclaration {
 /** The backend contract version from which a manifest can say where its plugin is meant to run. An Agent of an earlier one rejects the member. */
 const PLACES_CONTRACT_VERSION: ApiVersion = "1.3";
 
+/** The backend contract version from which a manifest can declare connections, a check, and how each kind of setting is asked for. */
+const TEAM_CONTRACT_VERSION: ApiVersion = "1.4";
+/** What `connection.call` accepts as the name of a connection. */
+const MAX_CONNECTION_NAME_LENGTH = 64;
+
 /** Access that arrived with a later backend contract version than 1.0, and that version. */
 const ACCESS_CONTRACT_VERSIONS: Readonly<Record<AccessName, ApiVersion>> = { "config.read": "1.1", "shared.read": "1.2", "shared.write": "1.2" };
 
@@ -109,6 +114,16 @@ export interface ManifestTrigger {
   readonly target: TriggerTarget;
 }
 
+/** An outside service a plugin calls, kept as the connection `<plugin ID>.<name>`. */
+export interface ManifestConnection {
+  readonly name: OperationName;
+  readonly title: string;
+  /** The actions the plugin uses. The connection allows no other. */
+  readonly actions: readonly string[];
+  /** Whether the service needs a credential. */
+  readonly credential: boolean;
+}
+
 export interface BackendEntryPoint {
   readonly runtime: BackendRuntime;
   readonly module: string;
@@ -117,6 +132,8 @@ export interface BackendEntryPoint {
   readonly operations: readonly OperationDescriptor[];
   readonly jobs?: readonly ManifestJob[];
   readonly triggers?: readonly ManifestTrigger[];
+  /** The operation that answers what is left to do on a target's host. The Controller alone runs it. */
+  readonly check?: QualifiedOperationName;
 }
 
 export interface ParsedPluginManifest {
@@ -130,6 +147,7 @@ export interface ParsedPluginManifest {
   readonly configuration?: PluginConfigurationSchema;
   /** Where the manifest says the plugin is meant to run. `placeKinds` gives the default when it says nothing. */
   readonly places?: readonly PlaceKind[];
+  readonly connections?: readonly ManifestConnection[];
   readonly frontend?: FrontendEntryPoint;
   readonly backend?: BackendEntryPoint;
   readonly requirements: RuntimeRequirements;
@@ -375,7 +393,7 @@ export function validatePluginManifest(
     return { ok: false, issues };
   }
   const k = pkgJson.kiroshi;
-  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "access", "configuration", "places", "frontend", "backend"]);
+  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "access", "configuration", "places", "connections", "frontend", "backend"]);
   for (const key of Object.keys(k)) {
     if (!allowedKiroshiKeys.has(key)) {
       issues.push({ field: `kiroshi.${key}`, message: `Unknown kiroshi manifest field \`${key}\`.` });
@@ -446,6 +464,34 @@ export function validatePluginManifest(
     } else places = [...k.places] as PlaceKind[];
   }
 
+  let connections: readonly ManifestConnection[] | undefined;
+  if (k.connections !== undefined) {
+    if (!Array.isArray(k.connections)) issues.push({ field: "kiroshi.connections", message: "`kiroshi.connections` must be an array." });
+    else {
+      connections = k.connections as ManifestConnection[];
+      const names = new Set<unknown>();
+      for (const [index, connection] of (k.connections as unknown[]).entries()) {
+        const prefix = `kiroshi.connections[${index}]`;
+        const refuse = (member: string, message: string): void => void issues.push({ field: `${prefix}${member}`, message });
+        if (!isRecord(connection)) {
+          refuse("", "A connection must be an object.");
+          continue;
+        }
+        const { name, title, actions, credential } = connection;
+        for (const key of Object.keys(connection)) if (!["name", "title", "actions", "credential"].includes(key)) refuse(`.${key}`, `Unknown connection field \`${key}\`.`);
+        if (typeof name !== "string" || name.length > 48 || !OPERATION_NAME_PATTERN.test(name)) refuse(".name", "Invalid connection name.");
+        else if (names.has(name)) refuse(".name", `Duplicate connection name \`${name}\`.`);
+        else if (`${pluginId}.${name}`.length > MAX_CONNECTION_NAME_LENGTH) refuse(".name", `The connection's full name \`${pluginId}.${name}\` is longer than ${MAX_CONNECTION_NAME_LENGTH} characters.`);
+        names.add(name);
+        if (typeof title !== "string" || title.length === 0 || title.length > 100) refuse(".title", "Connection `title` must be a string of 1 to 100 characters.");
+        if (!Array.isArray(actions) || actions.length === 0 || new Set(actions).size !== actions.length || actions.some((action) => typeof action !== "string" || action.length === 0 || action.length > 128)) {
+          refuse(".actions", "Connection `actions` must list the actions the plugin uses, each once.");
+        }
+        if (typeof credential !== "boolean") refuse(".credential", "Connection `credential` must say whether the service needs one, true or false.");
+      }
+    }
+  }
+
   if (k.frontend === undefined && k.backend === undefined) {
     issues.push({ field: "kiroshi", message: "Manifest must declare at least one entry point (`frontend` or `backend`)." });
   }
@@ -478,7 +524,7 @@ export function validatePluginManifest(
     if (!isRecord(k.backend)) {
       issues.push({ field: "kiroshi.backend", message: "`kiroshi.backend` must be an object." });
     } else {
-      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs", "triggers"]);
+      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs", "triggers", "check"]);
       for (const key of Object.keys(k.backend)) {
         if (!allowedBackendKeys.has(key)) issues.push({ field: `kiroshi.backend.${key}`, message: `Unknown backend field \`${key}\`.` });
       }
@@ -493,6 +539,15 @@ export function validatePluginManifest(
 
       if (places !== undefined && backendContract && !acceptsVersion(backendContract, PLACES_CONTRACT_VERSION)) {
         issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.places\` needs \`backendContract\` ${PLACES_CONTRACT_VERSION} or a later minor version.` });
+      }
+
+      if (backendContract && !acceptsVersion(backendContract, TEAM_CONTRACT_VERSION)) {
+        const later = [
+          ...(connections !== undefined ? ["`kiroshi.connections`"] : []),
+          ...(k.backend.check !== undefined ? ["`kiroshi.backend.check`"] : []),
+          ...(configuration !== undefined && JSON.stringify(earlierConfigurationSchema(configuration)) !== JSON.stringify(configuration) ? ["A member of `kiroshi.configuration`"] : []),
+        ];
+        for (const member of later) issues.push({ field: "kiroshi.backend.backendContract", message: `${member} needs \`backendContract\` ${TEAM_CONTRACT_VERSION} or a later minor version.` });
       }
 
       for (const access of declaredAccess) {
@@ -707,6 +762,19 @@ export function validatePluginManifest(
         }
       }
 
+      let check: QualifiedOperationName | undefined;
+      const { check: named } = k.backend;
+      if (named !== undefined) {
+        const operation = operations.find((candidate) => candidate.name === named);
+        if (operation === undefined) issues.push({ field: "kiroshi.backend.check", message: "`kiroshi.backend.check` must name a declared operation of this plugin." });
+        else {
+          check = operation.name;
+          if (operation.access.length > 0 || operation.thread !== "none" || operation.tool !== undefined || jobs.some((job) => job.operation === check) || triggers.some((trigger) => trigger.operation === check)) {
+            issues.push({ field: "kiroshi.backend.check", message: "The operation that checks a target must have no `access`, no `tool` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it." });
+          }
+        }
+      }
+
       if (runtime && modulePath && backendContract) {
         backend = {
           runtime,
@@ -716,6 +784,7 @@ export function validatePluginManifest(
           operations,
           ...(jobs.length > 0 ? { jobs } : {}),
           ...(triggers.length > 0 ? { triggers } : {}),
+          ...(check !== undefined ? { check } : {}),
         };
       }
     }
@@ -745,6 +814,7 @@ export function validatePluginManifest(
       access: { required: requiredAccess, optional: optionalAccess },
       ...(configuration ? { configuration } : {}),
       ...(places ? { places } : {}),
+      ...(connections ? { connections } : {}),
       ...(frontend ? { frontend } : {}),
       ...(backend ? { backend } : {}),
       requirements,
@@ -764,10 +834,10 @@ export function placeKinds({ places, backend }: Pick<ParsedPluginManifest, "plac
   return addressesServers ? ["controller", "server"] : ["controller"];
 }
 
-/** A manifest as the placement rules read it. */
+/** A manifest as the placement and access rules read it. The operation that checks a target is none that a caller can name. */
 export function pluginRelease(manifest: Pick<ParsedPluginManifest, "version" | "requirements" | "places" | "backend">): PluginRelease {
   const { version, requirements, backend } = manifest;
-  return { version, runtime: backend?.runtime ?? null, requirements, operations: backend?.operations ?? [], places: placeKinds(manifest) };
+  return { version, runtime: backend?.runtime ?? null, requirements, operations: (backend?.operations ?? []).filter(({ name }) => name !== backend?.check), places: placeKinds(manifest) };
 }
 
 /**

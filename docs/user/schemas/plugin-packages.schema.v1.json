@@ -187,6 +187,24 @@
       "required": ["name", "event", "operation", "target"],
       "additionalProperties": false
     },
+    "ManifestConnection": {
+      "description": "An outside service the plugin calls. A service owner gives its address and, when it needs one, its credential, and the Controller keeps it as the connection `<plugin ID>.<name>`, at most 64 characters. The plugin names it that way in `connection.call` and in the access `connection.call:<plugin ID>.<name>`, and no other plugin can call it.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/OperationName" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actions": {
+          "description": "The actions the plugin uses. The connection allows no other.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "credential": { "description": "Whether the service needs a credential.", "type": "boolean" }
+      },
+      "required": ["name", "title", "actions", "credential"],
+      "additionalProperties": false
+    },
     "BackendEntryPoint": {
       "description": "Optional backend entry point run inside a disposable worker process.",
       "type": "object",
@@ -210,10 +228,32 @@
         "triggers": {
           "type": "array",
           "items": { "$ref": "#/$defs/ManifestTrigger" }
+        },
+        "check": {
+          "$ref": "#/$defs/QualifiedOperationName",
+          "description": "Backend contract 1.4. The operation that answers what is left to do on a target's host, as a `CheckAnswer` of the service API. It is one of `operations`, with no access, no thread and no tool, and no job or trigger names it. The Controller alone runs it, with `{}`."
         }
+      },
+      "dependentSchemas": {
+        "check": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([4-9]|[1-9][0-9]+)$" } } }
       },
       "required": ["runtime", "module", "backendContract", "operations"],
       "additionalProperties": false
+    },
+    "EarlierConfiguration": {
+      "description": "A settings schema with only the members that a backend contract before 1.4 knows.",
+      "type": "object",
+      "propertyNames": { "enum": ["title", "description", "settings", "constraints"] },
+      "properties": {
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": { "enum": ["type", "title", "description", "enum", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "items"] },
+            "properties": { "items": { "type": "object", "propertyNames": { "enum": ["type", "enum"] } } }
+          }
+        }
+      }
     },
     "KiroshiManifest": {
       "description": "The `kiroshi` key inside a plugin package's `package.json`.",
@@ -238,11 +278,29 @@
           "minItems": 1,
           "uniqueItems": true
         },
+        "connections": {
+          "description": "The outside services the plugin calls, each with a name of its own. A backend beside it needs `backendContract` 1.4 or a later minor version.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestConnection" }
+        },
         "frontend": { "$ref": "#/$defs/FrontendEntryPoint" },
         "backend": { "$ref": "#/$defs/BackendEntryPoint" }
       },
       "required": ["pluginId", "hostApi"],
+      "allOf": [
+        {
+          "$comment": "An Agent checks the manifest of each package it installs, and one of an earlier backend contract rejects a member it does not know.",
+          "anyOf": [
+            { "type": "object", "properties": { "configuration": { "$ref": "#/$defs/EarlierConfiguration" } } },
+            { "type": "object", "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([4-9]|[1-9][0-9]+)$" } } } } }
+          ]
+        }
+      ],
       "dependentSchemas": {
+        "connections": {
+          "type": "object",
+          "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([4-9]|[1-9][0-9]+)$" } } } }
+        },
         "places": {
           "type": "object",
           "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([3-9]|[1-9][0-9]+)$" } } } }
