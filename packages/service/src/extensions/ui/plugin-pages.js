@@ -5,6 +5,7 @@ import { ADD, advanced, back, by, codeWords, HOME, listedAddress, mark, newId, p
 import { createChecks } from "./plugin-checks.js";
 import { createPeople, USES, useChoices } from "./plugin-people.js";
 import { createSettings } from "./plugin-settings.js";
+import { createSources } from "./plugin-sources.js";
 import { createUpdatePage } from "./update-page.js";
 import {
   accessText,
@@ -14,12 +15,15 @@ import {
   exposureOf,
   listed,
   nameOf,
+  organizationOf,
   placeKind,
   placeName,
   placeState,
   pluginState,
   publisherOf,
+  siteOf,
   sourceName,
+  sourceOf,
   targetKey,
   whyNot,
 } from "./words.js";
@@ -144,6 +148,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   }
 
   const useOf = ({ pluginId, setup }) => (setup ? "required" : configuration().base.latest.layer.plugins[pluginId]?.enabled === true ? "on" : "off");
+  /** Whether an installed plugin is the listed package, and none of the same name from another source. A folder or another registry can hold the same package. */
+  const isListedAs = ({ packageName, source }, listing) => packageName === listing.packageName && (sourceOf(source) ?? listing.source) === listing.source;
   const installedPlugin = (pluginId) => installed?.plugins.find((plugin) => plugin.pluginId === pluginId);
   /** Where an owner runs a plugin: everywhere it can, or the places chosen. */
   function placesOf(pluginId) {
@@ -226,13 +232,13 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
     const row = (plugin) => {
       const name = nameOf(plugin);
-      const added = installed.plugins.some(({ pluginId, packageName }) => pluginId === plugin.pluginId && packageName === plugin.packageName);
+      const added = installed.plugins.some((other) => other.pluginId === plugin.pluginId && isListedAs(other, plugin));
       return h(
         "li",
         { class: "item" },
         mark(plugin),
         h("div", {}, h("h2", {}, name), plugin.description && h("p", {}, plugin.description), by(plugin)),
-        h("div", { class: "item-end" }, added ? tone("neutral", "Added", "added") : h("a", { class: "btn", id: `view-${plugin.packageName}`, href: listedAddress(plugin.packageName) }, "View", h("span", { class: "visually-hidden" }, ` ${name}`))),
+        h("div", { class: "item-end" }, added ? tone("neutral", "Added", "added") : h("a", { class: "btn", id: `view-${plugin.source}-${plugin.packageName}`, href: listedAddress(plugin) }, "View", h("span", { class: "visually-hidden" }, ` ${name}`))),
       );
     };
 
@@ -240,34 +246,57 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const words = query.trim();
       if (!words) return h("div", { class: "panel empty" }, h("h2", {}, "Nothing is published yet"), h("p", {}, "Plugins on npm show here once their authors publish them for Kiroshi."));
       const isPackage = words.length <= 214 && /^(?:@[a-z0-9._~'!()*-]+\/[a-z0-9_~'!()*-]|[a-z0-9~'!()*-])[a-z0-9._~'!()*-]*$/i.test(words);
+      const source = sources.sourceOf(words);
       const clear = h("button", { type: "button", class: "btn", onclick: () => { search.value = query = ""; history.replaceState(history.state, "", location.pathname); drawResults(); search.focus(); } }, "Clear search");
       return h(
         "div",
         { class: "panel empty" },
         h("h2", {}, `Nothing matches “${words}”`),
-        h("p", {}, isPackage ? "If that is the exact name of a package on npm, Kiroshi can look at it directly." : "Try fewer words."),
-        h("div", { class: "actions" }, isPackage && h("a", { class: "btn", href: listedAddress(words) }, `Look at “${words}” on npm`), clear),
+        h("p", {}, isPackage ? `If that is the exact name of a package on ${siteOf(source)}, Kiroshi can look at it directly.` : "Try fewer words, or add the GitHub organization that publishes it."),
+        h("div", { class: "actions" }, isPackage && h("a", { class: "btn", href: listedAddress({ source, packageName: words }) }, `Look at “${words}” on ${siteOf(source)}`), clear),
       );
     }
 
+    /** The sources that list nothing, and what an owner can do about each. */
+    function gaps() {
+      const by = (wanted) => catalog.sources.filter(({ state }) => state === wanted).map(({ source }) => source);
+      const down = by("unreachable").map((source) => (organizationOf(source) === undefined ? "npm" : `${organizationOf(source)} on GitHub`));
+      const empty = by("listed").filter((source) => source !== "npm" && !catalog.plugins.some((plugin) => plugin.source === source)).map(organizationOf);
+      const retry = h("button", { type: "button", id: "retry", class: "btn", onclick: again }, "Try again");
+      return [
+        down.length > 0 && box("warning", `${listed(down)} ${down.length === 1 ? "is" : "are"} not available right now`, "Installed plugins keep working.", retry),
+        by("refused").map((source) => {
+          const name = organizationOf(source);
+          return box("warning", `GitHub needs another token for ${name}`, "It does not accept the one that Kiroshi has. The plugins that you installed from there keep working and get no updates.", h("button", { type: "button", id: `renew-${name}`, class: "btn", onclick: () => sources.change(source) }, "Enter another token", h("span", { class: "visually-hidden" }, ` for ${name}`)));
+        }),
+        empty.map((name) => box("info", `${name} has no plugin to list`, [h("p", {}, "Kiroshi lists a package of the organization when ", h("code", {}, "kiroshi-plugin"), " is one of the ", h("code", {}, "keywords"), " in its ", h("code", {}, "package.json"), `. To find one without it, type its full name, such as @${name}/links.`)])),
+      ];
+    }
+
+    function again() {
+      catalog = null;
+      drawResults();
+      void refresh();
+    }
+
     function drawResults() {
-      if (catalog === null || installed === null) return put(results, lost ? unreachable() : h("p", { class: "muted" }, "Asking npm for its plugins…"));
+      if (catalog === null || installed === null) return put(results, lost ? unreachable() : h("p", { class: "muted" }, "Looking for plugins…"));
       const reached = catalog.sources.every(({ state }) => state === "listed");
       const words = query.trim().toLowerCase();
       const found = catalog.plugins.filter((plugin) => [nameOf(plugin), plugin.packageName, publisherOf(plugin), plugin.description].join(" ").toLowerCase().includes(words));
       status.textContent = reached ? counted(found.length, "plugin", "plugins") : "";
-      const retry = h("button", { type: "button", id: "retry", class: "btn", onclick: () => { catalog = null; drawResults(); void refresh(); } }, "Try again");
       put(
         results,
-        !reached && box("warning", "npm is not available right now", "Installed plugins keep working.", retry),
+        gaps(),
         found.length > 0 ? h("ul", { class: "list" }, found.map(row)) : reached && nothing(),
       );
     }
 
+    const sources = createSources({ request, errorOf, showToast, changed: again });
     const content = [
       back(HOME, "Plugins"),
       heading("Add a plugin"),
-      h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search"), search), h("span", { class: "source" }, icon("npm"), "From npm")),
+      h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search"), search), sources.element),
       status,
       results,
       h("p", { class: "muted" }, "Writing your own plugin? ", h("a", { href: advanced("plugins") }, "Add it from a folder on the server"), "."),
@@ -281,7 +310,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         drawResults();
       },
       async read() {
-        const [answer] = await Promise.all([catalog ?? request("plugin-catalog"), readInstalled()]);
+        const [answer] = await Promise.all([catalog ?? request("plugin-catalog"), readInstalled(), sources.read()]);
         if (answer !== catalog) {
           lost ||= !answer.ok;
           if (answer.ok) catalog = answer.body;
@@ -292,7 +321,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
   // ---- Adding one ----
 
-  function addPage(packageName) {
+  function addPage(source, packageName) {
+    const site = siteOf(source);
+    const organization = organizationOf(source);
     /** The listed plugin, what the Controller found in its package, and what the owner chose. */
     let plugin = null;
     let staged = null;
@@ -310,8 +341,10 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const retry = () => h("button", { type: "button", id: "retry", class: "btn", onclick: () => void again() }, "Try again");
     const REFUSED = {
       unreachable: () => unreachable(again),
-      source_unreachable: () => box("warning", "npm is not available right now", "Nothing was added. Installed plugins keep working.", retry()),
-      unknown_version: () => box("warning", "This version is no longer on npm", "Nothing was added. A newer one may be there.", retry()),
+      source_unreachable: () => box("warning", `${site} is not available right now`, "Nothing was added. Installed plugins keep working.", retry()),
+      source_refused: () => box("warning", `GitHub needs another token for ${organization}`, "Nothing was added. Enter another token beside the organization's name.", h("a", { class: "btn", href: ADD }, "Add a plugin")),
+      unknown_source: () => box("warning", `${organization} is not in your list`, "Nothing was added. Add the organization first.", h("a", { class: "btn", href: ADD }, "Add a plugin")),
+      unknown_version: () => box("warning", `This version is no longer on ${site}`, "Nothing was added. A newer one may be there.", retry()),
       invalid_package: () => box("error", "This plugin cannot be added", "Its package is damaged, or its code does not start. Nothing was added."),
       incompatible_upgrade: ({ names }) => {
         const others = names.filter((name) => name !== plugin.pluginId);
@@ -321,7 +354,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const refused = (error) => (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
 
     async function stage() {
-      const { source, version } = plugin;
+      const { version } = plugin;
       const answer = await request("plugins/stage", { method: "POST", body: { source, packageName, version } });
       staged = answer.ok ? answer.body : null;
       form = null;
@@ -331,12 +364,13 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     async function readOnce() {
       if (staged !== null || notice !== null) return;
       if (plugin === null) {
-        const [answer] = await Promise.all([request(`plugin-catalog?query=${encodeURIComponent(packageName)}`), readInstalled()]);
+        const [answer] = await Promise.all([request(`plugin-catalog?${new URLSearchParams({ query: packageName, source })}`), readInstalled()]);
         if (lost || !answer.ok) return void (notice = unreachable(again));
         plugin = answer.body.plugins.find((entry) => entry.packageName === packageName) ?? null;
         if (plugin === null) {
-          const reached = answer.body.sources.every(({ state }) => state === "listed");
-          return void (notice = reached ? box("warning", "npm has no such plugin", `No package named “${packageName}” there is a Kiroshi plugin.`) : refused({ reason: "source_unreachable" }));
+          const [{ state } = {}] = answer.body.sources;
+          const reason = { unreachable: "source_unreachable", refused: "source_refused", listed: null }[state];
+          return void (notice = reason === null ? box("warning", `${site} has no such plugin`, `No package named “${packageName}” there is a Kiroshi plugin.`) : refused({ reason: reason ?? "unknown_source" }));
         }
       }
       if (existing() === undefined) await stage();
@@ -420,7 +454,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           h("h3", {}, "What its code can read"),
           code,
           h("p", {}, `Add it only if you trust ${publisherOf(plugin)}.`),
-          !plugin.repository && box("warning", "Look before you add it", "npm cannot show which source this package was built from. Anyone can publish there."),
+          !plugin.repository && box("warning", "Look before you add it", organization === undefined ? "npm cannot show which source this package was built from. Anyone can publish there." : `GitHub does not show which source this package was built from. Everyone who may publish for ${organization} can publish there.`),
           problem,
           button,
           required.length > 0 && h("p", { class: "muted" }, "This also allows it for you."),
@@ -432,8 +466,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const same = existing();
       const installedHere = () => {
         const open = h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open it");
-        if (same.packageName === packageName) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, open);
-        return box("warning", `Another package is installed as ${plugin.pluginId}`, `${same.packageName} has the same ID, so this one cannot be added beside it.`, open);
+        if (isListedAs(same, { source, packageName })) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, open);
+        return box("warning", `Another package is installed as ${plugin.pluginId}`, `${same.packageName} from ${sourceName(same.source)} has the same ID, so this one cannot be added beside it.`, open);
       };
       fill(
         plugin ? nameOf(plugin) : "Add a plugin",
@@ -614,6 +648,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     });
   }
 
+  /** Where a newer version comes from, when it is not npm. */
+  function whereNewer({ kind, organization, registryUrl }) {
+    const source = sourceOf({ kind, organization, registryUrl });
+    if (source === "npm") return null;
+    if (source) return h("p", { class: "muted" }, `Kiroshi looks for newer versions while ${organization} is among the organizations under `, h("a", { href: ADD }, "Add a plugin"), ".");
+    return h("p", { class: "muted" }, "Kiroshi looks for newer versions on npm and in the organizations you added. You install one of this plugin ", h("a", { href: advanced("plugins") }, "under Advanced"), ".");
+  }
+
   function versionsPage(pluginId) {
     function remove(plugin) {
       const name = nameOf(plugin);
@@ -657,7 +699,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
               h("tr", {}, h("td", {}, plugin.version), h("td", {}, tone("success", "Installed")), h("td", {})),
             ),
           ),
-          (plugin.source.kind !== "public-registry" || sourceName(plugin.source) !== "npm") && h("p", { class: "muted" }, "Kiroshi looks for newer versions of public packages on npm. You install one of this plugin ", h("a", { href: advanced("plugins") }, "under Advanced"), "."),
+          whereNewer(plugin.source),
         ),
         h(
           "section",
@@ -724,7 +766,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
   const PAGES = [
     [/^\/controller\/plugins\/add$/u, listPage],
-    [/^\/controller\/plugins\/add\/npm\/(.+)$/u, addPage],
+    [/^\/controller\/plugins\/add\/(npm|github:[a-z0-9-]+)\/(.+)$/u, addPage],
     [/^\/controller\/plugins\/([^/]+)$/u, overviewPage],
     [/^\/controller\/plugins\/([^/]+)\/people$/u, peoplePage],
     [/^\/controller\/plugins\/([^/]+)\/settings$/u, settingsPage],

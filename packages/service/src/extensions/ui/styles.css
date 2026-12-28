@@ -1066,7 +1066,7 @@ textarea {
 
 .search {
   position: relative;
-  flex: 1 1 16rem;
+  flex: 1 1 20rem;
 }
 
 .search .icon {
@@ -1093,12 +1093,73 @@ textarea {
   opacity: 1;
 }
 
+.sources, .sources ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sources ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .source {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--text-muted);
+  min-block-size: 32px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
   font-size: 0.875rem;
+}
+
+.source > .icon {
+  color: var(--text-muted);
+}
+
+.source-remove {
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  margin-inline: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.source-remove:hover {
+  color: var(--text);
+}
+
+.fields {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.fields label:not(.choice) {
+  font-weight: 600;
+}
+
+.fields .hint {
+  display: block;
+  margin-block-end: var(--space-1);
+}
+
+.fields :is(input[type="text"], input[type="password"]) {
+  inline-size: 100%;
+}
+
+.fields .members {
+  inline-size: auto;
 }
 
 .list {
@@ -1755,6 +1816,10 @@ legend {
 
 .dialog::backdrop {
   background: rgb(15 23 42 / 55%);
+}
+
+.dialog .tone-error:not(:empty, .problem) {
+  margin-block-start: var(--space-3);
 }
 
 .dialog-actions {

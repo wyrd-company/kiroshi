@@ -1,13 +1,11 @@
 // The outside services that a plugin calls. An owner enters where each one is and its credential, and saves
 // it by itself: it is no team setting, and the page never gets a credential back.
-import { ask, box, choice, h, icon } from "./dom.js";
+import { ask, box, h, icon } from "./dom.js";
 import { notes } from "./notes.js";
+import { keptAt, secretEntry } from "./secret-entry.js";
 import { same, small, textControl } from "./setting-controls.js";
 
-const TEXT = { type: "string" };
 const ADDRESS = { type: "string", format: "uri" };
-const needed = (why) => (now) => (now?.trim() ? null : why);
-const place = ({ mount, path, key }) => [h("code", {}, `${mount}/${path}`), key && [" with the key ", h("code", {}, key)]];
 
 /** - `nameOf` gives what the plugin is called. The rest is what `createPluginPages` has for each of its pages. */
 export function createConnections({ pluginId, nameOf, request, errorOf }) {
@@ -49,43 +47,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
     const labelled = (key, label, hint, control) => h("div", { class: "setting setting-owner" }, h("div", {}, h(key ? "label" : "b", { class: "label", for: key && `${id}-${key}` }, label), h("span", { class: "hint", id: `${id}-${key ?? "secret"}-hint` }, hint)), control);
     const where = textControl({ id: `${id}-address`, schema: ADDRESS, value: url ?? undefined, by: `${id}-address-hint`, whyNot: (now) => (/^https?:\/\/[^\s/]/iu.test(now ?? "") ? null : "Enter the address of the service, such as https://issues.example.com."), changed: touch });
 
-    /** The inputs for a credential: the secret itself, or where OpenBao holds it. `value` answers what they hold as the Controller takes it. */
-    function enterSecret() {
-      const field = (key, label, hint, whyNot, attributes) => {
-        const control = textControl({ id: `${id}-${key}`, schema: TEXT, by: hint && `${id}-${key}-hint`, whyNot, attributes, changed: touch });
-        return { ...control, element: h("div", {}, h("label", { for: `${id}-${key}` }, label), hint && h("span", { class: "hint", id: `${id}-${key}-hint` }, hint), control.element) };
-      };
-      const isVault = keepsCredential.kept === "vault";
-      const secretField = field("credential", h("span", { class: "visually-hidden" }, `Credential for ${title}`), null, needed("Enter the credential."), { type: "password", autocomplete: "new-password" });
-      const entered = () => ({ value: secretField.read().trim() });
-      const forget = () => void (secretField.input.value = "");
-      if (!isVault) return { element: secretField.element, forget, fields: () => [secretField], value: entered };
-      const path = field("path", "Path", "Inside the mount, such as team/tracker.", needed("Enter the path of the secret."));
-      const key = field("key", "Key", null, needed("Enter the key that has the credential."));
-      const mount = field("mount", "Mount", `Leave it empty for ${keepsCredential.mount}.`);
-      const typed = h("div", { class: "nested" }, secretField.element);
-      const named = h("div", { class: "nested members" }, path.element, key.element, mount.element);
-      named.hidden = true;
-      const pick = (isNamed) => () => {
-        named.hidden = !isNamed;
-        typed.hidden = isNamed;
-        touch();
-      };
-      return {
-        element: h(
-          "fieldset",
-          {},
-          h("legend", { class: "visually-hidden" }, `Credential for ${title}`),
-          choice("radio", { id: `${id}-enter`, name: `${id}-way`, checked: true, onchange: pick(false) }, "Enter it here", ["Kiroshi keeps it in OpenBao at ", place(keepsCredential), "."]),
-          typed,
-          choice("radio", { id: `${id}-named`, name: `${id}-way`, onchange: pick(true) }, "Use one that is in OpenBao already", "Kiroshi reads it there and never changes it."),
-          named,
-        ),
-        forget,
-        fields: () => (named.hidden ? [secretField] : [path, key, mount]),
-        value: () => (named.hidden ? entered() : { path: path.read().trim(), key: key.read().trim(), ...(mount.read()?.trim() && { mount: mount.read().trim() }) }),
-      };
-    }
+    const enterSecret = () => secretEntry({ id, noun: "credential", label: h("span", { class: "visually-hidden" }, `Credential for ${title}`), about: `Credential for ${title}`, keeps: keepsCredential, changed: touch });
 
     const holder = h("div", {});
     function drawSecret() {
@@ -93,7 +55,6 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
         const keep = small("Keep the one in use", `for ${title}`, { onclick: () => ((secret = null), drawSecret(), document.getElementById(`${id}-replace`)?.focus()) });
         return holder.replaceChildren(secret.element, ...(credential ? [keep] : []));
       }
-      const kept = credential.kept === "vault" ? ["Kept in OpenBao at ", place(credential), "."] : ["Kept by the Kiroshi Controller."];
       const replace = small("Replace it", `, the credential for ${title}`, {
         id: `${id}-replace`,
         onclick() {
@@ -102,7 +63,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
           secret.fields()[0].input.focus();
         },
       });
-      return holder.replaceChildren(h("p", { class: "kept" }, icon("success"), h("span", {}, kept)), replace);
+      return holder.replaceChildren(h("p", { class: "kept" }, icon("success"), h("span", {}, keptAt(credential))), replace);
     }
     if (needsCredential) {
       if (credential === null) secret = enterSecret();

@@ -14,6 +14,7 @@ import { KIROSHI_BACKEND_CONTRACTS } from "../../packages/service/src/agent/cryp
 import { startAgent } from "../../packages/service/src/agent/runtime.mjs";
 import { signIn } from "../../packages/service/test/support/extensions.mjs";
 import { createFakeServers } from "../../packages/service/test/support/fake-t3.mjs";
+import { startGithub } from "../../packages/service/test/support/github.mjs";
 import { startNpm } from "../../packages/service/test/support/npm.mjs";
 import { add, requestFor, stage } from "../../packages/service/test/support/adding.mjs";
 import { OPENBAO_TOKEN, startOpenBao } from "../../packages/service/test/support/openbao.mjs";
@@ -116,10 +117,17 @@ const PLUGINS = [
   { name: "kiroshi-standup-notes", id: "mira.standup-notes", title: "Standup Notes", version: "0.0.9", access: ["thread.read", "state.write"], description: "Writes a short summary of what your threads did yesterday.", daysAgo: 120, weekly: 12, maintainers: ["mira-k"] },
 ];
 
+/** The packages that two organizations keep on GitHub. The last one is no plugin. */
+const ON_GITHUB = [
+  { name: "@acme-robotics/kiroshi-robot-logs", id: "acme.robot-logs", title: "Robot Logs", version: "0.8.4", where: "both", access: ["thread.read"], description: "Opens the log of a test robot in a panel beside the thread.", daysAgo: 14 },
+  { name: "@acme-robotics/kiroshi-parts-list", id: "acme.parts-list", title: "Parts List", version: "1.4.0", access: ["config.read"], description: "Finds a part by its number and says how many are left.", daysAgo: 3 },
+  { name: "@acme-labs/sensor-tools", id: "acme.sensor-tools", title: "Sensor Tools", version: "2.0.0", access: [], description: "Reads sensors.", keywords: [] },
+];
+
 const REPOSITORIES = { "@northwind": "https://github.com/northwind", "@acme-robotics": "https://github.com/acme-robotics" };
 
 /** `settings` adds to the plugin's settings, `check` answers what is left to do on a `target`, `node` is the Node.js that it needs, and `notes` its changelog. */
-function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", check, node, notes }) {
+function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", check, keywords = ["kiroshi-plugin"], node, notes }) {
   const operation = (own) => ({ name: `${id}/v1/${own}`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" });
   const kiroshi = {
     pluginId: id,
@@ -131,7 +139,7 @@ function writePackage(scratch, { name, id, title, version, where = "controller",
     frontend: { module: "frontend.mjs" },
     backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, ...(where === "servers" && { requires: ["server-host"] }), operations: [operation("read"), ...(check ? [operation("left-to-do")] : [])], ...(check && { check: `${id}/v1/left-to-do` }) },
   };
-  const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords: ["kiroshi-plugin"], ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": `import { existsSync } from "node:fs";\nimport { delimiter, join } from "node:path";\nexport const invoke = ({ operation, target }) => [0, operation.endsWith("/left-to-do") ? (${check ?? "{}"}) : {}];\nexport const resume = (outcome) => [0, outcome];\n`, "frontend.mjs": "export default { register() {} };\n" });
+  const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords, ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": `import { existsSync } from "node:fs";\nimport { delimiter, join } from "node:path";\nexport const invoke = ({ operation, target }) => [0, operation.endsWith("/left-to-do") ? (${check ?? "{}"}) : {}];\nexport const resume = (outcome) => [0, outcome];\n`, "frontend.mjs": "export default { register() {} };\n" });
   if (notes) writeFileSync(join(directory, "CHANGELOG.md"), notes);
   return directory;
 }
@@ -158,7 +166,9 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
     };
     for (const plugin of PLUGINS) publish(plugin);
     npm.publish(writePluginPackage(join(scratch, "helper"), { name: HELPER, version: "1.4.0", bin: { "commit-identity": "helper.mjs" } }, { "helper.mjs": "#!/usr/bin/env node\n" }));
-    /** How far the Controller's clock is ahead. It asks npm again only after a while. */
+    const github = await startGithub(t);
+    for (const plugin of ON_GITHUB) github.publish(writePackage(scratch, plugin), plugin);
+    /** How far the Controller's clock is ahead. It asks npm and GitHub again only after a while. */
     let ahead = 0;
     const fake = createFakeServers();
     for (const [name, url] of Object.entries(SERVERS)) fake.add(url, environment(name), { label: name });
@@ -224,7 +234,10 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       state: controller.state,
       provider,
       npm,
+      github,
       sessions,
+      /** Lets the Controller ask npm and GitHub again. */
+      later: () => (ahead += 60 * 60 * 1000),
       addServer,
       addMachine,
       pair,

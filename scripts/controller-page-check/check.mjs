@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
+import { GITHUB_TOKEN } from "../../packages/service/test/support/github.mjs";
 import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs";
 import { PEOPLE, startWorld } from "./world.mjs";
 
@@ -761,8 +762,113 @@ async function checks(world, ana) {
   await ana.shoot("start-outage-and-step");
 }
 
+/** Adds two organizations on GitHub and a plugin of one, and removes the other. */
+async function sources(world, ana) {
+  const list = `${world.origin}/controller/plugins/add`;
+  const open = async (text) => {
+    await ana.ab("open", list);
+    await ana.settled(text);
+  };
+  const holds = (text) => ana.evaluate(`(document.documentElement.outerHTML + [...document.querySelectorAll("input")].map(({ value }) => value).join()).includes(${JSON.stringify(text)})`);
+
+  await open("Standup Notes");
+  await ana.press("button", "Add GitHub organization", "Create one on GitHub");
+  record("the dialog starts in the organization's name", (await ana.evaluate("document.activeElement.id")) === "source-organization");
+  await ana.shoot("source-add", { full: false });
+  await ana.ab("fill", "#source-organization", "acme-robotics");
+  await ana.ab("fill", "#source-token", "wrong-token");
+  await ana.press("button", "Add organization", "this token cannot read its packages");
+  await ana.shoot("source-refused", { full: false });
+  await ana.press("button", "Cancel", "Add GitHub organization");
+
+  await recordWalk(ana, "sources", [list, "Standup Notes"], async (press) => {
+    await press("#add-source", "Create one on GitHub");
+    await pause(1500);
+    await ana.ab("keyboard", "type", "acme-robotics");
+    await pause(500);
+    await press("#source-token", "acme-robotics");
+    await ana.ab("keyboard", "type", GITHUB_TOKEN);
+    await pause(900);
+    await press("dialog .btn-primary", "Robot Logs");
+    await pause(2200);
+    await press('a[href$="/kiroshi-robot-logs"]', "What it can do");
+    await pause(2200);
+    await press("#add", "Robot Logs is added");
+  });
+  record("the plugin of the organization runs on the Controller and the server", (await ana.evaluate(`document.querySelector(".places").innerText.match(/Running/gu)?.length`)) === 2);
+  await ana.shoot("source-plugin");
+  await ana.press("link", "Versions", "Remove it");
+  await ana.settled("while acme-robotics is among the organizations");
+  await ana.shoot("source-plugin-versions");
+  await open("Parts List");
+  record("the token is nowhere on the page", !(await holds(GITHUB_TOKEN)));
+  await ana.shoot("sources");
+  await ana.ab("open", `${list}/github:acme-robotics/@acme-robotics/kiroshi-parts-list`);
+  await ana.settled("Everyone who may publish for acme-robotics");
+  await ana.shoot("source-add-one");
+
+  // The second one has packages and no plugin, and is added with the keyboard alone.
+  await open("Parts List");
+  await byKeyboard(ana, "Add GitHub organization");
+  await ana.settled("Create one on GitHub");
+  await ana.ab("keyboard", "type", "https://github.com/Acme-Labs");
+  for (let step = 0; (await ana.evaluate("document.activeElement.id")) !== "source-token" && step < 6; step += 1) await ana.ab("press", "Tab");
+  await ana.ab("keyboard", "type", GITHUB_TOKEN);
+  await ana.ab("press", "Enter");
+  await ana.settled("acme-labs has no plugin to list");
+  record("an organization is added with the keyboard alone, from its address", (await ana.evaluate("document.activeElement.id")) === "add-source", await ana.evaluate("document.activeElement.id"));
+  await ana.shoot("sources-none");
+  await ana.press("button", "Remove acme-labs", "Remove acme-labs?");
+  await ana.shoot("source-remove", { full: false });
+  await ana.ab("find", "role", "button", "click", "--name", "Remove acme-labs", "--exact");
+  await waitFor(() => ana.evaluate(`!document.querySelector(".sources").innerText.includes("acme-labs")`), { label: "acme-labs leaves the page" });
+}
+
+/** Shows what the page says when a source does not answer or refuses its token, and the dialogs of a Controller that keeps tokens in OpenBao. */
+async function sourceFailures(world, ana) {
+  const { origin, github } = world;
+  const open = async (text) => {
+    await ana.ab("open", `${origin}/controller/plugins/add`);
+    await ana.settled(text);
+  };
+  await open("Standup Notes");
+  await ana.press("button", "Add GitHub organization", "Kiroshi keeps it in OpenBao at");
+  await ana.ab("fill", "#source-organization", "acme-robotics");
+  record("the dialog names the place in OpenBao", (await ana.evaluate(`document.querySelector("dialog").innerText`)).includes("kv/kiroshi/github/acme-robotics"));
+  await ana.shoot("source-add-openbao", { full: false });
+  await ana.ab("click", "#source-named");
+  await ana.shoot("source-add-named", { full: false });
+  await ana.ab("click", "#source-enter");
+  await ana.ab("fill", "#source-token", GITHUB_TOKEN);
+  await ana.press("button", "Add organization", "Parts List");
+
+  github.isDown = true;
+  world.later();
+  await open("acme-robotics on GitHub is not available right now");
+  record("a source that does not answer leaves the others listed", await ana.evaluate(`(({ innerText }) => innerText.includes("Issue Links") && !innerText.includes("Parts List"))(document.querySelector("main"))`));
+  await ana.shoot("sources-down");
+  github.isDown = false;
+  await ana.press("button", "Try again", "Parts List");
+  world.npm.setDown(true);
+  world.later();
+  await open("npm is not available right now");
+  record("npm that does not answer leaves the organization's plugins listed", await ana.evaluate(`(({ innerText }) => !innerText.includes("Issue Links") && innerText.includes("Parts List"))(document.querySelector("main"))`));
+  world.npm.setDown(false);
+
+  github.tokens.clear();
+  github.tokens.add("another-made-up-token");
+  world.later();
+  await open("GitHub needs another token for acme-robotics");
+  await ana.shoot("sources-token-refused");
+  await ana.press("button", "Enter another token for acme-robotics", "It stays in use until the other one works.");
+  await ana.shoot("source-token", { full: false });
+  await ana.ab("fill", "#source-token", "another-made-up-token");
+  await ana.press("button", "Save token", "Parts List");
+  record("another token brings the organization's plugins back", !(await ana.evaluate(`document.querySelector("main").innerText.includes("needs another token")`)));
+}
+
 /** Each walk with the world that it starts in. */
-const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }] };
+const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }], sources: [sources, {}], "source-failures": [sourceFailures, { servers: [], openBao: true }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {

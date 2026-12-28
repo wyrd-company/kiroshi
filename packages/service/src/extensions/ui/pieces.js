@@ -1,11 +1,11 @@
 // What the plugin pages share: their addresses, and the parts that more than one of them shows.
 import { h, icon } from "./dom.js";
-import { ago, codeCanRead, counted, descriptionOf, nameOf, publisherOf, targetKey } from "./words.js";
+import { ago, codeCanRead, counted, descriptionOf, nameOf, publisherOf, siteOf, targetKey } from "./words.js";
 
 export const HOME = "/controller";
 export const ADD = "/controller/plugins/add";
 export const pluginAddress = (pluginId) => `/controller/plugins/${pluginId}`;
-export const listedAddress = (packageName) => `${ADD}/npm/${packageName}`;
+export const listedAddress = ({ source, packageName }) => `${ADD}/${source}/${packageName}`;
 export const advanced = (section) => `/controller/advanced/${section}`;
 
 /** An ID the Controller accepts for a request. `crypto.randomUUID` is missing on a page served without TLS. */
@@ -22,7 +22,7 @@ export function pluginHeading(plugin, ...rest) {
  * Who published a package, what proves where its code comes from, and how old and how used it is. Nothing is
  * known of the proof when the package was not added from the list.
  */
-export function by({ version, publishedAt, repository, weeklyDownloads, ...published }, { source = "npm", isListed = true } = {}) {
+export function by({ version, publishedAt, repository, weeklyDownloads, ...published }, { source = siteOf(published.source), isListed = true } = {}) {
   const publisher = publisherOf(published);
   return h(
     "p",

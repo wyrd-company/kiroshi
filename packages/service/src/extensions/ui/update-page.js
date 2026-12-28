@@ -3,8 +3,8 @@
 import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
-import { advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { accessText, counted, lacks, listed, nameOf, placeName, remedy, targetKey, whyNot } from "./words.js";
+import { ADD, advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
+import { accessText, counted, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
 
 /**
  * - `installed` gives the plugin as the Controller last said, and `absent` what the page shows without one.
@@ -32,13 +32,15 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
 
   /** Why the Controller did not take the new version. The installed one runs in each case. */
   function refused({ reason, names = [], message }) {
-    const { version } = installed(pluginId);
+    const { version, source: from } = installed(pluginId);
+    const source = sourceOf(from) ?? "npm";
     const works = `${version} keeps working. Nothing was changed.`;
     const others = names.filter((name) => name !== pluginId && !name.startsWith(`${pluginId}@`));
     const known = {
       unreachable: () => unreachable(again),
-      source_unreachable: () => box("warning", "npm is not available right now", works, retry()),
-      unknown_version: () => box("warning", "This version is no longer on npm", works, retry()),
+      source_unreachable: () => box("warning", `${siteOf(source)} is not available right now`, works, retry()),
+      source_refused: () => box("warning", `GitHub needs another token for ${organizationOf(source)}`, `Enter it under Add a plugin, beside the organization's name. ${works}`, h("a", { class: "btn", href: ADD }, "Add a plugin")),
+      unknown_version: () => box("warning", `This version is no longer on ${siteOf(source)}`, works, retry()),
       invalid_package: () => box("error", "This version cannot be installed", `Its package is damaged, or its code does not start. ${works}`),
       incompatible_upgrade: () => box("error", "This version does not fit here", `${others.length > 0 ? `It does not suit ${listed(others)}, which it needs or which needs it.` : "It needs another version of Kiroshi."} ${works}`),
     };
@@ -106,8 +108,10 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     ]);
   }
 
-  function newsPanel({ packageName, repository, version }) {
-    const source = repository ?? `https://www.npmjs.com/package/${packageName}/v/${version}`;
+  function newsPanel({ source: from, packageName, repository, version }) {
+    const organization = organizationOf(from);
+    const page = organization === undefined ? `https://www.npmjs.com/package/${packageName}/v/${version}` : `https://github.com/orgs/${organization}/packages/npm/package/${packageName.split("/")[1]}`;
+    const source = repository ?? page;
     const several = staged.notes.length > 1;
     return h(
       "section",
@@ -115,7 +119,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       h("h2", {}, "What's new"),
       staged.notes.length > 0
         ? staged.notes.map((news) => [several && h("h3", {}, news.version), notes(news.text, several ? "h4" : "h3")])
-        : h("p", {}, "Its author wrote no notes for this version. ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, repository ? "Look at its source" : "Look at it on npm"), "."),
+        : h("p", {}, "Its author wrote no notes for this version. ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, repository ? "Look at its source" : `Look at it on ${siteOf(from)}`), "."),
     );
   }
 

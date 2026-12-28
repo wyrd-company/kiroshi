@@ -18,6 +18,9 @@ export async function openWindow(t, controller, session) {
     FakeElement.prototype.replaceChildren.apply(page, children);
     said.push(page.textContent);
   };
+  /** How many answers the page waits for. It can still read when a test ends, and needs its document until then. */
+  let waiting = 0;
+  t.after(() => waitFor(() => waiting === 0, { label: "the page is done" }));
   const find = (id) => [...page.all(), ...document.body.all()].find((element) => element.id === id) ?? null;
   const globals = { document: fakeDocument(find), location: { pathname: "/controller", search: "" }, history: { state: null, replaceState() {} } };
   for (const [name, value] of Object.entries(globals)) {
@@ -35,9 +38,14 @@ export async function openWindow(t, controller, session) {
     async api(path, options) {
       if (window.offline) throw new TypeError("fetch failed");
       sent.push({ path, ...options });
-      if (path === window.held?.path) await window.held.until;
-      const { status, body } = await controller.api(path, { ...options, session });
-      return { status, ok: status < 400, body };
+      waiting += 1;
+      try {
+        if (path === window.held?.path) await window.held.until;
+        const { status, body } = await controller.api(path, { ...options, session });
+        return { status, ok: status < 400, body };
+      } finally {
+        waiting -= 1;
+      }
     },
     configuration: () => configuration,
     navigate: (address, { state = null } = {}) => void window.go(address, state),

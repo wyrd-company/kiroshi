@@ -28,9 +28,21 @@ export function publisherOf({ packageName, owner }) {
   return owner?.kind === "maintainers" ? listed(owner.names) : undefined;
 }
 
+/** The GitHub organization that a source is, or undefined for npm. */
+export const organizationOf = (source) => (source.startsWith("github:") ? source.slice("github:".length) : undefined);
+/** What people call the site that a source is on. */
+export const siteOf = (source) => (organizationOf(source) === undefined ? "npm" : "GitHub");
+
+/** The source that lists an installed package, or undefined for one from a folder or another registry. */
+export function sourceOf({ kind, organization, registryUrl }) {
+  if (kind === "github-organization") return `github:${organization}`;
+  return kind === "public-registry" && new URL(registryUrl).origin === NPM ? "npm" : undefined;
+}
+
 /** Where an installed package came from. */
 export function sourceName(source) {
   if (source.kind === "local") return "A folder on the server";
+  if (source.kind === "github-organization") return "GitHub";
   const { origin, host } = new URL(source.registryUrl);
   return origin === NPM ? "npm" : host;
 }
