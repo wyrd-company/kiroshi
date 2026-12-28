@@ -215,14 +215,16 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | Point | Placement | Context |
 | --- | --- | --- |
 | `sidebar-widget` | Stacked in the Kiroshi sidebar region | `activeThread`, `activeProject` |
-| `sidebar-page` | Navigation entry opening `/kiroshi/<pluginId>/<pageId>` | `location` (`path`, `search`) |
+| `sidebar-page` | Icon in the sidebar's row of icons, opening `/kiroshi/<pluginId>/<pageId>` | `location` (`path`, `search`) |
 | `thread-details-widget` | Block inside the thread details card | `thread`, `project`, `isServerThread` |
 | `right-panel-tab` | Tab in the right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` |
-| `thread-field` | Value per listed thread row for display, grouping, and filtering | `threads`, `sink`, `signal`, operation hooks |
+| `thread-field` | Value for each listed thread, on its row and in T3 Code's filter menu | `threads`, `sink`, `signal`, operation hooks |
 | `settings-section` | Panel on the plugin's page in **Settings → Plugins**, below its declared settings | `pluginId`, `settings`, `targets` |
 | `composer-button` | Button beside the message box, or an entry in the Kiroshi menu there, that opens a popup | `thread`, `project`, `isServerThread` |
 
-`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or `1.2`. The other points accept `1.0`, `1.1` and `1.2`.
+`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or later. The other points accept `1.0` to `1.3`.
+
+From `contractVersion` `1.3` on, a `sidebar-page` declares an `icon` too, and a `thread-field` an `icon`, a `singular` and a `plural`, such as `release` and `releases`. A field's choices can change while the window is open, with `sink.setChoices(choices)`. Pages and fields written for an earlier version keep working, with a general icon. [Opening a page from the sidebar](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#opening-a-page-from-the-sidebar) and [Adding a field to the threads](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#adding-a-field-to-the-threads) have examples.
 
 Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, open your plugin's page in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), read the message box, open your own right panel tab or a project file, show a notification or start a thread with a prompt (also from `1.2`, see [Acting in T3 Code](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#acting-in-t3-code)), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
 
