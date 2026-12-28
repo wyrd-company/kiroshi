@@ -1,4 +1,4 @@
-import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
@@ -64,14 +64,16 @@ export function createCatalogApi({ adding, plugins, authenticate, malformed, Req
 
       const { stagedId, manifest, exposure } = staged;
       const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
-      return [201, {
+      const { suggestedRequired = [], settings } = manifest.configuration ?? {};
+      return [201, stagedPluginIn({
         stagedId,
         plugin,
         access: manifest.access,
+        suggestedRequired: suggestedRequired.map((key) => ({ key, ...(settings[key].title !== undefined && { title: settings[key].title }) })),
         hasFrontend: manifest.frontend !== undefined,
         ...(manifest.backend && { controllerReach }),
         ...adding.review(user, stagedId),
-      }];
+      }, request.headers[VERSION_HEADER])];
     },
   };
 }

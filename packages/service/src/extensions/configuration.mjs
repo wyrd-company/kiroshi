@@ -41,6 +41,9 @@ const publisherOf = (user) => ({
   subject: user.subject,
 });
 
+/** Who uses an added plugin, as the summary of the revision says it. */
+const USES = { on: "on for everyone", off: "off until a person turns it on", required: "required for everyone" };
+
 const historySummary = (entry) => ({
   revision: entry.revision,
   publishedAt: entry.publishedAt,
@@ -215,16 +218,23 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
   return {
     publish,
 
-    /** The next team base revision with an added plugin on for everyone, or off until a person turns it on. It is not published yet. */
-    withPlugin(user, { pluginId, version, configuration }, enabled) {
+    /**
+     * The next team base revision with an added plugin as the owner chose who uses it: `on`, `off` or
+     * `required`, which asks each person for what the plugin suggests and reminds them. It is not
+     * published yet.
+     */
+    withPlugin(user, { pluginId, version, configuration }, use) {
       const current = latestBase();
       const { plugins } = current.layer;
+      const { [pluginId]: before, ...others } = current.required ?? {};
+      const required = use === "required" ? { ...others, [pluginId]: { settings: configuration?.suggestedRequired ?? [], first: false } } : others;
       const result = publishBaseRevision({
         current,
         request: {
           expectedRevision: current.revision,
-          summary: `Added ${pluginId} ${version}, ${enabled ? "on for everyone" : "off until a person turns it on"}`,
-          layer: { ...current.layer, plugins: { ...plugins, [pluginId]: { ...plugins[pluginId], enabled } } },
+          summary: `Added ${pluginId} ${version}, ${USES[use]}`,
+          layer: { ...current.layer, plugins: { ...plugins, [pluginId]: { ...plugins[pluginId], enabled: use !== "off" } } },
+          ...((use === "required" || before !== undefined) && { required }),
         },
         publisher: publisherOf(user),
         now: new Date(clock()).toISOString(),

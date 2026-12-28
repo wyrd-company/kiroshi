@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, denyUnlessOwner, errorIn, isApiValue, placeOptions, policyList, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, hasHostOperationAccess, isApiValue, placeOptions, policyList, refusal, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
@@ -272,8 +272,7 @@ export function createPluginRoutes({
         if (!isApiValue("PluginAddRequest", body)) {
           throw malformed("Send a PluginAddRequest: { requestId, stagedId, places, use, confirm, expectedRevision, expectedBaseRevision }.");
         }
-        // The team base holds what is required, and adding a plugin does not write that.
-        if (body.use === "required") throw malformed("This Controller cannot add a plugin as required. Add it as `on` or `off`, and require it afterwards.");
+        if (!definesPluginRequest(request.headers[VERSION_HEADER], body)) throw malformed("Adding a plugin as `required` needs Kiroshi API 1.3.");
         return [201, await adding.add(user, body, kind)];
       },
     ],
