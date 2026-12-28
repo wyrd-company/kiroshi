@@ -43,6 +43,8 @@ function fakeController() {
     /** Runs when the request named here was carried out, before the window has its answer. */
     after: {} as Record<string, () => void>,
     down: false,
+    /** What waits before the answer to a request, by the last part of its address. */
+    held: {} as Record<string, Promise<void>>,
     /** What the signed configuration says. */
     signInRequired: false,
     /** Whether the identity provider answers. */
@@ -78,7 +80,16 @@ function fakeController() {
     return { setup: { first: requirement.first, finished: missing.settings.length + missing.access.length === 0, missing } };
   };
   const { user } = world;
+  /** Keeps answers back until the returned function is called, as a Controller that hangs. */
+  const hold = (name: string) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    world.held[name] = promise;
+    return () => (delete world.held[name], resolve());
+  };
   const answer = async (input: unknown, init?: RequestInit) => {
+    const { signal } = init ?? {};
+    const waits = world.held[new URL(String(input), CONTROLLER).pathname.split("/").at(-1)!];
+    if (waits) await Promise.race([waits, new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason as Error)))]);
     const response = await answerTo(input, init);
     world.after[`${init?.method ?? "GET"} ${new URL(String(input), CONTROLLER).pathname.split("/").at(-1)}`]?.();
     return response;
@@ -122,7 +133,7 @@ function fakeController() {
     }
     return json({ error: { message: `No ${method} ${pathname}` } }, 404);
   };
-  return { world, answer, settingsOf };
+  return { world, answer, settingsOf, hold };
 }
 
 export let controller = fakeController();

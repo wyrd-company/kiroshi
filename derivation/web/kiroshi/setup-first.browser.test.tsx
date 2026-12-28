@@ -10,18 +10,18 @@ import { page, userEvent } from "vite-plus/test/browser";
 vi.mock(import("../../state/environments"), async (original) => ({ ...(await original()), useEnvironments: (() => ({ environments: [] })) as never }));
 
 import "../../index.css";
+import { AlertDialog, AlertDialogClose, AlertDialogPopup, AlertDialogTitle } from "../../components/ui/alert-dialog";
 import { render } from "../../../test/render";
 import { dispatchMenuAction, registerCommands, registerMenuAction } from "../../shortcuts/dispatcher";
 import { activation, announce, CODE, controller, ID, KEY, plugin, startOver } from "./setup.fixture.ts";
 import { KiroshiPopoutCover, KiroshiSetup } from "./setup-first.tsx";
-import { KiroshiAccountDialog } from "./sign-in.tsx";
 
 const memory = `kiroshi:controller:v1:http://127.0.0.1:3780`;
 const setFirst = { settings: ["sshPublicKey"], first: true };
 const screenOf = () => page.getByRole("dialog");
 const heading = (name: string) => page.getByRole("heading", { name, level: 1 });
 const finish = () => page.getByRole("button", { name: "Allow and finish" });
-const isOpen = () => document.querySelector("dialog[data-kiroshi-first]") !== null;
+const isOpen = () => document.querySelector("dialog[data-kiroshi-first][open]") !== null;
 /** Waits until the app is there again. */
 const uncovered = () => vi.waitFor(() => expect(isOpen()).toBe(false));
 
@@ -33,13 +33,20 @@ function watchGaps() {
   return { gaps, [Symbol.dispose]: () => watcher.disconnect() };
 }
 
+const goOn = () => page.getByRole("button", { name: "Go on without it" });
+/** Shortens the time that the Controller has for an answer. */
+function hurry() {
+  const { timeout } = AbortSignal;
+  const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout.call(AbortSignal, 200));
+  return { spy, [Symbol.dispose]: () => spy.mockRestore() };
+}
+
 /** A window on a thread, with a message that is not sent. */
 function showWindow(popout?: Window) {
   const root = createRootRoute({
     component: () => (
       <div className="bg-background text-foreground">
         <textarea aria-label="Message" />
-        <KiroshiAccountDialog />
         <KiroshiSetup />
         {popout ? createPortal(<><KiroshiPopoutCover view={popout} /><textarea aria-label="Message there" /></>, popout.document.body) : null}
       </div>
@@ -169,17 +176,193 @@ it("signs a person in on the screen, asks whose account it is, and goes on with 
   await uncovered();
 });
 
-it("leads back to signing in when the owner's choice is newer than the window", async () => {
+it("stays between two states until an answer says that it may go", async () => {
   await startOver((world) => (world.required = {}));
-  await using _screen = await showWindow();
+  await using screen = await showWindow();
+  await screen.getByRole("textbox", { name: "Message" }).fill("Make the front page faster");
   controller.world.required = { [ID]: setFirst };
-  controller.world.signInRequired = true;
   announce("configuration");
   await expect.element(heading("Set up Git Identity")).toBeVisible();
+  const focused = vi.fn();
+  document.querySelector("textarea")!.addEventListener("focus", focused);
+
+  // The window has read the signed configuration before the owner chose this.
   using watched = watchGaps();
+  let release = controller.hold("kiroshi-config.json");
+  controller.world.signInRequired = true;
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect.element(heading("Sign in to start")).toHaveFocus();
+  release();
+  await vi.waitFor(() => expect(activation.getState().outdated).toBe(false));
+  expect(isOpen()).toBe(true);
+
+  // The plugins of the next session are not known at first, and then they cannot be loaded.
+  release = controller.hold("plugins");
+  controller.world.broken = true;
+  expect(await activation.setSession("a-session")).toBe(true);
+  await vi.waitFor(() => expect(isOpen()).toBe(true));
+  await expect.element(heading("Loading your plugins")).toHaveFocus();
+  release();
+  await expect.element(page.getByText("The plugins could not be loaded")).toBeVisible();
+  await expect.element(heading("Your plugins are not loaded")).toHaveFocus();
+  controller.world.broken = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(heading("Set up Git Identity")).toHaveFocus();
   expect(watched.gaps).toEqual([]);
+  expect(focused).not.toHaveBeenCalled();
+
+  // The same when nothing is required any more.
+  release = controller.hold("kiroshi-config.json");
+  Object.assign(controller.world, { required: {}, signInRequired: false });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.element(heading("Sign in to start")).toHaveFocus();
+  release();
+  await uncovered();
+  await expect.element(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+});
+
+it("takes a Controller that hangs for one that does not answer, on every step", async () => {
+  await startOver((world) => {
+    Object.assign(world, { required: { [ID]: setFirst }, signInRequired: true });
+    Object.assign(world.user, { userId: "cleo", name: "Cleo Park", email: "cleo@example.com" });
+  }, { signedIn: false });
+  await using _screen = await showWindow();
+  using hurried = hurry();
+  using stops = new DisposableStack();
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  stops.defer(() => open.mockRestore());
+
+  // Signing in. A press shows that it is under way, and is not sent twice.
+  let release = controller.hold("sign-in");
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await signIn.click();
+  await expect.element(signIn).toHaveAttribute("aria-disabled", "true");
+  await expect.element(page.getByText("Kiroshi does not answer")).toBeVisible();
+  expect(hurried.spy.mock.calls.every(([ms]) => ms === 10_000)).toBe(true);
+  await goOn().click();
+  await uncovered();
+  release();
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(heading("Sign in to start")).toBeVisible();
+  await expect.element(page.getByText(/cannot be reached/u)).not.toBeInTheDocument();
+
+  // Whose account it is. Going on does not lose the sign-in, and no dialog asks instead.
+  await signIn.click();
+  await page.getByRole("button", { name: /Enter a code/u }).click();
+  await page.getByRole("textbox", { name: "Code from the browser" }).fill(CODE);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(heading("Continue as Cleo Park?")).toHaveFocus();
+  release = controller.hold("kiroshi-config.json");
+  window.dispatchEvent(new Event("focus"));
+  await goOn().click();
+  await uncovered();
+  expect(page.getByRole("alertdialog").elements()).toHaveLength(0);
+  release();
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(heading("Continue as Cleo Park?")).toHaveFocus();
+
+  // What is left to do.
+  release = controller.hold("plugins");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await goOn().click();
+  await uncovered();
+  release();
+  await expect.element(heading("Set up Git Identity")).toBeVisible();
+
+  // The setup itself.
+  await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
+  release = controller.hold("personal");
+  const releaseActivation = controller.hold("activation");
+  await finish().click();
+  await goOn().click();
+  await uncovered();
+  release();
+  releaseActivation();
+  await expect.element(page.getByRole("textbox", { name: "SSH public key" })).toHaveValue(KEY);
+});
+
+it("keeps reading the signed configuration in a window that got none, and in no other", async () => {
+  await startOver(() => {}, { signedIn: false });
+  const read = vi.spyOn(activation, "readConfiguration").mockResolvedValue();
+  const state = activation.getState();
+  using stops = new DisposableStack();
+  stops.defer(() => read.mockRestore());
+  for (const unanswered of [true, false]) {
+    const now = { ...state, status: "unavailable", config: null, unanswered } as const;
+    const got = vi.spyOn(activation, "getState").mockReturnValue(now);
+    await using _screen = await showWindow();
+    read.mockClear();
+    window.dispatchEvent(new Event("focus"));
+    expect(read).toHaveBeenCalledTimes(unanswered ? 1 : 0);
+    got.mockRestore();
+  }
+});
+
+it("ends what a person decided with their session", async () => {
+  await startOver((world) => (world.required = { [ID]: setFirst }));
+  await using _screen = await showWindow();
+  await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
+  // The form saves, and then waits for what the Controller says is missing.
+  const saved = Promise.withResolvers<() => void>();
+  controller.world.after = { "PUT personal": () => saved.resolve(controller.hold("plugins")) };
+  await finish().click();
+  const release = await saved.promise;
+  controller.world.after = {};
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await vi.waitFor(() => expect(activation.getState().user).toBeNull());
+  Object.assign(controller.world.user, { userId: "dina", name: "Dina Roth", email: "dina@example.com" });
+  expect(await activation.setSession("another-session")).toBe(true);
+  release();
+  // Nothing is missing for Dina but the permission, which only Dina gives.
+  await expect.element(page.getByText(/Signed in as Dina Roth/u)).toBeVisible();
+  await expect.element(finish()).toBeVisible();
+  await new Promise((done) => setTimeout(done, 300));
+  expect(controller.world.requests).toEqual(["PUT personal"]);
+  expect(controller.world.plugins[0]!.userGrants).toEqual([]);
+});
+
+it("leaves a dialog of the app that is open as it is, and is heard above it", async () => {
+  await startOver((world) => (world.required = {}));
+  const closed = vi.fn();
+  const confirm = (name: string) => (
+    <AlertDialog key={name} defaultOpen onOpenChange={closed}>
+      <AlertDialogPopup>
+        <AlertDialogTitle>{name}</AlertDialogTitle>
+        <AlertDialogClose>Keep it</AlertDialogClose>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+  await using _app = await render(confirm("Delete the thread?"));
+  const keep = page.getByRole("alertdialog", { name: "Delete the thread?" }).getByRole("button", { name: "Keep it" });
+  await expect.element(keep).toHaveFocus();
+  await using _screen = await showWindow();
+  const hidden = () => document.querySelector("dialog[data-kiroshi-first]")!.closest("[aria-hidden=true], [inert]");
+
+  controller.world.plugins.push(plugin("branch-style", "Branch Style", { style: { type: "string", title: "Style", own: true, enum: ["Short", "Long"] } }) as never);
+  controller.world.required = { "branch-style": { settings: ["style"], first: true } };
+  announce("configuration");
+  await expect.element(heading("Set up Branch Style")).toHaveFocus();
+  expect(hidden()).toBeNull();
+  // One that opens meanwhile waits beneath, and does not hide it either.
+  await using _later = await render(confirm("Connect the server?"));
+  await vi.waitFor(() => expect(document.querySelectorAll("[role=alertdialog]")).toHaveLength(2));
+  expect(hidden()).toBeNull();
+
+  // Escape and presses are the screen's alone, also while one of its pickers is open.
+  await userEvent.keyboard("{Escape}");
+  const style = page.getByRole("combobox", { name: "Style" });
+  await style.click();
+  await expect.element(style).toHaveAttribute("aria-expanded", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(style).toHaveAttribute("aria-expanded", "false");
+  await style.click();
+  await page.getByRole("option", { name: "Long" }).click();
+  await heading("Set up Branch Style").click();
+  expect(closed).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await uncovered();
+  expect(closed).not.toHaveBeenCalled();
+  expect(document.activeElement!.closest("[role=alertdialog]")).not.toBeNull();
 });
 
 it("lets a person go on while the Controller does not answer, with what they typed, and comes back", async () => {
@@ -187,8 +370,11 @@ it("lets a person go on while the Controller does not answer, with what they typ
     world.required = { [ID]: setFirst };
     world.signInRequired = true;
   });
-  const welcome = await showWindow();
+  await using welcome = await showWindow();
   await page.viewport(1280, 400);
+  await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
+  const owner = page.getByRole("textbox", { name: "Owner or host" });
+  await owner.fill("northwind");
   // Every way out stays in view beside a long form.
   await expect.element(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
   await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
@@ -197,10 +383,20 @@ it("lets a person go on while the Controller does not answer, with what they typ
   await expect.element(page.getByText("Kiroshi does not answer")).toBeInViewport();
   await expect.element(heading("Set up Git Identity")).toHaveFocus();
   await expect.element(finish()).toBeDisabled();
-  await page.getByRole("button", { name: "Go on without it" }).click();
+  await goOn().click();
+  await uncovered();
+  expect(document.querySelector("dialog")!.checkVisibility()).toBe(false);
+  // Nothing in the page says that a dialog is open, which T3 Code asks before it takes typing and shortcuts.
+  expect(document.querySelector("[role=dialog], [aria-modal=true], [data-keybinding-capture]")).toBeNull();
+  controller.world.down = false;
+  await activation.refresh();
+  await expect.element(owner).toHaveValue("northwind");
+  controller.world.down = true;
+  await activation.refresh();
+  await goOn().click();
   await uncovered();
   // T3 Code draws its parts anew after its welcome.
-  await welcome[Symbol.asyncDispose]();
+  await welcome.unmount();
   await using _screen = await showWindow();
   expect(isOpen()).toBe(false);
   controller.world.down = false;
@@ -213,22 +409,21 @@ it("lets a person go on while the Controller does not answer, with what they typ
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect.element(page.getByText("Kiroshi does not answer")).toBeVisible();
   expect(page.getByText(/Everything else in T3 Code works/u).elements()).toHaveLength(0);
-  await page.getByRole("button", { name: "Go on without it" }).click();
+  await goOn().click();
   await uncovered();
   controller.world.down = false;
   window.dispatchEvent(new Event("focus"));
   await expect.element(heading("Sign in to start")).toBeVisible();
 });
 
-it("does not cover a window whose plugins could not be loaded", async () => {
+it("does not cover a window that was not, when its plugins cannot be loaded", async () => {
   await startOver((world) => (world.required = { [ID]: setFirst }), { signedIn: false });
-  controller.world.signInRequired = true;
-  await using screen = await showWindow();
-  await activation.readConfiguration();
-  await expect.element(heading("Sign in to start")).toBeVisible();
+  await using _screen = await showWindow();
   controller.world.broken = true;
   await activation.setSession("a-session");
-  await uncovered();
+  await expect.element(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  await new Promise((done) => setTimeout(done, 200));
+  expect(isOpen()).toBe(false);
 });
 
 it("offers the bundled frontend in Desktop, and an owner the page where they change it", async () => {
@@ -286,8 +481,14 @@ it("covers a thread in its own window with the main one, and gives it back", asy
   expect(cover.querySelector("h1")!.textContent).toBe("Kiroshi's setup is open in the main window");
   expect(popout.document.activeElement).toBe(cover.querySelector("h1"));
   press(popout.document.body);
+  // The stock shortcuts of a thread's own window, with the focus on the button of its cover.
+  stops.defer(registerCommands({}, { view: popout, capture: true, onKeyDown: app }));
+  stops.defer(registerCommands({}, { view: popout, onKeyDown: app }));
+  cover.querySelector("button")!.focus();
+  await userEvent.keyboard("{F6}{Control>}k{/Control}{Escape}x");
+  expect(popout.document.activeElement).toBe(cover.querySelector("button"));
   expect(app).not.toHaveBeenCalled();
-  cover.querySelector("button")!.click();
+  await userEvent.keyboard("{Enter}");
   expect(revealWindow).toHaveBeenCalledOnce();
   expect(popout.document.querySelector("textarea")).toBe(theirs);
 
@@ -295,7 +496,7 @@ it("covers a thread in its own window with the main one, and gives it back", asy
   announce("configuration");
   await vi.waitFor(() => expect(popout.document.querySelector("dialog")).toBeNull());
   press(theirs);
-  expect(app).toHaveBeenCalledTimes(2);
+  expect(app).toHaveBeenCalledTimes(4);
 
   // One that opens meanwhile starts covered.
   controller.world.required = { [ID]: setFirst };

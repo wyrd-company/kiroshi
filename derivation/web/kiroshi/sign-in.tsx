@@ -2,7 +2,7 @@
 // sidebar's footer, the question whose account it is, and the link that comes back from the browser.
 // The runtime in activation.ts does the work.
 import { useNavigate } from "@tanstack/react-router";
-import { useId, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { DialogWindow } from "../../components/DialogWindow";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
@@ -23,8 +23,8 @@ import { Spinner } from "../../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
-import { isCovered, subscribeCover } from "./cover.ts";
 import { SetupLine } from "./required-setup.tsx";
+import { BUSY, useBusy } from "./settings-parts.tsx";
 
 const LINK_PREFIX = "kiroshi-signin:";
 
@@ -59,9 +59,10 @@ export function receiveSignInLink(text: string): boolean {
 function CodeForm({ error }: { error: string | null }) {
   const id = useId();
   const [code, setCode] = useState("");
+  const [busy, run] = useBusy();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void getKiroshiActivation().enterSignInCode(code).then(greet);
+    run(() => getKiroshiActivation().enterSignInCode(code).then(greet));
   };
   return (
     <form className="space-y-1.5 pt-3 pb-2" onSubmit={submit}>
@@ -85,7 +86,7 @@ function CodeForm({ error }: { error: string | null }) {
           aria-describedby={error ? `${id}-hint ${id}-error` : `${id}-hint`}
           aria-invalid={error !== null || undefined}
         />
-        <Button size="sm" type="submit" disabled={code.replace(/[\s-]/gu, "").length !== 8}>
+        <Button size="sm" type="submit" className={BUSY} aria-disabled={busy || undefined} disabled={code.replace(/[\s-]/gu, "").length !== 8}>
           Sign in
         </Button>
       </div>
@@ -103,10 +104,12 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
   const activation = getKiroshiActivation();
   const pending = state.pendingSignIn;
   const [typingFor, setTypingFor] = useState<string | null>(null);
+  const [busy, run] = useBusy();
   // That screen says itself that Kiroshi does not answer.
-  const error = state.lastError && !(first && state.unanswered) ? (
+  const message = first && state.unanswered ? null : state.lastError;
+  const error = message ? (
     <span role="alert" className="text-destructive-foreground">
-      {state.lastError}
+      {message}
     </span>
   ) : null;
   if (!pending) {
@@ -117,7 +120,7 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
           description={first ? "Your browser opens the sign-in page and brings you back here." : "Your plugins and your settings for them load after you sign in. Everything else in T3 Code works without it."}
           status={error}
           control={
-            <Button size="sm" data-kiroshi-signin-button="" onClick={() => void activation.beginSignIn()}>
+            <Button size="sm" className={BUSY} aria-disabled={busy || undefined} data-kiroshi-signin-button="" onClick={() => run(() => activation.beginSignIn())}>
               {error ? "Try again" : "Sign in"}
             </Button>
           }
@@ -154,7 +157,7 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
           </Button>
         }
       >
-        {typing ? <CodeForm key={pending.attemptId} error={state.lastError} /> : null}
+        {typing ? <CodeForm key={pending.attemptId} error={message} /> : null}
       </SettingsRow>
     </SettingsSection>
   );
@@ -198,8 +201,7 @@ export const answerAccount = (mine: boolean) => void getKiroshiActivation().conf
 /** Asks whose account it is before anything uses it. The screen that comes before everything else asks on its own. */
 export function KiroshiAccountDialog() {
   const activation = useKiroshiActivationState();
-  const covered = useSyncExternalStore(subscribeCover, isCovered);
-  const accountToConfirm = covered ? null : activation.accountToConfirm;
+  const { accountToConfirm } = activation;
   // The account stays in the dialog while it closes.
   const [shown, setShown] = useState<KiroshiUser | null>(null);
   if (accountToConfirm !== null && accountToConfirm !== shown) setShown(accountToConfirm);
