@@ -263,12 +263,17 @@ it("asks about one plugin after another, and not while the person looks at the p
   await expect.element(question()).toHaveAccessibleName("Your team uses Git Identity");
 });
 
-it("approves nothing when the details are not saved, and says when only the approval failed", async () => {
-  await using screen = await openWindow((world) => (world.refuses = () => [{ code: "constraint_violation", layerName: "Personal", pluginId: ID, setting: "name", message: "Use your full name." }]), FORM);
-  await screen.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
+it("approves nothing when a change is not saved, also when the details from before suit, and says when only the approval failed", async () => {
+  await using screen = await openWindow((world) => {
+    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", defaultEmail: "ana@example.com", sshPublicKey: KEY } } } }];
+    world.refuses = (layers) => (layers.at(-1)!.plugins[ID]!.settings!.name === "Ana" ? [{ code: "constraint_violation", layerName: "Personal", pluginId: ID, setting: "name", message: "Use your full name." }] : []);
+  }, FORM);
+  await screen.getByRole("textbox", { name: "Name", exact: true }).fill("Ana");
   await finish().click();
   await expect.element(screen.getByText("Not saved. Correct what is marked, then try again.")).toBeVisible();
   await expect.element(screen.getByRole("textbox", { name: "Name", exact: true })).toHaveFocus();
+  // The try is over, so no permission is still on its way.
+  await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-setup] [aria-disabled]")).toBeNull());
   expect(controller.world.requests).toEqual(["PUT personal"]);
 
   controller.world.refuses = () => [];
