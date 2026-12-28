@@ -1520,17 +1520,19 @@ export function enabledPluginIds(effective: EffectiveConfiguration): readonly Pl
 const OWNER_DECISIONS = ["required", "locked", "owner"] as const satisfies readonly OwnerDecision[];
 const isKeyList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((key) => typeof key === "string" && SETTING_KEY_PATTERN.test(key)) && new Set(value).size === value.length;
 
+/** The installed plugins, as a check of a team base reads them. */
+export interface InstalledSettings {
+  readonly manifestSchemas?: ConfigurationSchemas;
+  /** Every installed plugin, also those without settings, which have permissions to require. */
+  readonly installed: readonly string[];
+}
+
 /**
  * What an owner decided that the installed plugins do not accept, as `invalid_schema` conflicts:
  * a plugin that is not installed, a required setting that is not each person's own, a locked
  * setting or a value of the base layer that is, and an owner value that does not fit its schema.
- * A publish checks it, and so does every change of a pinned version, with the new version's schema.
- * `installed` names every installed plugin, also those without settings.
  */
-export function ownerDecisionConflicts(
-  base: Pick<BaseConfigurationRevision, "layer" | "schemas" | OwnerDecision>,
-  { manifestSchemas = {}, installed = Object.keys(manifestSchemas) }: { readonly manifestSchemas?: ConfigurationSchemas; readonly installed?: readonly string[] } = {},
-): readonly ConfigurationConflict[] {
+function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchemas = {}, installed }: InstalledSettings): readonly ConfigurationConflict[] {
   const conflicts: ConfigurationConflict[] = [];
   const refuse = (message: string, at: Pick<ConfigurationConflict, "decision" | "pluginId" | "setting">): void => {
     conflicts.push({ code: "invalid_schema", layerId: BASE_LAYER_ID, layerName: base.layer.name, layerKind: "base", ...at, message });
@@ -1571,15 +1573,27 @@ export function ownerDecisionConflicts(
   return conflicts;
 }
 
+/**
+ * Everything in a team base that the installed plugins do not accept: a schema that contradicts a
+ * plugin's own, a value of the base layer, and what an owner decided beside it. A publish checks
+ * it, and so does every change of a pinned version, with the new version in place of the old one.
+ */
+export function teamBaseConflicts(base: BaseConfigurationRevision, plugins: InstalledSettings): readonly ConfigurationConflict[] {
+  const { manifestSchemas = {} } = plugins;
+  const evaluated = evaluateLayers({ base, personal: emptyPersonalState(), manifestSchemas });
+  if (!("plugins" in evaluated)) return evaluated;
+  // The values of a plugin that the base layer names are checked together with its schema.
+  const { contradictions } = mergeConfigurationSchemas(manifestSchemas, base.schemas);
+  const unnamed = contradictions.filter(({ pluginId }) => !own(evaluated.plugins, pluginId!));
+  return [...unnamed, ...[...evaluated.conflictsByPlugin.values()].flat(), ...ownerDecisionConflicts(base, plugins)];
+}
+
 /** Validates and publishes a new team base revision, keeping `current` untouched on conflict or invalidity. */
-export function publishBaseRevision(input: {
+export function publishBaseRevision(input: InstalledSettings & {
   readonly current: BaseConfigurationRevision;
   readonly request: unknown;
   readonly publisher: ConfigurationPublisher;
   readonly now: string;
-  readonly manifestSchemas?: ConfigurationSchemas;
-  /** Every installed plugin, also those without settings. Without it, a plugin that declares no settings cannot be required. */
-  readonly installed?: readonly string[];
 }): PublishBaseResult {
   const { current, request, publisher, now, manifestSchemas = {}, installed } = input;
   if (!isRecord(request)) {
@@ -1649,20 +1663,8 @@ export function publishBaseRevision(input: {
   };
   const schemaConflicts = validateProposedSchemas(schemas, manifestSchemas);
   if (schemaConflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts: schemaConflicts };
-  const resolved = resolveEffectiveConfiguration({
-    base: candidate,
-    personal: emptyPersonalState(),
-    manifestSchemas,
-  });
-  if (resolved.outcome === "invalid") {
-    return {
-      outcome: "invalid",
-      keptRevision: current.revision,
-      conflicts: resolved.conflicts,
-    };
-  }
-  const refused = ownerDecisionConflicts(candidate, { manifestSchemas, ...(installed !== undefined ? { installed } : {}) });
-  if (refused.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts: refused };
+  const conflicts = teamBaseConflicts(candidate, { manifestSchemas, installed });
+  if (conflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts };
   return { outcome: "published", base: candidate };
 }
 

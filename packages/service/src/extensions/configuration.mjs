@@ -14,8 +14,8 @@ import {
   publishBaseRevision,
   resolveEffectiveConfiguration,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
+  teamBaseConflicts,
   updatePersonalConfiguration,
-  validateProposedSchemas,
   visibleBaseRevision,
   visibleConfigurationSchema,
 } from "@wyrd-company/kiroshi-service-contract";
@@ -55,14 +55,20 @@ const historySummary = (entry) => ({
  * - `clock` returns milliseconds since epoch (injectable for deterministic tests).
  * - `log` records structured service events (never secrets or tokens).
  * - `manifestSchemas` returns the installed plugins' own `kiroshi.configuration` schemas by plugin ID.
+ * - `installed` returns the ID of every installed plugin, also of those without settings.
  * - `completeAdding` completes an unfinished Add before a base revision is published, or throws.
  */
-export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}), completeAdding = () => {} }) {
+export function createConfiguration({ dir, clock = Date.now, log = () => {}, manifestSchemas = () => ({}), installed = () => Object.keys(manifestSchemas()), completeAdding = () => {} }) {
   const file = join(dir, CONFIGURATION_FILE);
   const initial = readRecord(file, null);
   const store = {
     baseHistory: Array.isArray(initial?.baseHistory) && initial.baseHistory.length > 0 ? initial.baseHistory : [emptyBaseRevision()],
     personal: initial?.personal && typeof initial.personal === "object" && !Array.isArray(initial.personal) ? initial.personal : {},
+  };
+  /** The installed plugins with one more, or with another version of one, as a check of the team base reads them. */
+  const installedWith = ({ pluginId, configuration }) => {
+    const { [pluginId]: _before, ...others } = manifestSchemas();
+    return { manifestSchemas: { ...others, ...(configuration && { [pluginId]: configuration }) }, installed: [...new Set([...installed(), pluginId])] };
   };
   const personalChangeListeners = new Set();
   const basePublishListeners = new Set();
@@ -217,7 +223,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         },
         publisher: publisherOf(user),
         now: new Date(clock()).toISOString(),
-        manifestSchemas: { ...manifestSchemas(), ...(configuration && { [pluginId]: configuration }) },
+        ...installedWith({ pluginId, configuration }),
       });
       if (result.outcome !== "published") throw new ConfigurationRequestError(422, "invalid_configuration", result.conflicts[0].message, { conflicts: result.conflicts });
       return result.base;
@@ -247,18 +253,9 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision, settings: structuredClone(plugin?.settings ?? {}) };
     },
 
-    /**
-     * What stops a plugin release from being pinned: its schema contradicts the latest team base
-     * schema for the plugin, or refuses a value the latest team base sets. Empty when neither does.
-     */
+    /** What stops a plugin release from being pinned: everything of the latest team base about the plugin that a publish with it would refuse. */
     pinConflicts(manifest) {
-      if (!manifest.configuration) return [];
-      const base = latestBase();
-      const candidate = { [manifest.pluginId]: manifest.configuration };
-      const { contradictions } = mergeConfigurationSchemas(candidate, base.schemas);
-      if (contradictions.length > 0) return contradictions;
-      const resolved = resolveEffectiveConfiguration({ base, personal: emptyPersonalState(), manifestSchemas: candidate });
-      return resolved.outcome === "valid" ? [] : resolved.conflicts;
+      return teamBaseConflicts(latestBase(), installedWith(manifest)).filter(({ pluginId }) => pluginId === manifest.pluginId);
     },
 
     /** Returns the caller's configuration view, effective values, provenance, timing and conflicts. */
@@ -286,6 +283,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         publisher: publisherOf(user),
         now,
         manifestSchemas: manifestSchemas(),
+        installed: installed(),
       });
       if (result.outcome === "revision_conflict") {
         log("configuration-base-conflict", { user: user.userId, expected: result.expectedRevision, current: result.currentRevision });
@@ -363,18 +361,17 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
           throw new ConfigurationRequestError(403, "denied", "Only a service owner can preview base publication.", { reason: "not_owner" });
         }
         const current = latestBase();
-        const candidate = {
-          ...current,
-          revision: current.revision + 1,
-          layer: request.layer,
-          schemas: request.schemas !== undefined ? request.schemas : current.schemas,
-        };
-        const schemaConflicts = validateProposedSchemas(candidate.schemas, manifestSchemas());
-        if (schemaConflicts.length > 0) return { valid: false, conflicts: schemaConflicts };
-        const resolved = resolveEffectiveConfiguration({ base: candidate, personal: emptyPersonalState(), manifestSchemas: manifestSchemas() });
-        return resolved.outcome === "valid"
-          ? { valid: true, effective: resolved.effective, conflicts: [] }
-          : { valid: false, conflicts: resolved.conflicts };
+        const result = publishBaseRevision({
+          current,
+          request: { ...request, expectedRevision: current.revision },
+          publisher: publisherOf(user),
+          now: new Date(clock()).toISOString(),
+          manifestSchemas: manifestSchemas(),
+          installed: installed(),
+        });
+        if (result.outcome !== "published") return { valid: false, conflicts: result.conflicts };
+        const { effective } = resolveEffectiveConfiguration({ base: result.base, personal: emptyPersonalState(), manifestSchemas: manifestSchemas() });
+        return { valid: true, effective, conflicts: [] };
       }
       if (request.kind === "personal") {
         const targetBase = baseAt(sessionBaseRevision);

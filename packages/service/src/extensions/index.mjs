@@ -62,7 +62,7 @@ export function createExtensions({
   // Every other change of the records that adding a plugin writes completes an unfinished Add first.
   let adding;
   const completeAdding = () => adding.recover();
-  const configuration = createConfiguration({ dir, completeAdding, log, manifestSchemas: () => plugins.configurationSchemas() });
+  const configuration = createConfiguration({ dir, completeAdding, log, manifestSchemas: () => plugins.configurationSchemas(), installed: () => plugins.listInstalledPlugins().map(({ pluginId }) => pluginId) });
   const accounts = createAccounts({
     dir,
     issuer: settings.oidc.issuer,

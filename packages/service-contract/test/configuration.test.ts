@@ -17,11 +17,11 @@ import {
   enabledPluginIds,
   evaluateSessionConfiguration,
   mergeConfigurationSchemas,
-  ownerDecisionConflicts,
   pluginConfigurationSchemaProblems,
-  publishBaseRevision,
+  publishBaseRevision as publishBase,
   resolveEffectiveConfiguration,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
+  teamBaseConflicts,
   updatePersonalConfiguration,
   visibleBaseRevision,
 } from "../src/index.ts";
@@ -38,6 +38,9 @@ const assertSchema = (definition: string, value: unknown): void => {
   assert.ok(validate, `schema definition ${definition} must exist`);
   assert.ok(validate(value), `${definition} rejected ${JSON.stringify(value)}: ${JSON.stringify(validate.errors)}`);
 };
+
+/** A publish on a Controller whose installed plugins all declare settings, unless a test names them. */
+const publishBaseRevision = (input: Omit<Parameters<typeof publishBase>[0], "installed"> & { readonly installed?: readonly string[] }) => publishBase({ installed: Object.keys(input.manifestSchemas ?? {}), ...input });
 
 const owner = { userId: "user-ana", name: "Ana Example", email: "ana@example.invalid", subject: "ana" };
 
@@ -1066,10 +1069,17 @@ describe("what an owner decides beside the base layer", () => {
   it("finds what a new version of a plugin leaves invalid", () => {
     const { name: _name, ...settings } = identity.settings;
     const next = { ...manifestSchemas, "example.identity": { settings: { ...settings, defaultEmail: { type: "string" } } }, "example.notes": { settings: { format: { type: "string", own: true } } }, "example.trackers": { settings: {}, ownerSettings: { project: { type: "integer" } } } } satisfies Record<string, PluginConfigurationSchema>;
-    assert.deepEqual(ownerDecisionConflicts(first.base, { manifestSchemas, installed }), []);
+    assert.deepEqual(teamBaseConflicts(first.base, { manifestSchemas, installed }), []);
     assert.deepEqual(
-      ownerDecisionConflicts(first.base, { manifestSchemas: next, installed }).map(({ decision, pluginId, setting }) => `${decision ?? "layer"} ${pluginId}.${setting}`),
+      teamBaseConflicts(first.base, { manifestSchemas: next, installed }).map(({ decision, pluginId, setting }) => `${decision ?? "layer"} ${pluginId}.${setting}`),
       ["required example.identity.name", "required example.identity.defaultEmail", "locked example.notes.format", "owner example.trackers.project", "owner example.trackers.retries", "layer example.notes.format"],
     );
+    // A schema that contradicts one plugin hides nothing about another.
+    const contradicted = { ...first.base, schemas: { "example.trackers": { settings: { trackers: { type: "string" } } } } } satisfies BaseConfigurationRevision;
+    const both = { ...manifestSchemas, "example.identity": next["example.identity"] };
+    assert.deepEqual(teamBaseConflicts(contradicted, { manifestSchemas: both, installed }).map(({ pluginId, setting }) => `${pluginId}.${setting}`), ["example.trackers.trackers", "example.identity.name", "example.identity.defaultEmail"]);
+    // A value that a tightened schema refuses is found in the same check, beside what the owner decides.
+    const narrower = { ...manifestSchemas, "example.notes": { settings: { format: { type: "string", enum: ["markdown"] } } } } satisfies Record<string, PluginConfigurationSchema>;
+    assert.deepEqual(teamBaseConflicts(first.base, { manifestSchemas: narrower, installed: installed.filter((pluginId) => pluginId !== "example.theme") }).map(({ code, decision, pluginId }) => [code, decision, pluginId]), [["invalid_setting_value", undefined, "example.notes"], ["invalid_schema", "required", "example.theme"]]);
   });
 });
