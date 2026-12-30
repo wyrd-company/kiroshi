@@ -87,17 +87,19 @@ describe("the schemas", () => {
       ] as const) {
         (expected ? valid : rejects)(definition, value);
         assert.equal(isApiValue(definition, value), expected, definition);
+        assert.equal(isApiValue(definition, value, "1.4"), threadId === ordinary, definition);
       }
       const controllerMessage = ajv.getSchema(`${agent.$id}#/$defs/ControllerMessage`)!;
       for (const message of [{ ...dispatch, thread }, { ...perform, threadId }]) {
         assert.equal(controllerMessage(message), expected, JSON.stringify(controllerMessage.errors));
         assert.equal(isAgentValue("ControllerMessage", message), expected, message.type);
+        assert.equal(isAgentValue("ControllerMessage", message, "1.4"), threadId === ordinary, message.type);
       }
     };
 
     checkThread(ordinary, true);
     checkThread(delegated, true);
-    for (const invalid of ["", "a".repeat(129), "thread%3Aone", "thread:delegated-task:bad%ZZ", `${delegated}\n`]) {
+    for (const invalid of ["", "a".repeat(129), "thread%3Aone", "thread:other-task:command%3Amcp", "thread:delegated-task:bad%ZZ", `${delegated}\n`]) {
       checkThread(invalid, false);
     }
     for (const request of [

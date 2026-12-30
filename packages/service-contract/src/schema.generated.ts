@@ -26,7 +26,7 @@ export type Name = string;
 /** An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form. */
 export type Identifier = string;
 
-/** An opaque T3 Code thread ID. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes. */
+/** An opaque T3 Code thread ID. Before API and Agent protocol 1.5, thread IDs follow Identifier. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes. */
 export type ThreadId = Identifier | string;
 
 /** An RFC 3339 time in UTC. */
