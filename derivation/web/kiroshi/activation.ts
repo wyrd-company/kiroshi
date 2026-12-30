@@ -25,6 +25,9 @@ export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
 export const KIROSHI_API_VERSION = "1.3";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
+const EXTENDED_THREAD_ID_API_VERSION = "1.5";
+// The service contract's Identifier grammar used for thread IDs before API 1.5.
+const LEGACY_THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
 /** Where the window keeps its session, its last account and its pending sign-in with one Controller. */
 export const kiroshiMemoryKey = (origin: string): string => `kiroshi:controller:v1:${origin}`;
@@ -1453,6 +1456,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         throw new KiroshiOperationError("cancelled", "The operation call was cancelled before it was sent.", 0);
       }
 
+      const threadId = callOptions.thread?.threadId;
+      const apiVersion = threadId !== undefined && !LEGACY_THREAD_ID.test(threadId)
+        ? EXTENDED_THREAD_ID_API_VERSION
+        : KIROSHI_API_VERSION;
       const token = sessionToken;
       const callId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
@@ -1465,7 +1472,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         void doFetch(new URL(`v1/calls/${encodeURIComponent(callId)}/cancel`, state.config.apiUrl), {
           method: "POST",
           headers: {
-            [KIROSHI_API_VERSION_HEADER]: KIROSHI_API_VERSION,
+            [KIROSHI_API_VERSION_HEADER]: apiVersion,
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
@@ -1483,7 +1490,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         const response = await doFetch(new URL("v1/calls", state.config.apiUrl), {
           method: "POST",
           headers: {
-            [KIROSHI_API_VERSION_HEADER]: KIROSHI_API_VERSION,
+            [KIROSHI_API_VERSION_HEADER]: apiVersion,
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },

@@ -1735,6 +1735,11 @@ export function createAgents({
       return agentReadiness(toAgentModel(agent)) ?? null;
     },
 
+    /** Whether a thread can be addressed over the protocol negotiated with this Agent. */
+    supportsThreadId(agentId, threadId) {
+      return isApiValue("ThreadId", threadId, connections.get(agentId)?.protocol ?? undefined);
+    },
+
     /** Returns live status details for an Agent-held pairing. */
     pairingStatus(agentId) {
       const agent = findStored(agentId);

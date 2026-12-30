@@ -6,8 +6,9 @@ import { test } from "node:test";
 
 import { AGENT_PROTOCOL_VERSION, API_VERSION, API_VERSION_HEADER } from "@wyrd-company/kiroshi-service-contract";
 
-import { openEvents, signIn } from "./support/extensions.mjs";
+import { APP, openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
+import { loadFrontendRuntime, memoryStorage } from "./support/frontend-runtime.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, setPersonalPluginEnabled, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const PLUGIN = "wyrd.git-identity";
@@ -69,6 +70,7 @@ async function exerciseIdentity(protocolVersion) {
   const provider = await startOidcProvider();
   let controller;
   let agent;
+  let activation;
   const eventSockets = [];
   try {
     provider.setUser({ sub: "owner-1", name: "Example Author", email: IDENTITY.defaultEmail });
@@ -86,11 +88,6 @@ async function exerciseIdentity(protocolVersion) {
       method: "POST", session, headers: { [API_VERSION_HEADER]: apiVersion },
       body: { callId: `identity-${++callCount}`, operation, target, thread: { environmentId: ENVIRONMENT, threadId }, input },
     });
-    const result = async (...args) => {
-      const reply = await call(...args);
-      assert.equal(reply.status, 200, JSON.stringify(reply.body));
-      return reply.body.result;
-    };
     const denied = await call(BIND, DELEGATED_ID, { replace: true });
     assert.equal(denied.body.error?.reason, "no_pairing", JSON.stringify(denied.body));
     const paired = await controller.api("pairings", { method: "POST", session, body: { link: servers.link(SERVER), environmentId: ENVIRONMENT } });
@@ -114,6 +111,19 @@ async function exerciseIdentity(protocolVersion) {
       }), (error) => error.details?.reason === "incompatible");
     }
 
+    if (protocolVersion === "1.4") {
+      const events = await openEvents(controller);
+      eventSockets.push(events);
+      events.send({ type: "hello", apiVersion: API_VERSION, session });
+      assert.ok(await events.next(({ type }) => type === "welcome"));
+      events.send({ type: "subscribe", subscriptionId: "delegated", topic: "thread", environmentId: ENVIRONMENT, threadId: DELEGATED_ID });
+      const ended = await events.next(({ type }) => type === "subscription_ended");
+      assert.equal(ended?.error?.reason, "incompatible");
+      assert.ok(!events.messages.some(({ type }) => type === "subscribed"));
+      eventSockets.pop();
+      events.socket.close();
+    }
+
     for (const apiVersion of ["1.4", API_VERSION]) {
       const events = await openEvents(controller);
       eventSockets.push(events);
@@ -133,6 +143,29 @@ async function exerciseIdentity(protocolVersion) {
       );
     }
 
+    const { createLiveActivation, kiroshiMemoryKey } = await loadFrontendRuntime(scratch);
+    const storage = memoryStorage();
+    storage.setItem(kiroshiMemoryKey(controller.origin), JSON.stringify({ session }));
+    const versionsSent = [];
+    activation = createLiveActivation({
+      storage,
+      async fetch(url, init) {
+        if (url === "/kiroshi-config.json") {
+          return Response.json({
+            kind: "kiroshi-service-configuration", version: 1, origin: controller.origin,
+            apiUrl: controller.origin + "/api/", eventsUrl: controller.origin.replace("http:", "ws:") + "/ws",
+          });
+        }
+        if (String(url).endsWith("/api/v1/calls")) versionsSent.push(init.headers[API_VERSION_HEADER]);
+        return fetch(url, { ...init, headers: { Origin: APP, ...init?.headers } });
+      },
+    });
+    await activation.start();
+    const result = async (operation, threadId, input) => {
+      const reply = await activation.callOperation(PLUGIN, operation, { target, thread: { environmentId: ENVIRONMENT, threadId }, input });
+      return reply.result;
+    };
+
     const ids = protocolVersion === "1.4" ? [ORDINARY_ID] : [ORDINARY_ID, DELEGATED_ID];
     for (const threadId of ids) {
       assert.deepEqual(await result(GET, threadId, {}), { bound: false, threadId, identity: null, createTriggerAllowed: false });
@@ -142,7 +175,9 @@ async function exerciseIdentity(protocolVersion) {
       assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { threadId, identity: IDENTITY });
     }
     assert.equal(readdirSync(records).length, ids.length);
+    assert.deepEqual(versionsSent, ids.flatMap((threadId) => Array(3).fill(threadId === ORDINARY_ID ? "1.3" : "1.5")));
   } finally {
+    activation?.close();
     for (const { socket } of eventSockets) socket.close();
     await agent?.stop();
     await controller?.stop();
@@ -150,3 +185,45 @@ async function exerciseIdentity(protocolVersion) {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
+
+test("API 1.4 refuses delegated subscriptions and omits delegated events from Controller-held pairings", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-delegated-events-"));
+  const servers = createFakeServers();
+  servers.add(SERVER, ENVIRONMENT);
+  const provider = await startOidcProvider();
+  const controller = await startController({ scratch, provider, connector: servers.connector });
+  const sockets = [];
+  t.after(async () => {
+    for (const { socket } of sockets) socket.close();
+    await controller.stop();
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  const { session } = (await signIn(controller, provider)).done.body;
+  const pairing = await controller.api("pairings", { method: "POST", session, body: { link: servers.link(SERVER), environmentId: ENVIRONMENT } });
+  assert.equal(pairing.status, 201, JSON.stringify(pairing.body));
+  assert.equal(pairing.body.holder, "controller");
+
+  for (const apiVersion of ["1.4", API_VERSION, "1.4"]) {
+    const events = await openEvents(controller);
+    sockets.push(events);
+    events.send({ type: "hello", apiVersion, session });
+    assert.ok(await events.next(({ type }) => type === "welcome"));
+  }
+  const [legacy, current, legacyNamed] = sockets;
+  legacyNamed.send({ type: "subscribe", subscriptionId: "delegated", topic: "thread", environmentId: ENVIRONMENT, threadId: DELEGATED_ID });
+  const rejected = await legacyNamed.next(({ type }) => type === "error");
+  assert.equal(rejected?.error?.reason, "malformed_request");
+
+  for (const events of [legacy, current]) {
+    events.send({ type: "subscribe", subscriptionId: "threads", topic: "thread", environmentId: ENVIRONMENT });
+    assert.ok(await events.next(({ type }) => type === "subscribed"));
+  }
+  for (const threadId of [DELEGATED_ID, ORDINARY_ID]) servers.emit(SERVER, { threadId, kind: "thread.updated", data: {} });
+  for (const events of [legacy, current]) {
+    assert.ok(await events.next(({ event }) => event?.threadId === ORDINARY_ID));
+    const delivered = events.messages.filter(({ type }) => type === "event").map(({ event, seq }) => [event.threadId, seq]);
+    assert.deepEqual(delivered, events === legacy ? [[ORDINARY_ID, 1]] : [[DELEGATED_ID, 1], [ORDINARY_ID, 2]]);
+  }
+});

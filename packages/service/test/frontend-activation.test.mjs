@@ -10,7 +10,7 @@
 //   runtime failure containment, policy withdrawal, trust revocation, sign-out, and Controller
 //   restart + session restore.
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +21,7 @@ import WebSocket from "ws";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { APP, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
+import { loadFrontendRuntime, memoryStorage } from "./support/frontend-runtime.mjs";
 import {
   applyOwnerChange,
   CONTRACT_HEADERS,
@@ -39,30 +40,6 @@ const WASM_FIXTURE_BYTES = readFileSync(
 
 function makeScratch() {
   return mkdtempSync(join(tmpdir(), "kiroshi-slice4-frontend-"));
-}
-
-function memoryStorage() {
-  const data = new Map();
-  return {
-    data,
-    getItem: (key) => (data.has(key) ? data.get(key) : null),
-    setItem: (key, value) => data.set(key, String(value)),
-    removeItem: (key) => data.delete(key),
-  };
-}
-
-/** Loads the real `frontend-extensions`, `registry-store`, `activation`, and fake DOM from the repo. */
-async function loadFrontendRuntime(scratch) {
-  const runtimeDir = join(scratch, "runtime-copy");
-  cpSync(new URL("../../../packages/frontend-extensions/src/", import.meta.url), join(runtimeDir, "frontend-extensions"), { recursive: true });
-  cpSync(new URL("../../../packages/frontend-extensions/test/support/fake-dom.ts", import.meta.url), join(runtimeDir, "fake-dom.ts"));
-  cpSync(new URL("../../../derivation/web/kiroshi/registry-store.ts", import.meta.url), join(runtimeDir, "host", "registry-store.ts"));
-  cpSync(new URL("../../../derivation/web/kiroshi/activation.ts", import.meta.url), join(runtimeDir, "host", "activation.ts"));
-
-  const fe = await import(pathToFileURL(join(runtimeDir, "frontend-extensions", "index.ts")).href);
-  const { createLiveActivation } = await import(pathToFileURL(join(runtimeDir, "host", "activation.ts")).href);
-  const { fakeContainer } = await import(pathToFileURL(join(runtimeDir, "fake-dom.ts")).href);
-  return { fe, createLiveActivation, fakeContainer };
 }
 
 /**

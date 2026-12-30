@@ -106,6 +106,15 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           });
           return;
         }
+        if (threadId !== undefined && !agents.supportsThreadId(record.holder, threadId)) {
+          endSubscription(id, {
+            code: "unavailable",
+            message: "The server's Kiroshi Agent does not support this thread ID.",
+            reason: "incompatible",
+            target: { kind: "server", environmentId },
+          });
+          return;
+        }
         const subscription = subscriptions.get(id);
         if (!subscription) return;
         const agentSub = {

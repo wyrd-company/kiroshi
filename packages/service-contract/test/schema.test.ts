@@ -99,7 +99,10 @@ describe("the schemas", () => {
 
     checkThread(ordinary, true);
     checkThread(delegated, true);
-    for (const invalid of ["", "a".repeat(129), "thread%3Aone", "thread:other-task:command%3Amcp", "thread:delegated-task:bad%ZZ", `${delegated}\n`]) {
+    for (const invalid of [
+      "", "a".repeat(129), "thread%3Aone", "thread:other-task:command%3Amcp",
+      "xthread:delegated-task:a%3Ab", "thread:delegated-task:a%3A/b", "thread:delegated-task:bad%ZZ", `${delegated}\n`,
+    ]) {
       checkThread(invalid, false);
     }
     for (const request of [
