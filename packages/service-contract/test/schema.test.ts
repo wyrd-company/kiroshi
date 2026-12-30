@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { AGENT_PROTOCOL_VERSION, API_VERSION, formatOperationName, isApiValue, parseOperationName } from "../src/index.ts";
+import { AGENT_PROTOCOL_VERSION, API_VERSION, formatOperationName, isAgentValue, isApiValue, parseOperationName } from "../src/index.ts";
 import { GENERATED_FILE, generate, readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent, layered } = readSchemas();
@@ -58,6 +58,55 @@ describe("the schemas", () => {
     valid("BindingId", "server-tools:tag:build");
     rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "server" }, input: {} });
     rejects("CallRequest", { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {}, credentials: "x" });
+  });
+
+  it("accepts ordinary and encoded delegated thread IDs across the API and Agent protocol", () => {
+    const ordinary = "mcp:ccaf6865-ec91-4a1a-9b87-5e74071d4e97";
+    const delegated = `thread:delegated-task:${encodeURIComponent(`command:mcp:${"a".repeat(36)}:delegate-task:${"b".repeat(36)}`)}`;
+    assert.ok(delegated.length > 128);
+
+    const environmentId = "env-a";
+    const target = { kind: "server", environmentId };
+    const call = { callId: "call-1", operation: "wyrd.git-identity/v1/get-thread-identity", target, input: {} };
+    const dispatch = {
+      type: "dispatch", invocationId: "i1", agentId: "agent-a", environmentId, revision: 8,
+      plugin: { pluginId: "wyrd.git-identity", version: "0.3.0" }, operation: call.operation,
+      input: {}, caller: { kind: "user", userId: "ana" }, deadlineAt: "2026-12-16T12:00:00Z",
+    };
+    const perform = { type: "thread_perform", requestId: "request-1", pairingId: "pairing-1", operation: "thread.read" };
+    const subscription = { type: "subscribe", topic: "thread", subscriptionId: "s1", environmentId };
+    const event = { topic: "thread", environmentId, kind: "thread.created", data: {} };
+
+    const checkThread = (threadId: string, expected: boolean) => {
+      const thread = { environmentId, threadId };
+      for (const [definition, value] of [
+        ["ThreadRef", thread],
+        ["CallRequest", { ...call, thread }],
+        ["ClientMessage", { ...subscription, threadId }],
+        ["ThreadEvent", { ...event, threadId }],
+      ] as const) {
+        (expected ? valid : rejects)(definition, value);
+        assert.equal(isApiValue(definition, value), expected, definition);
+      }
+      const controllerMessage = ajv.getSchema(`${agent.$id}#/$defs/ControllerMessage`)!;
+      for (const message of [{ ...dispatch, thread }, { ...perform, threadId }]) {
+        assert.equal(controllerMessage(message), expected, JSON.stringify(controllerMessage.errors));
+        assert.equal(isAgentValue("ControllerMessage", message), expected, message.type);
+      }
+    };
+
+    checkThread(ordinary, true);
+    checkThread(delegated, true);
+    for (const invalid of ["", "a".repeat(129), "thread%3Aone", "thread:delegated-task:bad%ZZ", `${delegated}\n`]) {
+      checkThread(invalid, false);
+    }
+    for (const request of [
+      { ...call, callId: delegated },
+      { ...call, thread: { environmentId: delegated, threadId: ordinary } },
+    ]) {
+      rejects("CallRequest", request);
+      assert.equal(isApiValue("CallRequest", request), false);
+    }
   });
 
   it("never take a member named like an inherited property for a defined one", () => {

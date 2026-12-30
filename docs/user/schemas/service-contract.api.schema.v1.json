@@ -91,10 +91,17 @@
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
     },
     "Identifier": {
-      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, thread, user, session, call, invocation and record IDs take this form.",
+      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form.",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "ThreadId": {
+      "description": "An opaque T3 Code thread ID. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes.",
+      "anyOf": [
+        { "$ref": "#/$defs/Identifier" },
+        { "type": "string", "pattern": "^thread:delegated-task:(?:[A-Za-z0-9._!~*'()-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])" }
+      ]
     },
     "Timestamp": {
       "description": "An RFC 3339 time in UTC.",
@@ -193,7 +200,7 @@
     "ThreadRef": {
       "description": "A thread on one T3 Code server.",
       "type": "object",
-      "properties": { "environmentId": { "$ref": "#/$defs/Identifier" }, "threadId": { "$ref": "#/$defs/Identifier" } },
+      "properties": { "environmentId": { "$ref": "#/$defs/Identifier" }, "threadId": { "$ref": "#/$defs/ThreadId" } },
       "required": ["environmentId", "threadId"],
       "additionalProperties": false
     },
@@ -452,7 +459,7 @@
         "subscriptionId": { "$ref": "#/$defs/Identifier" },
         "topic": { "const": "thread" },
         "environmentId": { "$ref": "#/$defs/Identifier" },
-        "threadId": { "$ref": "#/$defs/Identifier" }
+        "threadId": { "$ref": "#/$defs/ThreadId" }
       },
       "required": ["type", "subscriptionId", "topic", "environmentId"],
       "additionalProperties": false
@@ -513,7 +520,7 @@
       "properties": {
         "topic": { "const": "thread" },
         "environmentId": { "$ref": "#/$defs/Identifier" },
-        "threadId": { "$ref": "#/$defs/Identifier" },
+        "threadId": { "$ref": "#/$defs/ThreadId" },
         "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
         "data": { "$ref": "#/$defs/JsonValue" }
       },

@@ -405,7 +405,7 @@
         "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "operation": { "enum": ["thread.read", "thread.command"] },
-        "threadId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "threadId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadId" },
         "command": { "type": "string", "minLength": 1, "maxLength": 128 },
         "args": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" }
       },

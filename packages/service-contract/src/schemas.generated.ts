@@ -181,10 +181,22 @@ export const API_SCHEMA: unknown = {
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
     },
     "Identifier": {
-      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, thread, user, session, call, invocation and record IDs take this form.",
+      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form.",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "ThreadId": {
+      "description": "An opaque T3 Code thread ID. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Identifier"
+        },
+        {
+          "type": "string",
+          "pattern": "^thread:delegated-task:(?:[A-Za-z0-9._!~*'()-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
+        }
+      ]
     },
     "Timestamp": {
       "description": "An RFC 3339 time in UTC.",
@@ -361,7 +373,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "threadId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/ThreadId"
         }
       },
       "required": [
@@ -1069,7 +1081,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "threadId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/ThreadId"
         }
       },
       "required": [
@@ -1242,7 +1254,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "threadId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/ThreadId"
         },
         "kind": {
           "type": "string",
@@ -5505,7 +5517,7 @@ export const AGENT_SCHEMA: unknown = {
           ]
         },
         "threadId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadId"
         },
         "command": {
           "type": "string",
