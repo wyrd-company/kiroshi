@@ -223,6 +223,24 @@ describe("the schemas", () => {
     assert.equal(controllerMessage(unaddressed), false, "a dispatch names the Agent it addresses");
   });
 
+  it("accepts exports and their settings on the wire only from 1.6", () => {
+    const plugin = { pluginId: "example.notes", version: "1.0.0" };
+    const thread = { environmentId: "dev", threadId: "one" };
+    const earlier = { ...plugin, runtime: "javascript", reachConfirmed: true, packages: [{ name: "notes", version: "1.0.0", integrity: `sha512-${"N".repeat(86)}==` }] };
+    const call = { thread, plugin, tool: "add", input: {} };
+    for (const [definition, message] of [
+      ["AgentMessage", { type: "tool_call", requestId: "r", ...call }],
+      ["ControllerMessage", { type: "tool_result", requestId: "r", outcome: { result: "ok" } }],
+      ["ControllerMessage", { type: "dispatch", invocationId: "i", agentId: "agent", environmentId: "dev", revision: 1, caller: { owner: "thread", origin: "agent" }, deadlineAt: "2026-12-16T12:00:00Z", ...call }],
+      ["AssignedPlugin", { ...earlier, toolSettings: {} }],
+    ] as const) {
+      assert.equal(isAgentValue(definition, message, "1.6"), true, definition);
+      assert.equal(isAgentValue(definition, message, "1.5"), false, definition);
+    }
+    assert.equal(isAgentValue("AssignedPlugin", earlier, "1.5"), true);
+    assert.equal(isAgentValue("AssignedPlugin", earlier, "1.6"), false);
+  });
+
   it("keeps display labels on user-facing target views and rejects them in canonical confirmations", () => {
     const canonicalAgent = { kind: "agent", agentId: "agent-a", environmentId: "env-a" };
     const labeledAgent = { kind: "agent", agentId: "agent-a", environmentId: "env-a", label: "Devbox" };

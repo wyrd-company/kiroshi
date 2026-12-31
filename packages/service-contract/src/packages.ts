@@ -839,23 +839,24 @@ export function validatePluginManifest(
       ...(backend ? { backend } : {}),
       requirements,
       lifecycleScriptsDetected: [...lifecycleScripts].sort(),
-      release: pluginRelease({ version, requirements, ...(places && { places }), ...(backend && { backend }) }),
+      release: pluginRelease({ version, requirements, uses: [...declaredAccess], ...(places && { places }), ...(backend && { backend }) }),
     },
   };
 }
 
 /** The kinds of target a plugin is meant to run on: what its manifest says, or what its backend needs and addresses. */
-export function placeKinds({ places, backend }: Pick<ParsedPluginManifest, "places" | "backend">): readonly PlaceKind[] {
+export function placeKinds({ places, backend, uses }: Pick<ParsedPluginManifest, "places" | "backend" | "uses">): readonly PlaceKind[] {
   if (places !== undefined) return places;
+  if (uses.includes("agent.tools") && backend?.operations.length === 0) return ["server"];
   if (backend?.requires.includes("server-host")) return ["server"];
   const addressesServers =
     backend !== undefined &&
-    ((backend.jobs ?? []).some((job) => job.target !== "controller") || (backend.triggers ?? []).some((trigger) => trigger.target === "thread-server") || backend.operations.some((operation) => operation.tool?.target === "thread-server"));
+    (uses.includes("agent.tools") || (backend.jobs ?? []).some((job) => job.target !== "controller") || (backend.triggers ?? []).some((trigger) => trigger.target === "thread-server") || backend.operations.some((operation) => operation.tool?.target === "thread-server"));
   return addressesServers ? ["controller", "server"] : ["controller"];
 }
 
 /** A manifest as the placement and access rules read it. The operation that checks a target is none that a caller can name. */
-export function pluginRelease(manifest: Pick<ParsedPluginManifest, "version" | "requirements" | "places" | "backend">): PluginRelease {
+export function pluginRelease(manifest: Pick<ParsedPluginManifest, "version" | "requirements" | "places" | "backend" | "uses">): PluginRelease {
   const { version, requirements, backend } = manifest;
   return { version, runtime: backend?.runtime ?? null, requirements, operations: (backend?.operations ?? []).filter(({ name }) => name !== backend?.check), places: placeKinds(manifest) };
 }

@@ -84,6 +84,10 @@ function resolve(ref: string, base: string, version: string): { readonly schema:
   else if (document === API_ID && name === "ThreadId" && !acceptsVersion(version, "1.5")) name = "Identifier";
   if (document === API_ID && (name === "PublishedPlugin" || name === "StagedPlugin" || name === "StagedUpdate") && !acceptsVersion(version, "1.6")) name = `Earlier${name}`;
   if (document === AGENT_ID && name === "DispatchCaller") name = acceptsVersion(version, "1.6") ? "InvocationCaller" : "Caller";
+  if (document === AGENT_ID && !acceptsVersion(version, "1.6")) {
+    if (name === "AssignedPlugin") name = "EarlierAssignedPlugin";
+    if (name === "ToolCancel" || name === "ToolCall" || name === "ToolDispatch" || name === "ToolResult" || name === "ToolSettings") return { schema: { enum: [] }, base: document };
+  }
   const definitions = root?.$defs as Record<string, Schema> | undefined;
   const schema = name === undefined || definitions === undefined || !own(definitions, name) ? undefined : definitions[name];
   if (schema === undefined) throw new Error(`unresolvable $ref ${ref}`);

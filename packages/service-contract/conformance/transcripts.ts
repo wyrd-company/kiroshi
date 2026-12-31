@@ -20,8 +20,8 @@ const a = (message: AgentMessage): Frame => ({ from: "agent", message });
 const c = (message: ControllerMessage): Frame => ({ from: "controller", message });
 
 const integrity = (letter: string): string => `sha512-${letter.repeat(86)}==`;
-const probe: AssignedPlugin = { pluginId: "example.probe", version: "1.0.0", runtime: "wasm", reachConfirmed: true, packages: [{ name: "example-probe", version: "1.0.0", integrity: integrity("P") }] };
-const notes: AssignedPlugin = { pluginId: "example.notes", version: "1.0.0", runtime: "javascript", reachConfirmed: true, packages: [{ name: "example-notes", version: "1.0.0", integrity: integrity("N") }] };
+const probe: AssignedPlugin = { pluginId: "example.probe", version: "1.0.0", runtime: "wasm", reachConfirmed: true, toolSettings: {}, packages: [{ name: "example-probe", version: "1.0.0", integrity: integrity("P") }] };
+const notes: AssignedPlugin = { pluginId: "example.notes", version: "1.0.0", runtime: "javascript", reachConfirmed: true, toolSettings: {}, packages: [{ name: "example-notes", version: "1.0.0", integrity: integrity("N") }] };
 const notesUnconfirmed: AssignedPlugin = { ...notes, reachConfirmed: false };
 /** `example.probe` re-pinned to 1.1.0: still assigned, at a new version. */
 const probeRepinned: AssignedPlugin = { ...probe, version: "1.1.0", packages: [{ name: "example-probe", version: "1.1.0", integrity: integrity("Q") }] };

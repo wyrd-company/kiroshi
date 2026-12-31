@@ -5,7 +5,7 @@
 // checks them the same way.
 import { acceptsVersion, negotiateVersion } from "./versions.ts";
 import { completeDeletion } from "./sessions.ts";
-import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, Check, ControllerMessage, Dispatch, HostOperationName, EnvironmentId, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
+import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, Check, ControllerMessage, Dispatch, ToolDispatch, HostOperationName, EnvironmentId, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
 
 export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
 
@@ -147,6 +147,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
   const packages = new Set<string>();
   const invocations = new Map<string, Invocation>();
   const checks = new Map<string, "requested" | "answered">();
+  const tools = new Map<string, "requested" | "answered">();
   const threadOps = new Map<string, "requested" | "answered">();
   const heartbeats = { agent: 0, controller: 0 };
   let hello = "";
@@ -160,7 +161,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
    * frame carries that acknowledged revision. A revision that changes other plugins, or no plugin of
    * this Agent, leaves it dispatchable.
    */
-  const gate = (index: number, message: Dispatch | Check): void => {
+  const gate = (index: number, message: Dispatch | ToolDispatch | Check): void => {
     const { type } = message;
     const current = assignment.find((plugin) => key(plugin) === key(message.plugin));
     const acked = acknowledged.assignment.some((plugin) => key(plugin) === key(message.plugin));
@@ -348,7 +349,21 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (!packages.has(message.integrity)) violate(index, "package", "package_chunk without a request");
         if (message.last) packages.delete(message.integrity);
         return;
+      case "tool_call":
+        if (!protocolDefinesOwnSession(protocol)) violate(index, "version-defines", "tool_call before protocol 1.6");
+        if (!ready() || message.thread.environmentId !== environmentId || !active.has(key(message.plugin))) violate(index, "dispatch-ready", "tool_call outside the confirmed server or active assignment");
+        if (tools.has(message.requestId)) violate(index, "host-sequence", "duplicate tool request");
+        tools.set(message.requestId, "requested");
+        return;
+      case "tool_cancel":
+        if (!tools.has(message.requestId)) violate(index, "host-sequence", "tool_cancel without a tool request");
+        return;
+      case "tool_result":
+        if (tools.get(message.requestId) !== "requested") violate(index, "host-sequence", "tool_result without an open tool request");
+        tools.set(message.requestId, "answered");
+        return;
       case "dispatch": {
+        if ("tool" in message && (!protocolDefinesOwnSession(protocol) || message.thread.environmentId !== environmentId)) violate(index, "dispatch-ready", "tool dispatch outside the confirmed server");
         const { caller } = message;
         const isDefined = protocol === undefined || ("kind" in caller ? !acceptsVersion(protocol, "1.6") && protocolDefinesCallerKind(protocol, caller.kind) : acceptsVersion(protocol, "1.6"));
         if (!isDefined) violate(index, "version-defines", `Agent protocol ${protocol} does not define the caller ${JSON.stringify(caller)}`);
@@ -489,6 +504,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         else if (invocation.serverLost) violate(end, "server-loss", `${invocationId} was running when the server was lost and was never reported terminated`);
       }
     }
+    for (const [id, state] of tools) if (state === "requested" && !revoked) violate(end, "host-sequence", `tool request ${id} was never answered`);
     // A revoked Agent stops a check's worker with every other and owes nothing for it.
     for (const [invocationId, state] of checks) if (state === "requested" && !revoked) violate(end, "check-answer", `check ${invocationId} was never answered`);
     if (revoked && held.size > 0) violate(end, "revoked", `revoked with ${[...held].join(", ")} still held`);

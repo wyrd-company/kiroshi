@@ -19,6 +19,7 @@ const probe: AssignedPlugin = {
   version: "1.0.0",
   runtime: "wasm",
   reachConfirmed: true,
+  toolSettings: {},
   packages: [{ name: "example-probe", version: "1.0.0", integrity }],
 };
 const confirmed = { state: "confirmed", environmentId: "env-a" } as const;

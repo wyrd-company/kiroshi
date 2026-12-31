@@ -88,7 +88,7 @@ export function createExtensions({
     ...(discover ? { discover } : {}),
   });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
-  const agents = createAgents({ state, dir, origin, accounts, combined, localAgentKeyFile, removePlugin: (user, placement) => adding.remove(user, placement), log, ...agentOptions });
+  const agents = createAgents({ state, dir, origin, accounts, configuration, combined, localAgentKeyFile, removePlugin: (user, placement) => adding.remove(user, placement), log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
   const controllerWorkerHost = createWorkerHost({
@@ -180,6 +180,8 @@ export function createExtensions({
   });
   const unsubBasePublish = configuration.onBasePublish((base, previous) => {
     setup.teamChanged(base, previous);
+    // An add or update commits placement after its base. Compare settings once both are in place.
+    queueMicrotask(() => agents.syncToolSettings());
     events.notifyConfigurationChanged();
     events.notifyAvailabilityChanged();
   });

@@ -5247,6 +5247,23 @@ export const AGENT_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ToolCancel": {
+      "description": "Protocol 1.6. Agent to Controller. Cancels this connection's outstanding tool call by its request ID.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tool_cancel"
+        },
+        "requestId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        }
+      },
+      "required": [
+        "type",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
     "ToolDispatch": {
       "description": "Protocol 1.6. Controller to Agent. A dispatch of a JavaScript tool export in place of a published operation.",
       "type": "object",
@@ -5575,7 +5592,7 @@ export const AGENT_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
-    "AssignedPlugin": {
+    "EarlierAssignedPlugin": {
       "description": "One plugin in an Agent's effective assignment. `reachConfirmed` is false for a JavaScript backend while the Agent's reach has grown beyond what an owner confirmed; that plugin starts no worker and reports `exposure_unconfirmed`.",
       "type": "object",
       "properties": {
@@ -5605,6 +5622,43 @@ export const AGENT_SCHEMA: unknown = {
         "runtime",
         "reachConfirmed",
         "packages"
+      ],
+      "additionalProperties": false
+    },
+    "AssignedPlugin": {
+      "description": "One plugin in an Agent's effective assignment. `reachConfirmed` is false for a JavaScript backend while the Agent's reach has grown beyond what an owner confirmed; that plugin starts no worker and reports `exposure_unconfirmed`.",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginId"
+        },
+        "version": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion"
+        },
+        "runtime": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/BackendRuntime"
+        },
+        "reachConfirmed": {
+          "type": "boolean"
+        },
+        "toolSettings": {
+          "$ref": "#/$defs/ToolSettings"
+        },
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/PackageRef"
+          }
+        }
+      },
+      "required": [
+        "pluginId",
+        "version",
+        "runtime",
+        "reachConfirmed",
+        "packages",
+        "toolSettings"
       ],
       "additionalProperties": false
     },
@@ -6808,6 +6862,12 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "#/$defs/PackageRequest"
         },
         {
+          "$ref": "#/$defs/ToolCall"
+        },
+        {
+          "$ref": "#/$defs/ToolCancel"
+        },
+        {
           "$ref": "#/$defs/DispatchAccepted"
         },
         {
@@ -6886,6 +6946,12 @@ export const AGENT_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/Dispatch"
+        },
+        {
+          "$ref": "#/$defs/ToolDispatch"
+        },
+        {
+          "$ref": "#/$defs/ToolResult"
         },
         {
           "$ref": "#/$defs/HostPerform"

@@ -1495,6 +1495,12 @@ export interface ToolCall {
   readonly input: Readonly<Record<string, JsonValue>>;
 }
 
+/** Protocol 1.6. Agent to Controller. Cancels this connection's outstanding tool call by its request ID. */
+export interface ToolCancel {
+  readonly type: "tool_cancel";
+  readonly requestId: Identifier;
+}
+
 /** Protocol 1.6. Controller to Agent. A dispatch of a JavaScript tool export in place of a published operation. */
 export interface ToolDispatch {
   readonly type: "dispatch";
@@ -1587,11 +1593,21 @@ export interface PackageRef {
 }
 
 /** One plugin in an Agent's effective assignment. `reachConfirmed` is false for a JavaScript backend while the Agent's reach has grown beyond what an owner confirmed; that plugin starts no worker and reports `exposure_unconfirmed`. */
+export interface EarlierAssignedPlugin {
+  readonly pluginId: PluginId;
+  readonly version: PackageVersion;
+  readonly runtime: BackendRuntime;
+  readonly reachConfirmed: boolean;
+  readonly packages: readonly PackageRef[];
+}
+
+/** One plugin in an Agent's effective assignment. `reachConfirmed` is false for a JavaScript backend while the Agent's reach has grown beyond what an owner confirmed; that plugin starts no worker and reports `exposure_unconfirmed`. */
 export interface AssignedPlugin {
   readonly pluginId: PluginId;
   readonly version: PackageVersion;
   readonly runtime: BackendRuntime;
   readonly reachConfirmed: boolean;
+  readonly toolSettings: ToolSettings;
   readonly packages: readonly PackageRef[];
 }
 
@@ -1941,10 +1957,10 @@ export interface ProtocolError {
 }
 
 /** A message an Agent sends. */
-export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | CheckResult | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
+export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | ToolCall | ToolCancel | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | CheckResult | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
 
 /** A message the Controller sends. */
-export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | HostPerform | ThreadPerform | Resume | Cancel | Check | Pair | EndPairing | Revoke | ProtocolError;
+export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | ToolDispatch | ToolResult | HostPerform | ThreadPerform | Resume | Cancel | Check | Pair | EndPairing | Revoke | ProtocolError;
 
 /** `MAJOR.MINOR`. */
 export const API_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "u");

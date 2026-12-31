@@ -2,6 +2,7 @@
 // Controller identity key, capped exponential backoff reconnection, reconciliation, heartbeats,
 // authenticated T3 Code server confirmation, pairing custody, thread event forwarding, and
 // revocation handling. Starts no inbound HTTP server, frontend, or scheduler.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,6 +18,8 @@ import { runCheck } from "../runtime/check.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
+import { createToolServer, discoverTools } from "./tool-server.mjs";
+import { interruptedError, invalidInputError } from "../runtime/errors.mjs";
 import { openAgentStore } from "./store.mjs";
 import { serviceVersion } from "../version.mjs";
 
@@ -149,6 +152,36 @@ export async function startAgent(
       }
     },
     log,
+  });
+
+  const tools = createToolServer({
+    state: store.dir, serverSessions, log,
+    async call({ plugin, tool }, threadId, input, signal) {
+      const conn = activeConn;
+      const target = { kind: "controller" };
+      if (!conn || conn.phase !== "reconciled" || conn.ws.readyState !== WebSocket.OPEN || revoked) {
+        return { error: { code: "unavailable", reason: "server_unavailable", target, message: "The Kiroshi Controller is offline." } };
+      }
+      const server = serverSessions.observation();
+      if (server.state !== "confirmed") {
+        return { error: { code: "unavailable", reason: "server_unconfirmed", target: { kind: "server", environmentId: enrollment.approvedEnvironmentId }, message: "The Agent cannot confirm this server." } };
+      }
+      const requestId = randomUUID();
+      const thread = { environmentId: server.environmentId, threadId };
+      const message = { type: "tool_call", requestId, thread, plugin, tool, input };
+      if (!isAgentValue("ToolCall", message, conn.protocol) || Buffer.byteLength(JSON.stringify(input)) > workerHost.limits.maxMessageBytes) return { error: invalidInputError("malformed_request") };
+      const pending = Promise.withResolvers();
+      conn.toolCalls.set(requestId, pending.resolve);
+      const cancel = () => conn.sendFrame({ type: "tool_cancel", requestId });
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        if (!conn.sendFrame(message)) return { error: interruptedError("connection_lost", target) };
+        return await pending.promise;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        conn.toolCalls.delete(requestId);
+      }
+    },
   });
 
   const openSocket = () => {
@@ -335,6 +368,7 @@ export async function startAgent(
       latestAssignmentRevision: -1,
       packageRequests: new Map(), // integrity -> { chunks: Map<offset, Buffer>, resolve, reject, timer }
       invocations: new Map(), // invocationId -> running invocation entry
+      toolCalls: new Map(),
       pendingThreadOps: new Map(), // requestId -> AbortController
       completedInvocations: new Set(), // invocationIds that sent `result` (awaiting possible crossing `cancel`)
       terminatedInvocations: new Set(), // invocationIds that already sent `terminated`
@@ -496,7 +530,11 @@ export async function startAgent(
         conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason: "not_assigned" });
         return;
       }
-      const operation = resolved.manifest.backend.operations.find((op) => op.name === message.operation);
+      const exported = message.tool && tools.find(message);
+      const operation = message.tool
+        ? exported && message.thread.environmentId === message.environmentId && message.revision === conn.latestAssignmentRevision &&
+          { pluginId: message.plugin.pluginId, name: message.tool, input: exported.descriptor.inputSchema, result: {} }
+        : resolved.manifest.backend.operations.find((op) => op.name === message.operation);
       if (!operation) {
         conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason: "not_assigned" });
         return;
@@ -564,6 +602,7 @@ export async function startAgent(
             runtime: resolved.runtime,
             packageDir: resolved.packageDir,
             modulePath: resolved.modulePath,
+            toolSettings: exported?.settings,
             operation,
             input: message.input,
             targetResolved: {
@@ -783,6 +822,8 @@ export async function startAgent(
           log("agent-auth-failed", { agentId: enrollment.agentId, reason: message.reason });
           if (message.reason === "revoked" || message.reason === "rejected") {
             revoked = true;
+            await tools.publish(new Map());
+            await serverSessions.close();
           }
           conn.phase = "closed";
           ws.close(1008, message.reason);
@@ -899,6 +940,8 @@ export async function startAgent(
           return;
         }
         if (!syncResult || conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
+        const exports = await discoverTools(message.assignment, syncResult.active, packageStore, workerHost, log);
+        if (conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
         clearTimeout(conn.handshakeTimer);
         conn.handshakeTimer = null;
         conn.phase = "reconciled";
@@ -918,6 +961,7 @@ export async function startAgent(
         // Send initial heartbeat immediately after reconciled so Controller has live sequence 1.
         conn.sendHeartbeat(serverObs);
         startHeartbeatLoop();
+        void tools.publish(exports);
         // Flush any definitive stock-session rejections learned while reconnecting or offline for
         // pairings that the Controller still grants.
         const heldAfterReconcile = new Set(serverSessions.heldPairingIds());
@@ -1001,6 +1045,9 @@ export async function startAgent(
           }
           return;
         }
+        case "tool_result":
+          conn.toolCalls.get(message.requestId)?.(message.outcome);
+          return;
         case "revoke": {
           revoked = true;
           // Abort any Controller-originated thread ops and terminate every running worker before ending pairings.
@@ -1023,6 +1070,8 @@ export async function startAgent(
           } finally {
             suppressObservationSend = false;
           }
+          await tools.publish(new Map());
+          await serverSessions.close();
           log("agent-revoked", { agentId: enrollment.agentId });
           conn.phase = "closed";
           ws.close(1000, "revoked");
@@ -1033,9 +1082,11 @@ export async function startAgent(
           try {
             const syncResult = await syncAssignment(message.assignment);
             if (!syncResult || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
-            if (message.revision !== conn.latestAssignmentRevision) return;
+            const exports = await discoverTools(message.assignment, syncResult.active, packageStore, workerHost, log);
+            if (revoked || conn.phase !== "reconciled" || message.revision !== conn.latestAssignmentRevision) return;
             conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
             conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
+            void tools.publish(exports);
           } catch (error) {
             log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
           }
@@ -1109,6 +1160,8 @@ export async function startAgent(
     ws.on("close", () => {
       conn.stopTimers();
       conn.phase = "closed";
+      for (const resolve of conn.toolCalls.values()) resolve({ error: interruptedError("connection_lost", { kind: "controller" }) });
+      conn.toolCalls.clear();
       for (const [integrity, entry] of [...conn.packageRequests.entries()]) {
         clearTimeout(entry.timer);
         conn.packageRequests.delete(integrity);
@@ -1239,6 +1292,7 @@ export async function startAgent(
           });
         }
       }
+      await tools.close();
       await serverSessions.close();
     },
   };

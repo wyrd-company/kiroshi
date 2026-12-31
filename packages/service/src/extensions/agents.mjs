@@ -89,6 +89,7 @@ const assignmentSignature = (assignment) =>
         runtime: entry.runtime,
         reachConfirmed: entry.reachConfirmed,
         packages: entry.packages,
+        toolSettings: entry.toolSettings,
       })),
   );
 
@@ -113,6 +114,7 @@ export function createAgents({
   dir,
   origin,
   accounts,
+  configuration,
   combined = false,
   localAgentKeyFile = null,
   removePlugin = () => {},
@@ -315,7 +317,12 @@ export function createAgents({
       if (agentModel.runtime && failedRequirement(installed.pinned.manifest.release, agentModel.runtime, true) !== undefined) continue;
       if (awaitsPlacement(model, installed.pinned.manifest.release, target, pluginId)) continue;
       const entry = pluginsBridge.buildAgentAssignmentEntry(pluginId, { reachConfirmed: isReachConfirmed });
-      if (entry) entries.push(entry);
+      if (!entry) continue;
+      if (protocolDefinesOwnSession(connections.get(agent.agentId)?.protocol ?? "")) {
+        const toolSettings = installed.pinned.manifest.uses.includes("agent.tools")
+          ? configuration.effectiveSettings(null, undefined, pluginId).settings : {};
+        entries.push({ ...entry, toolSettings });
+      } else entries.push(entry);
     }
     return entries;
   };
@@ -368,6 +375,7 @@ export function createAgents({
       if (!conn || conn.phase !== "reconciled" || conn.socket.readyState !== conn.socket.OPEN || conn.revoking) continue;
       const nextAssignment = buildAssignmentForAgent(agent);
       if (assignmentSignature(conn.sentAssignment) === assignmentSignature(nextAssignment)) continue;
+      conn.sentRevision = stored.revision;
       conn.sentAssignment = nextAssignment;
       conn.sendFrame({ type: "assignment", revision: stored.revision, assignment: nextAssignment });
       const nextPluginIds = new Set(nextAssignment.map((entry) => entry.pluginId));
@@ -426,6 +434,8 @@ export function createAgents({
       environmentId: null,
       reconcileRevision: null,
       sentAssignment: [],
+      sentRevision: -1,
+      toolRequests: new Map(),
       acknowledgedRevision: -1,
       acknowledgedAssignment: [],
       activePlugins: new Set(),
@@ -873,6 +883,7 @@ export function createAgents({
         // newer assignment immediately after reconciliation finishes.
         const latestAssignment = buildAssignmentForAgent(agent);
         if (assignmentSignature(conn.sentAssignment) !== assignmentSignature(latestAssignment)) {
+          conn.sentRevision = stored.revision;
           conn.sentAssignment = latestAssignment;
           sendFrame({ type: "assignment", revision: stored.revision, assignment: latestAssignment });
         }
@@ -897,6 +908,7 @@ export function createAgents({
           return;
         }
         case "assignment_ack": {
+          if (message.revision !== conn.sentRevision) return;
           agent.acknowledged = { revision: message.revision, active: [...message.active] };
           conn.acknowledgedRevision = message.revision;
           conn.acknowledgedAssignment = [...conn.sentAssignment];
@@ -905,6 +917,32 @@ export function createAgents({
           eventsBridge?.notifyAvailabilityChanged?.();
           activeChanged();
           log("agent-assignment-ack", { agentId: agent.agentId, revision: message.revision, active: message.active.length });
+          return;
+        }
+        case "tool_cancel":
+          conn.toolRequests.get(message.requestId)?.abort();
+          return;
+        case "tool_call": {
+          const { requestId, plugin, thread, tool, input } = message;
+          if (conn.toolRequests.has(requestId)) return failProtocol("Repeated tool request ID.");
+          const abort = new AbortController();
+          conn.toolRequests.set(requestId, abort);
+          const answer = (outcome) => {
+            conn.toolRequests.set(requestId, null);
+            sendFrame({ type: "tool_result", requestId, outcome });
+          };
+          const target = { kind: "server", environmentId: agent.server.environmentId };
+          if (thread.environmentId !== target.environmentId) {
+            answer({ error: { code: "invalid_input", reason: "target_conflict", message: "The thread belongs to another server." } });
+            return;
+          }
+          const ready = connectionFor({ ...target, agentId: agent.agentId }, plugin);
+          if (ready.error) return answer({ error: ready.error });
+          if (ready.conn !== conn) return;
+          // The answer and the intervening dispatch, host requests and result all use this connection.
+          void dispatcherBridge.invokeForThread({ origin: "agent", thread, tool: { plugin, name: tool, agentId: agent.agentId }, input, signal: abort.signal })
+            .then((reply) => answer(reply.outcome === "result" ? { result: reply.result.result } : { error: reply.error }))
+            .catch(() => answer({ error: { code: "backend_failed", message: "The tool call failed." } }));
           return;
         }
         case "dispatch_accepted": {
@@ -1184,6 +1222,17 @@ export function createAgents({
       };
     },
 
+    syncToolSettings() {
+      const changed = stored.agents.some((agent) => {
+        const conn = connections.get(agent.agentId);
+        return conn && ["reconciling", "reconciled"].includes(conn.phase) && assignmentSignature(conn.sentAssignment) !== assignmentSignature(buildAssignmentForAgent(agent));
+      });
+      if (!changed) return;
+      stored.revision += 1;
+      saveAgents();
+      syncConnectedAgents();
+    },
+
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
     syncAfterPluginMutation(actor, kind, pluginId, confirmedExposure = []) {
       const beforeRevision = stored.revision;
@@ -1434,6 +1483,7 @@ export function createAgents({
       target,
       plugin,
       operation,
+      tool,
       input,
       caller,
       thread,
@@ -1458,6 +1508,12 @@ export function createAgents({
       const ready = connectionFor(target, plugin);
       if (ready.error) return failNow(ready.error.reason, ready.error.message);
       const { agent, conn, rt } = ready;
+      if (tool) {
+        const settings = (list) => list.find((item) => pluginVersionKey(item) === pluginVersionKey(plugin)).toolSettings;
+        if (JSON.stringify(settings(conn.sentAssignment)) !== JSON.stringify(settings(conn.acknowledgedAssignment))) {
+          return failNow("reconciling", "The Agent has not acknowledged the new tool settings.");
+        }
+      }
       const wireCaller = dispatchCaller(caller, conn.protocol);
       if (wireCaller === undefined) {
         return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which runs nothing without a person. Update the Agent.`);
@@ -1675,7 +1731,7 @@ export function createAgents({
         environmentId: target.environmentId,
         revision: conn.acknowledgedRevision,
         plugin: { pluginId: plugin.pluginId, version: plugin.version },
-        operation: operation.name,
+        ...(tool ? { tool: tool.name } : { operation: operation.name }),
         input,
         caller: wireCaller,
         ...(thread ? { thread } : {}),

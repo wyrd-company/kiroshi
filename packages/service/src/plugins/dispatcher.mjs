@@ -28,6 +28,8 @@ import {
   pairingThrough,
   parseOperationName,
   reachConfirmed,
+  placementStatus,
+  resolveTarget,
   validateHostOperationRequest,
 } from "@wyrd-company/kiroshi-service-contract";
 
@@ -193,6 +195,19 @@ export function createOperationDispatcher({
     );
   });
 
+  // Tools are exports, absent from the list of published operations. Their schema lives in the worker.
+  function decideTool(state, thread, tool) {
+    const resolution = resolveTarget(state, { kind: "thread-server" }, thread, false);
+    if (resolution.outcome === "error") return resolution;
+    const { target, named, agent } = resolution;
+    const installed = state.plugins.find((entry) => entry.pluginId === tool.plugin.pluginId);
+    const refuse = (reason) => ({ outcome: "error", error: { code: "unavailable", reason, target: named, message: "This tool is not active on this server." } });
+    if (target.agentId !== tool.agentId || installed?.version !== tool.plugin.version || !assignedPlugins(state, agent).has(installed.pluginId)) return refuse("not_assigned");
+    const status = placementStatus(state, installed, target, agent);
+    if (status.status !== "active") return refuse(status.reason);
+    return { outcome: "dispatch", target, plugin: tool.plugin, thread, operation: { name: tool.name, pluginId: installed.pluginId, result: {} } };
+  }
+
   /**
    * Core execution engine shared by top-level calls (`dispatchCall`), background jobs (`invokeJob`),
    * and nested `plugin.invoke` delegations (`invokeNested`).
@@ -200,6 +215,7 @@ export function createOperationDispatcher({
   async function executeAuthorized({
     caller,
     rawRequest,
+    tool,
     apiVersion = API_VERSION,
     admitInLedger = true,
     nestedFromApprovedTool = false,
@@ -363,7 +379,7 @@ export function createOperationDispatcher({
           ? { ...request, thread: parentThread }
           : request;
 
-      const decision = decideCall(state, decisionCaller, decisionRequest, {
+      const decision = tool ? decideTool(state, caller.thread, tool) : decideCall(state, decisionCaller, decisionRequest, {
         apiVersion,
         validateInput: (op, value) => validateSchema(op.input, value),
       });
@@ -392,6 +408,9 @@ export function createOperationDispatcher({
 
       const manifest = installed.pinned.manifest;
       const isPersons = callerModel.userId !== undefined;
+      if (tool && (!manifest.uses.includes("agent.tools") || manifest.backend?.backendContract !== "1.6" || manifest.backend.runtime !== "javascript")) {
+        return { outcome: "error", error: { code: "denied", reason: "grant_missing", message: "This plugin does not give agents tools." }, effects: [], progress: "not_started" };
+      }
       if (!manifest.backend) {
         return {
           outcome: "error",
@@ -634,6 +653,7 @@ export function createOperationDispatcher({
           target,
           plugin,
           operation,
+          tool,
           input: request.input,
           caller: invocationCaller(callerModel, verifiedThread),
           thread: verifiedThread,
@@ -743,9 +763,11 @@ export function createOperationDispatcher({
      * coding agent that works in the thread, and `trigger` for an event of it. Whoever calls this vouches for
      * the thread: it comes from the server that runs it, never from what an agent or a plugin says.
      */
-    async invokeForThread({ origin, thread, operation, target = { kind: "thread-server" }, input, deadlineMs, signal = null, callId = `${origin}-${randomUUID()}`, onInvocationStarted = null }) {
+    async invokeForThread({ origin, thread, operation, tool, target = { kind: "thread-server" }, input, deadlineMs, signal = null, callId = `${origin}-${randomUUID()}`, onInvocationStarted = null }) {
       const outcome = await executeAuthorized({
         caller: { kind: origin, thread, baseRevision: configuration.latestBaseRevision() },
+        tool,
+        admitInLedger: !tool, // The Agent connection already admitted this tool request by ID.
         rawRequest: { callId, operation, target, input, ...(deadlineMs !== undefined ? { deadlineMs } : {}) },
         signal,
         onInvocationStarted,
@@ -754,7 +776,7 @@ export function createOperationDispatcher({
         owner: "thread",
         origin,
         ...thread,
-        operation,
+        ...(tool ? { pluginId: tool.plugin.pluginId, tool: tool.name } : { operation }),
         outcome: outcome.outcome,
         ...(outcome.outcome === "error" ? { code: outcome.error?.code, reason: outcome.error?.reason } : {}),
       });
