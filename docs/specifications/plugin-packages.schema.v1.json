@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:plugin-packages:schema:v1",
   "title": "Kiroshi plugin packages and trust 1.0",
-  "description": "Every value for Kiroshi plugin package manifests, trust decisions, version pins, the tarballs kept for each trusted version, user permission grants, and startup validation.",
+  "description": "Every value for Kiroshi plugin package manifests, trust decisions, version pins, the tarballs kept for each trusted version, legacy grant records, and startup validation.",
   "$defs": {
     "PluginId": {
       "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
@@ -83,7 +83,7 @@
       "enum": ["controller", "server"]
     },
     "AccessDeclaration": {
-      "description": "Permissions requested by a plugin package: required before activation and optional on demand.",
+      "description": "Legacy input. Read both lists as one set of uses.",
       "type": "object",
       "properties": {
         "required": {
@@ -269,6 +269,18 @@
           "propertyNames": { "$ref": "#/$defs/PluginId" },
           "additionalProperties": { "$ref": "#/$defs/VersionRange" }
         },
+        "uses": {
+          "description": "The complete set of access names. An empty list declares no access. With a backend this form requires contract 1.6.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/AccessName" }
+        },
+        "icon": {
+          "description": "Standalone SVG image used as a monochrome mask. Same image rules as frontend SvgIcon.",
+          "type": "string",
+          "maxLength": 8192,
+          "pattern": "http://www\\.w3\\.org/2000/svg"
+        },
         "access": { "$ref": "#/$defs/AccessDeclaration" },
         "configuration": {
           "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/PluginConfigurationSchema",
@@ -307,6 +319,22 @@
         }
       ],
       "dependentSchemas": {
+        "uses": {
+          "type": "object",
+          "properties": {
+            "access": false,
+            "backend": {
+              "type": "object",
+              "properties": {
+                "backendContract": { "type": "string", "pattern": "^1\\.([6-9]|[1-9][0-9]+)$" },
+                "operations": { "type": "array", "items": { "type": "object", "properties": { "tool": false } } }
+              }
+            }
+          },
+          "if": { "properties": { "uses": { "type": "array", "contains": { "enum": ["shared.read", "shared.write"] } } } },
+          "then": { "properties": { "backend": true }, "required": ["backend"] }
+        },
+        "icon": { "type": "object", "properties": { "uses": true }, "required": ["uses"] },
         "connections": {
           "type": "object",
           "properties": { "backend": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([4-9]|[1-9][0-9]+)$" } } } }

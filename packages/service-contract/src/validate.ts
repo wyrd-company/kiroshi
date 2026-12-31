@@ -33,6 +33,7 @@ const SUPPORTED = new Set([
   "minimum",
   "maximum",
   "items",
+  "minProperties",
   "minItems",
   "uniqueItems",
   "oneOf",
@@ -148,6 +149,7 @@ function valid(schema: unknown, value: unknown, base: string, extendedThreadIds:
     if (rules.uniqueItems === true && value.some((item, index) => value.slice(index + 1).some((other) => equal(item, other)))) return false;
   }
   if (isObject(value)) {
+    if (typeof rules.minProperties === "number" && Object.keys(value).length < rules.minProperties) return false;
     const properties = (rules.properties ?? {}) as Record<string, unknown>;
     for (const name of (rules.required ?? []) as string[]) if (!own(value, name)) return false;
     for (const [name, dependent] of Object.entries((rules.dependentSchemas ?? {}) as Record<string, unknown>)) if (own(value, name) && !valid(dependent, value, base, extendedThreadIds)) return false;

@@ -18,8 +18,8 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | Kiroshi frontend extension contract 1.4 | [frontend-extensions.schema.v1.json](schemas/frontend-extensions.schema.v1.json) | 64 | Frontend plugin declarations, Desktop extension points through 1.4, settings section scopes, lifecycle payloads, and thread field values |
 | Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 42 | Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
 | Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 30 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
-| Kiroshi service API 1.5 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 185 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.5`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
-| Kiroshi Agent protocol 1.5 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 57 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
+| Kiroshi service API 1.5 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 194 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.5`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
+| Kiroshi Agent protocol 1.5 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 58 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
 
 ## API versioning and authentication headers
 

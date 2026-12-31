@@ -25,3 +25,4 @@ export * from "./protocol.ts";
 export * from "./configuration.ts";
 export * from "./setup.ts";
 export * from "./packages.ts";
+export type * from "./backend.ts";

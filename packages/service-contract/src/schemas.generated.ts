@@ -4292,6 +4292,187 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "PluginUse": {
+      "description": "API 1.6. Required, on by default, or optional. The add form starts at off.",
+      "enum": [
+        "required",
+        "on",
+        "off"
+      ]
+    },
+    "PluginDisclosure": {
+      "description": "API 1.6. Present on each catalogue, staged and installed plugin. Compare uses with the installed list to show new access on update.",
+      "type": "object",
+      "properties": {
+        "uses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccessName"
+          },
+          "uniqueItems": true
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 8192,
+          "pattern": "http://www\\.w3\\.org/2000/svg"
+        }
+      },
+      "required": [
+        "uses"
+      ],
+      "additionalProperties": false
+    },
+    "SetupProblem": {
+      "description": "A message for the whole form or messages keyed by the plugin's personal settings.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "SetupAnswer": {
+      "description": "Backend 1.6. The return value of checkSetup.",
+      "oneOf": [
+        {
+          "const": true
+        },
+        {
+          "$ref": "#/$defs/SetupProblem"
+        }
+      ]
+    },
+    "SetupStatus": {
+      "description": "API 1.6. The caller's setup on an installed plugin. A fault preserves the last successful readiness decision, initially false.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ready": {
+              "const": true
+            }
+          },
+          "required": [
+            "ready"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ready": {
+              "const": false
+            },
+            "problem": {
+              "$ref": "#/$defs/SetupProblem"
+            }
+          },
+          "required": [
+            "ready",
+            "problem"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ready": {
+              "type": "boolean"
+            },
+            "unavailable": {
+              "const": true
+            }
+          },
+          "required": [
+            "ready",
+            "unavailable"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DataOwner": {
+      "description": "Backend 1.6. State operations select a scope. The host resolves its identity.",
+      "enum": [
+        "thread",
+        "team",
+        "person"
+      ]
+    },
+    "StateRead": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/DataOwner"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "owner",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "StateWrite": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/DataOwner"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "value": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "owner",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "ExportedTool": {
+      "description": "Backend 1.6. The data of a JavaScript tool export without its run function.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/OperationName"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputSchema": {
+          "$ref": "#/$defs/JsonSchemaObject",
+          "description": "A JSON Schema 2020-12 object schema for MCP arguments."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "inputSchema"
+      ],
+      "additionalProperties": false
+    },
     "MissingSetup": {
       "description": "API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value a save would accept now, and the permissions the plugin requires and they have not approved. It holds no value of a setting.",
       "type": "object",
@@ -4594,6 +4775,69 @@ export const AGENT_SCHEMA: unknown = {
         "job",
         "thread-session",
         "trigger"
+      ]
+    },
+    "InvocationCaller": {
+      "description": "Protocol 1.6 dispatch.caller. The verified thread stays in dispatch.thread. A person ID only accompanies a person's own request or job.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "const": "thread"
+            },
+            "origin": {
+              "enum": [
+                "agent",
+                "trigger"
+              ]
+            }
+          },
+          "required": [
+            "owner",
+            "origin"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "const": "team"
+            },
+            "origin": {
+              "const": "job"
+            }
+          },
+          "required": [
+            "owner",
+            "origin"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "const": "person"
+            },
+            "origin": {
+              "enum": [
+                "person",
+                "job"
+              ]
+            },
+            "userId": {
+              "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+            }
+          },
+          "required": [
+            "owner",
+            "origin",
+            "userId"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "Caller": {

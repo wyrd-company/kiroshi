@@ -1224,6 +1224,54 @@ export interface SigningKey {
   readonly publicKey: string;
 }
 
+/** API 1.6. Required, on by default, or optional. The add form starts at off. */
+export type PluginUse = "required" | "on" | "off";
+
+/** API 1.6. Present on each catalogue, staged and installed plugin. Compare uses with the installed list to show new access on update. */
+export interface PluginDisclosure {
+  readonly uses: readonly AccessName[];
+  readonly icon?: string;
+}
+
+/** A message for the whole form or messages keyed by the plugin's personal settings. */
+export type SetupProblem = string | Readonly<Record<string, string>>;
+
+/** Backend 1.6. The return value of checkSetup. */
+export type SetupAnswer = true | SetupProblem;
+
+/** API 1.6. The caller's setup on an installed plugin. A fault preserves the last successful readiness decision, initially false. */
+export type SetupStatus = {
+  readonly ready: true;
+} | {
+  readonly ready: false;
+  readonly problem: SetupProblem;
+} | {
+  readonly ready: boolean;
+  readonly unavailable: true;
+};
+
+/** Backend 1.6. State operations select a scope. The host resolves its identity. */
+export type DataOwner = "thread" | "team" | "person";
+
+export interface StateRead {
+  readonly owner: DataOwner;
+  readonly key: string;
+}
+
+export interface StateWrite {
+  readonly owner: DataOwner;
+  readonly key: string;
+  readonly value: JsonValue;
+}
+
+/** Backend 1.6. The data of a JavaScript tool export without its run function. */
+export interface ExportedTool {
+  readonly name: OperationName;
+  readonly description: string;
+  /** A JSON Schema 2020-12 object schema for MCP arguments. */
+  readonly inputSchema: JsonSchemaObject;
+}
+
 /** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value a save would accept now, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */
 export interface MissingSetup {
   readonly settings: readonly SettingKey[];
@@ -1308,6 +1356,19 @@ export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 /** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1). */
 export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
+
+/** Protocol 1.6 dispatch.caller. The verified thread stays in dispatch.thread. A person ID only accompanies a person's own request or job. */
+export type InvocationCaller = {
+  readonly owner: "thread";
+  readonly origin: "agent" | "trigger";
+} | {
+  readonly owner: "team";
+  readonly origin: "job";
+} | {
+  readonly owner: "person";
+  readonly origin: "person" | "job";
+  readonly userId: Identifier;
+};
 
 export interface Caller {
   readonly kind: CallerKind;
