@@ -109,11 +109,11 @@ The Controller uses the system's font, so its pages load no font. A page has one
 
 The card gives a plugin the same edges as T3 Code's rows. A plugin adds no margin of its own.
 
-- **One line at rest.** It says the one thing worth knowing. A press shows more, in place.
+- **One line at rest.** It says the one thing worth knowing. A press can show more, in place, and [an arrow says so](#rows).
 - **A divider sets each plugin apart,** drawn by Kiroshi. People can then tell whose row is whose without a heading.
 - **Nothing to say, nothing there.** A plugin that has no content leaves no row, no divider and no gap.
 
-![Three cards in which plugin rows match the rows of T3 Code: a new thread, a budget row that was pressed, and a thread that needs attention](https://assets.wyrd.foo/kiroshi/issue-151/card.png)
+![Three cards in which plugin rows match the rows of T3 Code: a new thread, a budget row that was pressed, and a thread that needs attention](https://assets.wyrd.foo/kiroshi/issue-151/card-2.png)
 
 ### Where something belongs
 
@@ -135,7 +135,7 @@ Choose the place where a person is when they need the thing. Use as few places a
 | Menus of a thread and a group | `thread-menu`, `group-menu` | An action that is needed now and then |
 | Settings | `settings-section` | What a person sets once |
 
-![T3 Code with a number at each place that a plugin can use](https://assets.wyrd.foo/kiroshi/issue-151/map.png)
+![T3 Code with a number at each place that a plugin can use](https://assets.wyrd.foo/kiroshi/issue-151/map-2.png)
 
 Two neighbours are easy to confuse. `composer-above` shows something and never holds a message back. `message-check` can hold one, and shows itself only then.
 
@@ -184,13 +184,20 @@ Use T3 Code's own transitions. A plugin adds none that a person has to wait for,
 
 ### Rows
 
-A row is an icon, a text and at most one value or one action at its end. It has the height, padding and hover of T3 Code's rows. Long text is cut with an ellipsis and has the full text as its tooltip.
+A row is an icon, a text and at most one value or one action after it. It has the height, padding and hover of T3 Code's rows. Long text is cut with an ellipsis and has the full text as its tooltip.
+
+When a press does more than one obvious thing, an arrow at the very end of the row says what. T3 Code's rows use two, and a plugin's rows use them the same way:
+
+- **The row expands:** an arrow that points right while the row is closed and turns down when it is open, as on T3 Code's usage limits. The whole row can be pressed, and what it shows stands directly beneath it. Assistive technology hears whether it is open, through `aria-expanded`.
+- **The row opens a menu:** an arrow that always points down, as on T3 Code's branch.
+
+A row that opens a link or does nothing has no arrow. A row expands only when there is more to show.
 
 ### Actions
 
 - **An action is an icon** with a tooltip and an accessible name. A row of text buttons is louder than the fact it belongs to.
 - **It shows only when it applies.** **Use my identity** shows on a thread that has somebody else's identity, and not on one that has yours.
-- **No button for settings and none to refresh.** Settings are a right click away, and data refreshes itself.
+- **No button for settings in a row, and none to refresh anywhere.** Settings are a right click away, and data refreshes itself.
 
 ### Showing and hiding
 
