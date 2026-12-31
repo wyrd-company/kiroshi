@@ -15,7 +15,7 @@ node scripts/controller-page-check/check.mjs --out /tmp/kiroshi-page-check
 
 It writes `results.json`, four screenshots of each page (computer and phone, light and dark), `adding.gif`, `updating.gif`, `settings.gif`, `requiring.gif`, `step.gif`, `sources.gif` and `server-approval.gif`. It exits 0 only when every check passes. It needs `agent-browser` and `ffmpeg`.
 
-Add `--docs` to also replace the images of the walk in `docs/user/assets/`: those of the plugin pages, Servers and People, with `updates` those of an update, with `settings` those of a plugin's settings, with `people` those of the required plugin flow (`controller-add-plugin.png`, `controller-plugin-people.png` and `controller-plugin-people.gif`), with `checks` those of a step that is left on a server, and with `sources` and `source-failures` those of GitHub organizations.
+Add `--docs` to also replace the images of the walk in `docs/user/assets/`: those of the plugin pages (including `controller-add-list.png` and `controller-add-plugin.png`), Servers and People, with `updates` those of an update, with `settings` those of a plugin's settings, with `people` those of the required plugin flow (`controller-plugin-people.png` and `controller-plugin-people.gif`), with `checks` those of a step that is left on a server, and with `sources` and `source-failures` those of GitHub organizations.
 
 In the walk `checks`, the server studio runs the `kiroshi agent` program in a process of its own beside a synthetic T3 Code server, with its own home folder and programs. The command of the step runs there for real, and npm fetches the program from the walk's own registry.
 

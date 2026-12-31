@@ -169,25 +169,29 @@ async function main(world, ana, ben) {
   record("a planted button without a name and pale text are found", planted.includes("button-name") && planted.includes("color-contrast"), planted);
 
   await go("/controller/plugins/add", "Standup Notes");
+  record("the catalog shows the package image and what the plugin uses", await ana.evaluate(`document.querySelector(".item-catalog img.mark")?.naturalWidth > 0 && document.querySelector(".item-catalog .uses").innerText.includes("Call an external service")`));
   await ana.shoot("add-list");
   await ana.ab("fill", "#search", "no-such-plugin");
   await ana.settled("Nothing matches");
   await ana.shoot("add-list-no-match");
-  await go("/controller/plugins/add/npm/@northwind/kiroshi-issue-links", "What it can do");
+  await go("/controller/plugins/add/npm/@northwind/kiroshi-issue-links", "What it uses");
+  record("Optional is selected before adding", await ana.evaluate("document.querySelector('#use-off').checked"));
   await ana.shoot("add-one");
   await ana.ab("click", "#places-chosen");
   await ana.shoot("add-one-chosen-places");
-  await go("/controller/plugins/add/npm/kiroshi-standup-notes", "What it can do");
+  await go("/controller/plugins/add/npm/kiroshi-standup-notes", "What it uses");
   await ana.shoot("add-one-unproven");
 
   await recordWalk(ana, "adding", [`${origin}/controller`, "No plugins yet"], async (press) => {
     await press("#plugins-view .btn-primary", "Standup Notes");
     await pause(1500);
-    await press("#plugins-view .item .btn", "What it can do");
+    await press("#plugins-view .item .btn", "What it uses");
     await pause(2500);
+    await ana.ab("scrollintoview", "#add");
     await press("#add", "Issue Links is added");
   });
   record("a plugin from the list runs on the Controller and the server, with nothing typed", (await ana.evaluate(`document.querySelector(".places").innerText.match(/Running/gu)?.length`)) === 2, await ana.evaluate(`document.querySelector(".places").innerText`));
+  await go("/controller/plugins/northwind.issue-links", "Who uses it");
   await ana.shoot("plugin-overview");
   await ana.press("link", "Versions", "Remove it");
   await ana.settled("Built from");
@@ -196,12 +200,12 @@ async function main(world, ana, ben) {
   await ana.shoot("plugin-remove", { full: false });
 
   await go("/controller", "Working");
-  for (const [label, text] of [["Add plugin", "Standup Notes"], ["View Host Monitor", "What it can do"], ["Add Host Monitor", "Change where it runs"]]) {
+  for (const [label, text] of [["Add plugin", "Standup Notes"], ["View Host Monitor", "What it uses"], ["Add Host Monitor", "Change where it runs"]]) {
     await byKeyboard(ana, label);
     await ana.settled(text);
   }
   record("a plugin is added with the keyboard alone", (await ana.evaluate("location.pathname")) === "/controller/plugins/acme.host-monitor", await ana.evaluate("location.pathname"));
-  await go("/controller/plugins/add/npm/@northwind/kiroshi-deploy-status", "What it can do");
+  await go("/controller/plugins/add/npm/@northwind/kiroshi-deploy-status", "What it uses");
   await ana.ab("click", "#use-off");
   await ana.press("button", "Add Deploy Status", "Deploy Status is added");
 
@@ -393,6 +397,7 @@ async function updates(world, ana) {
   await ana.shoot("update-no-npm");
   world.npm.setDown(false);
   await ana.press("button", "Try again", "Closed issues are struck through.");
+  record("the update names the new use before installation", await ana.evaluate(`document.querySelector(".changes").innerText.includes("New: Read the thread you use it in")`));
   await ana.shoot("update");
   await recordWalk(ana, "updating", [`${origin}/controller`, "3 updates are available"], async (press) => {
     await press('a[href$="northwind.issue-links/update"]', "What's new");
@@ -569,105 +574,41 @@ async function people(world, ana) {
   const pluginId = "northwind.commit-identity";
   const add = `${world.origin}/controller/plugins/add/npm/@northwind/kiroshi-commit-identity`;
   const address = `${world.origin}/controller/plugins/${pluginId}/people`;
-  const details = (who, more = {}) => ({ name: PEOPLE[who].name, defaultEmail: PEOPLE[who].email, ...more });
   const requirement = async () => (await world.configuration("ana")).base.latest.required?.[pluginId];
   const checked = (id) => ana.evaluate(`document.getElementById(${JSON.stringify(id)}).checked`);
-  const row = (who) => ana.evaluate(`[...document.querySelectorAll(".plugin-people tbody tr")].find((row) => row.innerText.includes(${JSON.stringify(PEOPLE[who].name)}))?.innerText`);
 
   await ana.ab("open", add);
-  await ana.settled("What it can do");
+  await ana.settled("What it uses");
   await ana.ab("focus", "#use-on");
-  await ana.ab("press", "ArrowDown");
-  await ana.settled("If it needs setup, T3 Code asks people to finish it when they open the app.");
+  await ana.ab("press", "ArrowUp");
   record("the keyboard can choose Required when adding a plugin", await checked("use-required"));
   await ana.shoot("add-required");
 
-  await ana.ab("open", `${world.origin}/controller/plugins/add/npm/@acme-robotics/kiroshi-release-train`);
-  await ana.settled("What it can do");
-  await ana.ab("click", "#use-required");
-  await ana.settled("If it needs setup, T3 Code asks people to finish it when they open the app.");
-  record("adding a plugin without suggested settings makes no promise about choosing settings",
-    !(await ana.evaluate("document.querySelector('main').innerText")).includes("You can choose what people are asked for"));
-  await ana.ab("screenshot", join(out, "add-required-no-settings.png"), "--full");
-
-  await recordWalk(ana, "requiring", [add, "What it can do"], async (press) => {
-    await press("#use-required", "If it needs setup, T3 Code asks people to finish it when they open the app.");
+  await recordWalk(ana, "requiring", [add, "What it uses"], async (press) => {
+    await press("#use-required", "On for everyone, and nobody can turn it off.");
+    await ana.ab("scrollintoview", "#add");
     await pause(1200);
     await press("#add", "Commit Identity is added");
     const initial = await requirement();
-    record("adding as Required needs no settings until the owner chooses them", initial?.settings.length === 0 && initial.first === true, initial);
+    record("adding as Required starts with setup first and no individual fields", initial?.settings.length === 0 && initial.first === true, initial);
 
-    await world.finishSetup(pluginId, "ana", details("ana", { sshPublicKey: "synthetic-public-key-ana" }));
-    await world.finishSetup(pluginId, "chloe", details("chloe"));
     await ana.ab("scrollintoview", '.tabs-line a[href$="/people"]');
-    await press('.tabs-line a[href$="/people"]', "What each person must fill in");
-    await ana.settled("Finished");
-    record("everyone is finished before settings are required", (await row("chloe")).includes("Finished") && (await row("ben")).includes("Finished"));
-    await press("#require-name", "2 of 4 people will be asked to set it up.");
-    await press("#require-defaultEmail", "2 of 4 people will be asked to set it up.");
-    await ana.ab("scrollintoview", "#require-sshPublicKey");
-    await press("#require-sshPublicKey", "3 of 4 people will be asked to set it up.");
-    const before = await row("chloe");
-    record("the preview counts new demands while the saved table stays put", before.includes("Finished") && !before.includes("SSH public key"), before);
-    await ana.ab("scrollintoview", "#setup-first");
-    record("required setup comes first", await checked("setup-first"));
-    await pause(1800);
-    await ana.ab("scrollintoview", "#save-people");
-    await press("#save-people", "see the setup now, or when they open T3 Code.");
-    const saved = await ana.evaluate("document.getElementById('people-save-status').textContent");
-    record("saving setup-first names the people it asks immediately",
-      ["Ben Ortiz", "Chloe Park", "Dev Rao"].every((name) => saved.includes(name)),
-      saved);
-    await ana.settled("Needs setup");
-    await waitFor(async () => (await row("chloe")).includes("SSH public key"), { label: "Chloe needs to add her public key" });
-    const after = await requirement();
-    record("saving asks for the additional setting and puts setup first", after?.settings.join() === "name,defaultEmail,sshPublicKey" && after.first === true, after);
-    await ana.ab("scrollintoview", ".plugin-people");
-    await pause(1800);
+    await press('.tabs-line a[href$="/people"]', "Finished");
+    await pause(1500);
   });
 
   await ana.shoot("plugin-people");
-  const oldRow = await row("ben");
-  record("a person still setting up shows only missing settings",
-    oldRow.includes("Still needs to fill in Name, Default email") && !oldRow.includes("Still needs to allow"), oldRow);
-  await world.finishSetup(pluginId, "ben", details("ben", { sshPublicKey: "synthetic-public-key-ben" }));
-  record("the owner does not receive an event when another person finishes", (await row("ben")).includes("Needs setup"));
-  const { tabId } = JSON.parse(await ana.ab("tab", "list", "--json")).data.tabs.find(({ active }) => active);
-  await ana.ab("tab", "new", "--label", "other", "about:blank");
-  await ana.ab("tab", tabId);
-  await ana.ab("tab", "close", "other");
-  await waitFor(async () => (await row("ben")).includes("Finished"), { label: "Ben's progress reloads when the page comes to the front" });
-  record("returning to the page shows that the person has finished", !(await row("ben")).includes("SSH public key"));
-  record("the page never shows a person's saved setting values", !(await ana.evaluate("document.querySelector('main').innerText")).includes("synthetic-public-key"));
-  await ana.ab("open", address);
-  await ana.settled("Put it before everything else");
-  record("reopening the page keeps the owner's level", await checked("setup-first"));
+  record("the plugin reports readiness without field or reminder choices", await ana.evaluate(`
+    document.querySelectorAll(".plugin-people tbody tr").length === 4 &&
+    !document.querySelector("#setup-remind, #setup-first, #require-name")`));
   await ana.ab("open", address.replace(/\/people$/u, ""));
-  await ana.settled("Until they have, T3 Code shows them nothing else.");
-  record("Overview says that setup comes first", (await ana.evaluate("document.querySelector('main').innerText")).includes("Until they have, T3 Code shows them nothing else."));
-  await ana.ab("screenshot", join(out, "plugin-people-overview.png"), "--full");
-  await ana.ab("click", '.tabs-line a[href$="/people"]');
-  await ana.settled("What each person must fill in");
-
-  const newerChoices = () => ana.evaluate("document.querySelector('.box-warning')?.innerText ?? ''");
-  await ana.ab("click", "#require-defaultEmail");
+  await ana.settled("Who uses it");
+  record("Overview shows the saved choice", await checked("use-required"));
+  await ana.ab("click", "#use-off");
   await world.makeOptional(pluginId, "ben", true);
   await ana.settled("Another owner saved first");
-  record("a live save lifting a requirement keeps the unsaved settings and shows the newer choice",
-    (await newerChoices()).includes("On by default.") && await checked("use-required") && !(await checked("require-defaultEmail")) && await checked("setup-first"));
+  record("another owner's choice leaves the draft intact", await checked("use-off") && await ana.evaluate(`document.querySelector(".box-warning").innerText.includes("On by default.")`));
   await ana.ab("screenshot", join(out, "plugin-people-concurrent.png"), "--full");
-  await ana.press("button", "Save", "see the setup now, or when they open T3 Code.");
-  record("the second save publishes the draft and clears the warning", (await requirement()).settings.join() === "name,sshPublicKey" && !(await newerChoices()));
-
-  await world.makeOptional(pluginId, "ben", true);
-  await waitFor(() => checked("use-on"), { label: "a clean form takes the other owner's choice by itself" });
-  record("the clean form takes a live change without a warning", !(await newerChoices()));
-  await ana.ab("click", "#use-required");
-  await ana.ab("click", "#require-sshPublicKey");
-  await world.makeOptional(pluginId, "ben", false);
-  await ana.settled("Another owner saved first");
-  record("a live save turning the plugin off shows what is in force while keeping the draft",
-    (await newerChoices()).includes("Optional.") && await checked("use-required") && await checked("require-sshPublicKey") && await checked("setup-remind"));
 
   // Throw away the answer to one successful publication. The page has to read back the result.
   await ana.evaluate(`(() => {
@@ -684,11 +625,8 @@ async function people(world, ana) {
   })()`);
   await ana.ab("focus", "#save-people");
   await ana.ab("press", "Enter");
-  await ana.settled("will be asked when they open T3 Code.");
-  const reminderStatus = await ana.evaluate("document.getElementById('people-save-status').textContent");
-  record("a lost save answer is recovered and the reminder names who will be asked when they open T3 Code",
-    reminderStatus.includes("Saved. Chloe Park") && reminderStatus.includes("Dev Rao") && !(await ana.evaluate("document.querySelector('.box-error') !== null")) && (await requirement()).first === false,
-    reminderStatus);
+  await ana.settled("Saved. It applies to everyone now.");
+  record("a lost save answer is recovered", !(await requirement()) && !(await world.configuration("ana")).base.latest.layer.plugins[pluginId].enabled && await checked("use-off"));
   record("focus stays beside Save on its result after saving by keyboard", (await ana.evaluate("document.activeElement.id")) === "people-save-status");
 }
 
@@ -796,7 +734,7 @@ async function sources(world, ana) {
     await pause(900);
     await press("dialog .btn-primary", "Robot Logs");
     await pause(2200);
-    await press('a[href$="/kiroshi-robot-logs"]', "What it can do");
+    await press('a[href$="/kiroshi-robot-logs"]', "What it uses");
     await pause(2200);
     await press("#add", "Robot Logs is added");
   });
@@ -898,7 +836,8 @@ try {
   if (values.docs && report.status === "passed") {
     const captures = [
       ["start-installed-computer-light.png", "controller-plugins.png"],
-      ["add-required-computer-light.png", "controller-add-plugin.png"],
+      ["add-list-computer-light.png", "controller-add-list.png"],
+      ["add-one-computer-light.png", "controller-add-plugin.png"],
       ["plugin-overview-computer-light.png", "controller-plugin.png"],
       ["adding.gif", "controller-add-plugin.gif"],
       ["start-updates-computer-light.png", "controller-updates.png"],

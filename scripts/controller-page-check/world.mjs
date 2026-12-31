@@ -86,7 +86,7 @@ const REVIEW_DESK = {
 
 /** The published plugins. `servers` runs on servers, `both` on the Controller too, and the others on the Controller alone. */
 const PLUGINS = [
-  { name: "@northwind/kiroshi-issue-links", id: "northwind.issue-links", title: "Issue Links", version: "1.2.1", where: "both", access: ["config.read", "connection.call"], description: "Turns issue numbers in a conversation into links with the issue's title and state.", daysAgo: 21, weekly: 2310 },
+  { name: "@northwind/kiroshi-issue-links", id: "northwind.issue-links", title: "Issue Links", contract: "1.6", icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#4264cf"/><path d="M20 14l-4 20m16-20-4 20M14 20h22M12 28h22" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>', version: "1.2.1", where: "both", access: ["config.read", "connection.call"], description: "Turns issue numbers in a conversation into links with the issue's title and state.", daysAgo: 21, weekly: 2310 },
   { name: "@northwind/kiroshi-deploy-status", id: "northwind.deploy-status", title: "Deploy Status", version: "2.0.0", access: ["config.read", "thread.read", "connection.call"], optional: ["thread.command"], description: "Shows whether the branch of the open thread is deployed, and where.", settings: { place: { type: "string", title: "Where it shows", enum: ["header", "sidebar"] } }, daysAgo: 6, weekly: 640 },
   { name: "@acme-robotics/kiroshi-host-monitor", id: "acme.host-monitor", title: "Host Monitor", version: "0.1.3", where: "servers", access: ["state.write"], description: "Shows how busy each server is beside your threads: processor, memory and disk.", daysAgo: 34, weekly: 145 },
   { name: "@acme-robotics/kiroshi-release-train", id: "acme.release-train", title: "Release Train", version: "3.1.0", access: ["thread.read"], description: "Shows which release your change will be in, and what still blocks it.", daysAgo: 1, weekly: 88 },
@@ -127,13 +127,13 @@ const ON_GITHUB = [
 const REPOSITORIES = { "@northwind": "https://github.com/northwind", "@acme-robotics": "https://github.com/acme-robotics" };
 
 /** `settings` adds to the plugin's settings, `check` answers what is left to do on a `target`, `node` is the Node.js that it needs, and `notes` its changelog. */
-function writePackage(scratch, { name, id, title, version, where = "controller", access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", check, keywords = ["kiroshi-plugin"], node, notes }) {
+function writePackage(scratch, { name, id, title, version, where = "controller", icon, access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", check, keywords = ["kiroshi-plugin"], node, notes }) {
   const operation = (own) => ({ name: `${id}/v1/${own}`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" });
   const kiroshi = {
     pluginId: id,
     hostApi: "^1.0.0",
     places: { controller: ["controller"], both: ["controller", "server"], servers: ["server"] }[where],
-    access: { required: access, optional },
+    ...(icon ? { icon, uses: access } : { access: { required: access, optional } }),
     configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(suggestedRequired && { suggestedRequired }), ...(ownerSettings && { ownerSettings }) },
     ...(connections && { connections }),
     frontend: { module: "frontend.mjs" },
@@ -261,16 +261,6 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       },
       /** What the Controller tells somebody about the settings. */
       configuration: async (who) => (await controller.api("configuration", { session: sessions[who] })).body,
-      /** Saves a person's own settings. */
-      async finishSetup(id, who, settings) {
-        const session = sessions[who];
-        const { personal } = (await controller.api("configuration", { session })).body;
-        const { status, body } = await controller.api("configuration/personal", { method: "PUT", session, body: {
-          expectedRevision: personal.revision,
-          layers: [{ id: "personal", name: "Personal", plugins: { [id]: { enabled: true, settings } } }],
-        } });
-        if (status !== 200) throw new Error(`Could not save the person's settings: ${JSON.stringify(body)}`);
-      },
       /** Makes a plugin optional as another owner while the first owner's page is still open. */
       async makeOptional(id, who, enabled) {
         const session = sessions[who];
@@ -313,7 +303,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { origin, install, stop } = await startWorld({ owners: ["ana", "ben"], openBao: true });
-  for (const id of [REVIEW_DESK.id, "northwind.commit-identity", "northwind.prompts"]) await install(id, ["ana"]);
+  for (const id of [REVIEW_DESK.id, "northwind.commit-identity", "northwind.prompts"]) await install(id);
   console.log(`${origin}/controller`);
   process.once("SIGINT", () => void stop().then(() => process.exit(0)));
 }
