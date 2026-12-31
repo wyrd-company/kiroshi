@@ -59,6 +59,7 @@ export async function startAgent(
     resolver = null,
     heartbeatMs = AGENT_HEARTBEAT_MS,
     backoffBaseMs = DEFAULT_BACKOFF_BASE_MS,
+    rejectedRetryMs = 60_000,
     backoffMaxMs = DEFAULT_BACKOFF_MAX_MS,
     handshakeMs = DEFAULT_HANDSHAKE_MS,
     probeMs = 5_000,
@@ -301,6 +302,10 @@ export async function startAgent(
             finish(reject, new Error("Controller failed to prove its identity key during enrollment."));
             return;
           }
+          if (enrollment && (message.controllerKey !== enrollment.controllerKey || message.agentId !== enrollment.agentId)) {
+            finish(reject, new Error("The Controller or Agent identity changed since enrollment."));
+            return;
+          }
           if (message.fingerprint !== store.identity.fingerprint) {
             finish(reject, new Error("Controller returned a mismatched Agent key fingerprint."));
             return;
@@ -339,12 +344,24 @@ export async function startAgent(
 
   const scheduleReconnect = () => {
     if (stopped || revoked || !enrollment || reconnectTimer) return;
-    const delay = backoffMs;
+    const rejected = lastAuthReason === "rejected";
+    const delay = rejected ? rejectedRetryMs : backoffMs;
     backoffMs = Math.min(backoffMs * 2, backoffMaxMs);
     // Keep reconnectTimer ref'd so a standalone `kiroshi-service agent` process stays alive while
     // waiting for owner approval or Controller recovery; `stop()` explicitly clears it.
-    reconnectTimer = setTimeout(() => {
+    reconnectTimer = setTimeout(async () => {
       reconnectTimer = null;
+      if (rejected) {
+        // A fresh signed enrollment restores the discarded public key only after an owner allows it.
+        try {
+          await enroll();
+          lastAuthReason = null;
+          backoffMs = backoffBaseMs;
+        } catch {
+          scheduleReconnect();
+          return;
+        }
+      }
       connectOnce();
     }, delay);
   };
@@ -822,7 +839,7 @@ export async function startAgent(
         if (message.type === "authentication_failed") {
           lastAuthReason = message.reason;
           log("agent-auth-failed", { agentId: enrollment.agentId, reason: message.reason });
-          if (message.reason === "revoked" || message.reason === "rejected") {
+          if (message.reason === "revoked") {
             revoked = true;
             await tools.remove();
             await serverSessions.close();

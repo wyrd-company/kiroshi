@@ -62,9 +62,9 @@ export async function world(t) {
       return enrolled;
     },
     /** An Agent that asks to join and waits for approval. */
-    async waiting(controller, name) {
+    async waiting(controller, name, options = {}) {
       const configuration = resolveAgentConfiguration({ state: join(scratch, `waiting-${name}`), "agent-controller": controller.origin, "agent-server": SERVERS[name] }, {});
-      const agent = await startAgent(configuration, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+      const agent = await startAgent(configuration, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250, ...options });
       running.add(agent);
       return { agent, agentId: agent.enrollment().agentId };
     },

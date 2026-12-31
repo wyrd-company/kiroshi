@@ -42,6 +42,29 @@ export function createAgentRoutes({ agents, authenticate, contractCaller, readJs
     ],
     [
       "GET",
+      /^controller\/rejected$/u,
+      (request) => [200, { requests: agents.rejectedRequests(authenticate(request).user) }],
+    ],
+    [
+      "POST",
+      /^controller\/rejected\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/u,
+      (request, [agentId]) => {
+        agents.allowRequest(authenticate(request).user, agentId);
+        return [200, { waiting: true }];
+      },
+    ],
+    [
+      "POST",
+      /^controller\/remove-server\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/u,
+      async (request, [agentId]) => {
+        const { revision } = await readJson(request) ?? {};
+        const { user } = authenticate(request);
+        if (!Number.isSafeInteger(revision)) throw malformed("Review the server first.");
+        return [200, await agents.applyOwnerChange(user, { change: { kind: "agent.revoke", agentId } }, "user", API_VERSION, revision)];
+      },
+    ],
+    [
+      "GET",
       /^v1\/agents$/u,
       (request) => {
         const verified = contractCaller(request);

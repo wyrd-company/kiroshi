@@ -194,6 +194,14 @@ export function createAgents({
     return outcome;
   }
 
+  // Older Controllers discarded the key on rejection as well as on removal. Only a recorded
+  // rejection can be reopened. An approval (including one later replaced) ends that right.
+  const rejection = (agent) => {
+    if (agent?.state !== "revoked") return;
+    const decision = stored.changeHistory.findLast(({ kind, change }) => change?.agentId === agent.agentId && ["agent.reject", "agent.retry", "agent.approve", "agent.revoke"].includes(kind));
+    if (decision?.kind === "agent.reject" || decision?.kind === "agent.retry") return decision.kind;
+  };
+
   const toAgentModel = (agent) => {
     const rt = getRuntime(agent.agentId);
     return {
@@ -665,12 +673,11 @@ export function createAgents({
           };
           // The Agent proved it holds this key, so a repeated request (its first answer was lost) gets its own record back.
           const known = stored.agents.find((candidate) => candidate.fingerprint === fingerprint);
-          if (known?.state === "revoked") return refuse("key_revoked");
-          if (known) return accept(known.agentId);
+          if (known && known.state !== "revoked") return accept(known.agentId);
+          if (known && rejection(known) !== "agent.retry") return refuse("key_revoked");
           if (stored.agents.filter((candidate) => candidate.state === "pending").length >= MAX_PENDING_AGENTS) return refuse("too_many_pending");
 
-          const agentId = `agent-${stored.nextId}`;
-          stored.nextId += 1;
+          const agentId = known?.agentId ?? `agent-${stored.nextId}`;
           const agent = {
             agentId,
             name: message.server.label || agentId,
@@ -685,8 +692,10 @@ export function createAgents({
             acknowledged: null,
             pendingEndPairings: [],
           };
-          stored.agents.push(agent);
-          saveAgents();
+          const agents = known ? stored.agents.map((item) => item === known ? agent : item) : [...stored.agents, agent];
+          const nextId = known ? stored.nextId : stored.nextId + 1;
+          writeRecord(agentsFile, { ...stored, agents, nextId });
+          Object.assign(stored, { agents, nextId });
           getRuntime(agentId);
           accept(agentId);
           eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
@@ -703,9 +712,10 @@ export function createAgents({
           }
           if (trace) trace.agentId = agent.agentId;
           if (agent.state === "revoked") {
-            sendFrame({ type: "authentication_failed", reason: "revoked" });
-            log("agent-auth-failed", { connectionId, agentId: agent.agentId, reason: "revoked" });
-            closeNormally(1008, "revoked");
+            const reason = rejection(agent) ? "rejected" : "revoked";
+            sendFrame({ type: "authentication_failed", reason });
+            log("agent-auth-failed", { connectionId, agentId: agent.agentId, reason });
+            closeNormally(1008, reason);
             return;
           }
           if (agent.state === "pending") {
@@ -1338,6 +1348,26 @@ export function createAgents({
         revision: stored.revision,
         agents: stored.agents.filter((agent) => visibleIds.has(agent.agentId)).map((agent) => toAgentRecord(agent, reportSession)),
       };
+    },
+
+    rejectedRequests(user) {
+      if (!user.owner) throw new AgentApiError(403, { code: "denied", reason: "not_owner", message: "Only an owner can see rejected requests." });
+      return stored.agents.flatMap((agent) => {
+        const kind = rejection(agent);
+        return kind ? [{ ...toAgentRecord(agent), waiting: kind === "agent.retry" }] : [];
+      });
+    },
+
+    allowRequest(user, agentId) {
+      if (!user.owner) throw new AgentApiError(403, { code: "denied", reason: "not_owner", message: "Only an owner can allow another request." });
+      if (rejection(findStored(agentId)) !== "agent.reject") {
+        throw new AgentApiError(409, { code: "refused", reason: "unknown_agent", names: [agentId], message: "Only a rejected request can ask again." });
+      }
+      const entry = { kind: "agent.retry", change: { agentId }, owner: activityOwner(user), at: new Date(clock()).toISOString(), exposure: [] };
+      const changeHistory = [...stored.changeHistory, entry];
+      writeRecord(agentsFile, { ...stored, changeHistory });
+      stored.changeHistory = changeHistory;
+      eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
     },
 
     /** Uses the same change calculation as approval, with no writes or enrollment side effects. */
