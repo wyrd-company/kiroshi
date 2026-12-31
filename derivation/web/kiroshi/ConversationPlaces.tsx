@@ -36,27 +36,39 @@ export function usePlaces<P extends ExtensionPointId>(point: P) {
 
 // A mount can start empty and change its mind, including inside a shadow root.
 // Keep measuring it while it takes no space in the row.
-function Inline({ children, bottom = false }: { children: ReactNode; bottom?: boolean }) {
+function Inline({ children, bottom = false, strip = false }: { children: ReactNode; bottom?: boolean; strip?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [filled, setFilled] = useState(false);
+  const [plainText, setPlainText] = useState<string | null>(null);
   const [label, setLabel] = useState<string | null>(null);
   useLayoutEffect(() => {
     const node = ref.current!;
-    const update = () => setLabel(node.querySelector<HTMLElement>("[data-kiroshi-action]")?.ariaLabel ?? null);
+    const update = () => {
+      setLabel(node.querySelector<HTMLElement>("[data-kiroshi-action]")?.ariaLabel ?? null);
+      // Only shorten a bare status string. The plugin owns layout inside custom controls.
+      if (strip) {
+        const mount = node.querySelector("[data-kiroshi-contribution]");
+        setPlainText(mount && !mount.childElementCount ? mount.textContent || null : null);
+      }
+    };
     const changes = new MutationObserver(update);
-    changes.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+    changes.observe(node, { subtree: true, childList: true, characterData: strip, attributes: true, attributeFilter: ["aria-label"] });
     update();
     setFilled(node.getBoundingClientRect().height > 0);
     const stop = observeResize(node, ([entry]) => setFilled(entry!.contentRect.height > 0));
     return () => { stop(); changes.disconnect(); };
-  }, []);
+  }, [strip]);
   return (
     <SharedTooltipTrigger
-      label={label}
-      disabled={!label}
+      label={label ?? plainText}
+      disabled={!label && !plainText}
       side={bottom ? "bottom" : "top"}
       render={<div ref={ref} data-kiroshi-filled={filled || undefined}
-        className={cn("flex min-w-0 max-w-full items-center [overflow-wrap:anywhere] [&>div]:flex [&>div]:min-w-0", !filled && "invisible absolute")} />}
+        className={cn(
+          "flex min-w-0 max-w-full items-center [overflow-wrap:anywhere] [&>div]:min-w-0",
+          plainText ? "max-w-[min(15rem,45vw)] [&>div]:truncate" : "[&>div]:flex",
+          !filled && "invisible absolute",
+        )} />}
     >
       {children}
     </SharedTooltipTrigger>
@@ -128,7 +140,7 @@ export function BelowSide({ side }: { side: "left" | "right" }) {
   return (
     <div className={cn("flex max-w-full flex-wrap items-center gap-1 not-has-[[data-kiroshi-filled]]:absolute", side === "right" ? "ms-auto" : "me-auto")}>
       {views.map((view) => (
-        <Inline key={view.qualifiedId}>
+        <Inline key={view.qualifiedId} strip>
           <ContributionView<"composer-below"> quiet contribution={view} scope={scope} />
         </Inline>
       ))}

@@ -250,7 +250,6 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
         const gap = after.getBoundingClientRect().left - before.getBoundingClientRect().right;
         const stockGap = parseFloat(getComputedStyle(parent).columnGap);
         const glyph = own.querySelector("span")!;
-
         const tip = document.querySelector('[data-slot="tooltip-popup"]');
         console.log("MEASURE", JSON.stringify({ prefix, title, idle, hover, own: box(own), other: box(target), gap, stockGap, glyph: iconStyle(glyph), stockGlyph, tooltip: tooltip(), stockTip, tip: tip?.textContent }));
         expect(box(own)).toEqual(hover);
@@ -278,8 +277,11 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
       await page.elementLocator(prompt).hover();
       await wait(850);
       const glyph = iconStyle(prompt.querySelector("span")!);
+      const gap = microphone.getBoundingClientRect().left - prompt.getBoundingClientRect().right;
+      const stockGap = parseFloat(getComputedStyle(prompt.parentElement!.parentElement!).columnGap);
+      expect(gap).toBeGreaterThanOrEqual(stockGap);
       expect(box(prompt.querySelector("span")!).backgroundColor).toBe(stockGlyph.color);
-      console.log("CITE", JSON.stringify({ prefix, prompt: box(prompt), microphone: box(microphone), hover, glyph, stockGlyph, tooltip: tooltip(), stockTip, popup: field.element().closest("[data-citation-comment-editor]")?.parentElement?.getBoundingClientRect() }));
+      console.log("CITE", JSON.stringify({ prefix, gap, stockGap, prompt: box(prompt), microphone: box(microphone), hover, glyph, stockGlyph, tooltip: tooltip(), stockTip, popup: field.element().closest("[data-citation-comment-editor]")?.parentElement?.getBoundingClientRect() }));
       expect(box(prompt)).toEqual(hover);
       expect(glyph).toEqual(stockGlyph);
       expect(tooltip()).toEqual(stockTip);
@@ -300,6 +302,19 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
     await expect.element(item("Ungroup threads")).toBeVisible();
     await snap("group");
     if (enabled) {
+      const menuStyle = (entry: Element, icon: Element) => {
+        const { height, color, borderRadius } = box(entry);
+        const { padding, columnGap, fontSize } = getComputedStyle(entry);
+        const { width, height: iconHeight, color: iconColor, opacity } = iconStyle(icon);
+        const offset = icon.getBoundingClientRect().left - entry.getBoundingClientRect().left;
+        return { height, color, borderRadius, padding, columnGap, fontSize, width, iconHeight, iconColor, opacity, offset };
+      };
+      const budget = item("Set budget for the group").element();
+      const snooze = item("Snooze group").element();
+      const pluginEntry = menuStyle(budget, budget.querySelector("span[aria-hidden]")!);
+      const stockEntry = menuStyle(snooze, snooze.querySelector("svg")!);
+      console.log("GROUP", JSON.stringify({ prefix, pluginEntry, stockEntry }));
+      expect(pluginEntry).toEqual(stockEntry);
       await item("Set budget for the group").hover();
       await wait(450);
       await snap("choice");
@@ -313,9 +328,13 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
       setKiroshiDefinitions([{ source: "long", definition: { ...plugin, contributions: [
         { point: "composer-below", side: "right", id: "long", title: "Identity", mount({ element }) { element.append(longName); } },
         { point: "message-action", id: "failed", title: "Save link", mount({ host }) { host.reportError("Could not save a link."); } },
-      ] } }]);
+      ] } satisfies FrontendPluginDefinition }]);
       await expect.element(page.getByText(longName)).toBeVisible();
-      await button("Copy message").last().hover();
+      const label = page.getByText(longName).element().parentElement!;
+      expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+      await page.elementLocator(label).hover();
+      await wait(850);
+      await vi.waitFor(() => expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(longName));
       await snap("long");
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
       expect(document.querySelectorAll("[data-kiroshi-filled]")).toHaveLength(1);

@@ -98,7 +98,7 @@ function makeRow(doc: Document, signal: AbortSignal, options: RowOptions) {
 function menuLabel(item: Entry) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {item.icon && <span aria-hidden className="size-4 shrink-0 bg-current text-muted-foreground mask-contain mask-center mask-no-repeat" style={{ maskImage: iconMask(item.icon) }} />}
+      {item.icon && <span aria-hidden className="-mx-0.5 size-4.5 shrink-0 bg-current text-muted-foreground mask-contain mask-center mask-no-repeat opacity-80 sm:size-4" style={{ maskImage: iconMask(item.icon) }} />}
       {item.title}
       {item.items && item.checked && <CheckIcon aria-label="Selected" />}
     </span>
