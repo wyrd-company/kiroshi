@@ -29,20 +29,18 @@ const onController = { target: { kind: "controller" }, status: "active", paired:
 
 interface Installed {
   readonly pluginId: string;
-  userGrants: string[];
   update?: { readonly version: string } | null;
   readonly [key: string]: unknown;
 }
 
-/** Five installed plugins: one works, one is off, one waits for a permission, one is offline, and one has a setting. */
 function team() {
-  const plugin = (pluginId: string, title: string, { required = [], optional = [], granted = required, places = [onController], settings = {} }: { required?: string[]; optional?: string[]; granted?: string[]; places?: unknown[]; settings?: object } = {}) => ({
-    pluginId, title, version: "1.2.0", packageName: `@northwind/${pluginId}`, hasFrontend: true, access: { required, optional }, userGrants: granted, trust: { revokedAt: null }, assignedTargets: places, configuration: { title, description: `What ${title} does.`, settings },
+  const plugin = (pluginId: string, title: string, { uses = [], places = [onController], settings = {} }: { uses?: string[]; places?: unknown[]; settings?: object } = {}) => ({
+    pluginId, title, version: "1.2.0", packageName: `@northwind/${pluginId}`, hasFrontend: true, uses, trust: { revokedAt: null }, assignedTargets: places, configuration: { title, description: `What ${title} does.`, settings },
   });
   return [
     plugin("issue-links", "Issue Links", { places: [onController, server("build box", "agent_disconnected")] }),
-    plugin("deploy-status", "Deploy Status", { required: ["thread.read"], granted: [] }),
-    plugin("standup-notes", "Standup Notes", { required: ["thread.read", "state.write"], optional: ["thread.command"], granted: [] }),
+    plugin("deploy-status", "Deploy Status", { uses: ["thread.read"] }),
+    plugin("standup-notes", "Standup Notes", { uses: ["thread.read", "state.write", "thread.command"] }),
     plugin("host-monitor", "Host Monitor", { places: [server("build box", "agent_disconnected")] }),
     plugin("branch-names", "<b>Branch</b> Names", { settings: { prefix: { type: "string", title: "Prefix", description: "Starts every branch." } } }),
   ];
@@ -118,13 +116,6 @@ function fakeController({ owner = false, userId = "ana", plugins = team() as Ins
       return json({ configuration: configuration() });
     }
     if (pathname === "/api/configuration") return json(configuration());
-    const grants = /^\/api\/plugins\/([^/]+)\/grants$/u.exec(pathname);
-    if (grants) {
-      const plugin = world.plugins.find(({ pluginId }) => pluginId === grants[1])!;
-      const { access } = JSON.parse(String(init?.body)) as { access: string[] };
-      plugin.userGrants = method === "POST" ? [...new Set([...plugin.userGrants, ...access])] : plugin.userGrants.filter((name) => !access.includes(name));
-      return json({ granted: plugin.userGrants });
-    }
     return json({ error: { message: `No ${method} ${pathname}` } }, 404);
   };
   return { world, answer };
@@ -250,36 +241,25 @@ it("uses the package image in the list and on its page, with initials for absent
 const listed = (container: HTMLElement) =>
   [...container.querySelectorAll("[data-kiroshi-plugin]")].map((row) => [row.querySelector("h3"), row.querySelector("p"), row.querySelector("[data-kiroshi-status]")].map((part) => part?.textContent).concat(row.getAttribute("aria-label")?.split(":")[0]));
 
-it("finds what is wrong with each of five plugins from the list, and fixes one", async () => {
+it("shows problems in the list and describes uses without asking for approval", async () => {
   await signIn();
   await using screen = await openSettings();
   await expect.element(screen.getByRole("heading", { name: "Standup Notes" })).toBeVisible();
   expect(listed(screen.container)).toEqual([
-    ["Standup Notes", "It waits until you allow what it wants to do.", "Needs permission", "Review"],
     // A name is text that somebody else wrote.
     ["<b>Branch</b> Names", "What <b>Branch</b> Names does.", undefined, "Settings"],
     ["Deploy Status", "What Deploy Status does.", "Off", "Settings"],
     ["Host Monitor", "Runs on build box, which cannot be reached. It comes back by itself.", "Offline", "Settings"],
     ["Issue Links", "Not on build box, which is offline.", undefined, "Settings"],
+    ["Standup Notes", "What Standup Notes does.", undefined, "Settings"],
   ]);
-  const mark = screen.getByText("Something needs you");
-  expect(mark.elements()).toHaveLength(1);
-
-  await screen.getByRole("link", { name: "Review: Standup Notes" }).click();
+  await screen.getByRole("link", { name: "Settings: Standup Notes" }).click();
   const heading = screen.getByRole("heading", { level: 1, name: "Standup Notes" });
   await expect.element(heading).toHaveFocus();
   await expect.element(screen.getByRole("navigation", { name: "Settings breadcrumb" })).toHaveTextContent("Settings/Plugins/Standup Notes");
-  await expect.element(screen.getByRole("heading", { name: "Standup Notes wants to" })).toBeVisible();
-  // Only what it requires is asked for. The rest waits below, as a choice.
-  expect([...screen.container.querySelectorAll("[data-kiroshi-access-request] li")].map((item) => item.textContent)).toEqual(["Read the thread it runs in", "Keep data for threads, the team or each person"]);
-  await expect.element(screen.getByRole("button", { name: "Allow: Run commands in the thread it runs in" })).toBeVisible();
-
-  await screen.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect.element(screen.getByText("You allowed this")).toBeVisible();
-  expect(controller.world.requests.filter((request) => request.includes("/grants"))).toEqual(['POST /api/plugins/standup-notes/grants {"access":["thread.read","state.write"]}']);
-  await expect.element(heading).toHaveFocus();
-  expect(mark.elements()).toHaveLength(0);
-
+  await expect.element(screen.getByText("Read the thread it runs in")).toBeVisible();
+  await expect.element(screen.getByText("Keep data for threads, the team or each person")).toBeVisible();
+  expect(screen.getByRole("button", { name: /allow/i }).elements()).toHaveLength(0);
   await screen.getByRole("link", { name: "Plugins" }).click();
   const back = screen.getByRole("link", { name: "Settings: Standup Notes" });
   await expect.element(back).toHaveFocus();
@@ -332,26 +312,32 @@ it("keeps an address in a package's own text off the controls beside it", async 
   expect(box.scrollWidth).toBe(box.clientWidth);
 });
 
-it("allows what a plugin asks for while it is off", async () => {
+it("turns a plugin on and off without another decision", async () => {
   await signIn();
   await using screen = await openSettings("/settings/plugins/deploy-status");
+  const toggle = screen.getByRole("switch", { name: "Use Deploy Status" });
+  await expect.element(toggle).not.toBeChecked();
   expect(screen.getByText("Where it shows").elements()).toHaveLength(0);
-  await expect.element(screen.getByText("You have not allowed this yet")).toBeVisible();
-  await screen.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect.element(screen.getByText("You allowed this")).toBeVisible();
-  await expect.element(screen.getByRole("switch", { name: "Use Deploy Status" })).not.toBeChecked();
-  expect(controller.world.requests.at(-1)).toBe('POST /api/plugins/deploy-status/grants {"access":["thread.read"]}');
-  // It works as soon as it is on, with nothing more to allow.
-  await screen.getByRole("switch", { name: "Use Deploy Status" }).click();
-  await expect.element(screen.getByRole("switch", { name: "Use Deploy Status" })).toBeChecked();
-  await expect.element(screen.getByText("Deploy Status wants to")).not.toBeInTheDocument();
+  await toggle.click();
+  await expect.element(toggle).toBeChecked();
+  await toggle.click();
+  await expect.element(toggle).not.toBeChecked();
+  expect(controller.world.requests.some((request) => request.includes("/grants"))).toBe(false);
+});
+
+it("shows a requirement even when the plugin needs no setup", async () => {
+  await signIn();
+  Object.assign(controller.world.plugins[0]!, { use: "required" });
+  await using screen = await openSettings("/settings/plugins/issue-links");
+  await expect.element(screen.getByText("Required by your team")).toBeVisible();
+  expect(screen.getByRole("switch").elements()).toHaveLength(0);
 });
 
 it("says that a plugin's part in T3 Code did not load", async () => {
   await signIn({}, { "branch-names": "/there-is-no-such-bundle.mjs" });
   await using screen = await openSettings();
   await expect.element(screen.getByRole("heading", { name: "<b>Branch</b> Names" })).toBeVisible();
-  expect(listed(screen.container)[1]).toEqual(["<b>Branch</b> Names", "Its part in T3 Code did not load. What it adds to this window is missing.", "Not loaded", "Settings"]);
+  expect(listed(screen.container)[0]).toEqual(["<b>Branch</b> Names", "Its part in T3 Code did not load. What it adds to this window is missing.", "Not loaded", "Settings"]);
   await screen.getByRole("link", { name: "Settings: <b>Branch</b> Names" }).click();
   await expect.element(screen.getByText("Its part in T3 Code did not load", { exact: true })).toBeVisible();
   await expect.element(screen.getByText(/What went wrong: .*there-is-no-such-bundle/u)).toBeVisible();
@@ -413,26 +399,6 @@ it("leaves a failed widget and field to the plugin's page, which tries again", a
   await expect.element(screen.getByRole("switch", { name: "Issue", exact: true })).toBeChecked();
   await expect.element(screen.getByText("The linked issue")).toBeVisible();
   await expect.element(screen.getByText("Issue ISSUE-7")).toBeVisible();
-});
-
-it("turns a plugin off instead, and takes a permission back", async () => {
-  await signIn();
-  await using screen = await openSettings("/settings/plugins/standup-notes");
-  const use = screen.getByRole("switch", { name: "Use Standup Notes" });
-  await screen.getByRole("button", { name: "Turn it off" }).click();
-  await expect.element(use).not.toBeChecked();
-  await expect.element(screen.getByText("Standup Notes wants to")).not.toBeInTheDocument();
-  expect(controller.world.requests.some((request) => request.includes("/grants"))).toBe(false);
-
-  await use.click();
-  await screen.getByRole("button", { name: "Allow", exact: true }).click();
-  await screen.getByRole("button", { name: "Allow: Run commands in the thread it runs in" }).click();
-  await screen.getByRole("button", { name: "Stop allowing", exact: true }).click();
-  await expect.element(screen.getByText("Standup Notes wants to")).toBeVisible();
-  // The button is gone, and the keyboard goes on from the top of the page.
-  await expect.element(screen.getByRole("heading", { level: 1 })).toHaveFocus();
-  expect(controller.world.requests.at(-1)).toBe('DELETE /api/plugins/standup-notes/grants {"access":["thread.read","state.write"]}');
-  expect(controller.world.plugins[2]!.userGrants).toEqual(["thread.command"]);
 });
 
 it("names the server an offline plugin waits for, and its settings still save", async () => {
@@ -511,11 +477,10 @@ it("pauses the plugins and keeps their pages readable while the Controller does 
   expect(listed(screen.container).map(([name, , state]) => [name, state])).toEqual([["<b>Branch</b> Names", "Paused"], ["Deploy Status", "Off"], ["Host Monitor", "Paused"], ["Issue Links", "Paused"], ["Standup Notes", "Paused"]]);
   await screen.getByRole("link", { name: "Settings: Standup Notes" }).click();
   await expect.element(screen.getByRole("switch", { name: "Use Standup Notes" })).toHaveAttribute("aria-disabled", "true");
-  await expect.element(screen.getByRole("button", { name: "Allow", exact: true })).toBeDisabled();
   controller.world.down = false;
   await screen.getByRole("button", { name: "Try again" }).click();
   await expect.element(screen.getByText("Kiroshi does not answer")).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Allow", exact: true })).toBeEnabled();
+  await expect.element(screen.getByRole("switch", { name: "Use Standup Notes" })).not.toHaveAttribute("aria-disabled", "true");
 });
 
 it("leads to the settings that need a repair, and saves them", async () => {

@@ -3,7 +3,7 @@
 import { idKey } from "../frontend-extensions/index.ts";
 import type { LiveActivationState, ServerConnection } from "./activation.ts";
 import type { ContributionFailure } from "./contribution-failures.ts";
-import { configuredPlugins, missingAccess, needsSetup, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
+import { configuredPlugins, needsSetup, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
 
 export type Tone = "success" | "warning" | "secondary";
 /** Where a plugin runs. `connection` says how connecting the server for this person stands, when this window has the server. */
@@ -59,8 +59,8 @@ const OBSTACLES: Readonly<Record<PlacementReason, Obstacle>> = {
   exposure_unconfirmed: {
     label: "Waiting for approval",
     ownerLabel: "Waiting for you",
-    detail: (owner) => `It starts here once ${owner ? "you allow" : "a service owner allows"} what its code can read.`,
-    sum: (names, owner) => `${owner ? "You have" : "A service owner has"} to allow what its code can read on ${listed(names)}`,
+    detail: (owner) => `The placement is waiting for ${owner ? "your review" : "a service owner’s review"} on the Controller.`,
+    sum: (names, owner) => `The placement on ${listed(names)} is waiting for ${owner ? "your review" : "a service owner’s review"} on the Controller`,
   },
   agent_disconnected: { label: "Offline", sum: (names) => `${listed(names)} ${are(names)} offline` },
   agent_pending: { label: "Waiting for approval", detail: () => "This server asked to join and nobody approved it yet.", sum: (names) => `${listed(names)} ${names.length === 1 ? "waits" : "wait"} for approval` },
@@ -136,7 +136,7 @@ export function placeStatus(place: Placement, owner: boolean): { readonly label:
 
 const SETTINGS_STAY = "You can still change its settings.";
 
-/** How a plugin that is on, allowed and trusted does in its places. */
+/** How a plugin that is on and trusted does in its places. */
 function runningStatus(assignedTargets: readonly Placement[], owner: boolean): PluginStatus {
   const theirs = assignedTargets.filter(({ paired }) => paired);
   const places = theirs.length > 0 ? theirs : assignedTargets;
@@ -211,7 +211,6 @@ function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | un
   if (!enabled) return { label: "Off", tone: "secondary", problem: missing, needsPerson: false };
   if (activation.status === "reconnecting") return { label: "Paused", tone: "secondary", problem: null, needsPerson: false };
   if (!plugin) return { label: "Not installed", tone: "warning", problem: missing, needsPerson: false, notice: { title: "Not installed", text: `${missing} A service owner can add it.` } };
-  if (missingAccess(plugin).length > 0) return { label: "Needs permission", tone: "warning", problem: "It waits until you allow what it wants to do.", needsPerson: true, action: "Review" };
   if (plugin.trust.revokedAt !== null) return unavailable("A service owner no longer trusts this version.");
   const status = runningStatus(placesOf(plugin, activation.serverConnections), activation.user?.owner === true);
   // Only the activation knows about the plugins that a plugin needs.

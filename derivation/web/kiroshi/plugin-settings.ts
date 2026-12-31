@@ -104,6 +104,7 @@ export interface InstalledPlugin {
   readonly update?: { readonly version: string } | null;
   readonly packageName: string;
   readonly hasFrontend: boolean;
+  readonly use?: "required" | "on" | "off";
   readonly icon?: string;
   readonly uses?: readonly string[];
   readonly connections?: readonly ConnectionTitle[];

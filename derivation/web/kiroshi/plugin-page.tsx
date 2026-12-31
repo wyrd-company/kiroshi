@@ -1,6 +1,6 @@
 // A plugin's page in Settings → Plugins: its switch, what it waits for, its settings and own settings
 // sections, what it can do, and where it runs. A required plugin that is not set up has a form instead of
-// its settings. The page belongs to Kiroshi, so a plugin that is off, not allowed, offline or broken stays
+// its settings. The page belongs to Kiroshi, so a plugin that is off, offline or broken stays
 // configurable.
 import { Link } from "@tanstack/react-router";
 import { LockIcon, PackageIcon, ServerIcon } from "lucide-react";
@@ -15,37 +15,14 @@ import type { LiveActivationState } from "./activation.ts";
 import { setContributionVisible, useContributionVisibility, useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
-import { accessText, placeKey, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
-import { accountSuggestions, grantedRequired, lockedSettingKeys, missingAccess, needsRepair, needsSetup, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { useLines, placeKey, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
+import { accountSuggestions, lockedSettingKeys, needsRepair, needsSetup, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { PluginUpdateLink, useShowPluginUpdates } from "./plugin-updates.tsx";
 import { useKiroshiRegistry } from "./registry.ts";
 import { SetupForm } from "./required-setup.tsx";
 import { ConflictList } from "./settings-fields.tsx";
-import { Banner, BUSY, leavePluginPage, Permissions, PluginMark, pluginRoute, pluginSettings, PluginSetting, Problem, RepairBanner, useBusy } from "./settings-parts.tsx";
+import { Banner, leavePluginPage, PluginMark, pluginRoute, pluginSettings, PluginSetting, RepairBanner } from "./settings-parts.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
-
-/** Asks for the permissions the plugin requires and does not have. Those it has stay under "What it can do". */
-function AccessRequest({ plugin, title, missing, disabled, error }: { plugin: InstalledPlugin; title: string; missing: readonly string[]; disabled: boolean; error: string | undefined }) {
-  const [busy, run] = useBusy();
-  const wants = missing.length < plugin.access.required.length ? `${title} ${plugin.version} also wants to` : `${title} wants to`;
-  return (
-    <SettingsSection title="Waiting for you" data-kiroshi-access-request="">
-      <div className="space-y-3 px-3 py-4 sm:px-4">
-        <h3 dir="auto" className="text-sm font-medium">{wants}</h3>
-        <Permissions plugin={plugin} access={missing} allowed={() => true} />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button className={BUSY} disabled={disabled} aria-disabled={busy || undefined} onClick={() => run(() => pluginSettings().setGrants(plugin.pluginId, missing, true))}>
-            Allow
-          </Button>
-          <Button className={BUSY} variant="ghost" disabled={disabled} aria-disabled={busy || undefined} onClick={() => run(() => pluginSettings().edit(plugin.pluginId, { enabled: false }))}>
-            Turn it off
-          </Button>
-        </div>
-        <Problem>{error}</Problem>
-      </div>
-    </SettingsSection>
-  );
-}
 
 /** The widgets and thread fields that stopped. They leave nothing where they would be. */
 function StoppedParts({ failures }: { failures: readonly ContributionFailure[] }) {
@@ -72,61 +49,14 @@ function StoppedParts({ failures }: { failures: readonly ContributionFailure[] }
   );
 }
 
-function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPlugin; asked: readonly string[]; disabled: boolean; error: string | undefined }) {
-  const [busy, run] = useBusy();
-  const required = plugin.access.required.filter((name) => !asked.includes(name));
-  const granted = grantedRequired(plugin);
-  const missing = missingAccess(plugin);
-  const { optional } = plugin.access;
-  if (required.length + optional.length === 0) return null;
-  const change = (access: readonly string[], allow: boolean) => () => run(() => pluginSettings().setGrants(plugin.pluginId, access, allow));
+function PluginUses({ plugin }: { plugin: InstalledPlugin }) {
+  const lines = useLines({ ...plugin, uses: plugin.uses ?? [] });
+  if (!lines.length) return null;
   return (
-    <SettingsSection title="What it can do" data-kiroshi-access-section="">
-      {required.length > 0 ? (
-        <div className="px-3 py-3 sm:px-4">
-          <Permissions plugin={plugin} access={required} allowed={(name) => !missing.includes(name)} />
-        </div>
-      ) : null}
-      {missing.length > asked.length ? (
-        <SettingsRow
-          title={granted.length > 0 ? "You have not allowed all of this yet" : "You have not allowed this yet"}
-          description="Allow it now, and the plugin works as soon as you turn it on."
-          control={
-            <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} onClick={change(missing, true)}>
-              Allow
-            </Button>
-          }
-        />
-      ) : null}
-      {granted.length > 0 ? (
-        <SettingsRow
-          title="You allowed this"
-          description={plugin.setup ? "Your team requires this plugin. If you stop allowing it, you are asked to set it up again." : "If you stop allowing it, the plugin stops for you."}
-          control={
-            <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} onClick={change(granted, false)}>
-              Stop allowing
-            </Button>
-          }
-        />
-      ) : null}
-      {optional.map((name) => {
-        const allowed = plugin.userGrants.includes(name);
-        const label = accessText(name, plugin.pluginId, plugin.connections);
-        return (
-          <SettingsRow
-            key={name}
-            title={label}
-            description="Optional. The plugin works without it."
-            data-kiroshi-access={name}
-            control={
-              <Button className={BUSY} size="sm" variant="outline" disabled={disabled} aria-disabled={busy || undefined} aria-label={`${allowed ? "Stop allowing" : "Allow"}: ${label}`} onClick={change([name], !allowed)}>
-                {allowed ? "Stop allowing" : "Allow"}
-              </Button>
-            }
-          />
-        );
-      })}
-      {error ? <div className="px-3 py-3 sm:px-4"><Problem>{error}</Problem></div> : null}
+    <SettingsSection title="What it uses">
+      <ul className="space-y-2 px-3 py-3 text-sm wrap-anywhere sm:px-4">
+        {lines.map((line) => <li key={line}>{line}</li>)}
+      </ul>
     </SettingsSection>
   );
 }
@@ -184,16 +114,14 @@ const SECTION_UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "This shows once the plugin runs somewhere that you can use.",
   "plugin-disabled": "Turn the plugin on to use this.",
   "signed-out": "Sign in to Kiroshi to use this.",
-  "grant-revoked": "Allow what the plugin wants to do to use this.",
+  "grant-revoked": "A service owner stopped this plugin.",
   "server-unreachable": "This shows again once the plugin runs. The other settings still save.",
 };
 const PAUSED_TEXT = "Paused until Kiroshi answers.";
 
-function whyUnavailable(reason: UnavailableReason, plugin: InstalledPlugin | undefined, activation: LiveActivationState): string {
+function whyUnavailable(reason: UnavailableReason, activation: LiveActivationState): string {
   if (activation.status === "reconnecting") return PAUSED_TEXT;
-  // The runtime also gives this reason when an owner no longer trusts the plugin.
-  const stopped = reason === "grant-revoked" && plugin && missingAccess(plugin).length === 0;
-  return SECTION_UNAVAILABLE_TEXT[stopped ? "server-unreachable" : reason];
+  return SECTION_UNAVAILABLE_TEXT[reason];
 }
 
 function OwnSections({
@@ -254,13 +182,13 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
       ))}
       {plugin && sections.length > 0 ? <OwnSections configuration={configuration} plugin={plugin} sections={sections} onSectionStateChange={onSectionStateChange} /> : null}
       {suspended.map((section) => (
-        <SettingsRow key={section.qualifiedId} title={section.title} description={whyUnavailable(section.reason, plugin, activation)} data-kiroshi-unavailable={section.reason} />
+        <SettingsRow key={section.qualifiedId} title={section.title} description={whyUnavailable(section.reason, activation)} data-kiroshi-unavailable={section.reason} />
       ))}
       {others.length > 0 ? <div className="px-3 py-3 sm:px-4"><ConflictList conflicts={others} /></div> : null}
       {resettable ? (
         <SettingsRow
           title="Your changes to this plugin"
-          description={plugin?.setup ? "Go back to what your team chose. The details you entered are removed." : "Go back to what your team chose, for the switch too."}
+          description={plugin?.use === "required" ? "Go back to what your team chose. The details you entered are removed." : "Go back to what your team chose, for the switch too."}
           control={
             <Button size="sm" variant="outline" aria-label={`Reset ${title} to team defaults`} disabled={disabled} onClick={() => void controls.edit(pluginId, { resetPlugin: true })}>
               Reset to team defaults
@@ -319,10 +247,6 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
   const settingUp = needsSetup(plugin);
   /** How often the person has finished the form here. */
   const [finishes, setFinishes] = useState(0);
-  // The request stands while the Controller does not answer, and its buttons wait for it.
-  const inEffect = settings.configuration?.effective.plugins;
-  const asked = plugin && inEffect && Object.hasOwn(inEffect, pluginId) && inEffect[pluginId]!.enabled ? missingAccess(plugin) : [];
-  const waiting = asked.length > 0;
   const disabled = activation.status === "reconnecting";
 
   useEffect(() => {
@@ -354,7 +278,6 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
   }
   const { title, description, status } = row;
   const notSaved = unsaved.enabled !== undefined || unsaved.resetPlugin;
-  const problem = settings.grantErrors[pluginId];
   return (
     <div className="flex flex-col gap-8" onFocus={() => (focused.current = true)} onBlur={() => (focused.current = false)}>
       <div className="flex flex-wrap items-start gap-x-3.5 gap-y-3 px-3 sm:px-4" data-kiroshi-plugin-page={pluginId}>
@@ -363,8 +286,8 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
           <h1 ref={heading} tabIndex={-1} dir="auto" className="wrap-anywhere text-xl leading-snug font-semibold outline-none">{title}</h1>
           {description ? <p dir="auto" className="max-w-prose text-pretty text-sm text-muted-foreground">{description}</p> : null}
         </div>
-        <div className="flex min-h-11 items-center gap-2.5 text-[13px] text-muted-foreground">
-          {plugin?.setup ? (
+        <div className="flex min-h-10 items-center gap-2.5 text-[13px] text-muted-foreground">
+          {plugin?.use === "required" ? (
             <>
               <LockIcon aria-hidden="true" className="size-3.5" />
               <span>Required by your team</span>
@@ -372,7 +295,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
           ) : (
             <>
               <Switch aria-label={`Use ${title}`} disabled={disabled} checked={enabled} onCheckedChange={(checked) => void pluginSettings().edit(pluginId, { enabled: checked })} />
-              <span>{`${enabled ? "On" : "Off"}${notSaved ? ", not saved yet" : ""}`}</span>
+              {notSaved ? <span>Not saved yet</span> : null}
             </>
           )}
         </div>
@@ -396,13 +319,10 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
           </Button>
         </SetupForm>
       ) : (
-        <>
-          {plugin && waiting ? <AccessRequest plugin={plugin} title={title} missing={asked} disabled={disabled} error={problem} /> : null}
-          <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
-        </>
+        <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
       )}
       {enabled && !settingUp ? <PluginPlaces pluginId={pluginId} /> : null}
-      {plugin ? <AccessSection plugin={plugin} asked={settingUp ? missingAccess(plugin) : asked} disabled={disabled} error={waiting || settingUp ? undefined : problem} /> : null}
+      {plugin ? <PluginUses plugin={plugin} /> : null}
       {plugin ? <AboutSection plugin={plugin} places={placesOf(plugin, activation.serverConnections)} owner={activation.user?.owner === true} showUpdates={showUpdates} /> : null}
     </div>
   );

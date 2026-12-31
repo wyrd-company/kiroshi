@@ -51,9 +51,8 @@ describe("the state of a plugin", () => {
     assert.deepEqual(statusOf(installed("notes", { required: ["thread.read"], granted: [], places: [] }), { off: ["notes"] }), { label: "Off", tone: "secondary", problem: null, needsPerson: false });
   });
 
-  test("a missing permission waits for the person, before its places count", () => {
-    const status = statusOf(installed("notes", { required: ["config.read", "thread.read"], granted: ["config.read"], places: [server("studio", "agent_disconnected")] }));
-    assert.deepEqual([...said(status), status.needsPerson], ["Needs permission", "It waits until you allow what it wants to do.", true]);
+  test("a plugin works without any personal grants", () => {
+    assert.equal(statusOf(installed("notes", { uses: ["thread.read"] })).label, "On");
   });
 
   test("only a required plugin that is not ready needs setup first", () => {
@@ -146,8 +145,8 @@ describe("the state of a plugin", () => {
     assert.deepEqual(because("reconciling"), ["Unavailable", "studio is still installing it."]);
     assert.deepEqual(because("server_changed"), ["Unavailable", "Another T3 Code server answers on studio."]);
     assert.deepEqual(because("server_unconfirmed"), ["Unavailable", "studio is not paired yet."]);
-    assert.deepEqual(because("exposure_unconfirmed"), ["Unavailable", "A service owner has to allow what its code can read on studio."]);
-    assert.deepEqual(because("exposure_unconfirmed", { owner: true }), ["Unavailable", "You have to allow what its code can read on studio."]);
+    assert.deepEqual(because("exposure_unconfirmed"), ["Unavailable", "The placement on studio is waiting for a service owner’s review on the Controller."]);
+    assert.deepEqual(because("exposure_unconfirmed", { owner: true }), ["Unavailable", "The placement on studio is waiting for your review on the Controller."]);
     assert.deepEqual(said(statusOf(installed("notes", { places: [server("a", "incompatible"), server("b", "agent_disconnected"), server("c", "incompatible")] }))), ["Unavailable", "a and c cannot run it. b is offline."]);
     assert.deepEqual(said(statusOf(installed("notes", { places: [server("studio", "agent_pending", false)] }), { owner: true })), ["Unavailable", "studio waits for approval."]);
     // Nor does a server that somebody else uses say why the plugin fails on this person's own.
@@ -186,9 +185,9 @@ describe("the state of a plugin", () => {
 test("plugins that wait for the person come first, then the others by title", () => {
   const plugins = [installed("zebra", { required: ["thread.read"], granted: [] }), installed("beta"), installed("alpha", { places: [server("lab", "agent_disconnected")] }), installed("repair")];
   const listed = rows(plugins, { off: ["repair"], named: ["gone"], conflicts: [{ code: "x", layerName: "Personal", pluginId: "repair", setting: "limit", message: "at most 5" }] });
-  assert.deepEqual(listed.map(({ pluginId, status }) => [pluginId, status.label]), [["repair", "Off"], ["zebra", "Needs permission"], ["alpha", "Offline"], ["beta", "On"], ["gone", "Not installed"]]);
+  assert.deepEqual(listed.map(({ pluginId, status }) => [pluginId, status.label]), [["repair", "Off"], ["alpha", "Offline"], ["beta", "On"], ["gone", "Not installed"], ["zebra", "On"]]);
   assert.equal(listed[0].status.problem, "Some of your settings for it are not in use.");
-  assert.equal(listed[3].description, "What beta does.");
+  assert.equal(listed[2].description, "What beta does.");
 });
 
 test("a place says what stops the plugin there, to an owner and to everybody else", () => {
