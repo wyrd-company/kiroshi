@@ -106,7 +106,7 @@ test("an owner adds an organization from its address and one of its plugins, and
 
   // The same name on npm is another package, and each is shown for itself.
   await window.go(`${ADD}/github:acme-robotics/${NAME}`);
-  await window.says("Robot Links", "GitHub", "Everyone who may publish for acme-robotics can publish there.", "Nothing proves where its code comes from");
+  await window.says("Robot Links", "GitHub", "Add it only if you trust acme-robotics.", "Nothing proves where its code comes from");
   assert.ok(window.sent.some(({ path }) => path === `plugin-catalog?query=${encodeURIComponent(NAME)}&source=github%3Aacme-robotics`), "no other source hears the name");
   window.press("Add Robot Links");
   await window.says("Robot Links is added");
@@ -114,8 +114,8 @@ test("an owner adds an organization from its address and one of its plugins, and
   await window.says("GitHub", "Kiroshi looks for newer versions while acme-robotics is among the organizations under Add a plugin.");
   await window.go(ADD);
   await window.says("Added", "Links on npm");
-  assert.equal(window.find("a", "View").attributes.href, `${ADD}/npm/${NAME}`, "the one on npm is not the one that was added");
-  await window.follow("View");
+  assert.equal(window.find("a", "Links on npm").attributes.href, `${ADD}/npm/${NAME}`, "the one on npm is not the one that was added");
+  await window.follow("Links on npm");
   await window.says(`Another package is installed as ${PLUGIN}`, `${NAME} from GitHub has the same ID`);
 
   window.publish("1.1.0");
@@ -232,7 +232,7 @@ test("an organization without a plugin says what a package needs, and the full n
   await window.go(`${ADD}/github:acme-labs/@acme-labs/public`);
   await window.says("GitHub has no such plugin");
   await window.follow("Look at it on npm");
-  await window.says("Public Links", "Where it runs", "Anyone can publish there.");
+  await window.says("Public Links", "Where it runs", "Nothing proves where its code comes from");
 });
 
 test("with OpenBao the dialog names the place of the token, takes one from there and says why it refuses", async (t) => {

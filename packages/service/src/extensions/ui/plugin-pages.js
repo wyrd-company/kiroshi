@@ -8,7 +8,6 @@ import { createSettings } from "./plugin-settings.js";
 import { createSources } from "./plugin-sources.js";
 import { createUpdatePage } from "./update-page.js";
 import {
-  accessText,
   codeCanRead,
   counted,
   descriptionOf,
@@ -25,12 +24,14 @@ import {
   sourceName,
   sourceOf,
   targetKey,
+  useLines,
   whyNot,
 } from "./words.js";
 
-function usesList({ uses, pluginId }) {
-  if (!uses.length) return h("p", { class: "muted" }, "It declares no access.");
-  return h("ul", { class: "uses" }, uses.map((name) => h("li", {}, icon("added"), h("span", {}, accessText(name, pluginId)))));
+function usesList(plugin) {
+  const lines = useLines(plugin);
+  if (!lines.length) return h("p", { class: "muted" }, "No extra access.");
+  return h("ul", { class: "uses" }, lines.map((text) => h("li", {}, icon("added"), h("span", {}, text))));
 }
 
 const usesPanel = (plugin) => h("section", { class: "panel plugin-uses" }, h("h2", {}, "What it uses"), usesList(plugin));
@@ -249,9 +250,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         "li",
         { class: "item item-catalog" },
         mark(plugin),
-        h("div", {}, h("h2", {}, name), plugin.description && h("p", {}, plugin.description), by(plugin)),
+        h("div", {},
+          h("h2", {}, added ? name : h("a", { id: `view-${plugin.source}-${plugin.packageName}`, href: listedAddress(plugin) }, name)),
+          plugin.description && h("p", {}, plugin.description),
+          h("p", {}, `${plugin.version} by ${publisherOf(plugin)}`),
+          !plugin.repository && h("p", { class: "by" }, h("span", { class: "tone-warning" }, icon("warning"), "Nothing proves where its code comes from")),
+        ),
         usesList(plugin),
-        h("div", { class: "item-end" }, added ? tone("neutral", "Added", "added") : h("a", { class: "btn", id: `view-${plugin.source}-${plugin.packageName}`, href: listedAddress(plugin) }, "View", h("span", { class: "visually-hidden" }, ` ${name}`))),
+        added ? tone("neutral", "Added", "added") : icon("next"),
       );
     };
 
@@ -410,7 +416,6 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const existing = () => installed?.plugins.find(({ pluginId }) => pluginId === plugin?.pluginId);
 
     function makeForm() {
-      const code = h("div", {});
       const button = h("button", { type: "submit", id: "add", class: "btn btn-primary" }, `Add ${nameOf(plugin)}`);
       // Beside the button, where the person who pressed it looks.
       const problem = h("div", {}, notice);
@@ -418,7 +423,6 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       function update() {
         chosen.places = places.value();
         button.disabled = places.none();
-        code.replaceChildren(...readable(codeWords(staged, places.exposure(), staged.places)));
       }
       update();
 
@@ -457,14 +461,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         usesPanel(plugin),
         h("section", { class: "panel" }, users),
         h("section", { class: "panel" }, places.element),
-        h(
-          "section",
-          { class: "panel" },
-          h("h2", {}, "What its code can read"),
-          code,
-          h("p", {}, `Add it only if you trust ${publisherOf(plugin)}.`),
-          !plugin.repository && box("warning", "Look before you add it", organization === undefined ? "npm cannot show which source this package was built from. Anyone can publish there." : `GitHub does not show which source this package was built from. Everyone who may publish for ${organization} can publish there.`),
-        ),
+        h("p", { class: "muted" }, `${staged.controllerReach?.kind === "account" ? "Its code runs with Kiroshi's own rights. " : ""}Add it only if you trust ${publisherOf(plugin)}.`),
         problem,
         h("div", { class: "actions" }, h("a", { class: "btn", href: ADD }, "Cancel"), button),
       );

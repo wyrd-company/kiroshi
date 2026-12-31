@@ -9,7 +9,7 @@ import { HOST_OPERATIONS } from "@wyrd-company/kiroshi-service-contract";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createControllerUi } from "../src/extensions/controller-ui.mjs";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
-import { accessText, ago, codeCanRead, placeState, pluginState } from "../src/extensions/ui/words.js";
+import { accessText, ago, codeCanRead, placeState, pluginState, useLines } from "../src/extensions/ui/words.js";
 import { PLUGIN, records, SERVERS, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
@@ -25,7 +25,12 @@ test("owners see agent tools and the distinction between calls to this plugin an
   for (const name of [...HOST_OPERATIONS, "setup.changed", "message.check", "agent.tools"]) {
     assert.ok(!accessText(name, PLUGIN).includes(name), `Explain ${name} in words`);
   }
-  assert.equal(accessText("connection.call:issues", PLUGIN), "Call an external service set up for this plugin (issues)");
+  assert.equal(accessText("connection.call:issues", PLUGIN), "Call a service that you name");
+  const connections = [{ name: "issues", title: "Issue tracker" }, { name: "builds", title: "Build server" }];
+  assert.equal(accessText(`connection.call:${PLUGIN}.issues`, PLUGIN, connections), "Call Issue tracker");
+  assert.equal(accessText("connection.call", PLUGIN, connections), "Call Issue tracker and Build server");
+  assert.deepEqual(useLines({ uses: ["config.read", "state.read", "state.write"] }), ["Keep data for threads, the team or each person"]);
+  assert.deepEqual(useLines({ uses: ["config.read"] }), []);
   assert.equal(accessText("agent.tools", PLUGIN), "Gives agents tools");
   assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");
@@ -44,20 +49,25 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await here.agent(controller, owner, "a");
   await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } });
   const icon = '<svg xmlns="http://www.w3.org/2000/svg"><circle fill="#c0ffee" r="4"/></svg>';
-  publish(npm, here, { manifest: { icon, access: undefined, uses: ["config.read", "agent.tools"] }, backend: { backendContract: "1.6" } }, { daysAgo: 2, weekly: 1240, repository: "https://github.com/example/links" });
+  publish(npm, here, { manifest: { icon, access: undefined, uses: ["config.read", "agent.tools", `connection.call:${PLUGIN}.issues`], connections: [{ name: "issues", title: "Issue tracker", credential: true, actions: ["read"] }] }, backend: { backendContract: "1.6" } }, { daysAgo: 2, weekly: 1240, repository: "https://github.com/example/links" });
 
   const window = await openWindow(t, controller, owner);
   await window.says("No plugins yet");
   await window.follow("Add plugin");
-  await window.says("Link Titles", "Shows what a link leads to.", "example", "Built from github.com/example/links", "1.0.0, 2 days ago", "1,240 downloads a week");
+  await window.says("Link Titles", "Shows what a link leads to.", "1.0.0 by example", "Call Issue tracker");
+  const earlier = { session: owner, headers: { "Kiroshi-Api-Version": "1.5" } };
+  assert.equal("connections" in (await controller.api("plugin-catalog", earlier)).body.plugins[0], false);
+  const stage = await controller.api("plugins/stage", { ...earlier, method: "POST", body: { source: "npm", packageName: "@example/kiroshi-links", version: "1.0.0" } });
+  assert.equal("connections" in stage.body.plugin, false);
   const checkImage = () => assert.equal(window.find("img", "").attributes.src, `data:image/svg+xml,${encodeURIComponent(icon)}`);
-  await window.says("Gives agents tools", "Read this plugin's team, personal and owner-only settings");
+  await window.says("Gives agents tools");
+  assert.doesNotMatch(window.text(), /Built from|days ago|downloads a week|owner-only settings|View/u);
   checkImage();
-  await window.follow("View");
-  await window.says("What it uses", "Gives agents tools");
+  await window.follow("Link Titles");
+  await window.says("What it uses", "Gives agents tools", "Call Issue tracker");
   checkImage();
-  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read this plugin's team, personal and owner-only settings", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
-  assert.doesNotMatch(window.text(), /In T3 Code, it can/u, "it has no part there");
+  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Built from github.com/example/links", "1.0.0, 2 days ago", "1,240 downloads a week", "Its code runs with Kiroshi's own rights. Add it only if you trust example.");
+  assert.doesNotMatch(window.text(), /What its code can read|Everything Kiroshi stores|owner-only settings/u);
 
   assert.ok(window.byId("use-off").checked);
   window.byId("use-on").choose();
@@ -76,7 +86,10 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
   await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On by default", "Off until a person turns it on.");
   assert.ok(window.byId("use-on").checked);
-  await window.says("What it uses", "Gives agents tools");
+  assert.equal("connections" in (await controller.api("plugins", earlier)).body.plugins[0], false);
+  const current = await controller.api("plugins", { session: owner, headers: { "Kiroshi-Api-Version": "1.6" } });
+  assert.deepEqual(current.body.plugins[0].connections, [{ name: "issues", title: "Issue tracker" }]);
+  await window.says("What it uses", "Gives agents tools", "Call Issue tracker");
   checkImage();
   assert.doesNotMatch(window.said.join("\n"), /not installed/u, "the page never says that what was just added is missing");
 
@@ -86,7 +99,7 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await window.says("Link Titles", "1.0.0, by example", "Working", "2 of 2 people use it");
   await window.follow("Add plugin");
   await window.says("Added");
-  assert.equal(window.find("a", "View"), undefined, "an added plugin is not offered again");
+  assert.equal(window.find("a", "Link Titles"), undefined, "an added plugin is not offered again");
   await window.go(LISTED);
   await window.says("Link Titles is already added");
 
@@ -126,7 +139,7 @@ test("a list that changed while the owner looked is shown again before anything 
   await waitFor(() => window.sent.some(({ path }) => path.startsWith("plugin-catalog")), { label: "the page looks the plugin up" });
   await Promise.all([opening, window.hear(), window.hear()]);
   assert.equal(window.sent.filter(({ path }) => path === "plugins/stage").length, 1, "what the page hears meanwhile fetches the package no second time");
-  await window.says("Nothing proves where its code comes from", "Look before you add it");
+  await window.says("Nothing proves where its code comes from", "No extra access.");
   window.byId("use-off").choose();
 
   window.offline = true;
@@ -135,7 +148,7 @@ test("a list that changed while the owner looked is shown again before anything 
   window.offline = false;
   await here.agent(controller, owner, "a");
   window.press("Add Link Titles");
-  await window.says("Look at this once more", "On server-a:");
+  await window.says("Look at this once more", "Kiroshi Controller and server-a");
   assert.doesNotMatch(window.text(), /does not answer/u, "only what happened last is said");
   assert.deepEqual((await records(controller, owner)).pins, []);
   assert.equal(window.byId("use-off").attributes.checked, "", "the choice made before is kept");

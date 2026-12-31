@@ -169,7 +169,13 @@ async function main(world, ana, ben) {
   record("a planted button without a name and pale text are found", planted.includes("button-name") && planted.includes("color-contrast"), planted);
 
   await go("/controller/plugins/add", "Standup Notes");
-  record("the catalog shows the package image and what the plugin uses", await ana.evaluate(`document.querySelector(".item-catalog img.mark")?.naturalWidth > 0 && document.querySelector(".item-catalog .uses").innerText.includes("Call an external service")`));
+  record("the catalog shows the package image and what the plugin uses", await ana.evaluate(`document.querySelector(".item-catalog img.mark")?.naturalWidth > 0 && document.querySelector(".item-catalog .uses").innerText.includes("Call a service that you name")`));
+  record("catalog descriptions fit in two lines on a computer", await ana.evaluate(`[...document.querySelectorAll(".item-catalog h2 + p")].every(p => p.offsetHeight <= 2 * parseFloat(getComputedStyle(p).lineHeight) + 1)`));
+  record("an entry opens from its far edge and keeps the warning for unproven code", await ana.evaluate(`(() => {
+    const row = document.querySelector(".item-catalog");
+    const { right, top } = row.getBoundingClientRect();
+    return document.elementFromPoint(right - 5, top + 5).closest("a") === row.querySelector("h2 a") && document.querySelector(".item-catalog .tone-warning") !== null;
+  })()`));
   await ana.shoot("add-list");
   await ana.ab("fill", "#search", "no-such-plugin");
   await ana.settled("Nothing matches");
@@ -185,7 +191,7 @@ async function main(world, ana, ben) {
   await recordWalk(ana, "adding", [`${origin}/controller`, "No plugins yet"], async (press) => {
     await press("#plugins-view .btn-primary", "Standup Notes");
     await pause(1500);
-    await press("#plugins-view .item .btn", "What it uses");
+    await press("#plugins-view .item-catalog h2 a", "What it uses");
     await pause(2500);
     await ana.ab("scrollintoview", "#add");
     await press("#add", "Issue Links is added");
@@ -200,7 +206,7 @@ async function main(world, ana, ben) {
   await ana.shoot("plugin-remove", { full: false });
 
   await go("/controller", "Working");
-  for (const [label, text] of [["Add plugin", "Standup Notes"], ["View Host Monitor", "What it uses"], ["Add Host Monitor", "Change where it runs"]]) {
+  for (const [label, text] of [["Add plugin", "Standup Notes"], ["Host Monitor", "What it uses"], ["Add Host Monitor", "Change where it runs"]]) {
     await byKeyboard(ana, label);
     await ana.settled(text);
   }
@@ -747,7 +753,7 @@ async function sources(world, ana) {
   record("the token is nowhere on the page", !(await holds(GITHUB_TOKEN)));
   await ana.shoot("sources");
   await ana.ab("open", `${list}/github:acme-robotics/@acme-robotics/kiroshi-parts-list`);
-  await ana.settled("Everyone who may publish for acme-robotics");
+  await ana.settled("Add it only if you trust acme-robotics.");
   await ana.shoot("source-add-one");
 
   // The second one has packages and no plugin, and is added with the keyboard alone.

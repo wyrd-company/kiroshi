@@ -23,23 +23,23 @@ To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.
 ![The list of plugins with their icons or initials, publishers and what each plugin uses](assets/controller-add-list.png)
 
 1. On **Plugins**, choose **Add plugin**. Each entry shows the plugin's icon or first letter and what the plugin uses. Search by name, description or exact package name. The list includes npm and the [GitHub organizations you added](#list-the-plugins-of-a-github-organization).
-2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code. Read **What it uses** again here. This list comes from the package you are about to install.
+2. Choose a plugin anywhere in its row. Kiroshi fetches the package and checks it without running its code. Read **What it uses** again here. This list comes from the package you are about to install. It groups reading and writing the same data and leaves out access to the plugin’s own settings.
 3. Under **Who uses it**, keep **Optional** to let people turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. [Check who is ready](#require-a-plugin-and-check-who-has-finished) on **People**.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
-5. Check the publisher, the source and **What its code can read**. A package marked **Nothing proves where its code comes from** could have been built from anything. A JavaScript backend can read everything the account running Kiroshi can read on the Controller's machine and each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do.
+5. Check the publisher and the source. A package marked **Nothing proves where its code comes from** could have been built from anything. A JavaScript backend can read everything the account running Kiroshi can read on the Controller's machine and each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do.
 6. If you trust the publisher, choose **Add** with the plugin's name. This accepts what it uses for everyone who uses it. Nobody has to approve it again.
 
-![The checked Issue Links package with Optional selected and its two declared uses](assets/controller-add-plugin.png)
+![The checked Issue Links package with Optional selected and the service it can call](assets/controller-add-plugin.png)
 
 ![An owner opens the list, reviews Issue Links and adds it with Optional selected](assets/controller-add-plugin.gif)
 
-When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
+When something changed while you were reading, such as a server that joined, nothing is added. Check where the plugin will run before choosing **Add** again.
 
 ### List the plugins of a GitHub organization
 
 ![Adding the GitHub organization acme-robotics with a token, then its plugin Robot Logs, until it runs on the Controller and one server](assets/controller-add-organization.gif)
 
-The recording chooses **Add GitHub organization** on **Add a plugin**, enters the name acme-robotics and a token, and chooses **Add organization**. The list then shows the organization's plugins before those from npm. **View** beside Robot Logs and **Add Robot Logs** add it as any other plugin.
+The recording chooses **Add GitHub organization** on **Add a plugin**, enters the name acme-robotics and a token, and chooses **Add organization**. The list then shows the organization's plugins before those from npm. Choose **Robot Logs**, then **Add Robot Logs**.
 
 An organization can keep plugins for itself in GitHub's npm registry. GitHub gives them only to someone with a token, also when they are public.
 
@@ -181,7 +181,7 @@ To install a package from a local folder or another registry, or a newer version
 
 ### Add a plugin through the API
 
-Use `Kiroshi-Api-Version: 1.6` to read `uses` and the optional `icon` on each published plugin, on the `plugin` in a staged package and on each installed plugin. The installed plugin also says how it is offered in `use`. Older staged replies list the uses as required and leave optional access empty. An old client trying to grant or revoke permission gets HTTP 410.
+Use `Kiroshi-Api-Version: 1.6` to read `uses`, the optional `icon` and optional `connections` (each with a local `name` and a display `title`) on each published plugin, on the `plugin` in a staged package and on each installed plugin. The installed plugin also says how it is offered in `use`. Older staged replies list the uses as required and leave optional access empty. An old client trying to grant or revoke permission gets HTTP 410.
 
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
 

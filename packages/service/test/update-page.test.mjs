@@ -53,7 +53,7 @@ test("an owner sees on the start page that an update is there, reads what it cha
   await window.says("1.1.0Newest", "1.0.0Installed");
   await window.follow("Review update");
   await window.says("Update Link Titles to 1.1.0", "You have 1.0.0.", "Built from github.com/example/links", "1.1.0, yesterday", "Closed issues are struck through.");
-  await window.says("New: Read data it saved for a thread, the team or a person", "New: Read the thread it runs in", "Each person can fill in: Your handle", "No longer: Save data for a thread, the team or a person");
+  await window.says("New: Read data for threads, the team or each person", "New: Read the thread it runs in", "Each person can fill in: Your handle", "No longer: Keep data for threads, the team or each person");
   await window.says("More than before", "1.0.0 had no part in T3 Code.", "On the Kiroshi Controller's machine, its code can read everything", "In T3 Code, it can do everything that T3 Code's own window can do.");
   await window.says("You cannot go back to 1.0.0 afterwards.");
   assert.doesNotMatch(window.text(), /The first version/u, "what is installed already is not new");

@@ -18,6 +18,7 @@ const ICONS = {
   add: ["M12 5v14", "M5 12h14"],
   added: ["M5 12.5l4.5 4.5L19 7.5"],
   back: ["M11 6l-6 6 6 6", "M5 12h14"],
+  next: ["M9 6l6 6-6 6"],
   close: ["M6 6l12 12", "M18 6L6 18"],
   controller: ["M4 13h7v7H4z", "M13 13h7v7h-7z", "M13 4h7v7h-7z", "M11 13V6H4v7"],
   error: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7.5v5.5", "M12 16.5v.01"],

@@ -4,7 +4,7 @@ import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
 import { ADD, advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { accessText, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
+import { useLines, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
 
 /**
  * - `installed` gives the plugin as the Controller last said, and `absent` what the page shows without one.
@@ -126,12 +126,12 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
   /** What changes for people and where the plugin runs, and what the new version's code can read. */
   function changesPanel() {
     const { installed: before, plugin: { uses }, settings, grows, blocked, offer, places } = staged;
-    const previous = installed(pluginId).uses;
+    const previous = installed(pluginId);
     const line = (symbol, label, text) => h("li", {}, icon(symbol), h("span", {}, h("b", {}, label), " ", text));
     const changes = [
-      ...uses.filter((name) => !previous.includes(name)).map((permission) => line("add", "New:", accessText(permission, pluginId))),
+      ...useLines({ ...staged.plugin, uses: uses.filter((name) => !previous.uses.includes(name)) }).map((text) => line("add", "New:", text)),
       ...settings.map(({ key, title }) => line("add", "Each person can fill in:", title ?? key)),
-      ...previous.filter((name) => !uses.includes(name)).map((permission) => line("remove", "No longer:", accessText(permission, pluginId))),
+      ...useLines({ ...previous, uses: previous.uses.filter((name) => !uses.includes(name)) }).map((text) => line("remove", "No longer:", text)),
       ...offer.adds.map((target) => line("add", "Starts to run on:", placeName(target))),
       ...blocked.map(({ target }) => line("remove", "Stops running on:", placeName(target))),
     ];
