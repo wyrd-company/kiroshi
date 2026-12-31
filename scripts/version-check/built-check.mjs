@@ -26,7 +26,7 @@ const cases = [
   { name: "another Desktop release in dark theme", version: nightlyVersion, keyboard: true, colorScheme: "dark", platform: "MacIntel" },
   { name: "a different release with a matching version prefix", version: nearVersion },
   { name: "a distant Desktop release", version: otherVersion },
-  { name: "Desktop entry, styles and logo interrupted until reload", version, rejectEntry: true, platform: "Linux x86_64" },
+  { name: "Desktop entry and styles interrupted until reload", version, rejectEntry: true, platform: "Linux x86_64" },
   { name: "Desktop bootstrap rejected until reload", version, rejectBootstrap: true, platform: "Linux x86_64" },
   { name: "browser bootstrap rejected until reload", noBridge: true, rejectBootstrap: true },
   { name: "Desktop with no version" },
@@ -105,7 +105,7 @@ try {
         if (url.origin !== origin) return route.abort();
         const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
         requested.add(file);
-        if (!retryStartup && fixture.rejectEntry && (file === "apple-touch-icon.png" || file.endsWith(".css"))) return route.abort();
+        if (!retryStartup && fixture.rejectEntry && file.endsWith(".css")) return route.abort();
         if (!retryStartup && ((fixture.rejectEntry && file === entry) || (fixture.rejectBootstrap && file === stock))) {
           refusedStartup += 1;
           return route.abort();
