@@ -2,6 +2,8 @@
 import type { PluginConfigurationSchema } from "./configuration.ts";
 import type { BackendEntryPoint, FrontendEntryPoint, ManifestConnection } from "./packages.ts";
 import type {
+  AccountRead,
+  AccountReadResult,
   AgentTarget,
   ExportedTool,
   HostOperationName,
@@ -49,10 +51,11 @@ export type CheckSetup = (context: { readonly settings: Settings; readonly owner
 /** Calls the same host operations as tag 1 of invoke. */
 export interface ToolHost {
   (operation: SetupChanged["operation"], input: SetupChanged["input"]): Promise<Record<string, never>>;
+  (operation: AccountRead["operation"], input: AccountRead["input"]): Promise<AccountReadResult>;
   (operation: "state.read", input: StateRead): Promise<StateReadResult>;
   (operation: "state.write", input: StateWrite): Promise<StateWriteResult>;
   (operation: "thread.read", input: ThreadRead): Promise<JsonValue>;
-  (operation: Exclude<HostOperationName, "state.read" | "state.write" | "setup.changed" | "thread.read">, input: JsonValue): Promise<JsonValue>;
+  (operation: Exclude<HostOperationName, "state.read" | "state.write" | "setup.changed" | "account.read" | "thread.read">, input: JsonValue): Promise<JsonValue>;
 }
 
 export interface PluginTool extends ExportedTool {

@@ -29,6 +29,7 @@ test("owners see agent tools and the distinction between calls to this plugin an
   assert.equal(accessText("connection.call", PLUGIN, connections), "Call Issue tracker and Build server");
   assert.deepEqual(useLines({ uses: ["config.read", "state.read", "state.write"] }), ["Keep data for threads, the team or each person"]);
   assert.deepEqual(useLines({ uses: ["config.read"] }), []);
+  assert.deepEqual(useLines({ uses: ["account.read"] }), ["See the email address that a person signs in with, when they use the plugin"]);
   assert.equal(accessText("agent.tools", PLUGIN), "Gives agents tools");
   assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");

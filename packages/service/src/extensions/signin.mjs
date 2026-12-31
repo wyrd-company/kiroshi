@@ -318,6 +318,8 @@ export function createSignIn({
           // email address as the name, so neither stands in for a name here.
           sharedName: claims.name && claims.name !== claims.email ? claims.name : null,
           email: claims.email ?? null,
+          // Many providers say nothing about it. Some send the word instead of the value.
+          isEmailVerified: ![false, "false"].includes(claims.email_verified),
         };
         return returnedWith(attempt, now);
       } catch (error) {

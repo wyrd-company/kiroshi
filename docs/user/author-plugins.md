@@ -72,7 +72,7 @@ A call belongs to its thread, or to your team when there is no thread. A person 
 | A job with `"scope": "shared"` | The team | No |
 | A job with `"scope": "user"` | The person who turned the job on | Yes |
 
-A call without a person runs wherever a service owner runs your plugin, also when nobody turned the plugin on for themselves. It has no person's settings, data or secrets: `config.read` returns the team's settings, and asking for a person's data is answered with the error `denied`. The person who opened a thread is not told to your plugin, so do not look for them. It can use `thread.read` and `thread.command` in its own thread, through the Agent beside the thread's server. They answer `unavailable` while that server has no Agent or the Agent has no session of its own there, as when it [cannot reach T3 Code locally](agent-tools.md#on-the-server).
+A call without a person runs wherever a service owner runs your plugin, also when nobody turned the plugin on for themselves. It has no person's settings, data or secrets: `config.read` returns the team's settings, and asking for a person's data or their sign-in is answered with the error `denied`. The person who opened a thread is not told to your plugin, so do not look for them. It can use `thread.read` and `thread.command` in its own thread, through the Agent beside the thread's server. They answer `unavailable` while that server has no Agent or the Agent has no session of its own there, as when it [cannot reach T3 Code locally](agent-tools.md#on-the-server).
 
 ### Say where your plugin runs
 
@@ -100,7 +100,7 @@ Both runtimes execute inside disposable worker processes under strict memory, me
 Export synchronous functions `invoke(message)` and `resume(outcome)` (never `async` or generator functions). `message` carries `{ operation, input, target, thread? }`, where `target` is `{ kind: "controller" }` or `{ kind: "agent", agentId, environmentId, label? }` and `thread` is the verified `{ environmentId, threadId }` context when present. Return one `[tag, payload]` tuple per step:
 
 - `[0, result]` — return the final JSON result matching the operation's `result` schema.
-- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `state.read`, `state.write`, `shared.list`, `shared.read`, `shared.write`, `shared.delete`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
+- `[1, { operation, input }]` — yield to a Controller-authorized host operation (`config.read`, `account.read`, `state.read`, `state.write`, `shared.list`, `shared.read`, `shared.write`, `shared.delete`, `thread.read`, `thread.command`, `connection.call`, or nested `plugin.invoke`); the host calls `resume(outcome)` with `{ result }` or `{ error }`.
 - `[2, { code, message }]` — return a caller-safe plugin error whose `code` starts with `<pluginId>/`.
 
 ### Standalone WebAssembly backend
@@ -170,6 +170,16 @@ export function resume({ result, error }) {
 People and agents write in a thread at the same time. **Pass the `revision` you read as `expectedRevision`,** which is `null` for a value that must not exist yet. When somebody wrote in between, nothing is saved and `current` holds the value as it is now, as `state.read` gives it. Without `expectedRevision` the write replaces whatever is there, and nobody learns what was lost, so leave it out only for a value that you do not work out from the one before.
 
 Before `1.6` there is no `owner`, and every value is the person's. A package that moves to `1.6` finds those values under `"owner": "person"`. Kiroshi moves none of them, so decide which ones belong to a thread or the team, and write them there in a call of the person who has them.
+
+### Know which account a person signs in with
+
+`account.read` takes an empty object and answers `{ email }`: the address that the sign-in provider gives for the person who began the call. Use it when an owner names people in your plugin's settings and you have to find out who is who. An address that somebody types into a setting proves nothing. Declare `account.read` in `uses`, with `backendContract` `1.6`.
+
+- `email` is `null` when the provider gives none, or says that it has not verified the one it has.
+- It is about that person alone. There is no way to ask for somebody else's, and a call without a person is answered with the error `denied`.
+- It can change when the person signs in again. Compare it without regard to upper and lower case.
+
+Kiroshi shows an owner that your plugin sees it before they add the plugin.
 
 ### Share data between users
 

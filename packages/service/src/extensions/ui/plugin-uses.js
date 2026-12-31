@@ -4,6 +4,7 @@ const LIST = new Intl.ListFormat("en-GB");
 // Describe the host operations a package can declare, including those without a person.
 const ACCESS = {
   "agent.tools": "Gives agents tools",
+  "account.read": "See the email address that a person signs in with, when they use the plugin",
   "config.read": "Read this plugin's team, personal and owner-only settings",
   "state.read": "Read data for threads, the team or each person",
   "state.write": "Keep data for threads, the team or each person",

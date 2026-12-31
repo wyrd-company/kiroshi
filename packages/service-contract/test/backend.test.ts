@@ -4,7 +4,7 @@ import { it } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { isAgentValue, isApiValue, protocolDefinesHostOperation, validateHostOperationRequest } from "../src/index.ts";
-import type { CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus, StateReadResult, StateWriteResult, ToolCall, ToolDispatch, ToolResult, ToolSettings } from "../src/index.ts";
+import type { AccountRead, AccountReadResult, CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus, StateReadResult, StateWriteResult, ToolCall, ToolDispatch, ToolResult, ToolSettings } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent, layered } = readSchemas();
@@ -13,7 +13,7 @@ const ajv = new Ajv2020({ strict: true });
 ajv.addSchema([api, agent, layered, packages]);
 
 function check(name: string, value: unknown, expected = true) {
-  const schema = name === "KiroshiManifest" ? packages : ["InvocationCaller", "SetupChanged", "ToolSettings", "ToolCall", "ToolDispatch", "ToolResult"].includes(name) ? agent : api;
+  const schema = name === "KiroshiManifest" ? packages : ["AccountRead", "AccountReadResult", "InvocationCaller", "SetupChanged", "ToolSettings", "ToolCall", "ToolDispatch", "ToolResult"].includes(name) ? agent : api;
   const validate = ajv.getSchema(`${schema.$id}#/$defs/${name}`);
   assert.ok(validate);
   assert.equal(validate(value), expected, `${name} ${JSON.stringify(value)}: ${ajv.errorsText(validate.errors)}`);
@@ -75,6 +75,22 @@ const checkSetup: CheckSetup = async ({ settings }) => {
   if (!settings.name) return { name: "Enter your name" };
   return true;
 };
+
+it("lets a backend ask for the sign-in of whoever began the call, and names nobody else", () => {
+  check("AccountRead", { operation: "account.read", input: {} } satisfies AccountRead);
+  for (const input of [{ userId: "other" }, { email: "ben@example.com" }]) {
+    check("AccountRead", { operation: "account.read", input }, false);
+    assert.equal(validateHostOperationRequest("account.read", input, "1.6").ok, false);
+  }
+  for (const version of ["1.5", "1.6"]) {
+    const allowed = version === "1.6";
+    assert.equal(isAgentValue("HostOperationName", "account.read", version), allowed);
+    assert.equal(protocolDefinesHostOperation(version, "account.read"), allowed);
+    assert.equal(validateHostOperationRequest("account.read", {}, version).ok, allowed);
+  }
+  for (const email of ["ana@example.com", null]) check("AccountReadResult", { email } satisfies AccountReadResult);
+  for (const invalid of [{}, { email: "" }, { email: "ana@example.com", name: "Ana" }]) check("AccountReadResult", invalid, false);
+});
 
 it("distinguishes missing settings, whole-form problems and an unavailable check", async () => {
   check("SetupChanged", { operation: "setup.changed", input: {} });

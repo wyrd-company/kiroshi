@@ -1501,8 +1501,8 @@ export type Base64Url = string;
 /** A Subresource Integrity SHA-512 hash, as npm lockfiles record it. */
 export type Integrity = string;
 
-/** A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2. `setup.changed` requires protocol and backend contract 1.6. */
-export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "shared.list", "shared.read", "shared.write", "shared.delete", "thread.read", "thread.command", "connection.call", "plugin.invoke", "setup.changed"] as const;
+/** A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2. `setup.changed` and `account.read` require protocol and backend contract 1.6. */
+export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "shared.list", "shared.read", "shared.write", "shared.delete", "thread.read", "thread.command", "connection.call", "plugin.invoke", "setup.changed", "account.read"] as const;
 export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 
 /** The person, job or trigger behind an operation. A tool call carries its thread separately. */
@@ -1557,6 +1557,17 @@ export interface ToolResult {
 export interface SetupChanged {
   readonly operation: "setup.changed";
   readonly input: Readonly<Record<string, never>>;
+}
+
+/** Backend 1.6 host request for the sign-in of the person who began the call. It names nobody, and is denied without a person. */
+export interface AccountRead {
+  readonly operation: "account.read";
+  readonly input: Readonly<Record<string, never>>;
+}
+
+/** `email` is the address that the sign-in provider gives for the person, or null when it gives none or says that it did not verify the one it has. */
+export interface AccountReadResult {
+  readonly email: string | null;
 }
 
 /** Protocol 1.6 dispatch.caller. The verified thread stays in dispatch.thread. A person ID only accompanies a person's own request or job. */

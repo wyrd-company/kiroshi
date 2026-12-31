@@ -5267,7 +5267,7 @@ export const AGENT_SCHEMA: unknown = {
       "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
     },
     "HostOperationName": {
-      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2. `setup.changed` requires protocol and backend contract 1.6.",
+      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2. `setup.changed` and `account.read` require protocol and backend contract 1.6.",
       "enum": [
         "config.read",
         "state.read",
@@ -5280,7 +5280,8 @@ export const AGENT_SCHEMA: unknown = {
         "thread.command",
         "connection.call",
         "plugin.invoke",
-        "setup.changed"
+        "setup.changed",
+        "account.read"
       ]
     },
     "CallerKind": {
@@ -5456,6 +5457,41 @@ export const AGENT_SCHEMA: unknown = {
       "required": [
         "operation",
         "input"
+      ],
+      "additionalProperties": false
+    },
+    "AccountRead": {
+      "description": "Backend 1.6 host request for the sign-in of the person who began the call. It names nobody, and is denied without a person.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "account.read"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    "AccountReadResult": {
+      "description": "`email` is the address that the sign-in provider gives for the person, or null when it gives none or says that it did not verify the one it has.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      },
+      "required": [
+        "email"
       ],
       "additionalProperties": false
     },

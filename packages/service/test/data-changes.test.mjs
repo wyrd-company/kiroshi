@@ -66,7 +66,7 @@ describe("a plugin's data that several windows show", () => {
         kiroshi: {
           pluginId: PLUGIN,
           hostApi: "^1.0.0",
-          uses: ["state.read", "state.write", "shared.read", "shared.write", "setup.changed", "thread.command", "connection.call:issues", "plugin.invoke"],
+          uses: ["state.read", "state.write", "shared.read", "shared.write", "setup.changed", "account.read", "thread.command", "connection.call:issues", "plugin.invoke"],
           backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.6", operations: ["save", "list", "look"].map(operation), sharedReads: [`${PLUGIN}/v1/list`, `${PLUGIN}/v1/look`] },
         },
       },
@@ -217,6 +217,7 @@ export const resume = (outcome) => steps.length ? next() : [0, outcome];
       ["shared.write", { key: "looked", value: true, expectedRevision: null }],
       ["shared.delete", { key: "board", expectedRevision: 1 }],
       ["setup.changed", {}],
+      ["account.read", {}],
       ["thread.command", { command: "send" }],
       ["connection.call", { connection: "issues", action: "list" }],
       ["plugin.invoke", { operation: `${PLUGIN}/v1/save`, target: { kind: "controller" }, input: write("team", "looked") }],

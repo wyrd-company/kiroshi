@@ -2,6 +2,7 @@
 // - `config.read`: the person's resolved settings for the calling plugin alone, or the team's when no
 //   person began the call, always read on the Controller from the invocation's own user, plugin and
 //   base revision.
+// - `account.read`: the email of the person who began the call, from their sign-in, and nobody else's.
 // - `state.read` / `state.write`: durable state of a plugin for a thread, the team or a person, kept on
 //   the Controller. The plugin names the owner, and the Controller finds which thread or person that is.
 // - `shared.list` / `shared.read` / `shared.write` / `shared.delete`: data every user of the calling
@@ -41,6 +42,7 @@ export function createHostOperations({
   sharedUserName = () => null,
   identity,
   accountOf,
+  verifiedEmail,
   clock = Date.now,
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},
@@ -227,6 +229,11 @@ export function createHostOperations({
         async "setup.changed"({ pluginId, userId }) {
           setupChanged(pluginId, userId);
           return { result: {} };
+        },
+
+        async "account.read"({ userId }) {
+          if (userId === undefined) return sanitizeError("denied", "No person began this call, so there is no sign-in to read.", { reason: "grant_missing" });
+          return { result: { email: verifiedEmail(userId) } };
         },
 
         async "config.read"({ userId, pluginId }) {

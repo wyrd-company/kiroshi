@@ -53,13 +53,14 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
 
   return {
     /** Finds or creates the account for an issuer and subject and opens a new session for it, for the Controller's page when `client` is "page". */
-    signIn({ issuer, subject, name, sharedName = null, email }, { client } = {}) {
+    signIn({ issuer, subject, name, sharedName = null, email, isEmailVerified = true }, { client } = {}) {
       let user = Object.values(users).find((candidate) => candidate.issuer === issuer && candidate.subject === subject);
       if (!user) {
         user = { userId: `user-${randomUUID()}`, issuer, subject, createdAt: new Date(clock()).toISOString() };
         users[user.userId] = user;
       }
       Object.assign(user, { name: name ?? user.name ?? null, sharedName, email: email ?? user.email ?? null });
+      if (email) user.isEmailVerified = isEmailVerified;
       writeRecord(usersFile, users);
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
@@ -157,6 +158,12 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
 
     user(userId) {
       return users[userId] ? publicUser(users[userId]) : null;
+    },
+
+    /** The person's email, unless their provider says that it did not verify it. Then anybody could have entered it. */
+    verifiedEmail(userId) {
+      const { email, isEmailVerified } = users[userId] ?? {};
+      return (isEmailVerified !== false && email) || null;
     },
 
     /** The name other users may see, or `null` when the provider gave none at the user's latest sign-in. */

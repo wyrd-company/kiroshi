@@ -19,7 +19,7 @@ const SERVER = "http://127.0.0.1:45931";
 const THREAD = { environmentId: "env-a", threadId: "thread-1" };
 const OTHER_THREAD = { environmentId: "env-a", threadId: "thread-2" };
 const PLACES = { "the Controller": { kind: "controller" }, "the server's Agent": { kind: "server", environmentId: "env-a" } };
-const USES = ["config.read", "state.read", "state.write", "shared.read", "shared.write", "thread.read", "plugin.invoke", "connection.call:issues"];
+const USES = ["config.read", "account.read", "state.read", "state.write", "shared.read", "shared.write", "thread.read", "plugin.invoke", "connection.call:issues"];
 
 /** A plugin that asks for the host operations of its input one after the other and returns what each answered. */
 function links(scratch, { version = "1.0.0", access = { uses: USES }, backendContract = "1.6" } = {}) {
@@ -255,6 +255,32 @@ describe("a thread that two people and an agent work in", () => {
       for (const name of Object.keys(people)) assert.deepEqual(values(await asPerson(name, [read("person", "width")])), [name]);
       assert.deepEqual(values(await asAgent([read("person", "width"), write("person", "width", 1)])), ["denied/grant_missing", "denied/grant_missing"]);
       assert.deepEqual(values(await asPerson("Ana", [read("person", "width")])), ["Ana"]);
+    });
+
+    test("a person's call learns the email of their own sign-in, and a call without a person learns none", async () => {
+      const ask = { operation: "account.read", input: {} };
+      for (const target of Object.values(PLACES)) {
+        for (const name of Object.keys(people)) {
+          const [own, other] = await asPerson(name, [ask, { operation: "account.read", input: { email: "Ana@example.com" } }], { target, thread: THREAD });
+          assert.deepEqual(own, { result: { email: `${name}@example.com` } });
+          assert.equal(other.error.code, "invalid_input");
+        }
+        const [none] = await asAgent([ask], { target });
+        assert.deepEqual([none.error.code, none.error.reason], ["denied", "grant_missing"]);
+      }
+
+      // A provider that lets people enter any address says that it did not check this one.
+      provider.setUser({ sub: "member-1", name: "Ben", email: "Ana@example.com" });
+      try {
+        for (const [claim, email] of [[false, null], ["false", null], [true, "Ana@example.com"], [undefined, "Ana@example.com"]]) {
+          provider.state.tamper = { email_verified: claim };
+          const session = (await signIn(controller, provider)).done.body.session;
+          const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `verified-${claim}-${typeof claim}`, operation: RUN, target: PLACES["the Controller"], input: { steps: [ask] } } });
+          assert.deepEqual(answersOf({ result: body }), [{ result: { email } }], `${typeof claim} ${claim}`);
+        }
+      } finally {
+        provider.state.tamper = null;
+      }
     });
 
     test("a value names its owner, and only owners that the call has", async () => {

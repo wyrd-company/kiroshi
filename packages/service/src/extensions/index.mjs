@@ -126,6 +126,7 @@ export function createExtensions({
     sharedUserName: accounts.sharedName,
     identity,
     accountOf: accounts.user,
+    verifiedEmail: accounts.verifiedEmail,
     clock,
     log,
   });
