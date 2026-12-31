@@ -217,7 +217,7 @@ function generateContractsReference() {
     "",
     "- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header, except `GET /api/v1/signing-key`, which needs no token. The current version is `1.6`, and the Controller also accepts `1.5`, `1.4`, `1.3`, `1.2`, `1.1` and `1.0`.",
     "- Requests must match the Controller's configured `--origin` host and send either no `Origin` header, `t3code://app`, or the Controller's own origin. Kiroshi never sets cookies or wildcard CORS headers.",
-    "- The event WebSocket at `/ws` expects an initial contract `hello` message carrying the bearer session token before subscribing to `thread` or `availability` streams, to `configuration` changes with API version `1.1` and a user session, or to `plugins`, changes of the installed plugins, with API version `1.3` and a user session.",
+    "- The event WebSocket at `/ws` expects an initial contract `hello` message carrying the bearer session token before subscribing to `thread` or `availability` streams, to `configuration` changes with API version `1.1` and a user session, to `plugins`, changes of the installed plugins, with API version `1.3` and a user session, or to `data`, changes of what plugins keep, with API version `1.6` and a user session.",
     "",
     "## Core API route summary",
     "",

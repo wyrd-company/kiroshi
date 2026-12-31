@@ -38,6 +38,21 @@ export const tools = [{
 }];
 ```
 
-Return the text or JSON value you want the coding agent to read. Finishing without a return value succeeds and sends `null`. If the tool throws, the agent sees a failure message without the exception details.
+Return the text or JSON value you want the coding agent to read. Finishing without a return value succeeds and sends `null`.
+
+Kiroshi checks the arguments against `inputSchema` before it runs your tool. When they are wrong, the agent reads what to correct, such as ``Wrong arguments: `url` is missing.``, and your code does not run. So put every rule you can in the schema.
+
+For everything else, say what is wrong in your own words with `fail`. It ends the call, and the agent reads the message:
+
+```js
+async run({ url }, { kiroshi, fail }) {
+  const saved = await kiroshi("state.read", { owner: "thread", key: "link" });
+  if (saved.value === url) fail("That link is saved already.");
+  await kiroshi("state.write", { owner: "thread", key: "link", value: url });
+  return "Saved";
+}
+```
+
+If the tool throws any other error, the agent sees a general failure message without the details.
 
 This example uses `["agent.tools", "state.write"]`. The second argument to `run` also supplies `thread` and `server`. Use those values wherever you need the identity of the caller. A tool name starts with a lowercase letter and uses lowercase letters and digits with single hyphens between words. Keep it within 48 characters and the full name within 64.

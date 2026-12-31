@@ -395,6 +395,8 @@ export default {
 
 For Controller-bound plugins, pass `target: { kind: "controller" }`. For Agent-bound plugins (such as standalone WebAssembly backends requiring `server-host`), read `activeTargets()` or use the active thread's `environmentId` with `target: { kind: "server", environmentId }`. Whether a backend runs in JavaScript or standalone WebAssembly, frontend contributions call its published operation name identically.
 
+From contract `1.4`, `host.onDataChange?.(of, listener)` tells a view that its plugin's data was written, by anybody. `of` names whose data: `{ owner: "thread", thread }`, `{ owner: "thread" }` for any thread, `{ owner: "team" }` or `{ owner: "person" }`. The listener gets nothing, so call your operation again in it. Fields and `observeDot` have it on their context. [Show changes at once](../../docs/user/author-plugins.md#show-changes-at-once) has an example.
+
 ## Inserting text into the message box
 
 `host.insertComposerText(text, { thread })` puts text at the cursor of the message box beside your contribution and focuses it. It never sends the message and never removes selected text. It arrived with contract version `1.2`: declare `contractVersion: "1.2"`, or declare an earlier version and check that the member exists.

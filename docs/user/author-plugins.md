@@ -190,7 +190,7 @@ An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records wh
 - **Give each thing its own key,** such as `prompt/<id>`. Changes to different keys never conflict.
 - **`shared.list` returns entries in key order, a page at a time.** While `next` is not `null`, pass it as `after` to get the next page.
 - **A delete is final.** Kiroshi keeps no earlier versions. To offer an undo, keep the value and write it again.
-- **Nobody is notified of a change.** Read again when you need the latest.
+- **Open windows hear of each change** and can [read again](#show-changes-at-once).
 
 A key holds up to 128 characters, a value up to 64 KB of JSON, and all of a plugin's shared entries up to 4 MB. A write past a limit fails with `invalid_input`.
 
@@ -207,6 +207,44 @@ export function resume(outcome) {
   return [0, outcome.result];
 }
 ```
+
+### Show changes at once
+
+Several people and an agent can change the same data. With frontend contract `1.4`, a view hears of it and reads again, without asking every few seconds:
+
+```js
+async mount({ element, scope, signal, host }) {
+  const target = { kind: "controller" };
+  const { thread } = scope;
+  let latest = 0;
+  const show = async () => {
+    const asked = ++latest;
+    const { result } = await host.callOperation("example.links/v1/list", { target, thread, input: {}, signal });
+    if (asked === latest) element.textContent = result.links.join(", ");
+  };
+  host.onDataChange?.({ owner: "thread", thread }, () => show().catch(() => {}));
+  await show();
+}
+```
+
+The listener gets no data. It runs when anybody wrote your plugin's data of that owner: a person, an agent, a job or a trigger, in any window, and you too. After your own write you do not have to read. It also runs when the window was offline for a while, because something may have changed meanwhile. A window hears only of what its person may read.
+
+| First argument | When it runs |
+| --- | --- |
+| `{ owner: "thread", thread }` | That thread's data was written. |
+| `{ owner: "thread" }` | Any thread's data was written, for a page or a field about many threads. |
+| `{ owner: "team" }` | The team's data was written, also with `shared.write` or `shared.delete`. |
+| `{ owner: "person" }` | The person's own data was written. |
+
+Every open window reads at the same moment. Your plugin runs four calls at once and 32 more can wait, so with many windows some reads would be refused. List the operations that only read and answer everyone the same, with backend contract `1.6`:
+
+```json
+"backend": {
+  "sharedReads": ["example.links/v1/list"]
+}
+```
+
+Kiroshi then runs `list` once for everybody who asks for the same thread with the same input at the same time. It still checks each person. The run belongs to no person, so it cannot read data of `"owner": "person"`, and `config.read` gives it the team's settings. An operation that writes, or answers each person differently, does not belong in the list.
 
 ### Read a thread and act in it
 
@@ -313,7 +351,7 @@ With frontend contract `1.4`, a `sidebar-page` can add `observeDot({ setDot, sig
 
 From `contractVersion` `1.3` on, a `sidebar-page` declares an `icon` too, and a `thread-field` an `icon`, a `singular` and a `plural`, such as `release` and `releases`. A field's choices can change while the window is open, with `sink.setChoices(choices)`. Pages and fields written for an earlier version keep working, with a general icon. [Opening a page from the sidebar](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#opening-a-page-from-the-sidebar) and [Adding a field to the threads](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#adding-a-field-to-the-threads) have examples.
 
-Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, open your plugin's page in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), read the message box, open your own right panel tab or a project file, show a notification or start a thread with a prompt (also from `1.2`, see [Acting in T3 Code](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#acting-in-t3-code)), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
+Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, hear that your data changed with `host.onDataChange(of, listener)` (from `contractVersion` `1.4`, see [Show changes at once](#show-changes-at-once)), open your plugin's page in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), read the message box, open your own right panel tab or a project file, show a notification or start a thread with a prompt (also from `1.2`, see [Acting in T3 Code](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#acting-in-t3-code)), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
 
 ### Draw a row in thread details
 
