@@ -356,129 +356,12 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
     }
   };
 
-  const contextFor = (current: Observation): FieldContext => {
-    const callOperation = typeof options.callOperation === "function" ? options.callOperation : undefined;
-    const readTargets = typeof options.activeTargets === "function" ? options.activeTargets : undefined;
-    const subscribeTargets = typeof options.onActiveTargetsChange === "function" ? options.onActiveTargetsChange : undefined;
-    const readSettings = typeof options.getSettings === "function" ? options.getSettings : undefined;
-    const subscribeSettings = typeof options.onSettingsChange === "function" ? options.onSettingsChange : undefined;
-    return Object.freeze({
-      threads,
-      ...(registered.signInSignal && { signInSignal: registered.signInSignal }),
-      sink: sinkFor(current),
-      signal: current.controller.signal,
-      ...(callOperation === undefined
-        ? {}
-        : {
-            callOperation<Result = unknown>(operation: string, callOptions: OperationCallOptions): Promise<OperationCallResult<Result>> {
-              if (!isCurrent(current)) {
-                return Promise.reject(Object.assign(new Error("The thread field is no longer active."), { code: "cancelled" }));
-              }
-              const signal = callOptions.signal ? AbortSignal.any([current.controller.signal, callOptions.signal]) : current.controller.signal;
-              try {
-                return Promise.resolve(callOperation<Result>(operation, { ...callOptions, signal }));
-              } catch (error) {
-                raise("host", error);
-                return Promise.reject(error);
-              }
-            },
-          }),
-      ...(readTargets === undefined
-        ? {}
-        : {
-            activeTargets() {
-              if (!isCurrent(current)) return Object.freeze([]);
-              try {
-                return readTargets();
-              } catch (error) {
-                raise("host", error);
-                return Object.freeze([]);
-              }
-            },
-          }),
-      ...(subscribeTargets === undefined
-        ? {}
-        : {
-            onActiveTargetsChange(listener: (targets: readonly ActiveTarget[]) => void) {
-              if (!isCurrent(current) || typeof listener !== "function") return () => {};
-              let unsubscribe: (() => void) | undefined;
-              try {
-                const stop = subscribeTargets((targets) => {
-                  if (!isCurrent(current)) return;
-                  try {
-                    listener(targets);
-                  } catch (error) {
-                    raise("update", error);
-                  }
-                });
-                unsubscribe = typeof stop === "function" ? stop : undefined;
-              } catch (error) {
-                raise("host", error);
-                return () => {};
-              }
-              const cleanup = () => {
-                const stop = unsubscribe;
-                unsubscribe = undefined;
-                if (!stop) return;
-                try {
-                  stop();
-                } catch (error) {
-                  raise("host", error);
-                }
-              };
-              current.controller.signal.addEventListener("abort", cleanup, { once: true });
-              return cleanup;
-            },
-          }),
-      ...(readSettings === undefined
-        ? {}
-        : {
-            getSettings() {
-              if (!isCurrent(current)) return null;
-              try {
-                return readSettings();
-              } catch (error) {
-                raise("host", error);
-                return null;
-              }
-            },
-          }),
-      ...(subscribeSettings === undefined
-        ? {}
-        : {
-            onSettingsChange(listener: (settings: SettingsSnapshot | null) => void) {
-              if (!isCurrent(current) || typeof listener !== "function") return () => {};
-              let unsubscribe: (() => void) | undefined;
-              try {
-                const stop = subscribeSettings((settings) => {
-                  if (!isCurrent(current)) return;
-                  try {
-                    listener(settings);
-                  } catch (error) {
-                    raise("update", error);
-                  }
-                });
-                unsubscribe = typeof stop === "function" ? stop : undefined;
-              } catch (error) {
-                raise("host", error);
-                return () => {};
-              }
-              const cleanup = () => {
-                const stop = unsubscribe;
-                unsubscribe = undefined;
-                if (!stop) return;
-                try {
-                  stop();
-                } catch (error) {
-                  raise("host", error);
-                }
-              };
-              current.controller.signal.addEventListener("abort", cleanup, { once: true });
-              return cleanup;
-            },
-          }),
-    });
-  };
+  const contextFor = (current: Observation): FieldContext => Object.freeze({
+    threads,
+    ...(registered.signInSignal && { signInSignal: registered.signInSignal }),
+    sink: sinkFor(current),
+    ...observerHost(options, current.controller.signal, raise),
+  });
 
   const observe = (): void => {
     const current: Observation = { controller: new AbortController(), live: true, observer: null, timer: undefined };
@@ -605,4 +488,130 @@ export function fieldFilterChoices(hosted: FieldReading, keep: ReadonlySet<strin
 export function fieldKeepsThread(hosted: FieldReading, thread: ThreadRef, leftOut: ReadonlySet<string>): boolean {
   if (hosted.state.status !== "mounted" || !hosted.field.capabilities.includes("filter")) return true;
   return !leftOut.has(fieldFilterKey(hosted.values.get(threadKey(thread))));
+}
+
+/** A field or page dot can use its plugin's operations and subscriptions only while it is observed. */
+export function observerHost(
+  options: Omit<HostFieldOptions, "threads">,
+  lifetime: AbortSignal,
+  raise: (phase: "host" | "update", error: unknown) => void,
+): Omit<FieldContext, "threads" | "sink"> {
+  const callOperation = typeof options.callOperation === "function" ? options.callOperation : undefined;
+  const readTargets = typeof options.activeTargets === "function" ? options.activeTargets : undefined;
+  const subscribeTargets = typeof options.onActiveTargetsChange === "function" ? options.onActiveTargetsChange : undefined;
+  const readSettings = typeof options.getSettings === "function" ? options.getSettings : undefined;
+  const subscribeSettings = typeof options.onSettingsChange === "function" ? options.onSettingsChange : undefined;
+  return Object.freeze({
+    signal: lifetime,
+    ...(callOperation === undefined
+      ? {}
+      : {
+          callOperation<Result = unknown>(operation: string, callOptions: OperationCallOptions): Promise<OperationCallResult<Result>> {
+            if (lifetime.aborted) {
+              return Promise.reject(Object.assign(new Error("The observer is no longer active."), { code: "cancelled" }));
+            }
+            const signal = callOptions.signal ? AbortSignal.any([lifetime, callOptions.signal]) : lifetime;
+            try {
+              return Promise.resolve(callOperation<Result>(operation, { ...callOptions, signal }));
+            } catch (error) {
+              raise("host", error);
+              return Promise.reject(error);
+            }
+          },
+        }),
+    ...(readTargets === undefined
+      ? {}
+      : {
+          activeTargets() {
+            if (lifetime.aborted) return Object.freeze([]);
+            try {
+              return readTargets();
+            } catch (error) {
+              raise("host", error);
+              return Object.freeze([]);
+            }
+          },
+        }),
+    ...(subscribeTargets === undefined
+      ? {}
+      : {
+          onActiveTargetsChange(listener: (targets: readonly ActiveTarget[]) => void) {
+            if (lifetime.aborted || typeof listener !== "function") return () => {};
+            let unsubscribe: (() => void) | undefined;
+            try {
+              const stop = subscribeTargets((targets) => {
+                if (lifetime.aborted) return;
+                try {
+                  listener(targets);
+                } catch (error) {
+                  raise("update", error);
+                }
+              });
+              unsubscribe = typeof stop === "function" ? stop : undefined;
+            } catch (error) {
+              raise("host", error);
+              return () => {};
+            }
+            const cleanup = () => {
+              const stop = unsubscribe;
+              unsubscribe = undefined;
+              if (!stop) return;
+              try {
+                stop();
+              } catch (error) {
+                raise("host", error);
+              }
+            };
+            lifetime.addEventListener("abort", cleanup, { once: true });
+            return cleanup;
+          },
+        }),
+    ...(readSettings === undefined
+      ? {}
+      : {
+          getSettings() {
+            if (lifetime.aborted) return null;
+            try {
+              return readSettings();
+            } catch (error) {
+              raise("host", error);
+              return null;
+            }
+          },
+        }),
+    ...(subscribeSettings === undefined
+      ? {}
+      : {
+          onSettingsChange(listener: (settings: SettingsSnapshot | null) => void) {
+            if (lifetime.aborted || typeof listener !== "function") return () => {};
+            let unsubscribe: (() => void) | undefined;
+            try {
+              const stop = subscribeSettings((settings) => {
+                if (lifetime.aborted) return;
+                try {
+                  listener(settings);
+                } catch (error) {
+                  raise("update", error);
+                }
+              });
+              unsubscribe = typeof stop === "function" ? stop : undefined;
+            } catch (error) {
+              raise("host", error);
+              return () => {};
+            }
+            const cleanup = () => {
+              const stop = unsubscribe;
+              unsubscribe = undefined;
+              if (!stop) return;
+              try {
+                stop();
+              } catch (error) {
+                raise("host", error);
+              }
+            };
+            lifetime.addEventListener("abort", cleanup, { once: true });
+            return cleanup;
+          },
+        }),
+  });
 }
