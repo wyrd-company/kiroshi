@@ -31,7 +31,8 @@ import {
   useKiroshiActivationState,
   usePluginSuspensionReason,
 } from "./activation-react.ts";
-import { HIDDEN_WHEN_EMPTY, useFailureReport } from "./contribution-failures.ts";
+import { observeResize } from "../../lib/observeResize";
+import { useFailureReport } from "./contribution-failures.ts";
 import type { PluginSettingsHostCalls } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
@@ -268,7 +269,7 @@ export function KiroshiDetailsWidgets({
 
   if (widgets.length === 0) return null;
   return (
-    <div className={cn("space-y-2 border-t p-2", HIDDEN_WHEN_EMPTY)} data-kiroshi-details-widgets>
+    <div data-kiroshi-details-widgets>
       {widgets.map((widget) => (
         <DetailsWidget key={widget.qualifiedId} widget={widget} scope={scope} />
       ))}
@@ -277,25 +278,36 @@ export function KiroshiDetailsWidgets({
 }
 
 function DetailsWidget({ widget, scope }: { widget: RegisteredContribution<"thread-details-widget">; scope: ScopeByPoint["thread-details-widget"] }) {
-  const [status, setStatus] = useState<ContributionState["status"]>("mounting");
+  // A plugin can render into a shadow root, or add and remove content after mount.
+  // Keep its width stable while empty and measure only what it and the host notices draw.
+  const content = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => observeResize(content.current!, ([entry]) => {
+    setVisible(entry!.contentRect.height > 0);
+  }), []);
   return (
-    <div hidden={status === "failed"} data-kiroshi-details-widget={widget.qualifiedId}>
-      <ContributionView<"thread-details-widget">
-        quiet
-        contribution={widget}
-        scope={scope}
-        onStateChange={(next) => setStatus(next.status)}
-        onFocusLeave={(element) =>
-          element.ownerDocument
-            .querySelector<HTMLElement>(
-              "[data-thread-details-panel] button:not([disabled])",
-            )
-            ?.focus()
-        }
-      />
+    <div
+      className={cn("px-2", visible && "border-t border-border/65 pt-2 pb-2.5")}
+      data-kiroshi-details-widget={widget.qualifiedId}
+    >
+      <div ref={content} className="mx-px flow-root px-2.5">
+        <ContributionView<"thread-details-widget">
+          quiet
+          contribution={widget}
+          scope={scope}
+          onFocusLeave={(element) =>
+            element.ownerDocument
+              .querySelector<HTMLElement>(
+                "[data-thread-details-panel] button:not([disabled])",
+              )
+              ?.focus()
+          }
+        />
+      </div>
       <button
+        hidden={!visible}
         type="button"
-        className="mt-1 text-xs text-muted-foreground underline"
+        className="mx-px mt-1 px-2.5 text-xs text-muted-foreground underline"
         aria-label={`Hide ${widget.title}`}
         onClick={() => hideWidget(widget)}
       >
