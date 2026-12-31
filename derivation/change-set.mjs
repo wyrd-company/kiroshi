@@ -54,6 +54,22 @@ export default {
       to: "apps/web/src/kiroshi/plugin-uses.d.ts",
     },
     {
+      id: "runtime/choice-label",
+      purpose: "runtime",
+      reason: "Settings and the Controller display declared choices with the same labels.",
+      kind: "add",
+      from: "packages/service/src/extensions/ui/choice-label.js",
+      to: "apps/web/src/kiroshi/choice-label.js",
+    },
+    {
+      id: "runtime/choice-label-types",
+      purpose: "runtime",
+      reason: "Type the shared choice-label function for Settings.",
+      kind: "add",
+      from: "packages/service/src/extensions/ui/choice-label.d.ts",
+      to: "apps/web/src/kiroshi/choice-label.d.ts",
+    },
+    {
       id: "runtime/host",
       purpose: "runtime",
       reason: "Kiroshi's host entry point, retention, name, notice and mark.",
