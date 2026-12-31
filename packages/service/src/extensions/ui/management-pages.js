@@ -218,7 +218,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       return h("li", { class: "item item-server" }, mark("server"), h("div", {},
         h("details", { class: "server-details" }, h("summary", { id: `server-${agent.agentId}` }, h("strong", {}, agent.name)),
           muted(`${agent.agentId} · ${agent.server.environmentId}`), h("code", {}, agent.fingerprint),
-          agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Node ${agent.runtime.node}`),
+          agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi} · Node ${agent.runtime.node}`),
           report && muted(`${agent.connected ? "Last confirmed" : "Before disconnecting"}: ${listed(report) || "no plugins"}`)),
         description && h("p", {}, description), detail && muted(detail),
         agent.ownSession === false && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
