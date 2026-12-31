@@ -127,10 +127,7 @@ async function main() {
     await click(page.getByRole("link", { name: "Settings: Host Monitor" }));
     await sleep(1_200);
     await click(page.getByRole("switch", { name: "Use Host Monitor" }));
-    await page.getByText("Host Monitor wants to").waitFor();
-    await sleep(1_500);
-    await click(page.getByRole("button", { name: "Allow", exact: true }));
-    await page.getByText("You allowed this").waitFor();
+    await page.getByRole("switch", { name: "Use Host Monitor", checked: true }).waitFor();
     await sleep(1_800);
     await click(closeSettings);
     await page.locator("[data-host-monitor]").getByText("studio is").waitFor();

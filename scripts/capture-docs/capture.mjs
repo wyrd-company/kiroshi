@@ -40,13 +40,13 @@ export const PEOPLE = {
   ben: { sub: "ben", name: "Ben Ortiz", email: "ben@example.com" },
 };
 
-/** The team's plugins. `on` lists where a policy runs each, and `allowed` names what Ben allowed it. */
+/** The team's plugins. `on` lists where a policy runs each. */
 const PLUGINS = [
-  { id: "example.identity", directory: guidePackage, on: ["studio"], settings: { signCommits: true, cacheMinutes: 15, cacheLimit: 60 }, allowed: ["config.read"] },
+  { id: "example.identity", directory: guidePackage, on: ["studio"], settings: { signCommits: true, cacheMinutes: 15, cacheLimit: 60 } },
   { id: "northwind.deploy-status", title: "Deploy Status", version: "2.0.0", description: "Shows whether the branch of the open thread is deployed, and where.", access: ["config.read", "thread.read"], on: ["controller"], enabled: false },
-  { id: "acme.host-monitor", title: "Host Monitor", version: "0.1.3", description: "Shows how busy each server is beside your threads: processor, memory and disk.", access: ["state.write"], on: ["build box"], allowed: ["state.write"] },
-  { id: "northwind.issue-links", title: "Issue Links", version: "1.2.1", description: "Turns issue numbers in a conversation into links with the issue's title and state.", access: ["connection.call"], on: ["controller", "build box"], allowed: ["connection.call"] },
-  { id: "acme.standup-notes", title: "Standup Notes", version: "0.0.9", description: "Writes a short summary of what your threads did yesterday.", access: ["thread.read", "state.write"], optional: ["thread.command"], on: ["controller"], settings: { time: "08:30" }, schema: { time: { type: "string", title: "Write it at", description: "When the summary of the day before is ready." } } },
+  { id: "acme.host-monitor", title: "Host Monitor", version: "0.1.3", description: "Shows how busy each server is beside your threads: processor, memory and disk.", access: ["state.write"], on: ["build box"] },
+  { id: "northwind.issue-links", title: "Issue Links", version: "1.2.1", description: "Turns issue numbers in a conversation into links with the issue's title and state.", access: ["connection.call"], on: ["controller", "build box"] },
+  { id: "acme.standup-notes", enabled: false, title: "Standup Notes", version: "0.0.9", description: "Writes a short summary of what your threads did yesterday.", access: ["thread.read", "state.write"], optional: ["thread.command"], on: ["controller"], settings: { time: "08:30" }, schema: { time: { type: "string", title: "Write it at", description: "When the summary of the day before is ready." } } },
 ];
 
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-capture-"));
@@ -78,7 +78,7 @@ function plainPackage({ id, title, version, description, access, optional = [], 
   });
 }
 
-/** A Controller with an owner, a second person, two servers and five plugins: two work, one is off, one waits for a permission and one is offline. */
+/** A Controller with an owner, a second person, two servers and five plugins: two work, two are off and one is offline. */
 export async function startTeam(plugins = PLUGINS) {
   const provider = await startOidcProvider();
   cleanups.push(() => provider.close?.());
@@ -109,12 +109,11 @@ export async function startTeam(plugins = PLUGINS) {
   };
   const base = {};
   /** Installs a plugin, runs it in the named places and turns it on or leaves it off for everyone. */
-  async function install({ id, on, enabled = true, settings = {}, allowed, directory = plainPackage, ...plugin }) {
+  async function install({ id, on, enabled = true, settings = {}, directory = plainPackage, ...plugin }) {
     await installLocalPlugin(controller, sessions.ana, directory({ id, ...plugin }));
     const policy = id.split(".")[1];
     await change({ kind: "policy.put", policy, plugins: [id] });
     for (const place of on) await change({ kind: "binding.create", policy, selector: place === "controller" ? { kind: "controller" } : { kind: "agent", agentId: agents[place].agentId } });
-    if (allowed) await controller.api(`plugins/${id}/grants`, { method: "POST", session: sessions.ben, body: { access: allowed } });
     base[id] = { enabled, settings };
   }
   for (const plugin of plugins) await install(plugin);
@@ -256,7 +255,7 @@ async function main() {
   await page.evaluate(() => (location.hash = "#/settings/plugins"));
   await signInFromSettings(page, team, "ben");
 
-  const waiting = await listed(page, "acme.standup-notes", "Needs permission");
+  const notes = await listed(page, "acme.standup-notes", "Off");
   await listed(page, "acme.host-monitor", "Offline");
   await listed(page, "example.identity", "On");
   await page.mouse.move(700, 5);
@@ -266,11 +265,10 @@ async function main() {
   const click = await showPointer(page);
   await record(page, join(assets, "settings-plugins.gif"), async () => {
     await sleep(1_600);
-    await click(waiting.getByRole("link"));
-    await page.getByText("Standup Notes wants to").waitFor();
-    await sleep(2_000);
-    await click(page.getByRole("button", { name: "Allow", exact: true }));
-    await page.getByText("You allowed this").waitFor();
+    await click(notes.getByRole("link"));
+    const toggle = page.getByRole("switch", { name: "Use Standup Notes" });
+    await click(toggle);
+    await page.getByRole("switch", { name: "Use Standup Notes", checked: true }).waitFor();
     await sleep(1_600);
     await click(page.getByRole("navigation", { name: "Settings breadcrumb" }).getByRole("link", { name: "Plugins" }));
     await listed(page, "acme.standup-notes", "On");
@@ -278,7 +276,7 @@ async function main() {
   });
   await page.evaluate(() => document.getElementById("capture-pointer").remove());
 
-  await team.install({ id: GIT_IDENTITY, directory: () => resolve(values["git-identity"]), on: ["studio"], allowed: ["config.read"] });
+  await team.install({ id: GIT_IDENTITY, directory: () => resolve(values["git-identity"]), on: ["studio"] });
   await team.publish();
   await team.saveOwn("ben", GIT_IDENTITY, DETAILS);
   await (await listed(page, GIT_IDENTITY, "On")).getByRole("link").click();

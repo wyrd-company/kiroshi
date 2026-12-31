@@ -27,7 +27,7 @@ async function main() {
     await page.keyboard.insertText(PUBLIC_KEY);
     await sleep(1_000);
     await picture(page, join(assets, "setup-first.png"));
-    await click(screen.getByRole("button", { name: "Allow and finish" }));
+    await click(screen.getByRole("button", { name: "Finish", exact: true }));
     await screen.waitFor({ state: "detached" });
     await sleep(2_500);
   });

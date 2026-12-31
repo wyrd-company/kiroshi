@@ -86,7 +86,7 @@ export async function startService() {
     controller,
     desktop: { origin: controller.origin, publicKey: loadIdentity(join(scratch, "state")).publicKey },
     signIn: (page, who) => signInFromSettings(page, team, who),
-    /** Adds the plugin. When it is required, everyone fills in what it suggests to ask for. */
+    /** Adds the plugin before the owner chooses the settings people must fill in. */
     async add(use) {
       const { stagedId, places, revision, baseRevision } = await call("plugins/stage", { kind: "local", directory: gitIdentity(scratch) });
       await call("plugins/add", { requestId: "add-git-identity", stagedId, places: "everywhere", use, confirm: places.flatMap(({ exposure }) => (exposure ? [exposure] : [])), expectedRevision: revision, expectedBaseRevision: baseRevision });
@@ -140,6 +140,7 @@ export async function recordSetup(desktop, service, file, beforeFinish) {
   await recordInPlace(desktop, file, async (click) => {
     await sleep(1_500);
     await service.add("required");
+    await service.publish({ required: { [ID]: { settings: ["name", "defaultEmail", "sshPublicKey"], first: false } } });
     const question = page.getByRole("alertdialog");
     await question.getByText("Your team uses Git Identity").waitFor();
     await sleep(3_000);
@@ -150,7 +151,7 @@ export async function recordSetup(desktop, service, file, beforeFinish) {
     await page.keyboard.insertText(PUBLIC_KEY);
     await sleep(1_000);
     await beforeFinish?.();
-    await click(page.getByRole("button", { name: "Allow and finish" }));
+    await click(page.getByRole("button", { name: "Finish", exact: true }));
     await page.getByText("Git Identity is set up").waitFor();
     await sleep(2_500);
     await click(closeSettings(page));
