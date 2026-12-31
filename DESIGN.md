@@ -19,21 +19,21 @@ colors:
   light-text-muted: "#625c69"
 typography:
   title:
-    fontFamily: Inter
+    fontFamily: system-ui, sans-serif
     fontSize: 24px
     fontWeight: 600
   heading:
-    fontFamily: Inter
+    fontFamily: system-ui, sans-serif
     fontSize: 16px
     fontWeight: 600
   body:
-    fontFamily: Inter
+    fontFamily: system-ui, sans-serif
     fontSize: 14px
     fontWeight: 400
     lineHeight: 1.5
 rounded:
-  control: 7px
-  panel: 14px
+  control: 8px
+  panel: 11px
 spacing:
   row-gap: 10px
   panel: 18px
@@ -101,7 +101,7 @@ Semantic colours for working, waiting and failed are apart from the brand. A fai
 
 Inside T3 Code, inherit its font and sizes. A plugin's row has the weight and size of the rows around it, and a value at its end is smaller and muted.
 
-The Controller uses Inter. A page has one title, and a panel one heading.
+The Controller uses the system's font, so its pages load no font. A page has one title, and a panel one heading.
 
 ## Layout
 
