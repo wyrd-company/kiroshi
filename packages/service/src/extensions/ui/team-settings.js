@@ -27,7 +27,11 @@ function comparison(previous, next, plugins) {
     }
   }
   add("Team settings name", before.layer.name, after.layer.name);
-  for (const [key, label] of [["schemas", "Rules"], ["required", "Required"], ["locked", "Same for everyone"], ["owner", "Only for owners"]]) {
+  // A 0.6.1 file can still list setup choices. Publication keeps only which plugins are required.
+  for (const id of keys(before.required, after.required)) {
+    add(`${id}, Required`, Object.hasOwn(before.required, id), Object.hasOwn(after.required, id));
+  }
+  for (const [key, label] of [["schemas", "Rules"], ["locked", "Same for everyone"], ["owner", "Only for owners"]]) {
     for (const id of keys(before[key], after[key])) add(`${id}, ${label}`, before[key][id], after[key][id]);
   }
   return lines;

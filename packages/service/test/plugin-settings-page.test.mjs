@@ -2,6 +2,7 @@
 // small fake DOM against a running Controller: what it asks for, what it sends, what it says is wrong, and
 // what becomes of two owners who save at once.
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import { hintOf, linesOf, problemWith, UNREADABLE } from "../src/extensions/ui/s
 import { world, writePlugin } from "./support/adding.mjs";
 import { OPENBAO_TOKEN, startOpenBao } from "./support/openbao.mjs";
 import { openWindow } from "./support/pages.mjs";
-import { CONTRACT_HEADERS, installLocalPlugin } from "./support/policy-helpers.mjs";
+import { CONTRACT_HEADERS, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 
 const PLUGIN = "example.links";
 const SETTINGS = `/controller/plugins/${PLUGIN}/settings`;
@@ -502,4 +503,91 @@ test("the form accepts exactly what the Controller accepts", () => {
     assert.equal(linesOf(schema, other[schema.type] ?? null).length, 1, "a value of another kind is one line");
   }
   assert.deepEqual(linesOf({ type: "array", items: { type: "object", properties: { name: { type: "string" } } } }, ["a", 2]), ['["a",2]']);
+});
+
+/** An owner imports a JSON file through the Plugins menu, including the Controller's validation and save. */
+async function teamFile(t) {
+  const setup = await start(t);
+  const { controller, owner, base } = setup;
+  const { layer, revision } = await base();
+  layer.plugins[PLUGIN] = { enabled: true, settings: { greeting: "Hello" } };
+  const decisions = {
+    required: { [PLUGIN]: { settings: [], first: true } },
+    locked: { [PLUGIN]: ["greeting"] },
+    owner: { [PLUGIN]: { project: "KIR" } },
+  };
+  const saved = await controller.api("configuration/base", { method: "POST", session: owner, body: { layer, expectedRevision: revision, ...decisions } });
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  const window = await openWindow(t, controller, owner);
+  function review(file) {
+    window.press("Import team settings");
+    window.byId("team-file").files = [new File([JSON.stringify(file)], "settings.json")];
+    window.press("Review changes");
+  }
+  return { ...setup, window, review, decisions, original: await base() };
+}
+
+test("a 0.6.1 list of required settings makes no change and publishes no revision", async (t) => {
+  const { window, review, original, base } = await teamFile(t);
+  const required = { [PLUGIN]: { settings: ["greeting"], first: false } };
+  review({ ...original, required });
+  await window.says("Everyone already has these settings.");
+  assert.equal(window.find("button", "Change for everyone"), undefined);
+  assert.equal(window.sent.some(({ path }) => path === "configuration/base"), false);
+  assert.deepEqual(await base(), original);
+});
+
+test("importing a file without the newer lists keeps requirements, locks and owner values", async (t) => {
+  const { window, review, original, decisions, base } = await teamFile(t);
+  const { layer, schemas } = original;
+  layer.plugins[PLUGIN].settings.greeting = "Welcome";
+  review({ layer, schemas });
+  await window.says("Change for everyone", "Hello", "Welcome");
+  assert.doesNotMatch(document.body.textContent, /Required|Same for everyone|Only for owners/u);
+  window.press("Change for everyone");
+  await waitFor(() => !window.find("button", "Change for everyone"), { label: "the import completes" });
+  const { required, locked, owner, layer: applied } = await base();
+  assert.deepEqual({ required, locked, owner }, decisions);
+  assert.equal(applied.plugins[PLUGIN].settings.greeting, "Welcome");
+});
+
+test("each decision about an unknown plugin is refused before an owner can publish the file", async (t) => {
+  const { window, review, original, decisions, base } = await teamFile(t);
+  for (const [key, values] of Object.entries(decisions)) {
+    review({ ...original, [key]: { "example.unknown": values[PLUGIN] } });
+    await window.says('Plugin "example.unknown" is not installed.');
+    assert.equal(window.find("button", "Change for everyone"), undefined);
+    window.press("Cancel");
+  }
+  assert.deepEqual(await base(), original);
+});
+
+test("a team import cannot replace what another owner saved after the comparison", async (t) => {
+  const { window, review, original, here, controller, base } = await teamFile(t);
+  const session = await here.session(controller, "owner-2", "Bea");
+  const { layer, revision } = original;
+  review({ ...original, layer: { ...layer, name: "Imported name" } });
+  await window.says("Change for everyone", "Imported name");
+  const saved = await controller.api("configuration/base", { method: "POST", session, body: { layer: { ...layer, name: "Bea’s name" }, expectedRevision: revision } });
+  assert.equal(saved.status, 201);
+  window.press("Change for everyone");
+  await window.says("Someone saved other settings.");
+  assert.deepEqual(await base(), saved.body.published);
+});
+
+test("a member exports only the visible team settings", async (t) => {
+  const { here, controller, original } = await teamFile(t);
+  const member = await here.session(controller, "member-1", "Dev");
+  const window = await openWindow(t, controller, member);
+  assert.equal(window.find("button", "Import team settings"), undefined);
+  let download;
+  const create = document.createElement;
+  t.mock.method(document, "createElement", (name) => {
+    const element = create(name);
+    if (name === "a") element.click = () => { download = resolveObjectURL(element.getAttribute("href")); };
+    return element;
+  });
+  window.press("Export team settings");
+  const { layer, schemas, required, locked } = original;
+  assert.deepEqual(JSON.parse(await download.text()), { layer, schemas, required, locked });
 });
