@@ -37,6 +37,10 @@ test("tools-only backend lists and runs async exports with settings, a server, a
   assert.equal((await run({})).outcome, "error");
   writeFileSync(modulePath, 'export const tools = [{name:"add", description:"Save", inputSchema:{type:"object"}, run: () => 1n}];');
   assert.equal((await run({})).error.code, "invalid_reply");
+  for (const [given, said] of [['"In my words."', "In my words."], ["null", "The tool failed."], ["{}", "The tool failed."]]) {
+    writeFileSync(modulePath, `export const tools = [{name:"add", description:"Save", inputSchema:{type:"object"}, run: (_, { fail }) => fail(${given})}];`);
+    assert.deepEqual((await run({})).error, { code: `${pluginId}/failed`, message: said });
+  }
   writeFileSync(modulePath, 'export const tools = [];');
   assert.equal((await run({})).outcome, "error");
   writeFileSync(modulePath, 'export const tools = Array(2).fill({name:"add", description:"Save", inputSchema:{type:"object"}, run: () => 1});');

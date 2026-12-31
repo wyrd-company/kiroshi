@@ -43,7 +43,7 @@ export async function runTool(command, send, nextMessage) {
     return request;
   };
   const fail = (message) => {
-    throw new ToolFailure(message);
+    throw new ToolFailure(typeof message === "string" ? message : "");
   };
   let value;
   try {

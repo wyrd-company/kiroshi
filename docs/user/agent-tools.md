@@ -55,4 +55,4 @@ async run({ url }, { kiroshi, fail }) {
 
 If the tool throws any other error, the agent sees a general failure message without the details.
 
-This example uses `["agent.tools", "state.write"]`. The second argument to `run` also supplies `thread` and `server`. Use those values wherever you need the identity of the caller. A tool name starts with a lowercase letter and uses lowercase letters and digits with single hyphens between words. Keep it within 48 characters and the full name within 64.
+The first example uses `["agent.tools", "state.write"]`, and the one with `fail` also `state.read`. The second argument to `run` also supplies `thread` and `server`. Use those values wherever you need the identity of the caller. A tool name starts with a lowercase letter and uses lowercase letters and digits with single hyphens between words. Keep it within 48 characters and the full name within 64.
