@@ -17,6 +17,7 @@ import {
   type OperationCallOptions,
   type OperationCallResult,
   type SettingsSnapshot,
+  type ThreadRef,
   type UnavailableReason,
 } from "../frontend-extensions/index.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
