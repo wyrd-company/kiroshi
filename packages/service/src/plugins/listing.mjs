@@ -8,6 +8,11 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 
 export const hasKeyword = ({ keywords }) => Array.isArray(keywords) && keywords.includes(KEYWORD);
 
+/** The same public details for a listing, a downloaded package and the installed version. */
+export function disclosureOf({ uses, icon, connections }, { includeConnections = true } = {}) {
+  return { uses, ...(icon && { icon }), ...(includeConnections && connections?.length && { connections: connections.map(({ name, title }) => ({ name, title })) }) };
+}
+
 function plainText(value, length) {
   if (typeof value !== "string") return undefined;
   const text = value.replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, " ").trim().slice(0, length).toWellFormed();
@@ -59,7 +64,7 @@ export function publishedPlugin(source, name, { metadata, version, owner, publis
   const validated = validatePluginManifest(metadata);
   if (!validated.ok) return undefined;
   const { manifest } = validated;
-  const plugin = { source, packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner, uses: manifest.uses, ...(manifest.icon && { icon: manifest.icon }) };
+  const plugin = { source, packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner, ...disclosureOf(manifest) };
   if (!isApiValue("PublishedPlugin", plugin)) return undefined;
   return { ...plugin, ...wordsOf(manifest, metadata.description) };
 }

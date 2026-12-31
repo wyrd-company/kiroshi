@@ -1278,11 +1278,22 @@
       "required": ["source", "packageName", "version", "publishedAt", "pluginId", "owner"],
       "additionalProperties": false
     },
+    "ConnectionTitle": {
+      "description": "API 1.6. The local name and title from the manifest, without any configured address or credential.",
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/OperationName" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 }
+      },
+      "required": ["name", "title"],
+      "additionalProperties": false
+    },
     "PublishedPlugin": {
       "description": "API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest.",
       "type": "object",
       "properties": {
         "uses": { "type": "array", "items": { "$ref": "#/$defs/AccessName" }, "uniqueItems": true },
+        "connections": { "type": "array", "items": { "$ref": "#/$defs/ConnectionTitle" } },
         "icon": { "type": "string", "maxLength": 8192, "pattern": "http://www\\.w3\\.org/2000/svg" },
         "source": { "$ref": "#/$defs/PluginSource" },
         "packageName": { "$ref": "#/$defs/PackageName" },
@@ -1780,6 +1791,7 @@
       "type": "object",
       "properties": {
         "uses": { "type": "array", "items": { "$ref": "#/$defs/AccessName" }, "uniqueItems": true },
+        "connections": { "type": "array", "items": { "$ref": "#/$defs/ConnectionTitle" } },
         "icon": { "type": "string", "maxLength": 8192, "pattern": "http://www\\.w3\\.org/2000/svg" }
       },
       "required": ["uses"],

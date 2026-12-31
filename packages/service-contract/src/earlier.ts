@@ -44,7 +44,7 @@ export interface EarlierPluginCatalog {
   readonly plugins: readonly EarlierPublishedPlugin[];
 }
 
-function earlierPlugin({ uses: _uses, icon: _icon, ...plugin }: PublishedPlugin): EarlierPublishedPlugin {
+function earlierPlugin({ uses: _uses, icon: _icon, connections: _connections, ...plugin }: PublishedPlugin): EarlierPublishedPlugin {
   return plugin;
 }
 

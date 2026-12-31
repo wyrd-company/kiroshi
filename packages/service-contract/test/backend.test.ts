@@ -35,7 +35,10 @@ it("publishes one set of uses, a package icon and the three offers", () => {
   check("KiroshiManifest", { ...manifest, uses: ["state.read", "state.read"] }, false);
   check("KiroshiManifest", { ...manifest, backend: { ...manifest.backend, backendContract: "1.5" } }, false);
   check("KiroshiManifest", { ...manifest, icon: "not an image" }, false);
+  const connection = { name: "tracker", title: "Issue tracker" };
   check("PluginDisclosure", { uses: manifest.uses, icon: manifest.icon });
+  check("PluginDisclosure", { uses: ["connection.call"], connections: [connection] });
+  check("PluginDisclosure", { uses: ["connection.call"], connections: [{ ...connection, credential: true }] }, false);
   for (const use of ["required", "on", "off"] satisfies PluginUse[]) check("PluginUse", use);
 });
 

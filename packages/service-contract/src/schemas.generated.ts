@@ -3200,6 +3200,25 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ConnectionTitle": {
+      "description": "API 1.6. The local name and title from the manifest, without any configured address or credential.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/OperationName"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "required": [
+        "name",
+        "title"
+      ],
+      "additionalProperties": false
+    },
     "PublishedPlugin": {
       "description": "API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest.",
       "type": "object",
@@ -3210,6 +3229,12 @@ export const API_SCHEMA: unknown = {
             "$ref": "#/$defs/AccessName"
           },
           "uniqueItems": true
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectionTitle"
+          }
         },
         "icon": {
           "type": "string",
@@ -4596,6 +4621,12 @@ export const API_SCHEMA: unknown = {
             "$ref": "#/$defs/AccessName"
           },
           "uniqueItems": true
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectionTitle"
+          }
         },
         "icon": {
           "type": "string",

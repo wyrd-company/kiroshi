@@ -1,7 +1,7 @@
 import { acceptsVersion, API_VERSION, API_VERSION_HEADER, comparePackageVersions, definesPluginRequest, isApiValue, catalogIn, stagedPluginIn, stagedUpdateIn } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
-import { wordsOf } from "../plugins/listing.mjs";
+import { disclosureOf, wordsOf } from "../plugins/listing.mjs";
 import { PluginLifecycleError } from "../plugins/manager.mjs";
 import { GITHUB, isNpmPackageName, NPM, NPM_REGISTRY, PackageSourceError, sourceOf } from "../plugins/sources.mjs";
 
@@ -77,8 +77,8 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
 
     const { stagedId, manifest, exposure } = staged;
     // The package is what gets installed, so it says what the plugin is called, whatever its source says of it.
-    const { title: _title, description: _description, uses: _uses, icon: _icon, ...published } = release.plugin;
-    const plugin = { ...published, uses: manifest.uses, ...(manifest.icon && { icon: manifest.icon }), ...wordsOf(manifest, release.metadata.description) };
+    const { title: _title, description: _description, uses: _uses, icon: _icon, connections: _connections, ...published } = release.plugin;
+    const plugin = { ...published, ...disclosureOf(manifest), ...wordsOf(manifest, release.metadata.description) };
     const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
     return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }) };
   }

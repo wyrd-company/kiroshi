@@ -913,9 +913,16 @@ export interface EarlierPublishedPlugin {
   readonly weeklyDownloads?: number;
 }
 
+/** API 1.6. The local name and title from the manifest, without any configured address or credential. */
+export interface ConnectionTitle {
+  readonly name: OperationName;
+  readonly title: string;
+}
+
 /** API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest. */
 export interface PublishedPlugin {
   readonly uses: readonly AccessName[];
+  readonly connections?: readonly ConnectionTitle[];
   readonly icon?: string;
   readonly source: PluginSource;
   readonly packageName: PackageName;
@@ -1324,6 +1331,7 @@ export type PluginUse = "required" | "on" | "off";
 /** API 1.6. Present on each catalogue, staged and installed plugin. Show agent.tools as Gives agents tools. Compare uses with the installed list to show new access on update. */
 export interface PluginDisclosure {
   readonly uses: readonly AccessName[];
+  readonly connections?: readonly ConnectionTitle[];
   readonly icon?: string;
 }
 

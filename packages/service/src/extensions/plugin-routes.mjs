@@ -5,6 +5,7 @@ import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availa
 
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
+import { disclosureOf } from "../plugins/listing.mjs";
 import { createAdapterRoutes } from "./adapter-routes.mjs";
 import { createCatalogApi } from "./catalog-api.mjs";
 import { filterUsableToolOperations } from "./mcp.mjs";
@@ -230,8 +231,7 @@ export function createPluginRoutes({
             hasFrontend: Boolean(manifest.frontend),
             requirements: manifest.requirements,
             use: configuration.use(entry.pluginId),
-            uses: manifest.uses,
-            ...(manifest.icon && { icon: manifest.icon }),
+            ...disclosureOf(manifest, { includeConnections: acceptsVersion(request.headers[VERSION_HEADER] ?? "1.0", "1.6") }),
             // Remove this projection when Settings reads uses. Empty lists hide its old permission controls.
             ...(!request.headers[VERSION_HEADER] && { access: { required: [], optional: [] }, userGrants: [] }),
             configuration: manifest.configuration ? visibleConfigurationSchema(manifest.configuration, user.owner === true) : null,
