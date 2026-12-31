@@ -50,25 +50,29 @@ export function sourceName(source) {
 // Describe the host operations a package can declare, including those without a person.
 const ACCESS = {
   "agent.tools": "Gives agents tools",
-  "config.read": "Read team and personal settings for this plugin",
+  "config.read": "Read this plugin's team, personal and owner-only settings",
   "state.read": "Read data it saved for a thread, the team or a person",
   "state.write": "Save data for a thread, the team or a person",
-  "shared.read": "Read shared data and who last changed it",
-  "shared.write": "Add, change and delete shared data",
-  "thread.read": "Read the thread you use it in",
-  "thread.command": "Act in the thread you use it in",
-  "message.check": "See when you send a message, and hold it back. Kiroshi does not give it the message",
-  "connection.call": "Call an external service",
+  "shared.list": "List data shared by everyone who uses this plugin",
+  "shared.read": "Read data shared by everyone who uses this plugin and see who last changed it",
+  "shared.write": "Add, change and delete data shared by everyone who uses this plugin",
+  "shared.delete": "Delete data shared by everyone who uses this plugin",
+  "secret.read": "Read secrets this plugin saved for a person",
+  "secret.write": "Save and delete secrets for a person",
+  "secret.delete": "Delete secrets this plugin saved for a person",
+  "thread.read": "Read the thread it runs in",
+  "thread.command": "Run commands in the thread it runs in",
+  "message.check": "See which thread and model a message goes to and hold it back before sending, without seeing its text",
+  "connection.call": "Call an external service set up for this plugin",
   "plugin.invoke": "Run another plugin",
-  "shared.list": "List shared entries",
-  "shared.delete": "Delete shared entries",
+  "setup.changed": "Ask Kiroshi to check again whether setup is complete",
 };
 
 export function accessText(access, pluginId) {
   if (access === `plugin.invoke:${pluginId}`) return "Run another part of this plugin";
-  if (access === "plugin.invoke") return "Run any plugin you use";
+  if (access === "plugin.invoke") return "Run any available plugin";
   const [name, ...scope] = access.split(":");
-  return `${ACCESS[name] ?? `Uses a capability named “${name}”`}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
+  return `${ACCESS[name] ?? `The publisher lists “${name}”, which Kiroshi does not recognize`}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
 }
 
 export const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);

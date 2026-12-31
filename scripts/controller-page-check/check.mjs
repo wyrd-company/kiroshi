@@ -397,7 +397,7 @@ async function updates(world, ana) {
   await ana.shoot("update-no-npm");
   world.npm.setDown(false);
   await ana.press("button", "Try again", "Closed issues are struck through.");
-  record("the update names the new use before installation", await ana.evaluate(`document.querySelector(".changes").innerText.includes("New: Read the thread you use it in")`));
+  record("the update names the new use before installation", await ana.evaluate(`document.querySelector(".changes").innerText.includes("New: Read the thread it runs in")`));
   await ana.shoot("update");
   await recordWalk(ana, "updating", [`${origin}/controller`, "3 updates are available"], async (press) => {
     await press('a[href$="northwind.issue-links/update"]', "What's new");

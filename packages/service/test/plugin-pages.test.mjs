@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { HOST_OPERATIONS } from "@wyrd-company/kiroshi-service-contract";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createControllerUi } from "../src/extensions/controller-ui.mjs";
 import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
@@ -21,10 +22,14 @@ const TITLES = { configuration: { title: "Link Titles", description: "Shows what
 const LISTED = "/controller/plugins/add/npm/@example/kiroshi-links";
 
 test("owners see agent tools and the distinction between calls to this plugin and to another one", () => {
+  for (const name of [...HOST_OPERATIONS, "setup.changed", "message.check", "agent.tools"]) {
+    assert.ok(!accessText(name, PLUGIN).includes(name), `Explain ${name} in words`);
+  }
+  assert.equal(accessText("connection.call:issues", PLUGIN), "Call an external service set up for this plugin (issues)");
   assert.equal(accessText("agent.tools", PLUGIN), "Gives agents tools");
   assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");
-  assert.equal(accessText("plugin.invoke", PLUGIN), "Run any plugin you use");
+  assert.equal(accessText("plugin.invoke", PLUGIN), "Run any available plugin");
 });
 
 const publish = (npm, here, options = {}, listing = {}) => npm.publish(writePlugin(here.scratch, "1.0.0", { keywords: ["kiroshi-plugin"], ...options, manifest: { ...TITLES, ...options.manifest } }), listing);
@@ -46,12 +51,12 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await window.follow("Add plugin");
   await window.says("Link Titles", "Shows what a link leads to.", "example", "Built from github.com/example/links", "1.0.0, 2 days ago", "1,240 downloads a week");
   const checkImage = () => assert.equal(window.find("img", "").attributes.src, `data:image/svg+xml,${encodeURIComponent(icon)}`);
-  await window.says("Gives agents tools", "Read team and personal settings for this plugin");
+  await window.says("Gives agents tools", "Read this plugin's team, personal and owner-only settings");
   checkImage();
   await window.follow("View");
   await window.says("What it uses", "Gives agents tools");
   checkImage();
-  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read team and personal settings for this plugin", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
+  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read this plugin's team, personal and owner-only settings", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
   assert.doesNotMatch(window.text(), /In T3 Code, it can/u, "it has no part there");
 
   assert.ok(window.byId("use-off").checked);
@@ -104,9 +109,9 @@ test("adding a required plugin without required settings leaves everyone finishe
   await window.says("Who uses it");
   window.byId("use-required").choose();
   window.press("Add Link Titles");
-  await window.says("Link Titles is added", "If it needs setup, T3 Code asks people to finish it when they open the app.");
-  assert.doesNotMatch(window.text(), /Until they have/u);
-  await window.follow("Review setup");
+  await window.says("Link Titles is added", "It is on for everyone and nobody can turn it off.");
+  assert.doesNotMatch(window.text(), /Until they have|Check who is ready/u);
+  await window.follow("People");
   await window.says("Finished");
 });
 
