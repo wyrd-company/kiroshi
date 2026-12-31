@@ -223,13 +223,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         about,
         h("div", {}, USES[plugin.use][0], h("span", { class: "muted" }, peopleOf(plugin))),
         h("div", {}, tone(kind, label), detail && h("span", { class: "muted" }, detail)),
-        h(
-          "div",
-          { class: "item-end" },
-          plugin.update
-            ? h("a", { class: "btn", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`))
-            : h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open", h("span", { class: "visually-hidden" }, ` ${name}`)),
-        ),
+        plugin.update && h("a", { class: "btn", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`)),
+        icon("next"),
       );
     };
     const content = () => {

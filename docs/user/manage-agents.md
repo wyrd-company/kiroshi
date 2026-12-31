@@ -30,7 +30,7 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 1. As a service owner, open **Servers** on the Controller. Requests to join appear at the top, with the fingerprint of each Agent.
 2. Compare the fingerprint with the one the Agent printed where it runs. Reject requests you do not recognize. Anyone who can reach the Controller can ask to join using any server name.
 3. Select **Approve** next to the server name. Review which plugins will run on the server and what their code can read. If the request replaces an Agent, approving it also ends the old Agent's pairings, and T3 Code connects the people who use it again.
-4. Select **Approve server**. The Agent can confirm its server through its own session before anyone pairs. If **Not paired yet** stays on the page, check the Agent's local access. When the Agent shares only the network, a person can still [connect through a plugin](use-plugins.md#when-a-server-cannot-be-connected).
+4. Select **Approve server**. The Agent can confirm its server through its own session before anyone pairs. **Ready for plugins** means no plugin needs this server yet. Select the server row to see its fingerprint and runtime. If **Not paired yet** stays on the page, check the Agent's local access. When the Agent shares only the network, a person can still [connect through a plugin](use-plugins.md#when-a-server-cannot-be-connected).
 
 ![Servers with a waiting request at the top and the fingerprint to compare](assets/controller-servers.png)
 

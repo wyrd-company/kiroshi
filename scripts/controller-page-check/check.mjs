@@ -398,6 +398,14 @@ async function updates(world, ana) {
   await go("/controller", "3 updates are available");
   record("an open page says that updates are there without a reload", true);
   await ana.shoot("start-updates");
+  record("the plugin row opens the plugin and its update link opens the update", await ana.evaluate(`(() => {
+    const row = document.querySelector(".item-installed");
+    row.scrollIntoView({ block: "center" });
+    const { left, top } = row.getBoundingClientRect();
+    const update = row.querySelector(".btn").getBoundingClientRect();
+    return document.elementFromPoint(left + 5, top + 5).closest("a") === row.querySelector("h2 a") &&
+      document.elementFromPoint(update.left + 5, update.top + 5).closest("a") === row.querySelector(".btn");
+  })()`));
   await go("/controller/plugins/northwind.issue-links", "1.3.0 is available");
   await ana.shoot("plugin-update-available");
   await ana.press("link", "Versions", "Newest");
@@ -917,7 +925,17 @@ async function places(world, ana) {
   record("the returning request shows the same fingerprint", await evaluate(`document.querySelector("dialog code").textContent === ${JSON.stringify(waiting.fingerprint)}`));
   await dialog("returned");
   await press("button", "Approve server", "Approved lab-pc");
-  await settled("Not paired yet");
+  await settled("Ready for plugins");
+  record("a server without plugins is ready and its row opens the details", await evaluate(`(() => {
+    const row = [...document.querySelectorAll(".item-server")].find(item => item.innerText.includes("lab-pc"));
+    row.scrollIntoView({ block: "center" });
+    const { left, top } = row.getBoundingClientRect();
+    const target = document.elementFromPoint(left + 5, top + 5);
+    target.click();
+    const opened = row.querySelector(".server-details").open;
+    target.click();
+    return opened && !row.querySelector(".server-details").open && !row.innerText.includes("Not paired yet");
+  })()`));
   await shoot("approved");
   await click("details.panel summary");
   await settled("Mark revoked on server");

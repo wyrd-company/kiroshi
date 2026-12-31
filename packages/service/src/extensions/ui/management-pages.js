@@ -207,22 +207,23 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     });
     const serverRow = (agent) => {
       const assigned = installed.plugins.filter(({ assignedTargets }) => assignedTargets.some(({ target }) => target.kind === "agent" && target.agentId === agent.agentId));
-      const state = agent.ready ? { tone: "success", label: "Connected" } : placeState({ reason: agent.reason });
-      const description = assigned.length ? listed(assigned.map(nameOf).sort((a, b) => a.localeCompare(b))) : "No plugins run here";
-      const detail = agent.reason === "server_unconfirmed" ? "It connects by itself when somebody who uses a plugin here opens T3 Code with this server." : state.detail;
+      const idle = !assigned.length && agent.reason === "server_unconfirmed";
+      const state = idle ? { tone: "neutral", label: "Ready for plugins" } : agent.ready ? { tone: "success", label: "Connected" } : placeState({ reason: agent.reason });
+      const description = assigned.length ? listed(assigned.map(nameOf).sort((a, b) => a.localeCompare(b))) : idle ? null : "No plugins run here";
+      const detail = !idle && agent.reason === "server_unconfirmed" ? "It connects by itself when somebody who uses a plugin here opens T3 Code with this server." : state.detail;
       const actions = isOwner() && menu(`more-${agent.agentId}`, `More for ${agent.name}`, [
         ["Groups…", () => groups(agent)], ["Remove…", () => forget(agent, assigned)],
       ]);
       const report = agent.acknowledged?.active.map(({ pluginId, version }) => `${pluginId} ${version}`);
-      return h("li", { class: "item" }, mark("server"), h("div", {},
-        h("details", {}, h("summary", { id: `server-${agent.agentId}` }, h("strong", {}, agent.name)),
+      return h("li", { class: "item item-server" }, mark("server"), h("div", {},
+        h("details", { class: "server-details" }, h("summary", { id: `server-${agent.agentId}` }, h("strong", {}, agent.name)),
           muted(`${agent.agentId} · ${agent.server.environmentId}`), h("code", {}, agent.fingerprint),
           agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Node ${agent.runtime.node}`),
           report && muted(`${agent.connected ? "Last confirmed" : "Before disconnecting"}: ${listed(report) || "no plugins"}`)),
-        h("p", {}, description), detail && muted(detail),
+        description && h("p", {}, description), detail && muted(detail),
         agent.ownSession === false && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
           h("a", { href: "https://wyrd.foo/docs/kiroshi/agent-tools#on-the-server", target: "_blank", rel: "noopener noreferrer" }, "How to enable tools")])),
-        h("div", { class: "actions" }, agent.tags.length > 0 && h("span", { class: "muted" }, listed(agent.tags)), tone(state.tone, state.label), actions));
+        h("div", { class: "actions" }, agent.tags.length > 0 && h("span", { class: "muted" }, listed(agent.tags)), idle ? h("span", { class: "muted" }, state.label) : tone(state.tone, state.label), actions), icon("next"));
     };
     const rejected = requests.length > 0 && h("section", { class: "stack" }, h("h2", {}, "Rejected requests"),
       list(requests.map((agent) => h("li", { class: "item" }, mark("server"), h("div", {}, h("strong", {}, agent.name), muted(agent.fingerprint)),

@@ -10,7 +10,7 @@ Service owners add plugins, choose where they run, and publish versioned team ba
 
 ## Open the Controller's page
 
-Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. **Servers** shows their connections, **People** shows who has signed in, and **Activity** records what owners changed. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
+Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. Select a row to open that plugin, or choose **Update to** to review a newer version. **Servers** shows their connections, **People** shows who has signed in, and **Activity** records what owners changed. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
 
 The bottom of the page shows your Controller's version. Choose **Raise an issue** to open a new GitHub issue with the version already filled in.
 
