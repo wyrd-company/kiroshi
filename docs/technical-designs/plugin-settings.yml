@@ -48,13 +48,13 @@ proposed-design:
 
     `Settings → About → Legal` keeps the mandatory `kiroshi-notice` row that names the unofficial build. When `/kiroshi-config.json` is absent, every anchor renders nothing, and each stock view renders as upstream does.
   plugin-list: |-
-    `Settings → Plugins` lists each installed plugin, and each plugin the person's configuration names, as one row: icon, title, one sentence, state and one button that opens its page. Plugins that need something from the person come first, then the others by title. The sentence says what is wrong when something is, and otherwise what the plugin does.
+    `Settings → Plugins` lists each installed plugin, and each plugin the person's configuration names, as a link with its icon, title, one sentence and a trailing arrow. An initial stands in for a missing or unreadable image. The state appears only when it differs from **On**. Plugins that need something from the person come first, then the others by title. The sentence says what is wrong when something is, and otherwise what the plugin does.
 
     A plugin shows the first state that applies:
 
-    | State | When | Button |
+    | State | When | Link name before the title |
     | --- | --- | --- |
-    | Set up needed | The plugin is on and its check asks for changes or has no answer | **Set up** |
+    | Set up needed | A required plugin needs setup before the person can use T3 Code | **Set up** |
     | Off | The person turned it off, or never turned it on | **Settings** |
     | Not installed | The person's configuration names a plugin that the owner has not installed | **Settings** |
     | Connecting | It runs only on T3 Code servers to which Kiroshi is [being connected](service-roles.yml) | **Settings** |
@@ -70,7 +70,7 @@ proposed-design:
 
     Below the list the account row shows whose session this is and offers **Sign out**. Owners also get **Manage plugins** and notice of available updates here and on the Controller. With no installed plugins the list says who can add one.
   plugin-page: >-
-    The page shows the [plugin icon](plugin-package-lifecycle.yml), title, a single switch or **Required by your team**, its setup answer, settings, [visibility switches](frontend-extension-runtime.yml), version and target status. Kiroshi draws it even if the plugin is off, offline or broken. Failed widgets and fields leave their reason and retry action here. A user-opened tab, popup or page shows its own failure in place. Plugins open Settings with `host.openSettings()`.
+    The page shows the [plugin icon](plugin-package-lifecycle.yml), title, a single switch or **Required by your team**, its setup answer, settings, what it uses in the Controller’s words, [visibility switches](frontend-extension-runtime.yml), version and target status. Kiroshi draws it even if the plugin is off, offline or broken. Failed widgets and fields leave their reason and retry action here. A user-opened tab, popup or page shows its own failure in place. Plugins open Settings with `host.openSettings()`.
   required-setup: |-
     The Controller calls the optional JavaScript export `checkSetup({ settings, owner })` of the pinned backend in a bounded worker, even with only server placements or no Agent online. It receives the person's resolved settings and the plugin's owner settings as for `config.read`. The check is independent of the target health operation `backend.check`. No export means ready, including for 0.6 packages, frontend-only packages and Wasm backends.
 

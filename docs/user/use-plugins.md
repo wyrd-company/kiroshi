@@ -47,12 +47,13 @@ Type the code only in a T3 Code window where you started signing in yourself. If
 
 ## Find out what a plugin needs
 
-The list shows every installed plugin. Those that wait for something from you come first and have a **Set up** button, and the others follow by name. The sentence under a name says what is wrong, or what the plugin does when nothing is. A dot beside **Plugins** in the navigation of Settings says that a plugin waits for you.
+Choose a row in **Settings → Plugins** to open that plugin. Look for its icon or, for a plugin without one, its initial. A row normally says what the plugin does. When something goes wrong, it says what happened instead. Plugins with settings to repair come first.
+
+If you own the service, **Update** marks a plugin with a newer version. Open its page and choose **Review update** under **About** to see what changed on the Controller.
 
 | State | Meaning | What to do |
 | --- | --- | --- |
-| Set up needed | Your team requires it, and it needs details from you | Choose **Set up**. See [Set up a plugin that your team requires](#set-up-a-plugin-that-your-team-requires) |
-| On | The plugin works for you. The sentence names a server where it does not, because the server is offline or not connected, or a widget or thread field that failed in this window | For a failed widget or field, choose **Try again** on the plugin's page. For a server, its page says what helps |
+| Set up needed | Your team requires the plugin and it needs details from you | See [Set up a plugin that your team requires](#set-up-a-plugin-that-your-team-requires) |
 | Connecting | It runs only on a T3 Code server that Kiroshi is being connected to now | Nothing. It takes a moment |
 | Not connected | It runs only on a T3 Code server that Kiroshi could not be connected to | See [Plugins that run on your T3 Code servers](#plugins-that-run-on-your-t3-code-servers) |
 | Waiting for approval | It runs only on a T3 Code server that a service owner has not approved yet | Ask a service owner. The server is connected by itself after that |
@@ -103,7 +104,9 @@ A thread in its own window is covered as well and tells you whether to sign in o
 
 Open a plugin from the list and use the switch at the top of its page. Your team may already have turned it on for you. A plugin that your team requires says **Required by your team** there instead.
 
-When a service owner adds or updates a plugin, they accept what it declares for everyone who uses it. There is no separate approval. An **Optional** plugin starts off. **On by default** means it starts on and you can turn it off. Only a **Required** plugin stays on for everyone.
+If a plugin you can switch off finds a problem with your settings, its page tells you what to fix. You can keep working in T3 Code. If the plugin did not answer, choose **Try again**.
+
+**What it uses** lists what the plugin can do. When a service owner adds or updates a plugin, they accept what it declares for everyone who uses it. There is no separate approval. An **Optional** plugin starts off. **On by default** means it starts on and you can turn it off. Only a **Required** plugin stays on for everyone.
 
 **Upgrading from 0.6.1** keeps your switches and settings. A plugin that is on for everyone now works for you even if you never allowed it. If you refused an optional permission and the plugin is on for you, it can now use that permission. Turn the plugin off if you do not want it to run. To work without Kiroshi, choose **Restore Bundled Frontend** in Desktop.
 
@@ -193,7 +196,7 @@ In a thread that was stopped at a limit, a plugin's choices can stand where T3 C
 
 Most changes save at once. For a setting only you can set, the plugin may start with your name or email **From your sign-in.** Review or edit those details and choose **Save changes** to keep them.
 
-- **Set by your team** marks a setting your team locked. The value appears as text.
+- **Set by your team** marks a setting your team locked. You see the same words as in the list of choices. Only a service owner can change it.
 - **Your team's choice** marks a value you can change. When it says **Changed by you**, choose **Undo my change** to return to the team's choice. **Reset to team defaults** returns the whole plugin, its switch included.
 - Some settings take several lines, rows of two entries, or groups of fields. Use **Add an entry** or **Add an item** to extend those lists. Fill in the new item and choose **Save changes** to keep it.
 - When a value is refused, the page keeps it as a draft and shows what to correct beside the setting. Correct it and choose **Save changes**, or choose **Discard draft**.
