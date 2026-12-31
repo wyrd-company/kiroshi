@@ -758,10 +758,10 @@ test("host retains suspended contribution display metadata on revocation and act
   probeView.dispose();
 });
 
-async function signInPlugin(t) {
+async function signInPlugin(t, icon) {
   const { createLiveActivation, getKiroshiRegistry, subscribeKiroshiRegistry, fe, fakeContainer } = await loadActivationHarness(t);
   const pluginId = "example.notes";
-  const plugin = { pluginId, version: "1.0.0", integrity: "notes", activeTargets: [], grants: { granted: ["message.check"] } };
+  const plugin = { pluginId, icon, version: "1.0.0", integrity: "notes", activeTargets: [], grants: { granted: ["message.check"] } };
   const service = { online: true, enabled: true, configured: true, user: { userId: "alice" } };
   const mounts = [];
   const settings = [];
@@ -777,6 +777,7 @@ async function signInPlugin(t) {
           host.onSettingsChange((value) => settings.push(value));
         },
       },
+      { point: "right-panel-tab", id: "panel", title: "Notes", mount() {} },
       {
         point: "thread-field", id: "flag", title: "Flag", valueType: "text", capabilities: ["display"],
         icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>', singular: "flag", plural: "flags",
@@ -894,6 +895,23 @@ test("plugin sign-in survives settings refresh, reconnect and remount across all
   assert.notEqual(mounts.at(-1).host.signInSignal, host.signInSignal, "same person, new session");
   activation.close();
   assert.equal(mounts.at(-1).host.signInSignal.aborted, true);
+});
+
+test("a panel tab inherits the package icon and the new sign-in signal after an account change", async (t) => {
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>';
+  const { activation, service, getKiroshiRegistry, mounts } = await signInPlugin(t, icon);
+  const tab = () => getKiroshiRegistry().find("right-panel-tab", "example.notes", "panel");
+  assert.equal(await activation.setSession("first"), true);
+  const first = tab();
+  assert.equal(first.icon, icon);
+  service.user = { userId: "bob" };
+  assert.equal(await activation.setSession("second"), true);
+  const second = tab();
+  assert.equal(second.icon, icon);
+  assert.equal(first.signInSignal.aborted, true);
+  assert.notEqual(second.signInSignal, first.signInSignal);
+  assert.equal(second.signInSignal, mounts[1].host.signInSignal);
+  assert.equal(second.signInSignal.aborted, false);
 });
 
 test("plugin sign-in ends when activation changes accounts or the Controller ends the session", async (t) => {
