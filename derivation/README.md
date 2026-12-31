@@ -156,7 +156,7 @@ When the screen that comes before everything else changes, do the same with [`se
 
 [`web/kiroshi/servers.tsx`](web/kiroshi/servers.tsx) tells Kiroshi's runtime which T3 Code servers this window has, and makes the pairing link for one that a plugin of the signed-in person waits for. It stands beside the question about the account in `__root.tsx`, draws nothing, and is the only file that uses the person's own access to a server: it calls the stock `createPairingCredential` command once for each link. [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) asks the Controller which servers wait, decides when to try, and sends the link. The [service roles](../docs/technical-designs/service-roles.yml) `connecting-servers` section gives the rules.
 
-`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and writes the recording of the user documentation. It takes the same options as `capture.mjs` above, except `--git-identity`:
+`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and records the result. It takes the same options as `capture.mjs` above, except `--git-identity`:
 
 ```sh
 node scripts/capture-docs/connect-server.mjs --build <out>
@@ -250,7 +250,7 @@ The [composer edits](composer-changes.mjs) add `refuses` and `insertTextAtCursor
 
 | File | Holds |
 | --- | --- |
-| [`web/sidebar/views.tsx`](web/sidebar/views.tsx) | The widgets after the stock navigation, and the page a plugin's icon opens |
+| [`web/sidebar/views.tsx`](web/sidebar/views.tsx) | The page a plugin's icon opens |
 | [`web/sidebar/PageIcons.tsx`](web/sidebar/PageIcons.tsx) | The icons in the footer's row, and the menu for those that do not fit |
 | [`web/sidebar/fields.tsx`](web/sidebar/fields.tsx) | The fields that run, what the user chose, and the filter and groups that follow from it |
 | [`web/sidebar/FieldMenu.tsx`](web/sidebar/FieldMenu.tsx) | The sections in the filter menu and the chips below the search. They copy the look of the stock `SidebarEnvironmentFilter.tsx` and of the chip for chosen projects, so compare them when a new release changes either |
@@ -266,4 +266,4 @@ VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/sidebar/pictures.brows
 
 They are in `src/kiroshi/sidebar/pictures/` of that checkout.
 
-The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output, which has the example plugin and a widget. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing sidebar, page or field hook reports its extension point and upstream file.
+The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output, which has the example plugin and a retired widget that must stay absent. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing page or field hook reports its extension point and upstream file.

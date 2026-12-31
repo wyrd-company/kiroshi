@@ -21,7 +21,7 @@ const { values } = parseArgs({ strict: false, options: { build: { type: "string"
 const ID = "acme.host-monitor";
 export const MESSAGE = "Make the shop's front page load faster on phones";
 
-/** A plugin that needs the server: it shows in the sidebar how busy the machine beside its backend is. */
+/** A plugin that needs the server: it shows in thread details how busy the machine beside its backend is. */
 function hostMonitor(scratch) {
   const kiroshi = {
     pluginId: ID,
@@ -50,7 +50,7 @@ export const resume = (outcome) => [0, outcome];
   const timer = setInterval(read, 5000);
   return { dispose: () => clearInterval(timer) };
 }
-export default { pluginId: "${ID}", contractVersion: "1.1", contributions: [{ point: "sidebar-widget", id: "load", title: "Host Monitor", mount }] };
+export default { pluginId: "${ID}", contractVersion: "1.1", contributions: [{ point: "thread-details-widget", id: "load", title: "Host Monitor", mount }] };
 `,
   });
 }

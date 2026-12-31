@@ -285,7 +285,6 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 
 | Point | Placement | Context |
 | --- | --- | --- |
-| `sidebar-widget` | Stacked in the Kiroshi sidebar region | `activeThread`, `activeProject` |
 | `sidebar-page` | Icon in the sidebar's row of icons, opening `/kiroshi/<pluginId>/<pageId>` | `location` (`path`, `search`) |
 | `thread-details-widget` | Block inside the thread details card | `thread`, `project`, `isServerThread` |
 | `right-panel-tab` | Tab in the right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` |
@@ -295,6 +294,10 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | `message-check` | An answer for each message the user sends, and choices above the message box | `thread`, `project`, `isServerThread`, `limitReached`, `message` |
 
 From `contractVersion` `1.4`, a `right-panel-tab` can supply a standalone SVG `icon` and ask for a `letter`, such as `"K"`. The icon appears in both surface lists and on the tab. If you omit it, Kiroshi uses the package icon or a puzzle piece. Choose a letter from A to Z. T3 Code keeps its letters, then the first surface in plugin order gets each remaining letter. A surface without a shortcut still opens by name.
+
+Kiroshi uses each contribution’s title for its switch under **Where it shows** in **Settings → Plugins**. Keep the ID stable so a person’s choice survives an update. With contract `1.4`, set `startsHidden: true` to show a place only after someone switches it on. Settings sections and message checks have no visibility switch.
+
+Kiroshi ignores `sidebar-widget` in bundles through contract `1.3` and loads their other contributions. Remove it before moving to `1.4`.
 
 `composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or later. `message-check` needs `1.3` and the access `message.check`, as [Check a message before it is sent](check-messages.md) describes. The other points accept `1.0` to `1.4`.
 

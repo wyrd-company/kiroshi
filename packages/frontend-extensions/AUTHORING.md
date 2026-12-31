@@ -56,7 +56,6 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 
 | Point | Placement | Scope / context | Instance lifetime |
 | --- | --- | --- | --- |
-| `sidebar-widget` | Stacked in the Kiroshi sidebar region after stock navigation | `activeThread`, `activeProject` | One per sidebar; updated when active thread or project changes |
 | `sidebar-page` | Icon in the sidebar's row of icons, opening `/kiroshi/<pluginId>/<pageId>` in the main area | `location` (`path`, `search`) | One per page visit; updated when route path or search changes |
 | `thread-details-widget` | Block inside the stock thread details card | `thread`, `project`, `isServerThread` | One per card; updated when the active thread changes |
 | `right-panel-tab` | Tab in the stock right panel beside the conversation | `thread`, `project`, `isServerThread`, `visible` | One per open tab and thread; disposed when switching threads |
@@ -64,6 +63,10 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 | `settings-section` | Panel on the plugin's page in **Settings → Plugins**, after its schema-driven settings | `pluginId`, `settings`, `targets` | One while the page is open; updated when the plugin's settings, conflicts or targets change |
 | `composer-button` | Button beside the attach button of the message box, or an entry in the Kiroshi menu there | `thread`, `project`, `isServerThread` | One per opening of its popup; updated when the message box moves to another thread |
 | `message-check` | An answer for each message the user sends, and choices above the message box | `thread`, `project`, `isServerThread`, `limitReached`, `message` | One per message box and the thread it shows; updated when a message is asked about |
+
+Kiroshi uses each contribution’s title for its switch under **Where it shows** in **Settings → Plugins**. Keep the ID stable so a person’s choice survives an update. With contract `1.4`, set `startsHidden: true` to show a place only after someone switches it on. Settings sections and message checks have no visibility switch.
+
+Kiroshi ignores `sidebar-widget` in bundles through contract `1.3` and loads their other contributions. Remove it before moving to `1.4`.
 
 `settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"` or later. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
 
@@ -327,7 +330,7 @@ button.onclick = async () => {
 };
 ```
 
-Call it only when the user asks for it. Pass `thread` whenever you wait for something first, so the text cannot land in a thread the user opened in the meantime. Use `scope.activeThread` in a sidebar widget. The call answers `no-composer` when the user cannot reach a composer: on a sidebar page, which replaces the conversation, and while Settings, a maximized right panel or a dialog covers it. In a narrow window the right panel and the sidebar open over the conversation, so contributions in them cannot insert there. The [runtime design](../../docs/technical-designs/frontend-extension-runtime.yml) lists every reason.
+Call it only when the user asks for it. Pass `thread` whenever you wait for something first, so the text cannot land in a thread the user opened in the meantime. The call answers `no-composer` when the user cannot reach a composer: on a sidebar page, which replaces the conversation, and while Settings, a maximized right panel or a dialog covers it. In a narrow window the right panel and the sidebar open over the conversation, so contributions in them cannot insert there. The [runtime design](../../docs/technical-designs/frontend-extension-runtime.yml) lists every reason.
 
 ## Acting in T3 Code
 

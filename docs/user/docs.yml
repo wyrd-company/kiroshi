@@ -24,6 +24,7 @@ assets:
   - assets/details-widget.png
   - assets/message-check.png
   - assets/panel-surfaces.png
+  - assets/plugin-places.png
   - assets/settings-plugin.png
   - assets/sidebar-plugins.png
   - assets/brand/logo.svg
@@ -54,6 +55,7 @@ products:
     social-image: assets/brand/social-image.png
     highlights:
       - Serves a signed Kiroshi frontend build to unmodified T3 Code Desktop without replacing stock connections, sign-in, or servers.
+      - Lets you choose where each plugin appears on this computer, from the thread details menu or Settings.
       - Gives plugin authors rows, icon buttons, menus and popups that follow T3 Code's theme.
       - Lists plugin surfaces alongside T3 Code’s own in the right panel, with icons and keyboard shortcuts.
       - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
