@@ -60,7 +60,7 @@ async function openSettings(t, controller, session) {
   const buttonIn = (id, label) => {
     let around = at(id);
     while (!String(around.attributes.class).split(" ").includes("setting")) around = around.parent;
-    return [...around.all()].find((element) => element.tagName === "button" && element.textContent.startsWith(label));
+    return [...around.all()].find((element) => element.tagName === "button" && (element.getAttribute("aria-label") ?? element.textContent).startsWith(label));
   };
   return Object.assign(window, {
     at,
@@ -129,7 +129,7 @@ test("an owner sets every kind of setting in the form, and only what changed is 
   window.at("team-place").pick("Not set");
   window.buttonIn("team-preview", "Clear").press();
   window.buttonIn("team-owners", "Clear").press();
-  window.buttonIn("team-days", "").press();
+  window.buttonIn("team-days", "Remove Friday").press();
   await window.save("Saved. It applies to everyone now.");
   const { place, preview, contact, owners, ...left } = settings;
   const after = await base();

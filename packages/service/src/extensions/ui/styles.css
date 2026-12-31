@@ -1312,6 +1312,13 @@ legend {
   inline-size: 100%;
 }
 
+.setting-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+}
+
 .setting-value, .members, .setting-rows {
   display: grid;
   gap: var(--space-2);
