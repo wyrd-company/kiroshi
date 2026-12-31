@@ -12,6 +12,7 @@ import {
   SYNTHETIC_CONFIGURATION_EXAMPLES,
 } from "@wyrd-company/kiroshi-service-contract";
 
+import { serviceVersion } from "../src/version.mjs";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { freePort, signIn, startSignedIn } from "./support/extensions.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
@@ -445,6 +446,10 @@ test("Controller configuration web UI serves strict CSP assets on /controller wi
     assert.doesNotMatch(csp, /unsafe-inline/u);
     const html = await htmlRes.text();
     assert.match(html, /id="plugins-view"/u);
+    assert.ok(html.includes(`<span>${serviceVersion()}</span>`));
+    const issue = new URL(html.match(/href="([^"]+)"[^>]*>Raise an issue</u)[1]);
+    assert.equal(issue.origin + issue.pathname, "https://github.com/wyrd-company/kiroshi/issues/new");
+    assert.equal(issue.searchParams.get("body"), `Kiroshi ${serviceVersion()}`);
     for (const page of ["/controller/", "/controller/plugins/add", "/controller/plugins/add/npm/@example/kiroshi-links", "/controller/plugins/example.links/versions", "/controller/advanced", "/controller/advanced/base"]) {
       const answer = await fetch(`${service.origin}${page}`);
       assert.deepEqual([answer.status, answer.headers.get("content-security-policy"), await answer.text()], [200, csp, html], `${page} opens the page`);

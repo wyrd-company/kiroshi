@@ -183,7 +183,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           "div",
           { class: "item-end" },
           plugin.update
-            ? h("a", { class: "btn btn-primary", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`))
+            ? h("a", { class: "btn", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`))
             : h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open", h("span", { class: "visually-hidden" }, ` ${name}`)),
         ),
       );

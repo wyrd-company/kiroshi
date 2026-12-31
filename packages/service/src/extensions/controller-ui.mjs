@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { serviceVersion } from "../version.mjs";
+
 export const CONTROLLER_UI_PREFIX = "/controller";
 /** Where the browser comes back to from the identity provider, with the attempt and its value in the fragment. */
 export const SIGNED_IN_PATH = "/controller/signed-in";
@@ -52,10 +54,13 @@ const SECURITY_HEADERS = {
 export function createControllerUi({ origin, log = () => {} }) {
   const loaded = new Map();
   for (const [route, meta] of ASSETS.entries()) {
-    loaded.set(route, {
-      type: meta.type,
-      body: readFileSync(join(UI_DIR, meta.file)),
-    });
+    const file = join(UI_DIR, meta.file);
+    const body = route === CONTROLLER_UI_PREFIX
+      ? Buffer.from(readFileSync(file, "utf8")
+        .replace("{{encodedVersion}}", encodeURIComponent(serviceVersion()))
+        .replace("{{version}}", serviceVersion()))
+      : readFileSync(file);
+    loaded.set(route, { type: meta.type, body });
   }
 
   return {
