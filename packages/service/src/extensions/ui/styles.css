@@ -970,7 +970,9 @@ img.mark {
 }
 
 /* Keep independent actions and selectable server details above the row target. */
-.item-installed > .btn, .item-server .more, .server-details > :not(summary) {
+:is(.item-catalog, .item-installed, .item-server)
+  :is(:any-link, button, input, select, textarea, label, summary):not(:is(.item-catalog, .item-installed) h2 a, .server-details > summary),
+.server-details > :not(summary) {
   position: relative;
   z-index: 2;
 }
