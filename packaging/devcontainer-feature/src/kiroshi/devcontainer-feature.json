@@ -23,7 +23,7 @@
     },
     "nodeVersion": {
       "type": "string",
-      "default": "26.14.0",
+      "default": "26.15.1",
       "description": "Node.js version downloaded for Kiroshi when the container's own is too old or has no working npm. A release that needs a newer one gets the version it needs."
     },
     "configFile": {

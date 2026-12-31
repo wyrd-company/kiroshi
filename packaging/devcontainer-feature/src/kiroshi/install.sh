@@ -61,7 +61,7 @@ esac
 version="${VERSION:-latest}"
 package_integrity="${PACKAGEINTEGRITY:-}"
 npm_registry="${NPMREGISTRY:-https://registry.npmjs.org}"
-node_version="${NODEVERSION:-26.14.0}"
+node_version="${NODEVERSION:-26.15.1}"
 config_file="${CONFIGFILE:-}"
 host="${HOST:-127.0.0.1}"
 port="${PORT:-3780}"
@@ -129,7 +129,7 @@ done
 [ -z "${package_integrity}" ] || [[ "${package_integrity}" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] \
     || err "packageIntegrity must be a SHA-512 digest: sha512- and 88 base64 characters."
 [ -z "${package_integrity}" ] || [ "${version}" != latest ] || err "packageIntegrity requires an exact version."
-[[ "${node_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "nodeVersion must be an exact version such as 26.14.0."
+[[ "${node_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "nodeVersion must be an exact version such as 26.15.1."
 if ! [[ "${port}" =~ ^[0-9]{1,5}$ ]] || ! ((10#${port} >= 1 && 10#${port} <= 65535)); then
     err "port must be an integer from 1 to 65535."
 fi
