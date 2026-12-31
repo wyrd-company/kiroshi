@@ -4,7 +4,7 @@ This guide explains how to author, package, register, and wire a Kiroshi fronten
 
 ## Package manifest
 
-Declare your browser entry point under `kiroshi.frontend.module` in `package.json`, alongside `kiroshi.backend` (JavaScript or standalone WebAssembly) and requested `kiroshi.access`. Note that the Controller's policy model currently binds packages that declare a `kiroshi.backend` release, so include a backend entry point when binding a plugin through policies.
+Declare your browser entry point under `kiroshi.frontend.module` in `package.json`. List everything the plugin uses in `kiroshi.uses`. Kiroshi refuses undeclared access. If your package includes a backend, use `backendContract` `1.6` with this list. Each operation names the access it needs in its own `access` list.
 
 ```json
 {
@@ -14,17 +14,14 @@ Declare your browser entry point under `kiroshi.frontend.module` in `package.jso
   "kiroshi": {
     "pluginId": "example.notes",
     "hostApi": "^1.0.0",
-    "access": {
-      "required": ["state.read"],
-      "optional": ["state.write"]
-    },
+    "uses": ["state.read"],
     "frontend": {
       "module": "frontend.mjs"
     },
     "backend": {
       "runtime": "javascript",
       "module": "backend.mjs",
-      "backendContract": "1.0",
+      "backendContract": "1.6",
       "operations": [
         {
           "name": "example.notes/v1/work",
@@ -43,14 +40,15 @@ A browser bundle must be a self-contained ES module whose default export satisfi
 
 ## When a bundle loads
 
-Installing a package activates nothing by itself. The Kiroshi Controller serves a plugin's verified, SHA-512-pinned browser bundle and activates its contributions for a signed-in user only when all of the following hold:
+An owner sees what the plugin uses before adding it and what an update adds before installing it. [Adding or updating the plugin gives consent](../../docs/decisions/adding-a-plugin-is-the-consent.yml). People accept the owner's choices when they switch to Kiroshi. They can turn off any plugin the owner has not required or return to T3 Code's own frontend.
+
+The Kiroshi Controller serves a plugin's verified, SHA-512-pinned browser bundle and activates its contributions for a signed-in person when all of the following hold:
 
 - The service owner has trusted and pinned the package version and startup validation passed.
 - At least one policy binding assigns the plugin to a target the user can use (the Controller, or a ready Kiroshi Agent whose server the user has paired).
-- The plugin is enabled in the user's effective configuration layers (`enabled: true`).
-- The user has approved the plugin's required permission grants (`kiroshi.access.required`).
+- The plugin is on for that person. An optional plugin starts working as soon as they turn it on.
 
-When a user is signed out of Kiroshi, zero plugin bundles are fetched or registered and stock Desktop remains completely usable.
+Kiroshi fetches and registers no plugin bundles while signed out.
 
 ## Declaring the eight extension points
 
@@ -247,7 +245,7 @@ A `composer-button` opens a popup beside the message the user is writing. It arr
 
 ## Checking a message before it is sent
 
-A `message-check` is asked about each message before it leaves the message box, and can keep it there under choices of its own. It arrived with contract version `1.3` and needs the access `message.check`, without which Kiroshi leaves it out. [Check a message before it is sent](../../docs/user/check-messages.md) builds a complete plugin and lists what you can rely on. The [example plugin](../../derivation/web/message-check/example.fixture.ts) of the browser tests uses all of it: another provider, choices for a thread without a message, and a message for the turn in progress.
+A `message-check` is asked about each message before it leaves the message box, and can keep it there under choices of its own. It arrived with contract version `1.3` and needs `message.check` in `kiroshi.uses`. Without that declaration Kiroshi leaves it out. [Check a message before it is sent](../../docs/user/check-messages.md) builds a complete plugin and lists what you can rely on. The [example plugin](../../derivation/web/message-check/example.fixture.ts) of the browser tests uses all of it: another provider, choices for a thread without a message, and a message for the turn in progress.
 
 ## Calling live operations and targeting
 
@@ -360,9 +358,9 @@ A module can outlive the sign-in that loaded it. [Keep cached data within one si
 - Always honor `signal` (`AbortSignal`) in asynchronous work and event listeners, and return a `dispose()` handler for any timers or subscriptions you create. Never attach global listeners to `window` or `document`, so stock Desktop keyboard shortcuts continue working.
 - Handle operation errors (`denied`, `unavailable`, `interrupted`, `timeout`, `backend_failed`) in place or call `host.reportError(message)` (or `sink.fail(message)` for thread fields) so the host displays an accessible failure notice with a control to try again, while neighboring contributions and stock controls stay usable. The notice stands in place of a tab, page, popup or settings section. For a widget or thread field it stands on the plugin's page in **Settings → Plugins**, and nothing is left where it was.
 - Hiding a widget in the Desktop UI unmounts only that widget contribution; the plugin stays enabled and its authorized operations remain available to other contributions and callers.
-- Disabling a plugin in personal settings, revoking a required grant, removing the last policy binding, revoking package trust, or signing out removes stale contributions immediately and suspends the plugin's views and fields with a reason (`plugin-disabled`, `grant-revoked`, `server-unreachable`, `signed-out`, or `not-installed`).
+- Turning off a plugin, removing its last policy binding, revoking package trust or signing out removes its contributions. Kiroshi also suspends views and fields while it cannot reach the Controller.
 
 ## Testing locally
 
 1. Validate your declaration and contract types against [`@wyrd-company/kiroshi-frontend-extensions`](README.md) with `pnpm --dir packages/frontend-extensions run check`.
-2. Stage, trust, pin, and bind your local package directory in the Kiroshi Controller (`POST /api/plugins/stage`, `POST /api/plugins/trust`, `POST /api/v1/changes`), enable it in your personal configuration, approve required grants, and verify live activation and multi-user isolation with `node --test packages/service/test/frontend-activation.test.mjs`.
+2. Stage, trust, pin, and bind your local package directory in the Kiroshi Controller (`POST /api/plugins/stage`, `POST /api/plugins/trust`, `POST /api/v1/changes`), turn it on if it is optional, and verify live activation and multi-user isolation with `node --test packages/service/test/frontend-activation.test.mjs`.
