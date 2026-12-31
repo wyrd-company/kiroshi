@@ -109,6 +109,7 @@ mount({ element, host }) {
 - Pass an element as `details` to put it below the label. The row shows and hides it, updates `aria-expanded` and turns the last arrow from right to down. Add `expanded: true` to start open.
 - Use `action: parts.iconButton("Pin budget", pinSvg, pin)` in place of a value. The button sits before the arrow and works independently of the disclosure. The title is both tooltip and accessible name.
 - Use `tone: "warning"` or `tone: "error"` to color the icon and value. With no value, the label takes the tone. Include words that explain the problem.
+- Use `href` for a row that opens a web address. It is a real link, as [Links and forms](#links-and-forms) describes. It can have a value or an action beside it.
 - Use `activate` for a plain button or add `menu: true` for a menu trigger. Its last arrow always points down. If you manage a disclosure yourself, pass `expanded` with `activate` and update the trigger button's `aria-expanded` when the content changes.
 - `parts.menu(anchor, items)` tracks the menu trigger's `aria-expanded`. Each item takes a title, an optional SVG icon and an optional `checked` state. Supply `run` for an action or `items` for one level of actions below it.
 - Use `parts.popup(anchor, content)` for your own content. A plain text or search input uses the popup's frame. Both overlay helpers return a function that closes the overlay. A second press on the anchor or Escape closes it and returns focus to the anchor. Ending the mount closes it too.
@@ -132,6 +133,46 @@ const row = parts.row({
 });
 element.append(row);
 ```
+
+### Links and forms
+
+These parts work in every view, not only in thread details. Use them where they fit and draw the rest yourself.
+
+```ts
+mount({ element, host }) {
+  const parts = host.parts!;
+  const form = element.ownerDocument.createElement("form");
+  form.noValidate = true;
+  const address = parts.textField({ label: "Address" });
+  address.input.placeholder = "https://";
+  address.input.inputMode = "url";
+  address.input.oninput = () => address.setError("");
+  const name = parts.textField({ label: "Name", hint: "If empty, it is the address." });
+  form.append(
+    address.element,
+    name.element,
+    parts.button({ label: "Cancel", weight: "quiet", activate: () => form.remove() }),
+    parts.button({ label: "Save", weight: "main" }),
+  );
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (!/^https?:$/.test(URL.parse(address.input.value)?.protocol ?? "")) {
+      address.setError("An address starts with https:// or http://.");
+      address.input.focus();
+      return;
+    }
+    form.replaceWith(parts.row({ icon: linkSvg, label: name.input.value || address.input.value, href: address.input.value }));
+  };
+  element.append(form);
+}
+```
+
+- **A row with `href`** opens where the person's T3 Code opens links: in its browser beside the thread or in their own, as they chose, and a pull request or an issue of an open project in its own tab. A middle click, a click with a modifier key and the link's menu work as on a link in a conversation. The tooltip has the label and the address. Only `http` and `https` make a link. With any other address the row is plain text, so one bad address in your data does not break the list.
+- **`host.openLink(url)`** does the same from your own code, such as for a menu entry or a link you draw yourself. Call it only for something the user just did. Kiroshi reports any other kind of address in the browser console and opens nothing.
+- **`parts.button({ label, activate, weight })`** returns a button with text. Without `activate` it submits its form, also when the user presses Enter in a field. `weight` is `main` for the one action the form is about, `quiet` for the way back and `normal` for the rest. Set the button's own `disabled` while it cannot be used.
+- **`parts.textField({ label, hint, value })`** returns `{ element, input, setError }`. Mount `element`. `input` is the real input: read its `value`, listen to it, focus it and set attributes such as `placeholder`, `maxLength` and `autocomplete` on it. `setError(message)` puts the message below the input, marks the input as invalid and has it read out. `setError("")` takes it away. The label, the hint and the message are already connected for assistive technology.
+
+Lay the parts out with your own CSS. There is no part for a whole form, a choice or a dialog.
 
 ### Check your widget beside T3 Code's rows
 
@@ -376,6 +417,7 @@ These calls also arrived with contract version `1.2`. Like inserting text, they 
 | `host.readComposerText({ thread })` | Returns the unsent text of the message box beside your contribution, as `{ ok: true, text }`. It refuses with `no-composer`, `other-thread` or `disposed`, under the same rules as inserting. It reads once: there is no feed of what the user types. |
 | `host.openPanelTab(tabId, { thread })` | Opens one of your plugin's `right-panel-tab` contributions in a thread's right panel, or shows it when it is already open. |
 | `host.openFile(path, { thread, line })` | Opens a file in a thread's right panel. `path` is relative to the thread's workspace and stays inside it. |
+| `host.openLink(url)` | Opens an `http` or `https` address where T3 Code opens links. Since `1.4`. See [Links and forms](#links-and-forms). |
 | `host.notify({ type, title, description })` | Shows a notification. `type` is `info`, `success`, `warning` or `error`. Both texts are plain text. |
 | `host.startThread(project, { prompt })` | Opens a draft in a project with your prompt in it, for the user to send. It never sends it. |
 
@@ -387,7 +429,7 @@ button.onclick = async () => {
 };
 ```
 
-T3 Code never overwrites what the user wrote. When a project's draft already holds text, `startThread` opens another draft. `promptUsed` is `false` when the draft it opened holds other text, so your prompt was left out. `openPanelTab` and `openFile` change the right panel of the thread you name and do not switch to that thread: call `host.openThread(thread)` for that. A tab ID your plugin does not have, a path outside the workspace or a notification without a title opens nothing and is reported in the browser console.
+T3 Code never overwrites what the user wrote. When a project's draft already holds text, `startThread` opens another draft. `promptUsed` is `false` when the draft it opened holds other text, so your prompt was left out. `openPanelTab` and `openFile` change the right panel of the thread you name and do not switch to that thread: call `host.openThread(thread)` for that. A tab ID your plugin does not have, a path outside the workspace, an address that is not `http` or `https` or a notification without a title opens nothing and is reported in the browser console.
 
 ## Lifecycle, hiding, failures, and cleanup
 

@@ -191,13 +191,21 @@ When a press does more than one obvious thing, an arrow at the very end of the r
 - **The row expands:** an arrow that points right while the row is closed and turns down when it is open, as on T3 Code's usage limits. The whole row can be pressed, and what it shows stands directly beneath it. Assistive technology hears whether it is open, through `aria-expanded`.
 - **The row opens a menu:** an arrow that always points down, as on T3 Code's branch.
 
-A row that opens a link or does nothing has no arrow. A row expands only when there is more to show.
+A row that opens a link or does nothing has no arrow. A link opens where the person's T3 Code opens links, and its tooltip has the address. A row expands only when there is more to show.
 
 ### Actions
 
 - **An action is an icon** with a tooltip and an accessible name. A row of text buttons is louder than the fact it belongs to.
 - **It shows only when it applies.** **Use my identity** shows on a thread that has somebody else's identity, and not on one that has yours.
 - **No button for settings in a row, and none to refresh anywhere.** Settings are a right click away, and data refreshes itself.
+
+### Forms
+
+A form stands where its result will be, such as in the row that it edits. Ask only for what the plugin cannot find out.
+
+- **A field has its name above it.** An example can stand in the empty field, and never in place of the name. A hint below says what a person has to know before they type, so most fields have none.
+- **What is wrong stands below its field** once the person has tried to go on, and goes away as they correct it.
+- **One main button.** It says what it does. The way back beside it is quiet. A form is the place for buttons with words, and [a row has icons](#actions).
 
 ### Showing and hiding
 

@@ -19,6 +19,31 @@ const examples: Record<string, Picture> = {
   action: { mount: budget("Checkout", "action") },
   warning: { mount: budget("Checkout", "warning") },
   error: { mount: budget("Checkout", "error") },
+  form: {
+    mount({ host, element }) {
+      const parts = host.parts!;
+      const doc = element.ownerDocument;
+      const icon = (shape: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
+      const form = doc.createElement("form");
+      form.className = "grid gap-3 pt-2";
+      const address = parts.textField({ label: "Address", value: "example.com/report" });
+      address.setError("An address starts with https:// or http://.");
+      const name = parts.textField({ label: "Name", value: "Test report" });
+      const buttons = doc.createElement("div");
+      buttons.className = "flex justify-end gap-2";
+      buttons.append(parts.button({ label: "Cancel", weight: "quiet", activate() {} }), parts.button({ label: "Save", weight: "main" }));
+      form.append(address.element, name.element, buttons);
+      element.append(
+        parts.row({
+          icon: icon('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>'),
+          label: "Preview of the payment step",
+          href: "https://preview.example.com/pay",
+          action: parts.iconButton("Unpin", icon('<path d="M12 17v5M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89M2 2l20 20M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>'), () => {}),
+        }),
+        form,
+      );
+    },
+  },
   empty: { mount() {} },
   menu: {
     mount: choose,

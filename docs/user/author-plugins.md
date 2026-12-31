@@ -321,6 +321,10 @@ Give a `thread-details-widget` one line at rest. Kiroshi supplies the left and r
 
 With contract `1.4`, use `host.parts.row({ icon, label, value })` for a row with a small value at the end. Pass an element as `details` to expand it below the label. Replace the value with `action: host.parts.iconButton(title, icon, run)` for a separate button. Use `tone: "warning"` or `tone: "error"` to draw attention to a problem. For choices, use `menu: true` and call `host.parts.menu` from `activate`. Use `host.parts.popup` for your own content. You can draw the whole widget yourself too.
 
+A row can be a link: pass `href` instead of `activate`. It opens where the person's T3 Code opens links, also with the middle button, and has T3 Code's menu for links. `host.openLink(url)` opens an address the same way from your own code. Both take `http` and `https` only. For a small form there are `host.parts.textField({ label, hint, value })` and `host.parts.button({ label, activate, weight })`. Say what is wrong at the field with its `setError(message)`. [Links and forms](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#links-and-forms) has a complete example.
+
+![A plugin in the thread details: a row that is a link with a pin beside it, and a form with an address that is not complete, a name, Cancel and Save](assets/plugin-form.png)
+
 [Drawing in thread details](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#drawing-in-thread-details) shows how to connect the controls and capture your own plugin in dark and light.
 
 ### Keep cached data within one sign-in
