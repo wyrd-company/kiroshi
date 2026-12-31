@@ -50,10 +50,100 @@ test("only an authenticated session of the approved server can do thread work or
   assert.equal((await sessions.performThreadHostOp({ operation: "thread.command", threadId: "one", command: "rename" })).result.purpose, "threads");
   await sessions.reconcileToolEntry(transport, true);
   assert.deepEqual(entry, { transport });
+  entry.enabled = false;
+  const moved = { ...transport, args: ["new/tools.mjs", "agent.sock"] };
+  await sessions.reconcileToolEntry(moved, true);
+  assert.deepEqual(entry, { transport: moved, enabled: false });
   await sessions.reconcileToolEntry(transport, false);
   assert.equal(entry, null);
   entry = { transport: { type: "stdio", command: "unrelated" } };
   await sessions.reconcileToolEntry(transport, false);
   assert.equal(entry.transport.command, "unrelated");
-  assert.deepEqual(closed, ["tools", "threads", "tools", "tools", "tools"]);
+  assert.deepEqual(closed, ["tools", "threads", "tools", "tools", "tools", "tools"]);
+});
+
+test("renewal keeps the old stream through a failed attempt and drains its host calls after the switch", async (t) => {
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const created = Promise.withResolvers();
+  const closed = [];
+  const observations = [];
+  const events = [];
+  let opens = 0;
+  const sessions = createAgentServerSessions({
+    store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    retryBaseMs: 10,
+    onThreadEvent: (_, event) => events.push(event.threadId),
+    onObservation: (observation) => observations.push(observation.state),
+    connector: {
+      async localSession() {
+        const number = ++opens;
+        if (number === 2) throw new Error("Transient failure");
+        return {
+          expiresAt: new Date(Date.now() + (number === 1 ? 60_200 : 600_000)).toISOString(),
+          environmentId: async () => "dev",
+          async *watchThreads(signal) {
+            if (number !== 1) await ready.promise;
+            yield { ready: true };
+            if (number === 1) await created.promise;
+            yield { kind: "thread.created", threadId: "new" };
+            if (!signal.aborted) await once(signal, "abort");
+          },
+          async readThread() {
+            if (number === 1) {
+              started.resolve();
+              await release.promise;
+            }
+            return number;
+          },
+          async close() { closed.push(number); },
+        };
+      },
+    },
+  });
+  t.after(async () => {
+    ready.resolve();
+    created.resolve();
+    release.resolve();
+    await sessions.close();
+  });
+  const read = () => sessions.performThreadHostOp({ operation: "thread.read", threadId: "one" });
+  await sessions.startAll();
+  await waitFor(() => sessions.observation().ownSession);
+  const running = read();
+  await started.promise;
+  await waitFor(() => opens === 3);
+  created.resolve();
+  await waitFor(() => events.length);
+  ready.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await read()).result, 3);
+  assert.deepEqual(closed, []);
+  release.resolve();
+  assert.equal((await running).result, 1);
+  await waitFor(() => closed.length);
+  assert.deepEqual(closed, [1]);
+  assert.deepEqual(events, ["new"]);
+  assert.deepEqual(observations.slice(observations.indexOf("confirmed")), ["confirmed"]);
+});
+
+test("when the server is down, retries back off without issuing thread or settings sessions", async (t) => {
+  let issues = 0;
+  const retries = [];
+  const sessions = createAgentServerSessions({
+    store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    retryBaseMs: 10,
+    connector: {
+      async descriptor() { throw new Error("offline"); },
+      async localSession() { issues += 1; throw new Error("offline"); },
+    },
+    log(event, detail) { if (event === "agent-server-session-unavailable") retries.push(detail.retryInMs); },
+  });
+  t.after(() => sessions.close());
+  await sessions.startAll();
+  await assert.rejects(sessions.reconcileToolEntry({}, false), /offline/);
+  await waitFor(() => retries.length >= 4);
+  assert.deepEqual(retries.slice(0, 4), [10, 20, 40, 80]);
+  assert.equal(issues, 0);
 });

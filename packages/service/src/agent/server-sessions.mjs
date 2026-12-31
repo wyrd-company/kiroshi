@@ -142,33 +142,88 @@ export function createAgentServerSessions({
     return next;
   };
 
+  // Issuing a session writes to the local database even when T3 Code is stopped.
+  // Check reachability first. Only the authenticated connection can confirm identity.
+  async function openSession(purpose, signal) {
+    await effectiveConnector.descriptor?.(normalizedServerUrl, AbortSignal.timeout(probeMs));
+    signal?.throwIfAborted();
+    return localSession(effectiveConnector, normalizedServerUrl, purpose, log);
+  }
+
+  let opening = false;
+  const recentCreations = new Map();
+  function reportThread(pairingId, item) {
+    // During handover a creation may arrive first on a pairing or the retiring stream.
+    // A paired event reaches only that person's subscriptions, so keep one per pairing.
+    if (item.kind === "thread.created" && own?.open) {
+      const source = recentCreations.get(item.threadId);
+      if (source === "agent" || (source === "pairing" && pairingId === undefined)) return;
+      recentCreations.set(item.threadId, pairingId === undefined ? "agent" : "pairing");
+      if (recentCreations.size > 1024) recentCreations.delete(recentCreations.keys().next().value);
+    }
+    onThreadEvent(pairingId, { topic: "thread", environmentId: approved, threadId: item.threadId, kind: item.kind, data: item.data });
+  }
+
   async function monitorServer(signal) {
+    const streams = new Set();
     let retry = retryBaseMs;
-    while (!signal.aborted) {
+
+    // A renewal wakes the loop but leaves this stream and its calls alive until the successor is ready.
+    async function watch(next) {
+      const stop = new AbortController();
+      const watching = AbortSignal.any([signal, stop.signal]);
       let connection;
+      let entry;
+      let timer;
       try {
-        connection = await localSession(effectiveConnector, normalizedServerUrl, "threads", log);
-        const environmentId = await connection.environmentId(AbortSignal.any([signal, AbortSignal.timeout(probeMs)]));
-        if (signal.aborted) break;
-        const renew = AbortSignal.timeout(Math.max(1, Date.parse(connection.expiresAt) - Date.now() - 60_000));
-        own = { connection, reportedEnvironmentId: environmentId, open: true, inFlight: new Set() };
-        emitObservation();
-        for await (const item of connection.watchThreads(AbortSignal.any([signal, renew]))) {
-          if (signal.aborted || renew.aborted) break;
-          if (item.ready) retry = retryBaseMs;
-          else if (environmentId === approved) onThreadEvent(undefined, { topic: "thread", environmentId, threadId: item.threadId, kind: item.kind, data: item.data });
+        opening = true;
+        connection = await openSession("threads", signal);
+        const environmentId = await connection.environmentId(AbortSignal.any([watching, AbortSignal.timeout(probeMs)]));
+        watching.throwIfAborted();
+        timer = setTimeout(() => stop.abort(), probeMs).unref();
+        for await (const item of connection.watchThreads(watching)) {
+          if (watching.aborted) break;
+          if (item.ready && !entry) {
+            clearTimeout(timer);
+            const previous = own;
+            entry = { connection, reportedEnvironmentId: environmentId, open: true, inFlight: new Set(), stop };
+            own = entry;
+            opening = false;
+            previous?.stop.abort();
+            emitObservation();
+            retry = retryBaseMs;
+            const renewIn = Math.max(1, Date.parse(connection.expiresAt) - Date.now() - 60_000);
+            timer = setTimeout(() => next.resolve("renew"), renewIn).unref();
+          } else if (entry && entry === own && entry.open && !item.ready && environmentId === approved) {
+            reportThread(undefined, item);
+          }
         }
       } catch {
-        if (!signal.aborted) log("agent-server-session-unavailable", { serverUrl: normalizedServerUrl, retryInMs: retry });
+        // A failed replacement leaves the current session in service. Retry below.
       } finally {
+        clearTimeout(timer);
+        if (!entry) opening = false;
         attempted = true;
-        if (own) own.open = false;
+        if (entry) entry.open = false;
         if (!signal.aborted) emitObservation();
+        next.resolve("retry");
+        if (entry) await Promise.allSettled(entry.inFlight);
         await connection?.close().catch(() => {});
       }
-      await delay(retry, undefined, { signal, ref: false }).catch(() => {});
-      retry = Math.min(retry * 2, retryMaxMs);
     }
+
+    while (!signal.aborted) {
+      const next = Promise.withResolvers();
+      const stream = watch(next);
+      streams.add(stream);
+      void stream.then(() => streams.delete(stream));
+      if (await next.promise === "renew") continue;
+      if (signal.aborted) break;
+      log("agent-server-session-unavailable", { serverUrl: normalizedServerUrl, retryInMs: retry });
+      await delay(retry, undefined, { signal, ref: false }).catch(() => {});
+      retry = Math.min(retry * 2, 60_000);
+    }
+    await Promise.allSettled(streams);
   }
 
   const use = (entry, work) => {
@@ -268,14 +323,8 @@ export function createAgentServerSessions({
             signalReady();
             continue;
           }
-          if (!own?.open && approved && entry.reportedEnvironmentId === approved) {
-            onThreadEvent(record.pairingId, {
-              topic: "thread",
-              environmentId: approved,
-              threadId: item.threadId,
-              kind: item.kind,
-              data: item.data,
-            });
+          if (approved && entry.reportedEnvironmentId === approved && (!own?.open || (opening && item.kind === "thread.created"))) {
+            reportThread(record.pairingId, item);
           }
         }
       } catch {
@@ -342,13 +391,16 @@ export function createAgentServerSessions({
     setApprovedEnvironmentId(environmentId) {
       const changed = approved !== environmentId;
       approved = environmentId;
-      if (changed) emitObservation(true);
+      if (changed) {
+        recentCreations.clear();
+        emitObservation(true);
+      }
     },
 
     /** Patch just the Agent’s entry. Leave a namesake that does not belong to this installation alone. */
     async reconcileToolEntry(transport, enabled) {
       if (!localSession || !approved) return;
-      const session = await localSession(effectiveConnector, normalizedServerUrl, "tools", log);
+      const session = await openSession("tools");
       try {
         const signal = AbortSignal.timeout(probeMs);
         if (await session.environmentId(signal) !== approved) throw new Error("T3 Code server changed.");
@@ -359,7 +411,7 @@ export function createAgentServerSessions({
         }
         if (enabled) {
           if (current?.transport.command === transport.command && current.transport.args[0] === transport.args[0]) return;
-          await session.setToolEntry({ transport }, signal);
+          await session.setToolEntry({ ...current, transport }, signal);
         } else if (current) {
           await session.setToolEntry(null, signal);
         }
@@ -706,6 +758,7 @@ export function createAgentServerSessions({
       await monitor;
       monitor = null;
       own = null;
+      recentCreations.clear();
       attempted = false;
       for (const entry of live.values()) {
         stopLoop(entry);
