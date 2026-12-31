@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { Button } from "../../components/ui/button";
 import { getKiroshiActivation, type LiveActivationState } from "./activation.ts";
 import { pluginTitle } from "./plugin-status.ts";
-import { accountSuggestions, lockedSettingKeys, shownConflicts, type InstalledPlugin, type PluginSettingsState, type SetupStatus } from "./plugin-settings.ts";
+import { accountSuggestions, lockedSettingKeys, savedSettings, shownConflicts, type InstalledPlugin, type PluginSettingsState, type SetupStatus } from "./plugin-settings.ts";
 import { ConflictList } from "./settings-fields.tsx";
 import { BUSY, pluginSettings, PluginSetting, Problem, useBusy } from "./settings-parts.tsx";
 
@@ -26,6 +26,12 @@ function repairsOf(settings: PluginSettingsState, pluginId: string, asked: reado
     const others = shown.filter(({ setting = "" }) => !Object.hasOwn(declared, setting));
     return keys.length + others.length > 0 ? [{ pluginId: id, settings: keys.map((key) => [key, declared[key]!] as const), others }] : [];
   });
+}
+
+function hasValue(value: unknown): boolean {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (value === null || value === undefined) return false;
+  return typeof value !== "object" || Object.keys(value).length > 0;
 }
 
 /** Do not mark a saved value's complaint against a suggestion or a correction the person has yet to send. */
@@ -60,13 +66,20 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
   const answer = draft?.setup ?? plugin.setup;
   const unavailable = answer?.unavailable;
   const changed = [...Object.keys(suggestions), ...Object.keys(draft?.edit.settings ?? {}), ...(draft?.edit.resets ?? [])];
-  const problems = problemsFor(answer, draft?.setup ? [] : changed);
-  const other = Object.entries(problems.fields).filter(([key]) => !fields.includes(key)).map(([key, message]) => `${declared[key]?.title ?? key}: ${message}`);
+  // A saved refusal can explain a value already there, but empty inputs wait for Continue.
+  const saved = savedSettings(configuration, pluginId).settings;
+  const empty = attempt || draft?.setup ? [] : fields.filter((key) => !hasValue(saved[key]));
+  const problems = problemsFor(answer, draft?.setup ? [] : [...changed, ...empty]);
+  const general = fields.length && empty.length === fields.length ? undefined : problems.message;
+  const other = Object.entries(problems.fields).filter(([key]) => !fields.includes(key)).map(([key, message]) => {
+    const title = declared[key]?.title ?? key;
+    return locked.includes(key) ? `Your team sets ${title}. Ask a service owner to correct it. ${message}` : `${title}: ${message}`;
+  });
   const refused = [pluginId, ...repairs.map((repair) => repair.pluginId)].flatMap((id) => settings.drafts[id] ?? []);
   const failure = refused.some(({ setup }) => setup) ? undefined : refused.find(({ message }) => message)?.message;
   const repairProblems = new Map(repairs.map((repair) => [repair.pluginId, problemsFor(settings.drafts[repair.pluginId]?.setup, [])]));
   const repairMessage = repairs.map(({ pluginId: id }) => settings.drafts[id]?.setup?.unavailable ? "The plugin did not answer. Try again." : repairProblems.get(id)?.message).find(Boolean);
-  const message = error ?? failure ?? repairMessage ?? (unavailable ? "The plugin did not answer. Try again." : problems.message ?? (other.join(" ") || undefined));
+  const message = error ?? failure ?? repairMessage ?? (unavailable ? "The plugin did not answer. Try again." : general ?? (other.join(" ") || undefined));
 
   useLayoutEffect(() => {
     if (!attempt) return;

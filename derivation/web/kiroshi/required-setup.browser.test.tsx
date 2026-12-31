@@ -128,3 +128,72 @@ it("distinguishes a busy Controller from a plugin timeout and retries without sa
   expect(controller.world.requests).toEqual(["POST setup"]);
   expect(controller.world.layers).toEqual([]);
 });
+
+it("waits for Continue before marking empty fields and focuses the first one", async () => {
+  await using _screen = await openWindow((world) => {
+    world.plugins[0]!.configuration.settings = { sshPublicKey: { title: "SSH public key", type: "string", own: true } };
+    world.required[ID] = { settings: ["sshPublicKey"] };
+  });
+  await expect.element(key()).toBeVisible();
+  expect(page.getByText("Fill this in.").elements()).toHaveLength(0);
+  await finish().click();
+  await expect.element(key()).toHaveFocus();
+  await expect.element(key()).toHaveAccessibleDescription("Fill this in.");
+});
+
+it("shows a refusal for a value already saved when the form opens", async () => {
+  await using _screen = await openWindow((world) => {
+    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { sshPublicKey: KEY } } } }];
+    world.setup[ID] = { ready: false, problem: { sshPublicKey: "This key has expired." } };
+  });
+  await expect.element(key()).toHaveValue(KEY);
+  await expect.element(key()).toHaveAccessibleDescription("This key has expired.");
+});
+
+it("never applies the old answer to a successful save, even while the new list is delayed", async () => {
+  await using _screen = await openWindow();
+  await key().fill(KEY);
+  const saved = Promise.withResolvers<void>();
+  const release = controller.hold("plugins");
+  controller.world.after["PUT personal"] = saved.resolve;
+  try {
+    await finish().click();
+    await saved.promise;
+    await vi.waitFor(() => expect(pluginSettings().getState().configuration?.personal.revision).toBe(2));
+    await expect.element(key()).toHaveValue(KEY);
+    expect(page.getByText("Fill this in.").elements()).toHaveLength(0);
+    expect(document.querySelector("[aria-invalid=true]")).toBeNull();
+  } finally {
+    release();
+  }
+  await done();
+});
+
+it("holds a general complaint until Continue on an empty form", async () => {
+  await using _screen = await openWindow((world) => {
+    world.setup[ID] = { ready: false, problem: "Set a signing server." };
+    world.plugins[0]!.configuration.settings = { server: { title: "Signing server", type: "string" } };
+  });
+  await expect.element(finish()).toBeVisible();
+  expect(page.getByText("Set a signing server.").elements()).toHaveLength(0);
+  await finish().click();
+  await expect.element(page.getByText("Set a signing server.")).toBeVisible();
+});
+
+it("shows the plugin's message immediately when there is nothing to fill in", async () => {
+  await using _screen = await openWindow((world) => {
+    world.plugins[0]!.configuration.settings = {};
+    world.setup[ID] = { ready: false, problem: "Ask for access." };
+  });
+  await expect.element(page.getByText("Ask for access.")).toBeVisible();
+});
+
+it("names the setting and the service owner when a locked value is refused", async () => {
+  await using _screen = await openWindow((world) => {
+    world.locked[ID] = ["server"];
+    world.plugins[0]!.configuration.settings = { server: { title: "Signing server", type: "string" } };
+    world.setup[ID] = { ready: false, problem: { server: "Choose a server in your region." } };
+  });
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  expect(page.getByRole("alert").element().textContent).toBe("Your team sets Signing server. Ask a service owner to correct it. Choose a server in your region.");
+});

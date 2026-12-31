@@ -426,7 +426,9 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       const saved = state.configuration === null || isNewerView(answered, state.configuration) ? answered : state.configuration;
       activation.syncConfiguration?.(saved);
       loadSequence += 1;
-      emit({ configuration: saved, loading: false });
+      // Keep required setup in place until the list is fresh, but never show the old refusal against the new values.
+      const plugins = state.plugins.map((plugin) => plugin.setup && edits.some(([id]) => id === plugin.pluginId) ? { ...plugin, setup: { ready: plugin.setup.ready } } : plugin);
+      emit({ configuration: saved, plugins, loading: false });
       if (overlapped) void reload();
       return { ok: true, configuration: saved };
     }

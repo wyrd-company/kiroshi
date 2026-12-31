@@ -40,6 +40,7 @@ function fakeController() {
     plugins: team(),
     required: { [ID]: { settings: ["name", "defaultEmail", "sshPublicKey"] } } as Record<string, { settings: string[] }>,
     layers: [] as Layers,
+    locked: {} as Record<string, string[]>,
     /** What a save has to pass, beside the rules below. */
     refuses: (_layers: Layers): unknown[] => [],
     setup: {} as Record<string, import("./plugin-settings.ts").SetupStatus>,
@@ -73,7 +74,7 @@ function fakeController() {
     ];
   };
   const configuration = () => ({
-    base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } }, latest: { required: Object.fromEntries(Object.keys(world.required).map((id) => [id, { settings: [], first: true }])) } },
+    base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } }, latest: { locked: world.locked, required: Object.fromEntries(Object.keys(world.required).map((id) => [id, { settings: [], first: true }])) } },
     session: { latestBaseRevision: 1, rolledBack: conflictsIn(world.layers).length > 0 },
     personal: { revision: world.revision, layers: world.layers },
     schemas: Object.fromEntries(world.plugins.map(({ pluginId, configuration: declared }) => [pluginId, declared])),
