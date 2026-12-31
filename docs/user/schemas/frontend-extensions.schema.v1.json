@@ -463,7 +463,7 @@
       "pattern": "http://www\\.w3\\.org/2000/svg"
     },
     "SidebarPageDeclaration": {
-      "description": "A sidebar page contribution without its `mount` function.",
+      "description": "A sidebar page without its `mount` and optional `observeDot` functions. Since 1.4, `observeDot` can show one dot with optional text while the page is closed or open.",
       "type": "object",
       "properties": {
         "point": { "const": "sidebar-page" },

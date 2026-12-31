@@ -124,7 +124,9 @@ type RegisteredPlacement<P> = P extends "composer-below"
   ? Pick<ContributionOf<"composer-below">, "side">
   : P extends "right-panel-tab"
     ? Pick<ContributionOf<"right-panel-tab">, "letter">
-    : unknown;
+    : P extends "sidebar-page"
+      ? Pick<ContributionOf<"sidebar-page">, "observeDot">
+      : unknown;
 
 export type RegisteredContribution<P extends ExtensionPointId> = P extends "thread-field"
   ? RegisteredField
@@ -360,6 +362,7 @@ interface ContributionSnapshot {
   readonly tone: unknown;
   readonly check: unknown;
   readonly mount: unknown;
+  readonly observeDot?: unknown;
   readonly observe: unknown;
   /** Own enumerable members whose values are not functions: the members of its declaration. */
   readonly dataMembers: readonly string[];
@@ -431,7 +434,7 @@ export function readFieldChoices(value: unknown): readonly FieldChoice[] | null 
   return typeof choices === "string" || choicesProblem(choices) !== null ? null : freezeChoices(choices);
 }
 
-function snapshotContribution(value: unknown): ContributionSnapshot {
+function snapshotContribution(value: unknown, dots: boolean): ContributionSnapshot {
   if (!isRecord(value)) {
     return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, side: undefined, letter: undefined, startsHidden: undefined, items: undefined, singular: undefined, plural: undefined, progress: undefined, tone: undefined, check: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
@@ -458,6 +461,7 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     mount: value.mount,
     observe: value.observe,
   };
+  if (dots && read.point === "sidebar-page") read.observeDot = value.observeDot;
   const dataMembers: string[] = [];
   for (const key of Object.keys(value)) {
     const member = Object.hasOwn(read, key) ? read[key] : value[key];
@@ -489,6 +493,7 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     check: read.check,
     mount: read.mount,
     observe: read.observe,
+    observeDot: read.observeDot,
     dataMembers,
   };
 }
@@ -498,14 +503,14 @@ function snapshotIdentity(definition: Record<string, unknown>): IdentitySnapshot
 }
 
 /** Read only for a definition whose identity and version were accepted. */
-function snapshotContributions(definition: Record<string, unknown>): ContributionsSnapshot {
+function snapshotContributions(definition: Record<string, unknown>, dots: boolean): ContributionsSnapshot {
   const contributions = copyArray(definition.contributions, CONTRIBUTIONS_MAX);
   const unknownMembers = Object.keys(definition).filter(
     (key) => !(PLUGIN_DECLARATION_MEMBERS as readonly string[]).includes(key) && typeof definition[key] !== "function",
   );
   return {
     unknownMembers,
-    contributions: typeof contributions === "string" ? null : contributions.map(snapshotContribution),
+    contributions: typeof contributions === "string" ? null : contributions.map((value) => snapshotContribution(value, dots)),
     contributionCount: contributions === "too-long" ? Number.POSITIVE_INFINITY : typeof contributions === "string" ? -1 : contributions.length,
   };
 }
@@ -581,6 +586,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
     if (predates(contractVersion, "1.4")) invalid("startsHidden needs contractVersion 1.4");
     if (typeof value.startsHidden !== "boolean") invalid("startsHidden must be a boolean");
   }
+  if (value.observeDot !== undefined && typeof value.observeDot !== "function") invalid("observeDot must be a function");
   if (value.point === "sidebar-widget" && !predates(contractVersion, "1.4")) invalid("sidebar-widget retired in 1.4");
   if (isViewPoint(value.point)) {
     if (typeof value.mount !== "function") invalid("mount must be a function");
@@ -627,7 +633,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   // not define. A non-function `mount` or `observe` and a misplaced `choices` have their own diagnostics.
   const members = declarationMembers(value.point);
   for (const member of value.dataMembers) {
-    if (members.includes(member)) continue;
+    if (members.includes(member) || (member === "observeDot" && value.point === "sidebar-page" && !predates(contractVersion, "1.4"))) continue;
     invalid(`has unknown member ${describeValue(member)}`);
   }
   return problems;
@@ -660,6 +666,7 @@ function register({ source, packageIcon, signInSignal }: DefinitionEntry, plugin
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
       return Object.freeze({
         ...base, mount: value.mount,
+        ...(typeof value.observeDot === "function" ? { observeDot: value.observeDot } : {}),
         ...(manages === undefined ? {} : { manages }),
         ...(icon === undefined ? {} : { icon }),
         ...(point === "composer-below" ? { side: value.side } : {}),
@@ -747,7 +754,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
     }
     let read: ContributionsSnapshot;
     try {
-      read = snapshotContributions(snapshot.definition);
+      read = snapshotContributions(snapshot.definition, !predates(snapshot.contractVersion, "1.4"));
     } catch (error) {
       report(entry, pluginId, readFailure(error));
       return;

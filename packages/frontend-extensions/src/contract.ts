@@ -409,7 +409,15 @@ export interface ViewContribution<P extends ViewPointId> extends Omit<ViewContri
 
 export type SidebarWidgetContribution = ViewContribution<"sidebar-widget">;
 /** The sidebar's icon row opens it. */
-export interface SidebarPageContribution extends ViewContribution<"sidebar-page">, Pick<SidebarPageDeclaration, "icon"> {}
+export interface PageDotContext extends Omit<FieldContext, "threads" | "sink"> {
+  /** Omit the text to keep the page title alone. */
+  setDot(visible: boolean, text?: string): void;
+}
+
+export interface SidebarPageContribution extends ViewContribution<"sidebar-page">, Pick<SidebarPageDeclaration, "icon"> {
+  /** Since 1.4. Runs independently of mount. Stop listening when signal aborts. */
+  observeDot?(context: PageDotContext): void | PromiseLike<void>;
+}
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
 export interface RightPanelTabContribution extends ViewContribution<"right-panel-tab">, Pick<RightPanelTabDeclaration, "icon" | "letter"> {}
 export interface ComposerBelowContribution extends ViewContribution<"composer-below">, Pick<ComposerBelowDeclaration, "side"> {}

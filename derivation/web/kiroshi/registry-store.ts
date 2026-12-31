@@ -23,6 +23,8 @@ function sameRegistration(
   if (current.contribution !== previous.contribution || current.source !== previous.source ||
       current.title !== previous.title || current.order !== previous.order || current.icon !== previous.icon ||
       current.startsHidden !== previous.startsHidden) return false;
+  if (current.point === "sidebar-page" && previous.point === "sidebar-page" &&
+      current.observeDot !== previous.observeDot) return false;
   if (current.point === "right-panel-tab" && previous.point === "right-panel-tab" &&
       current.letter !== previous.letter) return false;
   if (current.point === "composer-below" && previous.point === "composer-below" && current.side !== previous.side) return false;

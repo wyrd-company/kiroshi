@@ -266,7 +266,7 @@ export interface SettingsSectionDeclaration {
 /** A standalone SVG image, with its `xmlns`. The host draws its shape in one color, so only the image's opacity matters. A schema can check little of this, so the host also counts at most 8192 bytes in UTF-8, and has the browser parse the image: it must be well-formed XML with an `svg` element in the SVG namespace at its root. */
 export type SvgIcon = string;
 
-/** A sidebar page contribution without its `mount` function. */
+/** A sidebar page without its `mount` and optional `observeDot` functions. Since 1.4, `observeDot` can show one dot with optional text while the page is closed or open. */
 export interface SidebarPageDeclaration {
   readonly point: "sidebar-page";
   readonly id: ContributionId;

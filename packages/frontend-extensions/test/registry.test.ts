@@ -546,3 +546,15 @@ it("uses the package image only for a panel without its own icon, including olde
   assert.equal(registry.find("right-panel-tab", "new", "notes")?.icon, image);
   assert.equal(registry.find("right-panel-tab", "invalid", "notes")?.icon, undefined);
 });
+
+it("retains a page's dot observer only from 1.4, without calling it", () => {
+  const observeDot = () => assert.fail("registration invoked the observer");
+  const page = { point: "sidebar-page", id: "page", title: "Page", mount() {}, icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>', observeDot };
+  const load = (version: string) => createRegistry([{ source: "test", definition: plugin("p", [page], version) }]);
+  assert.deepEqual(load("1.3").diagnostics, []);
+  assert.equal(load("1.3").contributions("sidebar-page")[0]?.observeDot, undefined);
+  const registered = load("1.4").contributions("sidebar-page")[0];
+  Object.assign(page, { observeDot: true });
+  assert.equal(registered?.observeDot, observeDot);
+  assert.match(load("1.4").diagnostics[0]!.message, /observeDot must be a function/u);
+});
