@@ -556,7 +556,7 @@ function LockedValue({ schema, value }: Pick<FieldProps, "schema" | "value">) {
     );
   }
   const shown = readableValue(value, schema);
-  return <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm" dir="auto">{shown || (typeof value === "string" ? "Empty" : "None")}</p>;
+  return <p className="min-w-0 whitespace-pre-wrap wrap-anywhere text-sm @min-[32rem]/settings-row:max-w-64" dir="auto">{shown || (typeof value === "string" ? "Empty" : "None")}</p>;
 }
 
 const isScalar = (type: string | undefined): boolean => type === "string" || type === "number" || type === "integer";
@@ -633,15 +633,21 @@ export function SettingFieldRow({
   const label = schema.title ?? settingKey;
   const { Field, below } = fieldFor(schema);
   if (locked) {
+    const display = <LockedValue schema={schema} value={value} />;
     return (
       <SettingsRow
         title={label}
         description={schema.description}
         data-kiroshi-setting={settingKey}
-        status={<span className="inline-flex items-center gap-1" data-kiroshi-setting-source=""><LockIcon aria-hidden="true" className="size-3" /> Set by your team</span>}
+        status={
+          <>
+            <span className="inline-flex items-center gap-1" data-kiroshi-setting-source=""><LockIcon aria-hidden="true" className="size-3" /> Set by your team</span>
+            <ConflictList conflicts={conflicts} />
+          </>
+        }
+        control={below ? undefined : display}
       >
-        <LockedValue schema={schema} value={value} />
-        <ConflictList conflicts={conflicts} />
+        {below ? display : undefined}
       </SettingsRow>
     );
   }

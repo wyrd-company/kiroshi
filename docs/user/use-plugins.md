@@ -51,7 +51,7 @@ Choose a row in **Settings → Plugins** to open that plugin. Look for its icon 
 
 ![The plugin list with four icons and Quick Prompts turned off](assets/settings-plugins.png)
 
-If you own the service, **Update** marks a plugin with a newer version. Open its page and choose **Review update** under **About** to see what changed on the Controller.
+If you own the service, the plugin’s row shows the available version, for example **Update to 1.3.0**. Open its page and choose **Review update** under **About** to see what changed on the Controller.
 
 | State | Meaning | What to do |
 | --- | --- | --- |

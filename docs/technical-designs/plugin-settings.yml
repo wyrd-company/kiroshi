@@ -68,7 +68,7 @@ proposed-design:
 
     A plugin with settings that the [configuration](layered-configuration-engine.yml) refused also comes first, whatever its state, with a sentence that says so and **Review**.
 
-    Below the list the account row shows whose session this is and offers **Sign out**. Owners also get **Manage plugins** and notice of available updates here and on the Controller. With no installed plugins the list says who can add one.
+    Below the list the account row shows whose session this is and offers **Sign out**. Owners also get **Manage plugins**. Each plugin’s row shows the version available to update to, and **Review update** on its page opens the Controller. With no installed plugins the list says who can add one.
   plugin-page: >-
     The page shows the [plugin icon](plugin-package-lifecycle.yml), title, a single switch or **Required by your team**, its setup answer, settings, what it uses in the Controller’s words, [visibility switches](frontend-extension-runtime.yml), version and target status. Kiroshi draws it even if the plugin is off, offline or broken. Failed widgets and fields leave their reason and retry action here. A user-opened tab, popup or page shows its own failure in place. Plugins open Settings with `host.openSettings()`.
   required-setup: |-

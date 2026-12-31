@@ -161,7 +161,7 @@ A plugin can have Kiroshi sign the calls of a connection. The service then learn
 
 Kiroshi looks for a newer version of each plugin that came from npm or from one of your GitHub organizations when it starts, every six hours, and when a service owner opens the start page. When npm or GitHub asks Kiroshi to wait, it waits for as long as they say. Only service owners are told.
 
-In T3 Code, choose **Review update** in **Settings → Plugins** or beside the version on the plugin’s page. When several updates are available, **Review updates** opens the Controller’s start page so you can pick one. If you’re already signed in at your identity provider, the browser takes you straight to the page you opened. When the update is installed, its notice clears in every open T3 Code window.
+In **Settings → Plugins**, look for the new version in the plugin’s row, for example **Update to 1.3.0**. Open the plugin and choose **Review update** beside its version under **About**. If you’re already signed in at your identity provider, the browser takes you straight to the page you opened. When the update is installed, its notice clears in every open T3 Code window.
 
 ![The Plugins page with an Update to button on each row that has a newer version](assets/controller-updates.png)
 

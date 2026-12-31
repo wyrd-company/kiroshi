@@ -580,33 +580,22 @@ it("shows owners new versions in the list and plugin page, and clears them on a 
   const plugins: Installed[] = team();
   await signIn({ owner: true, plugins });
   await using screen = await openSettings();
-  const notice = () => screen.container.querySelector("[data-kiroshi-update-notice]");
   await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
 
   // The Controller found a version between the first GET and the subscription acknowledgement.
   const branchNames = plugins.find(({ pluginId }) => pluginId === "branch-names")!;
   branchNames.update = { version: "1.3.0" };
   const change = connectPluginsTopic();
-  const title = "<b>Branch</b> Names 1.3.0 is available";
-  await vi.waitFor(() => expect(notice()?.textContent).toContain(title));
-  expect(notice()?.textContent).toContain(title);
-  expect(notice()?.querySelector("b")).toBeNull();
-  for (const link of screen.getByRole("link", { name: "Review update", exact: true }).elements()) {
-    expect(link).toHaveAttribute("href", `${CONTROLLER}/controller/plugins/branch-names/update`);
-    expect(link).toHaveAttribute("target", "_blank");
-  }
-  expect(screen.getByRole("link", { name: "Review update", exact: true }).elements()).toHaveLength(1);
-  expect(screen.container.querySelector('[data-kiroshi-plugin="branch-names"] [data-slot="badge"]')?.textContent).toBe("Update");
+  const update = screen.getByText("Update to 1.3.0", { exact: true });
+  await expect.element(update).toBeVisible();
+  expect(update.element().closest("[data-kiroshi-plugin]")?.getAttribute("data-kiroshi-plugin")).toBe("branch-names");
+  expect(screen.container.textContent?.match(/1\.3\.0/g)).toHaveLength(1);
+  expect(screen.getByRole("link", { name: /Review update/ }).elements()).toHaveLength(0);
 
   const issueLinks = plugins[0]!;
   issueLinks.update = { version: "1.3.0" };
   change("update_changed", issueLinks.pluginId);
-  await vi.waitFor(() => expect(notice()?.textContent).toContain("2 plugin updates"));
-  expect(notice()?.textContent).toContain("2 plugin updates are available");
-  expect(notice()?.textContent).toContain("Issue Links and <b>Branch</b> Names");
-  expect(screen.getByRole("link", { name: "Review updates", exact: true }).elements().map((link) => link.getAttribute("href"))).toEqual([
-    `${CONTROLLER}/controller`,
-  ]);
+  await vi.waitFor(() => expect(update.elements()).toHaveLength(2));
 
   await screen.getByRole("link", { name: "Settings: Issue Links" }).click();
   await expect.element(screen.getByText("1.3.0 is available.", { exact: true })).toBeVisible();
@@ -615,7 +604,9 @@ it("shows owners new versions in the list and plugin page, and clears them on a 
   branchNames.update = null;
   change("updated", issueLinks.pluginId);
   await expect.element(screen.getByText("Version 1.3.0, by northwind")).toBeVisible();
-  expect(notice()).toBeNull();
+  await screen.getByRole("link", { name: "Plugins" }).click();
+  await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
+  expect(update.elements()).toHaveLength(0);
   await expect.element(screen.getByRole("link", { name: /Review updates?/ })).not.toBeInTheDocument();
 });
 
@@ -624,7 +615,7 @@ it("drops an update notice if the plugin list cannot be read and shows new resul
   plugins[0]!.update = { version: "1.3.0" };
   await signIn({ owner: true, plugins });
   await using screen = await openSettings("/settings/plugins");
-  const title = screen.getByText("Issue Links 1.3.0 is available");
+  const title = screen.getByText("Update to 1.3.0");
   await expect.element(title).toBeVisible();
   const change = connectPluginsTopic();
 
@@ -637,7 +628,7 @@ it("drops an update notice if the plugin list cannot be read and shows new resul
   controller.world.pluginError = false;
   plugins[0]!.update = { version: "1.4.0" };
   change("update_changed", plugins[0]!.pluginId);
-  await expect.element(screen.getByText("Issue Links 1.4.0 is available")).toBeVisible();
+  await expect.element(screen.getByText("Update to 1.4.0")).toBeVisible();
 });
 
 it("discards a late update answer from the owner's session after the window changes account", async () => {
@@ -646,7 +637,7 @@ it("discards a late update answer from the owner's session after the window chan
   await signIn({ owner: true, plugins });
   await using screen = await openSettings();
   await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
-  expect(screen.container.querySelector("[data-kiroshi-update-notice]")?.textContent).toContain("1.3.0");
+  await expect.element(screen.getByText("Update to 1.3.0")).toBeVisible();
 
   const held = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
@@ -660,14 +651,14 @@ it("discards a late update answer from the owner's session after the window chan
 
   await activation.signOut();
   await expect.element(screen.getByText("Sign in to use plugins")).toBeVisible();
-  expect(screen.container.querySelector("[data-kiroshi-update-notice]")).toBeNull();
+  expect(screen.getByText(/Update to /).elements()).toHaveLength(0);
   await signIn({ userId: "ben", plugins });
   await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
   held.resolve();
   await reload;
 
   expect(pluginSettings().getState().plugins.map(({ update }) => update)).toEqual(plugins.map(() => undefined));
-  expect(screen.container.querySelector("[data-kiroshi-update-notice]")).toBeNull();
+  expect(screen.getByText(/Update to /).elements()).toHaveLength(0);
   await expect.element(screen.getByRole("link", { name: "Review update" })).not.toBeInTheDocument();
 });
 
@@ -1095,6 +1086,8 @@ it("uses the same words for locked and editable choices and stores the declared 
   await expect.element(check).toHaveTextContent("On thread open");
   const row = (key: string) => screen.container.querySelector(`[data-kiroshi-setting="${key}"]`)!.textContent;
   expect(row("mode")).toContain("On thread open");
+  const locked = screen.getByText("On thread open", { exact: true }).elements().find((node) => node.closest('[data-kiroshi-setting="mode"]'))!;
+  expect(locked.getBoundingClientRect().right).toBeCloseTo(check.element().getBoundingClientRect().right, 0);
   expect(row("list")).toContain("Before push");
   expect(row("rules")).toContain("When: Before push");
   await check.click();

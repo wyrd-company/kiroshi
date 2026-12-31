@@ -17,7 +17,7 @@ import { useContributionFailures } from "./contribution-failures.ts";
 import { PluginPage } from "./plugin-page.tsx";
 import { pluginRows, pluginTitle, type PluginRow } from "./plugin-status.ts";
 import type { PluginSettingsState } from "./plugin-settings.ts";
-import { PluginUpdateNotice, useShowPluginUpdates } from "./plugin-updates.tsx";
+import { useShowPluginUpdates } from "./plugin-updates.tsx";
 import { Banner, controllerPage, PluginMark, pluginRoute, pluginSettings, RepairBanner, takeReturningPlugin, usePluginSettings } from "./settings-parts.tsx";
 import { SignInCard } from "./sign-in.tsx";
 
@@ -120,7 +120,7 @@ function ListedPlugin({ row: { pluginId, title, description, status, plugin }, s
         <h3 dir="auto" className="text-sm font-medium">{title}</h3>
         <div id={`plugin-details-${pluginId}`} className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <p className={cn("min-w-0 flex-1 basis-44 text-pretty leading-normal", status.needsPerson && "text-foreground")}>{status.problem ?? description}</p>
-          {showUpdates && plugin?.update ? <Badge variant="info">Update</Badge> : null}
+          {showUpdates && plugin?.update ? <Badge variant="info" className="max-w-full whitespace-normal wrap-anywhere">Update to {plugin.update.version}</Badge> : null}
           {status.label !== "On" ? <span data-kiroshi-status="">{status.label}</span> : null}
         </div>
       </div>
@@ -141,7 +141,6 @@ function PluginList({ activation, settings }: { activation: LiveActivationState;
   return (
     <>
       <RepairBanner settings={settings} />
-      <PluginUpdateNotice activation={activation} settings={settings} />
       {settings.configuration !== null ? (
         <SettingsSection
           title="Plugins"
