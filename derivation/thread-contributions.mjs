@@ -21,6 +21,14 @@ const chat = "components/ChatView.tsx";
 const detailsPanel = "components/chat/ThreadDetailsPanel.tsx";
 
 export const threadContributionEdits = [
+  edit(details, "menu-import", "components/chat/ThreadDetailsItemsMenu.tsx",
+    'import { T, useMessages } from "gt-react";\n',
+    'import { KiroshiDetailsMenu } from "../../kiroshi/host/DetailsMenu";\n',
+    "Use the same plugin choices in both stock thread details menus."),
+  edit(details, "menu", "components/chat/ThreadDetailsItemsMenu.tsx",
+    '      </MenuGroup>\n',
+    '      <KiroshiDetailsMenu />\n',
+    "List plugin widgets after the built-in items."),
   edit(details, "import", detailsPanel,
     'import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";\n',
     'import { KiroshiDetailsWidgets } from "../../kiroshi/host/ThreadContributions";\n',

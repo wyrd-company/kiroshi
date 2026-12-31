@@ -71,8 +71,8 @@ beforeEach(() => {
 describe("without a plugin that uses them", () => {
   it("leaves the icon row, the filter menu and the storage to T3 Code", async () => {
     await using _app = await openTeamApp({ plugins: [plugin("widgets", [{ point: "sidebar-widget", id: "hello", title: "Hello", mount: ({ element }: { element: HTMLElement }) => void element.append("Hello") }])] });
-    await expect.element(page.getByText("Hello")).toBeVisible();
     await expectFooter();
+    expect(page.getByText("Hello").elements()).toHaveLength(0);
     await filterButton().click();
     await expect.element(page.getByRole("combobox", { name: "Search projects" })).toBeVisible();
     // With one environment, the stock menu has no section below its projects.
@@ -80,6 +80,48 @@ describe("without a plugin that uses them", () => {
     expect(document.querySelector("[data-kiroshi-field-menu], [data-kiroshi-page-item], [data-kiroshi-field-filters], [data-kiroshi-field]")).toBeNull();
     expect(localStorage.getItem(VIEW_KEY)).toBeNull();
   });
+});
+
+it.each(["dark", "light"])("puts legacy plugins beside stock details items in %s", async (theme) => {
+  const retired = vi.fn();
+  const plugins = [{
+    pluginId: "issues", contractVersion: "1.3", contributions: [
+      { point: "sidebar-widget", id: "recent", title: "Recent issues", mount: retired },
+      { point: "thread-details-widget", id: "linked", title: "Issue Links", mount: ({ element }: { element: HTMLElement }) => void element.append("Issue 42") },
+    ],
+  }, {
+    pluginId: "bookmarks", contractVersion: "1.4", contributions: [
+      { point: "thread-details-widget", id: "pins", title: "Bookmarks", startsHidden: true, mount: vi.fn() },
+    ],
+  }];
+  await using _app = await openTeamApp({ plugins, width: 1600, height: 1000 });
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  const issue = page.getByText("Issue 42");
+  await expect.element(issue).toBeVisible();
+  expect(retired).not.toHaveBeenCalled();
+  const card = issue.element().closest("[data-thread-details-card]")!;
+  expect(card.querySelector("button[aria-label='Hide Issue Links']")).toBeNull();
+  const picture = async (node: Element, name: string) => {
+    if (!import.meta.env.VITE_KIROSHI_PICTURES) return;
+    node.setAttribute("data-testid", name);
+    await page.getByTestId(name).screenshot({ path: `./pictures/${name}-${theme}.png` });
+  };
+  await picture(card, "details");
+  await issue.click({ button: "right" });
+  const item = page.getByRole("menuitemcheckbox", { name: "Issue Links" });
+  await expect.element(item).toBeChecked();
+  await expect.element(page.getByRole("menuitemcheckbox", { name: "Bookmarks" })).not.toBeChecked();
+  const metrics = (element: Element) => {
+    const { fontSize, lineHeight, paddingInlineStart, columnGap, height } = getComputedStyle(element);
+    return { fontSize, lineHeight, paddingInlineStart, columnGap, height };
+  };
+  expect(metrics(item.element())).toEqual(metrics(page.getByRole("menuitemcheckbox", { name: "Environment" }).element()));
+  await picture(item.element().closest('[role="menu"]')!, "menu");
+  await item.click();
+  await expect.element(issue).not.toBeInTheDocument();
+  await item.click();
+  await expect.element(issue).toBeVisible();
+  document.documentElement.classList.remove("dark");
 });
 
 describe("a plugin's page", () => {

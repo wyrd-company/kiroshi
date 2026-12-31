@@ -15,11 +15,10 @@ import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { useThreadShell } from "../../state/entities";
 import { compareContributions, createComposerButtonScope, type ComposerButtonScope, type RegisteredContribution } from "../frontend-extensions/index.ts";
 import type { SuspendedContributionNotice } from "./activation.ts";
-import { useSuspendedContributions } from "./activation-react.ts";
+import { useContributionVisibility, useSuspendedContributions, useVisibleContributions } from "./activation-react.ts";
 import { iconMask, visibleComposerButtons, type ComposerButtonWidths } from "./composer-buttons.ts";
 import { KiroshiMark } from "./identity.tsx";
 import type { PanelFocusRequest } from "./panel-focus.ts";
-import { useKiroshiRegistry } from "./registry.ts";
 import { ContributionView, UNAVAILABLE_TEXT } from "./ThreadContributions.tsx";
 
 const CONTROLS = '[data-chat-composer-footer-controls="true"]';
@@ -114,8 +113,9 @@ export function KiroshiComposerButtons({
   threadId: ThreadId | null;
   projectId: ProjectId | null;
 }) {
-  const contributions = useKiroshiRegistry().contributions("composer-button");
-  const suspended = useSuspendedContributions("composer-button");
+  const contributions = useVisibleContributions("composer-button");
+  const visible = useContributionVisibility();
+  const suspended = useSuspendedContributions("composer-button").filter(visible);
   if (threadId === null || contributions.length + suspended.length === 0) return null;
   return (
     <ComposerButtonRegion

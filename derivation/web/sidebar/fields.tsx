@@ -19,9 +19,8 @@ import {
   type ThreadRef,
 } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation } from "../host/activation.ts";
-import { useKiroshiActivationState } from "../host/activation-react.ts";
+import { useKiroshiActivationState, useVisibleContributions } from "../host/activation-react.ts";
 import { reportFailure } from "../host/contribution-failures.ts";
-import { useKiroshiRegistry } from "../host/registry.ts";
 import { cn } from "../../lib/utils";
 import { contributionMessage } from "./views.tsx";
 
@@ -127,7 +126,7 @@ type Partition = Readonly<Record<"pinnedThreads" | "activeThreads" | "workingThr
 
 /** The fields and their effect on the list. `useObservedThreads` gives them their threads. */
 export function useSidebarFields() {
-  const registered = useKiroshiRegistry().contributions("thread-field");
+  const registered = useVisibleContributions("thread-field");
   const view = useFieldView();
   const mounted = useRef(new Map<RegisteredField, HostedField>());
   const [readings, setReadings] = useState(noFields);

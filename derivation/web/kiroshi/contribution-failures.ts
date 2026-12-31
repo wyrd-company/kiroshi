@@ -30,8 +30,6 @@ export function useFailureReport(contribution: Parameters<typeof reportFailure>[
   useEffect(() => (message === null ? undefined : reportFailure(contribution, message, retry)), [contribution, message]);
 }
 
-/** For a region of widgets: hides it while everything in it is hidden, so that failed ones leave no empty box. */
-export const HIDDEN_WHEN_EMPTY = "[&:not(:has(>:not([hidden])))]:hidden";
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);

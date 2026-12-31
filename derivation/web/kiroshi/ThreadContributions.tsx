@@ -27,9 +27,9 @@ import {
 } from "../frontend-extensions/index.ts";
 import { pluginSettingsHref } from "./activation.ts";
 import {
-  hideWidget,
+  useVisibleContributions,
   useContributionHostBridge,
-  useKiroshiActivationState,
+  useContributionVisibility,
   usePluginSuspensionReason,
 } from "./activation-react.ts";
 import { observeResize } from "../../lib/observeResize";
@@ -258,8 +258,7 @@ export function KiroshiDetailsWidgets({
   projectId: string | null;
   isServerThread: boolean;
 }) {
-  const { hiddenContributions } = useKiroshiActivationState();
-  const widgets = useKiroshiRegistry().contributions("thread-details-widget").filter((widget) => !hiddenContributions.includes(widget.qualifiedId));
+  const widgets = useVisibleContributions("thread-details-widget");
   const { environmentId, threadId } = thread;
   const scope = useMemo(
     () =>
@@ -316,15 +315,6 @@ function DetailsWidget({ widget, scope }: { widget: RegisteredContribution<"thre
           }
         />
       </div>
-      <button
-        hidden={!visible}
-        type="button"
-        className="mx-px mt-1 px-2.5 text-xs text-muted-foreground underline"
-        aria-label={`Hide ${widget.title}`}
-        onClick={() => hideWidget(widget)}
-      >
-        Hide widget
-      </button>
     </div>
   );
 }
@@ -347,6 +337,8 @@ function KiroshiPanelView({
     surface.pluginId,
     surface.contributionId,
   );
+  const isVisible = useContributionVisibility();
+  const hidden = contribution && !isVisible(contribution);
   const missingReason = usePluginSuspensionReason(surface.pluginId) ?? "not-installed";
   const scope = useMemo(
     () => createRightPanelTabScope({ ...threadScope, visible }),
@@ -355,9 +347,9 @@ function KiroshiPanelView({
   const unavailable = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (!contribution && visible && focusRequest?.take())
+    if ((!contribution || hidden) && visible && focusRequest?.take())
       unavailable.current?.focus();
-  }, [contribution, focusRequest, visible]);
+  }, [contribution, hidden, focusRequest, visible]);
 
   return (
     <div
@@ -366,7 +358,7 @@ function KiroshiPanelView({
       hidden={!visible}
       inert={!visible}
     >
-      {contribution ? (
+      {contribution && !hidden ? (
         <ContributionView<"right-panel-tab">
           key={threadKey(scope.thread)}
           contribution={contribution}
@@ -395,8 +387,8 @@ function KiroshiPanelView({
           }}
         />
       ) : (
-        <div ref={unavailable} role="status" tabIndex={-1} data-kiroshi-unavailable={missingReason}>
-          <p>{surface.title} {UNAVAILABLE_TEXT[missingReason]}</p>
+        <div ref={unavailable} role="status" tabIndex={-1} data-kiroshi-unavailable={hidden ? "hidden" : missingReason}>
+          <p>{surface.title} {hidden ? "is turned off in Settings → Plugins." : UNAVAILABLE_TEXT[missingReason]}</p>
           <button type="button" className="underline" onClick={onClose}>
             Close tab
           </button>

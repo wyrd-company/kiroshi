@@ -22,6 +22,7 @@ import { setKiroshiDefinitions } from "./registry-store.ts";
 
 export const KIROSHI_CONFIG_PATH = "/kiroshi-config.json";
 export const KIROSHI_PLUGINS_PATH = "/settings/plugins";
+const SHOWN_STORAGE_KEY = "kiroshi:shown-contributions:v1";
 export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
 export const KIROSHI_API_VERSION = "1.6";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
@@ -105,6 +106,7 @@ export interface ContributionDisplayMetadata {
   readonly point: ExtensionPointId;
   readonly title: string;
   readonly order: number;
+  readonly startsHidden?: boolean;
   /** A composer button's icon. */
   readonly icon?: string;
 }
@@ -199,6 +201,7 @@ export interface LiveActivationState {
   readonly activePlugins: readonly ActivePluginDescriptor[];
   readonly suspendedByPlugin: Readonly<Record<string, SuspendedPluginDescriptor>>;
   readonly suspendedContributions: readonly SuspendedContributionNotice[];
+  readonly shownContributions: readonly string[];
   readonly hiddenContributions: readonly string[];
   readonly loadDiagnostics: readonly PluginLoadDiagnostic[];
   readonly serverConnections: readonly ServerConnection[];
@@ -348,18 +351,18 @@ function defaultWebSocket(url: string): WebSocketLike {
   return new WebSocket(url) as unknown as WebSocketLike;
 }
 
-type StoredHiddenMap = Record<string, Record<string, string[]>>;
+type StoredVisibilityMap = Record<string, Record<string, string[]>>;
 
-function readHiddenStore(storage: StorageLike | null): StoredHiddenMap {
+function readVisibilityStore(storage: StorageLike | null, key: string): StoredVisibilityMap {
   if (!storage) return {};
   try {
-    const raw = storage.getItem(KIROSHI_HIDDEN_STORAGE_KEY);
+    const raw = storage.getItem(key);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as { readonly v?: unknown; readonly byAccount?: unknown } | null;
     if (!parsed || typeof parsed !== "object" || parsed.v !== 1 || typeof parsed.byAccount !== "object" || parsed.byAccount === null) {
       return {};
     }
-    const result: StoredHiddenMap = {};
+    const result: StoredVisibilityMap = {};
     for (const [origin, users] of Object.entries(parsed.byAccount as Record<string, unknown>)) {
       if (typeof users !== "object" || users === null || Array.isArray(users)) continue;
       const cleanedUsers: Record<string, string[]> = {};
@@ -376,11 +379,11 @@ function readHiddenStore(storage: StorageLike | null): StoredHiddenMap {
   }
 }
 
-function writeHiddenStore(storage: StorageLike | null, map: StoredHiddenMap): void {
+function writeVisibilityStore(storage: StorageLike | null, key: string, map: StoredVisibilityMap): void {
   if (!storage) return;
   try {
-    if (Object.keys(map).length === 0) storage.removeItem(KIROSHI_HIDDEN_STORAGE_KEY);
-    else storage.setItem(KIROSHI_HIDDEN_STORAGE_KEY, JSON.stringify({ v: 1, byAccount: map }));
+    if (Object.keys(map).length === 0) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify({ v: 1, byAccount: map }));
   } catch {
     // Ignore storage failures.
   }
@@ -452,7 +455,6 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   const stateListeners = new Set<() => void>();
   const serviceListeners = new Set<() => void>();
   const inFlightCalls = new Set<AbortController>();
-  let hiddenSet = new Set<string>();
 
   let state: LiveActivationState = Object.freeze({
     status: "idle",
@@ -465,6 +467,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     suspendedByPlugin: Object.freeze({}),
     suspendedContributions: Object.freeze([]),
     hiddenContributions: Object.freeze([]),
+    shownContributions: Object.freeze([]),
     loadDiagnostics: Object.freeze([]),
     serverConnections: Object.freeze([]),
     eventsConnected: false,
@@ -548,6 +551,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
             point: record.point,
             title: record.title,
             order: record.order,
+            ...(record.startsHidden ? { startsHidden: true } : {}),
             ...("icon" in record && record.icon !== undefined ? { icon: record.icon } : {}),
           }),
         );
@@ -759,16 +763,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
-  function loadAccountHidden(origin: string, userId: string): void {
-    const store = readHiddenStore(storage);
-    const list = store[origin]?.[userId] ?? [];
-    hiddenSet = new Set(list);
-  }
-
-  function persistAccountHidden(origin: string, userId: string): void {
-    if (!storage) return;
-    const store = readHiddenStore(storage);
-    const nextList = [...hiddenSet].sort();
+  function persistChoices(key: string, nextList: string[]): void {
+    if (!storage || !state.config || !state.user) return;
+    const { origin } = state.config;
+    const { userId } = state.user;
+    const store = readVisibilityStore(storage, key);
     if (nextList.length === 0) {
       if (store[origin]) {
         delete store[origin][userId];
@@ -777,7 +776,16 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     } else {
       store[origin] = { ...(store[origin] ?? {}), [userId]: nextList };
     }
-    writeHiddenStore(storage, store);
+    writeVisibilityStore(storage, key, store);
+  }
+
+  function setVisibility(id: string, visible: boolean): void {
+    const hidden = state.hiddenContributions.filter((item) => item !== id);
+    const shown = state.shownContributions.filter((item) => item !== id);
+    (visible ? shown : hidden).push(id);
+    persistChoices(KIROSHI_HIDDEN_STORAGE_KEY, hidden);
+    persistChoices(SHOWN_STORAGE_KEY, shown);
+    emitState({ hiddenContributions: Object.freeze(hidden), shownContributions: Object.freeze(shown) });
   }
 
   function endPluginSignIn(): void {
@@ -823,7 +831,6 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     remember({ session: undefined });
     waitingServers = [];
     loadedModules.clear();
-    hiddenSet = new Set();
 
     const suspended: Record<string, SuspendedPluginDescriptor> = {};
     for (const pluginId of previouslySeenPlugins) {
@@ -849,6 +856,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       suspendedByPlugin: Object.freeze(suspended),
       suspendedContributions,
       hiddenContributions: Object.freeze([]),
+      shownContributions: Object.freeze([]),
       loadDiagnostics: Object.freeze([]),
       eventsConnected: false,
       unanswered,
@@ -1244,7 +1252,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     if (!state.config) return false;
     const { origin } = state.config;
     selectPluginSignIn(origin, user, token);
-    loadAccountHidden(origin, user.userId);
+    const choices = (key: string) => Object.freeze(readVisibilityStore(storage, key)[origin]?.[user.userId] ?? []);
 
     sessionToken = token;
     waitingServers = [];
@@ -1253,7 +1261,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       status: "signed-in",
       user,
       pendingSignIn: null,
-      hiddenContributions: Object.freeze([...hiddenSet].sort()),
+      hiddenContributions: choices(KIROSHI_HIDDEN_STORAGE_KEY),
+      shownContributions: choices(SHOWN_STORAGE_KEY),
       lastError: null,
     });
     updateServers();
@@ -1627,27 +1636,15 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     },
 
     isContributionHidden(qualifiedId) {
-      return hiddenSet.has(qualifiedId);
+      return state.hiddenContributions.includes(qualifiedId);
     },
 
     hideContribution(qualifiedId) {
-      if (hiddenSet.has(qualifiedId)) return;
-      hiddenSet = new Set(hiddenSet);
-      hiddenSet.add(qualifiedId);
-      if (state.config && state.user) {
-        persistAccountHidden(state.config.origin, state.user.userId);
-      }
-      emitState({ hiddenContributions: Object.freeze([...hiddenSet].sort()) });
+      setVisibility(qualifiedId, false);
     },
 
     showContribution(qualifiedId) {
-      if (!hiddenSet.has(qualifiedId)) return;
-      hiddenSet = new Set(hiddenSet);
-      hiddenSet.delete(qualifiedId);
-      if (state.config && state.user) {
-        persistAccountHidden(state.config.origin, state.user.userId);
-      }
-      emitState({ hiddenContributions: Object.freeze([...hiddenSet].sort()) });
+      setVisibility(qualifiedId, true);
     },
 
     close() {

@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { pageHref, parsePageHref, type RegisteredContribution } from "../frontend-extensions/index.ts";
 import { visibleIcons } from "../host/composer-buttons.ts";
 import { KiroshiMark } from "../host/identity.tsx";
-import { useKiroshiRegistry } from "../host/registry.ts";
+import { useVisibleContributions } from "../host/activation-react.ts";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
@@ -98,7 +98,7 @@ function useFocusAlong(row: HTMLElement | null, pages: readonly Page[], visible:
 }
 
 export function KiroshiPageIcons(props: PageIconsProps) {
-  const pages = useKiroshiRegistry().contributions("sidebar-page");
+  const pages = useVisibleContributions("sidebar-page");
   return pages.length === 0 ? null : <PageIcons {...props} pages={pages} />;
 }
 

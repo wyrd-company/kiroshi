@@ -21,7 +21,8 @@ function sameRegistration(
 ): boolean {
   if (current.signInSignal !== previous.signInSignal) return false;
   if (current.contribution !== previous.contribution || current.source !== previous.source ||
-      current.title !== previous.title || current.order !== previous.order || current.icon !== previous.icon) return false;
+      current.title !== previous.title || current.order !== previous.order || current.icon !== previous.icon ||
+      current.startsHidden !== previous.startsHidden) return false;
   if (current.point === "right-panel-tab" && previous.point === "right-panel-tab" &&
       current.letter !== previous.letter) return false;
   if (current.point === "thread-field" && previous.point === "thread-field") {

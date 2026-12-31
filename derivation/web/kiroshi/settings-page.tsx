@@ -88,7 +88,7 @@ export function KiroshiPluginBreadcrumb({ pathname, children }: { pathname: stri
 
 function AccountCard({ activation, settings }: { activation: LiveActivationState; settings: PluginSettingsState }) {
   const kiroshi = getKiroshiActivation();
-  const { user, hiddenContributions: hidden } = activation;
+  const { user } = activation;
   const layers = settings.configuration?.personal.layers.length ?? 0;
   return (
     <SettingsSection title="Account" data-kiroshi-account-panel={activation.status}>
@@ -101,17 +101,6 @@ function AccountCard({ activation, settings }: { activation: LiveActivationState
           </Button>
         }
       />
-      {hidden.length > 0 ? (
-        <SettingsRow
-          title="Hidden widgets"
-          description={`You hid ${hidden.length} plugin ${hidden.length === 1 ? "widget" : "widgets"}.`}
-          control={
-            <Button size="sm" variant="outline" onClick={() => hidden.forEach((id) => kiroshi.showContribution(id))}>
-              Show all
-            </Button>
-          }
-        />
-      ) : null}
       {layers > 1 ? (
         <SettingsRow
           title="My layers"

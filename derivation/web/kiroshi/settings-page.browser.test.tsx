@@ -14,7 +14,7 @@ import { SettingsSidebarNav } from "../../components/settings/SettingsSidebarNav
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { render, stubGlobal } from "../../../test/render";
 import type { FieldContext } from "../frontend-extensions/index.ts";
-import { getKiroshiActivation } from "./activation.ts";
+import { getKiroshiActivation, KIROSHI_HIDDEN_STORAGE_KEY } from "./activation.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 import { pluginSettings } from "./settings-parts.tsx";
 import validation from "./settings-validation.fixture.json";
@@ -23,7 +23,6 @@ import { KiroshiSidebarLine } from "./sign-in.tsx";
 import { KiroshiSetup } from "./setup-first.tsx";
 import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
 import { SidebarFieldText, useObservedThreads, useSidebarFields } from "../sidebar/fields.tsx";
-import { KiroshiSidebarRegion } from "../sidebar/views.tsx";
 
 const CONTROLLER = "http://127.0.0.1:3780";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -321,6 +320,7 @@ it("keeps an address in a package's own text off the controls beside it", async 
 it("allows what a plugin asks for while it is off", async () => {
   await signIn();
   await using screen = await openSettings("/settings/plugins/deploy-status");
+  expect(screen.getByText("Where it shows").elements()).toHaveLength(0);
   await expect.element(screen.getByText("You have not allowed this yet")).toBeVisible();
   await screen.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.element(screen.getByText("You allowed this")).toBeVisible();
@@ -377,24 +377,25 @@ it("leaves a failed widget and field to the plugin's page, which tries again", a
   };
   const beside = (
     <aside data-testid="outside-settings" className="self-start">
-      <KiroshiSidebarRegion activeThread={null} draftProject={null} closeMobile={() => undefined} />
       <KiroshiDetailsWidgets thread={{ environmentId: "env-studio", threadId: "thread-1" } as never} projectId={null} isServerThread />
       <Fields />
     </aside>
   );
   await using screen = await openSettings("/settings/plugins", { beside });
   const outside = screen.getByTestId("outside-settings").element() as HTMLElement;
-  await expect.element(screen.getByText("Recent issues, Linked issue and Issue do not work in this window. Not on build box, which is offline.")).toBeVisible();
+  await expect.element(screen.getByText("Linked issue and Issue do not work in this window. Not on build box, which is offline.")).toBeVisible();
   // Nothing of them is left, not even an empty box.
   expect([outside.innerText.trim(), outside.offsetHeight]).toEqual(["", 0]);
 
   await screen.getByRole("link", { name: "Settings: Issue Links" }).click();
   const stopped = screen.container.querySelector<HTMLElement>("[data-kiroshi-stopped-parts]")!;
-  expect([...stopped.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["Recent issues: Could not open the contribution.", "Linked issue: The extension stopped working.", "Issue: No answer from the tracker."]);
+  expect([...stopped.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["Linked issue: The extension stopped working.", "Issue: No answer from the tracker."]);
   broken = false;
   await screen.getByRole("button", { name: "Try again" }).click();
   await expect.element(screen.getByText("Some of what it adds to T3 Code does not work")).not.toBeInTheDocument();
-  await expect.element(screen.getByText("Three recent issues")).toBeVisible();
+  expect(screen.getByText("Three recent issues").elements()).toHaveLength(0);
+  expect(screen.getByRole("switch", { name: "Recent issues" }).elements()).toHaveLength(0);
+  await expect.element(screen.getByRole("switch", { name: "Issue", exact: true })).toBeChecked();
   await expect.element(screen.getByText("The linked issue")).toBeVisible();
   await expect.element(screen.getByText("Issue ISSUE-7")).toBeVisible();
 });
@@ -527,19 +528,52 @@ it("says that an owner stopped a plugin, and does not ask to allow it again", as
   await expect.element(screen.getByText("Installing")).not.toBeInTheDocument();
 });
 
-it("counts a hidden widget in Settings and nowhere else", async () => {
-  await signIn();
-  const mount = ({ element }: { element: HTMLElement }) => void (element.textContent = "Deployed to staging");
-  setKiroshiDefinitions([{ source: "deploy-status@1.2.0", definition: { pluginId: "deploy-status", contractVersion: "1.0", contributions: [{ point: "thread-details-widget", id: "state", title: "Deployment", mount }] } }]);
+it.each(["dark", "light"])("keeps old and initially hidden widgets off until switched on in %s", async (theme) => {
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  const userId = `reader-${theme}`;
+  localStorage.setItem(KIROSHI_HIDDEN_STORAGE_KEY, JSON.stringify({
+    v: 1, byAccount: { [CONTROLLER]: { [userId]: ["issue-links/linked"] } },
+  }));
+  await signIn({ userId });
+  const mount = vi.fn(({ element }: { element: HTMLElement }) => void element.append("Issue 42"));
+  const register = () => setKiroshiDefinitions([{ source: "issue-links", definition: {
+    pluginId: "issue-links", contractVersion: "1.4", contributions: [
+      { point: "thread-details-widget", id: "linked", title: "Linked issue", mount },
+      { point: "thread-details-widget", id: "review", title: "Reviewer", startsHidden: true, mount },
+    ],
+  } }]);
+  register();
   const details = <KiroshiDetailsWidgets thread={{ environmentId: "env-studio", threadId: "thread-1" } as never} projectId={null} isServerThread />;
-  await using screen = await openSettings("/settings/plugins", { beside: details });
-  await expect.element(screen.getByText("Deployed to staging")).toBeVisible();
-  await screen.getByRole("button", { name: "Hide Deployment" }).click();
-  await expect.element(screen.getByText("Deployed to staging")).not.toBeInTheDocument();
-  expect(screen.container.querySelector("[data-kiroshi-details-widgets]")).toBeNull();
-  await expect.element(screen.getByText("You hid 1 plugin widget.")).toBeVisible();
-  await screen.getByRole("button", { name: "Show all" }).click();
-  await expect.element(screen.getByText("Deployed to staging")).toBeVisible();
+  await using screen = await openSettings("/settings/plugins/issue-links", { beside: details, searchNav: true });
+  const linked = screen.getByRole("switch", { name: "Linked issue" });
+  const review = screen.getByRole("switch", { name: "Reviewer" });
+  await expect.element(linked).not.toBeChecked();
+  await expect.element(review).not.toBeChecked();
+  expect(mount).not.toHaveBeenCalled();
+  const picture = async (state: string) => {
+    if (!import.meta.env.VITE_KIROSHI_PICTURES) return;
+    const section = linked.element().closest("section")!;
+    const plugin = screen.container.querySelector("[data-kiroshi-plugin-page]")!.parentElement!;
+    plugin.setAttribute("data-testid", "plugin-page");
+    await page.getByTestId("plugin-page").screenshot({ path: `./pictures/page-${state}-${theme}.png` });
+    section.setAttribute("data-testid", "places");
+    await page.getByTestId("places").screenshot({ path: `./pictures/${state}-${theme}.png` });
+  };
+  await picture("before");
+  await linked.click();
+  await expect.element(screen.getByText("Issue 42")).toBeVisible();
+  await review.click();
+  await expect.element(review).toBeChecked();
+  await picture("after");
+  await activation.signOut();
+  await signIn({ userId });
+  register();
+  await expect.element(linked).toBeChecked();
+  await expect.element(review).toBeChecked();
+  await linked.click();
+  await review.click();
+  await expect.element(screen.getByText("Issue 42")).not.toBeInTheDocument();
+  document.documentElement.classList.remove("dark");
 });
 
 it("sends owners to the Controller's page, and tells everybody else who adds plugins", async () => {

@@ -15,7 +15,7 @@ export const sidebarChanges = [
   {
     id: "runtime/sidebar",
     purpose: "runtime",
-    reason: "Kiroshi's adapters for sidebar widgets, pages and thread fields.",
+    reason: "Kiroshi's adapters for sidebar pages and thread fields.",
     kind: "copy-tree",
     from: "derivation/web/sidebar",
     to: "apps/web/src/kiroshi/sidebar",
@@ -49,18 +49,8 @@ const kiroshiSidebarPage = createRoute({
   hook("sidebar-page", "return", MAIN_APP, "Keep the last thread as the place to return to while an extension page is open.",
     "    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;\n", "replace",
     '    if (!isSidebarUtilityPage(pathname) && !pathname.startsWith("/kiroshi/")) mainAppHref = href;\n'),
-  hook("sidebar-widget", "import", SIDEBAR, "Import the Kiroshi sidebar region.",
-    'plural, part } from "gt-react";\n', "after",
-    'import { KiroshiSidebarRegion } from "../kiroshi/sidebar/views";\n'),
-  hook("sidebar-widget", "region", SIDEBAR, "Place Kiroshi widgets after the stock navigation and pass the active route's scoped identifiers.",
-    "    </SidebarFolderDrop>\n  );\n}\n", "before", `      <KiroshiSidebarRegion
-        activeThread={routeThreadRef}
-        draftProject={routeDraftThread}
-        closeMobile={() => { if (isMobile) setOpenMobile(false); }}
-      />
-`),
   hook("thread-field", "import", SIDEBAR, "Import the fields, their menu and the stock header they group under.",
-    'import { KiroshiSidebarRegion } from "../kiroshi/sidebar/views";\n', "after",
+    'plural, part } from "gt-react";\n', "after",
     `import { FieldFilterChips, fieldMenu, filterLabel } from "../kiroshi/sidebar/FieldMenu";
 import { groupedOrder, useObservedThreads, useSidebarFields, type SidebarFields } from "../kiroshi/sidebar/fields";
 import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";

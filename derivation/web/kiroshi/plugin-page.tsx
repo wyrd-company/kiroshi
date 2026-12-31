@@ -10,9 +10,9 @@ import { SettingsRow, SettingsSection } from "../../components/settings/settings
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
-import { createSettingsSectionScope, type ContributionState, type RegisteredContribution, type UnavailableReason } from "../frontend-extensions/index.ts";
+import { EXTENSION_POINTS, createSettingsSectionScope, type ContributionState, type RegisteredContribution, type UnavailableReason } from "../frontend-extensions/index.ts";
 import type { LiveActivationState } from "./activation.ts";
-import { useSuspendedContributions } from "./activation-react.ts";
+import { setContributionVisible, useContributionVisibility, useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, placeKey, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
@@ -287,6 +287,28 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   );
 }
 
+function PluginPlaces({ pluginId }: { pluginId: string }) {
+  const registry = useKiroshiRegistry();
+  const visible = useContributionVisibility();
+  const places = EXTENSION_POINTS.flatMap((point) =>
+    point === "sidebar-widget" || point === "settings-section" || point === "message-check"
+      ? []
+      : registry.contributions(point).filter((entry) => entry.pluginId === pluginId),
+  );
+  if (!places.length) return null;
+  return (
+    <SettingsSection title="Where it shows" description="On this computer only, like T3 Code’s own items.">
+      {places.map((place) => (
+        <SettingsRow
+          key={place.qualifiedId}
+          title={place.title}
+          control={<Switch aria-label={place.title} checked={visible(place)} onCheckedChange={(checked) => setContributionVisible(place, checked)} />}
+        />
+      ))}
+    </SettingsSection>
+  );
+}
+
 export function PluginPage({ pluginId, activation, settings }: { pluginId: string; activation: LiveActivationState; settings: PluginSettingsState }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef(false);
@@ -379,6 +401,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
           <SettingsOf pluginId={pluginId} title={title} plugin={plugin} activation={activation} settings={settings} disabled={disabled} />
         </>
       )}
+      {enabled && !settingUp ? <PluginPlaces pluginId={pluginId} /> : null}
       {plugin ? <AccessSection plugin={plugin} asked={settingUp ? missingAccess(plugin) : asked} disabled={disabled} error={waiting || settingUp ? undefined : problem} /> : null}
       {plugin ? <AboutSection plugin={plugin} places={placesOf(plugin, activation.serverConnections)} owner={activation.user?.owner === true} showUpdates={showUpdates} /> : null}
     </div>

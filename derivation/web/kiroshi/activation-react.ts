@@ -36,7 +36,7 @@ import {
 import { fileLocation, notificationContent, startThread } from "./app-actions.ts";
 import { insertComposerText, readComposerText } from "./composer.ts";
 import { kiroshiPanelSurface } from "./panel-storage.ts";
-import { getKiroshiRegistry } from "./registry-store.ts";
+import { getKiroshiRegistry, useKiroshiRegistry } from "./registry.ts";
 
 export function useKiroshiActivationState(): LiveActivationState {
   const controller = getKiroshiActivation();
@@ -60,23 +60,25 @@ export function useSuspendedContributions(point: ExtensionPointId): readonly Sus
   );
 }
 
-export function useIsContributionHidden(qualifiedId: string): boolean {
-  const state = useKiroshiActivationState();
-  return state.hiddenContributions.includes(qualifiedId);
+type Place = { readonly qualifiedId: string; readonly startsHidden?: boolean };
+
+export function useContributionVisibility() {
+  const { hiddenContributions, shownContributions } = useKiroshiActivationState();
+  return useMemo(() => ({ qualifiedId, startsHidden }: Place) =>
+    !hiddenContributions.includes(qualifiedId) && (!startsHidden || shownContributions.includes(qualifiedId)),
+  [hiddenContributions, shownContributions]);
 }
 
-/** Hides a widget, and says where it is found again. */
-export function hideWidget({ qualifiedId, title }: { readonly qualifiedId: string; readonly title: string }): void {
+export function useVisibleContributions<P extends ExtensionPointId>(point: P) {
+  const registered = useKiroshiRegistry().contributions(point);
+  const visible = useContributionVisibility();
+  return useMemo(() => registered.filter(visible), [registered, visible]);
+}
+
+export function setContributionVisible({ qualifiedId }: Place, visible: boolean) {
   const controller = getKiroshiActivation();
-  controller.hideContribution(qualifiedId);
-  toastManager.add(
-    stackedThreadToast({
-      type: "success",
-      title: `${title} is hidden`,
-      description: "Settings → Plugins shows it again.",
-      actionProps: { children: "Undo", onClick: () => controller.showContribution(qualifiedId) },
-    }),
-  );
+  if (visible) controller.showContribution(qualifiedId);
+  else controller.hideContribution(qualifiedId);
 }
 
 const stockThreadRef = (thread: ThreadRef) =>
