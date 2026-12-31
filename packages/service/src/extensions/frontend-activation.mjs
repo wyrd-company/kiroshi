@@ -304,6 +304,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         pluginId,
         version: installed.version,
         integrity: installed.pinned.integrity,
+        ...(manifest.icon && { icon: manifest.icon }),
         bundlePath: `${MANAGED_PLUGIN_PREFIX}${pluginId}/${installed.version}/${declaredEntry}`,
         apiBundlePath: `frontend/bundles/${pluginId}/${installed.version}/${declaredEntry}`,
         runtime: manifest.backend?.runtime ?? null,

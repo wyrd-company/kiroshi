@@ -65,6 +65,7 @@ export interface KiroshiUser {
 }
 
 export interface ActivePluginDescriptor {
+  readonly icon?: string;
   readonly pluginId: string;
   readonly version: string;
   readonly integrity: string;
@@ -1115,7 +1116,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
           continue;
         }
       }
-      activeEntries.push({ ...entry, granted: plugin.grants?.granted ?? [] });
+      activeEntries.push({ ...entry, ...(plugin.icon && { packageIcon: plugin.icon }), granted: plugin.grants?.granted ?? [] });
     }
 
     if (isStale()) return;

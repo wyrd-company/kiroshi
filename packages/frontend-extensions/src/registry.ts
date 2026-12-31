@@ -58,6 +58,8 @@ import type {
 } from "./contract.ts";
 
 export interface DefinitionEntry {
+  /** The package image used when a panel surface supplies none of its own. */
+  readonly packageIcon?: string;
   /** A label for the bundle, such as its package name and version, used in diagnostics. */
   readonly source: string;
   /** The bundle's default export. */
@@ -628,7 +630,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   return problems;
 }
 
-function register(source: string, pluginId: string, contributions: readonly ContributionSnapshot[]): RegisteredContribution<ExtensionPointId>[] {
+function register(source: string, pluginId: string, contributions: readonly ContributionSnapshot[], packageIcon?: string): RegisteredContribution<ExtensionPointId>[] {
   return contributions.map((value) => {
     const point = value.point as ExtensionPointId;
     const id = value.id as string;
@@ -650,11 +652,12 @@ function register(source: string, pluginId: string, contributions: readonly Cont
       return Object.freeze({ ...base, items: value.items }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
     if (point !== "thread-field") {
+      const icon = value.icon ?? (point === "right-panel-tab" && isSvgIcon(packageIcon) ? packageIcon : undefined);
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
       return Object.freeze({
         ...base, mount: value.mount,
         ...(manages === undefined ? {} : { manages }),
-        ...(value.icon === undefined ? {} : { icon: value.icon }),
+        ...(icon === undefined ? {} : { icon }),
         ...(point === "composer-below" ? { side: value.side } : {}),
         ...(point === "right-panel-tab" && value.letter !== undefined ? { letter: value.letter } : {}),
       }) as unknown as RegisteredContribution<ExtensionPointId>;
@@ -774,7 +777,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       return;
     }
     plugins.push(Object.freeze({ pluginId, source: entry.source, contractVersion: snapshot.contractVersion as ContractVersion }));
-    for (const registered of register(entry.source, pluginId, contributions)) {
+    for (const registered of register(entry.source, pluginId, contributions, entry.packageIcon)) {
       const access = POINT_ACCESS[registered.point];
       if (access === undefined || entry.granted?.includes(access)) byPoint.get(registered.point)?.push(registered);
     }

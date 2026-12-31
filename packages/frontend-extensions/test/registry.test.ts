@@ -531,3 +531,18 @@ describe("definition validation", () => {
     assert.deepEqual(codes(plugin("p", [field({ observe: undefined })])).map(([, m]) => m), ['contribution "field" observe must be a function']);
   });
 });
+
+it("uses the package image only for a panel without its own icon, including older plugins", () => {
+  const image = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="3"/></svg>';
+  const tab = { point: "right-panel-tab", id: "notes", title: "Notes", mount() {} };
+  const registry = createRegistry([
+    { source: "old", definition: plugin("old", [tab, widget("row")]), packageIcon: image },
+    { source: "invalid", definition: plugin("invalid", [tab]), packageIcon: "missing" },
+    { source: "new", definition: plugin("new", [{ ...tab, icon: image }], "1.4"), packageIcon: image.replace("circle", "rect") },
+  ]);
+  assert.deepEqual(registry.diagnostics, []);
+  assert.equal(registry.find("right-panel-tab", "old", "notes")?.icon, image);
+  assert.equal(registry.find("sidebar-widget", "old", "row")?.icon, undefined);
+  assert.equal(registry.find("right-panel-tab", "new", "notes")?.icon, image);
+  assert.equal(registry.find("right-panel-tab", "invalid", "notes")?.icon, undefined);
+});
