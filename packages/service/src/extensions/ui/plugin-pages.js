@@ -510,7 +510,10 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         if (!plugin) return fill("Plugin", back(HOME, "Plugins"), heading(pluginId), absent(hasRead));
         const address = pluginAddress(pluginId);
         const tabs = [["", "Overview"], ["/people", "People"], ["/settings", "Settings"], ["/versions", "Versions"]].map(([path, label]) => h("a", { href: address + path, "aria-current": tab === path && "page" }, label));
+        // Moving the existing form into the new stack can drop focus before fill sees it.
+        const focused = document.activeElement;
         fill(nameOf(plugin), back(HOME, "Plugins"), pluginHeading(plugin), h("nav", { class: "tabs-line", "aria-label": nameOf(plugin) }, tabs), h("div", { class: "stack" }, lost && unreachable(), content(plugin)));
+        if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
       },
     };
   }

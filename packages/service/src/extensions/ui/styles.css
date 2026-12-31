@@ -942,6 +942,7 @@ textarea {
 }
 
 .plugin-head {
+  gap: 10px;
   flex-wrap: nowrap;
   justify-content: flex-start;
 }
@@ -1273,13 +1274,16 @@ img.mark {
   justify-content: flex-end;
 }
 
-.plugin-add .panel, .plugin-uses, .panel:has(.plugin-use) {
-  padding: 16px 18px;
+#plugins-view .panel {
+  padding: 18px;
 }
 
-.plugin-add :is(h2, legend), .plugin-uses h2 {
+#plugins-view :is(h1, h2, legend) {
+  font-weight: 600;
+}
+
+#plugins-view :is(h2, legend) {
   font-size: 1rem;
-  margin-block-end: 8px;
 }
 
 .item-installed {
@@ -1482,21 +1486,20 @@ legend {
 
 .plugin-use legend {
   margin: 0;
-  font-size: 1rem;
 }
 
-.plugin-use .choice {
+:is(.plugin-use, .plugin-add) .choice {
   gap: 10px;
   padding-block: 7px;
   font-size: 0.8125rem;
 }
 
-.plugin-use .choice b {
+:is(.plugin-use, .plugin-add) .choice b {
   font-size: 0.875rem;
   font-weight: 400;
 }
 
-.plugin-use .choice input {
+:is(.plugin-use, .plugin-add) .choice input {
   inline-size: 13px;
   block-size: 18px;
   margin: 0;
